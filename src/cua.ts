@@ -312,9 +312,15 @@ export class NativeApp {
   }
 }
 
-export function createCua(native: NativeCall, emit: Emit) {
-  const browser = new BrowserAPI(emit, (input) =>
-    native("browser_activity", input),
+export function createCua(
+  native: NativeCall,
+  emit: Emit,
+  allowed?: () => boolean,
+) {
+  const browser = new BrowserAPI(
+    emit,
+    (input) => native("browser_activity", input),
+    allowed,
   );
   const apps = new Map<string, NativeApp>();
   let documented = false;

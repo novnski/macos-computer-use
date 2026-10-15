@@ -7,6 +7,7 @@ import { PassThrough, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { inspect } from "node:util";
 import { createCua, documentation, type Output } from "./cua.js";
+import { validateImage } from "./images.js";
 
 let output: Output[] = [];
 let requestId = 0;
@@ -19,7 +20,11 @@ const pending = new Map<
 >();
 const evaluation = new AsyncLocalStorage<number>();
 let active:
-  | { id: number; finish: (error: Error | null, value?: unknown) => void }
+  | {
+      id: number;
+      finish: (error: Error | null, value?: unknown) => void;
+      backgroundErrors: number;
+    }
   | undefined;
 const emit = (item: Output) => {
   // Work scheduled by an earlier cell may still print; label it instead of attributing it here.
@@ -33,20 +38,6 @@ const emit = (item: Output) => {
 };
 const isArrayBuffer = (value: unknown): value is ArrayBuffer =>
   Object.prototype.toString.call(value) === "[object ArrayBuffer]";
-function imageType(data: Buffer): string | undefined {
-  if (
-    data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
-  )
-    return "image/png";
-  if (data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff)
-    return "image/jpeg";
-  if (data.toString("ascii", 0, 4) === "GIF8") return "image/gif";
-  if (
-    data.toString("ascii", 0, 4) === "RIFF" &&
-    data.toString("ascii", 8, 12) === "WEBP"
-  )
-    return "image/webp";
-}
 function describe(error: unknown): string {
   // Node's REPL wraps incomplete input in a Recoverable error whose own message is empty.
   const original = (error as { err?: unknown } | null)?.err ?? error;
@@ -54,14 +45,32 @@ function describe(error: unknown): string {
     return `${(original as Error).name ?? "Error"}: ${(original as Error).message}`;
   return `Uncaught ${inspect(original)}`;
 }
+/** Errors from callbacks a cell scheduled (timers): reported, never the cell's own result. */
+function background(error: unknown) {
+  if (active && evaluation.getStore() === active.id) active.backgroundErrors++;
+  emit({ type: "text", text: `[background error] ${describe(error)}` });
+}
+// Work a cell leaves running after it returned (timers, unawaited promises) must not act on apps
+// or tabs: its outcome would never be reported or observed.
+const fromCurrentCell = () => {
+  const origin = evaluation.getStore();
+  return origin === undefined || origin === active?.id;
+};
 const cua = createCua(
   (method, args = {}) =>
-    new Promise((resolve, reject) => {
-      const id = ++requestId;
-      pending.set(id, { resolve, reject });
-      process.send?.({ type: "native", id, method, args });
-    }),
+    fromCurrentCell()
+      ? new Promise((resolve, reject) => {
+          const id = ++requestId;
+          pending.set(id, { resolve, reject });
+          process.send?.({ type: "native", id, method, args });
+        })
+      : Promise.reject(
+          new Error(
+            "background_work_refused: the cell that started this work already returned, so it may not act on apps or tabs. Await actions inside a cell.",
+          ),
+        ),
   emit,
+  fromCurrentCell,
 );
 function createRuntime() {
   const server = repl.start({
@@ -85,6 +94,31 @@ const runtime = createRuntime();
 let needsDocumentation = process.argv.includes("--after-reset");
 function installContext() {
   runtime.context.cua = cua;
+  // A scheduled callback that throws must not end the cell while the cell's own code keeps
+  // running (and acting) after its error was returned; report it as a background error instead.
+  const guarded = (callback: unknown) =>
+    typeof callback !== "function"
+      ? callback
+      : function (this: unknown, ...args: unknown[]) {
+          try {
+            const result = callback.apply(this, args);
+            if (
+              typeof (result as Promise<unknown> | undefined)?.then ===
+              "function"
+            )
+              (result as Promise<unknown>).then(undefined, background);
+            return result;
+          } catch (error) {
+            background(error);
+          }
+        };
+  for (const name of ["setTimeout", "setInterval", "setImmediate"] as const) {
+    const schedule = globalThis[name] as (...values: unknown[]) => unknown;
+    runtime.context[name] = (callback: unknown, ...rest: unknown[]) =>
+      schedule(guarded(callback), ...rest);
+  }
+  runtime.context.queueMicrotask = (callback: unknown) =>
+    queueMicrotask(guarded(callback) as () => void);
   runtime.context.nodeRepl = {
     write(value: unknown) {
       emit({
@@ -138,12 +172,9 @@ function installContext() {
         bytes.byteOffset,
         bytes.byteLength,
       );
-      // The bytes decide the type: a declared or URL type cannot relabel other content.
-      const mimeType = imageType(data);
-      if (!mimeType)
-        throw new TypeError(
-          "emitImage expects PNG, JPEG, GIF or WebP image data",
-        );
+      // The bytes decide the type (a declared or URL type cannot relabel other content), and
+      // the structure must be a complete image, not just a recognised signature.
+      const { mimeType } = validateImage(data);
       emit({ type: "image", data: data.toString("base64"), mimeType });
     },
   };
@@ -185,15 +216,11 @@ process.on(
       if (error) emit({ type: "text", text: describe(error) });
       else if (output.length === 0 && result !== undefined)
         emit({ type: "text", text: inspect(result, { depth: 4 }) });
+      const failed = Boolean(error) || (active?.backgroundErrors ?? 0) > 0;
       active = undefined;
-      process.send?.({
-        type: "result",
-        id,
-        isError: Boolean(error),
-        content: output,
-      });
+      process.send?.({ type: "result", id, isError: failed, content: output });
     };
-    active = { id, finish };
+    active = { id, finish, backgroundErrors: 0 };
     evaluation.run(id, () =>
       runtime.eval(`${message.code}\n`, runtime.context, "cua_repl", finish),
     );

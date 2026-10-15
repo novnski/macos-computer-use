@@ -82,6 +82,16 @@ Second pass (same day), verified by the extended suites:
   input is refused with `action_busy`; clients and the installer replace an idle worker
   running an older build; an abandoned launch lock is recovered; "Stop" ends active tasks.
 
+Third pass (after an independent review of 22d419f): timer errors no longer return a
+cell while its code keeps running, and leftover background work cannot act; retained
+browser bindings follow a restarted native helper (new port and token) and
+`tab.playwright` refuses an interrupted page; the menu-bar item stays for the whole task
+(not 30 s after the last call); `emitImage` validates image structure (PNG fully
+decompressed; JPEG/GIF/WebP walked segment by segment, pixel data not decoded).
+Remaining limit: an error from a non-timer callback inside a cell (for example an event
+listener) still ends the cell; the code after it can no longer act on apps or tabs, but
+other side effects, such as file writes, are not prevented.
+
 ## Explicit boundaries
 
 - Codex's in-app browser, MCP Apps panels, and `plugin://` tab mention IDs belong

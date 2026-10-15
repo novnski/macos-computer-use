@@ -63,11 +63,6 @@ final class Feedback: NSObject, NSMenuItemValidation {
     private var recent: [String] = []
     private var activeSessions: [String: String] = [:]
     private var stopHandlers: [String: () -> Void] = [:]
-    private var lastActivity = Date.distantPast
-    private var visibilityTimer: Timer?
-    /// The menu-bar item is shown only while computer use is active (as in the reference app, which
-    /// creates its status item hidden): during an action, shortly after the last one, or while paused.
-    private let activityLinger: TimeInterval = 30
 
     override init() {
         super.init()
@@ -96,14 +91,12 @@ final class Feedback: NSObject, NSMenuItemValidation {
         item.button?.toolTip = "Desktop Use MCP — connected, idle"
         item.isVisible = false
     }
+    /// The menu-bar item is shown only while computer use is active (as in the reference app, which
+    /// creates its status item hidden): for the whole task, from its first action until it ends
+    /// (turn_ended, client exit or Stop), and while paused.
     private func updateVisibility() {
-        let recent = !activeSessions.isEmpty && Date().timeIntervalSince(lastActivity) < activityLinger
-        item.isVisible = paused || drawing.busy || recent
+        item.isVisible = paused || drawing.busy || !activeSessions.isEmpty
         item.button?.image = NSImage(systemSymbolName: paused ? "pause.circle" : "cursorarrow.rays", accessibilityDescription: paused ? "Desktop Use MCP paused" : "Desktop Use MCP active")
-        visibilityTimer?.invalidate()
-        if recent && !paused {
-            visibilityTimer = Timer.scheduledTimer(withTimeInterval: activityLinger - Date().timeIntervalSince(lastActivity) + 0.1, repeats: false) { [weak self] _ in self?.updateVisibility() }
-        }
     }
     @objc private func togglePause() {
         paused.toggle()
@@ -136,7 +129,6 @@ final class Feedback: NSObject, NSMenuItemValidation {
         status.title = "\(app) — \(operation)"
         item.button?.toolTip = "Desktop Use MCP: \(operation) in \(app)"
         drawing.busy = true
-        lastActivity = Date()
         if recent.last != app { recent.append(app); recent = Array(recent.suffix(8)) }
         updateVisibility()
     }

@@ -76,7 +76,10 @@ turn-end event: this explicit signal or client shutdown releases task feedback,
 captures and temporary browser tabs. Existing tabs and marked deliverables stay
 open. The menu-bar icon appears only while computer use is active or paused; use
 it to pause or stop. Pausing ends browser connections; the next browser call after
-Resume reconnects. `js_reset` restarts the JavaScript process. Never replay an input action automatically after a timeout
+Resume reconnects. `js_reset` restarts the JavaScript process. A `js` cell returns
+only after its own code finishes; errors thrown by its timers are reported as
+background errors, and work a cell leaves running after it returns cannot act on
+apps or tabs. Never replay an input action automatically after a timeout
 or disconnected transport.
 
 ## Verify

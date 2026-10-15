@@ -385,6 +385,12 @@ try {
       assert.match(refused, /operator_paused/, "input while paused is refused");
       assert.ok(menu("Resume computer use").pressed, "menu Resume pressed");
       await sleep(600);
+      // A page from the interrupted connection is never used, even through tab.playwright.
+      assert.throws(
+        () => tab.playwright.url(),
+        /interrupted/,
+        "tab.playwright refuses the interrupted page",
+      );
       save = Number(
         (await tab.getAXState({ emit: false, disableDiffing: true })).match(
           /\[(\d+)\] button "Save"/,
@@ -434,6 +440,29 @@ try {
     );
   }
   assert.ok(reconnected, "extension reconnects after the native host exits");
+  // The binding the agent already holds follows the restarted helper (new port and token):
+  // it reads and acts without js_reset, and getTab on the same API returns it.
+  const restartedTree = await tab.getAXState({
+    emit: false,
+    disableDiffing: true,
+  });
+  const restartedSave = Number(
+    restartedTree.match(/\[(\d+)\] button "Save"/)?.[1],
+  );
+  const beforeRestartClick = await count();
+  await tab.click(restartedSave);
+  assert.equal(
+    await count(),
+    beforeRestartClick + 1,
+    "existing binding acts after the helper restarts; nothing replayed",
+  );
+  assert.equal(
+    tab.playwright.url(),
+    targetUrl,
+    "tab.playwright follows the new connection",
+  );
+  const again = await api.getTab({ url: targetUrl }, { browser: browserId });
+  assert.equal(again, tab, "getTab returns the same working binding");
   outcome = "passed";
 } catch (error) {
   failure = error instanceof Error ? error.stack : String(error);

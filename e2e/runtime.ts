@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -44,7 +44,7 @@ try {
   const image = await client.callTool({
     name: "js",
     arguments: {
-      code: 'var png = new Uint8Array(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aE+0AAAAASUVORK5CYII=", "base64")); await nodeRepl.emitImage(png);',
+      code: 'var png = new Uint8Array(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNQSX79HwAEkwJyez9mOgAAAABJRU5ErkJggg==", "base64")); await nodeRepl.emitImage(png);',
     },
   });
   results.push({ image });
@@ -115,7 +115,7 @@ try {
     "console.table works",
   );
   const png =
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aE+0AAAAASUVORK5CYII=";
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNQSX79HwAEkwJyez9mOgAAAABJRU5ErkJggg==";
   const fromBuffer = await run(
     `var b = Buffer.from('${png}','base64'); await nodeRepl.emitImage({ bytes: b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength), mimeType: 'image/jpeg' })`,
   );
@@ -133,6 +133,78 @@ try {
       !notImage.result.content.some((item) => item.type === "image"),
     "non-image bytes are rejected",
   );
+  // An error thrown by a cell's timer must not return the cell while its own code keeps running:
+  // the response comes after the cell's last effect (here a file write).
+  const marker = resolve(directory, "late-write.txt");
+  const timed = await run(
+    `setTimeout(() => { throw new Error("timer-failure") }, 20); await new Promise(r => setTimeout(r, 350)); require("fs").writeFileSync(${JSON.stringify(marker)}, "x"); nodeRepl.write("cell continued")`,
+  );
+  const respondedAt = Date.now();
+  const writtenAt = (await stat(marker)).mtimeMs;
+  assert.ok(
+    timed.result.isError &&
+      timed.text.includes("[background error] Error: timer-failure") &&
+      timed.text.includes("cell continued"),
+    "timer error reported as a background error of the cell",
+  );
+  assert.ok(
+    writtenAt <= respondedAt,
+    "no side effect after the cell's response",
+  );
+  // Work a returned cell left running may not act on apps or tabs.
+  const leftover = resolve(directory, "leftover.txt");
+  await run(
+    `setTimeout(async () => { try { await cua.listApps({ emit: false }); require("fs").writeFileSync(${JSON.stringify(leftover)}, "acted") } catch (error) { require("fs").writeFileSync(${JSON.stringify(leftover)}, String(error.message)) } }, 200); nodeRepl.write("returned")`,
+  );
+  await new Promise((r) => setTimeout(r, 700));
+  assert.match(
+    await readFile(leftover, "utf8"),
+    /background_work_refused/,
+    "a returned cell's timer cannot act",
+  );
+  // Image bytes must form a complete image, not just a recognised signature.
+  const validPng = Buffer.from(png, "base64");
+  const corrupt = Buffer.from(validPng);
+  corrupt[corrupt.length - 20] ^= 0xff;
+  const gif1 = "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAkQBADs=";
+  const rejected: [string, string][] = [
+    ["png-signature", "Buffer.from([137,80,78,71,13,10,26,10])"],
+    [
+      "png-truncated",
+      `Buffer.from('${validPng.subarray(0, 40).toString("base64")}','base64')`,
+    ],
+    ["png-checksum", `Buffer.from('${corrupt.toString("base64")}','base64')`],
+    [
+      "gif-header",
+      "Buffer.from('GIF89a\\x01\\x00\\x01\\x00\\x00\\x00\\x00','latin1')",
+    ],
+    [
+      "jpeg-header",
+      "Buffer.from([0xff,0xd8,0xff,0xe0,0,16,74,70,73,70,0,1,1,0,0,1,0,1,0,0])",
+    ],
+    ["webp-header", "Buffer.from('RIFF\\x24\\x00\\x00\\x00WEBPVP8 ','latin1')"],
+  ];
+  for (const [name, bytes] of rejected) {
+    const result = await run(`await nodeRepl.emitImage(${bytes})`);
+    assert.ok(
+      result.result.isError &&
+        !result.result.content.some((item) => item.type === "image"),
+      `malformed image rejected: ${name}`,
+    );
+  }
+  const accepted = [
+    `Buffer.from('${png}','base64')`,
+    `Buffer.from('${gif1}','base64')`,
+    `require("fs").readFileSync(${JSON.stringify(resolve(root, "dist/extension/icon128.png"))})`,
+  ];
+  for (const bytes of accepted) {
+    const result = await run(`await nodeRepl.emitImage(${bytes})`);
+    assert.ok(
+      !result.result.isError &&
+        result.result.content.some((item) => item.type === "image"),
+      "complete image accepted",
+    );
+  }
   assert.ok(
     (await run("nodeRepl.write(process.execPath)")).text.length > 0,
     "runtime answers after the checks",

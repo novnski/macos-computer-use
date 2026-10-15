@@ -106,6 +106,8 @@ type Connection = {
   page: Page;
   cdp: Pick<CDPSession, "send">;
 };
+const backgroundRefusal =
+  "background_work_refused: the cell that started this work already returned, so it may not act on tabs. Await actions inside a cell.";
 const interrupted =
   "The browser connection closed during this action (computer use was paused or the browser disconnected). Its outcome is unknown: observe the tab before deciding what to do, and do not replay automatically.";
 
@@ -124,14 +126,22 @@ class BrowserTab {
       method: string,
       params: Record<string, unknown>,
     ) => Promise<unknown>,
+    private readonly allowed?: () => boolean,
   ) {
     this.id = info.id;
-    // Follows the current page, which changes when the connection is re-established.
+    // Follows the current page, which changes when the connection is re-established. A page from
+    // an interrupted connection is never used: nothing queued on it may run after a reconnect.
     this.playwright = new Proxy({} as Page, {
       get: (_target, key) => {
-        const page = this.connection?.page;
-        if (!page)
+        const connection = this.connection;
+        if (!connection)
           throw new Error("Tab is not connected; call a tab method first.");
+        if (!connection.browser.isConnected() || connection.page.isClosed())
+          throw new Error(
+            "The tab's browser connection was interrupted (pause or browser helper restart). Call a tab method such as await tab.getAXState() to reconnect, then use tab.playwright again; locators created earlier stay closed and nothing is replayed.",
+          );
+        this.permit();
+        const page = connection.page;
         if (key === "domSnapshot")
           return () => page.locator("body").ariaSnapshot();
         const value = Reflect.get(page, key);
@@ -156,7 +166,11 @@ class BrowserTab {
     }
     return this.connection;
   }
+  private permit() {
+    if (this.allowed && !this.allowed()) throw new Error(backgroundRefusal);
+  }
   private async guard<T>(run: (session: Connection) => Promise<T>): Promise<T> {
+    this.permit();
     const session = await this.session();
     try {
       return await run(session);
@@ -506,6 +520,7 @@ class BrowserTab {
     return this.guard(({ page }) => page.close());
   }
   async markDeliverable() {
+    this.permit();
     await this.control("DesktopUse.markTab", {
       tabId: Number(this.id),
       mode: "deliverable",
@@ -516,6 +531,7 @@ class BrowserTab {
     });
   }
   async markHandoff() {
+    this.permit();
     await this.control("DesktopUse.markTab", {
       tabId: Number(this.id),
       mode: "handoff",
@@ -560,6 +576,7 @@ export class BrowserAPI {
       app?: string;
       name: string;
     }) => Promise<unknown>,
+    private readonly allowed?: () => boolean,
   ) {}
   async listBrowsers(options: Options = {}) {
     const items = (await endpoints()).map((entry) => ({
@@ -661,11 +678,15 @@ export class BrowserAPI {
     const key = `${endpoint.id}:${info.id}`;
     let tab = this.tabs.get(key);
     if (!tab) {
+      // The browser's helper restarts on a new port with a new token; resolve it by the stable
+      // browser ID for every connection and request instead of keeping the first endpoint.
       tab = new BrowserTab(
         info,
-        () => this.connect(endpoint, info),
+        () => this.connect(info),
         this.emit,
-        (method, params) => rpc(endpoint, method, params, info.id),
+        async (method, params) =>
+          rpc(await this.endpoint(info.browserId), method, params, info.id),
+        this.allowed,
       );
       this.tabs.set(key, tab);
     }
@@ -673,10 +694,8 @@ export class BrowserAPI {
     await tab.getAXState({ disableDiffing: true });
     return tab;
   }
-  private async connect(
-    endpoint: Endpoint,
-    info: TabInfo,
-  ): Promise<Connection> {
+  private async connect(info: TabInfo): Promise<Connection> {
+    const endpoint = await this.endpoint(info.browserId);
     const browser = await chromium.connectOverCDP(
       `ws://127.0.0.1:${endpoint.port}/cdp?tabId=${info.id}`,
       {

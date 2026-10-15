@@ -136,6 +136,28 @@ try {
   } finally {
     fixture.kill();
   }
+  // The menu-bar item (and its pause/stop controls) stays for the whole task, including idle
+  // stretches between actions, and goes away when the task ends.
+  const task = new NativeWorker();
+  try {
+    await task.request("browser_activity", { name: "Lifecycle task" });
+    await new Promise((r) => setTimeout(r, 31000));
+    const idle = await task.request("feedback");
+    observations.push({ idleTask: idle });
+    assert.equal(
+      idle.statusItemVisible,
+      true,
+      "item visible 31 s into an idle task",
+    );
+    await task.request("turn_ended");
+    const ended = await task.request("feedback");
+    assert.ok(
+      ended.statusItemVisible === false || Number(ended.activeSessions) > 0,
+      "item hides when the task ends",
+    );
+  } finally {
+    task.close();
+  }
   outcome = "passed";
 } finally {
   await Promise.all(clients.map((client) => client.close()));
