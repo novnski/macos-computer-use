@@ -1,0 +1,30 @@
+{
+  "name": "desktop-use-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone macOS computer use over MCP",
+  "scripts": {
+    "build": "bun scripts/build.ts",
+    "check": "tsc --noEmit && biome check src scripts e2e extension package.json tsconfig.json biome.json",
+    "format": "biome check --write src scripts e2e extension package.json tsconfig.json biome.json",
+    "e2e": "bun e2e/run.ts",
+    "start": "node dist/server.js",
+    "e2e:browser": "bun build e2e/browser.ts --target node --outfile build/browser-e2e.mjs --external playwright-core --external ws && node build/browser-e2e.mjs",
+    "install:browser": "bun scripts/install-browser.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/client": "^2.3.1",
+    "@modelcontextprotocol/server": "^2.3.1",
+    "playwright-core": "^1.64.1",
+    "ws": "^8.22.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.5.15",
+    "@types/bun": "^1.4.3",
+    "@types/chrome": "^0.3.5",
+    "@types/ws": "^8.18.2",
+    "typescript": "^7.0.2"
+  }
+}

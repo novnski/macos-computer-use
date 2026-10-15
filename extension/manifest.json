@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "Desktop Use MCP",
+  "version": "0.1.0",
+  "description": "Connect your browser to your local, independent computer-use MCP server.",
+  "permissions": [
+    "debugger",
+    "tabs",
+    "tabGroups",
+    "storage",
+    "nativeMessaging",
+    "favicon"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Desktop Use MCP — connect browser"
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA6OUaANTAuJRzzwBenMfxejdJ4chdRaWZLppZ4CsV9fQ7jJcFlC4l4Nc6qkspvSgOQsbhtsXYRrhJQ3FGLQnzjHEIvEoGGIzLZJvyolN97T5/ZAr3r2XcV7ZuAJjIH2z9sxB0t6wTmO8YLmYJkCejEvjRaXNjUJaSHWP+omDqUOIPGTDESJhQQgCtkbTpyOpJTvxgP22wNwHwI0vl1lHUM/TiZU57IjP7R8O7cIuRgnK3qPf6+NITUNY2+JhHlqGPTFhfyCPZFxtCwuokrnZy5MBU1DZzhvxnDxR7a1VMmaUq4jOgxf8Zm43FsPCGSZkdiFoEYgr5DVFzpuIycBjqtwIDAQAB"
+}

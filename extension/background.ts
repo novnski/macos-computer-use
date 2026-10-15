@@ -1,0 +1,408 @@
+import {
+  endTask,
+  forgetTab,
+  leaseTab,
+  markTab,
+  refreshBadge,
+  updateCursor,
+} from "./activity";
+
+type Packet = {
+  id?: number;
+  method?: string;
+  params?: Record<string, unknown>;
+  sessionId?: string;
+  result?: unknown;
+  error?: { code: number; message: string };
+};
+let port: chrome.runtime.Port | undefined;
+let connecting = false;
+const attached = new Map<number, Set<string>>();
+const nested = new Map<string, number>();
+const clients = new Set<string>();
+const scopes = new Map<string, Set<number>>();
+const tasks = new Map<string, string>();
+const targetInfo = new Map<number, Record<string, unknown>>();
+let instanceId = "";
+
+function emit(clientId: string, message: Packet) {
+  port?.postMessage({ type: "cdp", clientId, message });
+}
+function target(tab: chrome.tabs.Tab) {
+  return {
+    targetId: String(tab.id),
+    type: "page",
+    title: tab.title ?? "",
+    url: tab.url ?? "",
+    attached: true,
+    canAccessOpener: false,
+    browserContextId: "desktop-default",
+    ...(tab.id === undefined ? {} : targetInfo.get(tab.id)),
+  };
+}
+function resolveTarget(clientId: string, value: unknown): number {
+  const id =
+    [...targetInfo].find(([, info]) => info.targetId === value)?.[0] ??
+    Number(value);
+  if (!Number.isInteger(id) || !scopes.get(clientId)?.has(id))
+    throw new Error("Target is outside the selected tab scope");
+  return id;
+}
+function eligible(tab: chrome.tabs.Tab): boolean {
+  return (
+    tab.id !== undefined && /^(https?:|file:|about:blank)/.test(tab.url ?? "")
+  );
+}
+async function attach(tab: chrome.tabs.Tab, clientId: string) {
+  if (tab.id === undefined) throw new Error("Tab has no ID");
+  if (!scopes.get(clientId)?.has(tab.id))
+    throw new Error("Tab is outside this connection's selected scope");
+  let owners = attached.get(tab.id);
+  if (!owners) {
+    await chrome.debugger.attach({ tabId: tab.id }, "1.3");
+    owners = new Set();
+    attached.set(tab.id, owners);
+    const info = (await chrome.debugger.sendCommand(
+      { tabId: tab.id },
+      "Target.getTargetInfo",
+    )) as { targetInfo: Record<string, unknown> };
+    targetInfo.set(tab.id, info.targetInfo);
+  }
+  if (!owners.has(clientId)) {
+    owners.add(clientId);
+    await leaseTab(tab.id, tasks.get(clientId) ?? clientId);
+    emit(clientId, {
+      method: "Target.attachedToTarget",
+      params: {
+        sessionId: `tab-${tab.id}`,
+        targetInfo: target(tab),
+        waitingForDebugger: false,
+      },
+    });
+  }
+  return `tab-${tab.id}`;
+}
+async function detachClient(clientId: string) {
+  const taskId = tasks.get(clientId);
+  tasks.delete(clientId);
+  clients.delete(clientId);
+  scopes.delete(clientId);
+  if (taskId)
+    setTimeout(() => {
+      if (![...tasks.values()].includes(taskId)) void endTask(taskId);
+    }, 30000);
+  for (const [id, owners] of attached) {
+    owners.delete(clientId);
+    if (!owners.size) {
+      attached.delete(id);
+      await chrome.debugger.detach({ tabId: id }).catch(() => {});
+    }
+  }
+}
+async function command(clientId: string, message: Packet): Promise<unknown> {
+  const params = message.params ?? {};
+  if (message.sessionId) {
+    const top = message.sessionId.startsWith("tab-");
+    const tabId = top
+      ? Number(message.sessionId.slice(4))
+      : nested.get(message.sessionId);
+    if (tabId === undefined || !attached.get(tabId)?.has(clientId))
+      throw new Error("Unknown or detached tab session");
+    const debuggee: chrome.debugger.Debuggee & { sessionId?: string } = top
+      ? { tabId }
+      : { tabId, sessionId: message.sessionId };
+    if (message.method?.startsWith("Input.")) {
+      await leaseTab(tabId, tasks.get(clientId) ?? clientId);
+      if (typeof params.x === "number" && typeof params.y === "number")
+        await updateCursor(
+          tabId,
+          params.x,
+          params.y,
+          params.type === "mousePressed",
+        );
+    }
+    return await chrome.debugger.sendCommand(
+      debuggee,
+      message.method ?? "",
+      params,
+    );
+  }
+  switch (message.method) {
+    case "Browser.getVersion":
+      return {
+        protocolVersion: "1.3",
+        product:
+          navigator.userAgent.match(/Chrome\/[^ ]+/)?.[0] ?? "Chrome/130.0.0.0",
+        revision: "desktop-use-mcp",
+        userAgent: navigator.userAgent,
+        jsVersion: "V8",
+      };
+    case "Browser.getWindowForTarget": {
+      const tab = await chrome.tabs.get(
+        resolveTarget(clientId, params.targetId),
+      );
+      const win = await chrome.windows.get(tab.windowId);
+      return {
+        windowId: tab.windowId,
+        bounds: {
+          left: win.left,
+          top: win.top,
+          width: win.width,
+          height: win.height,
+          windowState: win.state,
+        },
+      };
+    }
+    case "Target.getBrowserContexts":
+      return { browserContextIds: [] };
+    case "Target.getTargetInfo":
+      return params.targetId
+        ? {
+            targetInfo: target(
+              await chrome.tabs.get(resolveTarget(clientId, params.targetId)),
+            ),
+          }
+        : {};
+    case "Target.getTargets":
+      return {
+        targetInfos: (await chrome.tabs.query({}))
+          .filter(
+            (tab) =>
+              eligible(tab) && scopes.get(clientId)?.has(tab.id as number),
+          )
+          .map(target),
+      };
+    case "Target.setDiscoverTargets": {
+      for (const tab of (await chrome.tabs.query({})).filter(
+        (tab) => eligible(tab) && scopes.get(clientId)?.has(tab.id as number),
+      ))
+        emit(clientId, {
+          method: "Target.targetCreated",
+          params: { targetInfo: target(tab) },
+        });
+      return {};
+    }
+    case "Target.setAutoAttach": {
+      clients.add(clientId);
+      for (const tab of (await chrome.tabs.query({})).filter(
+        (tab) => eligible(tab) && scopes.get(clientId)?.has(tab.id as number),
+      )) {
+        await attach(tab, clientId).catch((error) =>
+          port?.postMessage({
+            type: "diagnostic",
+            message: `Cannot attach tab ${tab.id}: ${String(error)}`,
+          }),
+        );
+      }
+      return {};
+    }
+    case "Target.attachToTarget":
+      return {
+        sessionId: await attach(
+          await chrome.tabs.get(resolveTarget(clientId, params.targetId)),
+          clientId,
+        ),
+      };
+    case "Target.createTarget": {
+      const tab = await chrome.tabs.create({
+        url: typeof params.url === "string" ? params.url : "about:blank",
+        active: false,
+      });
+      if (tab.id !== undefined) scopes.get(clientId)?.add(tab.id);
+      await attach(tab, clientId);
+      return { targetId: target(tab).targetId };
+    }
+    case "Target.closeTarget":
+      await chrome.tabs.remove(resolveTarget(clientId, params.targetId));
+      return { success: true };
+    case "Target.activateTarget":
+      await chrome.tabs.update(resolveTarget(clientId, params.targetId), {
+        active: true,
+      });
+      return {};
+    case "Target.detachFromTarget": {
+      const id = Number(String(params.sessionId).replace(/^tab-/, ""));
+      attached.get(id)?.delete(clientId);
+      if (attached.get(id)?.size === 0) {
+        attached.delete(id);
+        await chrome.debugger.detach({ tabId: id });
+      }
+      return {};
+    }
+    case "Browser.close":
+      await detachClient(clientId);
+      return {};
+    case "DesktopUse.listTabs":
+      return { tabs: await chrome.tabs.query({}) };
+    case "DesktopUse.command": {
+      const tabId = Number(params.tabId);
+      if (!scopes.get(clientId)?.has(tabId))
+        throw new Error("Tab outside selected scope");
+      await leaseTab(tabId, tasks.get(clientId) ?? clientId);
+      return chrome.debugger.sendCommand(
+        { tabId },
+        String(params.method),
+        params.params as Record<string, unknown>,
+      );
+    }
+    case "DesktopUse.endTask":
+      await endTask(tasks.get(clientId) ?? clientId);
+      return {};
+    case "DesktopUse.markTab": {
+      const tabId = Number(params.tabId);
+      if (!scopes.get(clientId)?.has(tabId))
+        throw new Error("Tab outside selected scope");
+      if (params.mode !== "deliverable" && params.mode !== "handoff")
+        throw new Error("Unknown mark mode");
+      await markTab(tabId, params.mode);
+      return {};
+    }
+    case "DesktopUse.openTab": {
+      const tab = await chrome.tabs.create({
+        url: typeof params.url === "string" ? params.url : "about:blank",
+        active: params.visible === true,
+      });
+      if (tab.id !== undefined)
+        await leaseTab(
+          tab.id,
+          tasks.get(clientId) ?? clientId,
+          true,
+          typeof params.sessionName === "string"
+            ? params.sessionName
+            : undefined,
+        );
+      return { tab };
+    }
+    default:
+      throw new Error(
+        `Browser-level command not supported by Chrome extension: ${message.method}`,
+      );
+  }
+}
+async function connect() {
+  if (port || connecting) return;
+  connecting = true;
+  try {
+    const stored = await chrome.storage.local.get("instanceId");
+    instanceId =
+      typeof stored.instanceId === "string"
+        ? stored.instanceId
+        : crypto.randomUUID();
+    await chrome.storage.local.set({ instanceId });
+    const connection = chrome.runtime.connectNative("dev.novnski.desktop_use");
+    port = connection;
+    connection.postMessage({
+      type: "hello",
+      instanceId,
+      name: "Chrome",
+      userAgent: navigator.userAgent,
+    });
+    connection.onMessage.addListener(
+      (packet: {
+        type: string;
+        clientId: string;
+        message?: Packet;
+        tabId?: number;
+        taskId?: string;
+      }) => {
+        if (packet.type === "scope") {
+          scopes.set(
+            packet.clientId,
+            new Set(packet.tabId === undefined ? [] : [packet.tabId]),
+          );
+          tasks.set(packet.clientId, packet.taskId ?? packet.clientId);
+          return;
+        }
+        if (packet.type === "disconnect") {
+          void detachClient(packet.clientId);
+          return;
+        }
+        if (packet.type !== "cdp" || !packet.message) return;
+        const message = packet.message;
+        void command(packet.clientId, message).then(
+          (result) =>
+            emit(packet.clientId, {
+              id: message.id,
+              sessionId: message.sessionId,
+              result: result ?? {},
+            }),
+          (error) =>
+            emit(packet.clientId, {
+              id: message.id,
+              sessionId: message.sessionId,
+              error: { code: -32000, message: String(error) },
+            }),
+        );
+      },
+    );
+    connection.onDisconnect.addListener(() => {
+      const error = chrome.runtime.lastError?.message;
+      console.warn("Native host disconnected", error);
+      if (port === connection) port = undefined;
+      for (const id of attached.keys())
+        void chrome.debugger.detach({ tabId: id }).catch(() => {});
+      attached.clear();
+      clients.clear();
+      nested.clear();
+      scopes.clear();
+      void chrome.action.setBadgeText({ text: "OFF" });
+    });
+    await chrome.action.setBadgeText({ text: "ON" });
+    await chrome.action.setBadgeBackgroundColor({ color: "#2463eb" });
+  } finally {
+    connecting = false;
+  }
+}
+chrome.action.onClicked.addListener(() => void connect());
+chrome.runtime.onStartup.addListener(() => void connect());
+chrome.runtime.onInstalled.addListener(() => void connect());
+chrome.debugger.onEvent.addListener((source, method, params) => {
+  if (source.tabId === undefined) return;
+  if (
+    method === "Target.attachedToTarget" &&
+    params &&
+    typeof (params as { sessionId?: string }).sessionId === "string"
+  )
+    nested.set((params as { sessionId: string }).sessionId, source.tabId);
+  for (const clientId of attached.get(source.tabId) ?? [])
+    emit(clientId, {
+      method,
+      params: params as Record<string, unknown>,
+      sessionId: source.sessionId ?? `tab-${source.tabId}`,
+    });
+});
+chrome.debugger.onDetach.addListener((source, reason) => {
+  if (source.tabId === undefined) return;
+  for (const clientId of attached.get(source.tabId) ?? [])
+    emit(clientId, {
+      method: "Target.detachedFromTarget",
+      params: {
+        sessionId: `tab-${source.tabId}`,
+        targetId: String(source.tabId),
+        reason,
+      },
+    });
+  attached.delete(source.tabId);
+});
+chrome.tabs.onUpdated.addListener((id, change, tab) => {
+  if (!eligible(tab)) return;
+  if (change.status === "complete") void refreshBadge(id);
+  for (const clientId of clients) {
+    if (!scopes.get(clientId)?.has(id)) continue;
+    emit(clientId, {
+      method: "Target.targetInfoChanged",
+      params: { targetInfo: target(tab) },
+    });
+    if (!attached.get(id)?.has(clientId))
+      void attach(tab, clientId).catch(() => {});
+  }
+});
+chrome.tabs.onRemoved.addListener((id) => {
+  forgetTab(id);
+  for (const clientId of clients)
+    emit(clientId, {
+      method: "Target.targetDestroyed",
+      params: { targetId: String(id) },
+    });
+});
+void connect();

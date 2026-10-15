@@ -1,0 +1,245 @@
+import { execFile, spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { createConnection, type Socket } from "node:net";
+import { homedir } from "node:os";
+import { resolve } from "node:path";
+import { createInterface } from "node:readline";
+import type { Readable, Writable } from "node:stream";
+import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+
+type Reply = {
+  id: number;
+  ok: boolean;
+  result?: Record<string, unknown>;
+  error?: { code: string; message: string };
+};
+type Transport = { input: Writable; close(): void };
+export class NativeError extends Error {
+  constructor(
+    public code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+export class NativeWorker {
+  private transport?: Transport;
+  private nextId = 0;
+  private queue: Promise<unknown> = Promise.resolve();
+  private pending?: {
+    id: number;
+    resolve: (reply: Record<string, unknown>) => void;
+    reject: (error: Error) => void;
+    timer: ReturnType<typeof setTimeout>;
+  };
+  private install(
+    input: Writable,
+    output: Readable,
+    close: () => void,
+  ): Transport {
+    const transport = { input, close };
+    this.transport = transport;
+    const lines = createInterface({ input: output });
+    lines.on("line", (line) => {
+      if (this.transport !== transport) return;
+      try {
+        const reply = JSON.parse(line) as Reply;
+        const pending = this.pending;
+        if (!pending || pending.id !== reply.id) {
+          this.abort(
+            new NativeError("worker_protocol_error", "Unexpected native reply"),
+          );
+          return;
+        }
+        clearTimeout(pending.timer);
+        this.pending = undefined;
+        if (reply.ok && reply.result) pending.resolve(reply.result);
+        else
+          pending.reject(
+            new NativeError(
+              reply.error?.code ?? "native_error",
+              reply.error?.message ?? "Native request failed",
+            ),
+          );
+      } catch {
+        this.abort(
+          new NativeError(
+            "worker_protocol_error",
+            "Invalid native reply; an in-flight action may have completed",
+          ),
+        );
+      }
+    });
+    output.on("error", (error) => {
+      if (this.transport === transport) this.abort(error);
+    });
+    output.on("close", () => {
+      lines.close();
+      if (this.transport === transport)
+        this.abort(
+          new NativeError(
+            "worker_disconnected",
+            "Native connection closed. Observe before deciding what to do; never replay an uncertain action.",
+          ),
+        );
+    });
+    return transport;
+  }
+  private connect(path: string): Promise<Socket> {
+    return new Promise((resolve, reject) => {
+      const socket = createConnection(path);
+      socket.once("connect", () => {
+        socket.removeListener("error", reject);
+        resolve(socket);
+      });
+      socket.once("error", reject);
+    });
+  }
+  private async start(): Promise<Transport> {
+    if (this.transport) return this.transport;
+    const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
+    const app = resolve(root, "build/Desktop Use Worker.app");
+    const binary = resolve(app, "Contents/MacOS/desktop-use-worker");
+    if (!existsSync(binary))
+      throw new NativeError(
+        "worker_missing",
+        `Run bun run build first. Missing ${binary}`,
+      );
+    if (process.env.DESKTOP_USE_WORKER_MODE === "stdio") {
+      const child = spawn(binary, ["--stdio"], {
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      child.stderr.on("data", (chunk) => process.stderr.write(chunk));
+      const transport = this.install(child.stdin, child.stdout, () => {
+        child.kill("SIGKILL");
+      });
+      child.on("error", (error) => {
+        if (this.transport === transport) this.abort(error);
+      });
+      return transport;
+    }
+    const directory = resolve(homedir(), "Library/Caches/desktop-use-mcp");
+    const path = resolve(directory, "control.sock");
+    try {
+      const socket = await this.connect(path);
+      return this.install(socket, socket, () => socket.destroy());
+    } catch (error) {
+      if (
+        !["ENOENT", "ECONNREFUSED"].includes(
+          (error as NodeJS.ErrnoException).code ?? "",
+        )
+      )
+        throw error;
+    }
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    const lock = resolve(directory, "launch-lock");
+    let owner = false;
+    try {
+      await mkdir(lock, { mode: 0o700 });
+      owner = true;
+      await writeFile(resolve(lock, "pid"), String(process.pid), {
+        mode: 0o600,
+      });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      const pid = Number(
+        await readFile(resolve(lock, "pid"), "utf8").catch(() => "0"),
+      );
+      if (pid > 0) {
+        try {
+          process.kill(pid, 0);
+        } catch (dead) {
+          if ((dead as NodeJS.ErrnoException).code === "ESRCH") {
+            await rm(lock, { recursive: true });
+            return this.start();
+          }
+        }
+      }
+    }
+    try {
+      if (owner) {
+        const metadata = await stat(path).catch(() => null);
+        if (metadata) {
+          if (!metadata.isSocket() || metadata.uid !== process.getuid?.())
+            throw new NativeError(
+              "socket_conflict",
+              "Refusing to replace an unowned local socket path",
+            );
+          await unlink(path);
+        }
+        await promisify(execFile)("/usr/bin/open", [
+          "-g",
+          "-n",
+          app,
+          "--args",
+          "--daemon",
+          path,
+        ]);
+      }
+      const deadline = Date.now() + 10000;
+      while (Date.now() < deadline) {
+        try {
+          const socket = await this.connect(path);
+          return this.install(socket, socket, () => socket.destroy());
+        } catch {
+          await sleep(100);
+        }
+      }
+      throw new NativeError(
+        "worker_start_failed",
+        "The independent Desktop Use Worker app did not start. Launch it from the build folder and check macOS permissions.",
+      );
+    } finally {
+      if (owner) await rm(lock, { recursive: true, force: true });
+    }
+  }
+  private abort(error: Error): void {
+    const transport = this.transport;
+    this.transport = undefined;
+    if (this.pending) {
+      clearTimeout(this.pending.timer);
+      this.pending.reject(error);
+      this.pending = undefined;
+    }
+    transport?.close();
+  }
+  request(
+    method: string,
+    args: Record<string, unknown> = {},
+  ): Promise<Record<string, unknown>> {
+    const operation = this.queue.then(async () => {
+      const transport = await this.start();
+      return new Promise<Record<string, unknown>>((resolve, reject) => {
+        const id = ++this.nextId;
+        const timer = setTimeout(
+          () =>
+            this.abort(
+              new NativeError(
+                "worker_timeout",
+                "Native request timed out. Mutation outcome is unknown; observe again and do not automatically retry.",
+              ),
+            ),
+          Math.max(
+            60000,
+            (Number(args.durationMs) || 0) * (Number(args.count) || 1) + 30000,
+          ),
+        );
+        this.pending = { id, resolve, reject, timer };
+        transport.input.write(
+          `${JSON.stringify({ ...args, id, method })}\n`,
+          (error) => {
+            if (error) this.abort(error);
+          },
+        );
+      });
+    });
+    this.queue = operation.catch(() => {});
+    return operation;
+  }
+  close() {
+    this.abort(new NativeError("server_closed", "MCP server closed"));
+  }
+}

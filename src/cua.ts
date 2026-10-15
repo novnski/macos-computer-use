@@ -1,0 +1,400 @@
+import { BrowserAPI } from "./browser.js";
+
+export type NativeCall = (
+  method: string,
+  args?: Record<string, unknown>,
+) => Promise<Record<string, unknown>>;
+export type Output =
+  | { type: "text"; text: string }
+  | { type: "image"; data: string; mimeType: string };
+type Emit = (item: Output) => void;
+type Options = { emit?: boolean; disableDiffing?: boolean };
+type Vec2 = [number, number];
+type Element = {
+  elementId: string;
+  role: string;
+  title: string;
+  value: string;
+  description: string;
+  actions: string[];
+  depth: number;
+  bounds?: { x: number; y: number; width: number; height: number };
+};
+type Window = {
+  windowId: number;
+  title: string;
+  bounds: { X: number; Y: number; Width: number; Height: number };
+};
+type Observation = {
+  observationId: string;
+  app: { pid: number; bundleId: string; name: string };
+  elements: Element[];
+  windows: Window[];
+  truncated: boolean;
+};
+type ClickOptions = {
+  mouseButton?: "left" | "right" | "middle" | "l" | "r" | "m";
+  clickCount?: number;
+  key?: string;
+  durationMs?: number;
+};
+const aliases: Record<string, string> = {
+  l: "left",
+  r: "right",
+  m: "middle",
+  u: "up",
+  d: "down",
+};
+
+export const documentation = `Computer Use: persistent JavaScript with native macOS apps.
+Start with await cua.getState() or let app = await cua.getApp("App name or bundle ID").
+App methods: getAXState({emit?, disableDiffing?}), getScreenshot({emit?}), getAXStateAndScreenshot(options?), click(elementIndex | [x,y], {mouseButton?, clickCount?, key?, durationMs?}), drag([x,y], [x,y]), scroll(elementIndex | [x,y], direction, pages?), selectText(index,text,{prefix?,suffix?,selectionType?}), setValue(index,value), performSecondaryAction(index,action), typeText(text), pressKey(key,{durationMs?}), paste(text,{format?:"text"|"md"|"html"}).
+Observations emit automatically; pass {emit:false} to read without emitting. Use nodeRepl.write(value) for other output and nodeRepl.emitImage(bytes) for images. Variables persist until js_reset.
+Input defaults to background delivery: it does not raise the app or warp the real mouse. app.activate() explicitly requests foreground mode. app.background() returns to background delivery without raising or hiding windows.
+Native coordinate inputs use the latest window screenshot's pixels (window-relative points before the first screenshot); use numeric AX indices when available. Refresh the screenshot after resizing a window. Verify with getAXState after acting. App-specific unsupported operations throw; never assume a dispatch completed the user's task.
+The menu-bar item shows active/paused state and lets the user pause or stop. A separate visual cursor is click-through and never captures the hardware pointer.`;
+
+export class NativeApp {
+  private observed?: Observation;
+  private previousLines?: string[];
+  private imageSpace?: {
+    windowId: number;
+    width: number;
+    height: number;
+    windowWidth: number;
+    windowHeight: number;
+  };
+  private delivery: "background" | "foreground" = "background";
+
+  constructor(
+    private readonly identity: string,
+    private readonly native: NativeCall,
+    private readonly emit: Emit,
+  ) {}
+
+  private async observe(): Promise<Observation> {
+    this.observed = (await this.native("observe", {
+      app: this.identity,
+    })) as unknown as Observation;
+    return this.observed;
+  }
+  async getAXState(options: Options = {}): Promise<string> {
+    const state = await this.observe();
+    const lines = state.elements.map(
+      (item) =>
+        `${"  ".repeat(item.depth)}[${item.elementId}] ${item.role}${item.title ? ` ${JSON.stringify(item.title)}` : ""}${item.description ? ` description=${JSON.stringify(item.description)}` : ""}${item.value ? ` value=${JSON.stringify(item.value)}` : ""}${item.actions.length ? ` actions=${item.actions.join(",")}` : ""}`,
+    );
+    let text: string;
+    if (this.previousLines && !options.disableDiffing) {
+      const before = new Set(this.previousLines);
+      const after = new Set(lines);
+      const removed = this.previousLines
+        .filter((line) => !after.has(line))
+        .map((line) => `- ${line}`);
+      const added = lines
+        .filter((line) => !before.has(line))
+        .map((line) => `+ ${line}`);
+      text =
+        removed.length || added.length
+          ? `Accessibility changes for ${state.app.name}:\n${[...removed, ...added].join("\n")}`
+          : `No accessibility changes for ${state.app.name}.`;
+    } else
+      text = `${state.app.name} (${state.app.bundleId})\n${lines.join("\n")}`;
+    if (state.truncated)
+      text +=
+        "\n[Tree truncated; use a more specific observation or screenshot.]";
+    this.previousLines = lines;
+    if (options.emit !== false) this.emit({ type: "text", text });
+    return text;
+  }
+  async getScreenshot(options: Options = {}): Promise<Uint8Array> {
+    const state = this.observed ?? (await this.observe());
+    const result = await this.native("screenshot", {
+      app: this.identity,
+      windowId: state.windows[0]?.windowId,
+    });
+    if (typeof result.data !== "string")
+      throw new Error("Screenshot unavailable");
+    const bytes = new Uint8Array(Buffer.from(result.data, "base64"));
+    const image = Buffer.from(bytes);
+    const window = state.windows.find(
+      (window) => window.windowId === result.windowId,
+    );
+    if (window && image.length >= 24)
+      this.imageSpace = {
+        windowId: window.windowId,
+        width: image.readUInt32BE(16),
+        height: image.readUInt32BE(20),
+        windowWidth: window.bounds.Width,
+        windowHeight: window.bounds.Height,
+      };
+    if (options.emit !== false)
+      this.emit({ type: "image", data: result.data, mimeType: "image/png" });
+    return bytes;
+  }
+  async getAXStateAndScreenshot(
+    options: Options = {},
+  ): Promise<{ state: string; screenshot?: Uint8Array }> {
+    const state = await this.getAXState(options);
+    try {
+      return { state, screenshot: await this.getScreenshot(options) };
+    } catch (error) {
+      if (String(error).includes("screen_recording_permission_required"))
+        return { state };
+      throw error;
+    }
+  }
+  private async action(
+    operation: string,
+    args: Record<string, unknown> = {},
+  ): Promise<void> {
+    const before = this.observed;
+    const current = await this.observe();
+    const converted = { ...args };
+    if (args.relativePoint || args.relativeTo) {
+      const window = this.imageSpace
+        ? current.windows.find(
+            (window) => window.windowId === this.imageSpace?.windowId,
+          )
+        : current.windows[0];
+      if (!window)
+        throw new Error(
+          "Screenshot window is no longer available; get a fresh screenshot.",
+        );
+      if (
+        this.imageSpace &&
+        (Math.abs(window.bounds.Width - this.imageSpace.windowWidth) > 1 ||
+          Math.abs(window.bounds.Height - this.imageSpace.windowHeight) > 1)
+      )
+        throw new Error(
+          "Window resized; get a fresh screenshot before coordinate input.",
+        );
+      const sx = this.imageSpace
+        ? this.imageSpace.width / window.bounds.Width
+        : 1;
+      const sy = this.imageSpace
+        ? this.imageSpace.height / window.bounds.Height
+        : 1;
+      const point = (value: unknown) => {
+        const [x, y] = value as Vec2;
+        if (!Number.isFinite(x) || !Number.isFinite(y))
+          throw new TypeError("Finite coordinates are required");
+        return [window.bounds.X + x / sx, window.bounds.Y + y / sy];
+      };
+      if (args.relativePoint) {
+        const [x, y] = point(args.relativePoint);
+        converted.x = x;
+        converted.y = y;
+        delete converted.relativePoint;
+      }
+      if (args.relativeTo) {
+        const [x, y] = point(args.relativeTo);
+        converted.to_x = x;
+        converted.to_y = y;
+        delete converted.relativeTo;
+      }
+    }
+    if (args.elementId !== undefined && before && before !== current) {
+      const old = before.elements.find(
+        (item) => item.elementId === String(args.elementId),
+      );
+      const fresh = current.elements.find(
+        (item) => item.elementId === String(args.elementId),
+      );
+      if (
+        !old ||
+        !fresh ||
+        old.role !== fresh.role ||
+        old.title !== fresh.title
+      ) {
+        throw new Error(
+          "Element changed after the preceding action. Call getAXState and choose a fresh index.",
+        );
+      }
+    }
+    await this.native("act", {
+      ...converted,
+      observationId: current.observationId,
+      operation,
+      delivery: this.delivery,
+    });
+  }
+  private target(value: number | Vec2): Record<string, unknown> {
+    if (Array.isArray(value)) {
+      if (value.length !== 2 || !value.every(Number.isFinite))
+        throw new TypeError("Expected [x,y] with finite coordinates");
+      return { relativePoint: value };
+    }
+    if (!Number.isInteger(value))
+      throw new TypeError("Expected an integer element index");
+    return { elementId: String(value) };
+  }
+  click(target: number | Vec2, options: ClickOptions = {}): Promise<void> {
+    return this.action("click", {
+      ...this.target(target),
+      button:
+        aliases[options.mouseButton ?? ""] ?? options.mouseButton ?? "left",
+      count: options.clickCount ?? 1,
+      key: options.key,
+      durationMs: options.durationMs,
+    });
+  }
+  drag(from: Vec2, to: Vec2): Promise<void> {
+    return this.action("drag", {
+      ...this.target(from),
+      relativeTo: to,
+    });
+  }
+  scroll(target: number | Vec2, direction: string, pages = 1): Promise<void> {
+    if (typeof pages !== "number" || !Number.isFinite(pages) || pages <= 0)
+      throw new TypeError(
+        "macOS scroll accepts a positive page count, not pixels",
+      );
+    const normalized = aliases[direction] ?? direction;
+    if (!["up", "down", "left", "right"].includes(normalized))
+      throw new TypeError("Invalid scroll direction");
+    const item =
+      typeof target === "number"
+        ? this.observed?.elements.find(
+            (item) => item.elementId === String(target),
+          )
+        : undefined;
+    const dimension = ["up", "down"].includes(normalized)
+      ? item?.bounds?.height
+      : item?.bounds?.width;
+    return this.action("scroll", {
+      ...this.target(target),
+      direction: normalized,
+      amount: Math.max(1, Math.round((dimension ?? 500) * pages)),
+    });
+  }
+  selectText(
+    index: number,
+    text: string,
+    options: {
+      prefix?: string;
+      suffix?: string;
+      selectionType?: "text" | "cursor_before" | "cursor_after";
+    } = {},
+  ): Promise<void> {
+    return this.action("select_text", {
+      ...this.target(index),
+      text,
+      prefix: options.prefix,
+      suffix: options.suffix,
+      selection: options.selectionType ?? "text",
+    });
+  }
+  setValue(index: number, value: string): Promise<void> {
+    return this.action("set_value", { ...this.target(index), text: value });
+  }
+  performSecondaryAction(index: number, action: string): Promise<void> {
+    return this.action("secondary_action", { ...this.target(index), action });
+  }
+  typeText(text: string): Promise<void> {
+    return this.action("type_text", { text });
+  }
+  pressKey(key: string, options: { durationMs?: number } = {}): Promise<void> {
+    return this.action("press_key", { key, durationMs: options.durationMs });
+  }
+  paste(
+    text: string,
+    options: { format?: "text" | "md" | "html" } = {},
+  ): Promise<void> {
+    return this.action("paste", { text, format: options.format ?? "text" });
+  }
+  async activate(): Promise<void> {
+    await this.native("activate_app", { app: this.identity });
+    this.delivery = "foreground";
+  }
+  background(): void {
+    this.delivery = "background";
+  }
+}
+
+export function createCua(native: NativeCall, emit: Emit) {
+  const browser = new BrowserAPI(emit, (input) =>
+    native("browser_activity", input),
+  );
+  const apps = new Map<string, NativeApp>();
+  let documented = false;
+  const docs = () => {
+    if (!documented) {
+      emit({ type: "text", text: documentation });
+      documented = true;
+    }
+  };
+  async function listApps(options: Options = {}) {
+    const result = await native("list_apps");
+    const apps = (
+      result.apps as {
+        bundleId: string;
+        name: string;
+        isRunning: boolean;
+        pid: number;
+      }[]
+    ).map((item) => ({
+      id: item.bundleId || String(item.pid),
+      displayName: item.name,
+      isRunning: item.isRunning,
+    }));
+    if (options.emit !== false)
+      emit({ type: "text", text: JSON.stringify(apps) });
+    return apps;
+  }
+  return {
+    computer: {
+      target: "mac",
+      launch_app: async (input: { app: string }) => {
+        await native("start_app", input);
+      },
+    },
+    async getState(options: Options = {}) {
+      docs();
+      const state = {
+        apps: await listApps({ emit: false }),
+        browsers: await Promise.all(
+          (await browser.listBrowsers({ emit: false })).map(async (item) => ({
+            ...item,
+            tabs: await browser.listTabs({ browser: item.id, emit: false }),
+          })),
+        ),
+      };
+      if (options.emit !== false)
+        emit({ type: "text", text: JSON.stringify(state) });
+      return state;
+    },
+    async initialize() {
+      return this.getState();
+    },
+    async rewriteDocumentation() {
+      emit({ type: "text", text: documentation });
+    },
+    listApps,
+    async getApp(identity: string) {
+      if (typeof identity !== "string")
+        throw new TypeError(
+          "On macOS getApp accepts an app name, path, or bundle ID",
+        );
+      docs();
+      let binding = apps.get(identity);
+      if (!binding) {
+        binding = new NativeApp(identity, native, emit);
+        apps.set(identity, binding);
+      }
+      try {
+        await binding.getAXState({ disableDiffing: true });
+      } catch (error) {
+        if (!String(error).includes("app_not_running")) throw error;
+        await native("start_app", { app: identity });
+        await binding.getAXState({ disableDiffing: true });
+      }
+      return binding;
+    },
+    listBrowsers: browser.listBrowsers.bind(browser),
+    listTabs: browser.listTabs.bind(browser),
+    getBrowser: browser.getBrowser.bind(browser),
+    getTab: browser.getTab.bind(browser),
+    createBrowserTab: browser.createBrowserTab.bind(browser),
+  };
+}

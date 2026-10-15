@@ -1,0 +1,69 @@
+import AppKit
+import Foundation
+import Darwin
+
+final class NativeDaemon {
+    let path: String
+    let feedback = Feedback()
+    let userInput = UserInputMonitor()
+    private var listener: Int32 = -1
+    init(path: String) { self.path = path }
+    func start() throws {
+        listener = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard listener >= 0 else { try fail("socket_failed", "Cannot create local socket") }
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+        let bytes = Array(path.utf8) + [0]
+        guard bytes.count <= MemoryLayout.size(ofValue: address.sun_path) else { try fail("socket_path_too_long", "Local socket path is too long") }
+        withUnsafeMutableBytes(of: &address.sun_path) { destination in destination.copyBytes(from: bytes) }
+        let bound = withUnsafePointer(to: &address) { pointer in pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(listener, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }
+        guard bound == 0 else { close(listener); try fail("socket_busy", "A native worker is already listening or its socket needs cleanup") }
+        chmod(path, 0o600)
+        guard listen(listener, 16) == 0 else { try fail("socket_listen_failed", "Cannot listen on local socket") }
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+            while true {
+                let client = accept(listener, nil, nil)
+                if client < 0 { break }
+                var uid: uid_t = 0; var gid: gid_t = 0
+                guard getpeereid(client, &uid, &gid) == 0, uid == getuid() else { close(client); continue }
+                var enabled: Int32 = 1
+                setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &enabled, socklen_t(MemoryLayout<Int32>.size))
+                DispatchQueue.global(qos: .userInitiated).async { [self] in serve(client) }
+            }
+        }
+    }
+    private func serve(_ client: Int32) {
+        let worker = DispatchQueue.main.sync { Worker(feedback: feedback, userInput: userInput) }
+        worker.isCancelled = {
+            var byte: UInt8 = 0
+            return recv(client, &byte, 1, MSG_PEEK | MSG_DONTWAIT) == 0
+        }
+        defer { close(client); DispatchQueue.main.async { worker.dispose() } }
+        var pending = Data()
+        var bytes = [UInt8](repeating: 0, count: 8192)
+        while true {
+            let count = Darwin.read(client, &bytes, bytes.count)
+            if count <= 0 { break }
+            pending.append(contentsOf: bytes.prefix(count))
+            if pending.count > 1_000_000 { break }
+            while let newline = pending.firstIndex(of: 10) {
+                let line = String(decoding: pending[..<newline], as: UTF8.self)
+                pending.removeSubrange(...newline)
+                let output = DispatchQueue.main.sync { WorkerMain.response(line, worker: worker) } + Data([10])
+                let written = output.withUnsafeBytes { pointer -> Bool in
+                    guard let base = pointer.baseAddress else { return false }
+                    var offset = 0
+                    while offset < output.count {
+                        let count = Darwin.write(client, base.advanced(by: offset), output.count - offset)
+                        if count <= 0 { return false }
+                        offset += count
+                    }
+                    return true
+                }
+                if !written { return }
+            }
+        }
+    }
+    deinit { if listener >= 0 { close(listener) }; unlink(path) }
+}
