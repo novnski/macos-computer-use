@@ -92,6 +92,87 @@ Remaining limit: an error from a non-timer callback inside a cell (for example a
 listener) still ends the cell; the code after it can no longer act on apps or tabs, but
 other side effects, such as file writes, are not prevented.
 
+Fourth pass (after an independent review of e232c55, which showed that the third pass's
+guard did not cover saved Playwright objects or tab creation, verified by `e2e:browser`
+and `e2e:runtime`):
+
+- The late-work guard is checked at every call, not when an object is obtained. Each
+  Playwright object a cell receives (page members, locators including saved ones and
+  `all()` results, frames, keyboard, handles, saved methods) checks that its cell is
+  still running; a later running cell may keep using the same objects. Handlers
+  registered with `on`, `route`, `waitForEvent` and similar run in the registering
+  cell's context and receive guarded objects, so they cannot act once that cell
+  returned. Register handlers in the cell whose actions trigger the events: a dialog
+  handler left from an earlier cell cannot accept the dialog, so the page waits.
+- `createBrowserTab` is refused before the tab is opened; a tab action that had to
+  reconnect checks again before acting.
+- `emitImage` bounds the decoded PNG size from the header before allocating anything
+  proportional to the image. JPEG needs frame components, the quantization tables they
+  use and scans with data through EOI; GIF needs a color table, an LZW code size of 2–8
+  and data for every image; WebP needs a valid VP8/VP8L bitstream header (animations
+  also need an ANIM chunk and an image in every frame).
+
+Limits recorded at the fourth review (resolved items are identified below):
+
+- Compressed pixel data (JPEG entropy-coded data, GIF LZW, VP8/VP8L) is not decoded: a
+  structurally complete image whose compressed data is corrupt is accepted. A GIF without
+  its trailer is rejected, although some decoders display one.
+- The guard is not a sandbox. Cell code has full Node access: after a non-timer
+  callback error the cell's continuing code can still write files, and code could
+  open its own connections (for example its own CDP client), which bypass `cua`.
+- At this review point, the check ran only when a call started. The feature pass below
+  now drains issued calls before returning either success or error; timeout still has an
+  explicitly uncertain outcome.
+- This review found that a second CDP client did not learn existing execution contexts.
+  The feature pass below fixes context replay, including deduplication and expiry on
+  navigation, Pause/Resume, and helper restart.
+
+## Feature sweep additions (2026-10-16)
+
+The full local audit is `research/feature-audit-20261015/REPORT.md`; its ledger
+contains 220 API/contract rows and distinguishes portable additions from host-only,
+partial and unverified behavior. The public contracts are in
+[BROWSER-API.md](BROWSER-API.md).
+
+- Browser/user tab collections, history, session naming, clipboard, visible DOM,
+  coordinate controls, current dialogs, logs and capability discovery are present.
+  Point inspection, annotated screenshots and bounded media exports are included.
+- The evaluator and native/browser service run in separate Node processes. Remote
+  handles retain object identity; callbacks retain their originating cell. Issued
+  calls and Promise-valued image emissions settle on success and error. Reset
+  terminates both children. Common synchronous event metadata remains usable.
+- Clipboard operations use a signed, independent AppKit helper without activating
+  a browser tab. The E2E test round-trips text, HTML and PNG and restores the original
+  clipboard. Selected-tab authorization and the operator Pause check precede dispatch.
+- Dialog-opening actions report `dialog_pending`; the next cell can inspect and
+  resolve the current dialog without replay. Closed/stale dialog tokens are rejected.
+- CDP context inventory is validated and deduplicated for each client. Tab-close
+  events use protocol target IDs and close the corresponding Playwright page.
+
+Verification:
+
+- `artifacts/surfaces-1792103350237/result.json`: 47 MCP calls; browser inventory,
+  object/service bindings, unawaited work, callback metadata, DOM and stale IDs,
+  log filters, media bytes, dialogs, CDP cursors, viewport/history, typed clipboard,
+  screenshots and tab creation/close. `surfaces.png` is the final fixture image.
+- `artifacts/browser-2026-10-15T22-29-16-728Z/result.json`: existing browser regression,
+  including Pause/Resume, saved object and callback guards, cleanup and helper restart.
+- `artifacts/e2e-2026-10-15T22-26-23-524Z/result.json`: 77 native records, with the
+  worker launched from this project's build bundle (`a09a647d293eee3f`) and both live
+  macOS grants true. The worker was restarted only after confirming zero active
+  sessions; an earlier process kept running across repeated rebuilds and returned
+  empty AX trees despite its permission-status response. A fresh process passed.
+- `artifacts/runtime-1792103477416/result.json`: runtime regression plus output
+  draining, named output replacement, distinct evaluator/service PIDs and proof that
+  reset terminates both old children before starting a fresh evaluator.
+
+Remaining limits from the full audit include physical-user-intervention/requery
+semantics, paired native state/image coherence, native pasteboard-read acknowledgement,
+custom reference REPL lexical semantics, provider-dependent content exports and
+browser-native download/file-chooser validation. The reference's host approval,
+lock-screen, optional audio, IAB/MCP Apps and adjacent Calendar/Messages/Skysight
+services are not advertised as portable implementations.
+
 ## Explicit boundaries
 
 - Codex's in-app browser, MCP Apps panels, and `plugin://` tab mention IDs belong
@@ -121,3 +202,18 @@ other side effects, such as file writes, are not prevented.
   menu-click pause/resume path still needs a dedicated interaction regression.
 - The signed build is suitable for this Mac's local installation. Public
   distribution still requires an appropriate Developer ID/notarization workflow.
+
+## Live activation follow-up (2026-10-16)
+
+The restarted Claude session reports Desktop Use connected with 18 tools, and the
+installed Chrome extension was reloaded. The normal-profile live run passed 41
+recorded steps with clipboard restoration and all pre-existing tabs preserved
+(`artifacts/live-activation-20261016/result.json`). The run found one additional
+missing reference behavior: focus emulation on debugger attachment. It is now
+implemented, rebuilt and verified by both the browser regression suite and the
+live run. Native input code was unchanged in this follow-up.
+
+The live report also records the protected 1Password-frame interruption and
+Executor's per-call stdio state loss. The successful fixture opted only its dummy
+input out of password-manager autofill. These limits remain separate from the
+passing feature checks; no global password-manager setting was changed.

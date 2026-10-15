@@ -6,6 +6,7 @@ import type { NativeWorker } from "./native.js";
 
 export class CuaRepl {
   private child?: ChildProcess;
+  private service?: ChildProcess;
   private nextId = 0;
   private afterReset = false;
   private lastError = "";
@@ -32,10 +33,96 @@ export class CuaRepl {
           PATH: process.env.PATH,
           HOME: process.env.HOME,
           LANG: "en_US.UTF-8",
+          TMPDIR: process.env.TMPDIR,
           DESKTOP_USE_TASK_ID: taskId,
         },
       },
     );
+    const service = fork(
+      fileURLToPath(new URL("./service-worker.js", import.meta.url)),
+      [],
+      {
+        execPath:
+          process.env.DESKTOP_USE_NODE_PATH ??
+          (process.versions.bun ? "node" : process.execPath),
+        stdio: ["ignore", "pipe", "pipe", "ipc"],
+        env: {
+          PATH: process.env.PATH,
+          HOME: process.env.HOME,
+          LANG: "en_US.UTF-8",
+          TMPDIR: process.env.TMPDIR,
+          DESKTOP_USE_TASK_ID: taskId,
+          DESKTOP_USE_ARTIFACT_DIR: process.env.DESKTOP_USE_ARTIFACT_DIR,
+        },
+      },
+    );
+    this.service = service;
+    service.stdout?.on("data", (chunk) => process.stderr.write(chunk));
+    service.stderr?.on("data", (chunk) => process.stderr.write(chunk));
+    service.on(
+      "message",
+      (packet: {
+        type: string;
+        id: number;
+        execId: number;
+        method?: string;
+        args?: Record<string, unknown>;
+      }) => {
+        if (this.service !== service) return;
+        if (packet.type === "native" && packet.method) {
+          if (this.pending?.id !== packet.execId) {
+            service.send({
+              type: "native_result",
+              id: packet.id,
+              ok: false,
+              error: "background_work_refused: originating cell has ended",
+            });
+            return;
+          }
+          void this.native.request(packet.method, packet.args).then(
+            (result) => {
+              if (service.connected)
+                service.send({
+                  type: "native_result",
+                  id: packet.id,
+                  ok: true,
+                  result,
+                });
+            },
+            (error) => {
+              if (service.connected)
+                service.send({
+                  type: "native_result",
+                  id: packet.id,
+                  ok: false,
+                  error: `${error.code ?? "native_error"}: ${error.message}`,
+                });
+            },
+          );
+        } else if (
+          (packet.type === "service_callback" ||
+            this.pending?.id === packet.execId) &&
+          child.connected
+        )
+          child.send(packet);
+        else if (packet.type === "service_callback" && service.connected)
+          service.send({
+            type: "service_callback_result",
+            id: packet.id,
+            execId: packet.execId,
+            error: "background_work_refused: originating cell has ended",
+          });
+      },
+    );
+    service.on("error", (error) =>
+      this.stop(`Computer-use service error: ${error.message}`),
+    );
+    service.on("exit", () => {
+      if (this.service === service)
+        this.stop(
+          "Computer-use service exited; in-flight action outcome is unknown. Observe before retrying.",
+        );
+    });
     this.child = child;
     this.afterReset = false;
     this.lastError = "";
@@ -59,31 +146,29 @@ export class CuaRepl {
         isError?: boolean;
       }) => {
         if (this.child !== child) return;
-        if (message.type === "native" && message.method) {
-          void this.native.request(message.method, message.args).then(
-            (result) => {
-              if (child.connected)
-                child.send({
-                  type: "native_result",
-                  id: message.id,
-                  ok: true,
-                  result,
-                });
-            },
-            (error) => {
-              if (child.connected)
-                child.send({
-                  type: "native_result",
-                  id: message.id,
-                  ok: false,
-                  error: `${error.code ?? "native_error"}: ${error.message}`,
-                });
-            },
-          );
+        if (
+          message.type === "service_call" ||
+          message.type === "service_callback_result"
+        ) {
+          const packet = message as typeof message & { execId: number };
+          if (
+            (message.type === "service_callback_result" ||
+              this.pending?.id === packet.execId) &&
+            service.connected
+          )
+            service.send(message);
+          else if (child.connected)
+            child.send({
+              type: "service_result",
+              id: message.id,
+              execId: packet.execId,
+              error: "background_work_refused: originating cell has ended",
+            });
         } else if (
           message.type === "result" &&
           this.pending?.id === message.id
         ) {
+          service.send({ type: "end", id: message.id });
           clearTimeout(this.pending.timer);
           this.pending.resolve({
             content: message.content ?? [],
@@ -122,6 +207,7 @@ export class CuaRepl {
             Math.min(timeout, 2 ** 31 - 1),
           );
           this.pending = { id, resolve, timer };
+          this.service?.send({ type: "begin", id });
           child.send({ type: "eval", id, code });
         }),
     );
@@ -148,6 +234,9 @@ export class CuaRepl {
     const child = this.child;
     this.child = undefined;
     child?.kill("SIGKILL");
+    const service = this.service;
+    this.service = undefined;
+    service?.kill("SIGKILL");
     if (this.pending) {
       clearTimeout(this.pending.timer);
       this.pending.resolve({

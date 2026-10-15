@@ -9,7 +9,8 @@
     "tabGroups",
     "storage",
     "nativeMessaging",
-    "favicon"
+    "favicon",
+    "history"
   ],
   "background": {
     "service_worker": "background.js",

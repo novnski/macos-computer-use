@@ -38,3 +38,22 @@ bridges that error path into MCP and is exercised through a real MCP client.
 Runtime independence is a hard constraint. The implementation imports public
 platform frameworks, Node/Bun packages and its own sources; it never starts or
 connects to the reference service.
+
+## Feature sweep and independent additions, 2026-10-16
+
+The expanded local audit is in `research/feature-audit-20261015/REPORT.md`, with
+a machine-readable feature ledger, source/binary provenance, decompilation
+indexes, failed-function assembly fallbacks and repeatable scripts. It covers
+seven executable components, four shipped JavaScript packages, installed
+extension versions and selected host modules. The embedded Node REPL JavaScript
+was extracted as source, with binary offsets and hashes, and used to understand
+the execution boundary and completion lifecycle.
+
+The portable additions are independent implementations described in
+[BROWSER-API.md](BROWSER-API.md). Research inputs remain ignored and are neither
+imported nor included in the build. Decompiler output, public API presence and
+passing fixture tests establish different kinds of evidence; the ledger keeps
+their limits separate. Native user-intervention handling, coherent paired
+state/screenshot capture, pasteboard-read acknowledgement, host approval policy,
+audio and lock-screen integrations are explicitly accounted for without a blanket
+parity claim.

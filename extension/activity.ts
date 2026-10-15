@@ -12,6 +12,21 @@ type OwnedTab = {
 const tabs = new Map<number, OwnedTab>();
 const groups = new Map<string, number>();
 const iconCache = new Map<number, string>();
+const names = new Map<string, string>();
+
+export function ownedTabs(taskId: string) {
+  return [...tabs]
+    .filter(([, tab]) => tab.owners.has(taskId))
+    .map(([id]) => id);
+}
+export async function nameTask(taskId: string, name: string) {
+  names.set(taskId, name);
+  await Promise.all(
+    [...groups]
+      .filter(([key]) => key.startsWith(`${taskId}:`))
+      .map(([, id]) => chrome.tabGroups.update(id, { title: `↖ ${name}` })),
+  );
+}
 
 function renderFeedback(
   mode: "active" | "deliverable" | "handoff" | "clear",
@@ -179,7 +194,7 @@ export async function leaseTab(
       : await chrome.tabs.group({ tabIds: tabId, groupId: group });
   groups.set(key, group);
   await chrome.tabGroups.update(group, {
-    title: `↖ ${label}`,
+    title: `↖ ${names.get(taskId) ?? label}`,
     color: "blue",
     collapsed: false,
   });

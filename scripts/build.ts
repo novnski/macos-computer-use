@@ -125,6 +125,7 @@ const result = await Bun.build({
   entrypoints: [
     resolve(root, "src/server.ts"),
     resolve(root, "src/repl-worker.ts"),
+    resolve(root, "src/service-worker.ts"),
     resolve(root, "src/browser-host.ts"),
   ],
   outdir: resolve(root, "dist"),
@@ -156,4 +157,28 @@ await copyFile(
   resolve(root, "extension/setup.html"),
   resolve(root, "dist/extension/setup.html"),
 );
-console.log("Built standalone worker and MCP server.");
+
+await run([
+  "xcrun",
+  "swiftc",
+  "-parse-as-library",
+  "-O",
+  "-framework",
+  "AppKit",
+  "-framework",
+  "UniformTypeIdentifiers",
+  "native/Clipboard.swift",
+  "-o",
+  resolve(root, "dist/clipboard-bridge"),
+]);
+await run([
+  "codesign",
+  "--force",
+  "--sign",
+  identity,
+  "--timestamp=none",
+  "--identifier",
+  "dev.novnski.desktop-use.clipboard",
+  resolve(root, "dist/clipboard-bridge"),
+]);
+console.log("Built standalone worker, clipboard bridge and MCP server.");

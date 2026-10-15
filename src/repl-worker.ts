@@ -2,22 +2,21 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { Console } from "node:console";
 import type { Domain } from "node:domain";
 import { readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import repl from "node:repl";
 import { PassThrough, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { inspect } from "node:util";
-import { createCua, documentation, type Output } from "./cua.js";
+import { documentation, type Output } from "./cua.js";
 import { validateImage } from "./images.js";
+import {
+  type CallbackCall,
+  ServiceClient,
+  type ServiceReply,
+} from "./service-rpc.js";
 
 let output: Output[] = [];
-let requestId = 0;
-const pending = new Map<
-  number,
-  {
-    resolve: (value: Record<string, unknown>) => void;
-    reject: (reason: Error) => void;
-  }
->();
+const namedOutput = new Map<string, number>();
 const evaluation = new AsyncLocalStorage<number>();
 let active:
   | {
@@ -56,22 +55,30 @@ const fromCurrentCell = () => {
   const origin = evaluation.getStore();
   return origin === undefined || origin === active?.id;
 };
-const cua = createCua(
-  (method, args = {}) =>
-    fromCurrentCell()
-      ? new Promise((resolve, reject) => {
-          const id = ++requestId;
-          pending.set(id, { resolve, reject });
-          process.send?.({ type: "native", id, method, args });
-        })
-      : Promise.reject(
-          new Error(
-            "background_work_refused: the cell that started this work already returned, so it may not act on apps or tabs. Await actions inside a cell.",
-          ),
-        ),
-  emit,
-  fromCurrentCell,
+// A scheduled callback (timer, browser event handler) that throws must not end the cell while the
+// cell's own code keeps running (and acting) after its error was returned; report it instead.
+function guarded(callback: unknown) {
+  return typeof callback !== "function"
+    ? callback
+    : function (this: unknown, ...args: unknown[]) {
+        try {
+          const result = callback.apply(this, args);
+          if (
+            typeof (result as Promise<unknown> | undefined)?.then === "function"
+          )
+            (result as Promise<unknown>).then(undefined, background);
+          return result;
+        } catch (error) {
+          background(error);
+        }
+      };
+}
+const service = new ServiceClient(
+  (message) => process.send?.(message),
+  () => (fromCurrentCell() ? active?.id : undefined),
+  (id, fn) => evaluation.run(id, fn),
 );
+const cua = service.cua;
 function createRuntime() {
   const server = repl.start({
     input: new PassThrough(),
@@ -94,24 +101,6 @@ const runtime = createRuntime();
 let needsDocumentation = process.argv.includes("--after-reset");
 function installContext() {
   runtime.context.cua = cua;
-  // A scheduled callback that throws must not end the cell while the cell's own code keeps
-  // running (and acting) after its error was returned; report it as a background error instead.
-  const guarded = (callback: unknown) =>
-    typeof callback !== "function"
-      ? callback
-      : function (this: unknown, ...args: unknown[]) {
-          try {
-            const result = callback.apply(this, args);
-            if (
-              typeof (result as Promise<unknown> | undefined)?.then ===
-              "function"
-            )
-              (result as Promise<unknown>).then(undefined, background);
-            return result;
-          } catch (error) {
-            background(error);
-          }
-        };
   for (const name of ["setTimeout", "setInterval", "setImmediate"] as const) {
     const schedule = globalThis[name] as (...values: unknown[]) => unknown;
     runtime.context[name] = (callback: unknown, ...rest: unknown[]) =>
@@ -120,64 +109,99 @@ function installContext() {
   runtime.context.queueMicrotask = (callback: unknown) =>
     queueMicrotask(guarded(callback) as () => void);
   runtime.context.nodeRepl = {
-    write(value: unknown) {
-      emit({
+    cwd: process.cwd(),
+    homeDir: process.env.HOME ?? null,
+    tmpDir: tmpdir(),
+    env: Object.freeze(
+      Object.fromEntries(
+        ["PATH", "HOME", "LANG", "TMPDIR"].flatMap((key) =>
+          process.env[key] === undefined ? [] : [[key, process.env[key]]],
+        ),
+      ),
+    ),
+    requestMeta: null,
+    write(value: unknown, itemId?: string) {
+      if (!active || !fromCurrentCell())
+        throw new Error(
+          "background_work_refused: output belongs to an expired cell",
+        );
+      if (itemId !== undefined && (typeof itemId !== "string" || !itemId))
+        throw new TypeError("Output item ID must be a nonempty string");
+      const item: Output = {
         type: "text",
         text:
           typeof value === "string"
             ? value
             : inspect(value, { depth: 8, maxArrayLength: 200 }),
-      });
+      };
+      const previous =
+        itemId === undefined ? undefined : namedOutput.get(itemId);
+      if (previous !== undefined) output[previous] = item;
+      else {
+        if (itemId !== undefined) namedOutput.set(itemId, output.length);
+        emit(item);
+      }
     },
-    async emitImage(
-      value:
+    emitImage(
+      input:
         | Uint8Array
         | ArrayBuffer
         | string
-        | { bytes: Uint8Array | ArrayBuffer; mimeType?: string },
+        | { bytes: Uint8Array | ArrayBuffer; mimeType?: string }
+        | PromiseLike<unknown>,
     ) {
-      let bytes: Uint8Array;
-      if (typeof value === "string") {
-        if (value.startsWith("file:"))
-          bytes = await readFile(fileURLToPath(value));
-        else {
-          const match = value.match(/^data:image\/[a-z+.-]+;base64,([\s\S]+)$/);
-          if (!match)
-            throw new TypeError(
-              "emitImage expects image bytes or a data/file URL",
+      return service.track(async () => {
+        const value = (await input) as
+          | Uint8Array
+          | ArrayBuffer
+          | string
+          | { bytes: Uint8Array | ArrayBuffer; mimeType?: string };
+        let bytes: Uint8Array;
+        if (typeof value === "string") {
+          if (value.startsWith("file:"))
+            bytes = await readFile(fileURLToPath(value));
+          else {
+            const match = value.match(
+              /^data:image\/[a-z+.-]+;base64,([\s\S]+)$/,
             );
-          bytes = Buffer.from(match[1], "base64");
+            if (!match)
+              throw new TypeError(
+                "emitImage expects image bytes or a data/file URL",
+              );
+            bytes = Buffer.from(match[1], "base64");
+          }
+        } else {
+          const source =
+            ArrayBuffer.isView(value) || isArrayBuffer(value)
+              ? value
+              : value?.bytes;
+          if (ArrayBuffer.isView(source))
+            bytes = new Uint8Array(
+              source.buffer,
+              source.byteOffset,
+              source.byteLength,
+            );
+          else if (isArrayBuffer(source)) bytes = new Uint8Array(source);
+          else
+            throw new TypeError(
+              "emitImage expects bytes, an ArrayBuffer, or { bytes }",
+            );
         }
-      } else {
-        const source =
-          ArrayBuffer.isView(value) || isArrayBuffer(value)
-            ? value
-            : value?.bytes;
-        if (ArrayBuffer.isView(source))
-          bytes = new Uint8Array(
-            source.buffer,
-            source.byteOffset,
-            source.byteLength,
-          );
-        else if (isArrayBuffer(source)) bytes = new Uint8Array(source);
-        else
-          throw new TypeError(
-            "emitImage expects bytes, an ArrayBuffer, or { bytes }",
-          );
-      }
-      if (bytes.byteLength === 0 || bytes.byteLength > 16 * 1024 * 1024)
-        throw new TypeError("Image must contain 1 byte to 16 MiB");
-      const data = Buffer.from(
-        bytes.buffer,
-        bytes.byteOffset,
-        bytes.byteLength,
-      );
-      // The bytes decide the type (a declared or URL type cannot relabel other content), and
-      // the structure must be a complete image, not just a recognised signature.
-      const { mimeType } = validateImage(data);
-      emit({ type: "image", data: data.toString("base64"), mimeType });
+        if (bytes.byteLength === 0 || bytes.byteLength > 16 * 1024 * 1024)
+          throw new TypeError("Image must contain 1 byte to 16 MiB");
+        const data = Buffer.from(
+          bytes.buffer,
+          bytes.byteOffset,
+          bytes.byteLength,
+        );
+        // The bytes decide the type (a declared or URL type cannot relabel other content), and
+        // the structure must be a complete image, not just a recognised signature.
+        const { mimeType } = validateImage(data);
+        emit({ type: "image", data: data.toString("base64"), mimeType });
+      });
     },
   };
+  Object.freeze(runtime.context.nodeRepl);
   const sink = new Writable({
     write(chunk, _encoding, done) {
       emit({ type: "text", text: String(chunk).replace(/\n$/, "") });
@@ -197,28 +221,48 @@ process.on(
     result?: Record<string, unknown>;
     error?: string;
   }) => {
-    if (message.type === "native_result") {
-      const item = pending.get(message.id);
-      pending.delete(message.id);
-      if (message.ok) item?.resolve(message.result ?? {});
-      else item?.reject(new Error(message.error));
+    if (message.type === "service_result") {
+      service.receive(message as unknown as ServiceReply);
+      return;
+    }
+    if (message.type === "service_callback") {
+      const event = message as unknown as CallbackCall;
+      void evaluation.run(event.execId, () => service.callback(event));
+      return;
+    }
+    if (message.type === "service_output") {
+      const event = message as unknown as { execId: number; item: Output };
+      if (event.execId === active?.id) emit(event.item);
       return;
     }
     if (message.type !== "eval" || typeof message.code !== "string") return;
     output = [];
+    namedOutput.clear();
     if (needsDocumentation) {
       emit({ type: "text", text: documentation });
       needsDocumentation = false;
     }
     const id = message.id;
+    let finishing = false;
     const finish = (error: Error | null, result?: unknown) => {
-      if (active?.id !== id) return;
-      if (error) emit({ type: "text", text: describe(error) });
-      else if (output.length === 0 && result !== undefined)
-        emit({ type: "text", text: inspect(result, { depth: 4 }) });
-      const failed = Boolean(error) || (active?.backgroundErrors ?? 0) > 0;
-      active = undefined;
-      process.send?.({ type: "result", id, isError: failed, content: output });
+      if (active?.id !== id || finishing) return;
+      finishing = true;
+      void (async () => {
+        const backgroundError = await service.drain(id);
+        if (active?.id !== id) return;
+        error ??= backgroundError ?? null;
+        if (error) emit({ type: "text", text: describe(error) });
+        else if (output.length === 0 && result !== undefined)
+          emit({ type: "text", text: inspect(result, { depth: 4 }) });
+        const failed = Boolean(error) || (active?.backgroundErrors ?? 0) > 0;
+        active = undefined;
+        process.send?.({
+          type: "result",
+          id,
+          isError: failed,
+          content: output,
+        });
+      })();
     };
     active = { id, finish, backgroundErrors: 0 };
     evaluation.run(id, () =>

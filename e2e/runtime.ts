@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
@@ -163,6 +164,17 @@ try {
     "a returned cell's timer cannot act",
   );
   // Image bytes must form a complete image, not just a recognised signature.
+  const jpeg = resolve(directory, "sips.jpg");
+  const sips = Bun.spawnSync([
+    "sips",
+    "-s",
+    "format",
+    "jpeg",
+    resolve(root, "dist/extension/icon128.png"),
+    "--out",
+    jpeg,
+  ]);
+  assert.equal(sips.exitCode, 0, "sips writes a JPEG sample");
   const validPng = Buffer.from(png, "base64");
   const corrupt = Buffer.from(validPng);
   corrupt[corrupt.length - 20] ^= 0xff;
@@ -183,6 +195,18 @@ try {
       "Buffer.from([0xff,0xd8,0xff,0xe0,0,16,74,70,73,70,0,1,1,0,0,1,0,1,0,0])",
     ],
     ["webp-header", "Buffer.from('RIFF\\x24\\x00\\x00\\x00WEBPVP8 ','latin1')"],
+    // Complete containers without the structure a decoder needs (found by independent review):
+    // a frame header without components and an empty scan header; an image without a color
+    // table, a valid code size or data; an extended WebP whose only frame is empty.
+    ["jpeg-structure", "Buffer.from('/9j/wAAICAABAAEB/9oAAgD/2Q==','base64')"],
+    [
+      "gif-structure",
+      "Buffer.from('R0lGODlhAQABAAAAACwAAAAAAQABAAAAADs=','base64')",
+    ],
+    [
+      "webp-structure",
+      "Buffer.from('UklGRh4AAABXRUJQVlA4WAoAAAACAAAAAAAAAAAAQU5NRgAAAAA=','base64')",
+    ],
   ];
   for (const [name, bytes] of rejected) {
     const result = await run(`await nodeRepl.emitImage(${bytes})`);
@@ -196,6 +220,9 @@ try {
     `Buffer.from('${png}','base64')`,
     `Buffer.from('${gif1}','base64')`,
     `require("fs").readFileSync(${JSON.stringify(resolve(root, "dist/extension/icon128.png"))})`,
+    // A 2x2 lossy WebP and a JPEG written by macOS's own encoder.
+    "Buffer.from('UklGRjgAAABXRUJQVlA4ICwAAADQAQCdASoCAAIAAUAmJaACdLoB+AADsAD+8Por/zNExzH7V//lKvBY3N8AAA==','base64')",
+    `require("fs").readFileSync(${JSON.stringify(jpeg)})`,
   ];
   for (const bytes of accepted) {
     const result = await run(`await nodeRepl.emitImage(${bytes})`);
@@ -209,6 +236,130 @@ try {
     (await run("nodeRepl.write(process.execPath)")).text.length > 0,
     "runtime answers after the checks",
   );
+  // A 67-byte PNG declaring 1x150,000,000 pixels needs 300 MB decoded: refused from its header
+  // arithmetic, without allocating per row, in a runtime whose heap is capped at 64 MiB.
+  const capped = new Client({ name: "runtime-e2e-capped", version: "1" });
+  await capped.connect(
+    new StdioClientTransport({
+      command: "node",
+      args: ["--max-old-space-size=64", resolve(root, "dist/server.js")],
+      stderr: "pipe",
+    }),
+  );
+  try {
+    const cappedRun = async (code: string) => {
+      const result = await capped.callTool({ name: "js", arguments: { code } });
+      const text = result.content
+        .filter((item) => item.type === "text")
+        .map((item) => (item as { text: string }).text)
+        .join("\n");
+      results.push({ capped: code.slice(0, 80), text: text.slice(0, 200) });
+      return { result, text };
+    };
+    await cappedRun('var sentinel = "kept"');
+    const started = Date.now();
+    const oversized = await cappedRun(
+      "await nodeRepl.emitImage(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEI8NGAAQAAAACrhYD6AAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==','base64'))",
+    );
+    assert.ok(
+      oversized.result.isError && oversized.text.includes("too large"),
+      "oversized PNG is rejected by its declared size",
+    );
+    assert.ok(Date.now() - started < 1000, "rejection is immediate");
+    assert.ok(
+      (await cappedRun("nodeRepl.write(typeof sentinel)")).text.includes(
+        "string",
+      ),
+      "the runtime survives (its state is kept)",
+    );
+  } finally {
+    await capped.close();
+  }
+  // Execution lifecycle across the separated service: issued output must settle on both paths.
+  const outputDrain = await run(
+    `nodeRepl.emitImage(Promise.resolve(Buffer.from('${png}','base64'))); nodeRepl.write('issued image')`,
+  );
+  assert.ok(outputDrain.result.content.some((item) => item.type === "image"));
+  const errorDrain = await run(
+    `nodeRepl.emitImage(Promise.resolve(Buffer.from('${png}','base64'))); throw new Error('after-issued-image')`,
+  );
+  assert.ok(
+    errorDrain.result.isError &&
+      errorDrain.result.content.some((item) => item.type === "image"),
+  );
+  const ignoredImageError = await run(
+    "nodeRepl.emitImage(Promise.resolve(Buffer.from('not an image'))); void 0",
+  );
+  assert.equal(ignoredImageError.result.isError, true);
+  const named = await run(
+    "nodeRepl.write('old named output','one'); nodeRepl.write('new named output','one'); nodeRepl.write(nodeRepl.cwd); nodeRepl.write(Object.isFrozen(nodeRepl))",
+  );
+  assert.ok(
+    named.text.includes("new named output") &&
+      !named.text.includes("old named output"),
+  );
+  assert.ok(named.text.includes("true"));
+  const identities = await run(
+    "nodeRepl.write(JSON.stringify({kernel:process.pid,supervisor:process.ppid}))",
+  );
+  const identity = JSON.parse(
+    identities.text.split("\n").find((line) => line.startsWith('{"kernel":')) ??
+      "null",
+  ) as { kernel: number; supervisor: number };
+  assert.ok(identity);
+  const children = execFileSync("ps", ["-axo", "pid=,ppid=,command="], {
+    encoding: "utf8",
+  })
+    .split("\n")
+    .map((line) => line.trim().match(/^(\d+)\s+(\d+)\s+(.+)$/))
+    .filter(
+      (row): row is RegExpMatchArray =>
+        Boolean(row) && Number(row?.[2]) === identity.supervisor,
+    )
+    .map((row) => ({ pid: Number(row[1]), command: row[3] }));
+  const evaluator = children.find(
+    (child) =>
+      child.pid === identity.kernel && child.command.includes("repl-worker.js"),
+  );
+  const service = children.find((child) =>
+    child.command.includes("service-worker.js"),
+  );
+  assert.ok(
+    evaluator && service && evaluator.pid !== service.pid,
+    "evaluator and computer-use service are separate supervised processes",
+  );
+  await client.callTool({ name: "js_reset", arguments: {} });
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  for (let i = 0; i < 20 && (alive(evaluator.pid) || alive(service.pid)); i++)
+    await new Promise((r) => setTimeout(r, 50));
+  assert.ok(
+    !alive(evaluator.pid) && !alive(service.pid),
+    "reset terminates both old child processes",
+  );
+  const fresh = await run(
+    "nodeRepl.write(JSON.stringify({kernel:process.pid,supervisor:process.ppid}))",
+  );
+  const freshIdentity = JSON.parse(
+    fresh.text.split("\n").find((line) => line.startsWith('{"kernel":')) ??
+      "null",
+  ) as { kernel: number; supervisor: number };
+  assert.notEqual(freshIdentity.kernel, identity.kernel);
+  results.push({
+    serviceBoundary: {
+      evaluator,
+      service,
+      supervisor: identity.supervisor,
+      oldChildrenGone: true,
+      freshIdentity,
+    },
+  });
   outcome = "passed";
 } finally {
   await writeFile(

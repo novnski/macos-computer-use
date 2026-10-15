@@ -7,6 +7,13 @@ import {
   settleFeedback,
   updateCursor,
 } from "./activity";
+import {
+  applyViewport,
+  forgetSurface,
+  recordEvent,
+  runtimeContexts,
+  surfaceCommand,
+} from "./surfaces";
 
 type Packet = {
   id?: number;
@@ -26,9 +33,29 @@ const clients = new Set<string>();
 const scopes = new Map<string, Set<number>>();
 const tasks = new Map<string, string>();
 const targetInfo = new Map<number, Record<string, unknown>>();
+const deliveredContexts = new Map<string, Map<number, string>>();
 let instanceId = "";
 
 function emit(clientId: string, message: Packet) {
+  const contextKey = `${clientId}:${message.sessionId ?? ""}`;
+  if (message.method === "Runtime.executionContextsCleared")
+    deliveredContexts.delete(contextKey);
+  if (message.method === "Runtime.executionContextDestroyed")
+    deliveredContexts
+      .get(contextKey)
+      ?.delete(Number(message.params?.executionContextId));
+  if (message.method === "Runtime.executionContextCreated") {
+    const context = message.params?.context as {
+      id: number;
+      uniqueId?: string;
+      auxData?: unknown;
+    };
+    const seen = deliveredContexts.get(contextKey) ?? new Map<number, string>();
+    const identity = context.uniqueId ?? JSON.stringify(context);
+    if (seen.get(context.id) === identity) return;
+    seen.set(context.id, identity);
+    deliveredContexts.set(contextKey, seen);
+  }
   port?.postMessage({ type: "cdp", clientId, message });
 }
 function target(tab: chrome.tabs.Tab) {
@@ -63,6 +90,18 @@ async function attach(tab: chrome.tabs.Tab, clientId: string) {
   let owners = attached.get(tab.id);
   if (!owners) {
     await chrome.debugger.attach({ tabId: tab.id }, "1.3");
+    try {
+      // connectOverCDP(noDefaults) skips this override. Real background Chrome tabs
+      // need it for focus and animation-frame-based actionability checks to progress.
+      await chrome.debugger.sendCommand(
+        { tabId: tab.id },
+        "Emulation.setFocusEmulationEnabled",
+        { enabled: true },
+      );
+    } catch (error) {
+      await chrome.debugger.detach({ tabId: tab.id }).catch(() => {});
+      throw error;
+    }
     owners = new Set();
     attached.set(tab.id, owners);
     const info = (await chrome.debugger.sendCommand(
@@ -74,6 +113,7 @@ async function attach(tab: chrome.tabs.Tab, clientId: string) {
   if (!owners.has(clientId)) {
     owners.add(clientId);
     await leaseTab(tab.id, tasks.get(clientId) ?? clientId);
+    await applyViewport(tab.id, tasks.get(clientId) ?? clientId);
     emit(clientId, {
       method: "Target.attachedToTarget",
       params: {
@@ -86,6 +126,8 @@ async function attach(tab: chrome.tabs.Tab, clientId: string) {
   return `tab-${tab.id}`;
 }
 async function detachClient(clientId: string) {
+  for (const key of deliveredContexts.keys())
+    if (key.startsWith(`${clientId}:`)) deliveredContexts.delete(key);
   const taskId = tasks.get(clientId);
   tasks.delete(clientId);
   clients.delete(clientId);
@@ -127,11 +169,36 @@ async function command(clientId: string, message: Packet): Promise<unknown> {
           params.type === "mousePressed",
         );
     }
-    return await chrome.debugger.sendCommand(
+    // Chrome exposes one debugger session per tab. Enabling Runtime for a second client
+    // does not emit the existing contexts again, so replay its current context inventory.
+    const replay =
+      top && message.method === "Runtime.enable" ? runtimeContexts(tabId) : [];
+    const result = await chrome.debugger.sendCommand(
       debuggee,
       message.method ?? "",
       params,
     );
+    for (const context of replay) {
+      const data = context.context as { id: number };
+      // The page can navigate while a new client attaches. Never replay an expired context.
+      const alive = await chrome.debugger
+        .sendCommand(debuggee, "Runtime.evaluate", {
+          expression: "void 0",
+          contextId: data.id,
+          returnByValue: true,
+        })
+        .then(
+          () => true,
+          () => false,
+        );
+      if (alive)
+        emit(clientId, {
+          method: "Runtime.executionContextCreated",
+          params: context,
+          sessionId: message.sessionId,
+        });
+    }
+    return result;
   }
   switch (message.method) {
     case "Browser.getVersion":
@@ -280,8 +347,11 @@ async function command(clientId: string, message: Packet): Promise<unknown> {
       return { tab };
     }
     default:
-      throw new Error(
-        `Browser-level command not supported by Chrome extension: ${message.method}`,
+      return surfaceCommand(
+        message.method ?? "",
+        params,
+        tasks.get(clientId) ?? clientId,
+        scopes.get(clientId) ?? new Set(),
       );
   }
 }
@@ -408,6 +478,12 @@ chrome.runtime.onStartup.addListener(() => void connect());
 chrome.runtime.onInstalled.addListener(() => void connect());
 chrome.debugger.onEvent.addListener((source, method, params) => {
   if (source.tabId === undefined) return;
+  recordEvent(
+    source.tabId,
+    method,
+    params as Record<string, unknown>,
+    source.sessionId,
+  );
   if (
     method === "Target.attachedToTarget" &&
     params &&
@@ -428,11 +504,13 @@ chrome.debugger.onDetach.addListener((source, reason) => {
       method: "Target.detachedFromTarget",
       params: {
         sessionId: `tab-${source.tabId}`,
-        targetId: String(source.tabId),
+        targetId:
+          targetInfo.get(source.tabId)?.targetId ?? String(source.tabId),
         reason,
       },
     });
   attached.delete(source.tabId);
+  forgetSurface(source.tabId);
 });
 chrome.tabs.onUpdated.addListener((id, change, tab) => {
   if (!eligible(tab)) return;
@@ -448,11 +526,25 @@ chrome.tabs.onUpdated.addListener((id, change, tab) => {
   }
 });
 chrome.tabs.onRemoved.addListener((id) => {
+  forgetSurface(id);
   forgetTab(id);
   for (const clientId of clients)
-    emit(clientId, {
-      method: "Target.targetDestroyed",
-      params: { targetId: String(id) },
-    });
+    if (scopes.get(clientId)?.has(id)) {
+      // tabs.onRemoved can arrive before debugger.onDetach. Playwright closes its Page
+      // from this event, and it needs the protocol target ID rather than Chrome's tab ID.
+      emit(clientId, {
+        method: "Target.detachedFromTarget",
+        params: {
+          sessionId: `tab-${id}`,
+          targetId: targetInfo.get(id)?.targetId ?? String(id),
+        },
+      });
+      emit(clientId, {
+        method: "Target.targetDestroyed",
+        params: { targetId: targetInfo.get(id)?.targetId ?? String(id) },
+      });
+    }
+  attached.delete(id);
+  targetInfo.delete(id);
 });
 void connect();

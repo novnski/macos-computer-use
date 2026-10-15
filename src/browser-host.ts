@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { WebSocket, WebSocketServer } from "ws";
+import { systemClipboard } from "./clipboard.js";
 import { NativeWorker } from "./native.js";
 
 const directory = join(homedir(), "Library/Caches/desktop-use-mcp/browsers");
@@ -11,6 +12,10 @@ await mkdir(directory, { recursive: true, mode: 0o700 });
 const token = randomBytes(32).toString("hex");
 const registry = join(directory, `${process.pid}.json`);
 const clients = new Map<string, WebSocket>();
+const clipboardRequests = new Map<
+  string,
+  { id: number; input: Record<string, unknown> }
+>();
 let buffered = Buffer.alloc(0);
 let registered = false;
 const native = new NativeWorker();
@@ -124,6 +129,18 @@ sockets.on("connection", (socket, request) => {
                 },
               }),
             );
+          } else if (message.method === "DesktopUse.clipboard") {
+            if (tabId === undefined)
+              throw new Error("Clipboard access requires a selected tab");
+            clipboardRequests.set(`${id}:${message.id}`, {
+              id: message.id,
+              input: message.params ?? {},
+            });
+            send({
+              type: "cdp",
+              clientId: id,
+              message: { ...message, params: { operation: "authorize" } },
+            });
           } else send({ type: "cdp", clientId: id, message });
         })
         .catch((error) => {
@@ -141,6 +158,8 @@ sockets.on("connection", (socket, request) => {
   });
   socket.on("close", () => {
     clients.delete(id);
+    for (const key of clipboardRequests.keys())
+      if (key.startsWith(`${id}:`)) clipboardRequests.delete(key);
     send({ type: "disconnect", clientId: id });
   });
 });
@@ -185,7 +204,47 @@ process.stdin.on("data", (chunk: Buffer) => {
     }
     if (packet.type === "cdp" && packet.clientId) {
       const client = clients.get(packet.clientId);
-      if (client?.readyState === WebSocket.OPEN)
+      const message = packet.message as {
+        id?: number;
+        result?: { authorized?: boolean };
+        error?: unknown;
+      };
+      const key = `${packet.clientId}:${message.id}`;
+      const clipboard = clipboardRequests.get(key);
+      if (clipboard) {
+        clipboardRequests.delete(key);
+        if (message.error || !message.result?.authorized) {
+          if (client?.readyState === WebSocket.OPEN)
+            client.send(JSON.stringify(packet.message));
+        } else
+          void operatorPaused()
+            .then((paused) => {
+              if (paused)
+                throw new Error(
+                  "operator_paused: Clipboard access was canceled before dispatch",
+                );
+              if (client?.readyState !== WebSocket.OPEN)
+                throw new Error(
+                  "Clipboard caller disconnected before dispatch",
+                );
+              return systemClipboard(clipboard.input);
+            })
+            .then(
+              (result) => {
+                if (client?.readyState === WebSocket.OPEN)
+                  client.send(JSON.stringify({ id: clipboard.id, result }));
+              },
+              (error) => {
+                if (client?.readyState === WebSocket.OPEN)
+                  client.send(
+                    JSON.stringify({
+                      id: clipboard.id,
+                      error: { code: -32000, message: String(error) },
+                    }),
+                  );
+              },
+            );
+      } else if (client?.readyState === WebSocket.OPEN)
         client.send(JSON.stringify(packet.message));
     }
   }

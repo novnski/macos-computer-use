@@ -1,4 +1,4 @@
-import { BrowserAPI } from "./browser.js";
+import { BrowserAPI, type CellScope } from "./browser.js";
 
 export type NativeCall = (
   method: string,
@@ -312,15 +312,11 @@ export class NativeApp {
   }
 }
 
-export function createCua(
-  native: NativeCall,
-  emit: Emit,
-  allowed?: () => boolean,
-) {
+export function createCua(native: NativeCall, emit: Emit, scope?: CellScope) {
   const browser = new BrowserAPI(
     emit,
     (input) => native("browser_activity", input),
-    allowed,
+    scope,
   );
   const apps = new Map<string, NativeApp>();
   let documented = false;
@@ -408,6 +404,12 @@ export function createCua(
         await binding.getAXState({ disableDiffing: true });
       }
       return binding;
+    },
+    browsers: {
+      list: () => browser.listBrowsers({ emit: false }),
+      get: (id: string) => browser.getBrowser({ id }),
+      getDefault: () => browser.getBrowser(),
+      getForUrl: (url: string) => browser.getBrowser({ url }),
     },
     listBrowsers: browser.listBrowsers.bind(browser),
     listTabs: browser.listTabs.bind(browser),

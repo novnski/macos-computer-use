@@ -1,0 +1,117 @@
+# Browser and execution APIs
+
+The browser object exposes tab collections, user-tab discovery, history, session
+names and capability discovery. Selecting a browser does not create a tab.
+
+```js
+var browser = await cua.getBrowser({ id: "chrome" });
+nodeRepl.write(await browser.tabs.list());
+var tab = await browser.tabs.get("ID_FROM_LIST");
+```
+
+`cua.browsers.list/get/getDefault/getForUrl` provides collection access.
+`getForUrl` requires an exact, unique existing tab URL. `browser.tabs.new()`
+creates a background blank tab; `selected()` binds the selected tab. User tabs
+can be inspected with `browser.user.openTabs()` and explicitly claimed with
+`claimTab(id)`. `history({from,to,queries,limit})` returns timestamped visits;
+`nameSession(name)` labels this task's tab groups. History requires the extension's
+`history` permission; reload the built extension after updating its manifest.
+
+## Tab surfaces
+
+The existing shared AX/input methods remain. Additional methods include
+`title()`, `url()`, `screenshot({fullPage?,clip?})` and these groups:
+
+| Surface | Methods and behavior |
+| --- | --- |
+| `clipboard` | `read/readText/write/writeText`. Reads/writes the actual macOS clipboard without activating the tab. Items contain `entries` with `mimeType` and exactly one of `text` or `base64`. Native UTI representations retain their identity through a reserved MIME encoding. Encoded payloads are bounded to 12 MiB. |
+| `dom_cua` | `get_visible_dom()` returns frames and visible nodes with `node_id`, tag, name and optional value. `click/double_click/scroll/type/keypress/downloadMedia` act on that snapshot. IDs expire when another snapshot is taken or the node/document disappears. |
+| `cua` | Coordinate `click/double_click/move/drag/scroll/type/keypress/downloadMedia`. Coordinates are viewport CSS pixels. Drag accepts a path; scroll accepts pixel deltas. Modifiers are released in a `finally` block. |
+| `dev` | `logs({filter?,levels?,limit?})` returns a bounded console log history for the attached tab. Earlier messages before attachment are unavailable. |
+| `capabilities` | `list()` and `get(id)`. Only implemented capabilities are advertised. Each returned capability supplies `documentation()`. |
+| `content` | `exportGsuite(type)` validates a selected Google document and requests its export through the page; availability depends on account access and browser CORS. `exportYouTubeTranscript()` exports an already loaded visible transcript. These provider-specific success paths have not been certified against live accounts. |
+
+Media helpers save bounded resource bytes below `DESKTOP_USE_ARTIFACT_DIR`, or
+`artifacts/downloads` in the server's working directory. They emit the saved
+path. This is distinct from the browser-native download event flow; that flow
+and file chooser uploads require additional transport validation.
+
+## Dialogs
+
+An action that opens a JavaScript dialog returns `dialog_pending` so the next
+cell can handle it. Do not replay the triggering input.
+
+```js
+var dialog = await tab.getJsDialog();
+nodeRepl.write(dialog?.type);
+// After deciding the appropriate response:
+await dialog.accept("prompt response"); // prompt/confirm only
+// Or: await dialog.dismiss();
+```
+
+Dialog tokens are checked against the current browser dialog. A stale token
+cannot resolve a later dialog.
+
+## Capabilities and Playwright helpers
+
+Browser capabilities currently include `viewport.set({width,height})/reset()`
+for this task's claimed tabs, and `visibility.get()/set(boolean)` for normal
+browser windows. Tab `cdp` supports tab-scoped `send()` and bounded `readEvents()`
+with sequence cursors. A CDP capability binds to the first HTTP(S) origin it uses;
+obtain a new capability after changing origins. Child-target selectors are not
+supported. Host browser authentication, WebMCP, MCP Apps, IAB and mention URLs
+are outside this independent server's provider scope.
+
+`tab.playwright` retains ordinary Playwright locators and callbacks. Added
+helpers are `domSnapshot()` (including frame snapshots), `elementInfo({x,y})`,
+`elementScreenshot({x,y})`, `expectNavigation(action,options)` and locator
+`downloadMedia()`. Reference-style `timeoutMs` options are adapted to Playwright
+timeouts. `waitForLoadState` also accepts `{state,timeoutMs}`.
+
+Page evaluation is ordinary Playwright evaluation, including mutations; the
+reference product's read-only evaluation policy is not reproduced here.
+
+## Execution lifecycle
+
+The JavaScript evaluator and computer-use service run in separate processes.
+The evaluator receives remote object handles. Use `await` for service calls;
+locator chains can still be constructed and saved without awaiting each link.
+Synchronous read methods on request/response/console/dialog event objects retain
+their usual callback behavior through captured metadata.
+
+Calls already issued through the bridge settle before a cell reports success or
+failure. Caught rejections remain caught; unobserved rejections fail the cell.
+Image emissions follow the same rule, including Promise-valued inputs. A pending
+JavaScript dialog is reported explicitly as an interruption instead of waiting
+indefinitely. Timeouts and reset kill both child processes and report potentially
+uncertain input outcomes without replay.
+
+Callbacks retain their registering cell. They may still run local JavaScript
+after that cell ends, but cannot issue computer-use calls or read stale remote
+event methods. A new running cell may reuse previously returned handles.
+This is execution-lifecycle isolation; evaluated code retains general Node access.
+
+`nodeRepl` provides `cwd`, `homeDir`, `tmpDir`, a sanitized frozen `env`, `write`
+and `emitImage`. `write(value,itemId)` replaces a prior output with that ID within
+the current cell. The helper object is frozen. Host request metadata is absent
+(`requestMeta: null`) without a host-specific adapter.
+
+Run `bun run e2e:surfaces`, `bun run e2e:browser`, and `bun run e2e:runtime`.
+Each suite saves its JSON outcome under `artifacts/`; the surface suite also saves
+a screenshot and byte-verified media exports.
+
+## Live-profile verification notes
+
+The 2026-10-16 activation run passed in the normal installed Chrome profile after
+adding focus emulation during debugger attachment. This is necessary because the
+connection deliberately uses Playwright's `noDefaults` option.
+
+Two integration limits were observed. An injected 1Password popup frame can cause
+Chrome to detach the debugger; the live test fixture used the documented
+`data-1p-ignore` attribute only on its dummy input. No password-manager settings
+were changed. Also, Executor's current stdio dispatch creates a fresh process for
+each tool call, so it cannot retain REPL bindings between calls. Use the existing
+persistent Claude/local MCP connection for multi-cell sessions.
+
+Evidence and repeat commands are in
+`artifacts/live-activation-20261016/REPORT.md`.

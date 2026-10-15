@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -7,9 +8,11 @@ import {
   type CDPSession,
   chromium,
   type ElementHandle,
+  type Locator,
   type Page,
 } from "playwright-core";
 import WebSocket from "ws";
+import { capabilities, TabSurfaces } from "./browser-surfaces.js";
 import type { Output } from "./cua.js";
 
 type Endpoint = {
@@ -37,7 +40,7 @@ export async function endBrowserTask() {
   );
 }
 const doc =
-  "Browser tabs expose getAXState, getScreenshot, getAXStateAndScreenshot, click, drag, scroll, selectText, setValue, performSecondaryAction, paste, pressKey, typeText, goto, back, forward, reload, close, markDeliverable, and markHandoff. Numeric targets come from the latest AX tree. Coordinates are viewport CSS pixels. tab.playwright provides Playwright Page methods and locators, including getByRole/getByText/getByLabel/locator/evaluate; tab.playwright.domSnapshot() returns an ARIA snapshot. Browser actions target the selected tab without activating it unless requested. Read state after actions; never blindly replay uncertain inputs.";
+  "Browser tabs expose getAXState, getScreenshot, getAXStateAndScreenshot, click, drag, scroll, selectText, setValue, performSecondaryAction, paste, pressKey, typeText, goto, back, forward, reload, close, markDeliverable, and markHandoff. Numeric targets come from the latest AX tree. Coordinates are viewport CSS pixels. tab.playwright provides Playwright Page methods and locators, including getByRole/getByText/getByLabel/locator/evaluate; tab.playwright.domSnapshot() returns an ARIA snapshot. Tabs also expose clipboard.read/readText/write/writeText, dom_cua.get_visible_dom/click/double_click/scroll/type/keypress/downloadMedia, cua coordinate controls, getJsDialog(), dev.logs(), capabilities.list/get(), title(), url(), screenshot(), and content exports. Browser objects expose tabs.list/get/new/selected, user.openTabs/claimTab, history, nameSession, and capabilities. Browser actions target the selected tab without activating it unless requested. Read state after actions; never blindly replay uncertain inputs.";
 
 async function endpoints(): Promise<Endpoint[]> {
   const names = await readdir(directory).catch(() => [] as string[]);
@@ -111,6 +114,184 @@ const backgroundRefusal =
 const interrupted =
   "The browser connection closed during this action (computer use was paused or the browser disconnected). Its outcome is unknown: observe the tab before deciding what to do, and do not replay automatically.";
 
+type Callback = (...args: unknown[]) => unknown;
+const serviceOriginals = new WeakMap<object, object>();
+/** Used only inside the service to snapshot synchronous, read-only event metadata. */
+export function originalPlaywrightObject(value: object) {
+  return serviceOriginals.get(value) ?? value;
+}
+/** The JS cell lifecycle: whether the calling code's cell still runs, and error routing for
+ * callbacks it registers. Absent outside the cell runtime (tests, direct API use). */
+export type CellScope = {
+  current: () => boolean;
+  callback: (callback: Callback) => Callback;
+};
+// Playwright calls these methods' function arguments in Node with its own objects; function
+// arguments of every other method may be serialized into the page and must stay untouched.
+const callbackMethods = new Set([
+  "on",
+  "once",
+  "addListener",
+  "prependListener",
+  "prependOnceListener",
+  "off",
+  "removeListener",
+  "route",
+  "unroute",
+  "routeWebSocket",
+  "waitForEvent",
+  "waitForRequest",
+  "waitForResponse",
+  "exposeBinding",
+  "addLocatorHandler",
+]);
+const dataTypes = [
+  ArrayBuffer,
+  Date,
+  RegExp,
+  Error,
+  Map,
+  Set,
+  WeakMap,
+  WeakSet,
+  Promise,
+  URL,
+];
+const isContainer = (value: object) =>
+  Array.isArray(value) ||
+  [Object.prototype, null].includes(Object.getPrototypeOf(value));
+
+/**
+ * Hands cells Playwright objects whose every call is checked when it runs, not when the object
+ * was obtained: a saved locator, method, keyboard, frame or handle cannot act once its cell
+ * returned, while a later running cell may keep using it. Event handlers belong to the cell that
+ * registered them and receive guarded objects too.
+ */
+function playwrightGuard(
+  permit: () => void,
+  scope?: CellScope,
+  extra?: (owner: object, key: PropertyKey) => unknown,
+  intercept?: (key: PropertyKey, action: () => unknown) => unknown,
+) {
+  const proxies = new WeakMap<object, object>();
+  const originals = new WeakMap<object, object>();
+  const handlers = new WeakMap<
+    Callback,
+    {
+      wrapped: Callback;
+      context: ReturnType<typeof AsyncLocalStorage.snapshot>;
+    }
+  >();
+  const map = (
+    value: object,
+    depth: number,
+    each: (item: unknown, depth: number) => unknown,
+  ) => {
+    let changed = false;
+    const convert = (item: unknown) => {
+      const result = each(item, depth + 1);
+      changed ||= result !== item;
+      return result;
+    };
+    const copy = Array.isArray(value)
+      ? value.map(convert)
+      : Object.fromEntries(
+          Object.entries(value).map(([key, item]) => [key, convert(item)]),
+        );
+    return changed ? copy : value;
+  };
+  const wrap = (value: unknown, depth = 0): unknown => {
+    if (typeof value !== "object" || value === null || originals.has(value))
+      return value;
+    if (isContainer(value)) return depth > 1 ? value : map(value, depth, wrap);
+    if (
+      ArrayBuffer.isView(value) ||
+      dataTypes.some((type) => value instanceof type)
+    )
+      return value;
+    let proxy = proxies.get(value);
+    if (!proxy) {
+      proxy = new Proxy(value, {
+        get: (target, key) => {
+          const member =
+            extra?.(target, key) ?? Reflect.get(target, key, target);
+          return typeof member === "function"
+            ? method(member as Callback, target, key)
+            : wrap(member);
+        },
+      });
+      proxies.set(value, proxy);
+      originals.set(proxy, value);
+      serviceOriginals.set(proxy, value);
+    }
+    return proxy;
+  };
+  const handler = (callback: Callback) => {
+    let entry = handlers.get(callback);
+    if (!entry) {
+      const guarded = scope?.callback(callback) ?? callback;
+      const state = {
+        context: AsyncLocalStorage.snapshot(),
+        wrapped(this: unknown, ...args: unknown[]) {
+          return state.context(() =>
+            guarded.apply(
+              this,
+              args.map((arg) => wrap(arg)),
+            ),
+          );
+        },
+      };
+      entry = state;
+      handlers.set(callback, entry);
+    } else entry.context = AsyncLocalStorage.snapshot();
+    return entry.wrapped;
+  };
+  const unwrap = (value: unknown, callbacks: boolean, depth = 0): unknown => {
+    if (typeof value === "function")
+      return callbacks ? handler(value as Callback) : value;
+    if (typeof value !== "object" || value === null) return value;
+    const original = originals.get(value);
+    if (original) return original;
+    return isContainer(value) && depth < 4
+      ? map(value, depth, (item, next) => unwrap(item, callbacks, next))
+      : value;
+  };
+  const method = (member: Callback, owner: object, key: PropertyKey) =>
+    function (this: unknown, ...args: unknown[]) {
+      try {
+        permit();
+      } catch (error) {
+        if (member.constructor.name === "AsyncFunction")
+          return Promise.reject(error);
+        throw error;
+      }
+      const callbacks = typeof key === "string" && callbackMethods.has(key);
+      const invoke = () =>
+        member.apply(
+          owner,
+          args.map((arg) => {
+            const value = unwrap(arg, callbacks);
+            if (
+              key !== "evaluate" &&
+              key !== "evaluateAll" &&
+              value &&
+              typeof value === "object" &&
+              "timeoutMs" in value
+            ) {
+              const { timeoutMs, ...rest } = value as Record<string, unknown>;
+              return { ...rest, timeout: timeoutMs };
+            }
+            return value;
+          }),
+        );
+      const result = intercept ? intercept(key, invoke) : invoke();
+      return result instanceof Promise
+        ? result.then((value) => wrap(value))
+        : wrap(result);
+    };
+  return { wrap, method };
+}
+
 class BrowserTab {
   readonly id: string;
   readonly playwright: Page & { domSnapshot(): Promise<string> };
@@ -118,6 +299,13 @@ class BrowserTab {
   private previous?: string;
   private connection?: Connection;
   private connecting?: Promise<Connection>;
+  private readonly surfaces: TabSurfaces;
+  readonly clipboard: TabSurfaces["clipboard"];
+  readonly dev: TabSurfaces["dev"];
+  readonly cua: TabSurfaces["cua"];
+  readonly dom_cua: TabSurfaces["dom_cua"];
+  readonly capabilities: TabSurfaces["capabilities"];
+  readonly content: TabSurfaces["content"];
   constructor(
     info: TabInfo,
     private readonly connect: () => Promise<Connection>,
@@ -126,9 +314,54 @@ class BrowserTab {
       method: string,
       params: Record<string, unknown>,
     ) => Promise<unknown>,
-    private readonly allowed?: () => boolean,
+    private readonly scope?: CellScope,
   ) {
     this.id = info.id;
+    this.surfaces = new TabSurfaces(
+      (run) => this.guard(run),
+      control,
+      (path) => this.emit({ type: "text", text: `Saved media: ${path}` }),
+    );
+    this.clipboard = this.surfaces.clipboard;
+    this.dev = this.surfaces.dev;
+    this.cua = this.surfaces.cua;
+    this.dom_cua = this.surfaces.dom_cua;
+    this.capabilities = this.surfaces.capabilities;
+    this.content = this.surfaces.content;
+    const guard = playwrightGuard(
+      () => this.permit(),
+      scope,
+      (owner, key) =>
+        key === "downloadMedia" &&
+        typeof Reflect.get(owner, "elementHandle") === "function"
+          ? (options?: { timeoutMs?: number }) =>
+              this.surfaces.downloadLocator(owner as Locator, options)
+          : undefined,
+      (key, action) => {
+        const page = this.connection?.page;
+        const actions = new Set([
+          "click",
+          "dblclick",
+          "press",
+          "pressSequentially",
+          "type",
+          "fill",
+          "check",
+          "uncheck",
+          "selectOption",
+          "setChecked",
+          "goto",
+          "reload",
+          "goBack",
+          "goForward",
+          "evaluate",
+          "evaluateHandle",
+        ]);
+        return page && typeof key === "string" && actions.has(key)
+          ? this.dialogAware(page, action)
+          : action();
+      },
+    );
     // Follows the current page, which changes when the connection is re-established. A page from
     // an interrupted connection is never used: nothing queued on it may run after a reconnect.
     this.playwright = new Proxy({} as Page, {
@@ -140,12 +373,102 @@ class BrowserTab {
           throw new Error(
             "The tab's browser connection was interrupted (pause or browser helper restart). Call a tab method such as await tab.getAXState() to reconnect, then use tab.playwright again; locators created earlier stay closed and nothing is replayed.",
           );
-        this.permit();
         const page = connection.page;
         if (key === "domSnapshot")
-          return () => page.locator("body").ariaSnapshot();
-        const value = Reflect.get(page, key);
-        return typeof value === "function" ? value.bind(page) : value;
+          return guard.method(
+            async () =>
+              (
+                await Promise.all(
+                  page
+                    .frames()
+                    .map(
+                      async (frame) =>
+                        `${frame === page.mainFrame() ? "" : `Frame ${frame.url()}:\n`}${await frame.locator("body").ariaSnapshot()}`,
+                    ),
+                )
+              ).join("\n"),
+            page,
+            key,
+          );
+        if (key === "elementInfo")
+          return guard.method(
+            (options) =>
+              this.surfaces.elementInfo(
+                options as Parameters<TabSurfaces["elementInfo"]>[0],
+              ),
+            page,
+            key,
+          );
+        if (key === "elementScreenshot")
+          return guard.method(
+            (options) =>
+              this.surfaces.elementScreenshot(
+                options as Parameters<TabSurfaces["elementScreenshot"]>[0],
+              ),
+            page,
+            key,
+          );
+        if (key === "expectNavigation")
+          return guard.method(
+            async (action, input) => {
+              const options = (input ?? {}) as {
+                timeoutMs?: number;
+                timeout?: number;
+                url?: string;
+                waitUntil?: "load" | "domcontentloaded" | "networkidle";
+              };
+              const wait = options.url
+                ? page.waitForURL(options.url, {
+                    timeout: options.timeout ?? options.timeoutMs,
+                    waitUntil: options.waitUntil,
+                  })
+                : page.waitForNavigation({
+                    timeout: options.timeout ?? options.timeoutMs,
+                    waitUntil: options.waitUntil,
+                  });
+              try {
+                const [result] = await Promise.all([
+                  (action as () => Promise<unknown>)(),
+                  wait,
+                ]);
+                return result;
+              } catch (error) {
+                void wait.catch(() => {});
+                throw error;
+              }
+            },
+            page,
+            key,
+          );
+        if (key === "waitForLoadState")
+          return guard.method(
+            (state, options) => {
+              if (typeof state === "object" && state) {
+                const opts = state as {
+                  state?: "load" | "domcontentloaded" | "networkidle";
+                  timeout?: number;
+                  timeoutMs?: number;
+                };
+                return page.waitForLoadState(opts.state, {
+                  timeout: opts.timeout ?? opts.timeoutMs,
+                });
+              }
+              return page.waitForLoadState(
+                state as
+                  | "load"
+                  | "domcontentloaded"
+                  | "networkidle"
+                  | undefined,
+                options as { timeout?: number },
+              );
+            },
+            page,
+            key,
+          );
+        const value = Reflect.get(page, key, page);
+        return typeof value === "function"
+          ? guard.method(value as Callback, page, key)
+          : guard.wrap(value);
       },
     }) as Page & { domSnapshot(): Promise<string> };
   }
@@ -159,6 +482,7 @@ class BrowserTab {
     });
     try {
       this.connection = await this.connecting;
+      this.surfaces.bind(this.connection.page);
     } catch (error) {
       throw new Error(
         `Browser tab is not reachable: ${error instanceof Error ? error.message : String(error)}`,
@@ -166,14 +490,36 @@ class BrowserTab {
     }
     return this.connection;
   }
+  private async dialogAware<T>(
+    page: Page,
+    action: () => T | Promise<T>,
+  ): Promise<T> {
+    let opened: () => void = () => {};
+    const dialog = new Promise<never>((_resolve, reject) => {
+      opened = () =>
+        reject(
+          new Error(
+            "dialog_pending: the action opened a JavaScript dialog. Call tab.getJsDialog() and resolve it; do not replay the input.",
+          ),
+        );
+      page.once("dialog", opened);
+    });
+    try {
+      return await Promise.race([Promise.resolve().then(action), dialog]);
+    } finally {
+      page.off("dialog", opened);
+    }
+  }
   private permit() {
-    if (this.allowed && !this.allowed()) throw new Error(backgroundRefusal);
+    if (this.scope && !this.scope.current()) throw new Error(backgroundRefusal);
   }
   private async guard<T>(run: (session: Connection) => Promise<T>): Promise<T> {
     this.permit();
     const session = await this.session();
+    // Reconnecting waits; the cell may have returned (or failed) meanwhile.
+    this.permit();
     try {
-      return await run(session);
+      return await this.dialogAware(session.page, () => run(session));
     } catch (error) {
       if (!session.browser.isConnected()) throw new Error(interrupted);
       throw error;
@@ -496,6 +842,28 @@ class BrowserTab {
       }, text);
     });
   }
+  getJsDialog() {
+    return this.surfaces.getJsDialog();
+  }
+  title() {
+    return this.guard(({ page }) => page.title());
+  }
+  url() {
+    return this.guard(async ({ page }) => page.url());
+  }
+  screenshot(
+    options: {
+      fullPage?: boolean;
+      clip?: { x: number; y: number; width: number; height: number };
+    } = {},
+  ) {
+    if (!options.fullPage && !options.clip)
+      return this.getScreenshot({ emit: false });
+    return this.guard(
+      async ({ page }) =>
+        new Uint8Array(await page.screenshot({ type: "png", ...options })),
+    );
+  }
   goto(url: string) {
     return this.guard(({ page }) =>
       page.goto(url, { waitUntil: "domcontentloaded" }),
@@ -576,8 +944,11 @@ export class BrowserAPI {
       app?: string;
       name: string;
     }) => Promise<unknown>,
-    private readonly allowed?: () => boolean,
+    private readonly scope?: CellScope,
   ) {}
+  private permit() {
+    if (this.scope && !this.scope.current()) throw new Error(backgroundRefusal);
+  }
   async listBrowsers(options: Options = {}) {
     const items = (await endpoints()).map((entry) => ({
       id: entry.id,
@@ -648,7 +1019,90 @@ export class BrowserAPI {
     }
     const endpoint = await this.endpoint(id);
     this.emit({ type: "text", text: doc });
-    return { browserId: endpoint.id, documentation: async () => doc };
+    const control = async (
+      method: string,
+      params: Record<string, unknown> = {},
+    ) => {
+      this.permit();
+      const fresh = await this.endpoint(endpoint.id);
+      this.permit();
+      return rpc(fresh, method, params);
+    };
+    const list = () => this.listTabs({ browser: endpoint.id, emit: false });
+    return {
+      browserId: endpoint.id,
+      documentation: async () => doc,
+      tabs: {
+        list,
+        get: (id: string) => this.getTab(id, { browser: endpoint.id }),
+        new: () => this.createBrowserTab(endpoint.id),
+        selected: async () => {
+          const result = await control("DesktopUse.selectedTab");
+          return result.id === undefined
+            ? undefined
+            : this.getTab(String(result.id), { browser: endpoint.id });
+        },
+      },
+      user: {
+        openTabs: async () => (await control("DesktopUse.userTabs")).tabs,
+        claimTab: (tab: string | { id: string }) =>
+          this.getTab(typeof tab === "string" ? tab : tab.id, {
+            browser: endpoint.id,
+          }),
+      },
+      history: async (
+        options: {
+          from?: string | Date;
+          to?: string | Date;
+          limit?: number;
+          queries?: string[];
+        } = {},
+      ) => {
+        const from =
+          options.from === undefined
+            ? undefined
+            : new Date(options.from).getTime();
+        const to =
+          options.to === undefined ? undefined : new Date(options.to).getTime();
+        if (
+          (from !== undefined && !Number.isFinite(from)) ||
+          (to !== undefined && !Number.isFinite(to)) ||
+          (from !== undefined && to !== undefined && from > to)
+        )
+          throw new TypeError("Invalid history date range");
+        return (await control("DesktopUse.history", { ...options, from, to }))
+          .entries;
+      },
+      nameSession: async (name: string) => {
+        if (typeof name !== "string" || !name.trim() || name.length > 100)
+          throw new TypeError("Session name must contain 1 to 100 characters");
+        await control("DesktopUse.nameSession", { name });
+      },
+      capabilities: capabilities({
+        viewport: {
+          description: "Viewport overrides for tabs controlled by this task.",
+          api: {
+            documentation: async () =>
+              "set({width,height}) applies to this task's claimed tabs; reset() clears the override. New claims inherit the override.",
+            set: (size: { width: number; height: number }) =>
+              control("DesktopUse.viewport", { ...size }),
+            reset: () => control("DesktopUse.viewport", { reset: true }),
+          },
+        },
+        visibility: {
+          description:
+            "Read or change the visibility of this browser's normal windows.",
+          api: {
+            documentation: async () =>
+              "get() returns whether any normal window is visible; set(boolean) minimizes or restores the browser's windows.",
+            get: async () =>
+              (await control("DesktopUse.visibility", {})).visible,
+            set: (visible: boolean) =>
+              control("DesktopUse.visibility", { visible }),
+          },
+        },
+      }),
+    };
   }
   async getTab(
     reference: string | { url?: string; mention?: string },
@@ -684,9 +1138,12 @@ export class BrowserAPI {
         info,
         () => this.connect(info),
         this.emit,
-        async (method, params) =>
-          rpc(await this.endpoint(info.browserId), method, params, info.id),
-        this.allowed,
+        async (method, params) => {
+          const endpoint = await this.endpoint(info.browserId);
+          this.permit();
+          return rpc(endpoint, method, params, info.id);
+        },
+        this.scope,
       );
       this.tabs.set(key, tab);
     }
@@ -728,6 +1185,8 @@ export class BrowserAPI {
     options: { visible?: boolean; sessionName?: string } = {},
   ) {
     const endpoint = await this.endpoint(id);
+    // Checked before the tab exists: a refusal after opening it would leave a side effect.
+    this.permit();
     const result = await rpc(endpoint, "DesktopUse.openTab", {
       url,
       ...options,

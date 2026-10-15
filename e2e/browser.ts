@@ -80,6 +80,9 @@ const context = await chromium.launchPersistentContext(
 );
 let outcome = "failed";
 let pauseCheck = "not run";
+const guardChecks: Record<string, unknown> = {};
+// Closed on failure too: an open client keeps its server (and this process) running.
+let mcp: Client | undefined;
 let failure: string | undefined;
 try {
   const worker =
@@ -281,6 +284,7 @@ try {
 
   // A real MCP client exits: page feedback is removed from the user's tab.
   const client = new Client({ name: "browser-e2e", version: "1" });
+  mcp = client;
   await client.connect(
     new StdioClientTransport({
       command: process.execPath,
@@ -296,6 +300,119 @@ try {
   });
   await sleep(400);
   assert.equal((await domFeedback()).cursor, true, "control: cursor shown");
+
+  // Work a cell leaves behind (its timers, a failed cell's still-running body, its event
+  // handlers) cannot act on the tab through any Playwright object it saved, nor open a tab,
+  // while a later running cell may keep using the same objects.
+  const js = async (code: string) => {
+    const result = await client.callTool({
+      name: "js",
+      arguments: { code, timeout_ms: 5000 },
+    });
+    const text = (result.content as { type: string; text?: string }[])
+      .filter((item) => item.type === "text")
+      .map((item) => item.text)
+      .join("\n");
+    return { isError: Boolean(result.isError), text };
+  };
+  const late = (name: string) => resolve(artifacts, `late-${name}.json`);
+  const settle = async (file: string) => {
+    for (let i = 0; i < 40; i++) {
+      const text = await readFile(file, "utf8").catch(() => undefined);
+      if (text) return JSON.parse(text) as Record<string, string>;
+      await sleep(100);
+    }
+    throw new Error(`no result in ${file}`);
+  };
+  const setup = await js(
+    `var fs = require("fs"); var savedPage = t.playwright; var savedLocator = savedPage.getByRole("button", { name: "Save", exact: true }); var savedClick = savedLocator.click; var savedButtons = await savedPage.getByRole("button").all(); var savedFrame = savedPage.mainFrame(); var attempt = async (file) => { const out = {}; for (const [name, act] of [["locator", () => savedLocator.click()], ["method", () => savedClick()], ["array", () => savedButtons[0].click()], ["frame", () => savedFrame.click("#save")], ["page", () => savedPage.click("#save")], ["keyboard", () => savedPage.keyboard.press("Enter")], ["tab", () => t.click([400, 300])]]) { try { await act(); out[name] = "ALLOWED" } catch (error) { out[name] = String(error.message) } } fs.writeFileSync(file, JSON.stringify(out)) }; nodeRepl.write(String(savedButtons.length))`,
+  );
+  assert.ok(!setup.isError && setup.text.includes("1"), setup.text);
+  const reuseBefore = await count();
+  const reuse = await js(
+    `await savedLocator.click(); await savedClick(); await savedButtons[0].click(); await savedFrame.click("#save"); nodeRepl.write("reused")`,
+  );
+  guardChecks.reuse = { ...reuse, clicks: (await count()) - reuseBefore };
+  assert.ok(!reuse.isError && reuse.text.includes("reused"), reuse.text);
+  assert.equal(
+    (await count()) - reuseBefore,
+    4,
+    "a later running cell reuses saved Playwright objects",
+  );
+  const refusedAll = (results: Record<string, string>, label: string) => {
+    for (const [name, value] of Object.entries(results))
+      assert.match(value, /background_work_refused/, `${label}: ${name}`);
+  };
+  // Successful return: a timer acts after the response.
+  const timerBefore = await count();
+  const timer = await js(
+    `setTimeout(() => attempt(${JSON.stringify(late("timer"))}), 150); nodeRepl.write("returned")`,
+  );
+  const timerResults = await settle(late("timer"));
+  await sleep(300);
+  guardChecks.timer = {
+    ...timer,
+    results: timerResults,
+    clicks: (await count()) - timerBefore,
+  };
+  assert.ok(!timer.isError);
+  refusedAll(timerResults, "timer after return");
+  assert.equal(Object.keys(timerResults).length, 7);
+  assert.equal(await count(), timerBefore, "no input after the cell returned");
+  // Failed cell: a non-timer callback error returns the cell while its body keeps running.
+  const failedBefore = await count();
+  const failed = await js(
+    `fs.readFile(${JSON.stringify(resolve(root, "package.json"))}, () => { throw new Error("callback-failure") }); await new Promise((r) => setTimeout(r, 300)); await attempt(${JSON.stringify(late("failed"))})`,
+  );
+  const failedResults = await settle(late("failed"));
+  await sleep(300);
+  guardChecks.failed = {
+    ...failed,
+    results: failedResults,
+    clicks: (await count()) - failedBefore,
+  };
+  assert.ok(failed.isError && failed.text.includes("callback-failure"));
+  refusedAll(failedResults, "failed cell's body");
+  assert.equal(await count(), failedBefore, "no input after the cell failed");
+  // Tab creation is refused before the tab exists.
+  const lateUrl = `${targetUrl}?late-created`;
+  await js(
+    `setTimeout(async () => { const out = {}; try { await cua.createBrowserTab(${JSON.stringify(browserId)}, ${JSON.stringify(lateUrl)}, { visible: false }); out.create = "ALLOWED" } catch (error) { out.create = String(error.message) } fs.writeFileSync(${JSON.stringify(late("create"))}, JSON.stringify(out)) }, 150); nodeRepl.write("returned")`,
+  );
+  const createResults = await settle(late("create"));
+  await sleep(500);
+  const created = await worker.evaluate(
+    async (url) =>
+      (await chrome.tabs.query({})).filter(
+        (item) => item.url === url || item.pendingUrl === url,
+      ).length,
+    lateUrl,
+  );
+  guardChecks.create = { results: createResults, created };
+  refusedAll(createResults, "late createBrowserTab");
+  assert.equal(created, 0, "no tab was opened");
+  // Event handlers belong to their cell: they run while it runs and cannot act afterwards. The
+  // page makes requests by itself: this harness is a second CDP client on the tab, and a second
+  // client never learns the page's existing execution context, so its console events and
+  // tab.playwright.evaluate do not work (see PARITY.md); network events do not depend on it.
+  const registering = js(
+    `var seen = []; savedPage.on("request", (request) => { try { seen.push(request.url()); if (request.url().includes("late-request")) request.frame().click("#save") } catch (error) { fs.writeFileSync(${JSON.stringify(late("handler"))}, JSON.stringify({ handler: String(error.message) })) } }); nodeRepl.write("registered"); for (let i = 0; i < 30 && !seen.length; i++) await new Promise((r) => setTimeout(r, 100)); nodeRepl.write(JSON.stringify(seen))`,
+  );
+  await sleep(800);
+  await target.evaluate(() => fetch("/target?in-cell-request"));
+  const handler = await registering;
+  assert.ok(handler.text.includes("in-cell-request"), handler.text);
+  const handlerBefore = await count();
+  await target.evaluate(() => fetch("/target?late-request"));
+  const handlerResults = await settle(late("handler"));
+  await sleep(300);
+  guardChecks.handler = {
+    ...handler,
+    results: handlerResults,
+    clicks: (await count()) - handlerBefore,
+  };
+  refusedAll(handlerResults, "event handler after return");
+  assert.equal(await count(), handlerBefore, "no input from a late handler");
   await client.close();
   let cleared = await domFeedback();
   for (let i = 0; i < 25 && (cleared.cursor || cleared.badge); i++) {
@@ -469,6 +586,7 @@ try {
   console.error(failure);
   process.exitCode = 1;
 } finally {
+  await mcp?.close().catch(() => {});
   await endBrowserTask();
   await context.close();
   fixture.stop();
@@ -479,6 +597,7 @@ try {
         outcome,
         failure,
         pauseCheck,
+        guardChecks,
         logs: logs.filter((item) => item.type === "text"),
       },
       null,

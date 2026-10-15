@@ -67,6 +67,8 @@ function png(data: Buffer): ImageInfo {
       if (
         !header.width ||
         !header.height ||
+        header.width > 0x7fffffff ||
+        header.height > 0x7fffffff ||
         !depths[header.color]?.includes(header.depth) ||
         body[10] !== 0 ||
         body[11] !== 0 ||
@@ -98,14 +100,15 @@ function png(data: Buffer): ImageInfo {
         [0, 1, 1, 2],
       ]
     : [[0, 0, 1, 1]];
-  const rows: number[] = [];
-  for (const [x, y, dx, dy] of passes) {
-    const width = Math.ceil((header.width - x) / dx);
-    const height = Math.ceil((header.height - y) / dy);
-    if (width > 0 && height > 0)
-      for (let i = 0; i < height; i++) rows.push(1 + rowBytes(width));
-  }
-  const expected = rows.reduce((sum, row) => sum + row, 0);
+  // Each pass is `height` rows of a filter byte plus packed pixels. The decoded size is computed
+  // arithmetically and bounded before anything proportional to the image is allocated.
+  const sizes = passes
+    .map(([x, y, dx, dy]) => ({
+      height: Math.ceil((header.height - y) / dy),
+      row: 1 + rowBytes(Math.ceil((header.width - x) / dx)),
+    }))
+    .filter((pass) => pass.height > 0 && pass.row > 1);
+  const expected = sizes.reduce((sum, pass) => sum + pass.height * pass.row, 0);
   if (expected > maxRawBytes) invalid("PNG is too large to verify");
   let raw: Buffer;
   try {
@@ -115,66 +118,138 @@ function png(data: Buffer): ImageInfo {
   }
   if (raw.length !== expected) invalid("PNG image data has the wrong size");
   let position = 0;
-  for (const row of rows) {
-    if (raw[position] > 4) invalid("PNG row filter is invalid");
-    position += row;
-  }
+  for (const pass of sizes)
+    for (let i = 0; i < pass.height; i++, position += pass.row)
+      if (raw[position] > 4) invalid("PNG row filter is invalid");
   return { mimeType: "image/png", width: header.width, height: header.height };
 }
 
-/** JPEG: marker segments walked to a frame header and scan; data must end with EOI. */
+/**
+ * JPEG: one frame with its components, the quantization tables they use, and every scan's header
+ * and entropy-coded data, through EOI. Bytes after EOI (such as appended MPF images) are ignored.
+ */
 function jpeg(data: Buffer): ImageInfo {
   let offset = 2;
-  let size: { width: number; height: number } | undefined;
+  let frame:
+    | { width: number; height: number; lossless: boolean; tables: number[] }
+    | undefined;
+  let components = new Map<number, number>();
+  const tables = new Set<number>();
+  let scans = 0;
   for (;;) {
     if (offset >= data.length || data[offset] !== 0xff)
       invalid("malformed JPEG marker");
     while (offset < data.length && data[offset] === 0xff) offset++;
     const marker = data[offset++];
-    if (marker === undefined || marker === 0xd9)
-      invalid("JPEG ends before its image data");
+    if (marker === undefined) invalid("JPEG has no end marker");
+    if (marker === 0xd9) break;
     if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
+    if (marker === 0x00 || marker === 0xd8) invalid("malformed JPEG marker");
     if (offset + 2 > data.length) invalid("truncated JPEG segment");
     const length = data.readUInt16BE(offset);
     if (length < 2 || offset + length > data.length)
       invalid("truncated JPEG segment");
-    if (
+    const body = data.subarray(offset + 2, offset + length);
+    offset += length;
+    if (marker === 0xdb) {
+      if (!body.length) invalid("empty JPEG quantization table");
+      for (let at = 0; at < body.length; ) {
+        if (body[at] >> 4 > 1 || (body[at] & 15) > 3)
+          invalid("malformed JPEG quantization table");
+        tables.add(body[at] & 15);
+        at += 1 + 64 * ((body[at] >> 4) + 1);
+        if (at > body.length) invalid("truncated JPEG quantization table");
+      }
+    } else if (marker === 0xc4) {
+      if (!body.length) invalid("empty JPEG Huffman table");
+      for (let at = 0; at < body.length; ) {
+        if (body[at] >> 4 > 1 || (body[at] & 15) > 3 || at + 17 > body.length)
+          invalid("malformed JPEG Huffman table");
+        let symbols = 0;
+        for (let i = 1; i <= 16; i++) symbols += body[at + i];
+        at += 17 + symbols;
+        if (symbols > 256 || at > body.length)
+          invalid("truncated JPEG Huffman table");
+      }
+    } else if (
       marker >= 0xc0 &&
       marker <= 0xcf &&
       ![0xc4, 0xc8, 0xcc].includes(marker)
     ) {
-      if (length < 8) invalid("truncated JPEG frame header");
-      size = {
-        height: data.readUInt16BE(offset + 3),
-        width: data.readUInt16BE(offset + 5),
+      if (frame) invalid("JPEG has more than one frame");
+      const lossless = (marker & 3) === 3;
+      const count = body[5];
+      if (
+        body.length < 6 ||
+        !count ||
+        body.length !== 6 + 3 * count ||
+        (lossless ? body[0] < 2 || body[0] > 16 : ![8, 12].includes(body[0]))
+      )
+        invalid("malformed JPEG frame header");
+      components = new Map();
+      for (let at = 6; at < body.length; at += 3) {
+        const [h, v] = [body[at + 1] >> 4, body[at + 1] & 15];
+        if (h < 1 || h > 4 || v < 1 || v > 4 || body[at + 2] > 3)
+          invalid("malformed JPEG frame component");
+        components.set(body[at], body[at + 2]);
+      }
+      frame = {
+        height: body.readUInt16BE(1),
+        width: body.readUInt16BE(3),
+        lossless,
+        tables: [...components.values()],
       };
-      if (!size.width || !size.height || !data[offset + 7])
-        invalid("JPEG frame has no pixels");
+      if (!frame.width || !frame.height) invalid("JPEG frame has no pixels");
+    } else if (marker === 0xda) {
+      if (!frame) invalid("JPEG scan before its frame header");
+      const count = body[0];
+      if (!count || count > 4 || body.length !== 4 + 2 * count)
+        invalid("malformed JPEG scan header");
+      for (let i = 0; i < count; i++) {
+        const table = components.get(body[1 + 2 * i]);
+        if (table === undefined)
+          invalid("JPEG scan names an unknown component");
+        if (!frame.lossless && !tables.has(table))
+          invalid("JPEG quantization table is missing");
+      }
+      // Entropy-coded data runs to the next marker; FF00 is a stuffed byte, FFD0–FFD7 restarts.
+      const start = offset;
+      while (
+        offset + 1 < data.length &&
+        !(
+          data[offset] === 0xff &&
+          data[offset + 1] !== 0 &&
+          (data[offset + 1] < 0xd0 || data[offset + 1] > 0xd7)
+        )
+      )
+        offset++;
+      if (offset + 1 >= data.length) invalid("JPEG scan is truncated");
+      if (offset === start) invalid("JPEG scan has no data");
+      scans++;
     }
-    offset += length;
-    if (marker === 0xda) break;
   }
-  if (!size) invalid("JPEG has no frame header");
-  let end = data.length;
-  while (end > offset && data[end - 1] === 0) end--;
-  if (end - offset < 3 || data[end - 2] !== 0xff || data[end - 1] !== 0xd9)
-    invalid("JPEG has no end marker");
-  return { mimeType: "image/jpeg", ...size };
+  if (!frame || !scans) invalid("JPEG has no image data");
+  return { mimeType: "image/jpeg", width: frame.width, height: frame.height };
 }
 
-/** GIF: color tables and blocks walked to the trailer; at least one image. */
+/** GIF: color tables and blocks walked to the trailer; every image has a color table, a valid
+ * LZW code size and image data. */
 function gif(data: Buffer): ImageInfo {
-  if (data.length < 14) invalid("truncated GIF");
+  if (data.length < 13) invalid("truncated GIF");
   const width = data.readUInt16LE(6);
   const height = data.readUInt16LE(8);
   if (!width || !height) invalid("GIF has no pixels");
-  let offset = 13 + (data[10] & 0x80 ? 3 * 2 ** ((data[10] & 7) + 1) : 0);
+  const globalTable = (data[10] & 0x80) !== 0;
+  let offset = 13 + (globalTable ? 3 * 2 ** ((data[10] & 7) + 1) : 0);
+  // Data sub-blocks up to the zero-length terminator; returns how many data bytes they hold.
   const blocks = () => {
+    let total = 0;
     for (;;) {
       if (offset >= data.length) invalid("truncated GIF data");
       const size = data[offset++];
-      if (size === 0) return;
+      if (size === 0) return total;
       offset += size;
+      total += size;
     }
   };
   let images = 0;
@@ -186,12 +261,18 @@ function gif(data: Buffer): ImageInfo {
       offset++;
       blocks();
     } else if (introducer === 0x2c) {
-      if (offset + 10 > data.length) invalid("truncated GIF image");
+      if (offset + 9 > data.length) invalid("truncated GIF image");
       if (!data.readUInt16LE(offset + 4) || !data.readUInt16LE(offset + 6))
         invalid("GIF image has no pixels");
       const packed = data[offset + 8];
-      offset += 9 + (packed & 0x80 ? 3 * 2 ** ((packed & 7) + 1) : 0) + 1;
-      blocks();
+      if (!globalTable && !(packed & 0x80))
+        invalid("GIF image has no color table");
+      offset += 9 + (packed & 0x80 ? 3 * 2 ** ((packed & 7) + 1) : 0);
+      if (offset >= data.length) invalid("truncated GIF image");
+      const codeSize = data[offset++];
+      if (codeSize < 2 || codeSize > 8)
+        invalid("GIF image has an invalid code size");
+      if (!blocks()) invalid("GIF image has no data");
       images++;
     } else invalid("malformed GIF block");
   }
@@ -199,51 +280,92 @@ function gif(data: Buffer): ImageInfo {
   return { mimeType: "image/gif", width, height };
 }
 
-/** WebP: RIFF container and an image chunk with dimensions. */
+type Chunk = { id: string; body: Buffer };
+/** RIFF chunks between start and end, each padded to an even length. */
+function chunks(data: Buffer, start: number, end: number): Chunk[] {
+  const result: Chunk[] = [];
+  let offset = start;
+  while (offset + 8 <= end) {
+    const length = data.readUInt32LE(offset + 4);
+    if (offset + 8 + length > end) invalid("truncated WebP chunk");
+    result.push({
+      id: data.toString("latin1", offset, offset + 4),
+      body: data.subarray(offset + 8, offset + 8 + length),
+    });
+    offset += 8 + length + (length & 1);
+  }
+  return result;
+}
+/** A VP8 (lossy) or VP8L (lossless) bitstream header and the data it announces. */
+function webpImage({ id, body }: Chunk) {
+  if (id === "VP8 ") {
+    const tag = body.length >= 10 ? body.readUIntLE(0, 3) : 0;
+    const partition = tag >>> 5;
+    if (
+      body.length < 10 ||
+      tag & 1 ||
+      ((tag >> 1) & 7) > 3 ||
+      !((tag >> 4) & 1) ||
+      !partition ||
+      10 + partition > body.length ||
+      body[3] !== 0x9d ||
+      body[4] !== 0x01 ||
+      body[5] !== 0x2a ||
+      !(body.readUInt16LE(6) & 0x3fff) ||
+      !(body.readUInt16LE(8) & 0x3fff)
+    )
+      invalid("malformed WebP lossy image");
+    return;
+  }
+  if (body.length <= 5 || body[0] !== 0x2f || body.readUInt32LE(1) >>> 29)
+    invalid("malformed WebP lossless image");
+}
+const isImage = (chunk: Chunk) => chunk.id === "VP8 " || chunk.id === "VP8L";
+
+/** WebP: the simple format's image, or the extended format's image or animation frames, each
+ * with a valid bitstream header (compressed pixel data is not decoded). */
 function webp(data: Buffer): ImageInfo {
   if (data.length < 20) invalid("truncated WebP");
   const riff = data.readUInt32LE(4) + 8;
   if (riff > data.length || riff < 20) invalid("truncated WebP");
-  let offset = 12;
-  let size: { width: number; height: number } | undefined;
-  let image = false;
-  while (offset + 8 <= riff) {
-    const id = data.toString("latin1", offset, offset + 4);
-    const length = data.readUInt32LE(offset + 4);
-    const body = data.subarray(offset + 8, offset + 8 + length);
-    if (offset + 8 + length > riff) invalid("truncated WebP chunk");
-    if (id === "VP8 ") {
-      if (
-        length < 10 ||
-        body[3] !== 0x9d ||
-        body[4] !== 0x01 ||
-        body[5] !== 0x2a
-      )
-        invalid("malformed WebP image");
-      size ??= {
-        width: body.readUInt16LE(6) & 0x3fff,
-        height: body.readUInt16LE(8) & 0x3fff,
-      };
-      image = true;
-    } else if (id === "VP8L") {
-      if (length < 5 || body[0] !== 0x2f) invalid("malformed WebP image");
-      const bits = body.readUInt32LE(1);
-      size ??= {
-        width: (bits & 0x3fff) + 1,
-        height: ((bits >>> 14) & 0x3fff) + 1,
-      };
-      image = true;
-    } else if (id === "VP8X") {
-      if (length < 10) invalid("truncated WebP header");
-      size = {
-        width: 1 + body.readUIntLE(4, 3),
-        height: 1 + body.readUIntLE(7, 3),
-      };
-    } else if (id === "ANMF") image = true;
-    offset += 8 + length + (length & 1);
+  const list = chunks(data, 12, riff);
+  const first = list[0];
+  if (!first) invalid("WebP has no image");
+  if (isImage(first)) {
+    webpImage(first);
+    const lossy = first.id === "VP8 ";
+    const bits = lossy ? 0 : first.body.readUInt32LE(1);
+    return {
+      mimeType: "image/webp",
+      width: lossy ? first.body.readUInt16LE(6) & 0x3fff : (bits & 0x3fff) + 1,
+      height: lossy
+        ? first.body.readUInt16LE(8) & 0x3fff
+        : ((bits >>> 14) & 0x3fff) + 1,
+    };
   }
-  if (!image || !size?.width || !size.height) invalid("WebP has no image");
-  return { mimeType: "image/webp", ...size };
+  if (first.id !== "VP8X" || first.body.length < 10)
+    invalid("malformed WebP header");
+  if (first.body[0] & 2) {
+    if (!list.some((chunk) => chunk.id === "ANIM" && chunk.body.length >= 6))
+      invalid("animated WebP has no animation header");
+    const frames = list.filter((chunk) => chunk.id === "ANMF");
+    if (!frames.length) invalid("animated WebP has no frames");
+    for (const frame of frames) {
+      if (frame.body.length < 16) invalid("truncated WebP frame");
+      const image = chunks(frame.body, 16, frame.body.length).find(isImage);
+      if (!image) invalid("WebP frame has no image");
+      webpImage(image);
+    }
+  } else {
+    const image = list.find(isImage);
+    if (!image) invalid("WebP has no image");
+    webpImage(image);
+  }
+  return {
+    mimeType: "image/webp",
+    width: 1 + first.body.readUIntLE(4, 3),
+    height: 1 + first.body.readUIntLE(7, 3),
+  };
 }
 
 /**

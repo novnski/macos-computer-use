@@ -60,6 +60,13 @@ returned API documentation. Native and browser tools also expose direct calls.
 Images are returned as MCP image content; `nodeRepl.emitImage` accepts bytes,
 byte objects, data URLs, and local file URLs.
 
+Browser objects also expose tabs/user collections, history, session naming,
+clipboard, DOM and coordinate APIs, dialogs, logs, and capability discovery.
+See [browser and execution APIs](docs/BROWSER-API.md) for the contracts and
+provider limits. The JavaScript evaluator and computer-use bindings now run in
+separate processes. Calls already issued through the bridge settle before the
+cell reports completion, including its error path.
+
 Background control works while you keep using other apps, including a full-screen
 app on its own Space: windows on other Spaces are observed, captured and clicked
 without raising them. Observations cover the app's windows; pass `includeMenuBar`
@@ -78,9 +85,12 @@ open. The menu-bar icon appears only while computer use is active or paused; use
 it to pause or stop. Pausing ends browser connections; the next browser call after
 Resume reconnects. `js_reset` restarts the JavaScript process. A `js` cell returns
 only after its own code finishes; errors thrown by its timers are reported as
-background errors, and work a cell leaves running after it returns cannot act on
-apps or tabs. Never replay an input action automatically after a timeout
-or disconnected transport.
+background errors, and work a cell leaves running after it returns (timers,
+unawaited promises, event handlers it registered) cannot act on apps or tabs through
+`cua` or any Playwright object it holds; a later running cell may reuse those objects.
+This guards against stray work; it is not a sandbox, since cell code has full Node
+access. Never replay an input action automatically after a timeout or disconnected
+transport.
 
 ## Verify
 
@@ -90,6 +100,7 @@ bun run check
 bun run e2e:runtime
 bun run e2e:native
 bun run e2e:browser
+bun run e2e:surfaces
 bun e2e/lifecycle.ts
 ```
 

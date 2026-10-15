@@ -171,7 +171,16 @@ try {
     "fixture started",
   );
   if (restoreApp) await call("desktop_activate_app", { app: restoreApp });
-  let state = await observe();
+  // The fixture writes its state before macOS publishes its Accessibility tree.
+  // Wait for the actual control, not merely the process/window appearing.
+  let state = await eventually(
+    observe,
+    (state) =>
+      state.elements.some(
+        (item) => item.role === "AXButton" && item.title === "Increment",
+      ),
+    "fixture Accessibility controls ready",
+  );
   assert.ok(
     !state.elements.some((item) => item.role.startsWith("AXMenu")),
     "observation covers app windows, not the menu bar (Recent Items are unrelated user data)",
