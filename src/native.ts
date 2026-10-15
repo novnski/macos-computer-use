@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createConnection, type Socket } from "node:net";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
@@ -101,7 +101,15 @@ export class NativeWorker {
   private async start(): Promise<Transport> {
     if (this.transport) return this.transport;
     const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
-    const app = resolve(root, "build/Desktop Use Worker.app");
+    const installedApp = resolve(
+      homedir(),
+      "Applications/Desktop Use Worker.app",
+    );
+    const app =
+      process.env.DESKTOP_USE_APP_PATH ??
+      (existsSync(installedApp)
+        ? installedApp
+        : resolve(root, "build/Desktop Use Worker.app"));
     const binary = resolve(app, "Contents/MacOS/desktop-use-worker");
     if (!existsSync(binary))
       throw new NativeError(
@@ -168,7 +176,18 @@ export class NativeWorker {
               "socket_conflict",
               "Refusing to replace an unowned local socket path",
             );
-          await unlink(path);
+          try {
+            const socket = await this.connect(path);
+            return this.install(socket, socket, () => socket.destroy());
+          } catch (error) {
+            if (
+              !["ENOENT", "ECONNREFUSED"].includes(
+                (error as NodeJS.ErrnoException).code ?? "",
+              )
+            )
+              throw error;
+          }
+          // NativeDaemon owns stale-socket cleanup under its process lock.
         }
         await promisify(execFile)("/usr/bin/open", [
           "-g",

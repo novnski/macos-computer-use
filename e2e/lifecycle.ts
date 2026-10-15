@@ -1,0 +1,70 @@
+import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { resolve } from "node:path";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { NativeWorker } from "../src/native.js";
+
+const root = resolve(import.meta.dir, "..");
+const directory = resolve(root, `artifacts/lifecycle-${Date.now()}`);
+await mkdir(directory, { recursive: true });
+const worker = new NativeWorker();
+await worker.request("shutdown_if_idle");
+worker.close();
+await new Promise((resolve) => setTimeout(resolve, 400));
+const clients = [
+  new Client({ name: "lifecycle-one", version: "1" }),
+  new Client({ name: "lifecycle-two", version: "1" }),
+];
+let outcome = "failed";
+const observations: unknown[] = [];
+try {
+  await Promise.all(
+    clients.map((client) =>
+      client.connect(
+        new StdioClientTransport({
+          command: "node",
+          args: [resolve(root, "dist/server.js")],
+          stderr: "pipe",
+        }),
+      ),
+    ),
+  );
+  const launched = Bun.spawn(
+    ["open", "-n", resolve(homedir(), "Applications/Desktop Use Worker.app")],
+    { stdout: "ignore", stderr: "pipe" },
+  );
+  const results = await Promise.all(
+    clients.map((client) =>
+      client.callTool({ name: "desktop_permissions", arguments: {} }),
+    ),
+  );
+  assert.equal(await launched.exited, 0);
+  const data = results.map(
+    (result) =>
+      (result.structuredContent as { data: Record<string, unknown> }).data,
+  );
+  observations.push(...data);
+  assert.equal(data[0].pid, data[1].pid);
+  for (const item of data) {
+    assert.equal(item.accessibility, true);
+    assert.equal(item.screenRecording, true);
+  }
+  const again = await clients[0].callTool({
+    name: "desktop_permissions",
+    arguments: {},
+  });
+  const after = (again.structuredContent as { data: Record<string, unknown> })
+    .data;
+  assert.equal(after.pid, data[0].pid);
+  observations.push(after);
+  outcome = "passed";
+} finally {
+  await Promise.all(clients.map((client) => client.close()));
+  await writeFile(
+    resolve(directory, "result.json"),
+    JSON.stringify({ outcome, observations }, null, 2),
+  );
+  console.log(JSON.stringify({ outcome, artifact: directory }));
+}

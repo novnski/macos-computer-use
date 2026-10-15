@@ -35,33 +35,33 @@ Open setup by opening `build/Desktop Use Worker.app`, using its menu-bar
 **Set Up Permissions…**, or running `bun scripts/permissions.ts --request`.
 The read-only `desktop_permissions` tool continues to perform only a status read.
 
-## Validation and limits
+## Follow-up implementation and verification
 
-`bun run build` and `bun run check` passed. Native visual and accessibility readback
-confirmed the window, disabled Done state, pending timeout, drag source label and
-Finder selection. Evidence is saved under `artifacts/onboarding-20261015/`.
-The actual drag into System Settings and permission acceptance have not been
-verified end to end. macOS permission changes are left to the user.
+The later parity pass added the animated Settings accessory and reverse return,
+Reduce Motion handling, an app icon, a Chrome row and setup page, live bridge
+handshake checks, certificate signing, and a fixed installation path. The setup
+window returns automatically when a real grant becomes available, including when
+the user adds the bundle through Settings's Add picker. Existing grants are read
+again on relaunch rather than persisted as unchecked success flags.
 
-The required full `bun run e2e` was run. It failed at the compatible `js` call
-combining pressKey/paste/getAXState with a 30-second runtime timeout; see
-`artifacts/e2e-2026-10-15T16-11-51-728Z/result.json`. This is not a passing E2E
-result and does not establish full feature parity. An earlier run also timed out
-on screenshot capture. Neither uncertain action was automatically replayed.
+The old enabled switches were diagnosed as stale CDHash-based requirements from
+ad-hoc builds. Their entries were replaced through System Settings with the
+signed installed bundle. Screen Recording stayed enabled after Quit & Reopen;
+Accessibility caused automatic return to setup with Done enabled. Subsequent
+changed builds retained both grants. GUI/daemon startup now uses an ownership
+lock and converges on one process.
 
-## Remaining differences
+Chrome onboarding was tested both in an isolated Chrome for Testing profile and
+in the user's normal Chrome profile. Both the extension and native app confirmed
+a live connection. Browser control and native input/screenshot suites pass.
+The former 30-second JS timeout was exception routing inside Node's REPL; the
+regression suite now checks ordinary errors, images, genuine hangs and recovery.
 
-- No animated morph/anchoring to the System Settings window, reverse transition,
-  or protection against automated Settings termination during setup.
-- Chrome extension installation/connection still uses the existing installer;
-  it is not represented as a verified row in this native window.
-- No exact copy of the original artwork, typography, assets or supplemental rows.
-- The build is ad-hoc signed. A stable signing identity and stable installation
-  location are needed before promising permissions survive updates. Cached grants
-  and current-process permission checks may disagree after rebuilding.
-- Relaunch is guidance, not an automatic restart of an active agent session.
+See [PARITY.md](PARITY.md) for reproducible evidence and remaining boundaries.
+The actual cross-app drag/drop into System Settings is not yet certified; the
+Finder/Add route and automatic permission recognition were verified live.
 
-Repeatable UI check: build; open the app; verify both rows against
-`bun scripts/permissions.ts`; select Show in Finder and check the selected bundle;
-close/reopen setup; confirm Done is disabled while either live check is false.
-Do not revoke real permissions merely to exercise missing-permission states.
+The final UI review corrected row-button alignment, helper text wrapping and
+padding, and a race where status polling interrupted the helper's frame animation.
+A real unfinished drag stayed pending. Restoring the Accessibility switch caused
+the helper to disappear and the ready setup screen to return automatically.

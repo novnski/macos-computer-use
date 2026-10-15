@@ -51,6 +51,20 @@ await writeFile(
   )}\n`,
   { mode: 0o600 },
 );
+const setupDirectory = resolve(
+  homedir(),
+  "Library/Application Support/Desktop Use MCP",
+);
+await mkdir(setupDirectory, { recursive: true, mode: 0o700 });
+await writeFile(
+  resolve(setupDirectory, "browser-setup.json"),
+  JSON.stringify({
+    extensionId,
+    extensionPath: resolve(root, "dist/extension"),
+    nativeHost: destination,
+  }),
+  { mode: 0o600 },
+);
 console.log(
   JSON.stringify({
     nativeHost: destination,

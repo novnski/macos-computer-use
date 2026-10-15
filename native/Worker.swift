@@ -264,7 +264,7 @@ final class Worker {
         } catch { release(); throw error }
         return (flags, release)
     }
-    func pressKey(_ key: String, _ pid: pid_t, durationMs: Double = 0) throws {
+    func pressKey(_ key: String, _ pid: pid_t, durationMs: Double = 0, useMenu: Bool = true) throws {
         if durationMs > 0 { let (_, release) = try heldKey(key,pid:pid); defer { release() }; try hold(durationMs); return }
         let parts = key.lowercased().split(separator: "+").map(String.init)
         guard let last = parts.last else { try fail("invalid_key", "Empty key") }
@@ -285,7 +285,7 @@ final class Worker {
                 }
             }
         }
-        if try menuShortcut(parts, pid: pid) { return }
+        if useMenu, try menuShortcut(parts, pid: pid) { return }
         guard let code = keyCodes[last] else { try fail("unsupported_key", "Unsupported key \(last)") }
         var flags: CGEventFlags = []
         var held: [(CGKeyCode, CGEventFlags)] = []
@@ -350,9 +350,41 @@ final class Worker {
             }
         }
     }
+    func replaceFocusedSelection(_ text:String, pid:pid_t) throws -> Bool {
+        let root = AXUIElementCreateApplication(pid)
+        guard let focused = attribute(root,kAXFocusedUIElementAttribute),CFGetTypeID(focused) == AXUIElementGetTypeID() else { return false }
+        let field = unsafeBitCast(focused,to:AXUIElement.self)
+        guard !secure(field) else { try fail("secure_field","Pasting into secure fields is not supported") }
+        var settable:DarwinBoolean = false
+        if AXUIElementIsAttributeSettable(field,kAXSelectedTextAttribute as CFString,&settable) == .success,settable.boolValue {
+            try axCheck(AXUIElementSetAttributeValue(field,kAXSelectedTextAttribute as CFString,text as CFString),"paste selected text")
+            return true
+        }
+        guard [kAXTextFieldRole,kAXTextAreaRole,kAXComboBoxRole].contains(textAttribute(field,kAXRoleAttribute)),
+              AXUIElementIsAttributeSettable(field,kAXValueAttribute as CFString,&settable) == .success,settable.boolValue,
+              let selected = attribute(field,kAXSelectedTextRangeAttribute),CFGetTypeID(selected) == AXValueGetTypeID() else { return false }
+        var range = CFRange()
+        guard AXValueGetValue(unsafeBitCast(selected,to:AXValue.self),.cfRange,&range) else { return false }
+        let value = textAttribute(field,kAXValueAttribute) as NSString
+        guard range.location >= 0,range.length >= 0,range.location+range.length <= value.length else { return false }
+        let replacement = value.replacingCharacters(in:NSRange(location:range.location,length:range.length),with:text)
+        try axCheck(AXUIElementSetAttributeValue(field,kAXValueAttribute as CFString,replacement as CFString),"paste text value")
+        var cursor = CFRange(location:range.location+(text as NSString).length,length:0)
+        if let selection = AXValueCreate(.cfRange,&cursor) { _ = AXUIElementSetAttributeValue(field,kAXSelectedTextRangeAttribute as CFString,selection) }
+        return true
+    }
     func paste(_ input: [String: Any], pid: pid_t) throws {
         guard let text = input["text"] as? String else { try fail("invalid_input", "text must be a string") }
         let format = input["format"] as? String ?? "text"
+        guard ["text", "md", "html"].contains(format) else { try fail("invalid_format", "paste format must be text, md, or html") }
+        // Editable AX selections work without a real key window and avoid
+        // stale menu validation. Unsupported/rich editors retain clipboard input.
+        if format == "text", try replaceFocusedSelection(text,pid:pid) { return }
+        var richText: Data?
+        if format == "md" {
+            let attributed = NSAttributedString(try AttributedString(markdown: text))
+            richText = try attributed.data(from: NSRange(location:0,length:attributed.length),documentAttributes:[.documentType:NSAttributedString.DocumentType.rtf])
+        }
         let pasteboard = NSPasteboard.general
         let original: [[NSPasteboard.PasteboardType: Data]] = (pasteboard.pasteboardItems ?? []).map { item in
             Dictionary(uniqueKeysWithValues: item.types.compactMap { type in item.data(forType: type).map { (type, $0) } })
@@ -360,12 +392,7 @@ final class Worker {
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
         if format == "html" { pasteboard.setString(text, forType: .html) }
-        else if format == "md" {
-            let attributed = NSAttributedString(try AttributedString(markdown: text))
-            if let rtf = try? attributed.data(from: NSRange(location: 0, length: attributed.length), documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf]) {
-                pasteboard.setData(rtf, forType: .rtf)
-            }
-        } else if format != "text" { try fail("invalid_format", "paste format must be text, md, or html") }
+        else if let data = richText { pasteboard.setData(data,forType:.rtf) }
         let writtenCount = pasteboard.changeCount
         defer {
             // Do not overwrite a clipboard update the user made concurrently.
@@ -379,7 +406,9 @@ final class Worker {
                 pasteboard.writeObjects(items)
             }
         }
-        try pressKey("cmd+v", pid)
+        // AX menu validation can still reflect the clipboard from before this
+        // write. Deliver the real paste shortcut so AppKit validates fresh data.
+        try pressKey("cmd+v", pid, useMenu:false)
         RunLoop.current.run(until: Date().addingTimeInterval(0.15))
     }
     func mouse(_ point: CGPoint, type: CGEventType, button: CGMouseButton, count: Int, pid: pid_t, flags: CGEventFlags = []) throws {
@@ -580,9 +609,13 @@ final class Worker {
     }
     func handle(_ input: [String: Any]) throws -> [String: Any] {
         switch try string(input, "method") {
+        case "shutdown_if_idle":
+            guard !feedback.hasActiveTasks else { try fail("active_sessions", "Finish active computer-use sessions before restarting the worker") }
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.15) { NSApp.terminate(nil) }
+            return ["stopping":true]
         case "permissions":
             let cursor = CGEvent(source: nil)?.location ?? .zero
-            return ["accessibility": AXIsProcessTrusted(), "screenRecording": CGPreflightScreenCaptureAccess(), "platform": "macOS", "runtime": "independent-swift", "pid": Int(getpid()), "hardwarePointer": ["x": cursor.x, "y": cursor.y], "frontmostPid": Int(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0), "userPointerMovements": userInput.movements, "pointerMonitorAvailable": userInput.available]
+            return ["accessibility": AXIsProcessTrusted(), "screenRecording": CGPreflightScreenCaptureAccess(), "platform": "macOS", "runtime": "independent-swift", "bundlePath":Bundle.main.bundlePath,"buildId":WorkerMain.buildID, "pid": Int(getpid()), "hardwarePointer": ["x": cursor.x, "y": cursor.y], "frontmostPid": Int(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0), "userPointerMovements": userInput.movements, "pointerMonitorAvailable": userInput.available]
         case "list_apps":
             let running = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
             var result = running.map(appJSON)
@@ -623,6 +656,7 @@ final class Worker {
 
 @main
 enum WorkerMain {
+    static let buildID = Bundle.main.object(forInfoDictionaryKey:"DesktopUseBuildID") as? String ?? "development"
     static func response(_ line: String, worker: Worker) -> Data {
       return autoreleasepool {
         var result: [String: Any]
@@ -650,8 +684,14 @@ enum WorkerMain {
             return
         }
         if !CommandLine.arguments.contains("--stdio") {
+            let directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/desktop-use-mcp")
+            try? FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+            let path = directory.appendingPathComponent("control.sock").path
+            if NativeDaemon.showExistingSetup(at:path) { return }
+            let daemon = NativeDaemon(path:path)
+            do { try daemon.start() } catch { fputs("\(error)\n",stderr);return }
             PermissionSetup.shared.show()
-            app.run()
+            withExtendedLifetime(daemon) { app.run() }
             return
         }
         let worker = Worker()

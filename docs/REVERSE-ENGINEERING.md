@@ -1,0 +1,40 @@
+# Binary research provenance
+
+The reference was the locally installed `SkyComputerUseService` in Codex Computer
+Use.app, SHA-256 `ac8bfe406d01a7cb43f7550c080587ae3a5f404f82fa6dcc399bf72a85cd765d`.
+Research inputs, symbol dumps, binary slices and Ghidra output are kept outside
+this repository in the session's `scratch/codex-cua-rea-20261015` directory.
+They are not packaged or loaded by this server.
+
+Named symbols and focused decompilation established these reference behaviors:
+
+- Synthetic app focus and PID-local AppKit activation/key-focus notifications.
+- Mouse window routing, click count, held keys and coordinate conversion.
+- Agent cursor path and window ordering relative to the controlled app.
+- Per-task menu activity lifetime and browser tab activity/cleanup behavior.
+- Catalog-based permission rows, pending-state tracking, custom request outcomes,
+  action-source locations, draggable app views and Settings accessory transitions.
+
+The follow-up audit resolved `PermissionWindowController.refresh` at
+`0x1001e09ac` to its branch target `0x1001e0360` and decompiled the 1,128-byte body.
+It iterates catalog entries, calls its status provider, and updates state. Swift
+metadata remains partially stripped, so numeric status values are not assigned
+meanings without independent evidence. The implementation here polls real macOS
+status and returns to setup only after a grant is observed.
+
+`ScreenRecordingPermission.validateAuthorization` at `0x100f57380` branches to
+`0x100f58c5c`; its 388-byte body was separately decompiled. It inspects a window list and
+filters dimensions before returning a result; the stripped slice alone does not
+establish all of its permission-state semantics.
+Slice hashes and address ranges are in `permission-refresh-provenance.json`.
+
+The app's independent signing fix follows Apple's designated-requirement model:
+[Inside Code Signing: Requirements](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements).
+The false timeout diagnosis was reproduced against Node's default evaluator;
+[Node REPL documentation](https://nodejs.org/dist/latest/docs/api/repl.html)
+describes its domain-based exception routing. A small compatibility adapter
+bridges that error path into MCP and is exercised through a real MCP client.
+
+Runtime independence is a hard constraint. The implementation imports public
+platform frameworks, Node/Bun packages and its own sources; it never starts or
+connects to the reference service.

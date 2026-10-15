@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { WebSocket, WebSocketServer } from "ws";
+import { NativeWorker } from "./native.js";
 
 const directory = join(homedir(), "Library/Caches/desktop-use-mcp/browsers");
 await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -12,6 +13,26 @@ const registry = join(directory, `${process.pid}.json`);
 const clients = new Map<string, WebSocket>();
 let buffered = Buffer.alloc(0);
 let registered = false;
+const native = new NativeWorker();
+let checkingPause = false;
+let wasPaused = false;
+async function operatorPaused() {
+  const feedback = await native.request("feedback");
+  const paused = feedback.paused === true;
+  if (paused && !wasPaused) send({ type: "operator_stop" });
+  wasPaused = paused;
+  return paused;
+}
+const pauseMonitor = setInterval(() => {
+  if (!clients.size || checkingPause) return;
+  checkingPause = true;
+  void operatorPaused()
+    .catch(() => {})
+    .finally(() => {
+      checkingPause = false;
+    });
+}, 500);
+pauseMonitor.unref();
 function send(packet: unknown) {
   const data = Buffer.from(JSON.stringify(packet));
   if (data.length > 1024 * 1024)
@@ -20,7 +41,22 @@ function send(packet: unknown) {
   header.writeUInt32LE(data.length);
   process.stdout.write(Buffer.concat([header, data]));
 }
-const server = createServer((_req, res) => {
+const server = createServer((req, res) => {
+  const provided = req.headers.authorization?.replace(/^Bearer /, "") ?? "";
+  if (
+    req.method === "GET" &&
+    req.url === "/status" &&
+    !req.headers.origin &&
+    provided.length === token.length &&
+    timingSafeEqual(Buffer.from(provided), Buffer.from(token))
+  ) {
+    res.writeHead(200, {
+      "content-type": "application/json",
+      "cache-control": "no-store",
+    });
+    res.end(JSON.stringify({ connected: registered, pid: process.pid }));
+    return;
+  }
   res.writeHead(404);
   res.end();
 });
@@ -62,7 +98,37 @@ sockets.on("connection", (socket, request) => {
   send({ type: "scope", clientId: id, tabId, taskId });
   socket.on("message", (data) => {
     try {
-      send({ type: "cdp", clientId: id, message: JSON.parse(data.toString()) });
+      const message = JSON.parse(data.toString());
+      const cleanup = [
+        "DesktopUse.listTabs",
+        "DesktopUse.endTask",
+        "Browser.close",
+      ].includes(message.method);
+      void (cleanup ? Promise.resolve(false) : operatorPaused())
+        .then((paused) => {
+          if (paused) {
+            socket.send(
+              JSON.stringify({
+                id: message.id,
+                sessionId: message.sessionId,
+                error: {
+                  code: -32000,
+                  message:
+                    "operator_paused: Resume computer use from the Desktop Use menu bar before continuing.",
+                },
+              }),
+            );
+          } else send({ type: "cdp", clientId: id, message });
+        })
+        .catch((error) => {
+          if (socket.readyState === WebSocket.OPEN)
+            socket.send(
+              JSON.stringify({
+                id: message.id,
+                error: { code: -32000, message: String(error) },
+              }),
+            );
+        });
     } catch {
       socket.close(1009, "Message too large or invalid");
     }
@@ -96,6 +162,7 @@ process.stdin.on("data", (chunk: Buffer) => {
     buffered = buffered.subarray(4 + size);
     if (packet.type === "hello" && !registered) {
       registered = true;
+      send({ type: "ready" });
       void writeFile(
         registry,
         JSON.stringify({
@@ -118,6 +185,8 @@ process.stdin.on("data", (chunk: Buffer) => {
   }
 });
 async function close() {
+  clearInterval(pauseMonitor);
+  native.close();
   for (const socket of clients.values()) socket.close();
   sockets.close();
   server.close();

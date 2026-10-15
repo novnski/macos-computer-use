@@ -91,7 +91,12 @@ async function call(
     },
   });
   if (expectedError) assert.equal(structured?.error?.code, expectedError);
-  else assert.equal(result.isError ?? false, false, JSON.stringify(structured));
+  else
+    assert.equal(
+      result.isError ?? false,
+      false,
+      JSON.stringify(structured ?? result.content),
+    );
   return { result, data: structured?.data ?? {} };
 }
 const app = "dev.novnski.desktop-use.fixture";
@@ -234,6 +239,29 @@ try {
       ),
     "background typing readback",
   );
+  await call("js", {
+    code: `var bgApp = await cua.getApp(${JSON.stringify(app)});`,
+  });
+  await call("js", {
+    code: 'await bgApp.pressKey("super+a"); await bgApp.paste("Background pasted"); await bgApp.getAXState();',
+  });
+  await eventually(
+    fixtureState,
+    (value) => value.text === "Background pasted",
+    "background clipboard paste",
+  );
+  const backgroundCapture = await call("desktop_screenshot", {
+    app,
+    windowId: state.windows[0].windowId,
+  });
+  const backgroundImage = backgroundCapture.result.content.find(
+    (item) => item.type === "image",
+  );
+  assert.ok(backgroundImage?.type === "image");
+  await Bun.write(
+    resolve(directory, "background-fixture.png"),
+    Buffer.from(backgroundImage.data, "base64"),
+  );
   const afterBackground = (await call("desktop_permissions")).data;
   assert.equal(
     afterBackground.frontmostPid,
@@ -322,8 +350,9 @@ try {
       ),
     "JS selection and surrogate-safe typing",
   );
+  await call("js", { code: 'await app.pressKey("super+a");' });
   await call("js", {
-    code: 'await app.pressKey("super+a"); await app.paste("Pasted through compatible cua"); await app.getAXState();',
+    code: 'await app.paste("Pasted through compatible cua"); await app.getAXState();',
   });
   state = await eventually(
     observe,

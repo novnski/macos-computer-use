@@ -75,6 +75,14 @@ try {
     context.serviceWorkers()[0] ??
     (await context.waitForEvent("serviceworker", { timeout: 15000 }));
   worker.on("console", (message) => console.error(message.text()));
+  const extensionId = new URL(worker.url()).host;
+  const setupPage = await context.newPage();
+  await setupPage.goto(`chrome-extension://${extensionId}/setup.html`);
+  await setupPage
+    .getByText("Connected to your Mac", { exact: true })
+    .waitFor({ timeout: 15000 });
+  await setupPage.screenshot({ path: resolve(artifacts, "chrome-setup.png") });
+  await setupPage.close();
   const target = await context.newPage();
   await target.goto(`http://127.0.0.1:${fixture.port}/target`);
   const foreground = await context.newPage();

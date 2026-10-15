@@ -1,14 +1,29 @@
-import { copyFile, mkdir } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import {
+  copyFile,
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+} from "node:fs/promises";
 import { resolve } from "node:path";
 
 const root = resolve(import.meta.dir, "..");
-const bundle = resolve(root, "build/Desktop Use Worker.app/Contents");
+const digest = createHash("sha256");
+for (const file of (await readdir(resolve(root, "native")))
+  .filter((name) => name.endsWith(".swift"))
+  .sort())
+  digest.update(await readFile(resolve(root, "native", file)));
+const buildId = digest.digest("hex").slice(0, 16);
+const staging = resolve(root, `build/staging-${process.pid}`);
+const bundle = resolve(staging, "Desktop Use Worker.app/Contents");
 await mkdir(`${bundle}/MacOS`, { recursive: true });
 await Bun.write(
   `${bundle}/Info.plist`,
   `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.novnski.desktop-use.worker</string><key>CFBundleName</key><string>Desktop Use Worker</string><key>CFBundleExecutable</key><string>desktop-use-worker</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleVersion</key><string>1</string><key>LSUIElement</key><true/></dict></plist>`,
+<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.novnski.desktop-use.worker</string><key>CFBundleName</key><string>Desktop Use Worker</string><key>CFBundleExecutable</key><string>desktop-use-worker</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleVersion</key><string>1</string><key>DesktopUseBuildID</key><string>${buildId}</string><key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict><key>CFBundleIconFile</key><string>AppIcon</string><key>CFBundleShortVersionString</key><string>0.1.0</string><key>LSMinimumSystemVersion</key><string>14.2</string><key>LSUIElement</key><true/></dict></plist>`,
 );
 async function run(cmd: string[]) {
   const child = Bun.spawn(cmd, {
@@ -38,15 +53,74 @@ await run([
   "-o",
   `${bundle}/MacOS/desktop-use-worker`,
 ]);
+await mkdir(`${bundle}/Resources`, { recursive: true });
+await run([
+  "xcrun",
+  "swift",
+  "scripts/icon.swift",
+  `${staging}/AppIcon.iconset`,
+]);
+await run([
+  "iconutil",
+  "-c",
+  "icns",
+  `${staging}/AppIcon.iconset`,
+  "-o",
+  `${bundle}/Resources/AppIcon.icns`,
+]);
+const identitiesProcess = Bun.spawn(
+  ["security", "find-identity", "-v", "-p", "codesigning"],
+  { stdout: "pipe", stderr: "pipe" },
+);
+const identitiesText = await new Response(identitiesProcess.stdout).text();
+await identitiesProcess.exited;
+const identities = [
+  ...identitiesText.matchAll(
+    /\b([A-F0-9]{40}) "(?:Apple Development|Developer ID Application):[^"\n]+"/g,
+  ),
+].map((match) => match[1]);
+const identity =
+  process.env.DESKTOP_USE_SIGNING_IDENTITY ??
+  (identities.length === 1 ? identities[0] : undefined);
+if (!identity)
+  throw new Error(
+    "Select DESKTOP_USE_SIGNING_IDENTITY from security find-identity -v -p codesigning. Ad-hoc builds require explicit '-'.",
+  );
 await run([
   "codesign",
   "--force",
   "--sign",
-  "-",
+  identity,
+  "--timestamp=none",
   "--identifier",
   "dev.novnski.desktop-use.worker",
   resolve(bundle, ".."),
 ]);
+await run(["codesign", "--verify", "--strict", resolve(bundle, "..")]);
+const destination = resolve(root, "build/Desktop Use Worker.app");
+const previous = resolve(staging, "previous.app");
+try {
+  await rename(destination, previous);
+} catch (error) {
+  if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+}
+try {
+  await rename(resolve(bundle, ".."), destination);
+} catch (error) {
+  await rename(previous, destination).catch(() => {});
+  throw error;
+}
+await mkdir(resolve(root, "dist/extension"), { recursive: true });
+for (const [size, file] of [
+  [16, "icon_16x16"],
+  [32, "icon_32x32"],
+  [128, "icon_128x128"],
+] as const)
+  await copyFile(
+    `${staging}/AppIcon.iconset/${file}.png`,
+    resolve(root, `dist/extension/icon${size}.png`),
+  );
+await rm(staging, { recursive: true, force: true });
 const result = await Bun.build({
   entrypoints: [
     resolve(root, "src/server.ts"),
@@ -66,7 +140,10 @@ const result = await Bun.build({
 });
 if (!result.success) throw new Error(result.logs.join("\n"));
 const extension = await Bun.build({
-  entrypoints: [resolve(root, "extension/background.ts")],
+  entrypoints: [
+    resolve(root, "extension/background.ts"),
+    resolve(root, "extension/setup.ts"),
+  ],
   outdir: resolve(root, "dist/extension"),
   target: "browser",
 });
@@ -74,5 +151,9 @@ if (!extension.success) throw new Error(extension.logs.join("\n"));
 await copyFile(
   resolve(root, "extension/manifest.json"),
   resolve(root, "dist/extension/manifest.json"),
+);
+await copyFile(
+  resolve(root, "extension/setup.html"),
+  resolve(root, "dist/extension/setup.html"),
 );
 console.log("Built standalone worker and MCP server.");

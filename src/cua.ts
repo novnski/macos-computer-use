@@ -108,7 +108,7 @@ export class NativeApp {
     return text;
   }
   async getScreenshot(options: Options = {}): Promise<Uint8Array> {
-    const state = this.observed ?? (await this.observe());
+    const state = await this.observe();
     const result = await this.native("screenshot", {
       app: this.identity,
       windowId: state.windows[0]?.windowId,
@@ -351,14 +351,26 @@ export function createCua(native: NativeCall, emit: Emit) {
     },
     async getState(options: Options = {}) {
       docs();
+      const errors: string[] = [];
+      const [appResult, browserResult] = await Promise.allSettled([
+        listApps({ emit: false }),
+        (async () =>
+          await Promise.all(
+            (await browser.listBrowsers({ emit: false })).map(async (item) => ({
+              ...item,
+              tabs: await browser.listTabs({ browser: item.id, emit: false }),
+            })),
+          ))(),
+      ]);
+      if (appResult.status === "rejected")
+        errors.push(`Apps: ${appResult.reason}`);
+      if (browserResult.status === "rejected")
+        errors.push(`Browsers: ${browserResult.reason}`);
       const state = {
-        apps: await listApps({ emit: false }),
-        browsers: await Promise.all(
-          (await browser.listBrowsers({ emit: false })).map(async (item) => ({
-            ...item,
-            tabs: await browser.listTabs({ browser: item.id, emit: false }),
-          })),
-        ),
+        apps: appResult.status === "fulfilled" ? appResult.value : [],
+        browsers:
+          browserResult.status === "fulfilled" ? browserResult.value : [],
+        ...(errors.length ? { errors } : {}),
       };
       if (options.emit !== false)
         emit({ type: "text", text: JSON.stringify(state) });

@@ -297,6 +297,10 @@ async function connect() {
       name: "Chrome",
       userAgent: navigator.userAgent,
     });
+    await chrome.storage.session.set({
+      connected: false,
+      error: "Connecting to the desktop helper…",
+    });
     connection.onMessage.addListener(
       (packet: {
         type: string;
@@ -305,6 +309,21 @@ async function connect() {
         tabId?: number;
         taskId?: string;
       }) => {
+        if (packet.type === "operator_stop") {
+          void Promise.all(
+            [...new Set(tasks.values())].map((task) => endTask(task)),
+          ).finally(() => {
+            for (const id of attached.keys())
+              void chrome.debugger.detach({ tabId: id }).catch(() => {});
+            attached.clear();
+          });
+          return;
+        }
+        if (packet.type === "ready") {
+          void chrome.storage.session.set({ connected: true, error: null });
+          void chrome.action.setBadgeText({ text: "ON" });
+          return;
+        }
         if (packet.type === "scope") {
           scopes.set(
             packet.clientId,
@@ -338,22 +357,41 @@ async function connect() {
     connection.onDisconnect.addListener(() => {
       const error = chrome.runtime.lastError?.message;
       console.warn("Native host disconnected", error);
+      void chrome.storage.session.set({
+        connected: false,
+        error: error ?? "Desktop helper disconnected",
+      });
       if (port === connection) port = undefined;
       for (const id of attached.keys())
         void chrome.debugger.detach({ tabId: id }).catch(() => {});
+      for (const task of new Set(tasks.values())) void endTask(task);
+      tasks.clear();
       attached.clear();
       clients.clear();
       nested.clear();
       scopes.clear();
       void chrome.action.setBadgeText({ text: "OFF" });
     });
-    await chrome.action.setBadgeText({ text: "ON" });
+    await chrome.action.setBadgeText({ text: "…" });
     await chrome.action.setBadgeBackgroundColor({ color: "#2463eb" });
   } finally {
     connecting = false;
   }
 }
-chrome.action.onClicked.addListener(() => void connect());
+chrome.runtime.onMessage.addListener((message, _sender, respond) => {
+  if (message.type === "setup-status") {
+    void chrome.storage.session.get(["connected", "error"]).then(respond);
+    return true;
+  }
+  if (message.type === "setup-reconnect") {
+    void connect().then(() => respond({ ok: true }));
+    return true;
+  }
+});
+chrome.runtime.onInstalled.addListener(({ reason }) => {
+  if (reason === "install")
+    void chrome.tabs.create({ url: chrome.runtime.getURL("setup.html") });
+});
 chrome.runtime.onStartup.addListener(() => void connect());
 chrome.runtime.onInstalled.addListener(() => void connect());
 chrome.debugger.onEvent.addListener((source, method, params) => {
