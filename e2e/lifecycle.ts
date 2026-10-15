@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { NativeWorker } from "../src/native.js";
+import { bundleBuildId, NativeWorker } from "../src/native.js";
 
 const root = resolve(import.meta.dir, "..");
 const directory = resolve(root, `artifacts/lifecycle-${Date.now()}`);
@@ -59,6 +59,83 @@ try {
     .data;
   assert.equal(after.pid, data[0].pid);
   observations.push(after);
+  assert.equal(
+    after.buildId,
+    await bundleBuildId(
+      resolve(homedir(), "Applications/Desktop Use Worker.app"),
+    ),
+    "clients use the installed worker build",
+  );
+  // One client's long action must not stall another client: reads are answered while the
+  // action waits, and conflicting input is refused immediately rather than queued.
+  const fixtureState = resolve(directory, "fixture-state.json");
+  const fixture = Bun.spawn(
+    [
+      resolve(
+        root,
+        "build/Desktop Use Fixture.app/Contents/MacOS/desktop-use-fixture",
+      ),
+      fixtureState,
+    ],
+    { stdout: "ignore", stderr: "ignore" },
+  );
+  try {
+    for (let i = 0; i < 50 && !(await Bun.file(fixtureState).exists()); i++)
+      await new Promise((r) => setTimeout(r, 100));
+    await new Promise((r) => setTimeout(r, 500));
+    const target = String((await Bun.file(fixtureState).json()).pid);
+    const observeA = (
+      (
+        await clients[0].callTool({
+          name: "desktop_observe",
+          arguments: { app: target },
+        })
+      ).structuredContent as { data: { observationId: string } }
+    ).data;
+    const hold = clients[0].callTool({
+      name: "desktop_press_key",
+      arguments: {
+        observationId: observeA.observationId,
+        key: "shift",
+        durationMs: 3000,
+      },
+    });
+    await new Promise((r) => setTimeout(r, 500));
+    const started = Date.now();
+    await clients[1].callTool({ name: "desktop_permissions", arguments: {} });
+    const readMs = Date.now() - started;
+    const observeB = (
+      (
+        await clients[1].callTool({
+          name: "desktop_observe",
+          arguments: { app: target },
+        })
+      ).structuredContent as { data: { observationId: string } }
+    ).data;
+    const conflicting = await clients[1].callTool({
+      name: "desktop_press_key",
+      arguments: { observationId: observeB.observationId, key: "shift" },
+    });
+    const busyMs = Date.now() - started;
+    await hold;
+    observations.push({
+      readMs,
+      busyMs,
+      conflicting: conflicting.structuredContent,
+    });
+    assert.ok(readMs < 1500, `another client's read waited ${readMs} ms`);
+    assert.equal(
+      (conflicting.structuredContent as { error?: { code: string } }).error
+        ?.code,
+      "action_busy",
+      "conflicting input is refused while another client acts",
+    );
+    assert.ok(busyMs < 2500, "the refusal is immediate");
+    await clients[0].callTool({ name: "turn_ended", arguments: {} });
+    await clients[1].callTool({ name: "turn_ended", arguments: {} });
+  } finally {
+    fixture.kill();
+  }
   outcome = "passed";
 } finally {
   await Promise.all(clients.map((client) => client.close()));

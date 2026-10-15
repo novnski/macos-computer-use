@@ -51,6 +51,13 @@ const transport = new StdioClientTransport({
 await client.connect(transport);
 const steps: Record<string, unknown>[] = [];
 let fixture: ReturnType<typeof Bun.spawn> | undefined;
+let companion: ReturnType<typeof Bun.spawn> | undefined;
+const statePath = resolve(directory, "fixture-state.json");
+const fixtureCommand = (text: string) => Bun.write(`${statePath}.cmd`, text);
+async function clipboardText() {
+  const paste = Bun.spawn(["pbpaste"], { stdout: "pipe" });
+  return await new Response(paste.stdout).text();
+}
 let restoreApp: string | undefined;
 type Element = {
   elementId: string;
@@ -64,7 +71,11 @@ type Element = {
 type Observation = {
   observationId: string;
   elements: Element[];
-  windows: { windowId: number }[];
+  windows: {
+    windowId: number;
+    onScreen?: boolean;
+    bounds: { X: number; Y: number; Width: number; Height: number };
+  }[];
 };
 async function call(
   name: string,
@@ -161,6 +172,10 @@ try {
   );
   if (restoreApp) await call("desktop_activate_app", { app: restoreApp });
   let state = await observe();
+  assert.ok(
+    !state.elements.some((item) => item.role.startsWith("AXMenu")),
+    "observation covers app windows, not the menu bar (Recent Items are unrelated user data)",
+  );
   const button = element(
     state,
     (item) => item.role === "AXButton" && item.title === "Increment",
@@ -205,6 +220,7 @@ try {
       ),
     "set value readback",
   );
+  const backgroundStarted = Date.now();
   const beforeBackground = (await call("desktop_permissions")).data;
   const backgroundField = element(
     state,
@@ -262,15 +278,77 @@ try {
     resolve(directory, "background-fixture.png"),
     Buffer.from(backgroundImage.data, "base64"),
   );
+  // Background input must never make the app play the alert sound: refuse rather than send keys
+  // that nothing can handle, and refuse secure-field and formatted-paste requests explicitly.
+  state = await observe();
+  const secret = element(
+    state,
+    (item) => item.description === "Fixture secret",
+    "secure field",
+  );
+  await call(
+    "desktop_set_value",
+    {
+      observationId: state.observationId,
+      elementId: secret.elementId,
+      text: "x",
+    },
+    "secure_field",
+  );
+  await fixtureCommand("focusnone");
+  await Bun.sleep(300);
+  state = await observe();
+  await call(
+    "desktop_type_text",
+    { observationId: state.observationId, delivery: "background", text: "x" },
+    "no_text_focus",
+  );
+  state = await observe();
+  await call(
+    "desktop_press_key",
+    {
+      observationId: state.observationId,
+      delivery: "background",
+      key: "escape",
+    },
+    "no_key_focus",
+  );
+  await fixtureCommand("focusrich");
+  await Bun.sleep(300);
+  state = await observe();
+  await call(
+    "desktop_press_key",
+    {
+      observationId: state.observationId,
+      delivery: "background",
+      key: "cmd+k",
+    },
+    "shortcut_requires_foreground",
+  );
+  const richRefusal = await call("js", {
+    code: 'try { await bgApp.paste("**x**", {format:"md"}); nodeRepl.write("pasted") } catch (error) { nodeRepl.write(String(error.message)) }',
+  });
+  assert.ok(
+    JSON.stringify(richRefusal.result.content).includes(
+      "rich_paste_requires_foreground",
+    ),
+    "formatted background paste is refused, not silently dropped",
+  );
+  assert.equal(
+    (await call("desktop_feedback")).data.statusItemVisible,
+    true,
+    "menu-bar item is visible while a task is active",
+  );
   const afterBackground = (await call("desktop_permissions")).data;
   assert.equal(
     afterBackground.frontmostPid,
     beforeBackground.frontmostPid,
     "background input must preserve global focus",
   );
+  // Hardware idle time (no permission needed): a real user move during the steps is not ours.
   if (
-    Number(afterBackground.userPointerMovements) >
-    Number(beforeBackground.userPointerMovements)
+    Number(afterBackground.secondsSinceUserPointerMove) <
+    (Date.now() - backgroundStarted) / 1000
   ) {
     steps.push({
       backgroundPointerVerification:
@@ -364,6 +442,26 @@ try {
       ),
     "JS paste readback",
   );
+  // Formatted paste in front keeps its styles, restores the clipboard, and still works after the
+  // background input above (synthetic activation once broke the app's own shortcuts).
+  const clipboardBefore = await clipboardText();
+  await fixtureCommand("focusrich");
+  await Bun.sleep(300);
+  await call("js", {
+    code: 'await app.paste("**E2E bold** text", {format:"md"});',
+  });
+  await eventually(
+    fixtureState,
+    (value) =>
+      String(value.richText).includes("E2E bold") && value.richHasBold === true,
+    "foreground formatted paste keeps bold",
+  );
+  assert.equal(await clipboardText(), clipboardBefore, "clipboard restored");
+  assert.equal(
+    (await call("desktop_permissions")).data.modifierFlags,
+    0,
+    "no synthetic modifier left latched in the session",
+  );
   const imageInfo = await call("js", {
     code: "var shot = await app.getScreenshot({emit:false}); nodeRepl.write(JSON.stringify({width:Buffer.from(shot).readUInt32BE(16),height:Buffer.from(shot).readUInt32BE(20)}));",
   });
@@ -446,7 +544,9 @@ try {
   state = await observe();
   const scrollArea = element(
     state,
-    (item) => item.role === "AXScrollArea",
+    (item) =>
+      item.role === "AXScrollArea" &&
+      item.description !== "Fixture rich text area",
     "scroll area",
   );
   await call("desktop_scroll", {
@@ -460,6 +560,12 @@ try {
     (value) => typeof value.scrollY === "number" && value.scrollY > 0,
     "scroll readback",
   );
+  steps.push({
+    scrollDistance: {
+      requested: 300,
+      scrolled: (await fixtureState()).scrollY,
+    },
+  });
   state = await observe();
   const feedback = (await call("desktop_feedback")).data;
   assert.equal(feedback.realPointerWarping, false);
@@ -482,6 +588,29 @@ try {
     );
     assert.equal(await capture.exited, 0, "virtual cursor capture");
   }
+  await fixtureCommand("resize 760 600");
+  await Bun.sleep(800);
+  state = await observe();
+  const resizedWindow = state.windows[0];
+  const resizedCapture = await call("desktop_screenshot", {
+    app,
+    windowId: resizedWindow.windowId,
+  });
+  const resizedImage = resizedCapture.result.content.find(
+    (item) => item.type === "image",
+  );
+  assert.ok(resizedImage?.type === "image");
+  const resizedPng = Buffer.from(resizedImage.data, "base64");
+  const scale = dimensions.width / currentWindow.Width;
+  assert.deepEqual(
+    [resizedPng.readUInt32BE(16), resizedPng.readUInt32BE(20)],
+    [
+      Math.round(resizedWindow.bounds.Width * scale),
+      Math.round(resizedWindow.bounds.Height * scale),
+    ],
+    "screenshot follows the resized window",
+  );
+  await Bun.write(resolve(directory, "fixture-resized.png"), resizedPng);
   await call("js_reset");
   const reset = await call("js", { code: "nodeRepl.write(typeof app);" });
   assert.ok(
@@ -491,10 +620,11 @@ try {
     "reset discards bindings",
   );
   await call("turn_ended", { hook_event_name: "Stop" });
-  assert.equal(
-    (await call("desktop_feedback")).data.cursorVisible,
-    false,
-    "turn cleanup hides cursor",
+  const ended = (await call("desktop_feedback")).data;
+  assert.equal(ended.cursorVisible, false, "turn cleanup hides cursor");
+  assert.ok(
+    ended.statusItemVisible === false || Number(ended.activeSessions) > 0,
+    "menu-bar item hides when no task is active",
   );
   await call(
     "desktop_observe",
@@ -519,6 +649,64 @@ try {
       Buffer.from(image.data, "base64"),
     );
   }
+  // The user works in a full-screen app on its own Space; the fixture stays on the desktop Space.
+  if (process.env.DESKTOP_USE_E2E_SKIP_SPACES !== "1") {
+    const companionState = resolve(directory, "companion-state.json");
+    companion = Bun.spawn(
+      [`${fixtureBundle}/MacOS/desktop-use-fixture`, companionState],
+      { cwd: root, stdout: "ignore", stderr: "pipe" },
+    );
+    await eventually(
+      async () =>
+        (await Bun.file(companionState).exists())
+          ? await Bun.file(companionState).json()
+          : {},
+      (value) => typeof value.pid === "number",
+      "full-screen companion started",
+    );
+    await Bun.write(`${companionState}.cmd`, "activate\nfullscreen");
+    await Bun.sleep(3000);
+    const target = String(fixture?.pid);
+    const offSpace = (await call("desktop_observe", { app: target }))
+      .data as unknown as Observation;
+    assert.ok(offSpace.windows.length > 0, "off-Space window is listed");
+    const offCapture = await call("desktop_screenshot", {
+      app: target,
+      windowId: offSpace.windows[0].windowId,
+    });
+    assert.ok(
+      offCapture.result.content.some((item) => item.type === "image"),
+      "off-Space window is captured",
+    );
+    const offButton = element(
+      offSpace,
+      (item) => item.role === "AXButton" && item.title === "Increment",
+      "off-Space increment button",
+    );
+    assert.ok(offButton.bounds);
+    const clicksBefore = Number((await fixtureState()).clicks);
+    await call("desktop_click", {
+      observationId: offSpace.observationId,
+      x: offButton.bounds.x + offButton.bounds.width / 2,
+      y: offButton.bounds.y + offButton.bounds.height / 2,
+    });
+    await eventually(
+      fixtureState,
+      (value) => Number(value.clicks) === clicksBefore + 1,
+      "coordinate click reaches the off-Space window",
+    );
+    const companionFront = (await call("desktop_permissions")).data;
+    assert.equal(
+      companionFront.frontmostPid,
+      companion.pid,
+      "full-screen app keeps the foreground",
+    );
+    await Bun.write(`${companionState}.cmd`, "fullscreen");
+    await Bun.sleep(2000);
+    companion.kill();
+    await companion.exited;
+    companion = undefined;
+  }
   const finalFixture = await fixtureState();
   steps.push({ fixtureVerification: finalFixture });
   assert.equal(
@@ -534,6 +722,7 @@ try {
 } finally {
   if (restoreApp)
     await call("desktop_activate_app", { app: restoreApp }).catch(() => {});
+  companion?.kill();
   fixture?.kill();
   if (fixture) await fixture.exited;
   await client.close();

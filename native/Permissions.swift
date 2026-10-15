@@ -82,11 +82,14 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
         stack.addArrangedSubview(label("Choose the access your agent needs. You can pause or stop computer use at any time from the menu bar."))
         for (index,title) in ["Accessibility", "Screen Recording", "Google Chrome · Optional"].enumerated() {
             let icon = NSImageView(); icon.image = NSImage(systemSymbolName:["hand.point.up.left","rectangle.inset.filled","globe"][index],accessibilityDescription:nil)
-            icon.contentTintColor = .secondaryLabelColor; icon.widthAnchor.constraint(equalToConstant:24).isActive = true
+            icon.contentTintColor = .secondaryLabelColor; icon.imageScaling = .scaleProportionallyUpOrDown
+            icon.widthAnchor.constraint(equalToConstant:24).isActive = true; icon.heightAnchor.constraint(equalToConstant:24).isActive = true
+            icon.setAccessibilityElement(false); icon.cell?.setAccessibilityElement(false)
             let detail = label(["Read controls and interact with apps.","See app windows and show the macOS sharing indicator.","Work in background tabs while you keep browsing."][index]); detail.textColor = .secondaryLabelColor
             let status = label("Checking…",size:12)
             let text = NSStackView(views:[label(title,size:15,bold:true),detail,status]); text.orientation = .vertical; text.alignment = .leading; text.spacing = 5;text.setContentHuggingPriority(.defaultLow,for:.horizontal);text.widthAnchor.constraint(equalToConstant:342).isActive = true
             let button = NSButton(title:index == 2 ? "Set Up Chrome" : "Open Settings",target:self,action:#selector(openSettings(_:))); button.tag = index; button.widthAnchor.constraint(equalToConstant:130).isActive = true
+            if index < 2 { button.setAccessibilityLabel("\(title) settings") }
             let row = NSStackView(views:[icon,text,button]); row.spacing = 14; stack.addArrangedSubview(row); row.widthAnchor.constraint(equalTo:stack.widthAnchor).isActive = true
             statuses.append(status); buttons.append(button); indicators.append(icon)
         }

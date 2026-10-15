@@ -4,8 +4,8 @@
 
 Inspected the installed `SkyComputerUseService` binary from Codex Computer Use.app.
 SHA-256: ac8bfe406d01a7cb43f7550c080587ae3a5f404f82fa6dcc399bf72a85cd765d.
-Research artifacts are outside this repository in
-`/Users/iulian/workspace/scratch/codex-cua-rea-20261015/`.
+Research artifacts are kept locally in the git-ignored
+`research/codex-cua-rea-20261015/` folder (see `research/README.md`).
 
 - `PermissionCatalog` describes ordered rows, title/subtitle, row icons, icon frame sizes and supplemental permissions.
 - `PermissionWindowController` accepts custom requests, button titles, skip/close callbacks, a pending-grant timeout and status provider. It tracks System Settings observation tasks and can refresh existing rows.

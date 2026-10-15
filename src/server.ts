@@ -389,15 +389,21 @@ server.registerTool(
 );
 
 server.server.onclose = () => {
-  void endBrowserTask();
-  runtime.stop();
-  worker.close();
+  // End the browser task before the runtime (and its CDP connections) goes away, so the
+  // extension can still clear page feedback. Bounded: shutdown must not hang on a browser.
+  void Promise.race([
+    endBrowserTask().catch(() => {}),
+    new Promise((resolve) => setTimeout(resolve, 1000)),
+  ]).finally(() => {
+    runtime.stop();
+    worker.close();
+  });
 };
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () => {
-    runtime.stop();
-    worker.close();
     void server.close();
+    // Exit even if a browser or the native worker does not answer during cleanup.
+    setTimeout(() => process.exit(0), 1500).unref();
   });
 }
 await server.connect(new StdioServerTransport());

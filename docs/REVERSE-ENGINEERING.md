@@ -2,9 +2,9 @@
 
 The reference was the locally installed `SkyComputerUseService` in Codex Computer
 Use.app, SHA-256 `ac8bfe406d01a7cb43f7550c080587ae3a5f404f82fa6dcc399bf72a85cd765d`.
-Research inputs, symbol dumps, binary slices and Ghidra output are kept outside
-this repository in the session's `scratch/codex-cua-rea-20261015` directory.
-They are not packaged or loaded by this server.
+Research inputs, symbol dumps, binary slices and Ghidra output are kept in the
+git-ignored `research/` folder (see `research/README.md`). They are never
+committed, packaged or loaded by this server.
 
 Named symbols and focused decompilation established these reference behaviors:
 

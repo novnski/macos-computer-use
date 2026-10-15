@@ -50,6 +50,7 @@ function renderFeedback(
   if (!state) {
     const cursor = document.createElement("div");
     cursor.dataset.desktopUseCursor = "true";
+    cursor.setAttribute("aria-hidden", "true");
     Object.assign(cursor.style, {
       position: "fixed",
       left: "0",
@@ -254,6 +255,11 @@ export async function endTask(taskId: string) {
   }
   for (const key of groups.keys())
     if (key.startsWith(`${taskId}:`)) groups.delete(key);
+}
+/** Removes the cursor and badge (deliverables keep theirs) while the page is still reachable. */
+export async function settleFeedback(tabId: number) {
+  const record = tabs.get(tabId);
+  if (record) await publish(tabId, record.keep ? record.badge : "clear");
 }
 export function forgetTab(tabId: number) {
   tabs.delete(tabId);

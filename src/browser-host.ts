@@ -19,7 +19,13 @@ let wasPaused = false;
 async function operatorPaused() {
   const feedback = await native.request("feedback");
   const paused = feedback.paused === true;
-  if (paused && !wasPaused) send({ type: "operator_stop" });
+  if (paused && !wasPaused) {
+    send({ type: "operator_stop" });
+    // Queued input on an existing connection must not run after the user paused: every client
+    // reconnects, and reconnecting is refused until computer use is resumed.
+    for (const socket of clients.values())
+      socket.close(4001, "operator_paused");
+  }
   wasPaused = paused;
   return paused;
 }

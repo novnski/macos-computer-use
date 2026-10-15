@@ -17,6 +17,68 @@ type Reply = {
   error?: { code: string; message: string };
 };
 type Transport = { input: Writable; close(): void };
+export const workerSocket = resolve(
+  homedir(),
+  "Library/Caches/desktop-use-mcp/control.sock",
+);
+/** The build ID recorded in a worker bundle, or undefined for a bundle without one. */
+export async function bundleBuildId(app: string): Promise<string | undefined> {
+  const plist = await readFile(
+    resolve(app, "Contents/Info.plist"),
+    "utf8",
+  ).catch(() => "");
+  return plist.match(
+    /<key>DesktopUseBuildID<\/key>\s*<string>([^<]+)<\/string>/,
+  )?.[1];
+}
+/**
+ * A launcher that crashed between creating the lock and recording its pid leaves an anonymous
+ * lock. A live launcher writes its pid immediately, so one still anonymous after 5 s is abandoned.
+ */
+async function abandonedLock(lock: string): Promise<boolean> {
+  const pid = Number(
+    await readFile(resolve(lock, "pid"), "utf8").catch(() => "0"),
+  );
+  const created = (await stat(lock).catch(() => null))?.mtimeMs;
+  return !(pid > 0) && created !== undefined && Date.now() - created > 5000;
+}
+/** One request to an already running worker; never launches one. */
+export function queryWorker(
+  method: string,
+  path = workerSocket,
+): Promise<Record<string, unknown>> {
+  return new Promise((resolvePromise, reject) => {
+    const socket = createConnection(path);
+    let buffer = "";
+    const timer = setTimeout(() => {
+      socket.destroy();
+      reject(new NativeError("worker_timeout", "Worker did not answer"));
+    }, 3000);
+    socket.once("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    socket.on("connect", () =>
+      socket.write(`${JSON.stringify({ id: 1, method })}\n`),
+    );
+    socket.on("data", (chunk) => {
+      buffer += chunk.toString();
+      const end = buffer.indexOf("\n");
+      if (end < 0) return;
+      clearTimeout(timer);
+      socket.destroy();
+      const reply = JSON.parse(buffer.slice(0, end)) as Reply;
+      if (reply.ok && reply.result) resolvePromise(reply.result);
+      else
+        reject(
+          new NativeError(
+            reply.error?.code ?? "native_error",
+            reply.error?.message ?? "Native request failed",
+          ),
+        );
+    });
+  });
+}
 export class NativeError extends Error {
   constructor(
     public code: string,
@@ -130,7 +192,8 @@ export class NativeWorker {
       return transport;
     }
     const directory = resolve(homedir(), "Library/Caches/desktop-use-mcp");
-    const path = resolve(directory, "control.sock");
+    const path = workerSocket;
+    await this.replaceOutdatedWorker(app, path);
     try {
       const socket = await this.connect(path);
       return this.install(socket, socket, () => socket.destroy());
@@ -156,6 +219,10 @@ export class NativeWorker {
       const pid = Number(
         await readFile(resolve(lock, "pid"), "utf8").catch(() => "0"),
       );
+      if (await abandonedLock(lock)) {
+        await rm(lock, { recursive: true, force: true });
+        return this.start();
+      }
       if (pid > 0) {
         try {
           process.kill(pid, 0);
@@ -204,6 +271,10 @@ export class NativeWorker {
           const socket = await this.connect(path);
           return this.install(socket, socket, () => socket.destroy());
         } catch {
+          if (!owner && (await abandonedLock(lock))) {
+            await rm(lock, { recursive: true, force: true });
+            return this.start();
+          }
           await sleep(100);
         }
       }
@@ -213,6 +284,37 @@ export class NativeWorker {
       );
     } finally {
       if (owner) await rm(lock, { recursive: true, force: true });
+    }
+  }
+  private checkedBuild = false;
+  /**
+   * After an update the previous worker keeps running the old code. Restart it when it is idle;
+   * otherwise keep using it (other clients are working) and say so once.
+   */
+  private async replaceOutdatedWorker(app: string, path: string) {
+    if (this.checkedBuild) return;
+    this.checkedBuild = true;
+    const expected = await bundleBuildId(app);
+    const running = await queryWorker("permissions", path).catch(
+      () => undefined,
+    );
+    if (!expected || !running || running.buildId === expected) return;
+    try {
+      await queryWorker("shutdown_if_idle", path);
+    } catch (error) {
+      process.stderr.write(
+        `desktop-use: running worker build ${running.buildId} differs from ${expected} at ${app} and is busy (${error instanceof Error ? error.message : error}); using it until it is idle.\n`,
+      );
+      return;
+    }
+    const deadline = Date.now() + 3000;
+    while (Date.now() < deadline) {
+      const alive = await queryWorker("permissions", path).then(
+        () => true,
+        () => false,
+      );
+      if (!alive) return;
+      await sleep(100);
     }
   }
   private abort(error: Error): void {

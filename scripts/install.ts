@@ -1,6 +1,7 @@
 import { mkdir, rename, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
+import { bundleBuildId, queryWorker } from "../src/native.js";
 
 const root = resolve(import.meta.dir, "..");
 const source = resolve(root, "build/Desktop Use Worker.app");
@@ -64,12 +65,25 @@ try {
   throw error;
 }
 await rm(backup, { recursive: true, force: true });
+// A running worker keeps executing the replaced binary. Stop it when idle; the next client
+// launches the installed build. A busy worker is replaced by the next client once it is idle.
+const installedBuild = await bundleBuildId(destination);
+const running = await queryWorker("permissions").catch(() => undefined);
+let worker = "not running";
+if (running && running.buildId !== installedBuild)
+  worker = await queryWorker("shutdown_if_idle").then(
+    () => `stopped previous build ${running.buildId}`,
+    (error) =>
+      `previous build ${running.buildId} is busy (${error instanceof Error ? error.message : error}); it is replaced once idle`,
+  );
+else if (running) worker = `already running build ${running.buildId}`;
 console.log(
   JSON.stringify(
     {
       installed: destination,
+      buildId: installedBuild,
       designatedRequirement: signature.trim(),
-      restartRequired: true,
+      worker,
     },
     null,
     2,

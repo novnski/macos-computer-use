@@ -60,11 +60,24 @@ returned API documentation. Native and browser tools also expose direct calls.
 Images are returned as MCP image content; `nodeRepl.emitImage` accepts bytes,
 byte objects, data URLs, and local file URLs.
 
+Background control works while you keep using other apps, including a full-screen
+app on its own Space: windows on other Spaces are observed, captured and clicked
+without raising them. Observations cover the app's windows; pass `includeMenuBar`
+to `desktop_observe` when menus are needed. Background typing and plain paste
+insert at the focused field through Accessibility, which also reaches Chromium and
+Electron inputs. Keys that nothing can handle in a background app are refused with
+`no_text_focus`, `no_key_focus` or `shortcut_requires_foreground` instead of
+making the app play the alert sound. Formatted (`md`/`html`) paste needs the app in
+front (`app.activate()`); in the background it fails with
+`rich_paste_requires_foreground`. Secure fields are never written.
+
 Call `turn_ended` when the task finishes. MCP does not define a universal agent
 turn-end event: this explicit signal or client shutdown releases task feedback,
 captures and temporary browser tabs. Existing tabs and marked deliverables stay
-open. The menu-bar control can pause input and stop sessions. Never replay an
-input action automatically after a timeout or disconnected transport.
+open. The menu-bar icon appears only while computer use is active or paused; use
+it to pause or stop. Pausing ends browser connections; the next browser call after
+Resume reconnects. `js_reset` restarts the JavaScript process. Never replay an input action automatically after a timeout
+or disconnected transport.
 
 ## Verify
 

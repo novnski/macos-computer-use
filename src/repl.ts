@@ -7,6 +7,8 @@ import type { NativeWorker } from "./native.js";
 export class CuaRepl {
   private child?: ChildProcess;
   private nextId = 0;
+  private afterReset = false;
+  private lastError = "";
   private queue: Promise<unknown> = Promise.resolve();
   private pending?: {
     id: number;
@@ -18,9 +20,13 @@ export class CuaRepl {
     if (this.child) return this.child;
     const child = fork(
       fileURLToPath(new URL("./repl-worker.js", import.meta.url)),
-      [],
+      this.afterReset ? ["--after-reset"] : [],
       {
-        execPath: process.env.DESKTOP_USE_NODE_PATH ?? "node",
+        // The server's own Node: a different PATH node may not support the REPL adapter. Bun
+        // has no Node REPL, so a Bun-hosted server still runs the runtime on Node.
+        execPath:
+          process.env.DESKTOP_USE_NODE_PATH ??
+          (process.versions.bun ? "node" : process.execPath),
         stdio: ["ignore", "pipe", "pipe", "ipc"],
         env: {
           PATH: process.env.PATH,
@@ -31,8 +37,17 @@ export class CuaRepl {
       },
     );
     this.child = child;
+    this.afterReset = false;
+    this.lastError = "";
     child.stdout?.on("data", (chunk) => process.stderr.write(chunk));
-    child.stderr?.on("data", (chunk) => process.stderr.write(chunk));
+    child.stderr?.on("data", (chunk) => {
+      process.stderr.write(chunk);
+      const line = String(chunk)
+        .trim()
+        .split("\n")
+        .find((text) => /Error/.test(text));
+      if (line) this.lastError = line.slice(0, 300);
+    });
     child.on(
       "message",
       (message: {
@@ -84,7 +99,7 @@ export class CuaRepl {
     child.on("exit", () => {
       if (this.child === child)
         this.stop(
-          "JavaScript runtime exited; any in-flight action may have completed. Observe before retrying.",
+          `JavaScript runtime exited${this.lastError ? ` (${this.lastError})` : ""}; any in-flight action may have completed. Observe before retrying.`,
         );
     });
     return child;
@@ -92,7 +107,6 @@ export class CuaRepl {
   evaluate(
     code: string,
     timeout = 30000,
-    type = "eval",
   ): Promise<{ content: Output[]; isError?: boolean }> {
     const task = this.queue.then(
       () =>
@@ -104,17 +118,31 @@ export class CuaRepl {
               this.stop(
                 "JavaScript execution timed out. Runtime reset; mutation outcome may be unknown. Do not replay automatically.",
               ),
-            timeout,
+            // Node fires timers above 2^31-1 ms immediately.
+            Math.min(timeout, 2 ** 31 - 1),
           );
           this.pending = { id, resolve, timer };
-          child.send({ type, id, code });
+          child.send({ type: "eval", id, code });
         }),
     );
     this.queue = task.catch(() => {});
     return task;
   }
-  reset() {
-    return this.evaluate("", 30000, "reset");
+  reset(): { content: Output[]; isError?: boolean } {
+    // A new process, so timers and promise chains from earlier cells cannot keep acting. A cell
+    // still running is ended with an uncertain outcome.
+    this.stop(
+      "JavaScript runtime reset while this cell was running. Its outcome is unknown; observe before retrying.",
+    );
+    this.afterReset = true;
+    return {
+      content: [
+        {
+          type: "text",
+          text: "JavaScript runtime reset. Existing apps and browser tabs remain open.",
+        },
+      ],
+    };
   }
   stop(message = "JavaScript runtime reset"): void {
     const child = this.child;

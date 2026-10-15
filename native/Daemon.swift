@@ -5,7 +5,6 @@ import Darwin
 final class NativeDaemon {
     let path: String
     let feedback = Feedback()
-    let userInput = UserInputMonitor()
     private var listener: Int32 = -1
     private var processLock: Int32 = -1
     private var ownsSocket = false
@@ -64,8 +63,19 @@ final class NativeDaemon {
             }
         }
     }
+    /// Runs a request on the main thread through the run loop rather than the serial main queue, so
+    /// while one client's action waits in a nested run loop (key hold, drag, capture) other clients
+    /// are still answered. Conflicting input from another client is refused by the action lock.
+    private func onMain<T>(_ body: @escaping () -> T) -> T {
+        let done = DispatchSemaphore(value: 0)
+        var result: T?
+        RunLoop.main.perform(inModes: [.common]) { result = body(); done.signal() }
+        CFRunLoopWakeUp(CFRunLoopGetMain())
+        done.wait()
+        return result!
+    }
     private func serve(_ client: Int32) {
-        let worker = DispatchQueue.main.sync { Worker(feedback: feedback, userInput: userInput) }
+        let worker = onMain { Worker(feedback: self.feedback) }
         worker.isCancelled = {
             var byte: UInt8 = 0
             return recv(client, &byte, 1, MSG_PEEK | MSG_DONTWAIT) == 0
@@ -81,7 +91,7 @@ final class NativeDaemon {
             while let newline = pending.firstIndex(of: 10) {
                 let line = String(decoding: pending[..<newline], as: UTF8.self)
                 pending.removeSubrange(...newline)
-                let output = DispatchQueue.main.sync { WorkerMain.response(line, worker: worker) } + Data([10])
+                let output = onMain { WorkerMain.response(line, worker: worker) } + Data([10])
                 let written = output.withUnsafeBytes { pointer -> Bool in
                     guard let base = pointer.baseAddress else { return false }
                     var offset = 0

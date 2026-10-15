@@ -1,8 +1,9 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { Console } from "node:console";
 import type { Domain } from "node:domain";
 import { readFile } from "node:fs/promises";
 import repl from "node:repl";
-import { PassThrough } from "node:stream";
+import { PassThrough, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { inspect } from "node:util";
 import { createCua, documentation, type Output } from "./cua.js";
@@ -16,7 +17,43 @@ const pending = new Map<
     reject: (reason: Error) => void;
   }
 >();
-const emit = (item: Output) => output.push(item);
+const evaluation = new AsyncLocalStorage<number>();
+let active:
+  | { id: number; finish: (error: Error | null, value?: unknown) => void }
+  | undefined;
+const emit = (item: Output) => {
+  // Work scheduled by an earlier cell may still print; label it instead of attributing it here.
+  const origin = evaluation.getStore();
+  if (item.type === "text" && origin !== undefined && origin !== active?.id)
+    output.push({
+      ...item,
+      text: `[output from an earlier cell] ${item.text}`,
+    });
+  else output.push(item);
+};
+const isArrayBuffer = (value: unknown): value is ArrayBuffer =>
+  Object.prototype.toString.call(value) === "[object ArrayBuffer]";
+function imageType(data: Buffer): string | undefined {
+  if (
+    data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+  )
+    return "image/png";
+  if (data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff)
+    return "image/jpeg";
+  if (data.toString("ascii", 0, 4) === "GIF8") return "image/gif";
+  if (
+    data.toString("ascii", 0, 4) === "RIFF" &&
+    data.toString("ascii", 8, 12) === "WEBP"
+  )
+    return "image/webp";
+}
+function describe(error: unknown): string {
+  // Node's REPL wraps incomplete input in a Recoverable error whose own message is empty.
+  const original = (error as { err?: unknown } | null)?.err ?? error;
+  if (original && typeof original === "object" && "message" in original)
+    return `${(original as Error).name ?? "Error"}: ${(original as Error).message}`;
+  return `Uncaught ${inspect(original)}`;
+}
 const cua = createCua(
   (method, args = {}) =>
     new Promise((resolve, reject) => {
@@ -26,10 +63,6 @@ const cua = createCua(
     }),
   emit,
 );
-const evaluation = new AsyncLocalStorage<number>();
-let active:
-  | { id: number; finish: (error: Error | null, value?: unknown) => void }
-  | undefined;
 function createRuntime() {
   const server = repl.start({
     input: new PassThrough(),
@@ -48,8 +81,8 @@ function createRuntime() {
   });
   return server;
 }
-let runtime = createRuntime();
-let needsDocumentation = false;
+const runtime = createRuntime();
+let needsDocumentation = process.argv.includes("--after-reset");
 function installContext() {
   runtime.context.cua = cua;
   runtime.context.nodeRepl = {
@@ -63,53 +96,64 @@ function installContext() {
       });
     },
     async emitImage(
-      value: Uint8Array | string | { bytes: Uint8Array; mimeType?: string },
+      value:
+        | Uint8Array
+        | ArrayBuffer
+        | string
+        | { bytes: Uint8Array | ArrayBuffer; mimeType?: string },
     ) {
       let bytes: Uint8Array;
-      let mimeType = "image/png";
       if (typeof value === "string") {
         if (value.startsWith("file:"))
           bytes = await readFile(fileURLToPath(value));
         else {
-          const match = value.match(
-            /^data:(image\/(?:png|jpeg|webp|gif));base64,([\s\S]+)$/,
-          );
+          const match = value.match(/^data:image\/[a-z+.-]+;base64,([\s\S]+)$/);
           if (!match)
             throw new TypeError(
               "emitImage expects image bytes or a data/file URL",
             );
-          mimeType = match[1];
-          bytes = Buffer.from(match[2], "base64");
+          bytes = Buffer.from(match[1], "base64");
         }
-      } else if (ArrayBuffer.isView(value))
-        bytes = new Uint8Array(
-          value.buffer,
-          value.byteOffset,
-          value.byteLength,
-        );
-      else {
-        bytes = value.bytes;
-        mimeType = value.mimeType ?? mimeType;
+      } else {
+        const source =
+          ArrayBuffer.isView(value) || isArrayBuffer(value)
+            ? value
+            : value?.bytes;
+        if (ArrayBuffer.isView(source))
+          bytes = new Uint8Array(
+            source.buffer,
+            source.byteOffset,
+            source.byteLength,
+          );
+        else if (isArrayBuffer(source)) bytes = new Uint8Array(source);
+        else
+          throw new TypeError(
+            "emitImage expects bytes, an ArrayBuffer, or { bytes }",
+          );
       }
-      if (
-        !ArrayBuffer.isView(bytes) ||
-        bytes.byteLength === 0 ||
-        bytes.byteLength > 16 * 1024 * 1024
-      )
+      if (bytes.byteLength === 0 || bytes.byteLength > 16 * 1024 * 1024)
         throw new TypeError("Image must contain 1 byte to 16 MiB");
-      const data = Buffer.from(bytes);
-      if (data[0] === 0xff && data[1] === 0xd8) mimeType = "image/jpeg";
-      else if (data.toString("ascii", 0, 4) === "RIFF") mimeType = "image/webp";
-      else if (data.toString("ascii", 0, 3) === "GIF") mimeType = "image/gif";
+      const data = Buffer.from(
+        bytes.buffer,
+        bytes.byteOffset,
+        bytes.byteLength,
+      );
+      // The bytes decide the type: a declared or URL type cannot relabel other content.
+      const mimeType = imageType(data);
+      if (!mimeType)
+        throw new TypeError(
+          "emitImage expects PNG, JPEG, GIF or WebP image data",
+        );
       emit({ type: "image", data: data.toString("base64"), mimeType });
     },
   };
-  runtime.context.console = {
-    log: runtime.context.nodeRepl.write,
-    info: runtime.context.nodeRepl.write,
-    error: runtime.context.nodeRepl.write,
-    warn: runtime.context.nodeRepl.write,
-  };
+  const sink = new Writable({
+    write(chunk, _encoding, done) {
+      emit({ type: "text", text: String(chunk).replace(/\n$/, "") });
+      done();
+    },
+  });
+  runtime.context.console = new Console({ stdout: sink, stderr: sink });
 }
 installContext();
 process.on(
@@ -122,24 +166,6 @@ process.on(
     result?: Record<string, unknown>;
     error?: string;
   }) => {
-    if (message.type === "reset") {
-      runtime.close();
-      runtime = createRuntime();
-      needsDocumentation = true;
-      installContext();
-      output = [];
-      process.send?.({
-        type: "result",
-        id: message.id,
-        content: [
-          {
-            type: "text",
-            text: "JavaScript runtime reset. Existing apps and browser tabs remain open.",
-          },
-        ],
-      });
-      return;
-    }
     if (message.type === "native_result") {
       const item = pending.get(message.id);
       pending.delete(message.id);
@@ -156,11 +182,10 @@ process.on(
     const id = message.id;
     const finish = (error: Error | null, result?: unknown) => {
       if (active?.id !== id) return;
-      active = undefined;
-      if (error)
-        emit({ type: "text", text: `${error.name}: ${error.message}` });
+      if (error) emit({ type: "text", text: describe(error) });
       else if (output.length === 0 && result !== undefined)
         emit({ type: "text", text: inspect(result, { depth: 4 }) });
+      active = undefined;
       process.send?.({
         type: "result",
         id,

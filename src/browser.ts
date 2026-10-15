@@ -101,15 +101,24 @@ function rpc(
   });
 }
 
+type Connection = {
+  browser: Browser;
+  page: Page;
+  cdp: Pick<CDPSession, "send">;
+};
+const interrupted =
+  "The browser connection closed during this action (computer use was paused or the browser disconnected). Its outcome is unknown: observe the tab before deciding what to do, and do not replay automatically.";
+
 class BrowserTab {
   readonly id: string;
   readonly playwright: Page & { domSnapshot(): Promise<string> };
   private nodes = new Map<number, number>();
   private previous?: string;
+  private connection?: Connection;
+  private connecting?: Promise<Connection>;
   constructor(
     info: TabInfo,
-    private readonly page: Page,
-    private readonly cdp: Pick<CDPSession, "send">,
+    private readonly connect: () => Promise<Connection>,
     private readonly emit: (output: Output) => void,
     private readonly control: (
       method: string,
@@ -117,68 +126,120 @@ class BrowserTab {
     ) => Promise<unknown>,
   ) {
     this.id = info.id;
-    this.playwright = new Proxy(page, {
-      get(target, key) {
+    // Follows the current page, which changes when the connection is re-established.
+    this.playwright = new Proxy({} as Page, {
+      get: (_target, key) => {
+        const page = this.connection?.page;
+        if (!page)
+          throw new Error("Tab is not connected; call a tab method first.");
         if (key === "domSnapshot")
-          return () => target.locator("body").ariaSnapshot();
-        const value = Reflect.get(target, key);
-        return typeof value === "function" ? value.bind(target) : value;
+          return () => page.locator("body").ariaSnapshot();
+        const value = Reflect.get(page, key);
+        return typeof value === "function" ? value.bind(page) : value;
       },
     }) as Page & { domSnapshot(): Promise<string> };
   }
-  async getAXState(options: Options = {}): Promise<string> {
-    const result = await this.cdp.send("Accessibility.getFullAXTree");
-    this.nodes.clear();
-    const rows: string[] = [];
-    for (const node of result.nodes) {
-      if (node.ignored) continue;
-      const index = rows.length;
-      if (node.backendDOMNodeId) this.nodes.set(index, node.backendDOMNodeId);
-      const role = node.role?.value ?? "unknown";
-      const name = String(node.name?.value ?? "");
-      const value =
-        role === "textbox" &&
-        node.properties?.some(
-          (item) => String(item.name) === "protected" && item.value.value,
-        )
-          ? "[REDACTED]"
-          : String(node.value?.value ?? "");
-      rows.push(
-        `[${index}] ${role} ${JSON.stringify(name)}${value ? ` value=${JSON.stringify(value)}` : ""}`,
+  /** The live page; reconnects after the user paused computer use or the browser restarted. */
+  private async session(): Promise<Connection> {
+    const current = this.connection;
+    if (current?.browser.isConnected() && !current.page.isClosed())
+      return current;
+    this.connecting ??= this.connect().finally(() => {
+      this.connecting = undefined;
+    });
+    try {
+      this.connection = await this.connecting;
+    } catch (error) {
+      throw new Error(
+        `Browser tab is not reachable: ${error instanceof Error ? error.message : String(error)}`,
       );
-      if (rows.length >= 1500) {
-        rows.push("[Tree truncated]");
-        break;
+    }
+    return this.connection;
+  }
+  private async guard<T>(run: (session: Connection) => Promise<T>): Promise<T> {
+    const session = await this.session();
+    try {
+      return await run(session);
+    } catch (error) {
+      if (!session.browser.isConnected()) throw new Error(interrupted);
+      throw error;
+    }
+  }
+  async getAXState(options: Options = {}): Promise<string> {
+    return this.guard(async ({ page, cdp }) => {
+      const result = await cdp.send("Accessibility.getFullAXTree");
+      this.nodes.clear();
+      const rows: string[] = [];
+      for (const node of result.nodes) {
+        if (node.ignored) continue;
+        const index = rows.length;
+        if (node.backendDOMNodeId) this.nodes.set(index, node.backendDOMNodeId);
+        const role = node.role?.value ?? "unknown";
+        const name = String(node.name?.value ?? "");
+        const value =
+          role === "textbox" &&
+          node.properties?.some(
+            (item) => String(item.name) === "protected" && item.value.value,
+          )
+            ? "[REDACTED]"
+            : String(node.value?.value ?? "");
+        rows.push(
+          `[${index}] ${role} ${JSON.stringify(name)}${value ? ` value=${JSON.stringify(value)}` : ""}`,
+        );
+        if (rows.length >= 1500) {
+          rows.push("[Tree truncated]");
+          break;
+        }
       }
-    }
-    const full = `Tab ${this.id}: ${await this.page.title()}\n${this.page.url()}\n${rows.join("\n")}`;
-    let text = full;
-    if (this.previous && !options.disableDiffing) {
-      const before = new Set(this.previous.split("\n"));
-      const after = new Set(full.split("\n"));
-      const changes = [
-        ...[...before]
-          .filter((line) => !after.has(line))
-          .map((line) => `- ${line}`),
-        ...[...after]
-          .filter((line) => !before.has(line))
-          .map((line) => `+ ${line}`),
-      ];
-      text = changes.length ? changes.join("\n") : "No accessibility changes.";
-    }
-    this.previous = full;
-    if (options.emit !== false) this.emit({ type: "text", text });
-    return text;
+      const full = `Tab ${this.id}: ${await page.title()}\n${page.url()}\n${rows.join("\n")}`;
+      let text = full;
+      if (this.previous && !options.disableDiffing) {
+        const before = new Set(this.previous.split("\n"));
+        const after = new Set(full.split("\n"));
+        const changes = [
+          ...[...before]
+            .filter((line) => !after.has(line))
+            .map((line) => `- ${line}`),
+          ...[...after]
+            .filter((line) => !before.has(line))
+            .map((line) => `+ ${line}`),
+        ];
+        text = changes.length
+          ? changes.join("\n")
+          : "No accessibility changes.";
+      }
+      this.previous = full;
+      if (options.emit !== false) this.emit({ type: "text", text });
+      return text;
+    });
   }
   async getScreenshot(options: Options = {}): Promise<Uint8Array> {
-    const data = await this.page.screenshot({ type: "png" });
-    if (options.emit !== false)
-      this.emit({
-        type: "image",
-        mimeType: "image/png",
-        data: data.toString("base64"),
-      });
-    return new Uint8Array(data);
+    return this.guard(async ({ page }) => {
+      // The activity cursor is page content; keep it out of the agent's image.
+      const toggle = (hidden: boolean) =>
+        page
+          .evaluate((hidden) => {
+            const cursor = document.querySelector<HTMLElement>(
+              "[data-desktop-use-cursor]",
+            );
+            if (cursor) cursor.style.visibility = hidden ? "hidden" : "";
+          }, hidden)
+          .catch(() => {});
+      await toggle(true);
+      let data: Buffer;
+      try {
+        data = await page.screenshot({ type: "png" });
+      } finally {
+        await toggle(false);
+      }
+      if (options.emit !== false)
+        this.emit({
+          type: "image",
+          mimeType: "image/png",
+          data: data.toString("base64"),
+        });
+      return new Uint8Array(data);
+    });
   }
   async getAXStateAndScreenshot(options: Options = {}) {
     return {
@@ -186,26 +247,29 @@ class BrowserTab {
       screenshot: await this.getScreenshot(options),
     };
   }
-  private async element(index: number): Promise<ElementHandle<HTMLElement>> {
+  private async element(
+    { page, cdp }: Connection,
+    index: number,
+  ): Promise<ElementHandle<HTMLElement>> {
     const backendNodeId = this.nodes.get(index);
     if (!backendNodeId)
       throw new Error(
         "Unknown or non-DOM AX index; call getAXState and select a fresh target.",
       );
-    const { object } = await this.cdp.send("DOM.resolveNode", {
+    const { object } = await cdp.send("DOM.resolveNode", {
       backendNodeId,
     });
     if (!object.objectId)
       throw new Error("AX element no longer resolves; observe again.");
     const key = `__desktop_use_${randomUUID().replaceAll("-", "")}`;
-    await this.cdp.send("Runtime.callFunctionOn", {
+    await cdp.send("Runtime.callFunctionOn", {
       objectId: object.objectId,
       functionDeclaration: "function(key){globalThis[key]=this;}",
       arguments: [{ value: key }],
       returnByValue: true,
     });
     try {
-      const handle = await this.page.evaluateHandle((key) => {
+      const handle = await page.evaluateHandle((key) => {
         const root = globalThis as unknown as Record<string, unknown>;
         const value = root[key];
         delete root[key];
@@ -218,7 +282,7 @@ class BrowserTab {
       }
       return element as ElementHandle<HTMLElement>;
     } finally {
-      await this.cdp.send("Runtime.releaseObject", {
+      await cdp.send("Runtime.releaseObject", {
         objectId: object.objectId,
       });
     }
@@ -243,56 +307,46 @@ class BrowserTab {
     const button = buttons[options.mouseButton ?? "left"];
     if (!button) throw new TypeError("Unknown mouse button");
     const key = options.key ? normalizeKey(options.key) : undefined;
-    if (key) await this.page.keyboard.down(key);
-    try {
-      if (Array.isArray(target))
-        await this.page.mouse.click(target[0], target[1], {
-          button,
-          clickCount: options.clickCount,
-          delay: options.durationMs,
-        });
-      else {
-        const element = await this.element(target);
-        try {
-          await element.click({
+    return this.guard(async (session) => {
+      const { page } = session;
+      if (key) await page.keyboard.down(key);
+      try {
+        if (Array.isArray(target))
+          await page.mouse.click(target[0], target[1], {
             button,
             clickCount: options.clickCount,
             delay: options.durationMs,
-            timeout: 10000,
           });
-        } finally {
-          await element.dispose();
+        else {
+          const element = await this.element(session, target);
+          try {
+            await element.click({
+              button,
+              clickCount: options.clickCount,
+              delay: options.durationMs,
+              timeout: 10000,
+            });
+          } finally {
+            await element.dispose();
+          }
         }
+      } finally {
+        if (key) await page.keyboard.up(key).catch(() => {});
       }
-    } finally {
-      if (key) await this.page.keyboard.up(key);
-    }
+    });
   }
   async drag(from: Vec2, to: Vec2) {
-    await this.page.mouse.move(...from);
-    await this.page.mouse.down();
-    try {
-      await this.page.mouse.move(...to, { steps: 20 });
-    } finally {
-      await this.page.mouse.up();
-    }
+    return this.guard(async ({ page }) => {
+      await page.mouse.move(...from);
+      await page.mouse.down();
+      try {
+        await page.mouse.move(...to, { steps: 20 });
+      } finally {
+        await page.mouse.up().catch(() => {});
+      }
+    });
   }
   async scroll(target: number | Vec2, direction: string, pages = 1) {
-    let point: Vec2;
-    let height = 500;
-    if (Array.isArray(target)) point = target;
-    else {
-      const element = await this.element(target);
-      try {
-        const box = await element.boundingBox();
-        if (!box) throw new Error("Element is not visible");
-        point = [box.x + box.width / 2, box.y + box.height / 2];
-        height = box.height;
-      } finally {
-        await element.dispose();
-      }
-    }
-    await this.page.mouse.move(...point);
     const d =
       ({ u: "up", d: "down", l: "left", r: "right" } as Record<string, string>)[
         direction
@@ -303,56 +357,78 @@ class BrowserTab {
       pages <= 0
     )
       throw new TypeError("Invalid scroll arguments");
-    await this.page.mouse.wheel(
-      d === "left" ? -height * pages : d === "right" ? height * pages : 0,
-      d === "up" ? -height * pages : d === "down" ? height * pages : 0,
-    );
+    return this.guard(async (session) => {
+      let point: Vec2;
+      let height = 500;
+      if (Array.isArray(target)) point = target;
+      else {
+        const element = await this.element(session, target);
+        try {
+          const box = await element.boundingBox();
+          if (!box) throw new Error("Element is not visible");
+          point = [box.x + box.width / 2, box.y + box.height / 2];
+          height = box.height;
+        } finally {
+          await element.dispose();
+        }
+      }
+      await session.page.mouse.move(...point);
+      await session.page.mouse.wheel(
+        d === "left" ? -height * pages : d === "right" ? height * pages : 0,
+        d === "up" ? -height * pages : d === "down" ? height * pages : 0,
+      );
+    });
   }
   async setValue(index: number, value: string) {
-    const element = await this.element(index);
-    try {
-      await element.fill(value, { timeout: 10000 });
-    } finally {
-      await element.dispose();
-    }
+    return this.guard(async (session) => {
+      const element = await this.element(session, index);
+      try {
+        await element.fill(value, { timeout: 10000 });
+      } finally {
+        await element.dispose();
+      }
+    });
   }
   async selectText(
     index: number,
     text: string,
     options: { prefix?: string; suffix?: string; selectionType?: string } = {},
   ) {
-    const element = await this.element(index);
-    try {
-      await element.evaluate(
-        (element, { text, options }) => {
-          if (
-            !(
-              element instanceof HTMLInputElement ||
-              element instanceof HTMLTextAreaElement
+    return this.guard(async (session) => {
+      const element = await this.element(session, index);
+      try {
+        await element.evaluate(
+          (element, { text, options }) => {
+            if (
+              !(
+                element instanceof HTMLInputElement ||
+                element instanceof HTMLTextAreaElement
+              )
             )
-          )
-            throw new Error(
-              "Selection currently requires an input or textarea",
+              throw new Error(
+                "Selection currently requires an input or textarea",
+              );
+            const search =
+              (options.prefix ?? "") + text + (options.suffix ?? "");
+            const at = element.value.indexOf(search);
+            if (at < 0 || element.value.indexOf(search, at + 1) >= 0)
+              throw new Error(
+                "Text is missing or ambiguous; supply prefix/suffix",
+              );
+            const start = at + (options.prefix ?? "").length;
+            const end = start + text.length;
+            element.focus();
+            element.setSelectionRange(
+              options.selectionType === "cursor_after" ? end : start,
+              options.selectionType === "cursor_before" ? start : end,
             );
-          const search = (options.prefix ?? "") + text + (options.suffix ?? "");
-          const at = element.value.indexOf(search);
-          if (at < 0 || element.value.indexOf(search, at + 1) >= 0)
-            throw new Error(
-              "Text is missing or ambiguous; supply prefix/suffix",
-            );
-          const start = at + (options.prefix ?? "").length;
-          const end = start + text.length;
-          element.focus();
-          element.setSelectionRange(
-            options.selectionType === "cursor_after" ? end : start,
-            options.selectionType === "cursor_before" ? start : end,
-          );
-        },
-        { text, options },
-      );
-    } finally {
-      await element.dispose();
-    }
+          },
+          { text, options },
+        );
+      } finally {
+        await element.dispose();
+      }
+    });
   }
   async performSecondaryAction(index: number, action: string) {
     if (action === "AXPress" || action === "press") return this.click(index);
@@ -360,9 +436,9 @@ class BrowserTab {
       `Browser AX action ${action} is not exposed; use the documented Playwright locator method.`,
     );
   }
-  private async focus(index: number | null) {
+  private async focus(session: Connection, index: number | null) {
     if (index === null) return;
-    const element = await this.element(index);
+    const element = await this.element(session, index);
     try {
       await element.focus();
     } finally {
@@ -370,17 +446,21 @@ class BrowserTab {
     }
   }
   async typeText(index: number | null, text: string) {
-    await this.focus(index);
-    await this.page.keyboard.insertText(text);
+    return this.guard(async (session) => {
+      await this.focus(session, index);
+      await session.page.keyboard.insertText(text);
+    });
   }
   async pressKey(
     index: number | null,
     key: string,
     options: { durationMs?: number } = {},
   ) {
-    await this.focus(index);
-    await this.page.keyboard.press(normalizeKey(key), {
-      delay: options.durationMs,
+    return this.guard(async (session) => {
+      await this.focus(session, index);
+      await session.page.keyboard.press(normalizeKey(key), {
+        delay: options.durationMs,
+      });
     });
   }
   async paste(
@@ -388,46 +468,62 @@ class BrowserTab {
     text: string,
     options: { format?: string } = {},
   ) {
-    await this.focus(index);
-    if (!options.format || options.format === "text")
-      return this.page.keyboard.insertText(text);
-    if (options.format !== "html")
+    if (options.format && !["text", "html"].includes(options.format))
       throw new Error(
         "Browser markdown paste requires rendering to HTML first",
       );
-    await this.page.evaluate((html) => {
-      if (!document.execCommand("insertHTML", false, html))
-        throw new Error("The active element does not accept rich HTML paste");
-    }, text);
+    return this.guard(async (session) => {
+      await this.focus(session, index);
+      if (!options.format || options.format === "text")
+        return session.page.keyboard.insertText(text);
+      await session.page.evaluate((html) => {
+        if (!document.execCommand("insertHTML", false, html))
+          throw new Error("The active element does not accept rich HTML paste");
+      }, text);
+    });
   }
   goto(url: string) {
-    return this.page.goto(url, { waitUntil: "domcontentloaded" });
+    return this.guard(({ page }) =>
+      page.goto(url, { waitUntil: "domcontentloaded" }),
+    );
   }
   back() {
-    return this.page.goBack({ waitUntil: "domcontentloaded" });
+    return this.guard(({ page }) =>
+      page.goBack({ waitUntil: "domcontentloaded" }),
+    );
   }
   forward() {
-    return this.page.goForward({ waitUntil: "domcontentloaded" });
+    return this.guard(({ page }) =>
+      page.goForward({ waitUntil: "domcontentloaded" }),
+    );
   }
   reload() {
-    return this.page.reload({ waitUntil: "domcontentloaded" });
+    return this.guard(({ page }) =>
+      page.reload({ waitUntil: "domcontentloaded" }),
+    );
   }
   close() {
-    return this.page.close();
+    return this.guard(({ page }) => page.close());
   }
   async markDeliverable() {
     await this.control("DesktopUse.markTab", {
       tabId: Number(this.id),
       mode: "deliverable",
     });
-    this.emit({ type: "text", text: `Deliverable tab: ${this.page.url()}` });
+    this.emit({
+      type: "text",
+      text: `Deliverable tab: ${(await this.session()).page.url()}`,
+    });
   }
   async markHandoff() {
     await this.control("DesktopUse.markTab", {
       tabId: Number(this.id),
       mode: "handoff",
     });
-    this.emit({ type: "text", text: `Handoff tab: ${this.page.url()}` });
+    this.emit({
+      type: "text",
+      text: `Handoff tab: ${(await this.session()).page.url()}`,
+    });
   }
 }
 function normalizeKey(key: string): string {
@@ -457,10 +553,7 @@ function normalizeKey(key: string): string {
 }
 
 export class BrowserAPI {
-  private connections = new Map<
-    string,
-    Promise<{ browser: Browser; tab: BrowserTab }>
-  >();
+  private tabs = new Map<string, BrowserTab>();
   constructor(
     private readonly emit: (output: Output) => void,
     private readonly activity?: (input: {
@@ -566,47 +659,49 @@ export class BrowserAPI {
       name: endpoint.name,
     });
     const key = `${endpoint.id}:${info.id}`;
-    let connection = this.connections.get(key);
-    if (!connection) {
-      connection = (async () => {
-        const browser = await chromium.connectOverCDP(
-          `ws://127.0.0.1:${endpoint.port}/cdp?tabId=${info.id}`,
-          {
-            headers: {
-              Authorization: `Bearer ${endpoint.token}`,
-              "x-desktop-use-task": taskId,
-            },
-            noDefaults: true,
-            timeout: 15000,
-          },
-        );
-        const context = browser.contexts()[0];
-        let page = context.pages()[0];
-        if (!page)
-          page = await context.waitForEvent("page", { timeout: 10000 });
-        const cdp = {
-          send: (method: string, params: Record<string, unknown> = {}) =>
-            rpc(
-              endpoint,
-              "DesktopUse.command",
-              { tabId: Number(info.id), method, params },
-              info.id,
-            ),
-        } as Pick<CDPSession, "send">;
-        return {
-          browser,
-          tab: new BrowserTab(info, page, cdp, this.emit, (method, params) =>
-            rpc(endpoint, method, params, info.id),
-          ),
-        };
-      })();
-      this.connections.set(key, connection);
-      connection.catch(() => this.connections.delete(key));
+    let tab = this.tabs.get(key);
+    if (!tab) {
+      tab = new BrowserTab(
+        info,
+        () => this.connect(endpoint, info),
+        this.emit,
+        (method, params) => rpc(endpoint, method, params, info.id),
+      );
+      this.tabs.set(key, tab);
     }
-    const { tab } = await connection;
     this.emit({ type: "text", text: doc });
     await tab.getAXState({ disableDiffing: true });
     return tab;
+  }
+  private async connect(
+    endpoint: Endpoint,
+    info: TabInfo,
+  ): Promise<Connection> {
+    const browser = await chromium.connectOverCDP(
+      `ws://127.0.0.1:${endpoint.port}/cdp?tabId=${info.id}`,
+      {
+        headers: {
+          Authorization: `Bearer ${endpoint.token}`,
+          "x-desktop-use-task": taskId,
+        },
+        noDefaults: true,
+        timeout: 15000,
+      },
+    );
+    const context = browser.contexts()[0];
+    const page =
+      context.pages()[0] ??
+      (await context.waitForEvent("page", { timeout: 10000 }));
+    const cdp = {
+      send: (method: string, params: Record<string, unknown> = {}) =>
+        rpc(
+          endpoint,
+          "DesktopUse.command",
+          { tabId: Number(info.id), method, params },
+          info.id,
+        ),
+    } as Pick<CDPSession, "send">;
+    return { browser, page, cdp };
   }
   async createBrowserTab(
     id: string,

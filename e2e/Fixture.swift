@@ -3,7 +3,14 @@ import Foundation
 @_silgen_name("fixture_beep_count") func fixtureBeepCount() -> UInt32
 
 var receivedEvents: [[String: Any]] = []
+// AppKit plays the alert sound for a key nothing handles through noResponder(for: keyDown:), and
+// calls inside system frameworks bypass the NSBeep interposer. Count those here and stay silent.
+var unhandledKeyDowns: UInt32 = 0
+final class FixtureApplication: NSApplication {
+    override func noResponder(for eventSelector: Selector) { if eventSelector == #selector(NSResponder.keyDown(with:)) { unhandledKeyDowns += 1 } }
+}
 final class DiagnosticWindow: NSWindow {
+    override func noResponder(for eventSelector: Selector) { if eventSelector == #selector(NSResponder.keyDown(with:)) { unhandledKeyDowns += 1 } }
     override func sendEvent(_ event: NSEvent) {
         if [.leftMouseDown,.leftMouseUp,.leftMouseDragged].contains(event.type),let file=CommandLine.arguments.dropFirst().first {
             let entry:[String:Any]=["type":event.type.rawValue,"x":event.locationInWindow.x,"y":event.locationInWindow.y,"flags":event.modifierFlags.rawValue,"time":event.timestamp]
@@ -26,6 +33,8 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     var window: NSWindow!
     let status = NSTextField(labelWithString: "Clicks: 0")
     let field = NSTextField(string: "initial value")
+    let secure = NSSecureTextField(string: "")
+    let rich = NSTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 80))
     let scroll = NSScrollView()
     let slider = NSSlider(value: 25, minValue: 0, maxValue: 100, target: nil, action: nil)
     let stepper = NSStepper()
@@ -48,34 +57,55 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
         editItem.submenu = editMenu
         menu.addItem(editItem)
         app.mainMenu = menu
-        window = DiagnosticWindow(contentRect: NSRect(x: 140, y: 180, width: 680, height: 520), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+        window = DiagnosticWindow(contentRect: NSRect(x: 140, y: 120, width: 680, height: 640), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "Desktop Use MCP E2E"
         guard let content = window.contentView else { return }
         let heading = NSTextField(labelWithString: "Independent desktop-use-mcp fixture")
         heading.font = .boldSystemFont(ofSize: 20)
-        heading.frame = NSRect(x: 24, y: 460, width: 630, height: 30)
+        heading.frame = NSRect(x: 24, y: 580, width: 630, height: 30)
+        heading.autoresizingMask = [.minYMargin]
         content.addSubview(heading)
         let button = NSButton(title: "Increment", target: self, action: #selector(increment))
-        button.frame = NSRect(x: 24, y: 408, width: 130, height: 32)
+        button.frame = NSRect(x: 24, y: 528, width: 130, height: 32)
+        button.autoresizingMask = [.minYMargin]
         button.bezelStyle = .rounded
         button.setAccessibilityIdentifier("increment-button")
         content.addSubview(button)
-        status.frame = NSRect(x: 180, y: 410, width: 250, height: 25)
+        status.frame = NSRect(x: 180, y: 530, width: 250, height: 25)
+        status.autoresizingMask = [.minYMargin]
         content.addSubview(status)
-        field.frame = NSRect(x: 24, y: 350, width: 600, height: 32)
+        field.frame = NSRect(x: 24, y: 470, width: 600, height: 32)
+        field.autoresizingMask = [.minYMargin]
         field.placeholderString = "Editable fixture text"
         field.setAccessibilityLabel("Fixture text")
         field.delegate = self
         content.addSubview(field)
-        slider.frame = NSRect(x: 24, y: 300, width: 420, height: 28)
+        secure.frame = NSRect(x: 24, y: 430, width: 600, height: 28)
+        secure.setAccessibilityLabel("Fixture secret")
+        secure.autoresizingMask = [.minYMargin]
+        content.addSubview(secure)
+        let richScroll = NSScrollView(frame: NSRect(x: 24, y: 320, width: 600, height: 90))
+        richScroll.borderType = .bezelBorder
+        richScroll.setAccessibilityLabel("Fixture rich text area")
+        richScroll.autoresizingMask = [.minYMargin]
+        rich.isRichText = true
+        rich.allowsUndo = true
+        rich.setAccessibilityLabel("Fixture rich text")
+        rich.textStorage?.setAttributedString(NSAttributedString(string: "Rich start. ", attributes: [.font: NSFont.systemFont(ofSize: 14)]))
+        richScroll.documentView = rich
+        content.addSubview(richScroll)
+        slider.frame = NSRect(x: 24, y: 280, width: 420, height: 28)
+        slider.autoresizingMask = [.minYMargin]
         slider.setAccessibilityLabel("Fixture slider")
         content.addSubview(slider)
-        stepper.frame = NSRect(x: 500, y: 300, width: 20, height: 28)
+        stepper.frame = NSRect(x: 500, y: 280, width: 20, height: 28)
+        stepper.autoresizingMask = [.minYMargin]
         stepper.minValue = 0
         stepper.maxValue = 10
         stepper.setAccessibilityLabel("Fixture stepper")
         content.addSubview(stepper)
-        scroll.frame = NSRect(x: 24, y: 24, width: 630, height: 250)
+        scroll.frame = NSRect(x: 24, y: 24, width: 630, height: 240)
+        scroll.autoresizingMask = [.minYMargin]
         scroll.hasVerticalScroller = true
         scroll.borderType = .bezelBorder
         let document = NSTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 1800))
@@ -100,7 +130,26 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func record() {
         guard let statePath = statePath else { return }
-        let state: [String: Any] = ["pid": Int(getpid()), "clicks": clicks, "text": field.stringValue, "slider": slider.doubleValue, "stepper": stepper.doubleValue, "scrollY": scroll.contentView.bounds.origin.y, "documentHeight":scroll.documentView?.frame.height ?? 0,"frontmost": NSApp.isActive, "events": receivedEvents, "attemptedBeeps": fixtureBeepCount()]
+        // Test-only command channel: resize, full screen (as a user's full-screen app), focus.
+        if let text = try? String(contentsOfFile: statePath + ".cmd", encoding: .utf8), !text.isEmpty {
+            try? FileManager.default.removeItem(atPath: statePath + ".cmd")
+            for line in text.split(separator: "\n") {
+                let parts = line.split(separator: " ").map(String.init)
+                switch parts.first {
+                case "resize": window.setContentSize(NSSize(width: Double(parts[1]) ?? 680, height: Double(parts[2]) ?? 640))
+                case "fullscreen": window.collectionBehavior.insert(.fullScreenPrimary); window.toggleFullScreen(nil)
+                case "activate": NSApp.activate(ignoringOtherApps: true)
+                case "focusnone": window.makeFirstResponder(nil)
+                case "focusrich": window.makeFirstResponder(rich)
+                default: break
+                }
+            }
+        }
+        var bold = false
+        rich.textStorage?.enumerateAttribute(.font, in: NSRange(location: 0, length: rich.textStorage?.length ?? 0)) { value, _, _ in
+            if let font = value as? NSFont, font.fontDescriptor.symbolicTraits.contains(.bold) { bold = true }
+        }
+        let state: [String: Any] = ["pid": Int(getpid()), "clicks": clicks, "text": field.stringValue, "slider": slider.doubleValue, "stepper": stepper.doubleValue, "scrollY": scroll.contentView.bounds.origin.y, "documentHeight":scroll.documentView?.frame.height ?? 0,"frontmost": NSApp.isActive, "events": receivedEvents, "attemptedBeeps": fixtureBeepCount() + unhandledKeyDowns, "secureLength": secure.stringValue.count, "richText": rich.string, "richHasBold": bold]
         if let bytes = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]), let text = String(data: bytes, encoding: .utf8), text != previous {
             try? bytes.write(to: URL(fileURLWithPath: statePath), options: .atomic)
             previous = text
@@ -108,7 +157,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     }
 }
 
-let app = NSApplication.shared
+let app = FixtureApplication.shared
 let delegate = Fixture()
 app.delegate = delegate
 app.setActivationPolicy(.regular)

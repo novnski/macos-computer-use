@@ -67,13 +67,12 @@ final class Worker {
     var nextElementID = 0
     let feedback: Feedback
     let captures = CaptureManager()
-    let userInput: UserInputMonitor
     let sessionID: String
     let keyCodes: [String: CGKeyCode] = ["a":0,"s":1,"d":2,"f":3,"h":4,"g":5,"z":6,"x":7,"c":8,"v":9,"b":11,"q":12,"w":13,"e":14,"r":15,"y":16,"t":17,"1":18,"2":19,"3":20,"4":21,"6":22,"5":23,"=":24,"9":25,"7":26,"-":27,"8":28,"0":29,"]":30,"o":31,"u":32,"[":33,"i":34,"p":35,"return":36,"enter":36,"l":37,"j":38,"'":39,"k":40,";":41,"\\":42,",":43,"/":44,"n":45,"m":46,".":47,"tab":48,"space":49,"`":50,"backspace":51,"delete":51,"escape":53,"esc":53,"left":123,"right":124,"down":125,"up":126,"home":115,"end":119,"pageup":116,"pagedown":121,"forwarddelete":117]
     var eventNumber = 1
     var isCancelled: () -> Bool = { false }
-    init(feedback: Feedback = Feedback(), userInput: UserInputMonitor = UserInputMonitor()) {
-        self.feedback = feedback; self.userInput = userInput; sessionID = UUID().uuidString
+    init(feedback: Feedback = Feedback()) {
+        self.feedback = feedback; sessionID = UUID().uuidString
         feedback.registerStop(sessionID) { [weak self] in self?.captures.stopAll() }
     }
     func endSession() { captures.stopAll(); feedback.endTurn(session: sessionID) }
@@ -84,6 +83,11 @@ final class Worker {
         guard AXIsProcessTrusted() else {
             try fail("accessibility_permission_required", "Enable the launching app or Desktop Use Worker in System Settings > Privacy & Security > Accessibility, then restart this MCP server.")
         }
+    }
+    /// NSRunningApplication(processIdentifier:) intermittently returns nil for a live app; the
+    /// workspace list is the fallback (observed while the app's window was on another Space).
+    func runningApplication(_ pid: pid_t) -> NSRunningApplication? {
+        NSRunningApplication(processIdentifier: pid) ?? NSWorkspace.shared.runningApplications.first { $0.processIdentifier == pid }
     }
     func resolve(_ identity: String) throws -> NSRunningApplication {
         let found = NSWorkspace.shared.runningApplications.filter {
@@ -115,19 +119,50 @@ final class Worker {
         guard matches.count == 1, let url=matches.first else { try fail(matches.isEmpty ? "app_not_found" : "ambiguous_app", "Use an exact installed app path or bundle ID") }
         return url
     }
-    func windowInfo(_ pid: pid_t) -> [[String: Any]] {
-        let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-        var result: [[String: Any]] = rows.filter { ($0[kCGWindowOwnerPID as String] as? Int) == Int(pid) && ($0[kCGWindowLayer as String] as? Int) == 0 }.map {
-            ["windowId": $0[kCGWindowNumber as String] ?? 0, "title": $0[kCGWindowName as String] ?? "", "bounds": $0[kCGWindowBounds as String] ?? [:]]
-        }
+    /// The app's own windows, main window first. kAXWindows omits windows on another Space (for
+    /// example while the user works in a full-screen app), but the main and focused windows still
+    /// resolve, so they are included explicitly.
+    func axWindows(_ pid: pid_t) -> [AXUIElement] {
         let root = AXUIElementCreateApplication(pid)
-        if let main = attribute(root, kAXMainWindowAttribute), CFGetTypeID(main) == AXUIElementGetTypeID(), let rect = frame(unsafeBitCast(main, to: AXUIElement.self)) {
-            func isMain(_ value: [String: Any]) -> Bool {
-                guard let bounds = value["bounds"] as? [String: Any], let other = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { return false }
-                return abs(rect.minX - other.minX) < 2 && abs(rect.minY - other.minY) < 2 && abs(rect.width - other.width) < 2 && abs(rect.height - other.height) < 2
-            }
-            result.sort { isMain($0) && !isMain($1) }
+        var result: [AXUIElement] = []
+        func add(_ value: CFTypeRef?) {
+            guard let value = value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return }
+            let window = unsafeBitCast(value, to: AXUIElement.self)
+            guard !result.contains(where: { CFEqual($0, window) }), !isSharingIndicator(window) else { return }
+            result.append(window)
         }
+        add(attribute(root, kAXMainWindowAttribute))
+        add(attribute(root, kAXFocusedWindowAttribute))
+        for window in attribute(root, kAXWindowsAttribute) as? [AXUIElement] ?? [] { add(window) }
+        return result
+    }
+    /// macOS attaches a screen-sharing indicator window to captured apps. It is not app content.
+    func isSharingIndicator(_ window: AXUIElement) -> Bool {
+        (attribute(window, kAXChildrenAttribute) as? [AXUIElement] ?? []).contains {
+            textAttribute($0, kAXTitleAttribute) == "WindowSharingSessionButton" || textAttribute($0, kAXIdentifierAttribute) == "WindowSharingSessionButton"
+        }
+    }
+    var windowCache: (pid: pid_t, at: Date, rows: [[String: Any]])?
+    func windowInfo(_ pid: pid_t, cached: Bool = false) -> [[String: Any]] {
+        if cached, let cache = windowCache, cache.pid == pid, Date().timeIntervalSince(cache.at) < 0.5 { return cache.rows }
+        // List windows on every Space, then keep only those backed by an accessibility window.
+        let rows = (CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []).filter {
+            ($0[kCGWindowOwnerPID as String] as? Int) == Int(pid) && ($0[kCGWindowLayer as String] as? Int) == 0
+        }
+        func bounds(_ row: [String: Any]) -> CGRect? { (row[kCGWindowBounds as String] as? [String: Any]).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) } }
+        func json(_ row: [String: Any]) -> [String: Any] {
+            ["windowId": row[kCGWindowNumber as String] ?? 0, "title": row[kCGWindowName as String] ?? "", "bounds": row[kCGWindowBounds as String] ?? [:], "onScreen": row[kCGWindowIsOnscreen as String] as? Bool ?? false]
+        }
+        var result: [[String: Any]] = []
+        for rect in axWindows(pid).compactMap(frame) {
+            guard let row = rows.first(where: { row in
+                guard let other = bounds(row), !result.contains(where: { ($0["windowId"] as? Int) == (row[kCGWindowNumber as String] as? Int) }) else { return false }
+                return abs(rect.minX - other.minX) < 2 && abs(rect.minY - other.minY) < 2 && abs(rect.width - other.width) < 2 && abs(rect.height - other.height) < 2
+            }) else { continue }
+            result.append(json(row))
+        }
+        if result.isEmpty { result = rows.filter { $0[kCGWindowIsOnscreen as String] as? Bool == true }.map(json) }
+        windowCache = (pid, Date(), result)
         return result
     }
     func observe(_ input: [String: Any]) throws -> [String: Any] {
@@ -137,6 +172,15 @@ final class Worker {
         defer { feedback.finish() }
         let root = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(root, 1)
+        // Electron exposes its web accessibility tree only after an assistive client requests it.
+        _ = AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        let appWindows = axWindows(app.processIdentifier)
+        // Observe the app's windows, not the menu bar: menus (including the system Apple menu's
+        // Recent Items) are unrelated user data and exhaust the node budget. Opt in to include them.
+        var rootChildren: [AXUIElement] = appWindows
+        if input["includeMenuBar"] as? Bool == true, let menu = attribute(root, kAXMenuBarAttribute), CFGetTypeID(menu) == AXUIElementGetTypeID() {
+            rootChildren.append(unsafeBitCast(menu, to: AXUIElement.self))
+        }
         let limit = min(max(input["limit"] as? Int ?? 500, 1), 2000)
         let depthLimit = min(max(input["depth"] as? Int ?? 14, 1), 30)
         let id = UUID().uuidString
@@ -145,7 +189,7 @@ final class Worker {
         var seen = Set<CFHashCode>()
         var truncated = false
         let deadline = Date().addingTimeInterval(15)
-        func visit(_ element: AXUIElement, _ depth: Int, _ parent: String?) {
+        func visit(_ element: AXUIElement, _ depth: Int, _ parent: String?, children override: [AXUIElement]? = nil) {
             guard Date() < deadline, rows.count < limit, depth <= depthLimit else { truncated = true; return }
             let hash = CFHash(element)
             guard seen.insert(hash).inserted else { return }
@@ -168,17 +212,16 @@ final class Worker {
             if let focused = attribute(element, kAXFocusedAttribute) as? Bool { row["focused"] = focused }
             rows.append(row)
             guard !isSecure else { return }
-            for child in attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] { visit(child, depth + 1, key) }
+            for child in override ?? attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] { visit(child, depth + 1, key) }
         }
-        visit(root, 0, nil)
-        let windows = attribute(root, kAXWindowsAttribute) as? [AXUIElement] ?? []
+        visit(root, 0, nil, children: rootChildren)
         captures.onUserStop = { [weak self] in self?.feedback.captureStoppedByUser() }
-        if CGPreflightScreenCaptureAccess(), let windowId = windowInfo(app.processIdentifier).first?["windowId"] as? Int { try captures.ensure(windowId) }
+        if CGPreflightScreenCaptureAccess(), let windowId = windowInfo(app.processIdentifier).first?["windowId"] as? Int { try? captures.ensure(windowId) }
         snapshots = snapshots.filter { $0.value.pid != app.processIdentifier && Date().timeIntervalSince($0.value.created) < maxAge }
-        snapshots[id] = Snapshot(id: id, pid: app.processIdentifier, bundle: app.bundleIdentifier ?? "", created: Date(), targets: targets, windows: windows.compactMap(frame))
+        snapshots[id] = Snapshot(id: id, pid: app.processIdentifier, bundle: app.bundleIdentifier ?? "", created: Date(), targets: targets, windows: appWindows.compactMap(frame))
         let currentElements = Set(targets.keys)
         stableIDs[app.processIdentifier] = stableIDs[app.processIdentifier]?.filter { currentElements.contains($0.1) }
-        return ["observationId": id, "observedAt": ISO8601DateFormatter().string(from: Date()), "app": appJSON(app), "elements": rows, "windows": windowInfo(app.processIdentifier), "truncated": truncated, "expiresInSeconds": Int(maxAge)]
+        return ["observationId": id, "observedAt": ISO8601DateFormatter().string(from: Date()), "app": appJSON(app), "elements": rows, "windows": windowInfo(app.processIdentifier, cached: true), "truncated": truncated, "expiresInSeconds": Int(maxAge)]
     }
     func validSnapshot(_ input: [String: Any]) throws -> Snapshot {
         try requireAX()
@@ -186,7 +229,8 @@ final class Worker {
         guard let state = snapshots[id], Date().timeIntervalSince(state.created) <= maxAge else {
             try fail("stale_observation", "Observation expired, consumed, or belongs to another session. Call desktop_observe again.")
         }
-        guard let app = NSRunningApplication(processIdentifier: state.pid), !app.isTerminated, (app.bundleIdentifier ?? "") == state.bundle else { try fail("app_terminated", "Observed process no longer exists") }
+        guard let app = runningApplication(state.pid), !app.isTerminated else { try fail("app_terminated", "Observed process no longer exists") }
+        guard (app.bundleIdentifier ?? "") == state.bundle else { try fail("app_changed", "Process \(state.pid) no longer reports the observed bundle ID \(state.bundle) (now \(app.bundleIdentifier ?? "none")). Observe again.") }
         return state
     }
     func target(_ input: [String: Any], _ state: Snapshot) throws -> AXUIElement {
@@ -211,22 +255,16 @@ final class Worker {
         }
     }
     func syntheticActivation(_ state: Snapshot, active: Bool) throws {
-        let windowId = windowInfo(state.pid).first?["windowId"] as? Int ?? 0
-        // AppKit activation events can be delivered to one PID without asking
-        // WindowServer to raise its windows or changing the hardware pointer.
-        // The event flags/window-number behavior is tracked in docs/PARITY.md.
-        guard let event = NSEvent.otherEvent(with: .appKitDefined, location: .zero,
-            modifierFlags: active && windowId != 0 ? NSEvent.ModifierFlags(rawValue: 0xc0000) : [],
-            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: active ? windowId : 0,
-            context: nil, subtype: active ? NSEvent.EventSubtype.applicationActivated.rawValue : NSEvent.EventSubtype.applicationDeactivated.rawValue,
-            data1: 0, data2: 0)?.cgEvent else { try fail("activation_event_failed", "Unable to construct targeted activation event") }
-        event.postToPid(state.pid)
-        // The inspected service also sends a PID-local key-focus notification.
-        // This is an undocumented AppKit event contract, version-tested in E2E.
-        if let type = NSEvent.EventType(rawValue: 21), let focus = NSEvent.otherEvent(with: type,
-            location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+        // The reference service sends only this PID-local key-focus event (type 21, subtype 0x8000,
+        // no flags, window or timestamp; SkyComputerUseService 0x10072d378/0x10072d500). An
+        // appKitDefined applicationActivated event was tried here before: it left the app unable to
+        // run menu shortcuts after the user brought it to the front, so their ⌘V/⌘C played the
+        // alert sound instead (artifacts/review-20261015T172949Z, probe-synthact).
+        guard let type = NSEvent.EventType(rawValue: 21), let focus = NSEvent.otherEvent(with: type,
+            location: .zero, modifierFlags: [], timestamp: 0,
             windowNumber: 0, context: nil, subtype: active ? Int16(bitPattern: 0x8000) : 0x4000,
-            data1: 0, data2: 0)?.cgEvent { focus.postToPid(state.pid) }
+            data1: 0, data2: 0)?.cgEvent else { try fail("activation_event_failed", "Unable to construct the key-focus event") }
+        focus.postToPid(state.pid)
         usleep(40_000)
     }
     func keyEvent(_ code: CGKeyCode, _ down: Bool, _ flags: CGEventFlags, _ pid: pid_t, modifier: Bool = false) throws {
@@ -264,7 +302,7 @@ final class Worker {
         } catch { release(); throw error }
         return (flags, release)
     }
-    func pressKey(_ key: String, _ pid: pid_t, durationMs: Double = 0, useMenu: Bool = true) throws {
+    func pressKey(_ key: String, _ pid: pid_t, durationMs: Double = 0, useMenu: Bool = true, foreground: Bool = false) throws {
         if durationMs > 0 { let (_, release) = try heldKey(key,pid:pid); defer { release() }; try hold(durationMs); return }
         let parts = key.lowercased().split(separator: "+").map(String.init)
         guard let last = parts.last else { try fail("invalid_key", "Empty key") }
@@ -285,8 +323,23 @@ final class Worker {
                 }
             }
         }
-        if useMenu, try menuShortcut(parts, pid: pid) { return }
-        guard let code = keyCodes[last] else { try fail("unsupported_key", "Unsupported key \(last)") }
+        // An app in front receives keys exactly like a hardware keyboard, so shortcuts, default
+        // buttons and Escape behave normally.
+        if foreground { try sessionKey(parts, pid: pid); return }
+        // Key events posted to a background process are never treated as key equivalents: a
+        // shortcut without a menu command, or any key with nothing focused, only plays the alert sound.
+        let shortcut = !Set(parts.dropLast()).isDisjoint(with: ["cmd", "command", "meta", "super", "ctrl", "control"]) && !editingKeys.contains(last)
+        if shortcut {
+            if useMenu, try menuShortcut(parts, pid: pid) { return }
+            try fail("shortcut_requires_foreground", "No menu command matches \(key), and a background app would only play the alert sound for it. Nothing was sent; activate the app to use app-specific shortcuts.")
+        }
+        guard focusedElement(pid) != nil else { try fail("no_key_focus", "Nothing in the app has keyboard focus, so the key would only play the alert sound. Nothing was sent; click or focus a control first.") }
+        try sendKey(parts, pid)
+    }
+    /// Keys that text views handle through key bindings (with or without modifiers).
+    let editingKeys: Set<String> = ["left", "right", "up", "down", "home", "end", "pageup", "pagedown", "backspace", "delete", "forwarddelete", "return", "enter", "tab", "escape", "esc", "space"]
+    func sendKey(_ parts: [String], _ pid: pid_t) throws {
+        guard let last = parts.last, let code = keyCodes[last] else { try fail("unsupported_key", "Unsupported key \(parts.last ?? "")") }
         var flags: CGEventFlags = []
         var held: [(CGKeyCode, CGEventFlags)] = []
         for modifier in parts.dropLast() {
@@ -303,10 +356,43 @@ final class Worker {
         try keyEvent(code, false, flags, pid)
         for (key, flag) in held.reversed() { flags.remove(flag); try keyEvent(key, false, flags, pid, modifier: true) }
     }
-    func menuShortcut(_ parts: [String], pid: pid_t) throws -> Bool {
-        guard parts.count > 1, let key = parts.last, key.count == 1 else { return false }
+    /// The element that would receive a key, or nil when only the window/app itself would (which
+    /// makes AppKit play the alert sound for an unhandled key).
+    func focusedElement(_ pid: pid_t) -> AXUIElement? {
         let root = AXUIElementCreateApplication(pid)
-        guard let value = attribute(root, kAXMenuBarAttribute), CFGetTypeID(value) == AXUIElementGetTypeID() else { return false }
+        if let focused = attribute(root, kAXFocusedUIElementAttribute), CFGetTypeID(focused) == AXUIElementGetTypeID() {
+            let element = unsafeBitCast(focused, to: AXUIElement.self)
+            if ![kAXWindowRole, kAXApplicationRole].contains(textAttribute(element, kAXRoleAttribute)) { return element }
+        }
+        // Chromium/Electron report no app-level focus while in the background, but the element with
+        // keyboard focus inside the window still reports AXFocused.
+        var found: AXUIElement?
+        var budget = 3000
+        let deadline = Date().addingTimeInterval(0.5)
+        func visit(_ element: AXUIElement, _ depth: Int) {
+            budget -= 1
+            guard budget > 0, depth < 60, Date() < deadline else { return }
+            if depth > 0, attribute(element, kAXFocusedAttribute) as? Bool == true { found = element }
+            for child in attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] { visit(child, depth + 1) }
+        }
+        for name in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
+            guard found == nil, let window = attribute(root, name), CFGetTypeID(window) == AXUIElementGetTypeID() else { continue }
+            visit(unsafeBitCast(window, to: AXUIElement.self), 0)
+        }
+        return found
+    }
+    /// Background text entry: insert at the focused element's caret through AX when it supports it
+    /// (no key events, so no alert sound; also reaches Chromium/Electron inputs), otherwise type keys.
+    func typeText(_ text: String, pid: pid_t, foreground: Bool) throws {
+        guard let element = focusedElement(pid) else { try fail("no_text_focus", "Nothing in the app has keyboard focus, so typing would only play the alert sound. Nothing was typed; click or focus a text field first.") }
+        guard !secure(element) else { try fail("secure_field", "Text input into secure fields is not supported") }
+        if !foreground, try insertText(text, into: element) { return }
+        try sendText(text, pid: pid)
+    }
+    func findMenuItem(_ parts: [String], pid: pid_t) -> AXUIElement? {
+        guard parts.count > 1, let key = parts.last, key.count == 1 else { return nil }
+        let root = AXUIElementCreateApplication(pid)
+        guard let value = attribute(root, kAXMenuBarAttribute), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
         let menu = unsafeBitCast(value, to: AXUIElement.self)
         let modifiers = Set(parts.dropLast())
         var mask = 0
@@ -325,8 +411,11 @@ final class Worker {
             }
             return nil
         }
-        guard let match = find(menu) else { return false }
-        guard attribute(match, kAXEnabledAttribute) as? Bool != false else { try fail("shortcut_disabled", "The app reports this menu shortcut disabled; no key event was sent") }
+        return find(menu)
+    }
+    func menuShortcut(_ parts: [String], pid: pid_t) throws -> Bool {
+        guard let match = findMenuItem(parts, pid: pid) else { return false }
+        guard attribute(match, kAXEnabledAttribute) as? Bool != false else { try fail("shortcut_disabled", "The app reports this menu command disabled; nothing was sent. A background app only updates its menus while active, so activate the app if the command should be available.") }
         try axCheck(AXUIElementPerformAction(match, kAXPressAction as CFString), "menu shortcut")
         return true
     }
@@ -351,48 +440,65 @@ final class Worker {
         }
     }
     func replaceFocusedSelection(_ text:String, pid:pid_t) throws -> Bool {
-        let root = AXUIElementCreateApplication(pid)
-        guard let focused = attribute(root,kAXFocusedUIElementAttribute),CFGetTypeID(focused) == AXUIElementGetTypeID() else { return false }
-        let field = unsafeBitCast(focused,to:AXUIElement.self)
+        guard let field = focusedElement(pid) else { return false }
         guard !secure(field) else { try fail("secure_field","Pasting into secure fields is not supported") }
-        var settable:DarwinBoolean = false
-        if AXUIElementIsAttributeSettable(field,kAXSelectedTextAttribute as CFString,&settable) == .success,settable.boolValue {
-            try axCheck(AXUIElementSetAttributeValue(field,kAXSelectedTextAttribute as CFString,text as CFString),"paste selected text")
-            return true
-        }
-        guard [kAXTextFieldRole,kAXTextAreaRole,kAXComboBoxRole].contains(textAttribute(field,kAXRoleAttribute)),
-              AXUIElementIsAttributeSettable(field,kAXValueAttribute as CFString,&settable) == .success,settable.boolValue,
-              let selected = attribute(field,kAXSelectedTextRangeAttribute),CFGetTypeID(selected) == AXValueGetTypeID() else { return false }
-        var range = CFRange()
-        guard AXValueGetValue(unsafeBitCast(selected,to:AXValue.self),.cfRange,&range) else { return false }
-        let value = textAttribute(field,kAXValueAttribute) as NSString
-        guard range.location >= 0,range.length >= 0,range.location+range.length <= value.length else { return false }
-        let replacement = value.replacingCharacters(in:NSRange(location:range.location,length:range.length),with:text)
-        try axCheck(AXUIElementSetAttributeValue(field,kAXValueAttribute as CFString,replacement as CFString),"paste text value")
-        var cursor = CFRange(location:range.location+(text as NSString).length,length:0)
-        if let selection = AXValueCreate(.cfRange,&cursor) { _ = AXUIElementSetAttributeValue(field,kAXSelectedTextRangeAttribute as CFString,selection) }
-        return true
+        return try insertText(text, into: field)
     }
-    func paste(_ input: [String: Any], pid: pid_t) throws {
+    /// Replaces the element's selection with text through AX and confirms the value changed.
+    /// Chromium accepts AXSelectedText without applying it to an inactive window, so a confirmed
+    /// whole-value replacement at the caret (which fires the page's input event) is the fallback.
+    func insertText(_ text: String, into field: AXUIElement) throws -> Bool {
+        let before = textAttribute(field, kAXValueAttribute)
+        var settable: DarwinBoolean = false
+        if AXUIElementIsAttributeSettable(field, kAXSelectedTextAttribute as CFString, &settable) == .success, settable.boolValue,
+           AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, text as CFString) == .success {
+            if text.isEmpty || textAttribute(field, kAXValueAttribute) != before { return true }
+        }
+        guard [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(textAttribute(field, kAXRoleAttribute)),
+              AXUIElementIsAttributeSettable(field, kAXValueAttribute as CFString, &settable) == .success, settable.boolValue else { return false }
+        var range = CFRange(location: (before as NSString).length, length: 0)
+        if let selected = attribute(field, kAXSelectedTextRangeAttribute), CFGetTypeID(selected) == AXValueGetTypeID() {
+            AXValueGetValue(unsafeBitCast(selected, to: AXValue.self), .cfRange, &range)
+        }
+        let value = before as NSString
+        guard range.location >= 0, range.length >= 0, range.location + range.length <= value.length else { return false }
+        let replacement = value.replacingCharacters(in: NSRange(location: range.location, length: range.length), with: text)
+        try axCheck(AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, replacement as CFString), "insert text value")
+        var cursor = CFRange(location: range.location + (text as NSString).length, length: 0)
+        if let selection = AXValueCreate(.cfRange, &cursor) { _ = AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, selection) }
+        return textAttribute(field, kAXValueAttribute) != before
+    }
+    func paste(_ input: [String: Any], pid: pid_t, foreground: Bool) throws {
         guard let text = input["text"] as? String else { try fail("invalid_input", "text must be a string") }
         let format = input["format"] as? String ?? "text"
         guard ["text", "md", "html"].contains(format) else { try fail("invalid_format", "paste format must be text, md, or html") }
         // Editable AX selections work without a real key window and avoid
         // stale menu validation. Unsupported/rich editors retain clipboard input.
         if format == "text", try replaceFocusedSelection(text,pid:pid) { return }
-        var richText: Data?
-        if format == "md" {
-            let attributed = NSAttributedString(try AttributedString(markdown: text))
-            richText = try attributed.data(from: NSRange(location:0,length:attributed.length),documentAttributes:[.documentType:NSAttributedString.DocumentType.rtf])
+        try refuseSecureFocus(pid)
+        // macOS does not run a background app's Paste command for synthetic key events, and its AX
+        // menu items stay disabled until the app validates them, so formatted content needs the app
+        // in front. Plain text without AX insertion is typed instead.
+        guard foreground else {
+            if format == "text" { try sendText(text, pid: pid); return }
+            try fail("rich_paste_requires_foreground", "Formatted paste is only delivered to the frontmost app. Nothing was pasted. Call app.activate() and retry, or paste plain text.")
         }
+        var values: [NSPasteboard.PasteboardType: Data] = [.string: Data(text.utf8)]
+        if format == "md" {
+            let attributed = try markdownText(text)
+            values[.string] = Data(attributed.string.utf8)
+            values[.rtf] = try attributed.data(from: NSRange(location:0,length:attributed.length),documentAttributes:[.documentType:NSAttributedString.DocumentType.rtf])
+        } else if format == "html" { values[.html] = Data(text.utf8) }
         let pasteboard = NSPasteboard.general
         let original: [[NSPasteboard.PasteboardType: Data]] = (pasteboard.pasteboardItems ?? []).map { item in
             Dictionary(uniqueKeysWithValues: item.types.compactMap { type in item.data(forType: type).map { (type, $0) } })
         }
+        // nspasteboard.org markers ask clipboard managers not to record this temporary content.
+        let item = NSPasteboardItem()
+        for (type, data) in values { item.setData(data, forType: type) }
+        for marker in ["org.nspasteboard.TransientType", "org.nspasteboard.AutoGeneratedType"] { item.setData(Data(), forType: NSPasteboard.PasteboardType(marker)) }
         pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
-        if format == "html" { pasteboard.setString(text, forType: .html) }
-        else if let data = richText { pasteboard.setData(data,forType:.rtf) }
+        pasteboard.writeObjects([item])
         let writtenCount = pasteboard.changeCount
         defer {
             // Do not overwrite a clipboard update the user made concurrently.
@@ -406,13 +512,86 @@ final class Worker {
                 pasteboard.writeObjects(items)
             }
         }
-        // AX menu validation can still reflect the clipboard from before this
-        // write. Deliver the real paste shortcut so AppKit validates fresh data.
-        try pressKey("cmd+v", pid, useMenu:false)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+        // Clipboard watchers read every change at once, so a read does not prove the target pasted.
+        // Restore only after the focused element changes, or after a bounded wait.
+        let before = focusedTextState(pid)
+        try sessionKey(["cmd", "v"], pid: pid)
+        let deadline = Date().addingTimeInterval(2)
+        while focusedTextState(pid) == before, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
+        guard focusedTextState(pid) != before else { try fail("paste_not_confirmed", "The focused element did not change within 2 seconds, so nothing may have been pasted. Observe before deciding what to do; do not replay automatically.") }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    }
+    /// Markdown inline styles as font traits. AttributedString(markdown:) only records presentation
+    /// intents, which RTF drops, so emphasis would otherwise paste as plain text.
+    func markdownText(_ text: String) throws -> NSAttributedString {
+        let parsed = try AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+        let result = NSMutableAttributedString(string: String(parsed.characters))
+        let base = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        var location = 0
+        for run in parsed.runs {
+            let range = NSRange(location: location, length: String(parsed[run.range].characters).utf16.count)
+            location += range.length
+            var font = base
+            if let intent = run.inlinePresentationIntent {
+                if intent.contains(.code) { font = .monospacedSystemFont(ofSize: base.pointSize, weight: .regular) }
+                var traits: NSFontDescriptor.SymbolicTraits = []
+                if intent.contains(.stronglyEmphasized) { traits.insert(.bold) }
+                if intent.contains(.emphasized) { traits.insert(.italic) }
+                if !traits.isEmpty { font = NSFont(descriptor: font.fontDescriptor.withSymbolicTraits(traits), size: font.pointSize) ?? font }
+                if intent.contains(.strikethrough) { result.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: range) }
+            }
+            if let link = run.link { result.addAttribute(.link, value: link, range: range) }
+            result.addAttribute(.font, value: font, range: range)
+        }
+        return result
+    }
+    func focusedTextState(_ pid: pid_t) -> String? {
+        let root = AXUIElementCreateApplication(pid)
+        guard let focused = attribute(root, kAXFocusedUIElementAttribute), CFGetTypeID(focused) == AXUIElementGetTypeID() else { return nil }
+        let element = unsafeBitCast(focused, to: AXUIElement.self)
+        var range = CFRange()
+        if let selected = attribute(element, kAXSelectedTextRangeAttribute), CFGetTypeID(selected) == AXValueGetTypeID() { AXValueGetValue(unsafeBitCast(selected, to: AXValue.self), .cfRange, &range) }
+        return "\(textAttribute(element, kAXNumberOfCharactersAttribute))|\(range.location),\(range.length)|\(textAttribute(element, kAXValueAttribute).hashValue)"
+    }
+    /// Delivers a shortcut through the login session like a hardware keyboard. Only for an app the
+    /// caller explicitly put in front: synthetic per-process key events are not treated as key
+    /// equivalents, so menus never run them (and the unhandled key plays the alert sound).
+    func sessionKey(_ parts: [String], pid: pid_t) throws {
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { try fail("foreground_required", "The app is no longer in front; nothing was sent") }
+        guard let key = parts.last, let code = keyCodes[key] else { try fail("unsupported_key", "Unsupported key \(parts.last ?? "")") }
+        var held: [(CGKeyCode, CGEventFlags)] = []
+        for modifier in parts.dropLast() {
+            switch modifier {
+            case "cmd", "command", "meta", "super": held.append((55, .maskCommand))
+            case "shift": held.append((56, .maskShift))
+            case "ctrl", "control": held.append((59, .maskControl))
+            case "alt", "option": held.append((58, .maskAlternate))
+            default: try fail("invalid_modifier", "Unknown modifier \(modifier)")
+            }
+        }
+        let source = CGEventSource(stateID: .privateState)
+        var flags: CGEventFlags = []
+        func post(_ code: CGKeyCode, _ down: Bool, modifier: Bool) throws {
+            guard let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { try fail("event_creation_failed", "Could not construct keyboard event") }
+            event.flags = flags
+            if modifier { event.type = .flagsChanged }
+            event.post(tap: .cgSessionEventTap)
+        }
+        // Press and release modifiers like a keyboard; a key event that only carries a modifier flag
+        // leaves that modifier latched in the session's state. Release even after a failure.
+        defer { for (code, flag) in held.reversed() where flags.contains(flag) { flags.remove(flag); try? post(code, false, modifier: true) } }
+        for (code, flag) in held { flags.insert(flag); try post(code, true, modifier: true) }
+        try post(code, true, modifier: false)
+        try post(code, false, modifier: false)
+    }
+    func refuseSecureFocus(_ pid: pid_t) throws {
+        let root = AXUIElementCreateApplication(pid)
+        if let focused = attribute(root, kAXFocusedUIElementAttribute), CFGetTypeID(focused) == AXUIElementGetTypeID(), secure(unsafeBitCast(focused, to: AXUIElement.self)) {
+            try fail("secure_field", "Text input into secure fields is not supported")
+        }
     }
     func mouse(_ point: CGPoint, type: CGEventType, button: CGMouseButton, count: Int, pid: pid_t, flags: CGEventFlags = []) throws {
-        let windows = windowInfo(pid)
+        let windows = windowInfo(pid, cached: true)
         let window = windows.first { row in
             guard let bounds = row["bounds"] as? [String: Any], let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { return false }
             return rect.contains(point)
@@ -448,7 +627,7 @@ final class Worker {
         return CGPoint(x: point.x - bounds.minX, y: point.y - bounds.minY)
     }
     func routeScroll(_ event: CGEvent, point: CGPoint, pid: pid_t) throws {
-        let windows = windowInfo(pid)
+        let windows = windowInfo(pid, cached: true)
         let window = windows.first { row in
             guard let bounds = row["bounds"] as? [String: Any], let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { return false }
             return rect.contains(point)
@@ -485,14 +664,14 @@ final class Worker {
             guard duration.isFinite, duration >= 0, duration <= 120000 else { try fail("invalid_duration", "durationMs must be between 0 and 120000") }
             let specialClick = (input["button"] as? String ?? "left") != "left" || (input["count"] as? Int ?? 1) != 1 || input["key"] != nil || duration > 0
             let axClick = try operation == "click" && input["elementId"] != nil && !specialClick && actions(target(input,state)).contains(kAXPressAction)
-            try feedback.begin(app: NSRunningApplication(processIdentifier: state.pid)?.localizedName ?? state.bundle, operation: operation, session: sessionID)
+            try feedback.begin(app: runningApplication(state.pid)?.localizedName ?? state.bundle, operation: operation, session: sessionID)
             defer { feedback.finish() }
             let location: CGPoint?
             if input["elementId"] != nil, let rect = frame(try target(input, state)) { location = CGPoint(x: rect.midX, y: rect.midY) }
             else if input["x"] != nil { location = try point(input, state) }
             else { location = nil }
             if let location = location {
-                try feedback.move(to: location, above: windowInfo(state.pid).first?["windowId"] as? Int)
+                try feedback.move(to: location, above: windowInfo(state.pid, cached: true).first?["windowId"] as? Int)
                 if operation == "click" { try feedback.press() }
             }
             try feedback.check()
@@ -536,6 +715,7 @@ final class Worker {
                 }
             case "set_value":
                 let element = try target(input, state)
+                guard !secure(element) else { try fail("secure_field", "Secure values cannot be set through this tool") }
                 guard let text = input["text"] as? String else { try fail("invalid_input", "text must be a string") }
                 try axCheck(AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, text as CFString), "set value")
             case "select_text":
@@ -556,10 +736,10 @@ final class Worker {
                 guard let value = AXValueCreate(.cfRange, &selection) else { try fail("range_failed", "Cannot construct selection") }
                 try axCheck(AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, value), "select text")
             case "type_text":
-                try sendText(string(input, "text"), pid: state.pid)
-            case "paste": try paste(input, pid: state.pid)
+                try typeText(string(input, "text"), pid: state.pid, foreground: !wasBackground)
+            case "paste": try paste(input, pid: state.pid, foreground: !wasBackground)
             case "press_key":
-                try pressKey(string(input, "key"), state.pid,durationMs:duration)
+                try pressKey(string(input, "key"), state.pid, durationMs: duration, foreground: !wasBackground)
             case "scroll":
                 let direction = try string(input, "direction")
                 let amount = Int32(min(max(input["amount"] as? Int ?? 300, 1), 3000))
@@ -571,6 +751,9 @@ final class Worker {
                 let horizontal = direction == "right" ? towardEnd : direction == "left" ? -towardEnd : 0
                 guard let source = CGEventSource(stateID: .hidSystemState), let event = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: horizontal == 0 ? 1 : 2, wheel1: vertical, wheel2: horizontal, wheel3: 0) else { try fail("event_creation_failed", "Could not create scroll event") }
                 event.flags = []
+                // AppKit smooths and accelerates wheel events, so the distance is approximate (300 px
+                // requested scrolls about 700 px in the fixture). Continuous/phased events posted to a
+                // process were not delivered at all, so they are not used.
                 if input["elementId"] != nil, let bounds = frame(try target(input, state)) { event.location = CGPoint(x: bounds.midX, y: bounds.midY) }
                 else { event.location = try point(input, state) }
                 try routeScroll(event, point: event.location, pid: state.pid)
@@ -615,7 +798,7 @@ final class Worker {
             return ["stopping":true]
         case "permissions":
             let cursor = CGEvent(source: nil)?.location ?? .zero
-            return ["accessibility": AXIsProcessTrusted(), "screenRecording": CGPreflightScreenCaptureAccess(), "platform": "macOS", "runtime": "independent-swift", "bundlePath":Bundle.main.bundlePath,"buildId":WorkerMain.buildID, "pid": Int(getpid()), "hardwarePointer": ["x": cursor.x, "y": cursor.y], "frontmostPid": Int(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0), "userPointerMovements": userInput.movements, "pointerMonitorAvailable": userInput.available]
+            return ["accessibility": AXIsProcessTrusted(), "screenRecording": CGPreflightScreenCaptureAccess(), "platform": "macOS", "runtime": "independent-swift", "bundlePath":Bundle.main.bundlePath,"buildId":WorkerMain.buildID, "pid": Int(getpid()), "hardwarePointer": ["x": cursor.x, "y": cursor.y], "frontmostPid": Int(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0), "modifierFlags": Int(CGEventSource.flagsState(.combinedSessionState).rawValue & 0x1e0000), "secondsSinceUserPointerMove": CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .mouseMoved)]
         case "list_apps":
             let running = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
             var result = running.map(appJSON)

@@ -12,12 +12,14 @@ async function refresh() {
     connectionStatus.textContent = state.connected
       ? "Connected to your Mac"
       : "Desktop helper unavailable";
+    connectionStatus.dataset.state = state.connected ? "ok" : "error";
     detail.textContent = state.connected
       ? "Chrome is ready for computer use. You can close this page."
       : (state.error ??
         "Open Desktop Use Worker and complete Chrome setup, then retry.");
   } catch {
     connectionStatus.textContent = "Extension restarted";
+    connectionStatus.dataset.state = "error";
     detail.textContent = "Reopen this page to reconnect.";
   }
 }

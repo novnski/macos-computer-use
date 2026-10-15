@@ -48,12 +48,13 @@ final class CursorDrawing: NSView {
     }
 }
 
-final class Feedback: NSObject {
+final class Feedback: NSObject, NSMenuItemValidation {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let panel = CursorPanel(contentRect: NSRect(x: 0, y: 0, width: 54, height: 54), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     private let drawing = CursorDrawing(frame: NSRect(x: 0, y: 0, width: 54, height: 54))
     private let status = NSMenuItem(title: "Connected — idle", action: nil, keyEquivalent: "")
     private let pauseItem = NSMenuItem(title: "Pause computer use", action: #selector(togglePause), keyEquivalent: "")
+    private let stopItem = NSMenuItem(title: "Stop this computer-use session", action: #selector(stopSession), keyEquivalent: "")
     private var fadeTimer: Timer?
     private var position: CGPoint?
     private(set) var paused = false
@@ -62,6 +63,11 @@ final class Feedback: NSObject {
     private var recent: [String] = []
     private var activeSessions: [String: String] = [:]
     private var stopHandlers: [String: () -> Void] = [:]
+    private var lastActivity = Date.distantPast
+    private var visibilityTimer: Timer?
+    /// The menu-bar item is shown only while computer use is active (as in the reference app, which
+    /// creates its status item hidden): during an action, shortly after the last one, or while paused.
+    private let activityLinger: TimeInterval = 30
 
     override init() {
         super.init()
@@ -79,9 +85,8 @@ final class Feedback: NSObject {
         menu.addItem(.separator())
         pauseItem.target = self
         menu.addItem(pauseItem)
-        let stop = NSMenuItem(title: "Stop this computer-use session", action: #selector(stopSession), keyEquivalent: "")
-        stop.target = self
-        menu.addItem(stop)
+        stopItem.target = self
+        menu.addItem(stopItem)
         menu.addItem(.separator())
         let setup = NSMenuItem(title: "Set Up Permissions…", action: #selector(PermissionSetup.show), keyEquivalent: "")
         setup.target = PermissionSetup.shared
@@ -89,15 +94,33 @@ final class Feedback: NSObject {
         item.menu = menu
         item.button?.image = NSImage(systemSymbolName: "cursorarrow.rays", accessibilityDescription: "Desktop Use MCP")
         item.button?.toolTip = "Desktop Use MCP — connected, idle"
+        item.isVisible = false
+    }
+    private func updateVisibility() {
+        let recent = !activeSessions.isEmpty && Date().timeIntervalSince(lastActivity) < activityLinger
+        item.isVisible = paused || drawing.busy || recent
+        item.button?.image = NSImage(systemSymbolName: paused ? "pause.circle" : "cursorarrow.rays", accessibilityDescription: paused ? "Desktop Use MCP paused" : "Desktop Use MCP active")
+        visibilityTimer?.invalidate()
+        if recent && !paused {
+            visibilityTimer = Timer.scheduledTimer(withTimeInterval: activityLinger - Date().timeIntervalSince(lastActivity) + 0.1, repeats: false) { [weak self] _ in self?.updateVisibility() }
+        }
     }
     @objc private func togglePause() {
         paused.toggle()
         pauseItem.title = paused ? "Resume computer use" : "Pause computer use"
-        status.title = paused ? "Paused by you" : "Connected — idle"
-        item.button?.title = paused ? " Paused" : ""
+        status.title = paused ? "Paused by you" : activeApp.isEmpty ? "Connected — idle" : "\(activeApp) — task active"
         if paused { hideCursor(); for handler in stopHandlers.values { handler() } }
+        updateVisibility()
     }
-    @objc private func stopSession() { paused = true; pauseItem.title = "Resume computer use"; status.title = "Stopped by you"; item.button?.title = " Stopped"; hideCursor(); for handler in stopHandlers.values { handler() } }
+    /// Stops every running task: input pauses until the user resumes, and the agent must start a new
+    /// task (its sessions end) instead of continuing where it was.
+    @objc private func stopSession() {
+        paused = true; pauseItem.title = "Resume computer use"; status.title = "Stopped by you"; hideCursor()
+        for handler in stopHandlers.values { handler() }
+        activeSessions.removeAll(); activeApp = ""; drawing.busy = false; operation = "idle"
+        updateVisibility()
+    }
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool { menuItem !== stopItem || !activeSessions.isEmpty }
     func registerStop(_ session: String, handler: @escaping () -> Void) { stopHandlers[session] = handler }
     func unregisterStop(_ session: String) { stopHandlers.removeValue(forKey: session) }
     func captureStoppedByUser() { stopSession() }
@@ -111,10 +134,11 @@ final class Feedback: NSObject {
         activeSessions[session] = app
         self.operation = operation
         status.title = "\(app) — \(operation)"
-        item.button?.title = " Active"
         item.button?.toolTip = "Desktop Use MCP: \(operation) in \(app)"
         drawing.busy = true
+        lastActivity = Date()
         if recent.last != app { recent.append(app); recent = Array(recent.suffix(8)) }
+        updateVisibility()
     }
     func move(to point: CGPoint, above windowId: Int?, pressed: Bool = false) throws {
         try check()
@@ -144,15 +168,24 @@ final class Feedback: NSObject {
     func finish() {
         drawing.busy = false
         operation = activeApp.isEmpty ? "idle" : "waiting"
-        if !paused { status.title = activeApp.isEmpty ? "Connected — idle" : "\(activeApp) — task active"; item.button?.title = activeApp.isEmpty ? "" : " Active" }
+        if !paused { status.title = activeApp.isEmpty ? "Connected — idle" : "\(activeApp) — task active" }
         fadeTimer?.invalidate()
         fadeTimer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: false) { [weak self] _ in self?.hideCursor() }
+        updateVisibility()
     }
     func hideCursor() { panel.orderOut(nil); fadeTimer?.invalidate() }
-    func endTurn(session: String = "default") { activeSessions.removeValue(forKey: session); hideCursor(); activeApp = activeSessions.values.first ?? ""; finish(); item.button?.toolTip = activeApp.isEmpty ? "Desktop Use MCP — connected, idle" : "Desktop Use MCP — task active" }
+    func endTurn(session: String = "default") {
+        activeSessions.removeValue(forKey: session)
+        // The cursor is shared; keep it for other clients that are still working.
+        if activeSessions.isEmpty { hideCursor() }
+        activeApp = activeSessions.values.first ?? ""
+        if activeSessions.isEmpty { drawing.busy = false; operation = "idle"; if !paused { status.title = "Connected — idle" } } else { finish() }
+        item.button?.toolTip = activeApp.isEmpty ? "Desktop Use MCP — connected, idle" : "Desktop Use MCP — task active"
+        updateVisibility()
+    }
     var hasActiveTasks: Bool { !activeSessions.isEmpty }
     func state() -> [String: Any] {
-        ["paused": paused, "activeApp": activeApp, "activeApps": Array(Set(activeSessions.values)), "activeSessions": activeSessions.count, "operation": operation, "cursorVisible": panel.isVisible, "cursorWindowId": panel.windowNumber, "recentApps": recent, "realPointerWarping": false]
+        ["paused": paused, "activeApp": activeApp, "activeApps": Array(Set(activeSessions.values)), "activeSessions": activeSessions.count, "operation": operation, "cursorVisible": panel.isVisible, "cursorWindowId": panel.windowNumber, "statusItemVisible": item.isVisible, "recentApps": recent, "realPointerWarping": false]
     }
     deinit { NSStatusBar.system.removeStatusItem(item) }
 }

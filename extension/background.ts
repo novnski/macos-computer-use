@@ -4,6 +4,7 @@ import {
   leaseTab,
   markTab,
   refreshBadge,
+  settleFeedback,
   updateCursor,
 } from "./activity";
 
@@ -17,6 +18,8 @@ type Packet = {
 };
 let port: chrome.runtime.Port | undefined;
 let connecting = false;
+let retryDelay = 2000;
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
 const attached = new Map<number, Set<string>>();
 const nested = new Map<string, number>();
 const clients = new Set<string>();
@@ -95,6 +98,9 @@ async function detachClient(clientId: string) {
     owners.delete(clientId);
     if (!owners.size) {
       attached.delete(id);
+      // The task's tabs are restored later (after a reconnect grace period), but the page
+      // feedback can only be removed while the debugger is still attached.
+      await settleFeedback(id);
       await chrome.debugger.detach({ tabId: id }).catch(() => {});
     }
   }
@@ -280,6 +286,7 @@ async function command(clientId: string, message: Packet): Promise<unknown> {
   }
 }
 async function connect() {
+  clearTimeout(retryTimer);
   if (port || connecting) return;
   connecting = true;
   try {
@@ -320,6 +327,7 @@ async function connect() {
           return;
         }
         if (packet.type === "ready") {
+          retryDelay = 2000;
           void chrome.storage.session.set({ connected: true, error: null });
           void chrome.action.setBadgeText({ text: "ON" });
           return;
@@ -371,6 +379,10 @@ async function connect() {
       nested.clear();
       scopes.clear();
       void chrome.action.setBadgeText({ text: "OFF" });
+      // Reconnect automatically (with backoff) after the desktop helper exits or crashes.
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(() => void connect(), retryDelay);
+      retryDelay = Math.min(retryDelay * 2, 60000);
     });
     await chrome.action.setBadgeText({ text: "…" });
     await chrome.action.setBadgeBackgroundColor({ color: "#2463eb" });

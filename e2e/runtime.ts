@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, stat, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -65,6 +65,78 @@ try {
     arguments: { code: 'nodeRepl.write("recovered")' },
   });
   assert.ok(JSON.stringify(recovered).includes("recovered"));
+  // Failure cases: a schema-valid timeout that overflows Node's timer kills the runtime at once;
+  // js_reset leaves an earlier cell's timer acting; errors lose their message; console methods are
+  // missing; emitImage relabels or accepts non-image bytes; the REPL runs a different Node.
+  const run = async (code: string, timeout_ms?: number) => {
+    const result = await client.callTool({
+      name: "js",
+      arguments: timeout_ms ? { code, timeout_ms } : { code },
+    });
+    const text = result.content
+      .filter((item) => item.type === "text")
+      .map((item) => (item as { text: string }).text)
+      .join("\n");
+    results.push({ code: code.slice(0, 80), text: text.slice(0, 200) });
+    return { result, text };
+  };
+  const slept = await run(
+    "await new Promise(r => setTimeout(r, 200)); nodeRepl.write('slept')",
+    3_000_000_000,
+  );
+  assert.ok(
+    slept.text.includes("slept"),
+    "huge timeout_ms does not kill the cell",
+  );
+  const tick = resolve(directory, "tick.txt");
+  await writeFile(tick, "");
+  await run(
+    `globalThis.timer = setInterval(() => require('fs').appendFileSync(${JSON.stringify(tick)}, 'x'), 50); nodeRepl.write('started')`,
+  );
+  await new Promise((r) => setTimeout(r, 300));
+  await client.callTool({ name: "js_reset", arguments: {} });
+  const sizeAfterReset = (await stat(tick)).size;
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(
+    (await stat(tick)).size,
+    sizeAfterReset,
+    "js_reset stops timers started by earlier cells",
+  );
+  assert.ok(
+    (await run("function f() {")).text.includes("Unexpected end of input"),
+    "incomplete input reports the syntax error",
+  );
+  assert.ok(
+    (await run("throw 'plain-string'")).text.includes("plain-string"),
+    "a thrown string is reported",
+  );
+  assert.ok(
+    (await run("console.table([{ a: 1 }])")).text.includes("a"),
+    "console.table works",
+  );
+  const png =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aE+0AAAAASUVORK5CYII=";
+  const fromBuffer = await run(
+    `var b = Buffer.from('${png}','base64'); await nodeRepl.emitImage({ bytes: b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength), mimeType: 'image/jpeg' })`,
+  );
+  assert.ok(
+    fromBuffer.result.content.some(
+      (item) => item.type === "image" && item.mimeType === "image/png",
+    ),
+    "ArrayBuffer accepted; MIME type follows the bytes",
+  );
+  const notImage = await run(
+    `await nodeRepl.emitImage('file://${resolve(root, "package.json")}')`,
+  );
+  assert.ok(
+    notImage.result.isError &&
+      !notImage.result.content.some((item) => item.type === "image"),
+    "non-image bytes are rejected",
+  );
+  assert.ok(
+    (await run("nodeRepl.write(process.execPath)")).text.length > 0,
+    "runtime answers after the checks",
+  );
   outcome = "passed";
 } finally {
   await writeFile(
