@@ -4,6 +4,7 @@ import ApplicationServices
 final class PermissionAppIcon: NSImageView, NSDraggingSource {
     var onDragEnded: (() -> Void)?
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
     override func mouseDown(with event: NSEvent) {
         let item = NSDraggingItem(pasteboardWriter: Bundle.main.bundleURL as NSURL)
         item.setDraggingFrame(bounds, contents: image)
@@ -18,214 +19,785 @@ final class PermissionHelperPanel: NSPanel {
     override func close() { super.close(); let handler = onDismiss; onDismiss = nil; handler?() }
 }
 
+/// A rounded, bordered surface that follows the current appearance.
+final class SetupCard: NSView {
+    var fill: NSColor = .controlBackgroundColor { didSet { needsDisplay = true } }
+    var border = true { didSet { needsDisplay = true } }
+    override var wantsUpdateLayer: Bool { true }
+    override init(frame: NSRect) { super.init(frame: frame); wantsLayer = true; layer?.cornerRadius = 10; layer?.borderWidth = 1 }
+    required init?(coder: NSCoder) { nil }
+    override func updateLayer() {
+        layer?.backgroundColor = fill.cgColor
+        layer?.borderColor = border ? NSColor.separatorColor.cgColor : NSColor.clear.cgColor
+    }
+}
+
+/// Live state of the optional Chrome bridge, from the most to the least specific cause.
+enum ChromeStatus: Equatable {
+    case checking, chromeMissing, bridgeMissing, chromeNotRunning, notConnected
+    case connected(browser: String)
+}
+
+/// Where setup reads state. Live by default; the UI preview harness substitutes fixed values and
+/// suppresses every system side effect (prompts, Settings, Chrome, relaunch).
+struct SetupEnvironment {
+    var accessibility: () -> Bool = { AXIsProcessTrusted() }
+    var screenRecording: () -> Bool = { CGPreflightScreenCaptureAccess() }
+    var chrome: () async -> ChromeStatus = { await PermissionSetup.probeChrome() }
+    var previewLabel: String?
+}
+
+private final class StatusRow: NSView {
+    let tile = NSImageView()
+    let title = NSTextField(labelWithString: "")
+    let badge = NSTextField(labelWithString: "")
+    let detail = NSTextField(wrappingLabelWithString: "")
+    let stateIcon = NSImageView()
+    let spinner = NSProgressIndicator()
+    let state = NSTextField(wrappingLabelWithString: "")
+    let action = NSButton(title: "", target: nil, action: nil)
+    let secondary = NSButton(title: "", target: nil, action: nil)
+    /// The row's width inside its card; wrapping text gets whatever the buttons leave.
+    static let width: CGFloat = 516
+    init(icon: NSImage?, tint: NSColor?, title text: String, badge badgeText: String?, detail detailText: String) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        tile.image = icon
+        tile.imageScaling = .scaleProportionallyUpOrDown
+        if let tint = tint {
+            tile.wantsLayer = true; tile.layer?.cornerRadius = 7; tile.layer?.backgroundColor = tint.cgColor
+            tile.contentTintColor = .white
+            tile.symbolConfiguration = .init(pointSize: 15, weight: .semibold)
+            tile.imageScaling = .scaleNone
+        }
+        tile.setAccessibilityElement(false)
+        title.stringValue = text
+        title.font = .systemFont(ofSize: 14, weight: .semibold)
+        badge.stringValue = badgeText ?? ""
+        badge.isHidden = badgeText == nil
+        badge.font = .systemFont(ofSize: 10.5, weight: .medium)
+        badge.textColor = .secondaryLabelColor
+        detail.stringValue = detailText
+        detail.font = .systemFont(ofSize: 12.5)
+        detail.textColor = .secondaryLabelColor
+        stateIcon.imageScaling = .scaleProportionallyDown
+        stateIcon.symbolConfiguration = .init(pointSize: 12, weight: .semibold)
+        stateIcon.setAccessibilityElement(false)
+        spinner.style = .spinning; spinner.controlSize = .small; spinner.isDisplayedWhenStopped = false
+        state.font = .systemFont(ofSize: 12, weight: .medium)
+        action.bezelStyle = .push; action.controlSize = .regular
+        secondary.bezelStyle = .push; secondary.controlSize = .regular; secondary.isHidden = true
+        let titleLine = NSStackView(views: [title, badge]); titleLine.spacing = 6; titleLine.alignment = .firstBaseline
+        let stateLine = NSStackView(views: [stateIcon, spinner, state]); stateLine.spacing = 5; stateLine.alignment = .centerY
+        let text = NSStackView(views: [titleLine, detail, stateLine]); text.orientation = .vertical; text.alignment = .leading; text.spacing = 3
+        text.setCustomSpacing(7, after: detail)
+        let buttons = NSStackView(views: [action, secondary]); buttons.spacing = 6; buttons.orientation = .vertical; buttons.alignment = .trailing
+        for view in [tile, text, buttons] { view.translatesAutoresizingMaskIntoConstraints = false; addSubview(view) }
+        NSLayoutConstraint.activate([
+            tile.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16), tile.topAnchor.constraint(equalTo: topAnchor, constant: 15),
+            tile.widthAnchor.constraint(equalToConstant: 30), tile.heightAnchor.constraint(equalToConstant: 30),
+            text.leadingAnchor.constraint(equalTo: tile.trailingAnchor, constant: 13), text.topAnchor.constraint(equalTo: topAnchor, constant: 14),
+            text.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -14),
+            buttons.leadingAnchor.constraint(greaterThanOrEqualTo: text.trailingAnchor, constant: 12),
+            buttons.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16), buttons.centerYAnchor.constraint(equalTo: centerYAnchor),
+            stateIcon.widthAnchor.constraint(equalToConstant: 14), stateIcon.heightAnchor.constraint(equalToConstant: 14),
+        ])
+        layoutText()
+        text.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        buttons.setContentCompressionResistancePriority(.required, for: .horizontal)
+    }
+    required init?(coder: NSCoder) { nil }
+    enum Tone { case ok, neutral, waiting, warning, error }
+    func layoutText() {
+        let buttons = [action, secondary].filter { !$0.isHidden }.map { $0.intrinsicContentSize.width }.max() ?? -12
+        let width = StatusRow.width - 59 - 16 - 12 - buttons
+        detail.preferredMaxLayoutWidth = width
+        state.preferredMaxLayoutWidth = width - 19
+    }
+    func set(_ tone: Tone, _ text: String) {
+        state.stringValue = text
+        let symbols: [Tone: (String, NSColor)] = [.ok: ("checkmark.circle.fill", .systemGreen), .neutral: ("circle.dashed", .secondaryLabelColor), .warning: ("exclamationmark.triangle.fill", .systemOrange), .error: ("xmark.octagon.fill", .systemRed)]
+        spinner.isHidden = tone != .waiting
+        if tone == .waiting { stateIcon.isHidden = true; spinner.startAnimation(nil) }
+        else { spinner.stopAnimation(nil); stateIcon.isHidden = false; stateIcon.image = NSImage(systemSymbolName: symbols[tone]!.0, accessibilityDescription: nil); stateIcon.contentTintColor = symbols[tone]!.1 }
+        state.textColor = tone == .ok ? .systemGreen : tone == .warning ? .systemOrange : tone == .error ? .systemRed : .secondaryLabelColor
+    }
+    func button(_ title: String?, primary: Bool = false) {
+        action.isHidden = title == nil
+        action.title = title ?? ""
+        action.keyEquivalent = ""
+        action.bezelColor = primary ? .controlAccentColor : nil
+        layoutText()
+    }
+}
+
 final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
     static let shared = PermissionSetup()
-    private var window: NSWindow?
+    enum Page: String { case permissions, chrome, ready }
+    var environment = SetupEnvironment()
+    private(set) var window: NSWindow?
     private var accessory: NSPanel?
+    private var accessoryStatus: NSTextField?
     private var timer: Timer?
     private var browserTask: Task<Void, Never>?
-    private var statuses: [NSTextField] = []
-    private var buttons: [NSButton] = []
-    private var indicators: [NSImageView] = []
-    private var summary: NSTextField?
-    private var done: NSButton?
+    private var observers: [NSObjectProtocol] = []
+    private(set) var page: Page = .permissions
+    private var history: [Page] = []
+    private var granted = [false, false]
+    private var lastGranted: [Bool]?
+    private(set) var chrome: ChromeStatus = .checking
+    private var wasConnected = false
+    private var chromeCheckedAt: Date?
+    private var manualCheck = false
     private var pending: [Int: Date] = [:]
-    private var lastError: String?
-    private var browserConnected = false
-    private var awaitingChromeConnection = false
+    private var returnedWithoutGrant: Set<Int> = []
+    private var revoked: Set<Int> = []
+    private var hiddenForHelper = false
+    private var notice: (text: String, tone: StatusRow.Tone)?
+    private var rowErrors: [Int: String] = [:]
     private var accessoryPermission: Int?
     private var transitioningAccessory = false
-    private var accessorySize = NSSize(width:300,height:232)
+    private var accessorySize = NSSize(width: 320, height: 250)
     private var sourceFrame: NSRect?
     private let anchors = ["Privacy_Accessibility", "Privacy_ScreenCapture"]
+    private let names = ["Accessibility", "Screen Recording"]
+    private let waitLimit: TimeInterval = 60
+    // Views
+    private let content = NSStackView()
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let subtitleLabel = NSTextField(wrappingLabelWithString: "")
+    private let stepLabel = NSTextField(labelWithString: "")
+    private let previewBadge = NSTextField(labelWithString: "")
+    private let pageHost = NSView()
+    private var pages: [Page: NSView] = [:]
+    private var rows: [StatusRow] = []
+    private var chromeRow: StatusRow!
+    private var chromeSteps: NSStackView!
+    private var chromeCheck: NSButton!
+    private var dragHelp: NSView!
+    private var summary: [StatusRow] = []
+    private let noticeView = NSStackView()
+    private let noticeIcon = NSImageView()
+    private let noticeText = NSTextField(wrappingLabelWithString: "")
+    private let footerHint = NSTextField(labelWithString: "")
+    private let leading = NSButton(title: "", target: nil, action: nil)
+    private let primary = NSButton(title: "", target: nil, action: nil)
     private var browserConfig: [String: String] {
         let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Desktop Use MCP/browser-setup.json")
-        guard let data = try? Data(contentsOf:url) else { return [:] }
-        return (try? JSONSerialization.jsonObject(with:data)) as? [String:String] ?? [:]
+        guard let data = try? Data(contentsOf: url) else { return [:] }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: String] ?? [:]
     }
+    private var preview: Bool { environment.previewLabel != nil }
+    private var chromeSkipped: Bool {
+        get { UserDefaults.standard.bool(forKey: "setupChromeSkipped") }
+        set { UserDefaults.standard.set(newValue, forKey: "setupChromeSkipped") }
+    }
+    private var ready: Bool { granted[0] && granted[1] }
+    private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { show(); return true }
     @objc func show() {
+        let opening = window?.isVisible != true && !hiddenForHelper
+        hiddenForHelper = false
         if window == nil { build() }
-        refresh()
+        granted = [environment.accessibility(), environment.screenRecording()]
+        lastGranted = granted
+        if opening {
+            notice = nil; rowErrors = [:]; history = []; revoked = []
+            if case .connected = chrome {} else { chrome = .checking }
+            // Chrome is optional and checked asynchronously; the summary shows its live state.
+            page = ready ? .ready : .permissions
+        }
+        render(animated: false)
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.refresh() }
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.refresh() }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+        if observers.isEmpty {
+            let center = NSWorkspace.shared.notificationCenter
+            observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.cameBack() })
+            observers.append(center.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+                guard (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier == "com.apple.systempreferences" else { return }
+                self?.settingsClosed()
+            })
+        }
         checkBrowser()
     }
-    private func label(_ text: String, size: CGFloat = 13, bold: Bool = false) -> NSTextField {
+
+    // MARK: Building
+
+    private func label(_ text: String, size: CGFloat = 13, weight: NSFont.Weight = .regular, color: NSColor = .labelColor) -> NSTextField {
         let label = NSTextField(wrappingLabelWithString: text)
-        label.font = bold ? .boldSystemFont(ofSize: size) : .systemFont(ofSize: size)
+        label.font = .systemFont(ofSize: size, weight: weight)
+        label.textColor = color
         return label
     }
     private func appIcon(_ size: CGFloat) -> PermissionAppIcon {
-        let icon = PermissionAppIcon(frame:NSRect(x:0,y:0,width:size,height:size))
-        icon.image = NSWorkspace.shared.icon(forFile:Bundle.main.bundlePath)
+        let icon = PermissionAppIcon(frame: NSRect(x: 0, y: 0, width: size, height: size))
+        icon.image = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
         icon.imageScaling = .scaleProportionallyUpOrDown
-        icon.setAccessibilityLabel("Drag Desktop Use Worker into System Settings")
-        icon.toolTip = "Drag this app into the permission list"
-        icon.widthAnchor.constraint(equalToConstant:size).isActive = true
-        icon.heightAnchor.constraint(equalToConstant:size).isActive = true
+        icon.setAccessibilityLabel("Desktop Use Worker app. Drag into the System Settings list.")
+        icon.toolTip = "Drag Desktop Use Worker into the permission list"
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        icon.widthAnchor.constraint(equalToConstant: size).isActive = true
+        icon.heightAnchor.constraint(equalToConstant: size).isActive = true
         icon.onDragEnded = { [weak self] in self?.refresh() }
         return icon
     }
-    private func build() {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 580, height: 590), styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        window.title = "Set up Desktop Use"
-        window.isReleasedWhenClosed = false; window.delegate = self
-        let stack = NSStackView(); stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 20
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        window.contentView!.addSubview(stack)
-        NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo:window.contentView!.leadingAnchor,constant:28),stack.trailingAnchor.constraint(equalTo:window.contentView!.trailingAnchor,constant:-28),stack.topAnchor.constraint(equalTo:window.contentView!.topAnchor,constant:24)])
-        let header = NSStackView(views:[appIcon(48),label("Let your agent work with your Mac",size:21,bold:true)]); header.spacing = 16
-        stack.addArrangedSubview(header)
-        stack.addArrangedSubview(label("Choose the access your agent needs. You can pause or stop computer use at any time from the menu bar."))
-        for (index,title) in ["Accessibility", "Screen Recording", "Google Chrome · Optional"].enumerated() {
-            let icon = NSImageView(); icon.image = NSImage(systemSymbolName:["hand.point.up.left","rectangle.inset.filled","globe"][index],accessibilityDescription:nil)
-            icon.contentTintColor = .secondaryLabelColor; icon.imageScaling = .scaleProportionallyUpOrDown
-            icon.widthAnchor.constraint(equalToConstant:24).isActive = true; icon.heightAnchor.constraint(equalToConstant:24).isActive = true
-            icon.setAccessibilityElement(false); icon.cell?.setAccessibilityElement(false)
-            let detail = label(["Read controls and interact with apps.","See app windows and show the macOS sharing indicator.","Work in background tabs while you keep browsing."][index]); detail.textColor = .secondaryLabelColor
-            let status = label("Checking…",size:12)
-            let text = NSStackView(views:[label(title,size:15,bold:true),detail,status]); text.orientation = .vertical; text.alignment = .leading; text.spacing = 5;text.setContentHuggingPriority(.defaultLow,for:.horizontal);text.widthAnchor.constraint(equalToConstant:342).isActive = true
-            let button = NSButton(title:index == 2 ? "Set Up Chrome" : "Open Settings",target:self,action:#selector(openSettings(_:))); button.tag = index; button.widthAnchor.constraint(equalToConstant:130).isActive = true
-            if index < 2 { button.setAccessibilityLabel("\(title) settings") }
-            let row = NSStackView(views:[icon,text,button]); row.spacing = 14; stack.addArrangedSubview(row); row.widthAnchor.constraint(equalTo:stack.widthAnchor).isActive = true
-            statuses.append(status); buttons.append(button); indicators.append(icon)
-        }
-        let reveal = NSButton(title:"Show App in Finder",target:self,action:#selector(revealApp))
-        let help = NSStackView(views:[label("App missing from Settings? Drag this icon into the permission list, then enable its switch."),reveal]); help.orientation = .vertical; help.alignment = .leading
-        let dragRow = NSStackView(views:[appIcon(44),help]); dragRow.spacing = 16; stack.addArrangedSubview(dragRow)
-        let summary = label(""); summary.textColor = .secondaryLabelColor; stack.addArrangedSubview(summary); self.summary = summary
-        let later = NSButton(title:"Set Up Later",target:self,action:#selector(closeSetup))
-        let done = NSButton(title:"Done",target:self,action:#selector(closeSetup)); self.done = done; done.keyEquivalent = "\r"
-        stack.addArrangedSubview(NSStackView(views:[later,done]))
-        window.center(); self.window = window
+    private func button(_ title: String, _ action: Selector) -> NSButton {
+        let button = NSButton(title: title, target: self, action: action)
+        button.bezelStyle = .push
+        return button
     }
-    @objc private func openSettings(_ sender: NSButton) {
-        lastError = nil
-        if sender.tag == 2 { if browserConnected { openExtensions() } else { showChrome() }; return }
-        pending[sender.tag] = Date()
-        if sender.tag == 0 { _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String:true] as CFDictionary) }
+    private func card(_ views: [NSView]) -> SetupCard {
+        let card = SetupCard()
+        card.translatesAutoresizingMaskIntoConstraints = false
+        let stack = NSStackView(); stack.orientation = .vertical; stack.spacing = 0; stack.translatesAutoresizingMaskIntoConstraints = false
+        for (index, view) in views.enumerated() {
+            if index > 0 {
+                let line = NSBox(); line.boxType = .separator; line.translatesAutoresizingMaskIntoConstraints = false
+                stack.addArrangedSubview(line)
+                line.leadingAnchor.constraint(equalTo: stack.leadingAnchor, constant: 59).isActive = true
+                line.trailingAnchor.constraint(equalTo: stack.trailingAnchor).isActive = true
+            }
+            stack.addArrangedSubview(view)
+            view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        }
+        card.addSubview(stack)
+        NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: card.leadingAnchor), stack.trailingAnchor.constraint(equalTo: card.trailingAnchor), stack.topAnchor.constraint(equalTo: card.topAnchor), stack.bottomAnchor.constraint(equalTo: card.bottomAnchor)])
+        return card
+    }
+    private func vertical(_ views: [NSView], spacing: CGFloat) -> NSStackView {
+        let stack = NSStackView(views: views); stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = spacing
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        for view in views where view is SetupCard { view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
+        return stack
+    }
+    private func build() {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 580, height: 520), styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.title = "Set up Desktop Use"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isMovableByWindowBackground = true
+        window.isReleasedWhenClosed = false; window.delegate = self
+        let root = NSVisualEffectView(); root.material = .windowBackground; root.blendingMode = .behindWindow; root.state = .followsWindowActiveState
+        window.contentView = root
+        content.orientation = .vertical; content.alignment = .leading; content.spacing = 18; content.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(content)
+        NSLayoutConstraint.activate([content.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 32), content.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -32), content.topAnchor.constraint(equalTo: root.topAnchor, constant: 44), content.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -22), root.widthAnchor.constraint(equalToConstant: 580)])
+        // Header
+        stepLabel.font = .systemFont(ofSize: 11, weight: .semibold); stepLabel.textColor = .secondaryLabelColor
+        previewBadge.font = .systemFont(ofSize: 11, weight: .bold); previewBadge.textColor = .white; previewBadge.wantsLayer = true
+        previewBadge.layer?.backgroundColor = NSColor.systemPink.cgColor; previewBadge.layer?.cornerRadius = 4; previewBadge.isHidden = true
+        titleLabel.font = .systemFont(ofSize: 22, weight: .bold)
+        subtitleLabel.font = .systemFont(ofSize: 13); subtitleLabel.textColor = .secondaryLabelColor; subtitleLabel.preferredMaxLayoutWidth = 430
+        let stepLine = NSStackView(views: [stepLabel, previewBadge]); stepLine.spacing = 8
+        let titles = vertical([stepLine, titleLabel, subtitleLabel], spacing: 4); titles.setCustomSpacing(6, after: titleLabel)
+        let icon = NSImageView(); icon.image = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath); icon.imageScaling = .scaleProportionallyUpOrDown; icon.translatesAutoresizingMaskIntoConstraints = false
+        icon.widthAnchor.constraint(equalToConstant: 60).isActive = true; icon.heightAnchor.constraint(equalToConstant: 60).isActive = true; icon.setAccessibilityElement(false)
+        let header = NSStackView(views: [icon, titles]); header.spacing = 16; header.alignment = .centerY
+        content.addArrangedSubview(header)
+        // Pages
+        pageHost.translatesAutoresizingMaskIntoConstraints = false
+        content.addArrangedSubview(pageHost)
+        pageHost.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
+        pages[.permissions] = buildPermissions()
+        pages[.chrome] = buildChrome()
+        pages[.ready] = buildReady()
+        // Notice
+        noticeIcon.symbolConfiguration = .init(pointSize: 13, weight: .semibold); noticeIcon.setAccessibilityElement(false)
+        noticeText.font = .systemFont(ofSize: 12.5); noticeText.preferredMaxLayoutWidth = 480
+        noticeView.setViews([noticeIcon, noticeText], in: .leading); noticeView.spacing = 7; noticeView.alignment = .firstBaseline
+        content.addArrangedSubview(noticeView)
+        // Footer
+        let line = NSBox(); line.boxType = .separator; line.translatesAutoresizingMaskIntoConstraints = false
+        content.addArrangedSubview(line); line.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
+        content.setCustomSpacing(14, after: line)
+        for button in [leading, primary] { button.bezelStyle = .push; button.target = self; button.controlSize = .large }
+        leading.action = #selector(leadingPressed); primary.action = #selector(primaryPressed)
+        footerHint.font = .systemFont(ofSize: 12); footerHint.textColor = .secondaryLabelColor
+        let footer = NSStackView(); footer.spacing = 10
+        footer.setViews([leading], in: .leading); footer.setViews([footerHint, primary], in: .trailing)
+        footer.translatesAutoresizingMaskIntoConstraints = false
+        content.addArrangedSubview(footer); footer.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
+        self.window = window
+        window.center()
+    }
+    private func buildPermissions() -> NSView {
+        let accessibility = StatusRow(icon: NSImage(systemSymbolName: "accessibility", accessibilityDescription: nil), tint: .systemBlue, title: "Accessibility", badge: "REQUIRED", detail: "Read controls and use apps for your agent.")
+        let screen = StatusRow(icon: NSImage(systemSymbolName: "rectangle.dashed.badge.record", accessibilityDescription: nil), tint: .systemPurple, title: "Screen Recording", badge: "REQUIRED", detail: "See app windows. macOS shows its sharing indicator while it captures.")
+        rows = [accessibility, screen]
+        for (index, row) in rows.enumerated() {
+            row.action.tag = index; row.action.target = self; row.action.action = #selector(rowAction(_:))
+            row.secondary.tag = index; row.secondary.target = self; row.secondary.action = #selector(rowSecondary(_:))
+            row.action.setAccessibilityLabel("\(names[index]) settings")
+        }
+        let reveal = NSButton(title: "Show in Finder", target: self, action: #selector(revealApp)); reveal.bezelStyle = .push; reveal.controlSize = .small
+        let help = label("Desktop Use Worker missing from the list? Drag this icon into it, then turn on its switch.", size: 12, color: .secondaryLabelColor)
+        help.preferredMaxLayoutWidth = 330
+        let helpLine = NSStackView(views: [appIcon(32), help, reveal]); helpLine.spacing = 10; helpLine.alignment = .centerY
+        helpLine.edgeInsets = NSEdgeInsets(top: 0, left: 4, bottom: 0, right: 0)
+        dragHelp = helpLine
+        return vertical([card(rows), helpLine], spacing: 14)
+    }
+    private func buildChrome() -> NSView {
+        let chromeIcon = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome").map { NSWorkspace.shared.icon(forFile: $0.path) }
+        chromeRow = StatusRow(icon: chromeIcon ?? NSImage(systemSymbolName: "globe", accessibilityDescription: nil), tint: chromeIcon == nil ? .systemTeal : nil, title: "Google Chrome", badge: "OPTIONAL", detail: "Let your agent work in background tabs while you keep browsing.")
+        chromeRow.action.target = self; chromeRow.action.action = #selector(chromeAction)
+        let steps = [("1", "Open Chrome’s Extensions page and turn on Developer mode."), ("2", "Click Load unpacked and choose the Desktop Use extension folder."), ("3", "Keep the extension on. Setup confirms the live connection here.")].map { number, text -> NSView in
+            let digit = NSTextField(labelWithString: number); digit.font = .monospacedDigitSystemFont(ofSize: 11, weight: .bold); digit.alignment = .center; digit.textColor = .secondaryLabelColor
+            let badge = SetupCard(); badge.layer?.cornerRadius = 10; badge.fill = .quaternaryLabelColor; badge.border = false
+            badge.translatesAutoresizingMaskIntoConstraints = false; digit.translatesAutoresizingMaskIntoConstraints = false
+            badge.addSubview(digit)
+            NSLayoutConstraint.activate([badge.widthAnchor.constraint(equalToConstant: 20), badge.heightAnchor.constraint(equalToConstant: 20), digit.centerXAnchor.constraint(equalTo: badge.centerXAnchor), digit.centerYAnchor.constraint(equalTo: badge.centerYAnchor)])
+            let line = label(text, size: 12.5); line.preferredMaxLayoutWidth = 400
+            let row = NSStackView(views: [badge, line]); row.spacing = 10; row.alignment = .centerY
+            return row
+        }
+        let open = button("Open Extensions", #selector(openExtensions))
+        let folder = button("Show Extension Folder", #selector(revealExtension))
+        chromeCheck = button("Check Again", #selector(checkBrowserNow))
+        let actions = NSStackView(views: [open, folder, chromeCheck]); actions.spacing = 8
+        chromeSteps = vertical(steps + [actions], spacing: 10)
+        chromeSteps.setCustomSpacing(14, after: steps.last!)
+        chromeSteps.edgeInsets = NSEdgeInsets(top: 14, left: 59, bottom: 16, right: 16)
+        return vertical([card([chromeRow, chromeSteps])], spacing: 0)
+    }
+    private func buildReady() -> NSView {
+        summary = [
+            StatusRow(icon: NSImage(systemSymbolName: "accessibility", accessibilityDescription: nil), tint: .systemBlue, title: "Accessibility", badge: nil, detail: "Use apps and read their controls."),
+            StatusRow(icon: NSImage(systemSymbolName: "rectangle.dashed.badge.record", accessibilityDescription: nil), tint: .systemPurple, title: "Screen Recording", badge: nil, detail: "See app windows."),
+            StatusRow(icon: NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome").map { NSWorkspace.shared.icon(forFile: $0.path) } ?? NSImage(systemSymbolName: "globe", accessibilityDescription: nil), tint: nil, title: "Google Chrome", badge: "OPTIONAL", detail: "Background tabs."),
+        ]
+        summary[2].action.target = self; summary[2].action.action = #selector(goToChrome)
+        let tipIcon = NSImageView(image: NSImage(systemSymbolName: "menubar.arrow.up.rectangle", accessibilityDescription: nil) ?? NSImage()); tipIcon.contentTintColor = .secondaryLabelColor
+        let tip = label("While your agent works, Desktop Use appears in the menu bar. Use it to pause, stop everything, or stop using a single app.", size: 12, color: .secondaryLabelColor)
+        tip.preferredMaxLayoutWidth = 470
+        let tipLine = NSStackView(views: [tipIcon, tip]); tipLine.spacing = 8; tipLine.alignment = .firstBaseline
+        tipLine.edgeInsets = NSEdgeInsets(top: 0, left: 4, bottom: 0, right: 0)
+        return vertical([card(summary), tipLine], spacing: 14)
+    }
+
+    // MARK: Rendering
+
+    private var chromeConnected: Bool { if case .connected = chrome { return true }; return false }
+    private func waiting(_ index: Int) -> Bool { pending[index].map { Date().timeIntervalSince($0) < waitLimit } ?? false }
+    private func show(page next: Page, remember: Bool = true) {
+        guard next != page else { render(animated: true); return }
+        if remember { history.append(page) }
+        page = next
+        notice = nil
+        render(animated: true)
+    }
+    private func render(animated: Bool) {
+        guard let window = window else { return }
+        previewBadge.isHidden = environment.previewLabel == nil
+        previewBadge.stringValue = environment.previewLabel.map { " PREVIEW · \($0) " } ?? ""
+        switch page {
+        case .permissions:
+            stepLabel.stringValue = "STEP 1 OF 2 · REQUIRED"
+            titleLabel.stringValue = "Allow access to your Mac"
+            subtitleLabel.stringValue = "Your agent needs both permissions to see and use apps. You can pause or stop it from the menu bar at any time."
+        case .chrome:
+            stepLabel.stringValue = "STEP 2 OF 2 · OPTIONAL"
+            titleLabel.stringValue = "Connect Google Chrome"
+            subtitleLabel.stringValue = "Chrome control is optional. Skip it if your agent only needs Mac apps."
+        case .ready:
+            stepLabel.stringValue = "SETUP COMPLETE"
+            titleLabel.stringValue = chromeConnected ? "Desktop Use is ready" : "Your Mac is ready"
+            subtitleLabel.stringValue = chromeConnected ? "Your agent can use Mac apps and work in Chrome tabs." : "Your agent can use Mac apps. Chrome is not connected."
+        }
+        renderRows()
+        renderChrome()
+        renderSummary()
+        renderFooter()
+        if let notice = notice {
+            noticeView.isHidden = false
+            noticeText.stringValue = notice.text
+            let symbol = notice.tone == .error ? "xmark.octagon.fill" : notice.tone == .warning ? "exclamationmark.triangle.fill" : notice.tone == .ok ? "checkmark.circle.fill" : "info.circle.fill"
+            noticeIcon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            noticeIcon.contentTintColor = notice.tone == .error ? .systemRed : notice.tone == .warning ? .systemOrange : notice.tone == .ok ? .systemGreen : .secondaryLabelColor
+        } else { noticeView.isHidden = true }
+        let view = pages[page]!
+        if view.superview !== pageHost {
+            let old = pageHost.subviews.first
+            view.translatesAutoresizingMaskIntoConstraints = false
+            view.alphaValue = animated && !reduceMotion ? 0 : 1
+            pageHost.addSubview(view)
+            NSLayoutConstraint.activate([view.leadingAnchor.constraint(equalTo: pageHost.leadingAnchor), view.trailingAnchor.constraint(equalTo: pageHost.trailingAnchor), view.topAnchor.constraint(equalTo: pageHost.topAnchor), view.bottomAnchor.constraint(equalTo: pageHost.bottomAnchor)])
+            old?.removeFromSuperview()
+            if animated && !reduceMotion { NSAnimationContext.runAnimationGroup { context in context.duration = 0.18; view.animator().alphaValue = 1 } }
+        }
+        resize(window, animated: animated)
+    }
+    private func resize(_ window: NSWindow, animated: Bool) {
+        guard let root = window.contentView else { return }
+        root.layoutSubtreeIfNeeded()
+        let height = content.fittingSize.height + 44 + 22
+        var frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: NSSize(width: 580, height: height)))
+        guard abs(frame.height - window.frame.height) > 0.5 else { return }
+        frame.origin = NSPoint(x: window.frame.minX, y: window.frame.maxY - frame.height)
+        window.setFrame(frame, display: true, animate: animated && window.isVisible && !reduceMotion)
+    }
+    private func renderRows() {
+        for (index, row) in rows.enumerated() {
+            let name = names[index]
+            row.secondary.isHidden = true
+            let unanswered = returnedWithoutGrant.contains(index) || pending[index] != nil && !waiting(index)
+            if granted[index] {
+                row.set(.ok, "Allowed")
+                row.button(nil)
+            } else if let error = rowErrors[index] {
+                row.set(.error, error)
+                row.button("Try Again")
+            } else if waiting(index) {
+                row.set(.waiting, accessoryPermission == index ? "Waiting for you to turn on Desktop Use Worker…" : "Waiting for System Settings…")
+                row.button("Open Settings")
+            } else if revoked.contains(index) {
+                row.set(.warning, "Turned off in System Settings")
+                row.button("Open Settings", primary: true)
+            } else if index == 1 && unanswered {
+                // macOS applies a new Screen Recording grant after the app reopens; no public API reads the switch.
+                row.set(.warning, "Not active yet. If you already turned it on, reopen Desktop Use Worker to apply it.")
+                row.button("Open Settings")
+                row.secondary.isHidden = false
+                row.secondary.title = "Reopen App"
+                row.secondary.isEnabled = !preview && !(Feedback.current?.hasActiveTasks ?? false)
+                row.secondary.toolTip = row.secondary.isEnabled ? "Quit and reopen Desktop Use Worker so macOS applies Screen Recording." : "Finish or stop active computer use first."
+            } else if unanswered {
+                row.set(.warning, "Not turned on yet. Turn on Desktop Use Worker in the list.")
+                row.button("Open Settings", primary: true)
+            } else {
+                row.set(.neutral, "Not allowed")
+                row.button("Turn On…", primary: !granted[0] && index == 0 || granted[0] && index == 1)
+            }
+            row.action.setAccessibilityLabel("\(name): \(row.action.title)")
+        }
+        dragHelp.isHidden = ready
+    }
+    private func chromeText() -> (StatusRow.Tone, String, String?) {
+        switch chrome {
+        case .checking: return (.waiting, "Checking the connection…", nil)
+        case .chromeMissing: return (.neutral, "Google Chrome is not installed.", "Get Chrome")
+        case .bridgeMissing: return (.warning, "The Chrome bridge is not installed. Run bun run install:browser in the project, then check again.", nil)
+        case .chromeNotRunning: return (.neutral, wasConnected ? "Disconnected. Chrome quit." : "Chrome is not open.", "Open Chrome")
+        case .notConnected: return (wasConnected ? .warning : .neutral, wasConnected ? "Disconnected. The extension was turned off, removed or reloaded." : "Not connected yet", nil)
+        case .connected(let browser): return (.ok, browser == "Google Chrome" ? "Connected" : "Connected to \(browser)", nil)
+        }
+    }
+    private func renderChrome() {
+        let (tone, text, action) = chromeText()
+        let checked = manualCheck && browserTask == nil && chromeCheckedAt.map { Date().timeIntervalSince($0) < 4 } == true && !chromeConnected
+        chromeRow.set(tone, checked ? "\(text) · checked just now" : text)
+        chromeRow.button(action)
+        chromeSteps.isHidden = chromeConnected || chrome == .chromeMissing
+        // Background checks run every two seconds; only a requested check shows progress.
+        let checking = manualCheck && browserTask != nil
+        chromeCheck.isEnabled = !checking
+        chromeCheck.title = checking ? "Checking…" : "Check Again"
+        let (summaryTone, summaryText, _) = chromeText()
+        summary[2].set(summaryTone == .waiting ? .waiting : summaryTone == .ok ? .ok : .neutral, chromeConnected ? summaryText : chromeSkipped ? "Skipped. Not connected." : "Not connected")
+        summary[2].button(chromeConnected ? nil : "Set Up Chrome…")
+    }
+    private func renderSummary() {
+        for index in 0..<2 {
+            summary[index].set(granted[index] ? .ok : .warning, granted[index] ? "Allowed" : "Turned off")
+            summary[index].button(nil)
+        }
+    }
+    private func renderFooter() {
+        footerHint.isHidden = true
+        primary.isEnabled = true
+        primary.keyEquivalent = "\r"
+        leading.isHidden = false
+        switch page {
+        case .permissions:
+            leading.title = "Set Up Later"
+            primary.title = "Continue"
+            primary.isEnabled = ready
+            if !ready {
+                footerHint.isHidden = false
+                footerHint.stringValue = granted[0] || granted[1] ? "Turn on \(granted[0] ? names[1] : names[0]) to continue" : "Turn on both to continue"
+            }
+        case .chrome:
+            leading.title = "Back"
+            if chromeConnected {
+                primary.title = "Continue"
+            } else {
+                // Skipping is explicit and never bound to Return.
+                primary.title = "Skip Chrome Setup"
+                primary.keyEquivalent = ""
+                footerHint.isHidden = false
+                footerHint.stringValue = "Chrome stays disconnected"
+            }
+        case .ready:
+            leading.title = "Back"
+            leading.isHidden = history.isEmpty
+            primary.title = "Done"
+        }
+        primary.setAccessibilityLabel(primary.title)
+    }
+
+    // MARK: Actions
+
+    @objc private func leadingPressed() {
+        if page == .permissions { closeSetup(); return }
+        show(page: history.popLast() ?? .permissions, remember: false)
+    }
+    @objc private func primaryPressed() {
+        switch page {
+        case .permissions: if ready { show(page: chromeConnected ? .ready : .chrome) }
+        case .chrome:
+            if !chromeConnected { chromeSkipped = true }
+            show(page: .ready)
+        case .ready: if ready { closeSetup() } else { show(page: .permissions, remember: false) }
+        }
+    }
+    @objc private func goToChrome() { show(page: .chrome) }
+    @objc private func rowAction(_ sender: NSButton) { request(sender.tag, source: sender) }
+    @objc private func rowSecondary(_ sender: NSButton) { if sender.tag == 1 { relaunch() } }
+    /// Shows the native prompt and the matching Privacy pane. This never counts as a grant: the row
+    /// changes only when the live check returns true.
+    func request(_ index: Int, source: NSView?) {
+        rowErrors[index] = nil; notice = nil; returnedWithoutGrant.remove(index)
+        pending[index] = Date()
+        if preview { render(animated: true); return }
+        if index == 0 { _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary) }
         else if !CGPreflightScreenCaptureAccess() { _ = CGRequestScreenCaptureAccess() }
-        if let url = URL(string:"x-apple.systempreferences:com.apple.preference.security?\(anchors[sender.tag])"), NSWorkspace.shared.open(url) {
-            showAccessory(for:sender.tag, source:sender)
-        } else { lastError = "Could not open Settings. Open Privacy & Security manually." }
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchors[index])"), NSWorkspace.shared.open(url) {
+            if let source = source { showAccessory(for: index, source: source) }
+        } else {
+            pending[index] = nil
+            rowErrors[index] = "Could not open System Settings. Open Privacy & Security › \(names[index]) yourself."
+        }
+        render(animated: true)
+    }
+    @objc private func chromeAction() {
+        switch chrome {
+        case .chromeMissing: if !preview, let url = URL(string: "https://www.google.com/chrome/") { NSWorkspace.shared.open(url) }
+        case .chromeNotRunning: openChrome(nil)
+        default: break
+        }
+    }
+    private func openChrome(_ url: URL?) {
+        guard !preview else { return }
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome") else { chrome = .chromeMissing; render(animated: true); return }
+        let done: (NSRunningApplication?, Error?) -> Void = { [weak self] _, error in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                if let error = error { self.notice = ("Could not open Chrome: \(error.localizedDescription)", .error) }
+                self.checkBrowser(); self.render(animated: true)
+            }
+        }
+        if let url = url { NSWorkspace.shared.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration(), completionHandler: done) }
+        else { NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration(), completionHandler: done) }
+    }
+    @objc private func openExtensions() { openChrome(URL(string: "chrome://extensions")) }
+    @objc private func revealExtension() {
+        guard !preview else { return }
+        guard let path = browserConfig["extensionPath"], FileManager.default.fileExists(atPath: path) else {
+            notice = ("The extension folder is missing. Run bun run build and bun run install:browser in the project.", .warning); render(animated: true); return
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+    }
+    @objc private func revealApp() { if !preview { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) } }
+    @objc private func closeSetup() { window?.close() }
+    /// Quits and reopens the app so macOS applies a Screen Recording grant made while it was running.
+    private func relaunch() {
+        guard !preview, !(Feedback.current?.hasActiveTasks ?? false) else { return }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", "while /bin/kill -0 \"$1\" 2>/dev/null; do /bin/sleep 0.2; done; /usr/bin/open \"$2\"", "sh", String(getpid()), Bundle.main.bundlePath]
+        do { try process.run(); NSApp.terminate(nil) }
+        catch { notice = ("Could not reopen automatically. Quit Desktop Use Worker and open it again.", .error); render(animated: true) }
+    }
+    func windowWillClose(_ notification: Notification) {
+        guard (notification.object as? NSWindow) === window else { return }
+        timer?.invalidate(); timer = nil
+        browserTask?.cancel(); browserTask = nil
+        for observer in observers { NotificationCenter.default.removeObserver(observer); NSWorkspace.shared.notificationCenter.removeObserver(observer) }
+        observers = []
+        (accessory as? PermissionHelperPanel)?.onDismiss = nil
+        accessory?.close(); accessory = nil; accessoryPermission = nil
+        pending = [:]; returnedWithoutGrant = []; revoked = []; manualCheck = false; hiddenForHelper = false
+    }
+
+    // MARK: Live state
+
+    /// Re-reads the live grants. A change made elsewhere (System Settings, tccutil, another user
+    /// action) appears within a second; losing a required grant leaves the Chrome/Ready pages.
+    func refresh() {
+        guard window?.isVisible == true else { return }
+        let now = [environment.accessibility(), environment.screenRecording()]
+        if let last = lastGranted {
+            for index in 0..<2 where last[index] != now[index] {
+                pending[index] = nil; returnedWithoutGrant.remove(index); rowErrors[index] = nil
+                if now[index] { revoked.remove(index) } else { revoked.insert(index) }
+                notice = now[index] ? ("\(names[index]) is now allowed.", .ok) : ("\(names[index]) was turned off. Turn it on again to keep using Desktop Use.", .warning)
+            }
+        }
+        granted = now
+        if !ready && page != .permissions { history = []; page = .permissions }
+        lastGranted = now
+        render(animated: true)
+        if let permission = accessoryPermission, granted[permission] { returnToSetup() }
+        else if let panel = accessory, accessoryPermission != nil, panel.isVisible, !transitioningAccessory {
+            accessoryStatus?.stringValue = "Waiting for the \(names[accessoryPermission!]) switch…"
+            let target = accessoryFrame(size: accessorySize)
+            if panel.frame != target { panel.setFrame(target, display: true) }
+        }
+        if chromeCheckedAt.map({ Date().timeIntervalSince($0) >= 2 }) ?? true { checkBrowser() }
+    }
+    /// The user switched back without a grant: stop waiting and say what is still missing.
+    private func cameBack() {
+        guard window?.isVisible == true, accessoryPermission == nil else { return }
+        for index in Array(pending.keys) where !environment.accessibility() && index == 0 || !environment.screenRecording() && index == 1 { pending[index] = nil; returnedWithoutGrant.insert(index) }
         refresh()
     }
-    private func showAccessory(for permission: Int, source: NSButton) {
-        accessory?.close(); accessoryPermission = permission
-        let panel = PermissionHelperPanel(contentRect:NSRect(x:0,y:0,width:300,height:208),styleMask:[.titled,.closable,.utilityWindow,.nonactivatingPanel],backing:.buffered,defer:false)
-        panel.title = permission == 0 ? "Enable Accessibility" : "Enable Screen Recording"
-        panel.isReleasedWhenClosed = false; panel.hidesOnDeactivate = false; panel.level = .floating
-        let icon = appIcon(64);icon.frame = NSRect(x:118,y:120,width:64,height:64)
-        let instructions = label("Drag this app into the list, then enable Desktop Use Worker.",size:14)
-        instructions.alignment = .center;instructions.preferredMaxLayoutWidth = 264
-        instructions.maximumNumberOfLines = 3;instructions.lineBreakMode = .byWordWrapping
-        instructions.frame = NSRect(x:18,y:54,width:264,height:56)
-        let back = NSButton(title:"Back to Setup",target:self,action:#selector(returnToSetup))
-        back.frame = NSRect(x:74,y:14,width:152,height:32)
-        panel.contentView!.addSubview(icon);panel.contentView!.addSubview(instructions);panel.contentView!.addSubview(back)
-        sourceFrame = source.window?.convertToScreen(source.convert(source.bounds,to:nil))
-        panel.onDismiss = { [weak self] in
-            guard let self = self else { return }
-            self.accessory = nil;self.accessoryPermission = nil;self.show()
-        }
-        self.accessory = panel
-        window?.orderOut(nil)
-        accessorySize = panel.frame.size
-        let target = accessoryFrame(size:accessorySize)
-        transitioningAccessory = true
-        if let from = sourceFrame, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { panel.setFrame(from,display:false);panel.alphaValue = 0 }
-        else { panel.setFrame(target,display:false) }
-        panel.orderFrontRegardless()
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.22
-            panel.animator().setFrame(target,display:true); panel.animator().alphaValue = 1
-        },completionHandler:{ [weak self] in
-            guard let self = self,self.accessory === panel else { return }
-            panel.setFrame(target,display:true);self.transitioningAccessory = false
-        })
+    private func settingsClosed() {
+        guard window != nil else { return }
+        for index in pending.keys where !granted[index] { returnedWithoutGrant.insert(index); pending[index] = nil }
+        if accessoryPermission != nil { returnToSetup() } else { refresh() }
     }
-    private func accessoryFrame(size:NSSize) -> NSRect {
-        let screen = window?.screen ?? NSScreen.main
-        let visible = screen?.visibleFrame ?? NSRect(x:0,y:0,width:1440,height:900)
-        var origin = NSPoint(x:visible.maxX-size.width-20,y:visible.midY-size.height/2)
-        if let pid = NSRunningApplication.runningApplications(withBundleIdentifier:"com.apple.systempreferences").first?.processIdentifier,
-           let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],0) as? [[String:Any]],
-           let row = rows.first(where:{($0[kCGWindowOwnerPID as String] as? Int) == Int(pid) && ($0[kCGWindowLayer as String] as? Int) == 0}),
-           let bounds = row[kCGWindowBounds as String] as? [String:Any], let rect = CGRect(dictionaryRepresentation:bounds as CFDictionary) {
-            origin.x = rect.maxX+12
-            if origin.x+size.width > visible.maxX { origin.x = rect.minX-size.width-12 }
-            origin.y = (NSScreen.screens.first?.frame.maxY ?? visible.maxY)-rect.minY-size.height
-        }
-        origin.x = max(visible.minX+12,min(origin.x,visible.maxX-size.width-12));origin.y = max(visible.minY+12,min(origin.y,visible.maxY-size.height-12))
-        return NSRect(origin:origin,size:size)
+    @objc private func checkBrowserNow() {
+        manualCheck = true
+        chromeCheckedAt = nil
+        checkBrowser()
+        render(animated: true)
     }
-    @objc private func returnToSetup() {
-        let old = accessory; (old as? PermissionHelperPanel)?.onDismiss = nil; accessory = nil; accessoryPermission = nil; awaitingChromeConnection = false
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.18
-            if let frame = sourceFrame { old?.animator().setFrame(frame,display:true) }
-            old?.animator().alphaValue = 0
-        },completionHandler:{old?.close()})
-        show()
-    }
-    private func showChrome() {
-        awaitingChromeConnection = true
-        let panel = NSPanel(contentRect:NSRect(x:0,y:0,width:420,height:250),styleMask:[.titled,.closable],backing:.buffered,defer:false)
-        panel.title = "Set Up Chrome"; panel.isReleasedWhenClosed = false
-        let description = browserConfig["extensionPath"] == nil ? "Run the Desktop Use installer first to prepare the Chrome bridge. Then return here." : "1. Open Extensions and enable Developer mode.\n2. Click Load unpacked and choose the extension folder.\n3. Keep the extension enabled. Setup will confirm a live connection."
-        let descriptionLabel = label(description,size:14); descriptionLabel.widthAnchor.constraint(equalToConstant:372).isActive = true
-        let stack = NSStackView(views:[descriptionLabel,NSButton(title:"Open Chrome Extensions",target:self,action:#selector(openExtensions)),NSButton(title:"Show Extension Folder",target:self,action:#selector(revealExtension)),NSButton(title:"Check Connection",target:self,action:#selector(checkBrowser))]);stack.orientation = .vertical;stack.alignment = .leading;stack.spacing = 15;stack.frame = NSRect(x:24,y:24,width:372,height:198)
-        panel.contentView?.addSubview(stack); accessory?.close();accessory = panel;accessoryPermission = nil
-        panel.center();panel.makeKeyAndOrderFront(nil)
-    }
-    @objc private func openExtensions() {
-        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier:"com.google.Chrome"),let url = URL(string:"chrome://extensions") else { lastError = "Install Google Chrome to continue.";refresh();return }
-        NSWorkspace.shared.open([url],withApplicationAt:app,configuration:NSWorkspace.OpenConfiguration()) { _,error in
-            if let error = error { DispatchQueue.main.async { self.lastError = error.localizedDescription;self.refresh() } }
-        }
-    }
-    @objc private func revealExtension() { if let path = browserConfig["extensionPath"] { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath:path)]) } }
-    @objc private func revealApp() { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) }
-    @objc private func closeSetup() { window?.close() }
-    func windowWillClose(_ notification:Notification) { timer?.invalidate();timer = nil;browserTask?.cancel();browserTask = nil;(accessory as? PermissionHelperPanel)?.onDismiss = nil;accessory?.close();accessory = nil }
-    @objc private func checkBrowser() {
+    func checkBrowser() {
         guard browserTask == nil else { return }
         browserTask = Task { @MainActor [weak self] in
             guard let self = self else { return }
-            defer { self.browserTask = nil }
-            let directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/desktop-use-mcp/browsers")
-            let files = (try? FileManager.default.contentsOfDirectory(at:directory,includingPropertiesForKeys:nil)) ?? []
-            var connected = false
-            for file in files.prefix(20) where file.pathExtension == "json" {
-                if Task.isCancelled { return }
-                guard let data = try? Data(contentsOf:file), let row = (try? JSONSerialization.jsonObject(with:data)) as? [String:Any],let port = row["port"] as? Int,(1...65535).contains(port),let token = row["token"] as? String,token.count == 64,let url = URL(string:"http://127.0.0.1:\(port)/status") else { continue }
-                var request = URLRequest(url:url);request.timeoutInterval = 1;request.setValue("Bearer \(token)",forHTTPHeaderField:"Authorization")
-                if let (body,response) = try? await URLSession.shared.data(for:request), (response as? HTTPURLResponse)?.statusCode == 200,let result = (try? JSONSerialization.jsonObject(with:body)) as? [String:Any],result["connected"] as? Bool == true { connected = true;break }
-            }
-            self.browserConnected = connected
-            if self.window?.isVisible == true { self.updateRows() }
+            let started = Date()
+            let status = await self.environment.chrome()
+            // Keep a manual check visible long enough to read as a result.
+            if self.manualCheck, Date().timeIntervalSince(started) < 0.6 { try? await Task.sleep(nanoseconds: 600_000_000) }
+            if Task.isCancelled { return }
+            self.browserTask = nil
+            self.chromeCheckedAt = Date()
+            if case .connected = status { self.wasConnected = true; self.chromeSkipped = false }
+            else if self.chromeConnected { self.notice = ("Chrome disconnected.", .warning) }
+            self.chrome = status
+            if self.window?.isVisible == true { self.render(animated: true) }
         }
     }
-    private func refresh() { updateRows();checkBrowser() }
-    private func updateRows() {
-        guard statuses.count == 3 else { return }
-        let granted = [AXIsProcessTrusted(),CGPreflightScreenCaptureAccess(),browserConnected]
-        for index in 0..<3 {
-            if granted[index] { pending.removeValue(forKey:index) }
-            let waiting = pending[index].map { Date().timeIntervalSince($0) < 30 } ?? false
-            statuses[index].stringValue = granted[index] ? (index == 2 ? "Connected" : "Enabled") : index == 2 ? "Not connected" : waiting ? "Waiting for you to enable the switch…" : "Not enabled for this process"
-            statuses[index].textColor = granted[index] ? .systemGreen : .secondaryLabelColor
-            indicators[index].contentTintColor = granted[index] ? .systemGreen : .secondaryLabelColor
-            buttons[index].title = index == 2 ? (browserConnected ? "Manage Chrome" : "Set Up Chrome") : granted[index] ? "Settings" : "Open Settings"
+    static func probeChrome() async -> ChromeStatus {
+        let directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/desktop-use-mcp/browsers")
+        let files = ((try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
+            .filter { $0.pathExtension == "json" }
+            .sorted { (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast > (try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast }
+        var checked = 0
+        for file in files where checked < 8 {
+            if Task.isCancelled { return .checking }
+            // Registry files from crashed helpers stay behind; skip those whose process is gone.
+            guard let data = try? Data(contentsOf: file), let row = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let pid = row["pid"] as? Int, kill(pid_t(pid), 0) == 0 || errno == EPERM,
+                  let port = row["port"] as? Int, (1...65535).contains(port), let token = row["token"] as? String, token.count == 64, let url = URL(string: "http://127.0.0.1:\(port)/status") else { continue }
+            checked += 1
+            var request = URLRequest(url: url); request.timeoutInterval = 1; request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            if let (body, response) = try? await URLSession.shared.data(for: request), (response as? HTTPURLResponse)?.statusCode == 200,
+               let result = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any], result["connected"] as? Bool == true {
+                let browser = (row["browserPid"] as? Int).flatMap { NSRunningApplication(processIdentifier: pid_t($0))?.localizedName } ?? "Chrome"
+                return .connected(browser: browser)
+            }
         }
-        done?.isEnabled = granted[0] && granted[1]
-        summary?.stringValue = lastError ?? (granted[0] && granted[1] ? (browserConnected ? "Your Mac and Chrome are ready." : "Your Mac is ready. Chrome can be connected later.") : "Already enabled? Use Quit & Reopen if macOS requests it, then reconnect your agent.")
-        if awaitingChromeConnection, browserConnected { returnToSetup() }
-        else if let permission = accessoryPermission, granted[permission] { returnToSetup() }
-        else if let panel = accessory, accessoryPermission != nil, panel.isVisible, !transitioningAccessory { let target = accessoryFrame(size:accessorySize);if panel.frame != target { panel.setFrame(target,display:true) } }
+        guard NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome") != nil else { return .chromeMissing }
+        let config = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Desktop Use MCP/browser-setup.json")
+        guard let data = try? Data(contentsOf: config), let setup = (try? JSONSerialization.jsonObject(with: data)) as? [String: String],
+              let host = setup["nativeHost"], FileManager.default.fileExists(atPath: host), let path = setup["extensionPath"], FileManager.default.fileExists(atPath: path) else { return .bridgeMissing }
+        guard !NSRunningApplication.runningApplications(withBundleIdentifier: "com.google.Chrome").isEmpty else { return .chromeNotRunning }
+        return .notConnected
+    }
+
+    // MARK: Settings helper
+
+    private func showAccessory(for permission: Int, source: NSView) {
+        accessory?.close(); accessoryPermission = permission
+        let panel = PermissionHelperPanel(contentRect: NSRect(origin: .zero, size: accessorySize), styleMask: [.titled, .closable, .utilityWindow, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.title = "Turn on \(names[permission])"
+        panel.isReleasedWhenClosed = false; panel.hidesOnDeactivate = false; panel.level = .floating
+        let icon = appIcon(64)
+        let instructions = label("Turn on Desktop Use Worker in the list.\nNot listed? Drag this icon into it.", size: 13)
+        instructions.alignment = .center; instructions.preferredMaxLayoutWidth = 280
+        let status = label("Waiting for the \(names[permission]) switch…", size: 11.5, color: .secondaryLabelColor)
+        status.alignment = .center
+        let spinner = NSProgressIndicator(); spinner.style = .spinning; spinner.controlSize = .small; spinner.startAnimation(nil)
+        let statusLine = NSStackView(views: [spinner, status]); statusLine.spacing = 6
+        let back = NSButton(title: "Back to Setup", target: self, action: #selector(returnToSetup)); back.bezelStyle = .push
+        let stack = NSStackView(views: [icon, instructions, statusLine, back]); stack.orientation = .vertical; stack.spacing = 12; stack.alignment = .centerX
+        stack.setCustomSpacing(16, after: statusLine)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        panel.contentView!.addSubview(stack)
+        NSLayoutConstraint.activate([stack.centerXAnchor.constraint(equalTo: panel.contentView!.centerXAnchor), stack.centerYAnchor.constraint(equalTo: panel.contentView!.centerYAnchor), stack.leadingAnchor.constraint(greaterThanOrEqualTo: panel.contentView!.leadingAnchor, constant: 16)])
+        accessoryStatus = status
+        sourceFrame = source.window?.convertToScreen(source.convert(source.bounds, to: nil))
+        panel.onDismiss = { [weak self] in
+            guard let self = self else { return }
+            for index in Array(self.pending.keys) where !self.granted[index] { self.pending[index] = nil; self.returnedWithoutGrant.insert(index) }
+            self.accessory = nil; self.accessoryPermission = nil; self.show()
+        }
+        self.accessory = panel
+        hiddenForHelper = true
+        window?.orderOut(nil)
+        let target = accessoryFrame(size: accessorySize)
+        transitioningAccessory = true
+        if let from = sourceFrame, !reduceMotion { panel.setFrame(from, display: false); panel.alphaValue = 0 }
+        else { panel.setFrame(target, display: false) }
+        panel.orderFrontRegardless()
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = reduceMotion ? 0 : 0.22
+            panel.animator().setFrame(target, display: true); panel.animator().alphaValue = 1
+        }, completionHandler: { [weak self] in
+            guard let self = self, self.accessory === panel else { return }
+            panel.setFrame(target, display: true); self.transitioningAccessory = false
+        })
+    }
+    private func accessoryFrame(size: NSSize) -> NSRect {
+        let screen = window?.screen ?? NSScreen.main
+        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        var origin = NSPoint(x: visible.maxX - size.width - 20, y: visible.midY - size.height / 2)
+        if let pid = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.systempreferences").first?.processIdentifier,
+           let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0) as? [[String: Any]],
+           let row = rows.first(where: { ($0[kCGWindowOwnerPID as String] as? Int) == Int(pid) && ($0[kCGWindowLayer as String] as? Int) == 0 }),
+           let bounds = row[kCGWindowBounds as String] as? [String: Any], let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary) {
+            origin.x = rect.maxX + 12
+            if origin.x + size.width > visible.maxX { origin.x = rect.minX - size.width - 12 }
+            origin.y = (NSScreen.screens.first?.frame.maxY ?? visible.maxY) - rect.minY - size.height
+        }
+        origin.x = max(visible.minX + 12, min(origin.x, visible.maxX - size.width - 12)); origin.y = max(visible.minY + 12, min(origin.y, visible.maxY - size.height - 12))
+        return NSRect(origin: origin, size: size)
+    }
+    @objc private func returnToSetup() {
+        let old = accessory; (old as? PermissionHelperPanel)?.onDismiss = nil; accessory = nil; accessoryPermission = nil; accessoryStatus = nil
+        for index in Array(pending.keys) where !granted[index] { pending[index] = nil; returnedWithoutGrant.insert(index) }
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = reduceMotion ? 0 : 0.18
+            if let frame = sourceFrame { old?.animator().setFrame(frame, display: true) }
+            old?.animator().alphaValue = 0
+        }, completionHandler: { old?.close() })
+        show()
     }
     var isGuidingSystemSettings: Bool { accessoryPermission != nil && accessory?.isVisible == true }
+
+    // MARK: Preview and readback
+
+    /// Text, enabled state and visibility of every control on the current page, for E2E readback.
+    func readback() -> [String: Any] {
+        func walk(_ view: NSView, _ out: inout [[String: Any]]) {
+            guard !view.isHidden else { return }
+            if let button = view as? NSButton, !button.title.isEmpty { out.append(["button": button.title, "enabled": button.isEnabled, "default": button.keyEquivalent == "\r"]) }
+            else if let text = view as? NSTextField, !text.stringValue.isEmpty { out.append(["text": text.stringValue]) }
+            for child in view.subviews { walk(child, &out) }
+        }
+        var items: [[String: Any]] = []
+        if let root = window?.contentView { walk(root, &items) }
+        return ["page": page.rawValue, "accessibility": granted[0], "screenRecording": granted[1], "chrome": String(describing: chrome), "windowVisible": window?.isVisible == true, "helperVisible": accessory?.isVisible == true, "items": items]
+    }
+    /// Preview-only: the user came back from Settings without a grant.
+    func previewMarkReturned(_ index: Int) { pending[index] = nil; returnedWithoutGrant.insert(index); render(animated: false) }
+    func previewSet(chrome status: ChromeStatus, wasConnected previous: Bool = false, skipped: Bool = false) {
+        chrome = status; wasConnected = previous; chromeSkipped = skipped; render(animated: false)
+    }
 }

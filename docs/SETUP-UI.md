@@ -1,0 +1,84 @@
+# Setup window, status menu and Chrome page
+
+## Setup window
+
+Opening Desktop Use Worker directly, choosing **Permissions and setup…** in the menu bar, or a client's
+`request_permissions` shows one window with three pages. Every status comes from a live read; nothing is
+remembered as granted.
+
+| Page | Shown when | Buttons |
+| --- | --- | --- |
+| Step 1 · Required — Accessibility and Screen Recording | either grant is missing | **Set Up Later** closes. **Continue** is enabled only when both grants read true; the footer names what is still missing. |
+| Step 2 · Optional — Google Chrome | after Continue, or **Set Up Chrome…** | **Back**. **Continue** when Chrome is connected; otherwise **Skip Chrome Setup**, which is not the default button and says "Chrome stays disconnected". |
+| Setup complete — summary | both grants are present (also the first page in that case) | **Done** closes. **Back** appears only when you arrived from step 2. |
+
+Grants are read every second while the window is open and immediately when the app becomes active.
+A grant turned on elsewhere shows "…is now allowed"; a grant turned off shows "Turned off in System
+Settings" and returns the window to step 1 from any page, so the summary is never left on screen
+without both grants.
+
+Per-permission states:
+
+- **Not allowed** — **Turn On…** shows the macOS prompt, opens the matching Privacy pane and a helper
+  panel beside System Settings. Opening Settings or finishing a drag never counts as a grant.
+- **Waiting for System Settings…** — for up to 60 s, or until you return without a grant, System
+  Settings quits, or you close the helper. The helper returns to setup automatically when the grant
+  appears.
+- **Not turned on yet** — you came back without a grant. **Open Settings** tries again; the drag icon and
+  **Show in Finder** remain for an app missing from the list.
+- Screen Recording **Not active yet** — macOS applies a new Screen Recording grant after the app
+  reopens, and no public API reads the switch itself. **Reopen App** quits and reopens Desktop Use
+  Worker; it is disabled while computer use has active tasks.
+
+Chrome states, from the most specific cause: checking, Google Chrome not installed, bridge not installed
+(`bun run install:browser`), Chrome not open, not connected (load the extension), connected, and
+disconnected after having been connected. Background checks run every two seconds without disabling
+**Check Again**; a requested check shows progress and "checked just now". Stale browser registry files
+from exited helpers are skipped by process ID.
+
+## Status menu
+
+The menu-bar item appears while computer use is active or paused.
+
+- Header: Desktop Use with the current state (working in an app, number of active tasks, paused, or
+  stopped).
+- **In use**: one row per app or browser with its real icon and live activity ("Typing… · 2 tasks").
+  Each row's submenu has **Stop using <App>**. Rows are drawn as views because macOS 27 does not draw
+  menu item images.
+- **Stop using <App>** stops that app for every task running at that moment: an in-flight action in it
+  ends with `app_stopped_by_user`, later actions in it are refused until each of those tasks ends
+  (`turn_ended` or client disconnect), and its window captures stop. Other apps continue, and tasks that
+  start later may use the app. Browser rows also carry the browser task IDs that the browser helper uses
+  to refuse only those tasks' tab commands.
+- **Stopped by you** lists stopped apps while the affected tasks are still running.
+- **Pause computer use** / **Resume computer use** refuse all input while paused.
+- **Stop all computer use** ends every task and stays paused until **Resume computer use**.
+- An app that quits leaves the list.
+
+`desktop_feedback` (`feedback` on the native socket) returns `targets`, `stoppedTargets` and the live
+`menu` for verification.
+
+## Chrome page
+
+The extension popup and options page show one specific state from the background connection: checking,
+connecting, **Connected to your Mac**, Desktop Use isn't installed (native host missing, with install
+steps), this copy isn't allowed (extension ID not accepted by the host), disconnected (reconnects
+automatically), and extension restarting. **Retry connection** shows progress, cannot be pressed twice,
+and reports "No answer yet" if no result arrives within 10 seconds; any connecting state is bounded the
+same way.
+
+## Checks
+
+```sh
+bun e2e/setup-ui.ts preview   # PREVIEW: injected states in the shipped classes, light and dark
+bun e2e/setup-ui.ts live      # LIVE: signed build on its own socket, real grants, Accessibility presses
+bun e2e/setup-ui.ts chrome    # stubbed page states, then a real extension and native host in Chrome for Testing
+```
+
+Results and screenshots are written to `artifacts/setup-ui-<mode>-<time>/`. Preview images carry a
+"PREVIEW · not live" badge and only show rendering of injected states; they do not prove that a macOS
+permission changed. The live suite needs Accessibility and Screen Recording already granted to the
+signed worker and Accessibility for the test process; it never changes grants. It opens the setup
+window, presses Done and the close button, then drives the status menu with the included fixture app:
+two sessions, **Stop using** during an 8-second held key, a new session, `turn_ended`, Pause/Resume, a
+quitting app and **Stop all computer use**.
