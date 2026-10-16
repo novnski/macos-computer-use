@@ -1,0 +1,388 @@
+# Evaluation: benchmark, schema footprint, benchmark adapters, agent smoke
+
+Four suites measure this tool layer rather than a model:
+
+| Suite | Command | What it records |
+| --- | --- | --- |
+| Call benchmark | `bun e2e/bench.ts` | Per MCP call: wall time, text and `structuredContent` bytes, image pixels, estimated tokens |
+| Schema footprint | part of `bun e2e/bench.ts` (`--only schema` for just this) | `tools/list` bytes and estimated tokens per tool |
+| MacArena / macOSWorld adapter | `bun eval/adapter.ts dry-run` | Task loading and action/observation mapping onto our tools; no VM, no model |
+| Real-agent smoke | `bun eval/agent-smoke.ts` | claude, codex, gemini, opencode headless against the fixture, scored by fixture state |
+
+## Failure modes, written before implementation
+
+Each item names the required behavior. A blocked or skipped measurement is recorded as
+such, never as a number or a pass.
+
+### Benchmark validity
+
+1. **Measuring a failed call.** A call that returns `isError`, or an action whose effect
+   the fixture does not show, produces a fast and meaningless timing. Every measured call
+   records `ok`, every action is followed (outside the timed span) by a fixture-state
+   check, and a scenario whose calls failed is reported `failed` with its error codes;
+   its timings are kept but excluded from the summary medians.
+2. **Missing permission.** Without Accessibility the fixture tree is empty; without
+   Screen Recording screenshots and OCR fail. `macos_permissions` runs first; scenarios
+   that need a missing grant are `blocked` with the reason, not timed.
+3. **Noisy machine.** Several sessions build and test on this Mac at once. Each scenario
+   records the 1-minute load average before and after, and every artifact states that
+   timings were taken on a shared machine. Medians and p90 over N repetitions are
+   reported, not single runs; the first call of each scenario is reported separately
+   as `cold` because it includes worker launch, AX warm-up and capture-stream setup.
+4. **Comparing different things across branches.** The fixture, the scenarios, the
+   repetition count and the token heuristics come from the bench checkout; only
+   `dist/server.js` and the worker bundle come from the checkout under test
+   (`--checkout`). The artifact records both commits, the worker build ID, Node and
+   macOS versions so two results are comparable only when those match.
+5. **Payload double counting.** `invoke()` returns the same JSON as text content and as
+   `structuredContent`. Bytes are recorded separately: `textBytes`, `structuredBytes`,
+   `imageBytes` (decoded) and `imageBase64Bytes`. The token estimate states which parts
+   it includes, and model-visible bytes are reported per client profile (Claude Code,
+   Codex, Executor), because each client forwards a different part.
+6. **Token estimates presented as measurements.** Text tokens use a fixed 4 bytes per
+   token heuristic; image tokens use width × height / 750 after the client-side
+   downscale each Claude generation applies (1568 px long edge and ~1.15 MP for older
+   models; 2576 px and 3.75 MP for high-resolution models). Both are labelled estimates.
+   No model API is called to count tokens.
+7. **Unknown image formats.** Pixel size is read from the PNG `IHDR` or JPEG `SOF`
+   header. Any other or corrupt image is recorded as `unknown` with its byte size, not
+   as zero pixels, so a branch that switches format cannot silently look cheaper.
+8. **Observation state drift.** Repeated clicks, typing and scrolling change the fixture.
+   Scenarios read state before each measured action, alternate scroll direction from the
+   current position, and keep typed text bounded, so repetition N measures the same
+   operation as repetition 1.
+9. **Taking the user's focus.** Every scenario uses background delivery; activation,
+   formatted paste and foreground leases are not measured. The suite checks the
+   frontmost app before and after and fails if a test app took the foreground.
+10. **Leaking processes.** The fixture is killed and the private worker daemon is asked
+    to `shutdown_if_idle` in `finally`, after waiting for any pending Screen Recording
+    confirmation. The worker never uses the user's shared control socket.
+11. **Branches with a different tool surface.** A scenario whose tool is missing from
+    `tools/list` on the checkout under test (renamed, profiled out) is `skipped` with
+    the reason; the run continues. Unknown extra tools still appear in the schema report.
+12. **`js` cell semantics.** The first `js` call after a reset must be exactly one entry
+    point. The `cua.getApp` initialization is measured as its own one-time row; the task
+    cell is measured separately and verified by fixture state like the single-tool run.
+
+### Schema footprint
+
+13. `tools/list` may paginate. The report follows `nextCursor` until exhausted and fails
+    if the same cursor repeats.
+14. Bytes are the UTF-8 length of each tool's JSON as returned by the server (name,
+    title, description, input and output schema, annotations), plus the split between
+    description and schemas, so a smaller number cannot come from dropping a field the
+    report silently ignores.
+
+### Benchmark adapters (MacArena, macOSWorld)
+
+15. **Upstream format drift.** Their repositories change. The adapter pins the commit it
+    loaded, validates every task file against the fields it needs and reports unparsed
+    or unsupported tasks with the reason instead of skipping them silently.
+16. **Running untrusted upstream code.** Cloned repositories are data: the adapter reads
+    task JSON and evaluation command strings and never executes their scripts, installs
+    their requirements or imports their Python on the host.
+17. **Action space mismatch.** Their agents emit screenshot-coordinate actions
+    (pyautogui-style click, type, hotkey, scroll, drag). Each action maps to exactly one
+    of our tool calls; an action with no faithful mapping (for example a raw
+    `mouseMove` hover) is reported `unmapped`, never approximated by a different input.
+    Every mapped call is validated against the input schema from our live `tools/list`.
+18. **Coordinate spaces.** Their coordinates are screen pixels of a full-display
+    screenshot; ours are screen points of an app window. The mapping converts through
+    the display scale and refuses points outside the observed windows instead of
+    clicking elsewhere.
+19. **Observation mismatch.** They expect a full-screen screenshot (and optionally an AX
+    tree); we return app-window captures and AX observations. The mapping documents what
+    it gives the model in each mode and never claims parity it does not have.
+20. **Cost and safety of a real run.** The dry run downloads no VM image, starts no VM and
+    calls no model. A real run needs explicit approval for disk, VM time and model spend;
+    the adapter prints those numbers and refuses `run` without `--approved`.
+21. **Shared VMs.** Another session uses the Tart VMs. The adapter never starts, stops,
+    clones or deletes a Tart VM in dry-run mode.
+
+### Real-agent smoke
+
+22. **Touching the user's configuration.** Each CLI gets a temporary MCP config (a file
+    in a temporary directory, environment variables and flags only). No `mcp add`
+    command runs and no user config file is written. Where a CLI also loads the user's
+    own servers, the run disables them with flags if it can and records that it could not
+    otherwise.
+23. **Unauthenticated CLI.** A CLI that is not logged in is `skipped` with the reason;
+    the suite never starts a login flow.
+24. **Cheating the score.** Agents also have shell tools. Built-in tools are disabled or
+    sandboxed where the CLI allows it, the transcript records which tools the agent
+    called, and a pass requires both the fixture state and at least one call to our MCP
+    server.
+25. **Runaway cost or time.** Each run has a wall-clock timeout, a turn limit where the
+    CLI supports one, and at most one task per CLI per invocation unless `--all-tasks`
+    is given. Tokens and cost are copied from the CLI's own JSON output when it reports
+    them, and recorded as unknown otherwise.
+26. **Focus and leftovers.** Prompts ask for background work, `macos_activate_app` is
+    disabled where the CLI allows it, the foreground policy still refuses activation,
+    and the fixture and worker are cleaned up in `finally` as in the benchmark.
+
+## Locking
+
+Every command that launches the worker, the fixture, an agent CLI or a VM runs through
+the shared lock on this Mac:
+
+```bash
+"$HOME/Library/Application Support/macos-computer-use/e2e-lock.sh" bun e2e/bench.ts
+```
+
+## Call benchmark (`e2e/bench.ts`)
+
+The server runs as clients run it (`node dist/server.js`) with a private worker daemon
+(`MACOS_COMPUTER_USE_WORKER_MODE=daemon` on a temporary socket, the staged test worker),
+never the user's shared control socket. Each scenario makes one untimed warm-up call
+(reported as `first`) and then `--repeat` measured calls; actions are preceded by an
+untimed `macos_observe` and followed by a fixture-state check.
+
+| Scenario | Call | Checked by |
+| --- | --- | --- |
+| `schema.tools_list` | `tools/list` | footprint report |
+| `permissions` | `macos_permissions` (its warm-up launches the worker) | – |
+| `list_apps` | `macos_list_apps` | – |
+| `observe.default`, `observe.limit50`, `observe.limit10` | `macos_observe` at limit 500/50/10 | element count |
+| `observe.screenshot` | `macos_observe includeScreenshot` | image header |
+| `screenshot` | `macos_screenshot` | image header, `screenshot.png` saved |
+| `read_text` | `macos_read_text` | OCR finds "Increment" |
+| `click`, `set_value`, `type`, `press_key`, `scroll` | element or background input | fixture state |
+| `wait.satisfied`, `wait.satisfied_no_observe` | `macos_wait` already true, with/without the returned observation | – |
+| `wait.value_changed` | `macos_wait valueChanged` ended by a click 200 ms later | includes the 200 ms |
+| `js.init`, `js.noop` | `js_reset` (untimed) + `cua.getApp`; an empty cell | – |
+| `task.single-tools`, `task.js-cell` | the 10-step task below | fixture state |
+
+The 10-step task is click Increment, click Increment, set the text field, scroll the list,
+click Increment. With single tools every action needs a fresh observation (5 × observe +
+5 actions = 10 MCP calls); the `js` cell does the same 5 actions in one call because `cua`
+observes internally. Both are scored by the fixture (+3 clicks, exact text, scroll moved).
+
+Rerunning on another branch uses that checkout's `dist/server.js` and worker build with this
+checkout's fixture and scenarios, so results stay comparable:
+
+```bash
+lock="$HOME/Library/Application Support/macos-computer-use/e2e-lock.sh"
+(cd ../other-worktree && bun run build)
+"$lock" bun e2e/bench.ts --checkout ../other-worktree --repeat 10
+bun e2e/bench.ts --compare artifacts/bench-A/result.json artifacts/bench-B/result.json
+```
+
+### What each client sends to the model
+
+Raw reply bytes are not what a model pays for: each client forwards a different part of a
+`CallToolResult` (read from the clients' code by the token-cost session, 2026-10-16). The
+bench reports model-visible bytes and estimated tokens for each profile:
+
+| Profile | What reaches the model | Consequence |
+| --- | --- | --- |
+| Claude Code | `content` only (text and images); `structuredContent` is ignored | the duplicated JSON costs nothing extra; images arrive |
+| Codex | `serialize(structuredContent)` whenever it is non-null; `content` is dropped, images included | `macos_observe includeScreenshot` delivers no image to a Codex agent; tools without `structuredContent` (`macos_screenshot`, `js`) fall back to `content` |
+| Executor | the whole `CallToolResult` handed to the agent's code | upper bound: both forms, with base64 image data counted as text, when the code returns the result unfiltered |
+
+A server configuration, such as the token-cost branch's
+`MACOS_COMPUTER_USE_STRUCTURED_CONTENT=off`, is benchmarked as its own labelled run:
+
+```bash
+"$lock" bun e2e/bench.ts --checkout <token-cost-worktree> --env MACOS_COMPUTER_USE_STRUCTURED_CONTENT=off --label token-cost-structured-off
+```
+
+`--only schema` needs no worker and no lock. `--server` points at a single `server.js`,
+`--runtime bun` runs the server under Bun, `--only observe,task` limits scenarios (a prefix
+matches `observe.*`). Exit codes: 0 passed, 1 failed, 2 blocked by a missing permission.
+
+## MacArena and macOSWorld adapter (`eval/adapter.ts`)
+
+Both upstream harnesses drive a VM from the host and grade with shell commands in the guest:
+
+- **MacArena** (fork of OSWorld): a UTM VM per episode (`utmctl clone` of a base image,
+  `admin`/`admin`), a Flask server in the guest on port 5000 that executes `pyautogui`
+  commands, returns full-display screenshots and an accessibility tree, and runs grading
+  scripts. Its 421 tasks are 49 native tasks, a 151-task English port of macOSWorld and
+  221 OSWorld ports whose graders are OSWorld's Python getters and metrics.
+- **macOSWorld**: AWS EC2 Mac (`mac2.metal` Dedicated Host) with per-task root-volume
+  snapshot recovery, VNC input and SSH grading. 202 tasks in 5 languages plus a 29-task
+  safety subset that pops a deceptive dialog mid-episode. A custom agent plugs in through
+  `agent/template_for_custom_agent.py`.
+
+Our adapter keeps their task setup and grading and replaces the agent side:
+
+- **Native mode** (the benchmark of this tool layer): the model calls our MCP tools directly.
+  The host opens an MCP session to `node dist/server.js` in the guest over SSH, runs the
+  task's `pre_command`, waits `before_action_delay_seconds`, loops model ↔ tools for at most
+  15 steps, waits `before_grading_delay_seconds` and runs the graders over SSH (binary
+  grading: the first score-100 command printing `True` passes, as both upstreams do).
+- **Translated mode**: an upstream agent's actions (Anthropic computer use, OSWorld
+  `computer_13`, `pyautogui`) are executed through our tools, for baselines that reuse their
+  agents. Coordinates go through `macos_layout` to the window under the point, a fresh
+  `macos_observe` of that app and the action with `delivery: "foreground"`.
+
+The dry run validates both without a VM: every task file parses, has an instruction and at
+least one score-100 grader, and is classified; one sample per upstream action name is
+translated and every produced call is validated against the live `tools/list` input
+schemas; upstream source is scanned for action names the mapping does not know.
+
+What the dry run found:
+
+- 111 tasks grade the **frontmost** app or window. Our tools act in the background and
+  refuse activation unless the user's foreground policy allows it, so the guest must run
+  with the policy set to `always` and the agent must activate the app before finishing.
+- 92 macOSWorld tasks reference `/Users/ec2-user` and need the AWS AMIs; the 151-task
+  MacArena port runs locally in UTM instead (no safety subset there).
+- No hover (`mouse_move`), no separate press/release (`mouseDown`, `keyDown`), no function
+  keys and no whole-display screenshot: these are reported `unmapped`/`approximate`, never
+  replaced by another input. Wheel clicks become pixels at a stated factor.
+- Upstream observations are full-display screenshots; ours are app-scoped trees and window
+  captures, so the Dock, menu bar and desktop need `macos_dock`, `macos_menu`,
+  `macos_menu_extras` or `includeMenuBar`.
+
+`bun eval/adapter.ts plan` prints the disk, VM time and model cost of a real run; `run`
+refuses without `--approved`, and live episodes are the next stage after approval.
+
+## Real-agent smoke (`eval/agent-smoke.ts`)
+
+| CLI | Temporary MCP config | Built-in tools | Our activation tool | Usage source |
+| --- | --- | --- | --- | --- |
+| claude | `--mcp-config <tmp>/mcp.json --strict-mcp-config --setting-sources project` | `--tools ""` | `--disallowedTools` | `stream-json` result |
+| codex | `--ignore-user-config` plus `-c mcp_servers.mcu.*` flags | `--sandbox read-only` | `disabled_tools` | `turn.completed` |
+| gemini | `<tmp>/.gemini/settings.json` and `GEMINI_CLI_SYSTEM_SETTINGS_PATH`, `--allowed-mcp-server-names mcu` | `tools.exclude` | `excludeTools` | `stats` |
+| opencode | `<tmp>/opencode.json` via `OPENCODE_CONFIG`, `--standalone` | `tools: {bash: false, …}` | tool disabled | step tokens and cost |
+
+Tasks: `click-increment` (+3 clicks), `set-text` (exact text) and `fixture-pid` (answer
+contains the fixture's pid; needs no permission). A pass needs the fixture state and at
+least one call to our server. `--print` writes the configs and commands without running
+anything.
+
+## Results (2026-10-16, macOS 27.0.1, Apple M3 Max)
+
+Two labelled baselines: `main-7f4529b` (server and worker sources identical to main
+`7f4529b`) and `main-4acd59c` (this branch after merging main `4acd59c`, "Fix audit findings
+and expand native regression coverage", as `ea4ebb4`). Every number was taken on a shared Mac
+while other sessions were building and testing. The tables below are `main-7f4529b`; the
+merged-tree differences follow them.
+
+### Call benchmark baseline
+
+`artifacts/bench-main-7f4529b-2026-10-16T19-59-07-983Z/` (10 repetitions after one warm-up,
+1-minute load average 7.5–11.8 on 14 cores, Node 24.14.1, worker build `c8eb182e49ee04e4`).
+Tokens: text at 4 bytes per token; images at the high-resolution Claude estimate.
+
+| Scenario | Median ms | p90 ms | Text bytes | Est. tokens | Notes |
+| --- | --- | --- | --- | --- | --- |
+| `tools/list` | 4.1 | 4.9 | 58,456 | 14,614 | 30 tools; largest `macos_wait` 5.2 KB, `macos_click` 3.6 KB, `macos_observe` 3.5 KB |
+| `macos_permissions` | 1.5 | 2.3 | 3,379 | 845 | first call 486 ms (worker launch) |
+| `macos_list_apps` | 9.3 | 9.5 | 20,235 | 5,059 | grows with the user's running apps |
+| `macos_observe` (limit 500, 50) | 41.3 / 38.1 | 42.3 / 39.8 | 10,841 | 2,711 | 28 elements, 387 bytes per element |
+| `macos_observe` (limit 10) | 38.3 | 43.2 | 3,383 | 846 | 338 bytes per element |
+| `macos_observe includeScreenshot` | 223.9 | 228.2 | 11,296 + PNG | 5,262 | 1360×1344 PNG, 192 KB |
+| `macos_screenshot` | 102.5 | 111.2 | 18 + PNG | 2,443 | 1360×1344 PNG (full Retina), 192 KB; 1,533 tokens at the legacy downscale |
+| `macos_read_text` | 377.6 | 386.5 | 7,619 | 1,905 | an earlier run: first call 34.7 s and 1/10 `observation_changed` |
+| `macos_click` (AXPress) | 302.4 | 306.1 | 190 | 48 | an earlier run: 401 ms |
+| `macos_set_value` | 122.5 | 125.5 | 194 | 49 | |
+| `macos_type_text` (background) | 163.5 | 165.9 | 194 | 49 | |
+| `macos_press_key` (background ⌘A) | 160.5 | 162.0 | 194 | 49 | |
+| `macos_scroll` | 521.1 | 526.4 | 237 | 60 | |
+| `macos_wait` already true / no observation | 78.5 / 23.3 | 90.6 / 27.2 | 11,851 / 929 | 2,963 / 233 | the returned observation is 92 % of the reply |
+| `macos_wait` valueChanged after a click | 49.4 | 52.3 | 949 | 238 | |
+| `js` init (`cua.getApp`) / empty cell | 291.6 / 0.3 | 299.5 / 0.3 | 17,791 / 2 | 4,448 / 1 | init includes API docs and the initial tree |
+
+`structuredContent` duplicates the text content byte for byte for every `invoke()` tool
+(screenshots and `js` return none). Only a client that forwards both forms pays twice
+(Executor code returning the whole result); Claude Code reads `content` and Codex reads
+`structuredContent`. See the per-client table under the merged tree below.
+
+| 10-step task | MCP calls | Median wall (sum of calls) | Text bytes | Est. tokens | Passed |
+| --- | --- | --- | --- | --- | --- |
+| single tools (5 × observe + action) | 10 | 2,128 ms | 55,283 | 13,824 | 10/10 |
+| one `js` cell | 1 | 2,343 ms | 4 | 1 | 10/10 |
+
+The `js` cell is not faster in tool time (`cua` observes before every action), but it is one
+model turn instead of ten and returns 4 bytes instead of ~55 KB.
+
+Finding: a `macos_click` sent by the same client 200 ms into a pending `macos_wait` is answered
+only after the wait ends (click reply at 3.43 s for a 3 s wait timeout), so a wait cannot
+observe the effect of an action the same session issues concurrently. Act first, then wait
+with `fromValue`.
+
+### Merged tree (`main-4acd59c`)
+
+`artifacts/bench-main-4acd59c-2026-10-16T20-13-57-018Z/` (worker build `a1a4ec8eb5990b16`,
+load 5.5–8), compared in `artifacts/bench-compare-2026-10-16T20-18-46-133Z.md`. Payloads
+are unchanged except `tools/list` (+193 bytes, 58,649), and timings are within noise except:
+
+- **Scroll direction regression.** `macos_scroll direction: "down"` in the background moves
+  an AppKit scroll area **up** on this Mac (natural scrolling on): fixture scrollY 300.5 → 0
+  with the reply `{"scroll":{"moved":true,"route":"wheel_event"}}`. `4acd59c` changed the
+  wheel delta from `natural ? amount : -amount` to `-amount` for Chromium; the worker's
+  effect check accepts movement in either direction, so the scroll-bar fallback does not run.
+  Scrolls that start at the top look fine (the wheel cannot move, the fallback sets the
+  scroll bar, 711 ms, 661-byte reply), which is why `e2e/run.ts` still passes. The bench
+  alternates scroll direction from mid-list: 5/10 scrolls and 5/10 runs of each 10-step task
+  failed (`artifacts/bench-scroll-probe-2026-10-16T20-20-56-358Z/`). Everything else passed.
+- **Model-visible payload per client** (`artifacts/bench-main-4acd59c-2026-10-16T20-29-57-693Z/`,
+  same payloads as 7f4529b apart from scroll):
+
+  | Reply | Claude Code (content) | Codex (structuredContent) | Executor (whole result, upper bound) |
+  | --- | --- | --- | --- |
+  | `macos_observe` (28 elements) | 10,841 B / 2,711 tok | 10,841 B / 2,711 tok | 23,175 B / 5,794 tok |
+  | `macos_observe includeScreenshot` | 11,296 B + image / 5,262 tok | 11,296 B, **no image** / 2,824 tok | 285,437 B / 71,360 tok |
+  | `macos_screenshot` (no structuredContent) | image / 2,443 tok | image / 2,443 tok | 261,361 B / 65,341 tok |
+  | `macos_list_apps` | 20,235 B / 5,059 tok | 20,235 B / 5,059 tok | 43,020 B / 10,755 tok |
+  | `macos_wait` with observation | 11,854 B / 2,964 tok | 11,854 B / 2,964 tok | 25,329 B / 6,333 tok |
+  | action reply (click, type, …) | ~190 B / 48 tok | ~190 B / 48 tok | ~460 B / 115 tok |
+  | 10-step task, single tools | 13,931 tok | 13,931 tok | 29,841 tok |
+  | 10-step task, one `js` cell | 1 tok | 1 tok | 11 tok |
+
+  Claude Code and Codex pay for the JSON once; the duplication only reaches a model through
+  Executor code that returns the whole result (JSON escaping makes it ~2.1×, and base64
+  screenshots ~65–71k tokens). A Codex agent never sees the `includeScreenshot` image.
+- Agent smoke on the merged tree: claude passed in 15.1 s (7 calls; 10 + 29,757 cache write /
+  102,246 cached / 705 output tokens; $0.273), codex passed in 28.9 s (7 calls; 297,725 /
+  252,416 / 569).
+- Adapter dry run: unchanged (652 tasks, 84 calls valid against the merged `tools/list`).
+- `bun run e2e` passed (`artifacts/e2e-2026-10-16T20-21-12-998Z`); its first attempt
+  failed with `user_interaction_active` (external input reached the fixture) and passed
+  on rerun.
+
+### Agent smoke
+
+Task `click-increment` (fixture state +3 clicks), one temporary MCP config per CLI.
+
+| CLI | Result | Wall | Model | Our calls | Tokens (input / cached / output) | Cost |
+| --- | --- | --- | --- | --- | --- | --- |
+| claude 2.1.301 | passed | 22.2 s | claude-opus-5-5 | 7 (4 observe, 3 click) | 16 + 29,723 cache write / 183,692 / 734 | $0.289 |
+| codex 0.162.1 | passed on the second run | 26.4 s | default, not reported | 7 (4 observe, 3 click) | 266,495 / 221,056 / 411 | not reported |
+| gemini 0.29.5 | not run: account ineligible (the suite now reports this as skipped) | 8.3 s | – | 0 | – | – |
+| opencode 2.0.29 | failed twice | 241 s (timeout) | OpenCode Console default | 1 observe | 40,523 / 18,432 / 3,045 | $0 |
+
+- codex: the first run refused every click ("the click tool requires approval, but
+  approvals are disabled"): our mutating tools carry `destructiveHint`, which codex gates
+  behind approval. `mcp_servers.mcu.default_tools_approval_mode="approve"` fixed it.
+- gemini: the cached Google login is no longer eligible ("IneligibleTierError: This client
+  is no longer supported for Gemini Code Assist for individuals"). Needs an API key or a
+  migrated account; nothing on our side ran.
+- opencode: version 2 reaches MCP tools through a code-mode `execute` tool. It found our
+  tools and observed the fixture, then its model provider dropped the connection
+  ("Transport: The socket connection was closed unexpectedly") and the CLI stayed alive
+  until the timeout, both times. The suite now ends a run on such an error event.
+- Claude narrowed its later observations itself (`limit: 5`, `depth: 2`); codex re-read the
+  full tree each time, which is why its input is larger.
+
+### Adapter dry run
+
+652 task files loaded with no problems (MacArena `dcdc7d3`: 49 native, 151 macOSWorld port,
+221 OSWorld port; macOSWorld `e2ca833`: 202 + 29 safety). 51 sample actions cover every
+upstream action name: 27 mapped, 7 approximate, 13 unmapped (hover, press/release, F-keys,
+off-display points), 4 control; all 84 produced calls validate against the live schemas.
+Artifact: `artifacts/eval-dryrun-<stamp>/`.
+
+A real run needs approval for:
+
+| Item | Size or cost |
+| --- | --- |
+| MacArena UTM images (Hugging Face bucket `macpaw-research/MacArena`) | 121.0 GB download (MacArena.utm 66.9 GB, osworld.utm 54.1 GB), ~130 GB free disk |
+| UTM | `brew install --cask utm`; at most 2 macOS VMs run at once, so the Tart VMs must be stopped or down to one |
+| Local run, 200 tasks (MacArena native + macOSWorld port) | ~13 h; Claude Sonnet 5.5 ≈ $63 with prompt caching ($204 without), Opus 5.5 ≈ $109 ($409) |
+| Original macOSWorld on AWS (231 tasks incl. safety) | `mac2.metal` Dedicated Host, 24 h minimum, ≈ $0.65/h (verify in the AWS console), ~58 h ≈ $38; Sonnet 5.5 ≈ $73 ($236), Opus 5.5 ≈ $126 ($472) |
+
+Model costs assume 10 steps per task, ~6k new tokens per step and a ~16k-token fixed prefix
+(tools/list + system prompt); `bun eval/adapter.ts plan` recomputes them.

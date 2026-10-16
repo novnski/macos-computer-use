@@ -1,6 +1,12 @@
+import {
+  activityDocumentation,
+  type SummaryOption,
+  summaryArg,
+} from "./activity.js";
 import { formatMenu, menuPath, type scrollStrategies } from "./ax-actions.js";
 import { type BlockerReport, formatBlockers } from "./blockers.js";
 import { BrowserAPI, type CellScope } from "./browser.js";
+import { validateImage } from "./images.js";
 import {
   type LeaseOptions,
   type LeaseReport,
@@ -9,6 +15,11 @@ import {
   type RecordOptions,
   recordArgs,
 } from "./lease-video.js";
+import {
+  ancestorPids,
+  nativeActionsDocumentation,
+  type TypeTextOptions,
+} from "./native-actions.js";
 import { createSystemUI, systemUIDocumentation } from "./system-ui.js";
 import { createTeach, teachDocumentation } from "./teach.js";
 import {
@@ -36,7 +47,23 @@ export type Output =
   | { type: "image"; data: string; mimeType: string };
 type Emit = (item: Output) => void;
 type Options = { emit?: boolean; disableDiffing?: boolean };
-type CaptureOptions = Options & { windowId?: number };
+/** Returned-image options (docs/features/perception-budget.md); the worker keeps full density. */
+type ImageOptions = {
+  scale?: number;
+  maxLongEdge?: number;
+  maxPixels?: number;
+  format?: "png" | "jpeg";
+  quality?: number;
+};
+type CaptureOptions = Options & ImageOptions & { windowId?: number };
+function imageOptions(options: ImageOptions): ImageOptions | undefined {
+  const picked = Object.fromEntries(
+    (["scale", "maxLongEdge", "maxPixels", "format", "quality"] as const)
+      .filter((key) => options[key] !== undefined)
+      .map((key) => [key, options[key]]),
+  );
+  return Object.keys(picked).length ? (picked as ImageOptions) : undefined;
+}
 type Vec2 = [number, number];
 type Element = {
   elementId: string;
@@ -68,7 +95,7 @@ type Observation = {
 type PairedObservation = Observation & {
   screenshot: {
     data: string;
-    mimeType: "image/png";
+    mimeType: "image/png" | "image/jpeg";
     windowId: number;
     pixelWidth: number;
     pixelHeight: number;
@@ -84,6 +111,9 @@ type TextObservation = Observation & {
       bounds: Box;
       pixelWidth: number;
       pixelHeight: number;
+      /** The pixel space of the request's image options (the app's screenshot space). */
+      imageWidth?: number;
+      imageHeight?: number;
     };
     lines: {
       id: string;
@@ -112,7 +142,8 @@ type ReadTextOptions = CaptureOptions & {
   minTextHeight?: number;
   timeoutMs?: number;
 };
-type ClickOptions = LeaseOptions & {
+type ActionOptions = LeaseOptions & SummaryOption;
+type ClickOptions = ActionOptions & {
   mouseButton?: "left" | "right" | "middle" | "l" | "r" | "m";
   clickCount?: number;
   key?: string;
@@ -128,18 +159,21 @@ const aliases: Record<string, string> = {
 
 export const documentation = `Computer Use: persistent JavaScript with native macOS apps.
 Start with await cua.getState() or let app = await cua.getApp("App name or bundle ID").
-App methods: getAXState({emit?, disableDiffing?}), getScreenshot({emit?, windowId?}), getAXStateAndScreenshot({emit?, disableDiffing?, windowId?}), readText({emit?, windowId?, level?, languages?, languageCorrection?, minConfidence?, region?, includeWords?, structure?, maxLines?}), click(elementIndex | [x,y] | textId, {mouseButton?, clickCount?, key?, durationMs?}), drag([x,y], [x,y]), scroll(elementIndex | [x,y], direction, pages?), selectText(index,text,{prefix?,suffix?,selectionType?}), setValue(index,value), performSecondaryAction(index,action), typeText(text), pressKey(key,{durationMs?}), paste(text,{format?:"text"|"md"|"html"}), getBlockers({emit?}) (sheets, alerts, modal windows and security/permission dialogs; actions on a blocked window throw blocked_by_modal, security UI throws security_dialog_protected and must be left to the user).
+App methods: getAXState({emit?, disableDiffing?}), getScreenshot({emit?, windowId?, ...image}), getAXStateAndScreenshot({emit?, disableDiffing?, windowId?, ...image}), zoom([x,y,w,h], {emit?, ...image}), readText({emit?, windowId?, level?, languages?, languageCorrection?, minConfidence?, region?, includeWords?, structure?, maxLines?}), click(elementIndex | [x,y] | textId, {mouseButton?, clickCount?, key?, durationMs?}), drag([x,y], [x,y]), scroll(elementIndex | [x,y], direction, pages?), selectText(index,text,{prefix?,suffix?,selectionType?}), setValue(index,value), performSecondaryAction(index,action), typeText(text), pressKey(key,{durationMs?}), paste(text,{format?:"text"|"md"|"html"}), getBlockers({emit?}) (sheets, alerts, modal windows and security/permission dialogs; actions on a blocked window throw blocked_by_modal, security UI throws security_dialog_protected and must be left to the user).
 Precise scrolling without wheel events: scrollIntoView(index), scrollTo(index, {vertical?, horizontal?}) with 0-1 fractions, scrollPage(index, direction, pages?); each returns the positions before and after. Menus: getMenu({menu?, depth?}) lists commands with shortcuts and enabled state; invokeMenu("File > Export…") presses one in the background. Background apps report window commands (Copy, Paste, Undo) disabled; pressKey uses a matching enabled menu command.
 Observations emit automatically; pass {emit:false} to read without emitting. Use nodeRepl.write(value) for other output and nodeRepl.emitImage(bytes) for images. Variables persist until js_reset.
 Native screenshot reads validate the app state and exact window around a fresh capture. If the UI changes or the tree is incomplete, no paired image is returned; read again before acting. A failed capture invalidates the previous image's coordinates.
+Image options (...image): {maxLongEdge?, maxPixels?, scale?, format?:"png"|"jpeg", quality?}; defaults 1568 px long edge, 1.15 MP, PNG, which every Claude model accepts unchanged. zoom([x,y,w,h]) returns that region of the last screenshot (in its pixels) at up to full density without capturing again; it does not change the coordinate space.
 Input defaults to background delivery: it does not raise the app or warp the real mouse. app.activate() explicitly requests foreground mode. app.background() returns to background delivery without raising or hiding windows.
-readText() runs on-device Vision OCR on a validated window capture (no image is emitted) and returns lines with ids and bounds in that capture's screenshot pixels; click(line.id) clicks its centre. OCR can misread, so verify with a fresh read.
+readText() runs on-device Vision OCR on a validated full-density window capture (no image is emitted) and returns lines with ids and bounds in the pixels of the app's screenshots (same size options); click(line.id) clicks its centre. OCR can misread, so verify with a fresh read.
 Native coordinate inputs use the latest window screenshot's pixels (window-relative points before the first screenshot); use numeric AX indices when available. Refresh the screenshot after resizing a window. Verify with getAXState after acting. App-specific unsupported operations throw; never assume a dispatch completed the user's task.
 The menu-bar item shows active/paused state and lets the user pause or stop. A separate visual cursor is click-through and never captures the hardware pointer.
 ${topologyDocumentation}
 ${systemUIDocumentation}
 ${waitDocumentation}
 ${leaseVideoDocumentation}
+${nativeActionsDocumentation}
+${activityDocumentation}
 ${workflowDocumentation}
 ${teachDocumentation}`;
 
@@ -156,6 +190,8 @@ export class NativeApp {
     windowHeight: number;
     stateSignature: string;
   };
+  /** The latest screenshot's image options: readText reports in the same pixel space. */
+  private imageOptions?: ImageOptions;
   private delivery: "background" | "foreground" = "background";
   /** The last action's foreground lease report, when it was called with {foreground:"lease"}. */
   lastLease?: LeaseReport;
@@ -216,23 +252,33 @@ export class NativeApp {
   }
   private async capture(options: CaptureOptions) {
     try {
+      const requested = imageOptions(options);
       const state = (await this.native("observe_with_screenshot", {
         app: this.identity,
         windowId: options.windowId,
+        ...(requested ? { image: requested } : {}),
       })) as unknown as PairedObservation;
       const result = state.screenshot;
-      if (typeof result?.data !== "string" || result.mimeType !== "image/png")
+      if (
+        typeof result?.data !== "string" ||
+        (result.mimeType !== "image/png" && result.mimeType !== "image/jpeg")
+      )
         throw new Error("Screenshot unavailable");
       const image = Buffer.from(result.data, "base64");
+      let info: ReturnType<typeof validateImage> | undefined;
+      try {
+        info = validateImage(image);
+      } catch {}
       if (
-        image.length < 24 ||
-        image.readUInt32BE(16) !== result.pixelWidth ||
-        image.readUInt32BE(20) !== result.pixelHeight
+        info?.mimeType !== result.mimeType ||
+        info.width !== result.pixelWidth ||
+        info.height !== result.pixelHeight
       )
         throw new Error(
           "Screenshot geometry does not match its capture metadata",
         );
       this.observed = state;
+      this.imageOptions = requested;
       this.imageSpace = {
         windowId: result.windowId,
         width: result.pixelWidth,
@@ -253,7 +299,11 @@ export class NativeApp {
   async getScreenshot(options: CaptureOptions = {}): Promise<Uint8Array> {
     const { result, bytes } = await this.capture(options);
     if (options.emit !== false)
-      this.emit({ type: "image", data: result.data, mimeType: "image/png" });
+      this.emit({
+        type: "image",
+        data: result.data,
+        mimeType: result.mimeType,
+      });
     return bytes;
   }
   async getAXStateAndScreenshot(
@@ -266,7 +316,7 @@ export class NativeApp {
         this.emit({
           type: "image",
           data: captured.result.data,
-          mimeType: "image/png",
+          mimeType: captured.result.mimeType,
         });
       return { state, screenshot: captured.bytes };
     } catch (error) {
@@ -289,6 +339,7 @@ export class NativeApp {
         ...recognition,
         app: this.identity,
         windowId,
+        ...(this.imageOptions ? { image: this.imageOptions } : {}),
         ...(region
           ? {
               imageRegion: {
@@ -307,13 +358,16 @@ export class NativeApp {
       throw error;
     }
     const capture = state.ocr.capture;
-    const sx = capture.pixelWidth / capture.bounds.width;
-    const sy = capture.pixelHeight / capture.bounds.height;
+    // Same pixel space as this app's screenshots, so coordinates never switch scale silently.
+    const width = capture.imageWidth ?? capture.pixelWidth;
+    const height = capture.imageHeight ?? capture.pixelHeight;
+    const sx = width / capture.bounds.width;
+    const sy = height / capture.bounds.height;
     this.observed = state;
     this.imageSpace = {
       windowId: capture.windowId,
-      width: capture.pixelWidth,
-      height: capture.pixelHeight,
+      width,
+      height,
       windowWidth: capture.bounds.width,
       windowHeight: capture.bounds.height,
       stateSignature: this.stateSignature(state),
@@ -384,6 +438,54 @@ export class NativeApp {
     }
     return result;
   }
+  /** A region of the last screenshot (in its pixels) at up to full density; never captures. */
+  async zoom(
+    region: [number, number, number, number],
+    options: ImageOptions & { emit?: boolean } = {},
+  ): Promise<Uint8Array> {
+    if (
+      !Array.isArray(region) ||
+      region.length !== 4 ||
+      !region.every(Number.isFinite)
+    )
+      throw new TypeError(
+        "Expected [x, y, width, height] in screenshot pixels",
+      );
+    if (!this.imageSpace)
+      throw new Error(
+        "No screenshot to zoom into. Call getScreenshot() first.",
+      );
+    const requested = imageOptions(options);
+    const result = await this.native("zoom", {
+      windowId: this.imageSpace.windowId,
+      imageRegion: {
+        x: region[0],
+        y: region[1],
+        width: region[2],
+        height: region[3],
+      },
+      imageSize: {
+        width: this.imageSpace.width,
+        height: this.imageSpace.height,
+      },
+      ...(requested ? { image: requested } : {}),
+    });
+    if (typeof result.data !== "string" || typeof result.mimeType !== "string")
+      throw new Error("Zoom image unavailable");
+    if (options.emit !== false) {
+      this.emit({
+        type: "image",
+        data: result.data,
+        mimeType: result.mimeType,
+      });
+      if (result.actedSince)
+        this.emit({
+          type: "text",
+          text: "[Zoomed pixels predate the last action; take a new screenshot before relying on them.]",
+        });
+    }
+    return new Uint8Array(Buffer.from(result.data, "base64"));
+  }
   private textPoint(id: string): Vec2 {
     const point = this.textSpace?.points.get(id);
     if (!point)
@@ -410,14 +512,17 @@ export class NativeApp {
       throw new Error(
         "The last capture was not validated. Read fresh state before acting.",
       );
-    if (this.requiresFreshScreenshot && (args.relativePoint || args.relativeTo))
+    if (
+      this.requiresFreshScreenshot &&
+      (args.relativePoint || args.relativeTo || args.relativePoints)
+    )
       throw new Error(
         "The previous screenshot was invalidated. Get a fresh screenshot before coordinate input.",
       );
     const before = this.observed;
     const current = await this.observe(false);
     const converted = { ...args };
-    if (args.relativePoint || args.relativeTo) {
+    if (args.relativePoint || args.relativeTo || args.relativePoints) {
       const window = this.imageSpace
         ? current.windows.find(
             (window) => window.windowId === this.imageSpace?.windowId,
@@ -465,6 +570,10 @@ export class NativeApp {
         converted.to_x = x;
         converted.to_y = y;
         delete converted.relativeTo;
+      }
+      if (args.relativePoints) {
+        converted.points = (args.relativePoints as unknown[]).map(point);
+        delete converted.relativePoints;
       }
     }
     const checkedId = args.elementId ?? args.targetElementId;
@@ -515,33 +624,90 @@ export class NativeApp {
     return JSON.stringify([state.app, state.elements, state.windows]);
   }
   click(
-    target: number | Vec2 | string,
+    target: number | Vec2 | string | { focused: true },
     options: ClickOptions = {},
   ): Promise<void> {
     return this.action("click", {
-      ...this.target(
-        typeof target === "string" ? this.textPoint(target) : target,
-      ),
+      ...(typeof target === "object" && !Array.isArray(target)
+        ? { target: "focused" }
+        : this.target(
+            typeof target === "string" ? this.textPoint(target) : target,
+          )),
       button:
         aliases[options.mouseButton ?? ""] ?? options.mouseButton ?? "left",
       count: options.clickCount ?? 1,
       key: options.key,
       durationMs: options.durationMs,
       ...leaseArgs(options),
+      ...summaryArg(options),
     });
   }
-  drag(from: Vec2, to: Vec2, options: LeaseOptions = {}): Promise<void> {
+  drag(
+    from: Vec2 | Vec2[],
+    to?: Vec2 | ActionOptions,
+    options: ActionOptions = {},
+  ): Promise<void> {
+    if (Array.isArray(from) && Array.isArray(from[0])) {
+      const points = from as Vec2[];
+      if (points.length < 2 || points.length > 20)
+        throw new TypeError("drag(points) needs 2 to 20 [x,y] points");
+      for (const point of points)
+        if (point.length !== 2 || !point.every(Number.isFinite))
+          throw new TypeError("Expected [x,y] points with finite coordinates");
+      const pointOptions = (to as ActionOptions | undefined) ?? options;
+      return this.action("drag", {
+        relativePoints: points,
+        ...leaseArgs(pointOptions),
+        ...summaryArg(pointOptions),
+      });
+    }
     return this.action("drag", {
-      ...this.target(from),
+      ...this.target(from as Vec2),
       relativeTo: to,
       ...leaseArgs(options),
+      ...summaryArg(options),
+    });
+  }
+  /** Hover: per-process mouse moves only; returns the windows that appeared (tool tips). */
+  async hover(
+    target: number | Vec2,
+    options: LeaseOptions & { durationMs?: number } = {},
+  ): Promise<Record<string, unknown>> {
+    const result = await this.actionResult("move", {
+      ...this.target(target),
+      durationMs: options.durationMs,
+      ...leaseArgs(options),
+    });
+    return result.hover as Record<string, unknown>;
+  }
+  /** Opens a context menu in the background, lists it, chooses path or closes it. */
+  async contextMenu(
+    target: number | Vec2,
+    options: { path?: string | string[]; method?: string } = {},
+  ): Promise<Record<string, unknown>> {
+    const result = await this.actionResult("context_menu", {
+      ...this.target(target),
+      menuMethod: options.method,
+      path: options.path === undefined ? undefined : menuPath(options.path),
+    });
+    return result.contextMenu as Record<string, unknown>;
+  }
+  /** Quits the app through its own Quit command; force discards unsaved work. */
+  quit(
+    options: { force?: boolean; timeoutMs?: number } = {},
+  ): Promise<Record<string, unknown>> {
+    return this.native("quit_app", {
+      app: this.identity,
+      force: options.force,
+      timeoutMs: options.timeoutMs,
+      protectedPids: ancestorPids(),
     });
   }
   scroll(
     target: number | Vec2,
     direction: string,
     pages = 1,
-    options: LeaseOptions = {},
+    options: ActionOptions = {},
   ): Promise<void> {
     if (typeof pages !== "number" || !Number.isFinite(pages) || pages <= 0)
       throw new TypeError(
@@ -564,12 +730,13 @@ export class NativeApp {
       direction: normalized,
       amount: Math.max(1, Math.round((dimension ?? 500) * pages)),
       ...leaseArgs(options),
+      ...summaryArg(options),
     });
   }
   selectText(
     index: number,
     text: string,
-    options: {
+    options: SummaryOption & {
       prefix?: string;
       suffix?: string;
       selectionType?: "text" | "cursor_before" | "cursor_after";
@@ -581,35 +748,69 @@ export class NativeApp {
       prefix: options.prefix,
       suffix: options.suffix,
       selection: options.selectionType ?? "text",
+      ...summaryArg(options),
     });
   }
-  setValue(index: number, value: string): Promise<void> {
-    return this.action("set_value", { ...this.target(index), text: value });
+  setValue(
+    index: number,
+    value: string,
+    options: SummaryOption = {},
+  ): Promise<void> {
+    return this.action("set_value", {
+      ...this.target(index),
+      text: value,
+      ...summaryArg(options),
+    });
   }
-  performSecondaryAction(index: number, action: string): Promise<void> {
-    return this.action("secondary_action", { ...this.target(index), action });
+  performSecondaryAction(
+    index: number,
+    action: string,
+    options: SummaryOption = {},
+  ): Promise<void> {
+    return this.action("secondary_action", {
+      ...this.target(index),
+      action,
+      ...summaryArg(options),
+    });
   }
-  typeText(text: string, options: LeaseOptions = {}): Promise<void> {
-    return this.action("type_text", { text, ...leaseArgs(options) });
+  async typeText(
+    text: string,
+    options: ActionOptions & TypeTextOptions = {},
+  ): Promise<Record<string, unknown> | undefined> {
+    const { foreground, leaseIdleMs, leaseTimeoutMs, summary, ...typing } =
+      options;
+    const result = await this.actionResult("type_text", {
+      text,
+      ...typing,
+      ...leaseArgs({ foreground, leaseIdleMs, leaseTimeoutMs }),
+      ...summaryArg({ summary }),
+    });
+    const { typing: route, replaced, substitutions, focusedTarget } = result;
+    return route || replaced || substitutions || focusedTarget
+      ? { typing: route, replaced, substitutions, focusedTarget }
+      : undefined;
   }
   pressKey(
     key: string,
-    options: LeaseOptions & { durationMs?: number } = {},
+    options: ActionOptions & { durationMs?: number; target?: "focused" } = {},
   ): Promise<void> {
     return this.action("press_key", {
       key,
       durationMs: options.durationMs,
+      target: options.target,
       ...leaseArgs(options),
+      ...summaryArg(options),
     });
   }
   paste(
     text: string,
-    options: LeaseOptions & { format?: "text" | "md" | "html" } = {},
+    options: ActionOptions & { format?: "text" | "md" | "html" } = {},
   ): Promise<void> {
     return this.action("paste", {
       text,
       format: options.format ?? "text",
       ...leaseArgs(options),
+      ...summaryArg(options),
     });
   }
   /**
@@ -622,20 +823,26 @@ export class NativeApp {
   /** Session video of one of this app's windows; see macos_record. */
   record(
     action: "start" | "stop" | "status",
-    options: RecordOptions = {},
+    options: RecordOptions & SummaryOption = {},
   ): Promise<Record<string, unknown>> {
-    return this.native("record", recordArgs(action, this.identity, options));
+    const { summary, ...rest } = options;
+    return this.native("record", {
+      ...recordArgs(action, this.identity, rest),
+      ...summaryArg({ summary }),
+    });
   }
   /** Accessibility scrolling (no wheel events); returns positions before and after. */
   scrollIntoView(
     index: number,
-    options: { strategy?: (typeof scrollStrategies)[number] } = {},
+    options: SummaryOption & {
+      strategy?: (typeof scrollStrategies)[number];
+    } = {},
   ): Promise<Record<string, unknown>> {
     return this.preciseScroll(index, { mode: "reveal", ...options });
   }
   scrollTo(
     index: number,
-    position: { vertical?: number; horizontal?: number },
+    position: SummaryOption & { vertical?: number; horizontal?: number },
   ): Promise<Record<string, unknown>> {
     return this.preciseScroll(index, { mode: "position", ...position });
   }
@@ -643,11 +850,13 @@ export class NativeApp {
     index: number,
     direction: string,
     pages = 1,
+    options: SummaryOption = {},
   ): Promise<Record<string, unknown>> {
     return this.preciseScroll(index, {
       mode: "page",
       direction: aliases[direction] ?? direction,
       pages,
+      ...summaryArg(options),
     });
   }
   private async preciseScroll(
@@ -674,9 +883,13 @@ export class NativeApp {
     if (options.emit !== false) this.emit({ type: "text", text });
     return text;
   }
-  async invokeMenu(path: string | string[]): Promise<Record<string, unknown>> {
+  async invokeMenu(
+    path: string | string[],
+    options: SummaryOption = {},
+  ): Promise<Record<string, unknown>> {
     const result = await this.actionResult("menu_invoke", {
       path: menuPath(path),
+      ...summaryArg(options),
     });
     return result.menu as Record<string, unknown>;
   }
@@ -689,8 +902,11 @@ export class NativeApp {
       this.emit({ type: "text", text: formatBlockers(report) });
     return report.blockers;
   }
-  async activate(): Promise<void> {
-    await this.native("activate_app", { app: this.identity });
+  async activate(options: SummaryOption = {}): Promise<void> {
+    await this.native("activate_app", {
+      app: this.identity,
+      ...summaryArg(options),
+    });
     this.delivery = "foreground";
   }
   background(): void {
@@ -723,9 +939,12 @@ export class NativeApp {
   private async window(
     operation: WindowOperation,
     args: Record<string, unknown> = {},
-    target: WindowTarget = {},
+    target: WindowTarget & SummaryOption = {},
   ): Promise<Record<string, unknown>> {
-    const request = windowRequest(this.identity, operation, args, target);
+    const request = {
+      ...windowRequest(this.identity, operation, args, target),
+      ...summaryArg(target),
+    };
     try {
       return await this.native("window", request);
     } finally {
@@ -745,20 +964,23 @@ export class NativeApp {
   }
   setWindowFrame(
     frame: { x?: number; y?: number; width?: number; height?: number },
-    target: WindowTarget = {},
+    target: WindowTarget & SummaryOption = {},
   ) {
     return this.window("set_frame", frame, target);
   }
-  moveWindowToAgentDisplay(target: WindowTarget = {}) {
+  moveWindowToAgentDisplay(target: WindowTarget & SummaryOption = {}) {
     return this.window("move_to_agent_display", {}, target);
   }
-  moveWindowToDisplay(displayId: number, target: WindowTarget = {}) {
+  moveWindowToDisplay(
+    displayId: number,
+    target: WindowTarget & SummaryOption = {},
+  ) {
     return this.window("move_to_display", { displayId }, target);
   }
-  minimizeWindow(target: WindowTarget = {}) {
+  minimizeWindow(target: WindowTarget & SummaryOption = {}) {
     return this.window("minimize", {}, target);
   }
-  unminimizeWindow(target: WindowTarget = {}) {
+  unminimizeWindow(target: WindowTarget & SummaryOption = {}) {
     return this.window("unminimize", {}, target);
   }
   enterFullScreen(target: WindowTarget & { allowSpaceSwitch?: boolean } = {}) {
@@ -775,10 +997,10 @@ export class NativeApp {
       target,
     );
   }
-  raiseWindow(target: WindowTarget = {}) {
+  raiseWindow(target: WindowTarget & SummaryOption = {}) {
     return this.window("raise", {}, target);
   }
-  closeWindow(target: WindowTarget = {}) {
+  closeWindow(target: WindowTarget & SummaryOption = {}) {
     return this.window("close", {}, target);
   }
 }
@@ -882,6 +1104,20 @@ export function createCua(native: NativeCall, emit: Emit, scope?: CellScope) {
     },
     async initialize() {
       return this.getState();
+    },
+    /** This session's own recent activity timeline entries (metadata only). */
+    async getActivity(options: { limit?: number; emit?: boolean } = {}) {
+      const result = await native("activity", {
+        operation: "list",
+        limit: options.limit ?? 50,
+      });
+      if (options.emit !== false)
+        emit({ type: "text", text: JSON.stringify(result.entries) });
+      return result.entries as Record<string, unknown>[];
+    },
+    /** Keep the display on for the current task, only when the user's menu policy allows it. */
+    keepDisplayAwake(on = true) {
+      return native("keep_awake", { display: on });
     },
     async rewriteDocumentation() {
       emit({ type: "text", text: documentation });

@@ -1,0 +1,1275 @@
+// Repeat: bun run build && "$HOME/Library/Application Support/macos-computer-use/e2e-lock.sh" bun e2e/native-actions.ts
+// Typing safeguards, focused targets, drag paths, hover, context menus and quitting through the
+// real MCP server and an isolated worker daemon, against e2e/NativeActionsFixture.swift
+// (docs/features/native-actions.md). Background only: nothing is activated. Preference writes
+// touch only the fixture's own domain. Writes artifacts/native-actions-<timestamp>/result.json.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, readdirSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { resolve } from "node:path";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { queryWorker } from "../src/native.js";
+import {
+  assertUserFocusKept,
+  type BackgroundApp,
+  type FrontmostApp,
+  foregroundSkipReason,
+  frontmostApp,
+  launchInBackground,
+} from "./focus-guard.js";
+import { stageTestWorker } from "./test-worker.js";
+
+const root = resolve(import.meta.dir, "..");
+const dir = resolve(
+  root,
+  `artifacts/native-actions-${new Date().toISOString().replace(/[:.]/g, "-")}`,
+);
+await mkdir(dir, { recursive: true });
+const socketDir = await mkdtemp(resolve(tmpdir(), "nat-"));
+const socket = resolve(socketDir, "w.sock");
+const workerApp = await stageTestWorker(root);
+const fixtureApp = resolve(root, "build/Native Actions Fixture.app");
+const domain = "dev.novnski.macos-computer-use.fixture.native-actions";
+const journalDir = resolve(
+  homedir(),
+  "Library/Application Support/macos-computer-use/substitutions",
+);
+const statePath = resolve(dir, "fixture-state.json");
+
+await mkdir(`${fixtureApp}/Contents/MacOS`, { recursive: true });
+await writeFile(
+  `${fixtureApp}/Contents/Info.plist`,
+  `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${domain}</string><key>CFBundleName</key><string>Native Actions Fixture</string><key>CFBundleExecutable</key><string>native-actions-fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
+);
+execFileSync(
+  "xcrun",
+  [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "-framework",
+    "AppKit",
+    "-framework",
+    "WebKit",
+    "e2e/NativeActionsFixture.swift",
+    "-o",
+    `${fixtureApp}/Contents/MacOS/native-actions-fixture`,
+  ],
+  { cwd: root, stdio: "pipe" },
+);
+execFileSync("codesign", ["--force", "--sign", "-", fixtureApp]);
+
+type Element = {
+  elementId: string;
+  role: string;
+  title: string;
+  value: string;
+  description: string;
+  actions: string[];
+  bounds?: { x: number; y: number; width: number; height: number };
+};
+type Observation = { observationId: string; elements: Element[] };
+type FixtureEvent = Record<string, unknown> & {
+  kind: string;
+  active: boolean;
+  t: number;
+};
+type FixtureState = {
+  pid: number;
+  role: string;
+  active: boolean;
+  events: FixtureEvent[];
+  alertShown: boolean;
+  follow: string;
+  explicit: string;
+  field: string;
+  prefilled: string;
+  canvasKeys: string;
+  secureUnchanged: boolean;
+  followFlags: Record<string, boolean>;
+  explicitFlags: Record<string, boolean>;
+  freshViewFlags: Record<string, boolean>;
+  spellChecker: Record<string, boolean>;
+  web: { ta?: string; ce?: string; hovered?: boolean; focused?: string };
+};
+type Reply = {
+  ok: boolean;
+  data?: Record<string, unknown>;
+  error?: {
+    code: string;
+    message: string;
+    details?: Record<string, unknown>;
+  };
+};
+
+const checks: {
+  name: string;
+  ok: boolean;
+  detail?: unknown;
+  error?: string;
+}[] = [];
+const calls: Record<string, unknown>[] = [];
+const substitutionTable: Record<string, unknown>[] = [];
+const hoverTable: Record<string, unknown>[] = [];
+const contextMenuTable: Record<string, unknown>[] = [];
+const unverified: string[] = [];
+async function check(name: string, body: () => Promise<unknown>) {
+  try {
+    checks.push({ name, ok: true, detail: await body() });
+  } catch (error) {
+    checks.push({
+      name,
+      ok: false,
+      error:
+        error instanceof Error ? (error.stack ?? error.message) : String(error),
+    });
+  }
+}
+const statePaths = new Map<string, string>([["main", statePath]]);
+const state = async (which = "main"): Promise<FixtureState> =>
+  JSON.parse(await readFile(statePaths.get(which) ?? statePath, "utf8"));
+async function until<T>(
+  read: () => Promise<T>,
+  matches: (value: T) => boolean,
+  label: string,
+  ms = 5000,
+): Promise<T> {
+  const end = Date.now() + ms;
+  let value = await read();
+  while (!matches(value)) {
+    if (Date.now() > end)
+      throw new Error(
+        `Timed out: ${label}: ${JSON.stringify(value).slice(0, 2000)}`,
+      );
+    await Bun.sleep(50);
+    value = await read();
+  }
+  return value;
+}
+const fixtureCommand = async (text: string, which = "main") => {
+  await writeFile(`${statePaths.get(which) ?? statePath}.cmd`, text);
+  await Bun.sleep(350);
+};
+
+/** The fixture domain's substitution keys exactly as stored ("absent" when not set). */
+const watchedKeys = [
+  "NSAutomaticSpellingCorrectionEnabled",
+  "NSAutomaticTextReplacementEnabled",
+  "NSAutomaticQuoteSubstitutionEnabled",
+  "NSAutomaticDashSubstitutionEnabled",
+  "NSAutomaticPeriodSubstitutionEnabled",
+  "NSAutomaticCapitalizationEnabled",
+  "WebAutomaticSpellingCorrectionEnabled",
+  "WebAutomaticTextReplacementEnabled",
+  "WebAutomaticQuoteSubstitutionEnabled",
+  "WebAutomaticDashSubstitutionEnabled",
+  "WebContinuousSpellCheckingEnabled",
+];
+function domainState(): Record<string, unknown> {
+  let stored: Record<string, unknown> = {};
+  try {
+    const xml = execFileSync("defaults", ["export", domain, "-"]);
+    stored = JSON.parse(
+      execFileSync("plutil", ["-convert", "json", "-o", "-", "-"], {
+        input: xml,
+        encoding: "utf8",
+      }),
+    );
+  } catch {}
+  return Object.fromEntries(
+    watchedKeys.map((key) => [key, key in stored ? stored[key] : "absent"]),
+  );
+}
+const journals = () =>
+  existsSync(journalDir)
+    ? readdirSync(journalDir).filter(
+        (name) => name.startsWith(`${domain}-`) && name.endsWith(".json"),
+      )
+    : [];
+/** Removes the fixture's own preference domain (absent is fine). */
+function deleteFixtureDomain() {
+  try {
+    execFileSync("defaults", ["delete", domain], { stdio: "ignore" });
+  } catch {}
+}
+/** The user's settings for this fixture: everything on, one integer, one key absent. */
+function writeFixturePreferences() {
+  deleteFixtureDomain();
+  for (const key of watchedKeys.filter(
+    (key) =>
+      key !== "NSAutomaticPeriodSubstitutionEnabled" &&
+      key !== "NSAutomaticCapitalizationEnabled",
+  ))
+    execFileSync("defaults", ["write", domain, key, "-bool", "true"]);
+  execFileSync("defaults", [
+    "write",
+    domain,
+    "NSAutomaticCapitalizationEnabled",
+    "-int",
+    "1",
+  ]);
+}
+const prior = () => {
+  const value = domainState();
+  assert.equal(value.NSAutomaticPeriodSubstitutionEnabled, "absent");
+  assert.equal(value.NSAutomaticCapitalizationEnabled, 1);
+  return value;
+};
+
+const client = new Client({ name: "native-actions-e2e", version: "0.1.0" });
+const transport = new StdioClientTransport({
+  command: process.execPath,
+  args: [resolve(root, "dist/server.js")],
+  stderr: "pipe",
+  env: {
+    ...process.env,
+    MACOS_COMPUTER_USE_APP_PATH: workerApp,
+    MACOS_COMPUTER_USE_SOCKET_PATH: socket,
+    MACOS_COMPUTER_USE_WORKER_MODE: "daemon",
+  } as Record<string, string>,
+});
+async function call(name: string, args: Record<string, unknown> = {}) {
+  const result = await client.callTool({ name, arguments: args });
+  const reply = (result.structuredContent as Reply | undefined) ?? {
+    ok: !result.isError,
+    data: { content: result.content },
+  };
+  calls.push({
+    name,
+    args: {
+      ...args,
+      text:
+        typeof args.text === "string" ? `${args.text.length} chars` : undefined,
+    },
+    ok: reply.ok,
+    error: reply.error && {
+      code: reply.error.code,
+      message: reply.error.message,
+    },
+  });
+  return reply;
+}
+async function ok(name: string, args: Record<string, unknown> = {}) {
+  const reply = await call(name, args);
+  assert.equal(reply.ok, true, JSON.stringify(reply.error ?? reply));
+  return reply.data ?? {};
+}
+async function refused(
+  name: string,
+  args: Record<string, unknown>,
+  code: string,
+) {
+  const reply = await call(name, args);
+  assert.equal(reply.ok, false, `expected ${code}, got success`);
+  assert.equal(reply.error?.code, code, JSON.stringify(reply.error));
+  return reply.error;
+}
+
+let fixture: BackgroundApp | undefined;
+const extraApps: BackgroundApp[] = [];
+let passed = false;
+let blocked: string | undefined;
+let baseline: Record<string, unknown> = {};
+const userFront: FrontmostApp = frontmostApp();
+const focusRecords: Record<string, unknown>[] = [];
+async function focusKept(section: string) {
+  await check(`user focus kept after ${section}`, async () => {
+    const result = assertUserFocusKept(userFront, section);
+    focusRecords.push({ section, ...result });
+    return result;
+  });
+}
+const started = Date.now();
+const app = () => String(fixture?.pid ?? 0);
+const observe = async (identity = app()) =>
+  (await ok("macos_observe", { app: identity })) as unknown as Observation;
+function find(o: Observation, label: string, role?: string) {
+  const found = o.elements.find(
+    (item) =>
+      (item.description === label || item.title === label) &&
+      (role === undefined || item.role === role),
+  );
+  assert.ok(found, `missing ${label}`);
+  return found;
+}
+const center = (item: Element) => {
+  assert.ok(item.bounds, `no bounds for ${item.description || item.title}`);
+  return {
+    x: item.bounds.x + item.bounds.width / 2,
+    y: item.bounds.y + item.bounds.height / 2,
+  };
+};
+const eventsSince = async (t: number, kinds?: string[]) =>
+  (await state()).events.filter(
+    (event) => event.t > t && (!kinds || kinds.includes(event.kind)),
+  );
+const fixtureTime = async () => {
+  const events = (await state()).events;
+  return events.length ? Math.max(...events.map((event) => event.t)) : 0;
+};
+const workerPid = async () => Number((await ok("macos_permissions")).pid);
+function killWorker(pid: number, signal: NodeJS.Signals = "SIGKILL") {
+  const command = execFileSync("ps", ["-p", String(pid), "-o", "command="], {
+    encoding: "utf8",
+  });
+  // Only the staged test worker, never an installed or another session's worker.
+  assert.ok(command.includes(workerApp), `refusing to signal ${command}`);
+  process.kill(pid, signal);
+}
+
+// Text that each substitution would change: smart quotes, dash, autocorrect, Text Replacement.
+const probeText = '"Hi" -- teh zqx ';
+function classify(text: string | undefined) {
+  const value = text ?? "";
+  return {
+    smartQuotes: /[“”]/.test(value),
+    dash: /[—–]/.test(value),
+    autocorrect: /\bthe\b/.test(value) && !/\bteh\b/.test(value),
+    replacement: value.includes("zebra quartz"),
+  };
+}
+const fieldValue = (s: FixtureState, field: string) =>
+  field === "follow"
+    ? s.follow
+    : field === "explicit"
+      ? s.explicit
+      : field === "field"
+        ? s.field
+        : field === "web-ta"
+          ? s.web.ta
+          : s.web.ce;
+
+try {
+  writeFixturePreferences();
+  await client.connect(transport);
+  const permissions = await ok("macos_permissions");
+  if (permissions.accessibility !== true) {
+    blocked =
+      "The isolated build worker has no Accessibility grant; UI verification blocked.";
+    throw new Error(blocked);
+  }
+  fixture = await launchInBackground(
+    fixtureApp,
+    [statePath, "main"],
+    async () => {
+      const pid = (await state()).pid;
+      return pid > 0 ? pid : undefined;
+    },
+  );
+  await until(state, (s) => s.web?.ta !== undefined, "web view loaded", 10000);
+  await Bun.sleep(500);
+  await focusKept("fixture launch");
+  baseline = await ok("macos_permissions");
+  const userPrior = prior();
+  checks.push({
+    name: "fixture launched in the background with its own substitution settings",
+    ok: baseline.frontmostPid !== fixture.pid && !(await state()).active,
+    detail: { userPrior, flags: (await state()).followFlags },
+  });
+
+  // ---- 1. Substitution matrix: field × route × disableSubstitutions ----
+  for (const field of ["follow", "explicit", "field", "web-ta", "web-ce"])
+    for (const route of ["accessibility", "keys", "value"])
+      for (const protect of [false, true])
+        await check(
+          `substitutions ${field} ${route} disableSubstitutions=${protect}`,
+          async () => {
+            await fixtureCommand("clear");
+            await fixtureCommand(`focus ${field}`);
+            if (field.startsWith("web-"))
+              await until(
+                state,
+                (s) => s.web.focused === (field === "web-ta" ? "ta" : "ce"),
+                "web focus",
+              );
+            const o = await observe();
+            const reply = await call("macos_type_text", {
+              observationId: o.observationId,
+              text: probeText,
+              textRoute: route,
+              disableSubstitutions: protect,
+            });
+            await Bun.sleep(700);
+            const s = await state();
+            const value = fieldValue(s, field);
+            const found = classify(value);
+            const changed = value !== probeText;
+            const after = domainState();
+            const context = s.events.find(
+              (event) => event.kind === "insert_context",
+            );
+            const row = {
+              field,
+              route,
+              disableSubstitutions: protect,
+              ok: reply.ok,
+              error: reply.error?.code,
+              value,
+              ...(field.startsWith("web-") ? { web: s.web } : {}),
+              ...found,
+              typing: reply.data?.typing ?? reply.error?.details?.typing,
+              difference: reply.error?.details?.difference,
+              appSawDuringInsert: context && {
+                viewFlags: context.viewFlags,
+                freshViewFlags: context.freshViewFlags,
+                spellChecker: context.spellChecker,
+              },
+              suspension:
+                reply.data?.substitutions ??
+                reply.error?.details?.substitutions,
+              restoredExactly:
+                JSON.stringify(after) === JSON.stringify(userPrior),
+            };
+            substitutionTable.push(row);
+            // The domain is back exactly as the user had it after every call.
+            assert.deepEqual(after, userPrior);
+            assert.equal(journals().length, 0, "journal left behind");
+            if (!protect) return row;
+            // With disableSubstitutions the tool never claims text it did not produce.
+            if (reply.ok) assert.equal(value, probeText, JSON.stringify(row));
+            else if (value === undefined || value === "")
+              assert.ok(reply.error, JSON.stringify(row));
+            else if (changed)
+              assert.equal(reply.error?.code, "substitutions_applied");
+            return row;
+          },
+        );
+  await focusKept("substitution matrix");
+
+  // ---- 2. Restoration after a concurrent user change, a worker kill and an owner kill ----
+  await check(
+    "a key the user changes during the suspension is preserved",
+    async () => {
+      await fixtureCommand("clear");
+      await fixtureCommand("focus follow");
+      await fixtureCommand("stall 2500");
+      const o = await observe();
+      const pending = call("macos_type_text", {
+        observationId: o.observationId,
+        text: "abc",
+        disableSubstitutions: true,
+      });
+      await until(
+        async () => domainState(),
+        (d) => d.NSAutomaticQuoteSubstitutionEnabled === false,
+        "suspension visible",
+      );
+      execFileSync("defaults", [
+        "write",
+        domain,
+        "NSAutomaticDashSubstitutionEnabled",
+        "-int",
+        "2",
+      ]);
+      const reply = await pending;
+      const after = domainState();
+      const restoration = (
+        (reply.data?.substitutions ?? reply.error?.details?.substitutions) as
+          | { restoration?: { keys?: Record<string, string> } }
+          | undefined
+      )?.restoration;
+      assert.equal(after.NSAutomaticDashSubstitutionEnabled, 2);
+      assert.equal(
+        restoration?.keys?.NSAutomaticDashSubstitutionEnabled,
+        "preserved_user_change",
+      );
+      assert.deepEqual(
+        { ...after, NSAutomaticDashSubstitutionEnabled: true },
+        userPrior,
+      );
+      execFileSync("defaults", [
+        "write",
+        domain,
+        "NSAutomaticDashSubstitutionEnabled",
+        "-bool",
+        "true",
+      ]);
+      assert.deepEqual(domainState(), userPrior);
+      return { restoration, reply: reply.ok ? "ok" : reply.error?.code };
+    },
+  );
+
+  await check(
+    "worker killed mid-type: the owner restores the settings",
+    async () => {
+      await fixtureCommand("clear");
+      await fixtureCommand("focus follow");
+      await fixtureCommand("stall 4000");
+      const pid = await workerPid();
+      const o = await observe();
+      const pending = call("macos_type_text", {
+        observationId: o.observationId,
+        text: "killed",
+        disableSubstitutions: true,
+      }).catch((error) => ({ ok: false, error: { code: String(error) } }));
+      await until(
+        async () => domainState(),
+        (d) => d.NSAutomaticQuoteSubstitutionEnabled === false,
+        "suspension visible",
+      );
+      const suspended = domainState();
+      const journal = journals();
+      const killedAt = Date.now();
+      killWorker(pid);
+      const restored = await until(
+        async () => domainState(),
+        (d) => JSON.stringify(d) === JSON.stringify(userPrior),
+        "restored after the worker was killed",
+        5000,
+      );
+      const restoredMs = Date.now() - killedAt;
+      await until(
+        async () => journals(),
+        (j) => j.length === 0,
+        "journal removed",
+      );
+      const reply = (await pending) as Reply;
+      assert.equal(reply.ok, false, "a killed worker must not report success");
+      await Bun.sleep(4200);
+      const newPid = await workerPid();
+      assert.notEqual(newPid, pid);
+      return {
+        suspended,
+        journal,
+        restored,
+        restoredMs,
+        reply: reply.error,
+        newPid,
+      };
+    },
+  );
+
+  await check(
+    "worker and owner killed: the next worker launch restores from the journal",
+    async () => {
+      await fixtureCommand("clear");
+      await fixtureCommand("focus follow");
+      await fixtureCommand("stall 4000");
+      const pid = await workerPid();
+      const o = await observe();
+      const pending = call("macos_type_text", {
+        observationId: o.observationId,
+        text: "both",
+        disableSubstitutions: true,
+      }).catch((error) => ({ ok: false, error: { code: String(error) } }));
+      await until(
+        async () => domainState(),
+        (d) => d.NSAutomaticQuoteSubstitutionEnabled === false,
+        "suspension visible",
+      );
+      const [name] = await until(
+        async () => journals(),
+        (j) => j.length === 1,
+        "journal",
+      );
+      const owner = Number(
+        name.slice(domain.length + 1).replace(/\.json$/, ""),
+      );
+      const ownerCommand = execFileSync(
+        "ps",
+        ["-p", String(owner), "-o", "command="],
+        {
+          encoding: "utf8",
+        },
+      );
+      assert.ok(ownerCommand.includes("--substitution-guard"), ownerCommand);
+      // The owner first (it cannot restore after SIGKILL), then the worker, still blocked in
+      // the stalled insert, before it can react.
+      process.kill(owner, "SIGKILL");
+      killWorker(pid);
+      await Bun.sleep(500);
+      const stranded = domainState();
+      assert.equal(stranded.NSAutomaticQuoteSubstitutionEnabled, false);
+      assert.equal(journals().length, 1);
+      await pending;
+      await Bun.sleep(4200);
+      // Any request starts a new worker, which recovers abandoned journals at launch.
+      const newPid = await workerPid();
+      const restored = await until(
+        async () => domainState(),
+        (d) => JSON.stringify(d) === JSON.stringify(userPrior),
+        "restored by the next worker launch",
+      );
+      assert.equal(journals().length, 0);
+      return { owner, stranded, restored, newPid };
+    },
+  );
+  await focusKept("restoration");
+
+  // ---- 3. Replace mode and the overwrite guard ----
+  await check(
+    "replace refuses a non-empty field and returns its text",
+    async () => {
+      await fixtureCommand("clear");
+      await fixtureCommand("focus prefilled");
+      const o = await observe();
+      const error = await refused(
+        "macos_type_text",
+        { observationId: o.observationId, text: "New", mode: "replace" },
+        "would_replace_content",
+      );
+      assert.equal(error?.details?.previousText, "Keep this text");
+      await Bun.sleep(300);
+      assert.equal((await state()).prefilled, "Keep this text");
+      return error?.details;
+    },
+  );
+  await check("replace with overwrite returns the previous text", async () => {
+    await fixtureCommand("focus prefilled");
+    const o = await observe();
+    const data = await ok("macos_type_text", {
+      observationId: o.observationId,
+      text: "New",
+      mode: "replace",
+      overwrite: true,
+    });
+    const replaced = data.replaced as Record<string, unknown>;
+    assert.equal(replaced.previousText, "Keep this text");
+    assert.equal(replaced.previousTruncated, false);
+    await until(state, (s) => s.prefilled === "New", "replaced");
+    return data;
+  });
+  await check("replace on an empty field needs no overwrite", async () => {
+    await fixtureCommand("clear");
+    await fixtureCommand("focus field");
+    const o = await observe();
+    const data = await ok("macos_type_text", {
+      observationId: o.observationId,
+      text: "fresh",
+      mode: "replace",
+    });
+    assert.equal((data.replaced as Record<string, unknown>).previousText, "");
+    await until(state, (s) => s.field === "fresh", "typed");
+    return data;
+  });
+  await check(
+    "replace returns at most 500 characters of long content",
+    async () => {
+      await fixtureCommand("clear");
+      await fixtureCommand("fill follow 600");
+      await fixtureCommand("focus follow");
+      const o = await observe();
+      const data = await ok("macos_type_text", {
+        observationId: o.observationId,
+        text: "short",
+        mode: "replace",
+        overwrite: true,
+      });
+      const replaced = data.replaced as Record<string, unknown>;
+      assert.equal(String(replaced.previousText).length, 500);
+      assert.equal(replaced.previousLength, 600);
+      assert.equal(replaced.previousTruncated, true);
+      await until(state, (s) => s.follow === "short", "replaced");
+      return {
+        previousLength: replaced.previousLength,
+        truncated: replaced.previousTruncated,
+      };
+    },
+  );
+  await check("replace in a WebKit textarea", async () => {
+    await fixtureCommand("clear");
+    await fixtureCommand("fill web-ta 12");
+    await fixtureCommand("focus web-ta");
+    const o = await observe();
+    const reply = await call("macos_type_text", {
+      observationId: o.observationId,
+      text: "web new",
+      mode: "replace",
+      overwrite: true,
+    });
+    await Bun.sleep(500);
+    const s = await state();
+    return { reply: reply.ok ? reply.data : reply.error, value: s.web.ta };
+  });
+  await check("replace never touches a secure field", async () => {
+    await fixtureCommand("focus secure");
+    const o = await observe();
+    const error = await refused(
+      "macos_type_text",
+      {
+        observationId: o.observationId,
+        text: "x",
+        mode: "replace",
+        overwrite: true,
+      },
+      "secure_field",
+    );
+    assert.equal(JSON.stringify(error).includes("hunter2"), false);
+    assert.equal((await state()).secureUnchanged, true);
+    return error;
+  });
+  await focusKept("replace");
+
+  // ---- 4. target: "focused" ----
+  await check("press_key target focused reaches a canvas", async () => {
+    await fixtureCommand("clear");
+    await fixtureCommand("focus canvas");
+    const o = await observe();
+    const data = await ok("macos_press_key", {
+      observationId: o.observationId,
+      key: "k",
+      target: "focused",
+    });
+    assert.equal(
+      (data.focusedTarget as Record<string, unknown>).role,
+      "AXLayoutArea",
+    );
+    await until(state, (s) => s.canvasKeys === "k", "canvas key");
+    return data.focusedTarget;
+  });
+  await check("type_text target focused types keys into a canvas", async () => {
+    await fixtureCommand("focus canvas");
+    const o = await observe();
+    const data = await ok("macos_type_text", {
+      observationId: o.observationId,
+      text: "hi",
+      target: "focused",
+    });
+    await until(state, (s) => s.canvasKeys === "khi", "canvas typing");
+    return data;
+  });
+  await check("click target focused presses the focused canvas", async () => {
+    const t = await fixtureTime();
+    await fixtureCommand("focus canvas");
+    const o = await observe();
+    const data = await ok("macos_click", {
+      observationId: o.observationId,
+      target: "focused",
+    });
+    const presses = await until(
+      () => eventsSince(t, ["canvas_press", "canvas_click"]),
+      (e) => e.length > 0,
+      "canvas press",
+    );
+    return { focusedTarget: data.focusedTarget, presses };
+  });
+  await check(
+    "target focused without a focused element is refused",
+    async () => {
+      await fixtureCommand("focus none");
+      const o = await observe();
+      return await refused(
+        "macos_press_key",
+        { observationId: o.observationId, key: "k", target: "focused" },
+        "no_focused_element",
+      );
+    },
+  );
+  await check("type_text target focused refuses a secure field", async () => {
+    await fixtureCommand("focus secure");
+    const o = await observe();
+    return await refused(
+      "macos_type_text",
+      { observationId: o.observationId, text: "x", target: "focused" },
+      "secure_field",
+    );
+  });
+
+  // ---- 5. Drag paths ----
+  await check("drag follows a multi-point path", async () => {
+    const o = await observe();
+    const pad = find(o, "Drag pad");
+    assert.ok(pad.bounds);
+    const { x, y, width, height } = pad.bounds;
+    const points = [
+      { x: x + 20, y: y + 20 },
+      { x: x + width - 20, y: y + 20 },
+      { x: x + width - 20, y: y + height - 20 },
+      { x: x + 20, y: y + height - 20 },
+      { x: x + width / 2, y: y + height / 2 },
+    ];
+    const t = await fixtureTime();
+    const data = await ok("macos_drag", {
+      observationId: o.observationId,
+      points,
+    });
+    const events = await until(
+      () =>
+        eventsSince(t, ["drag_down", "drag_move", "drag_up", "window_event"]),
+      (e) => e.some((event) => event.kind === "drag_up"),
+      "drag up",
+    );
+    const at = (event: FixtureEvent) => ({
+      x: Number(event.x),
+      y: Number(event.y),
+    });
+    const near = (a: { x: number; y: number }, b: { x: number; y: number }) =>
+      Math.hypot(a.x - b.x, a.y - b.y) < 2;
+    const down = events.find((event) => event.kind === "drag_down");
+    const up = events.find((event) => event.kind === "drag_up");
+    assert.ok(down && up);
+    assert.ok(near(at(down), points[0]), JSON.stringify(down));
+    assert.ok(near(at(up), points[4]), JSON.stringify(up));
+    for (const point of points.slice(1, 4))
+      assert.ok(
+        events.some(
+          (event) => event.kind === "drag_move" && near(at(event), point),
+        ),
+        `path missed ${JSON.stringify(point)}`,
+      );
+    assert.equal(
+      events.some((event) => event.active),
+      false,
+    );
+    return { drag: data.drag, events: events.length };
+  });
+  await check("drag path validation", async () => {
+    const o = await observe();
+    const one = await call("macos_drag", {
+      observationId: o.observationId,
+      points: [{ x: 1, y: 1 }],
+    });
+    assert.equal(one.ok, false);
+    const many = await call("macos_drag", {
+      observationId: o.observationId,
+      points: Array.from({ length: 21 }, (_, i) => ({ x: i, y: i })),
+    });
+    assert.equal(many.ok, false);
+    const pad = find(o, "Drag pad");
+    const outside = await refused(
+      "macos_drag",
+      {
+        observationId: o.observationId,
+        points: [center(pad), { x: -5000, y: -5000 }],
+      },
+      "outside_app_window",
+    );
+    assert.equal(outside?.details?.index, 1);
+    return {
+      one: one.error?.code ?? "schema",
+      many: many.error?.code ?? "schema",
+      outside,
+    };
+  });
+  await focusKept("drag");
+
+  // ---- 6. Hover ----
+  // Measurement with an explicit pointer route (the default refuses AppKit hover, below). Two
+  // passes: one run after the drag delivered no events to its first two targets.
+  for (const pass of [1, 2])
+    for (const label of [
+      "Hover always",
+      "Hover active app",
+      "Hover key window",
+      "Tool tip button",
+    ])
+      await check(`hover ${label} (pass ${pass})`, async () => {
+        await Bun.sleep(300);
+        const o = await observe();
+        const target = find(o, label);
+        const t = await fixtureTime();
+        const data = await ok("macos_move", {
+          observationId: o.observationId,
+          elementId: target.elementId,
+          durationMs: label === "Tool tip button" ? 2500 : 300,
+          pointerRoute: "pid",
+        });
+        await Bun.sleep(300);
+        const events = await eventsSince(t, [
+          "hover_enter",
+          "hover_move",
+          "hover_exit",
+        ]);
+        const delivered = (await eventsSince(t, ["window_event"])).map(
+          (event) => event.type,
+        );
+        const mine = events.filter((event) => event.view === label);
+        const hover = data.hover as Record<string, unknown>;
+        const row = {
+          pass,
+          target: label,
+          entered: mine.some((event) => event.kind === "hover_enter"),
+          moved: mine.some((event) => event.kind === "hover_move"),
+          appeared: hover.appeared,
+          help: hover.help,
+          windowEvents: delivered,
+          activeDuringHover: mine.some((event) => event.active),
+        };
+        hoverTable.push(row);
+        return row;
+      });
+  await check("hover web content", async () => {
+    const o = await observe();
+    const target = o.elements.find(
+      (item) =>
+        item.title === "Web hover" ||
+        item.value === "Web hover" ||
+        item.description === "Web hover",
+    );
+    assert.ok(target, "web hover element");
+    const t = await fixtureTime();
+    await ok("macos_move", {
+      observationId: o.observationId,
+      elementId: target.elementId,
+      durationMs: 500,
+      pointerRoute: "pid",
+    });
+    await Bun.sleep(300);
+    const delivered = (await eventsSince(t, ["window_event"])).map(
+      (event) => event.type,
+    );
+    const events = await eventsSince(t, [
+      "web_mouseover",
+      "web_mouseenter",
+      "web_mousemove",
+    ]);
+    const s = await state();
+    const row = {
+      target: "Web hover",
+      events: events.map((event) => event.kind),
+      hovered: s.web.hovered,
+      windowEvents: delivered,
+    };
+    hoverTable.push(row);
+    return row;
+  });
+  await check(
+    "background hover in an AppKit app is refused with the tool tip text",
+    async () => {
+      const o = await observe();
+      const target = find(o, "Tool tip button");
+      const t = await fixtureTime();
+      const error = await refused(
+        "macos_move",
+        { observationId: o.observationId, elementId: target.elementId },
+        "hover_requires_foreground",
+      );
+      assert.equal(error?.details?.help, "Fixture tool tip text");
+      await Bun.sleep(400);
+      assert.equal(
+        (await eventsSince(t, ["window_event"])).length,
+        0,
+        "nothing sent",
+      );
+      return error;
+    },
+  );
+  await check("hover outside the windows is refused", async () => {
+    const o = await observe();
+    return await refused(
+      "macos_move",
+      { observationId: o.observationId, x: -5000, y: -5000 },
+      "outside_app_window",
+    );
+  });
+  unverified.push(`hover through a foreground lease: ${foregroundSkipReason}`);
+  await focusKept("hover");
+
+  // ---- 7. Context menus ----
+  await check("context menu lists items and closes", async () => {
+    const o = await observe();
+    const target = find(o, "Context target");
+    const t = await fixtureTime();
+    const reply = await call("macos_context_menu", {
+      observationId: o.observationId,
+      elementId: target.elementId,
+    });
+    const events = await eventsSince(t, [
+      "menu_open",
+      "menu_close",
+      "menu_choose",
+      "menu_right_down",
+    ]);
+    const row = {
+      case: "list",
+      actions: target.actions,
+      reply: reply.ok ? reply.data?.contextMenu : reply.error,
+      events,
+    };
+    contextMenuTable.push(row);
+    assert.equal(reply.ok, true, JSON.stringify(reply.error));
+    const menu = reply.data?.contextMenu as Record<string, unknown>;
+    assert.equal(menu.closed, true);
+    assert.equal(menu.frontmostChanged, false);
+    assert.equal(menu.pointerMoved, false);
+    assert.deepEqual(
+      (menu.items as { title: string; separator?: boolean }[])
+        .filter((item) => !item.separator)
+        .map((item) => item.title),
+      ["Alpha", "Beta", "More", "Disabled"],
+    );
+    assert.equal(
+      events.some((event) => event.kind === "menu_choose"),
+      false,
+    );
+    return row;
+  });
+  await check("context menu chooses a submenu item", async () => {
+    const o = await observe();
+    const target = find(o, "Context target");
+    const t = await fixtureTime();
+    const reply = await call("macos_context_menu", {
+      observationId: o.observationId,
+      elementId: target.elementId,
+      path: ["More", "Gamma"],
+    });
+    const events = await until(
+      () => eventsSince(t, ["menu_open", "menu_close", "menu_choose"]),
+      (e) => e.some((event) => event.kind === "menu_close"),
+      "menu closed",
+    );
+    const row = {
+      case: "choose",
+      reply: reply.ok ? reply.data?.contextMenu : reply.error,
+      events,
+    };
+    contextMenuTable.push(row);
+    assert.equal(reply.ok, true, JSON.stringify(reply.error));
+    assert.ok(
+      events.some(
+        (event) => event.kind === "menu_choose" && event.item === "Gamma",
+      ),
+    );
+    assert.equal(
+      events.some((event) => event.active),
+      false,
+    );
+    return row;
+  });
+  await check("context menu refuses a disabled item and closes", async () => {
+    const o = await observe();
+    const target = find(o, "Context target");
+    await refused(
+      "macos_context_menu",
+      {
+        observationId: o.observationId,
+        elementId: target.elementId,
+        path: ["Disabled"],
+      },
+      "menu_item_disabled",
+    );
+    await Bun.sleep(300);
+    const o2 = await observe();
+    assert.equal(
+      o2.elements.some((item) => item.role === "AXMenu"),
+      false,
+    );
+    return "closed";
+  });
+  await check("context menu by right-click", async () => {
+    const o = await observe();
+    const target = find(o, "Context target");
+    const t = await fixtureTime();
+    const reply = await call("macos_context_menu", {
+      observationId: o.observationId,
+      ...center(target),
+      method: "right_click",
+      path: ["Beta"],
+    });
+    await Bun.sleep(400);
+    const events = await eventsSince(t);
+    const row = {
+      case: "right_click",
+      reply: reply.ok ? reply.data?.contextMenu : reply.error,
+      events: events.map((event) => [event.kind, event.item, event.active]),
+    };
+    contextMenuTable.push(row);
+    return row;
+  });
+  await focusKept("context menus");
+
+  // ---- 8. Quit ----
+  const quitInstance = async (which: "quit-clean" | "quit-dirty") => {
+    const path = resolve(dir, `${which}-state.json`);
+    statePaths.set(which, path);
+    const instance = await launchInBackground(
+      fixtureApp,
+      [path, which],
+      async () => {
+        const pid = (JSON.parse(await readFile(path, "utf8")) as FixtureState)
+          .pid;
+        return pid > 0 ? pid : undefined;
+      },
+    );
+    extraApps.push(instance);
+    await Bun.sleep(600);
+    return instance;
+  };
+  await check("quit a clean app", async () => {
+    const instance = await quitInstance("quit-clean");
+    const data = await ok("macos_quit_app", { app: String(instance.pid) });
+    assert.equal(data.status, "terminated");
+    assert.equal(data.forced, false);
+    assert.equal(data.method, "menu");
+    await instance.exited;
+    return data;
+  });
+  await check(
+    "quit with unsaved changes reports the save prompt and forces nothing",
+    async () => {
+      const instance = await quitInstance("quit-dirty");
+      const error = await refused(
+        "macos_quit_app",
+        { app: String(instance.pid), timeoutMs: 4000 },
+        "quit_blocked",
+      );
+      const blockers = error?.details?.blockers as {
+        kind: string;
+        buttons?: string[];
+      }[];
+      assert.ok(
+        blockers.some((item) => (item.buttons ?? []).includes("Don't Save")),
+        JSON.stringify(blockers),
+      );
+      process.kill(instance.pid, 0);
+      const s = await state("quit-dirty");
+      assert.equal(s.alertShown, true);
+      assert.equal(
+        s.events.some((event) => event.kind === "save_prompt_answer"),
+        false,
+      );
+      return {
+        blockers,
+        elapsedMs: error?.details?.elapsedMs,
+        frontmostChanged: error?.details?.frontmostChanged,
+      };
+    },
+  );
+  await check("force: true quits the app with the save prompt", async () => {
+    const instance = extraApps.at(-1);
+    assert.ok(instance);
+    const data = await ok("macos_quit_app", {
+      app: String(instance.pid),
+      force: true,
+    });
+    assert.equal(data.status, "terminated");
+    assert.equal(data.forced, true);
+    return data;
+  });
+  await check("quit refuses system UI and the worker itself", async () => {
+    const dock = await refused(
+      "macos_quit_app",
+      { app: "com.apple.dock" },
+      "app_protected",
+    );
+    const self = await refused(
+      "macos_quit_app",
+      { app: String(await workerPid()) },
+      "cannot_quit_self",
+    );
+    return { dock: dock?.code, self: self?.code };
+  });
+  unverified.push(
+    `quitting the frontmost app (app_is_frontmost): ${foregroundSkipReason}`,
+  );
+  await focusKept("quit");
+
+  // ---- 9. cua bindings ----
+  await check(
+    "cua typeText options, drag path, hover and contextMenu",
+    async () => {
+      await fixtureCommand("clear");
+      await fixtureCommand("focus follow");
+      const code = `
+      var na = await cua.getApp(${JSON.stringify(app())});
+      var typed = await na.typeText(${JSON.stringify(probeText)}, {disableSubstitutions: true});
+      var guarded; try { await na.typeText("x", {mode: "replace"}); } catch (e) { guarded = String(e); }
+      var hover; try { await na.hover([30, 300], {durationMs: 100}); } catch (e) { hover = String(e); }
+      nodeRepl.write(JSON.stringify({typed, guarded, hover}));
+    `;
+      const result = await client.callTool({ name: "js", arguments: { code } });
+      const text = (result.content as { type: string; text?: string }[])
+        .map((item) => item.text ?? "")
+        .join("\n");
+      assert.equal(result.isError ?? false, false, text);
+      assert.ok(text.includes("would_replace_content"), text);
+      assert.ok(text.includes("hover_requires_foreground"), text);
+      return text.slice(-1500);
+    },
+  );
+
+  // ---- 10. The user's foreground and pointer ----
+  await check("the user's foreground and pointer are untouched", async () => {
+    const final = await ok("macos_permissions");
+    const elapsed = (Date.now() - started) / 1000;
+    const pointerSame =
+      JSON.stringify(final.hardwarePointer) ===
+      JSON.stringify(baseline.hardwarePointer);
+    const userMovedPointer =
+      Number(final.secondsSinceUserPointerMove) < elapsed;
+    const s = await state();
+    const activeEvents = s.events.filter((event) => event.active);
+    const focus = assertUserFocusKept(userFront, "suite end");
+    assert.equal(s.active, false);
+    assert.equal(activeEvents.length, 0, JSON.stringify(activeEvents));
+    assert.notEqual(final.frontmostPid, fixture?.pid);
+    assert.ok(
+      pointerSame || userMovedPointer,
+      JSON.stringify({
+        before: baseline.hardwarePointer,
+        after: final.hardwarePointer,
+      }),
+    );
+    assert.deepEqual(domainState(), userPrior);
+    return {
+      pointer: {
+        before: baseline.hardwarePointer,
+        after: final.hardwarePointer,
+        unchanged: pointerSame,
+        userMovedDuringRun: userMovedPointer,
+      },
+      focus,
+    };
+  });
+  passed = checks.every((item) => item.ok);
+} catch (error) {
+  checks.push({
+    name: "suite",
+    ok: false,
+    error:
+      error instanceof Error ? (error.stack ?? error.message) : String(error),
+  });
+} finally {
+  await call("turn_ended").catch(() => undefined);
+  await client.close().catch(() => undefined);
+  for (const instance of [fixture, ...extraApps]) instance?.kill();
+  const shutdown = await queryWorker("shutdown_if_idle", socket).catch(
+    (error) => String(error),
+  );
+  await Bun.sleep(300);
+  await rm(socketDir, { recursive: true, force: true }).catch(() => undefined);
+  // The fixture's own preference domain only.
+  const leftover = journals();
+  deleteFixtureDomain();
+  const counts = {
+    passed: checks.filter((item) => item.ok).length,
+    failed: checks.filter((item) => !item.ok).length,
+  };
+  const os = execFileSync("sw_vers", ["-productVersion"], {
+    encoding: "utf8",
+  }).trim();
+  await writeFile(
+    resolve(dir, "result.json"),
+    JSON.stringify(
+      {
+        passed,
+        blocked,
+        counts,
+        unverified,
+        focus: { user: userFront, records: focusRecords },
+        environment: { macOS: os, worker: workerApp, fixture: fixtureApp },
+        substitutionTable,
+        hoverTable,
+        contextMenuTable,
+        leftoverJournals: leftover,
+        checks,
+        calls,
+        shutdown,
+      },
+      null,
+      2,
+    ),
+  );
+  console.log(
+    JSON.stringify({
+      passed,
+      blocked,
+      counts,
+      artifact: resolve(dir, "result.json"),
+    }),
+  );
+  process.exit(passed ? 0 : 1);
+}

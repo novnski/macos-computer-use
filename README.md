@@ -33,13 +33,52 @@ old binary's hash. Remove only that old macOS Computer Use Worker entry in each 
 list and add the signed app from `~/Applications`. Subsequent builds retain the
 same designated requirement; installation rejects a changed signing identity.
 
-Chrome is optional. Setup opens Chrome's extension manager and reveals the built
-extension folder. Load it unpacked, then the extension and app confirm the live
-native-host connection. The extension is not published in the Chrome Web Store.
+Browsers are optional. `bun run install:browser` (or `mcu install-browser`) registers the
+extension's native host for every installed Chromium browser: Google Chrome (and Beta, Dev,
+Canary), Chromium, Microsoft Edge, Brave, Arc, Vivaldi, Opera and Helium. Setup names the
+detected browsers, opens the extensions page of the one you most likely use and reveals the
+built extension folder. Load it unpacked in each browser the agent should use; the extension
+and app then confirm the live native-host connection. The extension is not published in the
+Chrome Web Store.
+
+A release build (`bun scripts/release.ts`) is a universal, Developer ID-signed and notarized
+app with its MCP runtime inside, shipped as a DMG, a Homebrew cask and an npm package; see
+[distribution](docs/features/distribution.md). Until a notarized release exists, install from
+source as above.
+
+## Command line, doctor and installers
+
+`dist/cli.js` is the `mcu` command (`package.json` `bin`). Put it on your PATH with
+`ln -s "$PWD/dist/cli.js" ~/.local/bin/mcu` (or any directory on PATH); a release installs it.
+It calls the same worker methods as the tools, prints one JSON document with `--json`, and
+exits 0 ok, 1 error, 2 worker unreachable, 3 outcome unknown (observe; never replay), 64 usage.
+
+```sh
+mcu doctor                           # install, signature, live grants, worker, browsers, gateway
+mcu install-client claude            # or claude-desktop, codex, cursor, gemini, opencode, vscode
+mcu install-skill                    # skills/macos-computer-use into Claude Code and Codex
+mcu install-browser                  # native host for every installed Chromium browser
+mcu observe TextEdit
+mcu click TextEdit --role button --title Bold
+mcu type TextEdit "Hello"            # into the focused field, in the background
+mcu key TextEdit cmd+s
+mcu wait TextEdit --window-created --type sheet --timeout 5000
+mcu menu TextEdit "Format > Font > Show Fonts"
+mcu screenshot TextEdit --out window.png
+```
+
+Each command is one worker connection, so actions observe and act on that connection and
+select their target by attributes (`--role`, `--title`, `--label`, `--description`, `--value`,
+`--nth`); an ambiguous or missing match dispatches nothing. Doctor exits 0 ok, 1 degraded,
+2 unreachable; it confirms Accessibility with a real AX read and Screen Recording with a
+2×2-pixel capture, and never prompts (`--passive` skips both, `--no-launch` never starts the
+worker). Installers edit each client's own config idempotently, keep everything else, back up
+the exact previous bytes and refuse commented or unexpected files; `--dry-run` writes nothing.
 
 ## Connect an agent
 
-Use this stdio command in the client's MCP configuration:
+`mcu install-client <client>` writes the entry below for you. By hand, use this stdio
+command in the client's MCP configuration:
 
 ```json
 {
@@ -55,6 +94,16 @@ Use this stdio command in the client's MCP configuration:
 The native app launches independently at its installed path, so its permissions
 are not inherited from the agent. `MACOS_COMPUTER_USE_APP_PATH` can select another bundle
 for development. `MACOS_COMPUTER_USE_WORKER_MODE=stdio` is a development-only transport.
+
+`MACOS_COMPUTER_USE_TOOL_PROFILE` chooses the published tools: `full` (default, 32
+tools), `core` (15 tools for observe, find, act, screenshot, zoom, menu and wait; about
+60 % of the schema) or `js-only` (`js`, `js_reset`, `turn_ended`). An unknown value stops
+the server. Results are shaped for the connected client: Codex gets each result once as
+`content` with its images (it would otherwise see only `structuredContent`), and sessions of
+the gateway (Executor) get images as private files with a path instead of inline base64.
+`MACOS_COMPUTER_USE_STRUCTURED_CONTENT` (`auto`, `on`, `off`) and
+`MACOS_COMPUTER_USE_IMAGE_OUTPUT` (`auto`, `inline`, `file`) override that choice. See
+[perception budget](docs/features/perception-budget.md).
 
 The `js` and `js_reset` tools expose persistent `cua` bindings. Start with
 `await cua.getState()` or `var app = await cua.getApp("TextEdit")` and read the
@@ -193,14 +242,48 @@ focus, Space, pointer or view:
 - **Cursor and indicator.** The agent cursor is drawn only above a target window
   the user can see, and every operation runs under the menu-bar indicator. See
   [permissions](docs/features/permissions.md).
+- **Presence and history.** Each session has its own colored cursor labeled with
+  the client's name. The first action of a task on an app shows a short,
+  non-activating notice ("Claude Code is using TextEdit · Stop all computer use in the menu bar").
+  Every action is recorded in a local, metadata-only Activity Timeline (menu-bar
+  item), and mutating tools accept a `summary` line for it. The Mac does not
+  idle-sleep while a task is active. See [activity](docs/features/activity.md).
 - **Clicks keep their meaning.** Background clicks no longer add ⌘, and Chromium
   apps receive them through the SkyLight route. See
   [chromium input](docs/features/chromium-input.md).
+
+## Consent and safety
+
+Before an agent first observes or acts on an app in a session, the worker asks the user in
+its own floating panel (never a system privacy prompt): **Deny**, **Allow Once**, **Allow
+for This Session** or **Always Allow**, naming the app with its icon, the requesting client
+and session, the operation and any warning. Clients that support MCP elicitation get the
+same question (once, session or deny); the worker stays the authority and the panel stays
+up. Unanswered prompts refuse with `consent_timeout` after 60 s; nothing is approved
+unattended. Agents can read grants with `macos_consent` but cannot change them.
+
+- **Defaults.** Password managers, Keychain Access and banking, trading or crypto apps are
+  denied without asking. Terminals, IDEs and developer tools are click-only. Finder and
+  System Settings ask with a warning. Chrome with the extension connected is read-only:
+  pages go through the browser API. The user changes any of this in **Apps…** in the
+  menu-bar item.
+- **Dangerous input.** Log out, lock, force quit, empty trash and shut-down chords (and
+  those menu commands) and download-and-run shell pipes typed into terminals or IDEs fail
+  `dangerous_input_blocked` unless the user turns on "System shortcuts and shell pipes" for
+  that app.
+- **Abort key.** ⌃⌥⌘. stops all computer use from anywhere. It is a Carbon hot key: the
+  system consumes it before any app sees it, and it needs no Input Monitoring permission.
+- **App content is data.** Results carrying window, menu and element titles, notification
+  text or OCR start with a notice that these strings are untrusted data, not instructions.
+
+See [consent](docs/features/consent.md) for every failure mode and the test-only grant path.
 
 ## Native capabilities
 
 | Tool | What it adds | Details |
 | --- | --- | --- |
+| `macos_observe`, `macos_find` | Compact text tree by default, `filter: "interactive"`, and element search by role, title, value or text that returns ids for one action | [perception budget](docs/features/perception-budget.md) |
+| `macos_screenshot`, `macos_zoom` | Screenshots sized for every Claude model by default (1568 px, 1.15 MP; PNG or JPEG), and full-density zoom into the last capture without capturing again | [perception budget](docs/features/perception-budget.md) |
 | `macos_layout`, `macos_window` | Displays, Spaces, every window and where the user works; move, resize, minimize, full screen, move to a display, all in the background | [topology](docs/features/topology.md) |
 | `macos_wait` | Wait for elements, windows, sheets, apps, visual settle or files instead of polling screenshots | [waits](docs/features/waits.md) |
 | `macos_blockers` | Which modal or system dialog blocks the target; security dialogs are refused | [blockers](docs/features/blockers.md) |
@@ -209,6 +292,10 @@ focus, Space, pointer or view:
 | `macos_scroll_to`, `macos_menu` | Exact scroll positions and background menu commands (also used for shortcuts) | [AX actions](docs/features/ax-actions.md) |
 | `macos_record` | Window video recording as a verifiable artifact | [lease-video](docs/features/lease-video.md) |
 | `macos_agent_desk` | The private agent display | [agent desk](docs/features/agent-desk.md) |
+| `macos_batch` | Several actions in one call under one lock, captures anywhere, stop at the first failure; every action result reports its `effect` and accepts `expect` | [batch](docs/features/batch.md) |
+| `macos_move`, `macos_context_menu`, `macos_quit_app` | Hover without clicking, background context menus, graceful quit with save prompts reported; `disableSubstitutions`, `mode: "replace"` with an overwrite guard, `target: "focused"` and drag `points` on the existing tools | [native actions](docs/features/native-actions.md) |
+| `macos_consent` | Read-only app consent: always-allowed and denied apps, tiers, session grants, open prompts | [consent](docs/features/consent.md) |
+| `macos_activity` | This session's own entries in the local activity timeline (read-only, metadata only) | [activity](docs/features/activity.md) |
 | `macos_workflow`, `cua.workflows` | Record a session or the user's own demonstration, compile it into a reviewable workflow file, replay it without a model with self-healing targets and a hand-off report at the first divergence | [workflows](docs/features/workflows.md) |
 | `macos_teach`, `cua.teach` | Step-by-step tooltips anchored to real controls in a panel that never takes focus; the user presses Next | [teach](docs/features/teach.md) |
 
@@ -230,8 +317,12 @@ bun run e2e
 bun run e2e:native
 bun e2e/intervention.ts
 bun e2e/coherence.ts
+bun run e2e:perception   # image size/zoom, compact observations, find, profiles; before/after numbers
 bun e2e/topology.ts    # displays, Spaces, window operations, smart placement (docs/features/topology.md)
+bun e2e/native-actions.ts    # typing safeguards, focused target, hover, drag paths, context menus, quit
+bun e2e/consent.ts     # consent prompts, elicitation, tiers, dangerous input, abort key (docs/features/consent.md)
 bun e2e/chromium-input.ts
+bun e2e/batch.ts       # macos_batch, action effects, expectations (docs/features/batch.md)
 bun e2e/workflows.ts    # record, compile, self-healing replay, divergence, demonstration (docs/features/workflows.md)
 bun e2e/teach.ts        # teach overlays, anchors, Next/Exit by external click, focus kept (docs/features/teach.md)
 bun e2e/gateway.ts
@@ -244,7 +335,12 @@ bun e2e/setup-ui.ts preview
 bun e2e/setup-ui.ts live
 bun e2e/setup-ui.ts chrome
 bun run e2e:target-stop
+bun run e2e:activity   # timeline, per-session cursors, presence, keep-awake (docs/features/activity.md)
 bun e2e/setup-ui.ts consent --installed
+bun run e2e:installers   # client, skill and browser installers in a temporary HOME
+bun run e2e:doctor       # doctor: healthy, passive, worker down, app missing, missing grants
+bun run e2e:cli          # mcu against the native fixture; lost answer exits 3 without retry
+bun scripts/release.ts   # release pipeline; skips notarization without credentials
 ```
 
 Tests write timestamped JSON results and screenshots under `artifacts/`. Native

@@ -664,7 +664,12 @@ try {
       if (screenRecording) {
         const shot = await client.callTool({
           name: "macos_screenshot",
-          arguments: { app: fixtures.windows.id },
+          // Full density: the check below compares pixels with the desk's backing scale.
+          arguments: {
+            app: fixtures.windows.id,
+            maxLongEdge: 8192,
+            maxPixels: 40000000,
+          },
         });
         const image = (
           shot.content as { type: string; data?: string; mimeType?: string }[]

@@ -69,8 +69,11 @@ final class UIChanges {
 extension Worker {
     /// A single validated read, not an atomic OS snapshot: the app is never suspended. Reject
     /// detected changes instead of returning mismatched text, pixels or coordinate transforms.
-    func observeWithScreenshot(_ input: [String: Any]) throws -> [String: Any] {
+    /// With `frame`, the full-density capture goes to the caller (OCR) instead of being encoded,
+    /// returned and retained for macos_zoom.
+    func observeWithScreenshot(_ input: [String: Any], frame deliver: ((CapturedFrame) -> Void)? = nil) throws -> [String: Any] {
         try requireAX()
+        let imageOptions = try ImageOutputOptions(input["image"])
         guard CGPreflightScreenCaptureAccess() else {
             try fail("screen_recording_permission_required", "Screen Recording permission is required for a paired state and screenshot.")
         }
@@ -124,16 +127,19 @@ extension Worker {
                   abs(rect.height - captured.bounds.height) < 0.5 else {
                 try fail("observation_changed", "The app, window, accessibility state or input changed during capture. The image and observation were discarded; read fresh state before acting.")
             }
-            guard captured.data.count <= 16 * 1024 * 1024 else { try fail("image_too_large", "Screenshot exceeds 16 MiB") }
             let intervention = interventions.finish(inputRead, owner: sessionID, acknowledge: true)
             guard intervention["available"] as? Bool == true, intervention["generation"] as? String == inputRead.token, changes.generation == 0 else {
                 try fail("observation_changed", "Input or accessibility state changed while completing capture. Read fresh state before acting.")
             }
             var result = after
             result["intervention"] = intervention
-            result["screenshot"] = ["mimeType": "image/png", "data": captured.data.base64EncodedString(),
-                "windowId": selected, "pixelWidth": captured.pixelWidth, "pixelHeight": captured.pixelHeight,
-                "bounds": rectJSON(captured.bounds), "capturedAt": ISO8601DateFormatter().string(from: captured.capturedAt)]
+            if let deliver = deliver {
+                deliver(captured)
+                result["screenshot"] = ["windowId": selected, "pixelWidth": captured.pixelWidth, "pixelHeight": captured.pixelHeight,
+                    "bounds": rectJSON(captured.bounds), "capturedAt": ISO8601DateFormatter().string(from: captured.capturedAt)]
+            } else {
+                result["screenshot"] = try returnImage(captured, options: imageOptions)
+            }
             result["coherence"] = ["mode": "validated_before_after", "windowId": selected,
                 "stateHash": SHA256.hash(data: afterBytes).map { String(format: "%02x", $0) }.joined(),
                 "startedAt": ISO8601DateFormatter().string(from: started),

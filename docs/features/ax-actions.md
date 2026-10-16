@@ -90,9 +90,14 @@
   same shortcut (letters, symbols and virtual keys such as arrows). The result
   then carries `route: "menu"` and `menuPath`.
 - `macos_scroll` sends wheel events. When the target lies in an accessible scroll area that
-  did not move within 0.3 s (a macOS virtual machine ignores wheel events posted to a process,
-  while clicks still arrive), it sets that area's scroll bar by the requested distance instead.
-  The result's `scroll.route` is `wheel_event` or `scroll_bar`; neither moves the pointer.
+  did not move within 0.3 s (earlier macOS VM runs saw wheel events posted to a process
+  ignored while clicks still arrived), or that moved away from the requested end, it sets that area's
+  scroll bar to the starting position plus the requested distance instead. The result's
+  `scroll.route` is `wheel_event` or `scroll_bar`; neither moves the pointer. `scroll.direction`
+  is what the scroll bar showed afterwards: `requested`, `opposite`, `none` (no movement, for
+  example at the end) or `unverified` (no readable scroll-bar value, as for Chromium web
+  scrollers). After a fallback, `scroll.wheel` says why: `ignored` or `opposite`. See
+  [Scroll direction](chromium-input.md#scroll-direction-under-natural-scrolling-hotfix-after-4acd59c).
 - `macos_drag` sends mouse events. On macOS 15 and earlier AppKit's slider tracking follows
   the real mouse button, so a drag posted to the process never moves a slider (clicks work).
   When the start point is on a settable `AXSlider` that did not move, the slider's value is set

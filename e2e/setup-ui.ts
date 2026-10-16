@@ -85,6 +85,7 @@ async function preview() {
     "-framework",
     "ApplicationServices",
     "native/Permissions.swift",
+    "native/Browsers.swift",
     "native/Feedback.swift",
     "native/Capture.swift",
     "native/PrivacyStatus.swift",
@@ -394,19 +395,21 @@ async function live() {
 
     if (chromeLive === "Not connected") {
       assert.equal(
-        (await ax("press", String(workerPid), "Set Up Chrome…")).ok,
+        (await ax("press", String(workerPid), "Set Up Browser…")).ok,
         true,
       );
       await sleep(500);
       const chromePage = texts(await ax("dump", String(workerPid)));
-      assert.ok(chromePage.some((item) => item.button === "Skip Chrome Setup"));
+      assert.ok(
+        chromePage.some((item) => item.button === "Skip Browser Setup"),
+      );
       await windowShot(
         workerPid,
         "Set up macOS Computer Use",
         "live-02-chrome-page",
       );
       assert.equal((await ax("press", String(workerPid), "Back")).ok, true);
-      step("Set Up Chrome… and Back", { items: chromePage });
+      step("Set Up Browser… and Back", { items: chromePage });
     }
     assert.equal((await ax("press", String(workerPid), "Done")).ok, true);
     const closed = await waitFor(
@@ -781,7 +784,12 @@ async function chromePage() {
         ),
       ),
   });
-  const browser = await chromium.launch({ executablePath, headless: true });
+  const browser = await chromium.launch({
+    executablePath,
+    headless: true,
+    // Keep Chrome off the user's login keychain (no Safe Storage password prompt).
+    args: ["--use-mock-keychain", "--password-store=basic"],
+  });
   try {
     const states: [string, unknown][] = [
       ["checking", undefined],
@@ -989,6 +997,8 @@ async function chromePage() {
     executablePath,
     viewport: { width: 420, height: 640 },
     args: [
+      "--use-mock-keychain",
+      "--password-store=basic",
       `--disable-extensions-except=${extension}`,
       `--load-extension=${extension}`,
     ],

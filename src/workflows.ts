@@ -12,8 +12,9 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
+import { ConsentAwareWorker } from "./consent.js";
 import { NativeError } from "./native.js";
-import { WaitAwareWorker, type WaitCondition } from "./waits.js";
+import type { WaitCondition } from "./waits.js";
 import {
   type Cache,
   describeTarget,
@@ -906,7 +907,7 @@ export type WorkflowStatus = {
  * session (direct tools and the js runtime's cua calls alike) and turns dispatched actions into
  * semantic steps. The `workflow` method is answered here and never reaches the Swift worker.
  */
-export class WorkflowWorker extends WaitAwareWorker {
+export class WorkflowWorker extends ConsentAwareWorker {
   private recording?: Recording;
   get isRecording() {
     return this.recording !== undefined;

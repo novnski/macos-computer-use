@@ -640,6 +640,17 @@ final class Waiter {
     private var evaluations = 0, traversals = 0, rechecks = 0, probes = 0
     private var lastSnapshot: [String: Any] = [:]
     private var lastProbe: [String: Any] = [:]
+    // Expectations (Expectations.swift): baselines are taken before an action, but the wait can only
+    // match once the action was dispatched and arm() called. Guarded by `signal`.
+    private var armed = true
+    private var armMatched: Bool?
+    /// Called on the wait thread once baselines and the first evaluation are done.
+    var onReady: (() -> Void)?
+    func holdUntilArmed() { signal.lock(); armed = false; signal.unlock() }
+    func arm() { signal.lock(); armed = true; signal.unlock(); notify("arm") }
+    /// Whether the evaluation that arm() triggered matched; nil until it ran.
+    var matchedWhenArmed: Bool? { signal.lock(); defer { signal.unlock() }; return armMatched }
+    private var isArmed: Bool { signal.lock(); defer { signal.unlock() }; return armed }
 
     init(_ input: [String: Any], worker: Worker, client: Int32?) throws {
         self.input = input
@@ -715,11 +726,12 @@ final class Waiter {
             try setupSources()
             try establishBaselines()
             try evaluate(trigger: "initial", ax: true, probe: true)
+            onReady?()
             var nextRecheck = Date().addingTimeInterval(recheck)
             let probeInterval = min(0.5, recheck)
             var nextProbe = Date().addingTimeInterval(probeInterval)
             let probing = conditions.contains { $0.kind == "app" && $0.state == "notResponding" }
-            while !matched {
+            while !(matched && isArmed) {
                 let now = Date()
                 if now >= deadline { throw timeoutFailure(started: started) }
                 var wake = min(deadline, nextRecheck)
@@ -735,9 +747,11 @@ final class Waiter {
                 }
                 let probeDue = probing && current >= nextProbe
                 if probeDue { nextProbe = current.addingTimeInterval(probeInterval) }
-                let trigger = groups.contains("ax") ? "ax:\(axName)" : groups.contains("workspace") ? "workspace"
+                let armTrigger = groups.contains("arm")
+                let trigger = armTrigger ? "arm" : groups.contains("ax") ? "ax:\(axName)" : groups.contains("workspace") ? "workspace"
                     : groups.contains("file") ? "file" : groups.contains("frame") ? "frame" : recheckDue ? "recheck" : probeDue ? "probe" : "timer"
-                try evaluate(trigger: trigger, ax: groups.contains("ax") || recheckDue, probe: probeDue, workspace: groups.contains("workspace") || recheckDue)
+                try evaluate(trigger: trigger, ax: groups.contains("ax") || recheckDue || armTrigger, probe: probeDue, workspace: groups.contains("workspace") || recheckDue || armTrigger)
+                if armTrigger { signal.lock(); armMatched = matched; signal.unlock() }
             }
         } catch let error as Failure {
             Waits.tally(error.code == "wait_timeout" ? "timedOut" : ["cancelled", "wait_cancelled", "operator_paused", "app_stopped_by_user"].contains(error.code) ? "cancelled" : "failed")

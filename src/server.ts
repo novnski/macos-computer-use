@@ -1,28 +1,59 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod/v4";
+import { registerActivityTool, summaryInput } from "./activity.js";
 import { onAgentDesk, registerAgentDeskTools } from "./agent-desk.js";
 import { registerAxActionTools } from "./ax-actions.js";
+import { actionOptions, registerBatchTool } from "./batch.js";
 import { registerBlockersTool } from "./blockers.js";
 import { endBrowserTask } from "./browser.js";
+import { installConsent, registerConsentTool } from "./consent.js";
 import { leaseInput, registerLeaseVideoTools } from "./lease-video.js";
 import { NativeError } from "./native.js";
+import {
+  dragArgs,
+  dragPoints,
+  dragRefinement,
+  focusedTarget,
+  registerNativeActionTools,
+  typeTextOptions,
+} from "./native-actions.js";
 import {
   registerTextTools,
   textIdDescription,
   textOptionsSchema,
 } from "./ocr.js";
+import {
+  imageFields,
+  imageOptionsSchema,
+  pickImageOptions,
+  presentImage,
+  presentObservation,
+  registerPerceptionTools,
+  trackToolProfile,
+  withoutImageOptions,
+} from "./perception.js";
 import { CuaRepl } from "./repl.js";
+import { trackResultShape } from "./result-shape.js";
 import { registerSystemUITools } from "./system-ui.js";
 import { registerTeachTool } from "./teach.js";
 import { registerTopologyTools } from "./topology-tools.js";
 import { registerWaitTool } from "./waits.js";
 import { registerWorkflowTool, WorkflowWorker } from "./workflows.js";
 
-// Records native calls while a workflow recording runs (src/workflows.ts); otherwise the waits worker.
+// The consent-aware worker that also records native calls while a workflow recording runs
+// (src/workflows.ts).
 const worker = new WorkflowWorker();
 const runtime = new CuaRepl(worker);
 const server = new McpServer({ name: "macos-computer-use", version: "0.1.0" });
+// Before any registration: results take the shape the client can use (structuredContent and
+// inline images per client), and tools outside MACOS_COMPUTER_USE_TOOL_PROFILE are removed.
+trackResultShape(server);
+const applyToolProfile = trackToolProfile(server);
+// Installed last, so its wrapper is outermost at registration and runs inside the shaping:
+// consent context and data labels apply to the raw result before it is shaped per client.
+installConsent(server, worker, runtime);
+worker.clientInfo = () => server.server.getClientVersion();
 const outputSchema = z.object({
   ok: z.boolean(),
   data: z.record(z.string(), z.unknown()).optional(),
@@ -67,11 +98,13 @@ const app = z
   .min(1)
   .max(1024)
   .describe(
-    "Exact bundle ID, app name, running PID, or absolute .app path; ambiguous matches are refused.",
+    "Exact bundle ID, app name, PID or .app path; ambiguous matches are refused.",
   );
+// A plain length check: the worker refuses unknown IDs, and a UUID pattern costs ~250 schema
+// characters in every action tool.
 const observationId = z
   .string()
-  .uuid()
+  .length(36)
   .describe("Fresh macos_observe ID from this server. Any action consumes it.");
 const elementId = z
   .string()
@@ -144,7 +177,8 @@ server.registerTool(
   "macos_feedback",
   {
     title: "Read control feedback",
-    description: "Read cursor visibility and menu-bar pause/activity state.",
+    description:
+      "Read cursors, menu-bar pause/activity state, presence notices, keep-awake and activity timeline status.",
     inputSchema: z.object({}),
     outputSchema,
     annotations: readOnly,
@@ -164,6 +198,7 @@ server.registerTool(
   },
   () => invoke("permissions"),
 );
+registerActivityTool(server, invoke, outputSchema);
 
 server.registerTool(
   "macos_list_apps",
@@ -180,24 +215,28 @@ server.registerTool(
   (args) => invoke("list_apps", args),
 );
 registerSystemUITools(server, invoke);
+registerConsentTool(server, invoke);
 
 server.registerTool(
   "macos_observe",
   {
     title: "Observe app accessibility",
     description:
-      "Read a bounded accessibility tree, element actions, frames, and window IDs. includeBlockers adds macos_blockers' report with this observation's button element IDs. includeScreenshot validates the state around one fresh window capture and returns a PNG with matching observation and geometry; changes or truncation fail explicitly. text: 'ocr' adds on-device OCR lines from that capture (options in ocr, see macos_read_text) whose ids macos_click accepts as textId. Returns an observation valid for one mutation within 60 seconds. Secure values are redacted. Read again after every action.",
+      "Read an app's accessibility tree (element ids, roles, titles, values, actions, screen-point bounds) and window IDs. Returns an observationId for one action within 60 s; observe again after every action. format text (default) is one line per element, json the fields; structuredContent always has the full JSON. filter interactive keeps actionable elements. includeScreenshot adds a validated window image (image sets its size); text 'ocr' adds OCR lines whose ids macos_click takes as textId; includeBlockers adds macos_blockers' report. Secure values are redacted.",
     inputSchema: z.object({
       app,
       limit: z.number().int().min(1).max(2000).default(500),
       depth: z.number().int().min(1).max(30).default(14),
+      format: z.enum(["text", "json"]).default("text"),
+      filter: z.enum(["all", "interactive"]).default("all"),
       includeMenuBar: z
         .boolean()
         .default(false)
         .describe(
-          "Include the app's menu bar in the accessibility tree. Omitted by default to keep unrelated menu content out of observations.",
+          "Include the app's menu bar; omitted by default to keep unrelated menu content out.",
         ),
       includeScreenshot: z.boolean().default(false),
+      image: imageOptionsSchema.optional(),
       includeBlockers: z.boolean().default(false),
       windowId: z.number().int().positive().optional(),
       text: z.enum(["none", "ocr"]).default("none"),
@@ -207,7 +246,7 @@ server.registerTool(
     annotations: readOnly,
   },
   async (args) => {
-    const { text, ocr, ...observe } = args;
+    const { text, ocr, format, filter, ...observe } = args;
     const result = await invoke(
       text === "ocr"
         ? "read_text"
@@ -222,26 +261,7 @@ server.registerTool(
           }
         : observe,
     );
-    if (
-      result.isError ||
-      !args.includeScreenshot ||
-      !("data" in result.structuredContent)
-    )
-      return result;
-    const { screenshot, ...observation } = result.structuredContent.data;
-    const image = screenshot as {
-      data: string;
-      mimeType: "image/png";
-    } & Record<string, unknown>;
-    const { data, ...metadata } = image;
-    const output = { ok: true, data: { ...observation, screenshot: metadata } };
-    return {
-      structuredContent: output,
-      content: [
-        { type: "text" as const, text: JSON.stringify(output) },
-        { type: "image" as const, data, mimeType: image.mimeType },
-      ],
-    };
+    return presentObservation(result, { format, filter });
   },
 );
 
@@ -252,6 +272,7 @@ const startPlacement = z
     "agent_display moves each new window to a display other than the user's focus display; none leaves windows where they open.",
   );
 registerTextTools(server, { invoke, app, outputSchema, annotations: readOnly });
+registerPerceptionTools(server, { invoke, app, outputSchema, readOnly });
 registerBlockersTool(server, invoke, {
   app,
   outputSchema,
@@ -278,8 +299,13 @@ for (const [name, method, description] of [
       description,
       inputSchema:
         method === "start_app"
-          ? z.object({ app, onAgentDesk, placement: startPlacement })
-          : z.object({ app }),
+          ? z.object({
+              app,
+              onAgentDesk,
+              placement: startPlacement,
+              ...summaryInput,
+            })
+          : z.object({ app, ...summaryInput }),
       outputSchema,
       annotations: mutation,
     },
@@ -289,34 +315,31 @@ for (const [name, method, description] of [
 registerAgentDeskTools(server, invoke, outputSchema);
 
 const actionDescription =
-  "Dispatch one native action. This consumes the observation; success means dispatched, not verified. Call macos_observe to verify. Never blindly replay after errors or timeout.";
+  "Consumes the observation. Success means dispatched, not verified: observe to verify, and never replay blindly after an error or timeout.";
 const delivery = z
   .enum(["background", "foreground"])
   .default("background")
   .describe(
-    "Background sends input to the target PID without raising it or moving the real pointer. Foreground requires explicit activation first.",
+    "background: input to the app's process without raising it or moving the pointer. foreground needs macos_activate_app first.",
   );
 // Coordinate pointer overrides; auto picks per app type (docs/features/chromium-input.md).
 const pointerRoute = z
   .enum(["auto", "pid", "skylight", "skylight_primer"])
   .default("auto")
-  .describe(
-    "Coordinate pointer route. auto selects per app type (Chromium/Electron or AppKit); explicit values are diagnostic overrides.",
-  );
+  .describe("Diagnostic override of the coordinate pointer route; keep auto.");
 const backgroundModifier = z
   .enum(["auto", "command", "none"])
   .default("auto")
-  .describe(
-    "Whether a background coordinate click carries ⌘. auto selects per app type; ⌘ changes click meaning in many apps.",
-  );
+  .describe("Whether a background coordinate click carries ⌘; keep auto.");
 server.registerTool(
   "macos_click",
   {
     title: "Click observed control",
-    description: `${actionDescription} Element clicks use AXPress; coordinate clicks support targeted background delivery.`,
+    description: `Click an element (AXPress), recognized text (textId) or screen-point x/y. ${actionDescription}`,
     inputSchema: z
       .object({
         observationId,
+        ...actionOptions,
         delivery,
         ...leaseInput,
         elementId: elementId.optional(),
@@ -334,13 +357,16 @@ server.registerTool(
         durationMs: z.number().int().min(0).max(120000).optional(),
         pointerRoute,
         backgroundModifier,
+        target: focusedTarget,
+        ...summaryInput,
       })
       .refine(
         (v) =>
+          v.target !== undefined ||
           v.elementId !== undefined ||
           v.textId !== undefined ||
           (v.x !== undefined && v.y !== undefined),
-        "Supply elementId, textId, or x and y",
+        "Supply elementId, textId, x and y, or target focused",
       ),
     outputSchema,
     annotations: mutation,
@@ -355,8 +381,10 @@ server.registerTool(
     description: `${actionDescription} Replace an accessible field's value through AX.`,
     inputSchema: z.object({
       observationId,
+      ...actionOptions,
       elementId,
       text: z.string().max(100000),
+      ...summaryInput,
     }),
     outputSchema,
     annotations: mutation,
@@ -371,9 +399,12 @@ server.registerTool(
     description: `${actionDescription} Insert Unicode text into the target app's focused field. Supports targeted background delivery and does not use the clipboard.`,
     inputSchema: z.object({
       observationId,
+      ...actionOptions,
       delivery,
       ...leaseInput,
       text: z.string().min(1).max(100000),
+      ...typeTextOptions,
+      ...summaryInput,
     }),
     outputSchema,
     annotations: mutation,
@@ -388,10 +419,13 @@ server.registerTool(
     description: `${actionDescription} Supports targeted background delivery. Keys include letters, digits, enter, tab, escape, arrows, home/end, pageup/pagedown; modifiers use cmd+shift+a syntax.`,
     inputSchema: z.object({
       observationId,
+      ...actionOptions,
       delivery,
       ...leaseInput,
       key: z.string().min(1).max(100),
       durationMs: z.number().int().min(0).max(120000).optional(),
+      target: focusedTarget,
+      ...summaryInput,
     }),
     outputSchema,
     annotations: mutation,
@@ -406,8 +440,10 @@ server.registerTool(
     description: `${actionDescription} Use an exact action listed for the element, such as AXShowMenu or AXIncrement.`,
     inputSchema: z.object({
       observationId,
+      ...actionOptions,
       elementId,
       action: z.string().min(1).max(100),
+      ...summaryInput,
     }),
     outputSchema,
     annotations: mutation,
@@ -422,6 +458,7 @@ server.registerTool(
     description: `${actionDescription} Select an exact unique substring, optionally disambiguated by adjacent prefix/suffix, or place the cursor before/after it.`,
     inputSchema: z.object({
       observationId,
+      ...actionOptions,
       elementId,
       text: z.string().min(1).max(100000),
       prefix: z.string().max(10000).optional(),
@@ -429,6 +466,7 @@ server.registerTool(
       selection: z
         .enum(["text", "cursor_before", "cursor_after"])
         .default("text"),
+      ...summaryInput,
     }),
     outputSchema,
     annotations: mutation,
@@ -444,6 +482,7 @@ server.registerTool(
     inputSchema: z
       .object({
         observationId,
+        ...actionOptions,
         delivery,
         ...leaseInput,
         elementId: elementId.optional(),
@@ -451,6 +490,7 @@ server.registerTool(
         y: z.number().finite().optional(),
         direction: z.enum(["up", "down", "left", "right"]),
         amount: z.number().int().min(1).max(3000).default(300),
+        ...summaryInput,
       })
       .refine(
         (v) =>
@@ -476,47 +516,62 @@ server.registerTool(
   "macos_drag",
   {
     title: "Drag inside an app",
-    description: `${actionDescription} Drag between two screen coordinates inside observed app windows, in background or foreground mode.`,
-    inputSchema: z.object({
-      observationId,
-      delivery,
-      ...leaseInput,
-      x: z.number().finite(),
-      y: z.number().finite(),
-      to_x: z.number().finite(),
-      to_y: z.number().finite(),
-      pointerRoute,
-      backgroundModifier,
-    }),
+    description: `${actionDescription} Drag between two screen coordinates, or along points (2-20), inside observed app windows, in background or foreground mode.`,
+    inputSchema: z
+      .object({
+        observationId,
+        ...actionOptions,
+        delivery,
+        ...leaseInput,
+        x: z.number().finite().optional(),
+        y: z.number().finite().optional(),
+        to_x: z.number().finite().optional(),
+        to_y: z.number().finite().optional(),
+        points: dragPoints,
+        pointerRoute,
+        backgroundModifier,
+        ...summaryInput,
+      })
+      .refine(...dragRefinement),
     outputSchema,
     annotations: mutation,
   },
-  (args) => invoke("act", { ...args, operation: "drag" }),
+  (args) => invoke("act", { ...dragArgs(args), operation: "drag" }),
 );
+registerNativeActionTools(server, {
+  invoke,
+  outputSchema,
+  app,
+  observationId,
+  elementId,
+  mutation,
+  actionDescription,
+  delivery,
+  leaseInput,
+  pointerRoute,
+});
 
 server.registerTool(
   "macos_screenshot",
   {
     title: "Capture one app window",
     description:
-      "Capture a PNG of one exact app window. Choose windowId from macos_observe if multiple windows exist. Requires Screen Recording permission. Returns native MCP image content.",
+      "Capture one app window as an image (Screen Recording required). Defaults fit every Claude model: 1568 px long edge, 1.15 MP, PNG; 2026 models accept maxLongEdge 2576 with maxPixels 3750000. The text block gives windowId, returned and source pixel sizes, bounds in screen points and pixelsPerPoint (screen x = bounds.x + px / pixelsPerPoint). macos_zoom reads details of this capture without capturing again.",
     inputSchema: z.object({
       app,
       windowId: z.number().int().positive().optional(),
+      ...imageFields,
     }),
     annotations: readOnly,
   },
   async (args) => {
-    const result = await invoke("screenshot", args);
-    if (result.isError || !("data" in result.structuredContent)) return result;
-    const { data, mimeType, windowId } = result.structuredContent.data;
-    if (typeof data !== "string" || mimeType !== "image/png") return result;
-    return {
-      content: [
-        { type: "image" as const, data, mimeType },
-        { type: "text" as const, text: JSON.stringify({ windowId }) },
-      ],
-    };
+    const image = pickImageOptions(args);
+    return presentImage(
+      await invoke("screenshot", {
+        ...withoutImageOptions(args),
+        ...(image ? { image } : {}),
+      }),
+    );
   },
 );
 
@@ -527,6 +582,7 @@ registerTopologyTools(server, invoke, {
   mutation,
 });
 registerLeaseVideoTools(server, invoke);
+registerBatchTool(server, worker);
 registerWorkflowTool(server, worker);
 registerTeachTool(server, (method, args) => worker.request(method, args));
 
@@ -548,4 +604,5 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
     setTimeout(() => process.exit(0), 1500).unref();
   });
 }
+applyToolProfile();
 await server.connect(new StdioServerTransport());

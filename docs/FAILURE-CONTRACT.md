@@ -13,12 +13,15 @@
 - Queued work belongs to the runtime/connection that accepted it. Reset, timeout or close discards that generation's queued calls before dispatch, including calls queued during worker startup. A cancelled MCP JavaScript request cannot start later. New requests may establish a new runtime/connection.
 - Gateway deadlines include native wait timeouts, held-input duration/count and foreground-lease waits. A valid long native operation must not be cut off by the gateway's former fixed deadline.
 - Keyboard entry and held keys refuse a focused secure field, using the same focus resolution as text entry, before sending input. Native E2E checks the field's own length in both foreground and background delivery.
-- Synthetic scrolling follows the requested direction rather than reapplying the physical-device natural-scrolling preference. Verify down/up/right/left against actual Chromium scroll offsets and reverse scrolling in AppKit, with the pointer and foreground unchanged during each action.
+- Synthetic scrolling reaches the target in the requested direction, whether or not the session inverts posted wheel events for natural scrolling (measured per session, not assumed from the preference or the app type). A scroll that moved away from the requested end is reported as `direction: "opposite"` and repaired through the scroll bar where possible, never as moved. Verify down/up/right/left from mid-document against actual AppKit and Chromium scroll offsets and the sign of the wheel deltas each target received, with the pointer and foreground unchanged during each action.
 - Successful native dispatch: report dispatched, not that the user's intended result was achieved.
+  The result's `effect` and `expectation` are bounded observations after a settle, not proof
+  of intent ([batch, effects and expectations](features/batch.md)).
 - After every mutation: invalidate old element references. The caller must observe the result.
 - AX traversal stalls/large trees: bound depth, node count, and AX call time; report truncation.
 - App screenshots may contain user data: capture only the exact requested app window.
 - MCP shutdown: dispose the owned session and close its connection; do not terminate a shared native daemon or other agents' processes.
+- Activity timeline: record metadata only (never typed text, values, key names, clipboard contents, error messages or screenshots unless the user turned thumbnails on); a store failure never fails or delays the action; agents read only their own session's entries and cannot clear or export history (docs/features/activity.md).
 - Native E2E permission refusal: save a blocked result, never label it a passing UI test.
 - Compiled workflows and teach mode: replay resolves every target freshly, never chooses between ambiguous matches, never repeats a step whose outcome is uncertain, and stops with a hand-off report; secure-field input is never stored. Full lists: [workflows](features/workflows.md), [teach](features/teach.md).
 - VM E2E failure: a failing, missing, duplicate, out-of-order or malformed selected-suite result produces a failed summary and nonzero runner exit. HTTP/upgrade authentication failures must leave the browser host alive for the next valid request.

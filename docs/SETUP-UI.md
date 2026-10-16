@@ -10,7 +10,7 @@ check when appropriate; opening Settings or dragging the app never counts as a g
 | Page | Shown when | Buttons |
 | --- | --- | --- |
 | Step 1 · Required — Accessibility and Screen Recording | a grant is missing or capture is declined/unconfirmed | **Set Up Later** closes. **Continue** stays disabled while a required grant or capture confirmation is missing; the footer explains the current state. |
-| Step 2 · Optional — Google Chrome | after Continue, or **Set Up Chrome…** | **Back**. **Continue** when Chrome is connected; otherwise **Skip Chrome Setup**, which is not the default button and says "Chrome stays disconnected". |
+| Step 2 · Optional — your browser | after Continue, or **Set Up Browser…** | **Back**. **Continue** when a browser is connected; otherwise **Skip Browser Setup**, which is not the default button and says "Browsers stay disconnected". |
 | Setup summary | both grants are present; it can initially show “Checking with macOS…” | **Done** stays disabled during the initial check and closes the window after confirmation. A declined/unconfirmed result returns to step 1. **Back** appears only when you arrived from step 2. |
 
 Grants are read every second while the window is open and immediately when the app becomes active.
@@ -49,11 +49,22 @@ succeeds, so only a real capture shows the refusal.
   with **Check Again** and **Open Settings**. A check that times out or fails for another reason says
   macOS did not answer; it never counts as confirmation. Setup never answers the macOS prompt.
 
-Chrome states, from the most specific cause: checking, Google Chrome not installed, bridge not installed
-(`bun run install:browser`), Chrome not open, not connected (load the extension), connected, and
-disconnected after having been connected. Background checks run every two seconds without disabling
-**Check Again**; a requested check shows progress and "checked just now". Stale browser registry files
-from exited helpers are skipped by process ID.
+Browser states, from the most specific cause: checking, no supported browser installed, bridge not
+installed (`mcu install-browser` or `bun run install:browser`), browser not open, not connected (load the
+extension), connected (named from the helper's process, e.g. "Connected to Helium"), and disconnected
+after having been connected. Background checks run every two seconds without disabling **Check Again**;
+a requested check shows progress and "checked just now". Stale browser registry files from exited
+helpers are skipped by process ID.
+
+Supported Chromium browsers: Google Chrome (and Beta, Dev, Canary), Chromium, Microsoft Edge (and Beta,
+Dev, Canary), Brave (and Beta, Nightly), Arc, Vivaldi (and Snapshot), Opera (and GX) and Helium
+(`native/Browsers.swift`, `src/browsers.ts`). The row is titled with the installed ones ("Google Chrome
+and Helium"). **Open Extensions** opens the extensions page of the browser the user most likely uses: a
+running browser with a registered host first, then a registered one, then any installed one, each
+with its own scheme (`edge://extensions`, `brave://extensions`, `arc://extensions`…). The extension has
+the same ID in every Chromium browser, but each browser loads it separately: **Load unpacked** in each
+browser the agent should use. `mcu install-browser` registers the native host for every installed
+browser and records them in `native-hosts.json`; `browser-setup.json` keeps its older string-only shape.
 
 ## Status menu
 

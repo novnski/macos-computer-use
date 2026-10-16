@@ -162,11 +162,16 @@ const selectedTab = async (browserId: string) => {
   }
   throw new Error("Live browser endpoint not found");
 };
+// macos_observe's text block is a compact text tree; structuredContent carries the JSON.
 const native = async (
   id: string,
   name: string,
   args: Record<string, unknown> = {},
-) => JSON.parse((await call(name, { ...args, session_id: id })).text).data;
+) => {
+  const result = await call(name, { ...args, session_id: id });
+  const structured = result.structuredContent as { data?: unknown } | undefined;
+  return (structured ?? JSON.parse(result.text)).data;
+};
 try {
   for (let i = 0; i < 50; i++) {
     try {
