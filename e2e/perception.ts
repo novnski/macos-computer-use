@@ -528,16 +528,18 @@ try {
       ),
     click?.description,
   );
-  for (const profile of ["core", "js-only"] as const) {
+  // "" is an unset profile: the default must be core.
+  for (const profile of ["core", "js-only", ""] as const) {
     const session = await connect(server, {
       MACOS_COMPUTER_USE_TOOL_PROFILE: profile,
     });
     sessions.push(session);
-    const { entry } = await catalog(session, `after ${profile}`);
+    const label = profile || "default";
+    const { entry } = await catalog(session, `after ${label}`);
     check(
-      `${profile} profile publishes exactly its tools`,
+      `${label} profile publishes exactly its tools`,
       JSON.stringify(entry.names) ===
-        JSON.stringify([...toolProfiles[profile]].sort()),
+        JSON.stringify([...toolProfiles[profile || "core"]].sort()),
       entry.names,
     );
     if (profile === "core") {

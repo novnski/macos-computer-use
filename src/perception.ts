@@ -599,9 +599,15 @@ export function registerPerceptionTools(
   );
 }
 
+/**
+ * core (the default) holds what an agent needs on every task; everything else is reachable
+ * through js (the cua API) or MACOS_COMPUTER_USE_TOOL_PROFILE=full. scripts/check-tool-budget.ts
+ * keeps each profile within its size budget.
+ */
 export const toolProfiles = {
-  "js-only": ["js", "js_reset", "turn_ended"],
   core: [
+    "js",
+    "js_reset",
     "turn_ended",
     "macos_list_apps",
     "macos_start_app",
@@ -610,15 +616,16 @@ export const toolProfiles = {
     "macos_screenshot",
     "macos_zoom",
     "macos_click",
-    "macos_set_value",
     "macos_type_text",
     "macos_press_key",
     "macos_scroll",
     "macos_drag",
     "macos_menu",
     "macos_wait",
+    "macos_batch",
   ],
   full: undefined,
+  "js-only": ["js", "js_reset", "turn_ended"],
 } as const satisfies Record<string, readonly string[] | undefined>;
 export type ToolProfile = keyof typeof toolProfiles;
 
@@ -631,7 +638,7 @@ export function trackToolProfile(
   server: McpServer,
   value = process.env.MACOS_COMPUTER_USE_TOOL_PROFILE,
 ): () => ToolProfile {
-  const profile = (value || "full") as ToolProfile;
+  const profile = (value || "core") as ToolProfile;
   if (!Object.hasOwn(toolProfiles, profile))
     throw new Error(
       `MACOS_COMPUTER_USE_TOOL_PROFILE must be one of ${Object.keys(toolProfiles).join(", ")} (got ${JSON.stringify(value)})`,
