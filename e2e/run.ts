@@ -3,8 +3,10 @@ import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
+await stageTestWorker(root);
 const directory = resolve(
   root,
   `artifacts/e2e-${new Date().toISOString().replace(/[:.]/g, "-")}`,
