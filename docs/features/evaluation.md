@@ -475,8 +475,13 @@ Scoring, progress and artifacts
 - `--stop-after 1` then `--resume` finished the second planned episode and carried the spend;
   resuming that run with `--episodes 3` extended the plan, ran only the third episode (3/3,
   $0.25 estimated in total).
+- With a window capture first (`artifacts/runner-mock-2026-10-16T22-16-09-100Z/`): the PNG
+  (1360×1344) went back to the model as an image block, was saved under `images/`, and the
+  transcript references the file instead of base64; done, score 1, 9 turns.
 - The `never-done` policy stopped at `--max-steps 4` (`step_limit`, graded 0).
 - `--max-usd 0.01` stopped before the first call (`run_cost_cap`, $0 spent).
+- `prepare-base` refuses a guest older than macOS 14.2 and a Homebrew-linked Node (this Mac's
+  Node 24.14.1 from fnm links only system libraries).
 - The first request body shows what Sonnet 5.5 would receive: 30 tools (41,982 bytes),
   `cache_control: {type: "ephemeral"}`, `output_config.effort: "medium"`, the fallback beta.
 

@@ -169,7 +169,8 @@ export async function runEpisode(options: {
   const transcript: string[] = [];
   const toolLog: string[] = [];
   const setupLog: Record<string, unknown> = {};
-  const savedImages: string[] = [];
+  /** PNGs saved from the latest tool results (the message the next request ends with). */
+  let savedImages: string[] = [];
   let client: Client | undefined;
   const sleep = (seconds?: number) =>
     seconds && limits.delayScale > 0
@@ -290,6 +291,7 @@ export async function runEpisode(options: {
         break;
       }
       const results: Block[] = [];
+      savedImages = [];
       for (const use of uses) {
         if (toolCalls >= limits.maxToolCalls) {
           results.push({

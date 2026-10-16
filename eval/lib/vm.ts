@@ -427,12 +427,26 @@ export class UtmProvider implements Provider {
         throw new Error(`rsync ${from} failed: ${result.stderr}`);
     };
     const root = this.options.guestRoot;
+    // The worker targets macOS 14.2; the MacArena image's version is not published.
+    const version = (await ssh("sw_vers -productVersion")).stdout.trim();
+    const [major, minor = 0] = version.split(".").map(Number);
+    if (!(major > 14 || (major === 14 && minor >= 2)))
+      throw new Error(
+        `guest runs macOS ${version || "unknown"}; the worker needs 14.2 or later`,
+      );
+    log(`Guest macOS ${version}.`);
     await ssh(`mkdir -p ${quote(root)}`);
     // The host's Node install (bin/node plus its lib), copied as the guest's runtime.
-    const nodeHome = resolve(
-      realpathSync((await run("which", ["node"])).stdout.trim()),
-      "../..",
+    const nodeBinary = realpathSync(
+      (await run("which", ["node"])).stdout.trim(),
     );
+    const nodeHome = resolve(nodeBinary, "../..");
+    // A Homebrew Node links libraries under /opt/homebrew that the guest does not have.
+    const links = (await execLocal("otool", ["-L", nodeBinary])).stdout;
+    if (/\/opt\/homebrew|\/usr\/local\/(opt|Cellar)/.test(links))
+      throw new Error(
+        `${nodeBinary} links Homebrew libraries; use an official Node build (nodejs.org, fnm, nvm)`,
+      );
     log("Staging Node, dist/, node_modules/ and the worker into the guest...");
     await rsync(`${nodeHome}/`, `${root}/node/`);
     await rsync(`${resolve(checkout, "dist")}/`, `${root}/dist/`);

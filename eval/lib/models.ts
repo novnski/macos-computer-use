@@ -67,28 +67,25 @@ export function costOf(model: string, usage: Usage): number {
     1e6
   );
 }
-/** Rough input size of a request: 4 characters per token, images at the high-resolution cap. */
-export function estimateInputTokens(request: ModelRequest): number {
+/** Rough token count of any value: 4 characters per token, images at the high-resolution cap. */
+export function estimateTokens(value: unknown): number {
   let images = 0;
-  const text = JSON.stringify(
-    {
-      system: request.system,
-      tools: request.tools,
-      messages: request.messages,
-    },
-    (_key, value) => {
-      if (
-        value &&
-        typeof value === "object" &&
-        (value as Block).type === "image"
-      ) {
-        images++;
-        return "[image]";
-      }
-      return value;
-    },
-  );
-  return Math.ceil(text.length / 4) + images * 4784;
+  const text = JSON.stringify(value, (_key, item) => {
+    if (item && typeof item === "object" && (item as Block).type === "image") {
+      images++;
+      return "[image]";
+    }
+    return item;
+  });
+  return Math.ceil((text?.length ?? 0) / 4) + images * 4784;
+}
+/** Rough input size of a request. */
+export function estimateInputTokens(request: ModelRequest): number {
+  return estimateTokens({
+    system: request.system,
+    tools: request.tools,
+    messages: request.messages,
+  });
 }
 /** Worst case for one call: all input uncached plus a full `max_tokens` of output. */
 export function worstCaseCost(model: string, request: ModelRequest): number {
@@ -229,6 +226,7 @@ export class MockModel implements ModelClient {
   readonly name = "mock";
   readonly model = "claude-sonnet-5-5";
   private clicked = 0;
+  private screenshotTaken = false;
   private target: string;
   constructor(
     private readonly policy: MockPolicy,
@@ -246,6 +244,7 @@ export class MockModel implements ModelClient {
     // A conversation with only the task message is a new episode; target its fixture by pid.
     if (request.messages.length === 1) {
       this.clicked = 0;
+      this.screenshotTaken = false;
       const pid = JSON.stringify(request.messages[0].content).match(
         /process ID is (\d+)/,
       )?.[1];
@@ -258,7 +257,11 @@ export class MockModel implements ModelClient {
       latestObservation([last]) !== undefined;
     let content: Block[];
     let stopReason = "tool_use";
-    if (this.policy === "never-done") {
+    if (this.policy === "click-increment" && !this.screenshotTaken) {
+      // Exercises image results: one window capture before the first observation.
+      this.screenshotTaken = true;
+      content = [toolUse("macos_screenshot", { app: this.target })];
+    } else if (this.policy === "never-done") {
       content = [toolUse("macos_observe", { app: this.target, limit: 50 })];
     } else if (this.clicked >= this.clicks && !lastWasObserve) {
       content = [toolUse("macos_observe", { app: this.target, limit: 50 })];
@@ -286,6 +289,7 @@ export class MockModel implements ModelClient {
       }
     }
     const input = estimateInputTokens(request);
+    const newest = estimateTokens(last ?? {});
     const output = Math.ceil(JSON.stringify(content).length / 4);
     return {
       content,
@@ -294,12 +298,9 @@ export class MockModel implements ModelClient {
       estimated: true,
       // As if the previous turns were cached: only the newest message is uncached input.
       usage: {
-        input: Math.ceil(JSON.stringify(last ?? {}).length / 4),
-        cacheRead: Math.max(
-          0,
-          input - Math.ceil(JSON.stringify(last ?? {}).length / 4),
-        ),
-        cacheWrite: Math.ceil(JSON.stringify(last ?? {}).length / 4),
+        input: newest,
+        cacheRead: Math.max(0, input - newest),
+        cacheWrite: newest,
         output,
       },
     };
