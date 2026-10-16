@@ -142,3 +142,19 @@ screenshot when permission exists; clean client/server/worker shutdown.
 - The directory is removed when the suite exits. Suites still ask their worker to
   `shutdown_if_idle` first; a worker still deferring its exit keeps its open socket.
 - No per-suite length checks or fallbacks remain.
+
+## Test workers and suite cleanup (found on the integration tree, 2026-10-17)
+
+- A test process (MACOS_COMPUTER_USE_E2E_TEST_GRANTS, set by e2e/test-worker.ts) that has no
+  private socket must fail (`test_socket_required`) instead of connecting to or launching a worker
+  on the user's control.sock. Found: e2e/gateway.ts without `--native` passed the test flags but no
+  socket, so `turn_ended` started a test worker on the user's socket. A worker started with
+  `--e2e-test-grants` on control.sock exits at once (64).
+- Servers a suite starts get the private socket explicitly: StdioClientTransport without `env`
+  passes only the SDK's default variables, so such a server would use the user's worker.
+- A test worker never takes the foreground: it ignores reopen events, shows its setup window
+  without activating, and if anything activates it anyway the previous app gets the foreground
+  back at once; `macos_feedback.testWorker` counts such incidents.
+- Every exit path of a suite ends what it started: workers serving a socket of the run's private
+  directory (e2e/socket-dir.ts) and fixtures running from the checkout's build folder
+  (`stageTestWorker` registers it), besides each suite's own shutdown and quit steps.

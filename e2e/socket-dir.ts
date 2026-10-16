@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
@@ -21,14 +22,47 @@ export function socketDir(): string {
       continue;
     directory = mkdtempSync(resolve(base, "mcu-"));
     const created = directory;
-    process.once("exit", () =>
-      rmSync(created, { recursive: true, force: true }),
-    );
+    process.once("exit", () => {
+      endWorkers(created);
+      rmSync(created, { recursive: true, force: true });
+    });
     return directory;
   }
   throw new Error(
     `No temporary directory leaves room for a ${limit}-byte Unix socket path ($TMPDIR is ${tmpdir()}).`,
   );
+}
+
+/**
+ * Every exit path, normal or not: a worker still serving a socket of this run's directory (the
+ * suite failed before its own shutdown_if_idle) is ended. The directory is unique to this run, so
+ * no other run's or the user's worker can match. Synchronous, for the exit handler.
+ */
+function endWorkers(created: string): number[] {
+  const ended: number[] = [];
+  let listing = "";
+  try {
+    listing = execFileSync("ps", ["-axo", "pid=,command="], {
+      encoding: "utf8",
+    });
+  } catch {
+    return ended;
+  }
+  for (const line of listing.split("\n")) {
+    const match = line.match(/^\s*(\d+)\s+(.*)$/);
+    if (!match) continue;
+    const [, pid, command] = match;
+    if (
+      !command.includes("/Contents/MacOS/macos-computer-use-worker ") ||
+      !command.includes(`--daemon ${created}/`)
+    )
+      continue;
+    try {
+      process.kill(Number(pid), "SIGTERM");
+      ended.push(Number(pid));
+    } catch {}
+  }
+  return ended;
 }
 
 /** A socket path in this run's directory; refuses a name that would not fit. */

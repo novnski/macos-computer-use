@@ -49,9 +49,27 @@ export function nativeRequestTimeout(
  */
 export function workerSocket(): string {
   return resolve(
-    process.env.MACOS_COMPUTER_USE_SOCKET_PATH ??
-      resolve(homedir(), "Library/Caches/macos-computer-use/control.sock"),
+    process.env.MACOS_COMPUTER_USE_SOCKET_PATH ?? sharedWorkerSocket(),
   );
+}
+/** The user's own worker socket, shared by every client they run. */
+export function sharedWorkerSocket(): string {
+  return resolve(homedir(), "Library/Caches/macos-computer-use/control.sock");
+}
+/**
+ * A test process (MACOS_COMPUTER_USE_E2E_TEST_GRANTS, set by e2e/test-worker.ts) never connects
+ * to or launches the user's shared worker: a suite that forgot its private socket fails here
+ * instead of starting a test worker on the user's control.sock (docs/FAILURE-CONTRACT.md).
+ */
+function refuseSharedSocketInTests(path: string): void {
+  if (
+    process.env.MACOS_COMPUTER_USE_E2E_TEST_GRANTS === "1" &&
+    resolve(path) === sharedWorkerSocket()
+  )
+    throw new NativeError(
+      "test_socket_required",
+      "A test process must use a private worker socket (MACOS_COMPUTER_USE_SOCKET_PATH from e2e/socket-dir.ts), never the user's shared control.sock. Nothing was started.",
+    );
 }
 /**
  * The worker bundle a client launches: an explicit override, the bundle this runtime is embedded
@@ -269,6 +287,7 @@ export class NativeWorker {
       return transport;
     }
     const path = workerSocket();
+    refuseSharedSocketInTests(path);
     const directory = dirname(path);
     await this.replaceOutdatedWorker(app, path);
     try {

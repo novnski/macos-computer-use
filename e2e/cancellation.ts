@@ -10,6 +10,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { NativeWorker } from "../src/native.js";
+import { socketPath } from "./socket-dir.js";
 import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -18,10 +19,16 @@ await mkdir(directory, { recursive: true });
 const records: unknown[] = [];
 let outcome = "failed";
 const client = new Client({ name: "cancellation-e2e", version: "1" });
+// A private socket even though these cells never reach the worker: a test process never uses
+// the user's own (docs/FAILURE-CONTRACT.md).
 const transport = new StdioClientTransport({
   command: "node",
   args: [resolve(root, "dist/server.js")],
   stderr: "pipe",
+  env: {
+    ...process.env,
+    MACOS_COMPUTER_USE_SOCKET_PATH: socketPath(),
+  } as Record<string, string>,
 });
 const native = new NativeWorker();
 const waitForFile = async (path: string) => {

@@ -1104,7 +1104,7 @@ final class Worker {
         case "menu_extras": return try menuExtras(input)
         case "notifications": return try notifications(input)
         case "dock_items": return try dockItems(input)
-        case "feedback": return feedback.state(session: sessionID).merging(["capturedWindows": captures.count, "interventionMonitors": interventions.status(owner: sessionID), "focusGuard": FocusGuard.shared.status(), "waits": Waits.status(session: sessionID), "statusItem": StatusItemProbe.report(feedback.item)]) { _, new in new }
+        case "feedback": return feedback.state(session: sessionID).merging(["capturedWindows": captures.count, "interventionMonitors": interventions.status(owner: sessionID), "focusGuard": FocusGuard.shared.status(), "waits": Waits.status(session: sessionID), "statusItem": StatusItemProbe.report(feedback.item)].merging(TestWorker.flagged ? ["testWorker": TestWorker.status] : [:]) { current, _ in current }) { _, new in new }
         case "browser_activity":
             let name = input["name"] as? String ?? "Browser"
             try feedback.begin(app:name,operation:"browser",session:sessionID,pid:Int32(input["app"] as? String ?? ""),taskId:input["taskId"] as? String)
@@ -1195,6 +1195,11 @@ enum WorkerMain {
         if CommandLine.arguments.contains("--substitution-guard") { SubstitutionGuard.run(); return }
         ScrollerStyle.prime()
         if CommandLine.arguments.contains("--clipboard-child") { ClipboardCore.serve(); return }
+        if TestWorker.wantsSharedSocket {
+            fputs("macos-computer-use: a test worker (--e2e-test-grants) never serves the user's shared control.sock; use a private socket.\n", stderr)
+            exit(64)
+        }
+        TestWorker.guardForeground()
         Substitutions.recoverAbandoned()
         app.delegate = PermissionSetup.shared
         AgentDesk.recoverAtLaunch()
