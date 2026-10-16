@@ -14,6 +14,8 @@ import { setTimeout as sleep } from "node:timers/promises";
  * wins, for example to test the installed app.
  */
 export async function stageTestWorker(root: string): Promise<string> {
+  // Fixture apps need no consent answers in E2E (docs/features/consent.md, "Test-only grants").
+  process.env.MACOS_COMPUTER_USE_E2E_TEST_GRANTS ??= "1";
   if (process.env.MACOS_COMPUTER_USE_APP_PATH)
     return process.env.MACOS_COMPUTER_USE_APP_PATH;
   const source = resolve(root, "build/macOS Computer Use Worker.app");

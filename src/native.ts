@@ -90,6 +90,15 @@ export function queryWorker(
     });
   });
 }
+/**
+ * E2E suites set MACOS_COMPUTER_USE_E2E_TEST_GRANTS=1 (e2e/test-worker.ts). The worker honors the
+ * flag only on a private transport and only for fixture bundle IDs (docs/features/consent.md).
+ */
+function testGrantFlag(): string[] {
+  return process.env.MACOS_COMPUTER_USE_E2E_TEST_GRANTS === "1"
+    ? ["--e2e-test-grants"]
+    : [];
+}
 export class NativeError extends Error {
   constructor(
     public code: string,
@@ -192,7 +201,7 @@ export class NativeWorker {
         `Run bun run build first. Missing ${binary}`,
       );
     if (process.env.MACOS_COMPUTER_USE_WORKER_MODE === "stdio") {
-      const child = spawn(binary, ["--stdio"], {
+      const child = spawn(binary, ["--stdio", ...testGrantFlag()], {
         stdio: ["pipe", "pipe", "pipe"],
       });
       child.stderr.on("data", (chunk) => process.stderr.write(chunk));
@@ -283,6 +292,7 @@ export class NativeWorker {
           "--args",
           "--daemon",
           path,
+          ...testGrantFlag(),
         ]);
       }
       const deadline = Date.now() + 10000;
