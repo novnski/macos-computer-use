@@ -112,6 +112,7 @@ final class ConsentApps: NSObject, NSWindowDelegate {
                 let (category, _) = ConsentCategories.category(target, testMode: Consent.testMode)
                 let (decision, tier) = ConsentCategories.defaults(category)
                 if decision == .deny || tier != .full { result.append(target) }
+                for scripting in StructuredConsent.installedDefaultRows(target) where seen.insert(scripting.key).inserted { result.append(scripting) }
             }
         }
         return result
@@ -194,6 +195,9 @@ final class ConsentApps: NSObject, NSWindowDelegate {
         dangerous.identifier = NSUserInterfaceItemIdentifier(target.key)
         dangerous.setAccessibilityIdentifier("consent-dangerous-\(target.key)")
         dangerous.controlSize = .small
+        // Scripting and shortcut rows have a decision only.
+        tier.isHidden = target.kind != .app
+        dangerous.isHidden = target.kind != .app
         let reset = NSButton(title: "Reset", target: self, action: #selector(reset(_:)))
         reset.bezelStyle = .rounded
         reset.controlSize = .small

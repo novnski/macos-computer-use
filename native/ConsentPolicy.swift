@@ -49,6 +49,8 @@ struct ConsentTarget {
     let name: String
     let pid: pid_t?
     let url: URL?
+    /// The app's GUI, scripts against it, or one shortcut (StructuredConsent.swift).
+    var kind: ConsentTargetKind = .app
 
     static func of(_ app: NSRunningApplication) -> ConsentTarget {
         let bundle = app.bundleIdentifier.flatMap { $0.isEmpty ? nil : $0 }
@@ -63,6 +65,7 @@ struct ConsentTarget {
     }
     /// A target known only by its key (Apps view rows for apps that are not installed or running).
     static func of(key: String, name: String?) -> ConsentTarget {
+        if let structured = StructuredConsent.target(key: key, name: name) { return structured }
         let bundle = key.hasPrefix("path:") ? nil : key
         let url = bundle.flatMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
         return ConsentTarget(key: key, bundleId: bundle, name: name ?? url.map { ConsentTarget.of(installed: $0).name } ?? key, pid: nil, url: url)
@@ -72,6 +75,7 @@ struct ConsentTarget {
         if let bundleId = bundleId { row["bundleId"] = bundleId }
         if let pid = pid { row["pid"] = Int(pid) }
         if let url = url { row["path"] = url.path }
+        if kind != .app { row["kind"] = kind.rawValue }
         return row
     }
 }
@@ -90,6 +94,7 @@ struct ConsentPolicy {
     let userChanged: Bool
 
     var sentinel: String? {
+        if target.kind != .app { return StructuredConsent.sentinel(self) }
         switch category {
         case .terminal, .ide, .developerTool:
             return "Equivalent to shell access: commands typed here run with your permissions." + (tier == .full ? "" : " Typing and keys are blocked unless you change this app's tier in Apps.")

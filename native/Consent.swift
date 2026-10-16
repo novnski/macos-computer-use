@@ -61,6 +61,7 @@ final class Consent: NSObject {
     var acceptsElicitation: Bool { (stored(Consent.elicitationKey) as? Bool) ?? true }
 
     func policy(_ target: ConsentTarget) -> ConsentPolicy {
+        if target.kind != .app { return StructuredConsent.policy(self, target) }
         let (category, source) = ConsentCategories.category(target, testMode: Consent.testMode)
         let (defaultDecision, defaultTier) = ConsentCategories.defaults(category)
         let row = storedApps[target.key] ?? [:]
@@ -114,7 +115,8 @@ final class Consent: NSObject {
     /// Methods that never need a grant: status, inventories and lifecycle.
     static let ungated: Set<String> = ["permissions", "capabilities", "feedback", "shutdown_if_idle", "turn_ended", "list_apps",
                                        "request_permissions", "clipboard", "browser_activity", "macos_layout", "notifications",
-                                       "dock_items", "focus_guard", "wait_cancel", "activity", "keep_awake"]
+                                       "dock_items", "focus_guard", "wait_cancel", "activity", "keep_awake",
+                                       "shortcuts", "app_actions", "structured_cancel"]
 
     /// The app a request acts on, or nil when it targets no app (or cannot be resolved: the normal
     /// path then reports the exact error).
@@ -143,6 +145,8 @@ final class Consent: NSObject {
             return ConsentTarget.of(app)
         case "agent_desk":
             return ["move", "release"].contains(input["action"] as? String ?? "status") ? running("app") : nil
+        case "shortcut_run": return StructuredConsent.shortcutTarget(input)
+        case "script_run": return running("app").map(StructuredConsent.scriptingTarget)
         default:
             return running("app")
         }
@@ -158,6 +162,7 @@ final class Consent: NSObject {
             default: return .input
             }
         case "window", "menu_extras", "agent_desk": return .click
+        case "shortcut_run", "script_run": return .input
         default: return .read
         }
     }
@@ -175,6 +180,8 @@ final class Consent: NSObject {
         case "window": return "move, resize or arrange its windows"
         case "menu_extras": return "open its menu-bar item"
         case "agent_desk": return "move its windows to the Agent Desk"
+        case "shortcut_run": return "run this shortcut"
+        case "script_run": return "run \((input["language"] as? String) == "javascript" ? "JavaScript (JXA)" : "AppleScript") against it"
         case "act":
             let operation = input["operation"] as? String ?? ""
             switch operation {
@@ -226,6 +233,7 @@ final class Consent: NSObject {
         if target.pid == getpid() || target.bundleId == Consent.workerBundle {
             return .deny(refusal("consent_denied", "worker_ui", "macOS Computer Use never operates its own windows (consent prompts, setup). Nothing was sent.", policy, operation: operation))
         }
+        if target.kind == .scripting, let failure = StructuredConsent.scriptingDenial(self, policy, operation: operation) { return .deny(failure) }
         if policy.decision == .deny {
             let byDefault = storedApps[target.key]?["decision"] == nil
             let message = byDefault
@@ -380,7 +388,8 @@ final class Consent: NSObject {
         ]
         if let ids = input["classify"] as? [String] {
             result["classified"] = ids.prefix(50).map { id -> [String: Any] in
-                let target = NSRunningApplication.runningApplications(withBundleIdentifier: id).first.map(ConsentTarget.of)
+                let target = StructuredConsent.target(key: id, name: nil)
+                    ?? NSRunningApplication.runningApplications(withBundleIdentifier: id).first.map(ConsentTarget.of)
                     ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: id).map { ConsentTarget.of(installed: $0) }
                     ?? ConsentTarget(key: id, bundleId: id, name: id, pid: nil, url: nil)
                 var row = policy(target).json

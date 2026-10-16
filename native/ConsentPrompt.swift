@@ -85,7 +85,7 @@ final class ConsentPrompt: NSObject {
         let title = label("Allow \(request.client) to use \(target.name)?", size: 14, weight: .semibold)
         title.preferredMaxLayoutWidth = ConsentPrompt.width - 112
         title.setAccessibilityIdentifier("consent-title")
-        let identity = label(target.bundleId ?? target.url?.path ?? target.key, size: 11, color: .secondaryLabelColor)
+        let identity = label(target.kind == .shortcut ? target.key : target.bundleId ?? target.url?.path ?? target.key, size: 11, color: .secondaryLabelColor)
         identity.preferredMaxLayoutWidth = ConsentPrompt.width - 112
         let heading = NSStackView(views: [title, identity])
         heading.orientation = .vertical

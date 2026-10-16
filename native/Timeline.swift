@@ -368,14 +368,13 @@ enum ActivityRecorder {
     }
     /// The activity layer around the worker's request handling: answers `activity` and `keep_awake`
     /// and records every other action's outcome.
-    static func run(_ worker: Worker, _ input: [String: Any], _ body: () throws -> [String: Any]) throws -> [String: Any] {
+    static func run(_ worker: Worker, _ input: [String: Any], started: Date = Date(), _ body: () throws -> [String: Any]) throws -> [String: Any] {
         let method = input["method"] as? String ?? ""
         SessionClients.shared.note(worker.sessionID, input)
         if method == "activity" { return try activity(worker, input) }
         if method == "keep_awake" { return try KeepAwake.shared.request(input, session: worker.sessionID) }
         guard let operation = operation(method, input) else { return try body() }
         let target = worker.feedbackTarget(method, input)
-        let started = Date()
         var entry: [String: Any] = ["id": UUID().uuidString.lowercased(), "session": worker.sessionID, "client": SessionClients.shared.name(worker.sessionID) ?? "MCP client",
                                     "method": method, "operation": operation, "app": ActivityStore.clean(target.name, limit: 120)]
         if let pid = target.pid {

@@ -25,6 +25,8 @@ extension Consent {
                 default: break
                 }
                 if ungated.contains(method) { return (nil, line) }
+                // Off the main thread: what target() needs that takes time (the shortcut listing).
+                StructuredActions.warm(method, input)
                 let peer = client.flatMap(peerName) ?? (client == nil ? processName(getppid()) : nil)
                 var step = try Waits.onMain { shared.firstStep(worker, method, input, peer: peer) }
                 if case .wait(let request) = step {

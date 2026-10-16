@@ -1041,7 +1041,7 @@ final class Worker {
         if ["act", "window", "start_app", "activate_app", "agent_desk"].contains(method) { actionGeneration += 1 }
         switch method {
         case "shutdown_if_idle":
-            guard !feedback.hasActiveTasks, Waits.activeCount == 0 else { try fail("active_sessions", "Finish active computer-use sessions and waits before restarting the worker") }
+            guard !feedback.hasActiveTasks, Waits.activeCount == 0, StructuredActions.activeCount == 0 else { try fail("active_sessions", "Finish active computer-use sessions, waits and shortcut or script runs before restarting the worker") }
             if let deferred = ConsentKeepAlive.deferExit() { return deferred }
             DispatchQueue.main.asyncAfter(deadline:.now()+0.15) { NSApp.terminate(nil) }
             return ["stopping":true]
@@ -1206,7 +1206,7 @@ enum WorkerMain {
         DispatchQueue.global(qos: .userInitiated).async {
             while let received = readLine() {
                 let (refused, line) = Consent.gate(received, worker: worker, client: nil)
-                let data = refused ?? Waits.response(line, worker: worker, client: nil) ?? DispatchQueue.main.sync { response(line, worker: worker) }
+                let data = refused ?? Waits.response(line, worker: worker, client: nil) ?? StructuredActions.response(line, worker: worker, client: nil) ?? DispatchQueue.main.sync { response(line, worker: worker) }
                 FileHandle.standardOutput.write(data); FileHandle.standardOutput.write(Data([10]))
             }
             DispatchQueue.main.async { ConsentKeepAlive.exitWhenSettled() }
