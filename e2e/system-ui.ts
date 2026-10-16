@@ -7,12 +7,19 @@
 // stageTestWorker. Only the included accessory fixture's status items are pressed; real system
 // extras, the Dock and notifications are enumerated read-only. No app is activated.
 // Writes artifacts/system-ui-<timestamp>/result.json.
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import {
+  assertUserFocusKept,
+  foregroundSkipReason,
+  foregroundTests,
+  frontmostApp,
+  launchInBackground,
+} from "./focus-guard.js";
 import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -21,7 +28,9 @@ const dir = resolve(
   `artifacts/system-ui-${new Date().toISOString().replace(/[:.]/g, "-")}`,
 );
 await mkdir(dir, { recursive: true });
-const foreground = process.env.DESKTOP_USE_E2E_FOREGROUND === "1";
+const foreground = foregroundTests;
+// The user's frontmost app before anything starts; a test app must never take it.
+const userFront = frontmostApp();
 const fixtureId = "dev.novnski.desktop-use.fixture.system-ui";
 const fixtureApp = resolve(root, "build/Desktop Use System UI Fixture.app");
 await mkdir(`${fixtureApp}/Contents/MacOS`, { recursive: true });
@@ -125,8 +134,7 @@ const skipped: Record<string, string> = {
   fixtureNotification:
     "Posting a notification needs the fixture bundle's notification authorization, which shows a system permission prompt; the suite never triggers or clicks permission dialogs. Notification enumeration is verified for shape against the live Notification Center only.",
 };
-const foregroundReason =
-  "Opens a status-item menu (system menu tracking receives the user's keyboard and mouse input); set DESKTOP_USE_E2E_FOREGROUND=1 to run.";
+const foregroundReason = `${foregroundSkipReason} (opens a status-item menu: system menu tracking receives the user's keyboard and mouse input)`;
 function expect(name: string, passed: boolean, detail?: unknown) {
   checks.push({ name, passed, ...(detail === undefined ? {} : { detail }) });
   if (!passed) console.error(`FAIL ${name}: ${JSON.stringify(detail)}`);
@@ -171,10 +179,6 @@ async function until<T>(
     value = await read().catch(() => value);
   }
   return value;
-}
-async function frontmost() {
-  const data = await ok("desktop_permissions");
-  return Number(data.frontmostPid);
 }
 async function fixtureItems(app?: string, includeMenus = false) {
   const data = await ok("desktop_menu_extras", {
@@ -241,7 +245,6 @@ async function refusedSelect(
 let outcome: "passed" | "failed" | "blocked" = "failed";
 let failure: string | undefined;
 let fixturePid: number | undefined;
-let frontBefore: number | undefined;
 try {
   const tools = (await client.listTools()).tools.map((tool) => tool.name);
   expect(
@@ -252,8 +255,7 @@ try {
     tools,
   );
   const permissions = await ok("desktop_permissions");
-  frontBefore = Number(permissions.frontmostPid);
-  records.push({ frontBefore, foreground });
+  records.push({ userFront, foreground });
   if (permissions.accessibility !== true) {
     outcome = "blocked";
     throw new Error(
@@ -263,14 +265,13 @@ try {
 
   // Launch the accessory fixture in the background through LaunchServices.
   await rm(statePath, { force: true });
-  execFileSync("/usr/bin/open", ["-g", "-n", fixtureApp, "--args", statePath]);
-  let state = await until(
-    () => fixtureState().catch(() => ({}) as FixtureState),
-    (value) => typeof value.pid === "number",
-    8000,
+  const launched = await launchInBackground(
+    fixtureApp,
+    [statePath],
+    async () => (await fixtureState()).pid,
   );
-  if (typeof state.pid !== "number") throw new Error("fixture did not start");
-  fixturePid = state.pid;
+  fixturePid = launched.pid;
+  let state = await fixtureState();
   const ready = await until(
     () => fixtureItems(fixtureId),
     (value) => value.menu !== undefined && value.action !== undefined,
@@ -844,15 +845,13 @@ try {
       if (command.includes(fixtureApp)) process.kill(fixturePid, "SIGTERM");
     }
   }
-  // The suite must leave the user's frontmost app as it found it.
-  if (frontBefore !== undefined) {
-    const after = await frontmost().catch(() => undefined);
-    records.push({ frontAfter: after });
-    expect(
-      "frontmost app is unchanged after the suite",
-      after === frontBefore,
-      { frontBefore, after },
-    );
+  // No test app may take the user's foreground; the user switching apps is only reported.
+  try {
+    const kept = assertUserFocusKept(userFront, "system-ui suite");
+    records.push({ userFront, focus: kept });
+    expect("no test app took the user's foreground", true, kept);
+  } catch (error) {
+    expect("no test app took the user's foreground", false, String(error));
   }
   await client.callTool({ name: "turn_ended", arguments: {} }).catch(() => {});
   await client.close().catch(() => {});
