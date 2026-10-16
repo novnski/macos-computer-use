@@ -1,3 +1,4 @@
+import { formatMenu, menuPath, type scrollStrategies } from "./ax-actions.js";
 import { BrowserAPI, type CellScope } from "./browser.js";
 
 export type NativeCall = (
@@ -65,6 +66,7 @@ const aliases: Record<string, string> = {
 export const documentation = `Computer Use: persistent JavaScript with native macOS apps.
 Start with await cua.getState() or let app = await cua.getApp("App name or bundle ID").
 App methods: getAXState({emit?, disableDiffing?}), getScreenshot({emit?, windowId?}), getAXStateAndScreenshot({emit?, disableDiffing?, windowId?}), click(elementIndex | [x,y], {mouseButton?, clickCount?, key?, durationMs?}), drag([x,y], [x,y]), scroll(elementIndex | [x,y], direction, pages?), selectText(index,text,{prefix?,suffix?,selectionType?}), setValue(index,value), performSecondaryAction(index,action), typeText(text), pressKey(key,{durationMs?}), paste(text,{format?:"text"|"md"|"html"}).
+Precise scrolling without wheel events: scrollIntoView(index), scrollTo(index, {vertical?, horizontal?}) with 0-1 fractions, scrollPage(index, direction, pages?); each returns the positions before and after. Menus: getMenu({menu?, depth?}) lists commands with shortcuts and enabled state; invokeMenu("File > Export…") presses one in the background. Background apps report window commands (Copy, Paste, Undo) disabled; pressKey uses a matching enabled menu command.
 Observations emit automatically; pass {emit:false} to read without emitting. Use nodeRepl.write(value) for other output and nodeRepl.emitImage(bytes) for images. Variables persist until js_reset.
 Native screenshot reads validate the app state and exact window around a fresh capture. If the UI changes or the tree is incomplete, no paired image is returned; read again before acting. A failed capture invalidates the previous image's coordinates.
 Input defaults to background delivery: it does not raise the app or warp the real mouse. app.activate() explicitly requests foreground mode. app.background() returns to background delivery without raising or hiding windows.
@@ -201,6 +203,12 @@ export class NativeApp {
     operation: string,
     args: Record<string, unknown> = {},
   ): Promise<void> {
+    await this.actionResult(operation, args);
+  }
+  private async actionResult(
+    operation: string,
+    args: Record<string, unknown> = {},
+  ): Promise<Record<string, unknown>> {
     if (this.requiresFreshState)
       throw new Error(
         "The last capture was not validated. Read fresh state before acting.",
@@ -262,12 +270,13 @@ export class NativeApp {
         delete converted.relativeTo;
       }
     }
-    if (args.elementId !== undefined && before && before !== current) {
+    const checkedId = args.elementId ?? args.targetElementId;
+    if (checkedId !== undefined && before && before !== current) {
       const old = before.elements.find(
-        (item) => item.elementId === String(args.elementId),
+        (item) => item.elementId === String(checkedId),
       );
       const fresh = current.elements.find(
-        (item) => item.elementId === String(args.elementId),
+        (item) => item.elementId === String(checkedId),
       );
       if (
         !old ||
@@ -280,7 +289,7 @@ export class NativeApp {
         );
       }
     }
-    await this.native("act", {
+    return await this.native("act", {
       ...converted,
       observationId: current.observationId,
       operation,
@@ -373,6 +382,60 @@ export class NativeApp {
     options: { format?: "text" | "md" | "html" } = {},
   ): Promise<void> {
     return this.action("paste", { text, format: options.format ?? "text" });
+  }
+  /** Accessibility scrolling (no wheel events); returns positions before and after. */
+  scrollIntoView(
+    index: number,
+    options: { strategy?: (typeof scrollStrategies)[number] } = {},
+  ): Promise<Record<string, unknown>> {
+    return this.preciseScroll(index, { mode: "reveal", ...options });
+  }
+  scrollTo(
+    index: number,
+    position: { vertical?: number; horizontal?: number },
+  ): Promise<Record<string, unknown>> {
+    return this.preciseScroll(index, { mode: "position", ...position });
+  }
+  scrollPage(
+    index: number,
+    direction: string,
+    pages = 1,
+  ): Promise<Record<string, unknown>> {
+    return this.preciseScroll(index, {
+      mode: "page",
+      direction: aliases[direction] ?? direction,
+      pages,
+    });
+  }
+  private async preciseScroll(
+    index: number,
+    args: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    if (!Number.isInteger(index))
+      throw new TypeError("Expected an integer element index");
+    const result = await this.actionResult("scroll_to", {
+      ...args,
+      targetElementId: String(index),
+    });
+    return result.scroll as Record<string, unknown>;
+  }
+  async getMenu(
+    options: { menu?: string; depth?: number; emit?: boolean } = {},
+  ): Promise<string> {
+    const result = await this.native("menu", {
+      app: this.identity,
+      menu: options.menu,
+      depth: options.depth,
+    });
+    const text = formatMenu(result);
+    if (options.emit !== false) this.emit({ type: "text", text });
+    return text;
+  }
+  async invokeMenu(path: string | string[]): Promise<Record<string, unknown>> {
+    const result = await this.actionResult("menu_invoke", {
+      path: menuPath(path),
+    });
+    return result.menu as Record<string, unknown>;
   }
   async activate(): Promise<void> {
     await this.native("activate_app", { app: this.identity });
