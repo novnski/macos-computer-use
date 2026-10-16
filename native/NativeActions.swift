@@ -436,6 +436,32 @@ extension Worker {
         AXUIElementSetMessagingTimeout(root, 0.5)
         return AXActionSupport.children(root).first { textAttribute($0, kAXRoleAttribute) == kAXMenuRole }
     }
+    /// The AXMenu inside an on-screen menu window of the app, found by hit-testing its frame
+    /// (an open context menu need not be listed among the application's children).
+    func menuAt(_ bounds: CGRect, pid: pid_t) -> (AXUIElement?, [String: Any]) {
+        var probe: [String: Any] = ["bounds": rectJSON(bounds)]
+        for (name, root) in [("app", AXUIElementCreateApplication(pid)), ("system", AXUIElementCreateSystemWide())] {
+            AXUIElementSetMessagingTimeout(root, 0.5)
+            var hit: AXUIElement?
+            let point = CGPoint(x: bounds.midX, y: bounds.minY + min(12, bounds.height / 2))
+            let code = AXUIElementCopyElementAtPosition(root, Float(point.x), Float(point.y), &hit)
+            var roles: [String] = []
+            var element = code == .success ? hit : nil
+            for _ in 0..<8 {
+                guard let current = element else { break }
+                let role = textAttribute(current, kAXRoleAttribute)
+                roles.append(role)
+                if role == kAXMenuRole {
+                    var owner: pid_t = 0
+                    AXUIElementGetPid(current, &owner)
+                    if owner == pid { probe[name] = ["axError": Int(code.rawValue), "roles": roles]; return (current, probe) }
+                }
+                element = AXActionSupport.element(attribute(current, kAXParentAttribute))
+            }
+            probe[name] = ["axError": Int(code.rawValue), "roles": roles]
+        }
+        return (nil, probe)
+    }
     func menuItems(_ menu: AXUIElement, depth: Int = 0, budget: inout Int) -> [[String: Any]] {
         var rows: [[String: Any]] = []
         for item in AXActionSupport.children(menu) {
@@ -480,9 +506,19 @@ extension Worker {
             try? mouse(point, type: .rightMouseUp, button: .right, count: 1, pid: state.pid)
         }
         var menu: AXUIElement?
+        var probes: [[String: Any]] = []
         while menu == nil, Date().timeIntervalSince(opened) < 1.5 {
             RunLoop.current.run(until: Date().addingTimeInterval(0.03))
             menu = openContextMenu(state.pid)
+            if menu == nil {
+                let popups = screenWindows(state.pid).filter { !before.contains($0[kCGWindowNumber as String] as? Int ?? -1) && ($0[kCGWindowLayer as String] as? Int ?? 0) > 0 }
+                for row in popups {
+                    guard let bounds = (row[kCGWindowBounds as String] as? [String: Any]).flatMap({ CGRect(dictionaryRepresentation: $0 as CFDictionary) }) else { continue }
+                    let (found, probe) = menuAt(bounds, pid: state.pid)
+                    if probes.count < 6 { probes.append(probe) }
+                    if let found = found { menu = found; break }
+                }
+            }
         }
         guard let open = menu else {
             // A menu window without an AX menu would leave the app in tracking: end it with Escape.
@@ -490,9 +526,10 @@ extension Worker {
             if !popups.isEmpty { try? keyEvent(53, true, [], state.pid); try? keyEvent(53, false, [], state.pid) }
             throw Failure(code: "context_menu_not_shown", message: "No accessible context menu appeared within 1.5 s; the app ignores this request in the background or has no menu there. Observe before another action.",
                           details: ["method": useShowMenu ? "show_menu" : "right_click", "frontmostChanged": NSWorkspace.shared.frontmostApplication?.processIdentifier != frontBefore,
-                                    "popupWindows": popups.map(windowJSON), "escapeSent": !popups.isEmpty])
+                                    "popupWindows": popups.map(windowJSON), "escapeSent": !popups.isEmpty, "axProbes": probes])
         }
         let shownMs = Int(Date().timeIntervalSince(opened) * 1000)
+        let foundBy = probes.isEmpty ? "application_children" : "hit_test"
         let menuWindows = screenWindows(state.pid).filter { !before.contains($0[kCGWindowNumber as String] as? Int ?? -1) }.map(windowJSON)
         var budget = 400
         let items = menuItems(open, budget: &budget)
@@ -542,7 +579,7 @@ extension Worker {
         let closed = openContextMenu(state.pid) == nil
         let pointerAfter = CGEvent(source: nil)?.location ?? .zero
         let report: [String: Any] = ["method": useShowMenu ? "show_menu" : "right_click", "items": items, "chosen": chosen ?? NSNull(), "closed": closed,
-                                     "openMs": Int(Date().timeIntervalSince(opened) * 1000), "shownAfterMs": shownMs, "menuWindows": menuWindows,
+                                     "openMs": Int(Date().timeIntervalSince(opened) * 1000), "shownAfterMs": shownMs, "foundBy": foundBy, "menuWindows": menuWindows,
                                      "frontmostChanged": NSWorkspace.shared.frontmostApplication?.processIdentifier != frontBefore,
                                      "pointerMoved": pointerAfter != pointerBefore, "closeError": closeError ?? NSNull()]
         guard closed else {

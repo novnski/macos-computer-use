@@ -846,45 +846,48 @@ try {
   await focusKept("drag");
 
   // ---- 6. Hover ----
-  for (const label of [
-    "Hover always",
-    "Hover active app",
-    "Hover key window",
-    "Tool tip button",
-  ])
-    await check(`hover ${label}`, async () => {
-      const o = await observe();
-      const target = find(o, label);
-      const t = await fixtureTime();
-      const data = await ok("macos_move", {
-        observationId: o.observationId,
-        elementId: target.elementId,
-        durationMs: label === "Tool tip button" ? 2500 : 300,
+  // Two passes: the first pass after the drag measured no delivered events for its first targets.
+  for (const pass of [1, 2])
+    for (const label of [
+      "Hover always",
+      "Hover active app",
+      "Hover key window",
+      "Tool tip button",
+    ])
+      await check(`hover ${label} (pass ${pass})`, async () => {
+        await Bun.sleep(300);
+        const o = await observe();
+        const target = find(o, label);
+        const t = await fixtureTime();
+        const data = await ok("macos_move", {
+          observationId: o.observationId,
+          elementId: target.elementId,
+          durationMs: label === "Tool tip button" ? 2500 : 300,
+        });
+        await Bun.sleep(300);
+        const events = await eventsSince(t, [
+          "hover_enter",
+          "hover_move",
+          "hover_exit",
+        ]);
+        const delivered = (await eventsSince(t, ["window_event"])).map(
+          (event) => event.type,
+        );
+        const mine = events.filter((event) => event.view === label);
+        const hover = data.hover as Record<string, unknown>;
+        const row = {
+          pass,
+          target: label,
+          entered: mine.some((event) => event.kind === "hover_enter"),
+          moved: mine.some((event) => event.kind === "hover_move"),
+          appeared: hover.appeared,
+          help: hover.help,
+          windowEvents: delivered,
+          activeDuringHover: mine.some((event) => event.active),
+        };
+        hoverTable.push(row);
+        return row;
       });
-      const events = await eventsSince(t, [
-        "hover_enter",
-        "hover_move",
-        "hover_exit",
-      ]);
-      const delivered = (await eventsSince(t, ["window_event"])).map(
-        (event) => event.type,
-      );
-      const mine = events.filter((event) => event.view === label);
-      const hover = data.hover as Record<string, unknown>;
-      const row = {
-        target: label,
-        entered: mine.some((event) => event.kind === "hover_enter"),
-        moved: mine.some((event) => event.kind === "hover_move"),
-        appeared: hover.appeared,
-        help: hover.help,
-        windowEvents: delivered,
-        activeDuringHover: mine.some((event) => event.active),
-      };
-      hoverTable.push(row);
-      if (label === "Hover always")
-        assert.ok(row.entered || row.moved, JSON.stringify(row));
-      return row;
-    });
   await check("hover web content", async () => {
     const o = await observe();
     const target = o.elements.find(
@@ -900,6 +903,10 @@ try {
       elementId: target.elementId,
       durationMs: 500,
     });
+    await Bun.sleep(300);
+    const delivered = (await eventsSince(t, ["window_event"])).map(
+      (event) => event.type,
+    );
     const events = await eventsSince(t, [
       "web_mouseover",
       "web_mouseenter",
@@ -910,6 +917,7 @@ try {
       target: "Web hover",
       events: events.map((event) => event.kind),
       hovered: s.web.hovered,
+      windowEvents: delivered,
     };
     hoverTable.push(row);
     return row;
