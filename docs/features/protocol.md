@@ -114,3 +114,23 @@ in `e2e/waits.ts`, `e2e/batch.ts` and `e2e/gateway.ts`; links and annotations in
 | `macos_record`, `macos_agent_desk` | | | | | New files, windows moved to a private display |
 | `js_reset`, `turn_ended` | | | ✓ | | Server state only |
 | gateway `session_close` | | ✓ | ✓ | | Discards bindings; a second close finds nothing |
+
+## Verification (macOS 27.0.1, Apple M3 Max)
+
+`bun e2e/protocol.ts`: 20 passed, 0 failed (`artifacts/protocol-2026-10-16T22-56-52-853Z`).
+
+- Every tool's four hints match the table above (38 tools).
+- A 1,110-element observation (`macos_observe {limit: 2000}` on `e2e/ProtocolFixture.swift`):
+
+  | Client | Content before (links off) | Content after |
+  | --- | --- | --- |
+  | Claude Code (`claude-code`) | 135,390 B (~33,800 tokens) | 12,804 B (~3,200 tokens, −91 %) + link |
+  | Codex (`codex-mcp-client`) | 135,390 B | 12,804 B, no structuredContent |
+  | Gateway session | 135,390 B | 12,857 B + a 0600 result file |
+
+  `structuredContent` stays 350,831 B for clients that keep it. `resources/read` returns the
+  whole text, `resources/list` lists it, an unknown id fails plainly, the gateway file is removed
+  when its session closes, and a 70,000-character `js` output stays inline.
+- OCR through `macos_observe {text: "ocr"}` took 1.27 s and sent one heartbeat
+  (`macos_observe: running, 1 s`); the worker's "recognizing text" phase began after it, so the
+  phase text itself is not verified. Batch step lines are (waits and batch suites).

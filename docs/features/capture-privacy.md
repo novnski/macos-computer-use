@@ -176,3 +176,43 @@ Code: `native/CapturePrivacy.swift`, `native/DisplayCapture.swift`, small hooks 
   cursor, and one `SCScreenshotManager.captureImage`. Each drawn app's AX windows are scanned
   for secure fields and the result goes through the same encoding and zoom retention as a
   window capture. The menu-bar item shows the drawn apps as being captured.
+
+## Verification (macOS 27.0.1, Apple M3 Max, two displays, background only)
+
+`bun e2e/capture-privacy.ts` under the suite lock: 61 passed, 0 failed
+(`artifacts/capture-privacy-2026-10-16T22-56-32-000Z/result.json`, images and the recording
+next to it). Fixtures: a green window with a plain and a secure text field (granted through the
+test-only path), a magenta finance-category window over it (denied by consent) and a blue
+window on the test never-capture list. Pixels are measured with `e2e/PixelProbe.swift`.
+
+- Window screenshot, paired capture (`macos_observe {includeScreenshot}`), `cua`
+  `getScreenshot()`, `macos_zoom` and OCR: the field is `#787878` in every image, `redactions` is 1
+  (scan or validated observation), the plain field's text is still there and read by OCR, and no
+  OCR line contains the secret.
+- Never-capture app: screenshot, paired capture, OCR, recording and a visual wait refused with
+  `capture_excluded` (`user_list`) while its accessibility tree stays readable; `macos_consent`
+  reports it and the defaults (1Password and Passwords as `password_manager`, Keychain Access as
+  `keychain`). Adding the granted app to the list after a capture makes zoom refuse; removing it
+  lets captures resume.
+- Consent-denied app: `consent_denied` (`default_denied_category`).
+- Display capture: only the granted fixture is listed and drawn (the image is saved only after
+  that check), no magenta or blue pixel anywhere, the granted window shows whole where the
+  denied window covers it, desktop and menu-bar areas are `#28282C`, the field is filled, bounds
+  are the display's points, JPEG and `maxLongEdge` apply, zoom works on it and refuses a
+  `windowId`, `app` with `displayId` and an unknown display are refused.
+- Recording (asset writer): 26 of 26 frames masked, no stale frame skipped; video frames at 0.3,
+  1.2 and 2.2 s show the field filled; `recording_output` is refused; the stop result links the
+  file (`resource_link`, `video/mp4`).
+- Cost: the window scan of the fixture took 0.8 ms (5 elements); window screenshot 108 ms end
+  to end; display capture 108 ms.
+
+The first run (`artifacts/capture-privacy-2026-10-16T22-38-20-985Z`) caught a real defect:
+`SCContentFilter(display:including:)` drew the included window at the display's origin on this
+macOS, so the fill was at the field's true position while the field's bullets showed elsewhere.
+Display captures are now composited from per-window captures (How it works).
+
+Not verified here: secure fields inside web content (WebKit/Chromium password inputs report the
+same subrole, but no browser fixture ran), very large trees hitting the scan bounds, the Apps
+view checkbox pressed through Accessibility (the suite writes the same store key in the test
+domain), timeline thumbnails (off by default), and notification banners or other apps' menu
+extras in a display capture (left out by the same owner check; not provoked on this Mac).
