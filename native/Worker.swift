@@ -78,6 +78,9 @@ final class Worker {
     var isCancelled: () -> Bool = { false }
     let interventions = InterventionMonitor.shared
     var actingSnapshot: Snapshot?
+    /// Window elements this session resolved (Topology.swift), by window ID. kAXWindows omits a
+    /// window on a Space that is not shown, so one moved there stays reachable.
+    var topologyElements: [Int: AXUIElement] = [:]
     init(feedback: Feedback = Feedback()) {
         self.feedback = feedback; sessionID = UUID().uuidString
         feedback.registerStop(sessionID) { [weak self] in
@@ -170,18 +173,24 @@ final class Worker {
             ($0[kCGWindowOwnerPID as String] as? Int) == Int(pid) && ($0[kCGWindowLayer as String] as? Int) == 0
         }
         func bounds(_ row: [String: Any]) -> CGRect? { (row[kCGWindowBounds as String] as? [String: Any]).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) } }
-        func json(_ row: [String: Any]) -> [String: Any] {
-            ["windowId": row[kCGWindowNumber as String] ?? 0, "title": row[kCGWindowName as String] ?? "", "bounds": row[kCGWindowBounds as String] ?? [:], "onScreen": row[kCGWindowIsOnscreen as String] as? Bool ?? false]
+        func json(_ row: [String: Any], _ match: String = "on_screen") -> [String: Any] {
+            ["windowId": row[kCGWindowNumber as String] ?? 0, "title": row[kCGWindowName as String] ?? "", "bounds": row[kCGWindowBounds as String] ?? [:], "onScreen": row[kCGWindowIsOnscreen as String] as? Bool ?? false, "match": match]
         }
         var result: [[String: Any]] = []
-        for rect in axWindows(pid).compactMap(frame) {
-            guard let row = rows.first(where: { row in
-                guard let other = bounds(row), !result.contains(where: { ($0["windowId"] as? Int) == (row[kCGWindowNumber as String] as? Int) }) else { return false }
+        func taken(_ row: [String: Any]) -> Bool { result.contains { ($0["windowId"] as? Int) == (row[kCGWindowNumber as String] as? Int) } }
+        for window in axWindows(pid) {
+            // R5: the exact window-server ID; frame equality cannot separate identical frames.
+            if let id = TopologyPrivate.windowID(window) {
+                if let row = rows.first(where: { ($0[kCGWindowNumber as String] as? Int) == id }), !taken(row) { result.append(json(row, "window_id")) }
+                continue
+            }
+            guard let rect = frame(window), let row = rows.first(where: { row in
+                guard let other = bounds(row), !taken(row) else { return false }
                 return abs(rect.minX - other.minX) < 2 && abs(rect.minY - other.minY) < 2 && abs(rect.width - other.width) < 2 && abs(rect.height - other.height) < 2
             }) else { continue }
-            result.append(json(row))
+            result.append(json(row, "frame"))
         }
-        if result.isEmpty { result = rows.filter { $0[kCGWindowIsOnscreen as String] as? Bool == true }.map(json) }
+        if result.isEmpty { result = rows.filter { $0[kCGWindowIsOnscreen as String] as? Bool == true }.map { json($0) } }
         windowCache = (pid, Date(), result)
         return result
     }
@@ -889,6 +898,8 @@ final class Worker {
         case "observe_with_screenshot": return try observeWithScreenshot(input)
         case "act": return try act(input)
         case "screenshot": return try screenshot(input)
+        case "desktop_layout": return try desktopLayout(input)
+        case "window": return try windowOperation(input)
         case "feedback": return feedback.state().merging(["capturedWindows": captures.count, "interventionMonitors": interventions.status(owner: sessionID)]) { _, new in new }
         case "browser_activity":
             let name = input["name"] as? String ?? "Browser"

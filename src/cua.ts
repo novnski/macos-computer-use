@@ -1,4 +1,11 @@
 import { BrowserAPI, type CellScope } from "./browser.js";
+import {
+  getLayout,
+  topologyDocumentation,
+  type WindowOperation,
+  type WindowTarget,
+  windowRequest,
+} from "./topology.js";
 
 export type NativeCall = (
   method: string,
@@ -69,7 +76,8 @@ Observations emit automatically; pass {emit:false} to read without emitting. Use
 Native screenshot reads validate the app state and exact window around a fresh capture. If the UI changes or the tree is incomplete, no paired image is returned; read again before acting. A failed capture invalidates the previous image's coordinates.
 Input defaults to background delivery: it does not raise the app or warp the real mouse. app.activate() explicitly requests foreground mode. app.background() returns to background delivery without raising or hiding windows.
 Native coordinate inputs use the latest window screenshot's pixels (window-relative points before the first screenshot); use numeric AX indices when available. Refresh the screenshot after resizing a window. Verify with getAXState after acting. App-specific unsupported operations throw; never assume a dispatch completed the user's task.
-The menu-bar item shows active/paused state and lets the user pause or stop. A separate visual cursor is click-through and never captures the hardware pointer.`;
+The menu-bar item shows active/paused state and lets the user pause or stop. A separate visual cursor is click-through and never captures the hardware pointer.
+${topologyDocumentation}`;
 
 export class NativeApp {
   private observed?: Observation;
@@ -381,6 +389,56 @@ export class NativeApp {
   background(): void {
     this.delivery = "background";
   }
+  private async window(
+    operation: WindowOperation,
+    args: Record<string, unknown> = {},
+    target: WindowTarget = {},
+  ): Promise<Record<string, unknown>> {
+    const request = windowRequest(this.identity, operation, args, target);
+    try {
+      return await this.native("window", request);
+    } finally {
+      // Moving or resizing changes screenshot geometry even when the call failed midway.
+      if (operation !== "get")
+        this.requiresFreshScreenshot = this.imageSpace !== undefined;
+    }
+  }
+  async getWindows(options: Options = {}) {
+    const result = await this.native("window", {
+      app: this.identity,
+      operation: "get",
+    });
+    if (options.emit !== false)
+      this.emit({ type: "text", text: JSON.stringify(result.windows) });
+    return result.windows as Record<string, unknown>[];
+  }
+  setWindowFrame(
+    frame: { x?: number; y?: number; width?: number; height?: number },
+    target: WindowTarget = {},
+  ) {
+    return this.window("set_frame", frame, target);
+  }
+  moveWindowToDisplay(displayId: number, target: WindowTarget = {}) {
+    return this.window("move_to_display", { displayId }, target);
+  }
+  minimizeWindow(target: WindowTarget = {}) {
+    return this.window("minimize", {}, target);
+  }
+  unminimizeWindow(target: WindowTarget = {}) {
+    return this.window("unminimize", {}, target);
+  }
+  enterFullScreen(target: WindowTarget = {}) {
+    return this.window("enter_full_screen", {}, target);
+  }
+  exitFullScreen(target: WindowTarget = {}) {
+    return this.window("exit_full_screen", {}, target);
+  }
+  raiseWindow(target: WindowTarget = {}) {
+    return this.window("raise", {}, target);
+  }
+  closeWindow(target: WindowTarget = {}) {
+    return this.window("close", {}, target);
+  }
 }
 
 export function createCua(native: NativeCall, emit: Emit, scope?: CellScope) {
@@ -456,6 +514,8 @@ export function createCua(native: NativeCall, emit: Emit, scope?: CellScope) {
       emit({ type: "text", text: documentation });
     },
     listApps,
+    getLayout: (options: { emit?: boolean; limit?: number } = {}) =>
+      getLayout(native, emit, options),
     async getApp(identity: string) {
       if (typeof identity !== "string")
         throw new TypeError(

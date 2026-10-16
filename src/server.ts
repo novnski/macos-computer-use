@@ -4,6 +4,7 @@ import { z } from "zod/v4";
 import { endBrowserTask } from "./browser.js";
 import { NativeError, NativeWorker } from "./native.js";
 import { CuaRepl } from "./repl.js";
+import { registerTopologyTools } from "./topology-tools.js";
 
 const worker = new NativeWorker();
 const runtime = new CuaRepl(worker);
@@ -414,6 +415,13 @@ server.registerTool(
     };
   },
 );
+
+registerTopologyTools(server, invoke, {
+  outputSchema,
+  app,
+  readOnly,
+  mutation,
+});
 
 server.server.onclose = () => {
   // End the browser task before the runtime (and its CDP connections) goes away, so the
