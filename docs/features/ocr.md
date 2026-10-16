@@ -187,7 +187,8 @@ models on the device (see failure mode 34); that is local work, not a download.
 (`bun run e2e:ocr`) builds `e2e/OcrFixture.swift` as
 `dev.novnski.desktop-use.fixture.ocr`, stages the signed worker with `stageTestWorker`
 and drives the real MCP server. It never activates an app: fixtures start with
-`open -g -n`, and the suite fails if the frontmost app differs at the end. It writes
+`launchInBackground` (`open -g -n`) on a screen that does not contain the pointer, and
+`assertUserFocusKept` fails the run if a test app took the foreground. It writes
 `artifacts/ocr-<timestamp>/result.json`, `ocr-accurate.json`, `fixture.png` and
 `ocr-overlay.svg` (the recognized boxes over the capture). It checks:
 
@@ -205,19 +206,24 @@ and drives the real MCP server. It never activates an app: fixtures start with
   frontmost and a second fixture window covers the button: the fixture must register the
   hit within 1.5 pt of the OCR centre, stay inactive, and the cover window gets nothing;
 - `cua` `readText()` + `click(textId)` in screenshot pixels, and refusal of unknown ids;
-- the second display (different origin and scale) when `DESKTOP_USE_E2E_DISPLAYS=1`;
+- that the capture scale matches the display the fixture opened on (windows are never
+  moved across displays);
 - median timings for accurate, fast and accurate+structure;
 - no internet sockets on the worker after recognition (`lsof -i`);
-- the missing-Screen-Recording branch through an ad-hoc copy of the worker with its own
-  bundle id (no grant exists for it; nothing is revoked or changed) and, by source
-  inspection only, that consent-pending errors come from the shared capture path.
+- by source inspection only: missing Screen Recording refuses before the paired read,
+  and missing Accessibility / consent-pending errors come from the shared capture path.
+  No permission is revoked and no unprivileged worker copy is launched.
 
 ### Results on the verification Mac (macOS 27.0.1, M3 Max, two displays)
 
-`artifacts/ocr-2026-10-16T12-53-39-521Z/result.json`: 84 passed, 0 failed. That run used
-the earlier variant of the suite, which launched the cover window in front (activating
-it) and the worker from the worktree build path; the background-only variant above has
-not been re-run yet.
+`artifacts/ocr-2026-10-16T13-07-39-811Z/result.json` (background-only suite, staged
+worker): 83 passed, 0 failed. The fixture opened on the primary display (pointer on the
+other one); the user switched apps during the run, which the focus guard reports and
+does not count as a test taking focus. An earlier variant
+(`artifacts/ocr-2026-10-16T12-53-39-521Z`, 84/0) also moved the window to the second
+display and confirmed the missing-Screen-Recording error through an ad-hoc worker copy;
+both steps were removed (the copy raised an Accessibility prompt), so those two results
+are historical only.
 
 - Accurate: 22/22 expected strings found, 19 exact line matches (the two bullets and the
   wrapped paragraph match as substrings), confidence 1.0, centre error ≤ 1.4 pt
@@ -226,14 +232,14 @@ not been re-run yet.
 - Structure (RecognizeDocumentsRequest): table 4 rows × 3 columns with every cell
   correct, the bulleted list as two items, 24 paragraphs; the window title was reported
   as the document title.
-- Background click: 0.05 pt from the OCR centre, fixture inactive, cover window 0 clicks;
-  cua click(textId) exact; second display (origin −68, −1080, scale 1): 22/22 found, no
-  coordinate failures, click exact.
-- Window 1640×1344 px: accurate median 346 ms round trip (113 ms recognition, 210 ms
-  paired capture, ~20 ms PNG decode), fast 266 ms (33 ms recognition), accurate +
-  structure 507 ms (148 ms document request).
+- Background click: 0.05 pt from the OCR centre, fixture inactive, cover window 0 clicks,
+  frontmost app neither fixture; cua click(textId) hit Reject exactly. (Earlier variant:
+  second display at origin −68, −1080, scale 1: 22/22 found, click exact.)
+- Window 1640×1344 px: accurate median 340 ms round trip (114 ms recognition, 208 ms
+  paired capture, ~20 ms PNG decode), fast 284 ms (34 ms recognition), accurate +
+  structure 503 ms (149 ms document request).
 - Cold model compile: a standalone Vision harness under fresh cache keys took 34.8–35.4 s
   for its first accurate request (two ~15 s Neural Engine compiles in the unified log),
   then 0.1–0.3 s; CPU-only compute did not avoid it; fast level took 64 ms cold. In the
   worker, a first read with one of three models still uncompiled took 17.7 s.
-- Missing Screen Recording: `screen_recording_permission_required` from the ad-hoc copy.
+- Missing Screen Recording / Accessibility / consent pending: source inspection only.

@@ -1,25 +1,30 @@
 // Repeat: bun run build && lockf -t 5400 -k ~/Library/Caches/desktop-use-mcp/e2e-suite.lock bun e2e/ocr.ts
-// Real MCP server, signed build worker (daemon), ScreenCaptureKit pixels and Vision OCR against a
-// fixture whose text is drawn (no AX text). Writes artifacts/ocr-<timestamp>/result.json.
+// Real MCP server, signed staged worker (daemon), ScreenCaptureKit pixels and Vision OCR against a
+// fixture whose text is drawn (no AX text). Background-only: fixtures start with open -g -n on a
+// screen without the pointer, nothing is activated, and the user's focus is checked at the end.
+// Writes artifacts/ocr-<timestamp>/result.json.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { createConnection } from "node:net";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import {
+  assertUserFocusKept,
+  type BackgroundApp,
+  frontmostApp,
+  launchInBackground,
+} from "./focus-guard.js";
 import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const dir = resolve(root, `artifacts/ocr-${stamp}`);
 const fixtureApp = resolve(root, "build/Desktop Use OCR Fixture.app");
-const buildApp = resolve(root, "build/Desktop Use Worker.app");
 const caches = resolve(homedir(), "Library/Caches/desktop-use-mcp");
 // Unix socket paths are limited to 104 bytes; worktree paths are too long for build/.
 const socket = resolve(caches, `ocr-e2e-${process.pid}.sock`);
-const probeSocket = resolve(caches, `ocr-probe-${process.pid}.sock`);
 await mkdir(resolve(fixtureApp, "Contents/MacOS"), { recursive: true });
 await mkdir(dir, { recursive: true });
 await mkdir(caches, { recursive: true, mode: 0o700 });
@@ -318,52 +323,16 @@ function accuracy(ocr: Ocr, items: NonNullable<FixtureState["items"]>) {
 const median = (values: number[]) =>
   [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
 
-/** One request to a worker on its own socket (the unprivileged probe). */
-function rawRequest(path: string, request: Record<string, unknown>) {
-  return new Promise<Record<string, unknown>>((resolvePromise, reject) => {
-    const connection = createConnection(path);
-    let buffer = "";
-    const timer = setTimeout(() => {
-      connection.destroy();
-      reject(new Error("probe timeout"));
-    }, 8000);
-    connection.once("error", (error) => {
-      clearTimeout(timer);
-      reject(error);
-    });
-    connection.on("connect", () =>
-      connection.write(`${JSON.stringify(request)}\n`),
-    );
-    connection.on("data", (chunk) => {
-      buffer += chunk.toString();
-      const end = buffer.indexOf("\n");
-      if (end < 0) return;
-      clearTimeout(timer);
-      connection.destroy();
-      resolvePromise(JSON.parse(buffer.slice(0, end)));
-    });
-  });
-}
-
 const fixtureStatePath = resolve(dir, "fixture.json");
 const blockerStatePath = resolve(dir, "blocker.json");
-const launched: { pid: number; marker: string }[] = [];
+const launched: BackgroundApp[] = [];
 let status: "passed" | "failed" | "blocked" = "failed";
 let blockedReason: string | undefined;
 const summary: Record<string, unknown> = {};
-let probePid = 0;
-// This suite never activates an app: the user's frontmost app must be the same afterwards.
-const processName = (pid: number) =>
-  spawnSync("ps", ["-p", String(pid), "-o", "comm="], {
-    encoding: "utf8",
-  }).stdout.trim();
-let frontmostAtStart = { pid: 0, name: "" };
+// This suite never activates an app; the user's frontmost app is checked again at the end.
+const focusAtStart = frontmostApp();
 try {
   const permission = (await call("desktop_permissions", {})).data;
-  frontmostAtStart = {
-    pid: permission.frontmostPid as number,
-    name: processName(permission.frontmostPid as number),
-  };
   summary.permissions = {
     accessibility: permission.accessibility,
     screenRecording: permission.screenRecording,
@@ -384,12 +353,17 @@ try {
   }
   const workerPid = permission.pid as number;
 
-  execFileSync("open", ["-g", "-n", fixtureApp, "--args", fixtureStatePath]);
+  launched.push(
+    await launchInBackground(
+      fixtureApp,
+      [fixtureStatePath],
+      async () => (await readState(fixtureStatePath)).pid || undefined,
+    ),
+  );
   const initial = await until(
     () => readState(fixtureStatePath),
     (value) => value.pid > 0 && (value.items?.length ?? 0) > 20,
   );
-  launched.push({ pid: initial.pid, marker: fixtureStatePath });
   const app = String(initial.pid);
   await Bun.sleep(300);
   let fixture = await readState(fixtureStatePath);
@@ -853,28 +827,25 @@ try {
   // has in front; nothing here activates an app) is frontmost and a second fixture window,
   // launched in the background, covers the button on screen.
   const approveRect = item("approve").rect;
-  execFileSync("open", [
-    "-g",
-    "-n",
+  const blockerApp = await launchInBackground(
     fixtureApp,
-    "--args",
-    "--blocker",
-    blockerStatePath,
-    String(approveRect.x - 20),
-    String(approveRect.y - 20),
-    String(approveRect.width + 40),
-    String(approveRect.height + 40),
-  ]);
-  const blocker = await until(
-    () => readState(blockerStatePath),
-    (value) => value.pid > 0,
+    [
+      "--blocker",
+      blockerStatePath,
+      String(approveRect.x - 20),
+      String(approveRect.y - 20),
+      String(approveRect.width + 40),
+      String(approveRect.height + 40),
+    ],
+    async () => (await readState(blockerStatePath)).pid || undefined,
   );
-  launched.push({ pid: blocker.pid, marker: blockerStatePath });
+  launched.push(blockerApp);
+  const blocker = { pid: blockerApp.pid };
   const front = (await call("desktop_permissions", {})).data
     .frontmostPid as number;
   check(
     "another app is frontmost before the click",
-    front !== initial.pid && front === frontmostAtStart.pid,
+    front !== initial.pid && front !== blocker.pid,
     { front, fixture: initial.pid, blocker: blocker.pid },
   );
   const occluded = (await call("desktop_read_text", { app }))
@@ -923,7 +894,8 @@ try {
   );
   check(
     "click stayed in the background",
-    after.frontmostPid === front &&
+    after.frontmostPid !== initial.pid &&
+      after.frontmostPid !== blocker.pid &&
       hit.active === false &&
       blockerAfter.clicks.length === 0,
     summary.backgroundClick,
@@ -1026,83 +998,28 @@ try {
     JSON.stringify(unknown.result.content).includes("Unknown text id"),
   );
 
-  // 10. Second display (different origin and scale). Moving a window onto another display can
-  // land it on a Space the user is using, so this step is opt-in: DESKTOP_USE_E2E_DISPLAYS=1.
-  if (
-    fixture.screens.length > 1 &&
-    process.env.DESKTOP_USE_E2E_DISPLAYS === "1"
-  ) {
-    const clicksBefore = fixture.clicks.length;
-    await command(fixtureStatePath, "screen 1");
-    const moved = await until(
-      () => readState(fixtureStatePath),
-      (value) =>
-        value.window.x >= value.screens[1].frame.x &&
-        value.window.x <
-          value.screens[1].frame.x + value.screens[1].frame.width,
-    );
-    await Bun.sleep(300);
-    const second = (await call("desktop_read_text", { app }))
-      .data as unknown as TextRead;
-    const secondReject = second.ocr.lines.find(
-      (line) => normalize(line.text) === "Reject Order",
-    );
-    const screenScale = moved.screens[1].scale;
-    check(
-      "second-display capture uses that display's scale",
-      Math.abs(second.ocr.capture.scale - screenScale) < 0.01,
-      { capture: second.ocr.capture, screen: moved.screens[1] },
-    );
-    const secondRows = accuracy(
-      second.ocr,
-      (await readState(fixtureStatePath)).items ?? [],
-    );
-    summary.secondDisplay = {
-      screen: moved.screens[1],
-      window: moved.window,
-      found: secondRows.filter((row) => row.found).length,
-      total: secondRows.length,
-      coordinateFailures: secondRows
-        .filter((row) => row.coordinateOk === false)
-        .map((row) => [row.key, row.centreError]),
-    };
-    check(
-      "second display: coordinates match drawn text",
-      secondRows.every((row) => row.coordinateOk !== false),
-      summary.secondDisplay,
-    );
-    if (secondReject) {
-      await call("desktop_click", {
-        observationId: second.observationId,
-        textId: secondReject.id,
-      });
-      const state = await until(
-        () => readState(fixtureStatePath),
-        (value) => value.clicks.length > clicksBefore,
-      );
-      const secondHit = state.clicks[state.clicks.length - 1];
-      const target = centre(secondReject.bounds);
-      (summary.secondDisplay as Record<string, unknown>).click = {
-        received: secondHit,
-        ocrCentre: target,
-      };
-      check(
-        "second display: background click hit Reject at the OCR centre",
-        secondHit.target === "reject" &&
-          Math.hypot(secondHit.x - target.x, secondHit.y - target.y) <= 1.5,
-        summary.secondDisplay,
-      );
-    } else
-      check(
-        "second display: Reject Order recognized",
-        false,
-        second.ocr.lines.map((line) => line.text),
-      );
-  } else
-    summary.secondDisplay =
-      fixture.screens.length > 1
-        ? "skipped: set DESKTOP_USE_E2E_DISPLAYS=1 to move the fixture window to the second display"
-        : "skipped: one display";
+  // 10. Which display the fixture used: it opens on a screen without the pointer, so with two
+  // displays this may be a non-primary origin and a different scale. Windows are never moved
+  // across displays (that could land on a Space the user is using).
+  const windowCentre = centre(fixture.window);
+  const used = fixture.screens.find(
+    (screen) =>
+      windowCentre.x >= screen.frame.x &&
+      windowCentre.x < screen.frame.x + screen.frame.width &&
+      windowCentre.y >= screen.frame.y &&
+      windowCentre.y < screen.frame.y + screen.frame.height,
+  );
+  summary.display = {
+    screens: fixture.screens.length,
+    used,
+    window: fixture.window,
+    captureScale: ocr.capture.scale,
+  };
+  check(
+    "capture scale matches the fixture's display",
+    Boolean(used) && Math.abs(ocr.capture.scale - (used?.scale ?? 0)) < 0.01,
+    summary.display,
+  );
 
   // 11. No internet sockets on the worker after recognition (Vision runs on device).
   const lsof = spawnSync("lsof", ["-nP", "-a", "-i", "-p", String(workerPid)], {
@@ -1119,88 +1036,31 @@ try {
     summary.network,
   );
 
-  // 12. Permission error shape, passively: an ad-hoc copy of this worker has no Screen Recording
-  // grant (nothing is revoked or changed), so read_text must refuse before capture.
-  const probeApp = resolve(dir, "probe/Desktop Use OCR Probe.app");
-  await mkdir(resolve(dir, "probe"), { recursive: true });
-  execFileSync("cp", ["-R", buildApp, probeApp]);
-  execFileSync("plutil", [
-    "-replace",
-    "CFBundleIdentifier",
-    "-string",
-    "dev.novnski.desktop-use.fixture.ocr-unprivileged",
-    resolve(probeApp, "Contents/Info.plist"),
-  ]);
-  execFileSync("plutil", [
-    "-replace",
-    "CFBundleName",
-    "-string",
-    "Desktop Use OCR Probe",
-    resolve(probeApp, "Contents/Info.plist"),
-  ]);
-  execFileSync("codesign", [
-    "--force",
-    "--deep",
-    "--sign",
-    "-",
-    "--identifier",
-    "dev.novnski.desktop-use.fixture.ocr-unprivileged",
-    probeApp,
-  ]);
-  execFileSync("open", [
-    "-g",
-    "-n",
-    probeApp,
-    "--args",
-    "--daemon",
-    probeSocket,
-  ]);
-  const probePermissions = await until(
-    () => rawRequest(probeSocket, { id: 1, method: "permissions" }),
-    (value) => value.ok === true,
-    10000,
-  );
-  const probeResult = probePermissions.result as Record<string, unknown>;
-  probePid = probeResult.pid as number;
-  const probeRead = await rawRequest(probeSocket, {
-    id: 2,
-    method: "read_text",
-    app,
-  });
-  summary.permissionProbe = {
-    probe: {
-      screenRecording: probeResult.screenRecording,
-      accessibility: probeResult.accessibility,
-      bundlePath: probeResult.bundlePath,
-    },
-    readText: probeRead,
-  };
-  if (probeResult.screenRecording === false)
-    check(
-      "missing Screen Recording refuses read_text with the shared error",
-      probeRead.ok === false &&
-        (probeRead.error as { code: string }).code ===
-          "screen_recording_permission_required",
-      probeRead,
-    );
-  else
-    summary.permissionProbe = {
-      ...(summary.permissionProbe as object),
-      note: "probe unexpectedly has Screen Recording; branch not exercised",
-    };
-  await rawRequest(probeSocket, { id: 3, method: "shutdown_if_idle" }).catch(
-    () => undefined,
-  );
-  // Consent-pending (userDeclined) cannot be produced passively: confirm read_text uses the shared
-  // capture path that maps it to screen_recording_consent_required.
+  // 12. Missing-permission and consent-pending branches are verified by reading the code only:
+  // no permission is revoked and no unprivileged worker copy is ever launched.
   const source = await readFile(
     resolve(root, "native/TextRecognition.swift"),
     "utf8",
   );
+  const observation = await readFile(
+    resolve(root, "native/Observation.swift"),
+    "utf8",
+  );
   const capture = await readFile(resolve(root, "native/Capture.swift"), "utf8");
+  const readTextBody = source.slice(source.indexOf("func readText("));
+  const preflight = readTextBody.indexOf(
+    'guard CGPreflightScreenCaptureAccess() else {\n            try fail("screen_recording_permission_required"',
+  );
+  const pairedRead = readTextBody.indexOf("try observeWithScreenshot(args)");
   check(
-    "consent-pending error comes from the shared capture path (source inspection)",
-    source.includes("try observeWithScreenshot(args)") &&
+    "missing Screen Recording refuses read_text before capture (source inspection)",
+    preflight >= 0 && pairedRead > preflight,
+    { verifiedBy: "source inspection", preflight, pairedRead },
+  );
+  check(
+    "missing Accessibility and consent-pending errors come from the shared paired capture (source inspection)",
+    observation.includes("func observeWithScreenshot") &&
+      observation.includes("try requireAX()") &&
       capture.includes("throw ScreenCaptureConsent.failure") &&
       capture.includes('code: "screen_recording_consent_required"'),
     {
@@ -1223,53 +1083,24 @@ try {
   }
   console.error(error);
 } finally {
-  const end = await client
-    .callTool({ name: "desktop_permissions", arguments: {} })
-    .catch(() => undefined);
-  const frontmostAtEnd = (
-    end?.structuredContent as { data?: { frontmostPid?: number } } | undefined
-  )?.data?.frontmostPid;
-  summary.frontmost = {
-    start: frontmostAtStart,
-    end: frontmostAtEnd
-      ? { pid: frontmostAtEnd, name: processName(frontmostAtEnd) }
-      : undefined,
-  };
-  if (frontmostAtStart.pid) {
-    const unchanged = frontmostAtEnd === frontmostAtStart.pid;
-    check("frontmost app unchanged by the suite", unchanged, summary.frontmost);
-    if (!unchanged && status === "passed") status = "failed";
+  try {
+    const focus = assertUserFocusKept(focusAtStart, "ocr");
+    summary.focus = { before: focusAtStart, ...focus };
+    check("no test app took the user's focus", true, summary.focus);
+  } catch (error) {
+    summary.focus = { before: focusAtStart, error: String(error) };
+    check("no test app took the user's focus", false, summary.focus);
+    status = "failed";
   }
   await client.callTool({ name: "turn_ended", arguments: {} }).catch(() => {});
   await client.close().catch(() => {});
-  for (const entry of launched) {
-    const processCommand = spawnSync(
-      "ps",
-      ["-p", String(entry.pid), "-o", "command="],
-      { encoding: "utf8" },
-    ).stdout;
-    if (
-      processCommand.includes("desktop-use-ocr-fixture") &&
-      processCommand.includes(entry.marker)
-    )
-      process.kill(entry.pid, "SIGTERM");
-  }
-  if (probePid) {
-    const processCommand = spawnSync(
-      "ps",
-      ["-p", String(probePid), "-o", "command="],
-      { encoding: "utf8" },
-    ).stdout;
-    if (processCommand.includes("Desktop Use OCR Probe.app"))
-      process.kill(probePid, "SIGTERM");
-  }
+  for (const entry of launched) entry.kill();
   await control.request("shutdown_if_idle").catch(() => {});
   control.close();
   // The workers exit without unlinking their private sockets; remove this run's paths.
   await Bun.sleep(500);
-  for (const path of [socket, probeSocket])
-    for (const file of [path, `${path}.lock`])
-      await rm(file, { force: true }).catch(() => {});
+  for (const file of [socket, `${socket}.lock`])
+    await rm(file, { force: true }).catch(() => {});
   const result = {
     status,
     passed: status === "passed",

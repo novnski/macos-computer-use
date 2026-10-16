@@ -126,11 +126,6 @@ func record() {
             case "move":
                 // Global top-left x/y for the window's top-left corner.
                 if parts.count == 3, let x = Double(parts[1]), let y = Double(parts[2]) { window.setFrameTopLeftPoint(NSPoint(x: x, y: primaryHeight - y)) }
-            case "screen":
-                if parts.count == 2, let index = Int(parts[1]), NSScreen.screens.indices.contains(index) {
-                    let visible = NSScreen.screens[index].visibleFrame
-                    window.setFrameTopLeftPoint(NSPoint(x: visible.minX + 40, y: visible.maxY - 40))
-                }
             default: break
             }
         }
@@ -161,7 +156,14 @@ final class Delegate: NSObject, NSApplicationDelegate {
             // Never activated: it only overlaps the fixture's button on screen (launched with open -g).
             window.orderFrontRegardless()
         } else {
-            window = NSWindow(contentRect: NSRect(x: 160, y: 140, width: 820, height: 640), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+            // Stay off the screen the user is working on: with several screens, open on one that
+            // does not contain the pointer.
+            let mouse = NSEvent.mouseLocation
+            let screen = NSScreen.screens.count > 1
+                ? NSScreen.screens.first { !NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.screens[0]
+                : NSScreen.screens[0]
+            let visible = screen.visibleFrame
+            window = NSWindow(contentRect: NSRect(x: visible.minX + 40, y: visible.maxY - 40 - 640 - 28, width: 820, height: 640), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
             window.title = "OCR Canvas Fixture"
             window.contentView = canvas
             let image = NSImageView(frame: NSRect(x: 24, y: 452, width: 420, height: 70))
