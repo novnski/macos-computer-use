@@ -400,7 +400,9 @@ async function live() {
       );
       await sleep(500);
       const chromePage = texts(await ax("dump", String(workerPid)));
-      assert.ok(chromePage.some((item) => item.button === "Skip Browser Setup"));
+      assert.ok(
+        chromePage.some((item) => item.button === "Skip Browser Setup"),
+      );
       await windowShot(
         workerPid,
         "Set up macOS Computer Use",

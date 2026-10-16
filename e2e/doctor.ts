@@ -1,0 +1,314 @@
+// `mcu doctor` states through the real binary and real workers:
+//   bun e2e/doctor.ts   (run under the shared E2E lock; needs `bun run build` first)
+// - healthy: doctor launches the staged signed test worker on a private socket through
+//   LaunchServices, confirms Accessibility with a real AX read and Screen Recording with a capture
+// - passive: the same worker, no AX read and no capture
+// - worker down: --no-launch against an unused socket (exit 2)
+// - app missing: an override that points nowhere (exit 2)
+// - missing grants: an ad-hoc copy with its own bundle ID, which macOS has never granted anything,
+//   launched on its own socket (exit 1); doctor must not attempt a capture for it
+// Doctor runs with a temporary HOME so client configs, skills and browser manifests are the
+// suite's own; the worker apps run with the user's session as usual. Nothing prompts.
+// Writes artifacts/doctor-<time>/result.json and each report.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, realpathSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { resolve } from "node:path";
+import { assertUserFocusKept, frontmostApp } from "./focus-guard.js";
+import {
+  removeStoppedSocket,
+  stageTestWorker,
+  waitForConsentSettled,
+} from "./test-worker.js";
+
+const root = resolve(import.meta.dir, "..");
+const cli = resolve(root, "dist/cli.js");
+assert.ok(existsSync(cli), "Run bun run build");
+const directory = resolve(
+  root,
+  `artifacts/doctor-${new Date().toISOString().replace(/[:.]/g, "-")}`,
+);
+await mkdir(directory, { recursive: true });
+const app = await stageTestWorker(root);
+const home = realpathSync(await mkdtemp(resolve(tmpdir(), "mcu-doctor-")));
+const sockets = homedir() + "/Library/Caches/macos-computer-use";
+await mkdir(sockets, { recursive: true, mode: 0o700 });
+const healthySocket = resolve(sockets, `d-${process.pid}.sock`);
+const ungrantedSocket = resolve(sockets, `u-${process.pid}.sock`);
+const unusedSocket = resolve(sockets, `x-${process.pid}.sock`);
+const focusAtStart = frontmostApp();
+const started = Date.now();
+
+const checks: { check: string; passed: boolean; detail?: unknown }[] = [];
+const blocked: { check: string; reason: string }[] = [];
+function check(name: string, passed: boolean, detail?: unknown) {
+  checks.push({
+    check: name,
+    passed,
+    ...(detail === undefined ? {} : { detail }),
+  });
+  console.error(`${passed ? "✓" : "✗"} ${name}`);
+}
+
+type Check = {
+  id: string;
+  status: string;
+  summary: string;
+  detail?: Record<string, unknown>;
+};
+type Report = { status: string; exitCode: number; checks: Check[] };
+async function doctor(
+  name: string,
+  args: string[],
+  env: Record<string, string>,
+): Promise<{ exit: number; report: Report }> {
+  const child = Bun.spawn(["node", cli, "doctor", "--json", ...args], {
+    cwd: root,
+    env: {
+      PATH: process.env.PATH ?? "",
+      HOME: home,
+      MACOS_COMPUTER_USE_GATEWAY_DIR: resolve(home, "gateway"),
+      ...env,
+    },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [out, err] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+  ]);
+  const exit = await child.exited;
+  const parsed = JSON.parse(out) as { data: Report };
+  await writeFile(
+    resolve(directory, `${name}.json`),
+    `${JSON.stringify({ exit, stderr: err, report: parsed.data }, null, 2)}\n`,
+  );
+  return { exit, report: parsed.data };
+}
+const find = (report: Report, id: string) =>
+  report.checks.find((item) => item.id === id) as Check;
+const { queryWorker } = await import("../src/native.js");
+const query = (socket: string, method: string) => queryWorker(method, socket);
+async function stopWorker(socket: string) {
+  await waitForConsentSettled(() => query(socket, "permissions"));
+  await query(socket, "shutdown_if_idle").catch(() => {});
+  await removeStoppedSocket(socket, () => query(socket, "permissions"));
+}
+
+// An ungranted identity: same binary, its own bundle ID, ad-hoc signed.
+const ungranted = resolve(home, "Ungranted/macOS Computer Use Worker.app");
+await mkdir(resolve(home, "Ungranted"), { recursive: true });
+execFileSync("ditto", [app, ungranted]);
+execFileSync("/usr/libexec/PlistBuddy", [
+  "-c",
+  "Set :CFBundleIdentifier dev.novnski.macos-computer-use.worker.doctor-ungranted",
+  resolve(ungranted, "Contents/Info.plist"),
+]);
+execFileSync("codesign", [
+  "--force",
+  "--sign",
+  "-",
+  "--identifier",
+  "dev.novnski.macos-computer-use.worker.doctor-ungranted",
+  ungranted,
+]);
+
+try {
+  // ------------------------------------------------------------- healthy
+  const healthy = await doctor("healthy", [], {
+    MACOS_COMPUTER_USE_APP_PATH: app,
+    MACOS_COMPUTER_USE_SOCKET_PATH: healthySocket,
+  });
+  const worker = find(healthy.report, "worker");
+  const ax = find(healthy.report, "accessibility");
+  const screen = find(healthy.report, "screen_recording");
+  check(
+    "healthy: doctor launched the worker through LaunchServices and reached it",
+    worker.status === "ok" && worker.detail?.launched === true,
+    worker,
+  );
+  check(
+    "healthy: app, signature and runtime checks pass",
+    ["runtime", "node", "app", "signature"].every(
+      (id) => find(healthy.report, id).status === "ok",
+    ),
+    ["runtime", "node", "app", "signature"].map((id) =>
+      find(healthy.report, id),
+    ),
+  );
+  if (ax.detail?.trusted !== true)
+    blocked.push({
+      check: "healthy grants",
+      reason: "the staged test worker has no Accessibility grant on this Mac",
+    });
+  else
+    check(
+      "healthy: Accessibility confirmed by a real AX read of the Dock",
+      ax.status === "ok" && Number(ax.detail?.dockItems) > 0,
+      ax,
+    );
+  if (screen.detail?.stored !== true)
+    blocked.push({
+      check: "healthy capture",
+      reason: "the staged test worker has no Screen Recording grant",
+    });
+  else
+    check(
+      "healthy: Screen Recording confirmed by a real capture",
+      screen.status === "ok" && screen.detail?.captureAttempted === true,
+      screen,
+    );
+  check(
+    "healthy: optional parts absent in a fresh HOME are informational, not degraded",
+    ["browsers", "gateway", "clients", "skill"].every((id) =>
+      ["info", "skip", "ok"].includes(find(healthy.report, id).status),
+    ),
+    ["browsers", "gateway", "clients", "skill"].map((id) =>
+      find(healthy.report, id),
+    ),
+  );
+  check(
+    "healthy: exit 0 and status ok (or the grants above were blocked)",
+    blocked.length
+      ? healthy.exit === 1
+      : healthy.exit === 0 &&
+          healthy.report.status === "ok" &&
+          healthy.report.exitCode === 0,
+    { exit: healthy.exit, status: healthy.report.status },
+  );
+
+  // ------------------------------------------------------------- passive
+  const passive = await doctor("passive", ["--passive", "--no-launch"], {
+    MACOS_COMPUTER_USE_APP_PATH: app,
+    MACOS_COMPUTER_USE_SOCKET_PATH: healthySocket,
+  });
+  check(
+    "passive: reaches the running worker without launching, no AX read and no capture",
+    find(passive.report, "worker").detail?.launched === false &&
+      find(passive.report, "screen_recording").detail?.captureAttempted ===
+        false &&
+      find(passive.report, "accessibility").detail?.dockItems === undefined,
+    [
+      find(passive.report, "worker"),
+      find(passive.report, "accessibility"),
+      find(passive.report, "screen_recording"),
+    ],
+  );
+
+  // ------------------------------------------------------------- worker down
+  const down = await doctor("worker-down", ["--no-launch"], {
+    MACOS_COMPUTER_USE_APP_PATH: app,
+    MACOS_COMPUTER_USE_SOCKET_PATH: unusedSocket,
+  });
+  check(
+    "worker down: exit 2 (unreachable), worker check fails, grant checks skipped",
+    down.exit === 2 &&
+      down.report.status === "unreachable" &&
+      find(down.report, "worker").status === "fail" &&
+      find(down.report, "worker").detail?.code === "worker_not_running" &&
+      find(down.report, "accessibility").status === "skip" &&
+      !existsSync(unusedSocket),
+    find(down.report, "worker"),
+  );
+
+  // ------------------------------------------------------------- app missing
+  const missing = await doctor("app-missing", [], {
+    MACOS_COMPUTER_USE_APP_PATH: resolve(
+      home,
+      "nowhere/macOS Computer Use Worker.app",
+    ),
+    MACOS_COMPUTER_USE_SOCKET_PATH: unusedSocket,
+  });
+  check(
+    "app missing: exit 2, nothing launched",
+    missing.exit === 2 &&
+      find(missing.report, "app").status === "fail" &&
+      find(missing.report, "worker").detail?.launched === false,
+    [find(missing.report, "app"), find(missing.report, "worker")],
+  );
+
+  // ------------------------------------------------------------- missing grants
+  const noGrants = await doctor("missing-grants", [], {
+    MACOS_COMPUTER_USE_APP_PATH: ungranted,
+    MACOS_COMPUTER_USE_SOCKET_PATH: ungrantedSocket,
+  });
+  const noAx = find(noGrants.report, "accessibility");
+  const noScreen = find(noGrants.report, "screen_recording");
+  check(
+    "missing grants: worker reachable, Accessibility and Screen Recording fail, exit 1 (degraded)",
+    noGrants.exit === 1 &&
+      noGrants.report.status === "degraded" &&
+      find(noGrants.report, "worker").status !== "fail" &&
+      noAx.status === "fail" &&
+      noAx.detail?.trusted === false &&
+      noScreen.status === "fail",
+    [find(noGrants.report, "worker"), noAx, noScreen],
+  );
+  check(
+    "missing grants: no capture attempted (macOS would prompt)",
+    noScreen.detail?.captureAttempted === false,
+    noScreen,
+  );
+  check(
+    "missing grants: the ad-hoc identity is reported as such",
+    find(noGrants.report, "signature").status === "fail" &&
+      /Ad-hoc/.test(find(noGrants.report, "signature").summary),
+    find(noGrants.report, "signature"),
+  );
+
+  // ------------------------------------------------------------- human output
+  const text = Bun.spawnSync(["node", cli, "doctor", "--no-launch"], {
+    cwd: root,
+    env: {
+      PATH: process.env.PATH ?? "",
+      HOME: home,
+      MACOS_COMPUTER_USE_APP_PATH: app,
+      MACOS_COMPUTER_USE_SOCKET_PATH: healthySocket,
+      MACOS_COMPUTER_USE_GATEWAY_DIR: resolve(home, "gateway"),
+    },
+  });
+  const human = text.stdout.toString();
+  await writeFile(resolve(directory, "healthy.txt"), human);
+  check(
+    "human output lists every check and the exit status",
+    /Worker app/.test(human) &&
+      /Status: (ok|degraded) \(exit [01]\)/.test(human),
+    human,
+  );
+} finally {
+  await stopWorker(healthySocket).catch(() => {});
+  await stopWorker(ungrantedSocket).catch(() => {});
+  try {
+    const focus = assertUserFocusKept(focusAtStart, "doctor suite");
+    check("the user's frontmost app was not taken by a test app", true, focus);
+  } catch (error) {
+    check(
+      "the user's frontmost app was not taken by a test app",
+      false,
+      String(error),
+    );
+  }
+  await rm(home, { recursive: true, force: true });
+}
+
+const failed = checks.filter((item) => !item.passed);
+const result = {
+  suite: "doctor",
+  startedAt: new Date(started).toISOString(),
+  durationMs: Date.now() - started,
+  app,
+  passed: checks.length - failed.length,
+  failed: failed.length,
+  blocked,
+  checks,
+};
+await writeFile(
+  resolve(directory, "result.json"),
+  `${JSON.stringify(result, null, 2)}\n`,
+);
+console.error(
+  `${result.passed}/${checks.length} passed, ${blocked.length} blocked · ${directory}/result.json`,
+);
+if (failed.length) process.exitCode = 1;
