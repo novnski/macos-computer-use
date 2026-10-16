@@ -228,6 +228,26 @@ type Observation = {
   observationId?: string;
   elements?: { elementId: string; role: string; title?: string }[];
 };
+/**
+ * Reads an observation from tool-result text: the JSON form (`{"data":{"observationId",…}}`) or the
+ * compact text form (`observationId=<id>` and `[12] AXButton "Increment"` lines).
+ */
+function parseObservation(text: string): Observation | undefined {
+  try {
+    const parsed = JSON.parse(text) as { data?: Observation };
+    if (parsed.data?.observationId && parsed.data.elements) return parsed.data;
+  } catch {}
+  const id = text.match(/observationId=([0-9A-Fa-f-]{36})/)?.[1];
+  if (!id) return undefined;
+  const elements = [
+    ...text.matchAll(/\[(\d+)\] (AX\w+)(?: "((?:[^"\\]|\\.)*)")?/g),
+  ].map((match) => ({
+    elementId: match[1],
+    role: match[2],
+    title: match[3],
+  }));
+  return { observationId: id, elements };
+}
 /** Finds the latest observation in the conversation's tool results. */
 function latestObservation(messages: MessageParam[]): Observation | undefined {
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -238,11 +258,8 @@ function latestObservation(messages: MessageParam[]): Observation | undefined {
         continue;
       for (const part of block.content ?? []) {
         if (part.type !== "text") continue;
-        try {
-          const parsed = JSON.parse(part.text) as { data?: Observation };
-          if (parsed.data?.observationId && parsed.data.elements)
-            return parsed.data;
-        } catch {}
+        const parsed = parseObservation(part.text);
+        if (parsed) return parsed;
       }
     }
   }

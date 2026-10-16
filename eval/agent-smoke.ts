@@ -150,7 +150,12 @@ const add = (a?: number, b?: unknown) =>
   typeof b === "number" ? (a ?? 0) + b : a;
 // Agents run on the user's Mac: they may not raise apps or launch any (a Chrome launched without
 // --use-mock-keychain and --password-store=basic raises keychain prompts on the user's screen).
-const blockedTools = ["macos_activate_app", "macos_start_app"];
+const blockedTools = [
+  "macos_activate_app",
+  "macos_start_app",
+  // --disable-tools a,b: diagnostic exclusions for one run (recorded in the result).
+  ...(flag("disable-tools")?.split(",").filter(Boolean) ?? []),
+];
 
 const claude: Cli = {
   name: "claude",
@@ -430,6 +435,14 @@ const gemini: Cli = {
       parsed.errors.push(JSON.stringify(output.error).slice(0, 300));
     return parsed;
   },
+  unusable(stdout, stderr) {
+    const match = `${stdout}\n${stderr}`.match(
+      /IneligibleTierError[^\n]*|Error authenticating[^\n]*/,
+    );
+    return match
+      ? `account cannot use Gemini CLI: ${match[0].slice(0, 200)}`
+      : undefined;
+  },
 };
 
 const opencode: Cli = {
@@ -480,6 +493,9 @@ const opencode: Cli = {
         "--format",
         "json",
         "--auto",
+        ...(flag("opencode-model")
+          ? ["--model", flag("opencode-model") as string]
+          : []),
         prompt,
       ],
     };
@@ -601,6 +617,7 @@ const socketDir = await mkdtemp(resolve(tmpdir(), "as-"));
 const socket = resolve(socketDir, "w.sock");
 const results: Record<string, unknown>[] = [];
 const notes: string[] = [
+  `Tools blocked for every CLI: ${blockedTools.join(", ")}.`,
   "Each CLI ran with a temporary MCP config (file in a temporary directory, environment variables and flags); no user MCP config was read for this server or written.",
   "Timings were taken on a shared development Mac while other sessions were building and testing.",
 ];

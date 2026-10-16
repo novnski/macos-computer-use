@@ -343,6 +343,37 @@ are unchanged except `tools/list` (+193 bytes, 58,649), and timings are within n
   failed with `user_interaction_active` (external input reached the fixture) and passed
   on rerun.
 
+### Integration tree (`integration/build-out` merged into this branch, 4383671)
+
+`artifacts/bench-eval-bench-on-integration-2026-10-16T22-39-01-103Z/` (5 repetitions), compared
+with `main-4acd59c` in `artifacts/bench-compare-2026-10-16T22-49-19-296Z.md`. Both 10-step tasks
+pass 5/5 again: the scroll hotfix works here.
+
+| Change | Claude Code view | Codex view | Wall time |
+| --- | --- | --- | --- |
+| `tools/list`: 30 → 40 tools, 58,649 → 151,156 bytes | 14.7k → 37.8k tokens | same | – |
+| `macos_observe` (compact text content) | 2,711 → 841 tok (−69 %) | 2,711 → 3,058 tok (+13 %) | 41 → 59 ms |
+| `macos_observe includeScreenshot` | 5,262 → 2,402 tok | 2,824 → 3,203 tok | 225 → 238 ms |
+| `macos_screenshot` (scaled to 1078×1066) | 2,443 → 1,666 tok | same | 102 → 116 ms |
+| action replies with an effect report | 48–60 → 185–286 tok | same | click 302 → 485, set_value 124 → 315, type 165 → 347, key 161 → 342 ms |
+| `macos_wait` with observation | 2,964 → 1,079 tok | 2,964 → 3,294 tok | 86 → 113 ms |
+| `js` init | 4,448 → 6,388 tok | same | 296 → 331 ms |
+
+Findings on this tree:
+
+- **Codex drops the server.** With all 40 tools, codex 0.162.1 reported that the
+  macos-computer-use tools were not available (no call made); with `macos_batch` disabled
+  (`--disable-tools macos_batch`) it passed in 25.8 s. `macos_batch`'s input schema alone is
+  29,178 bytes; codex has a `tool_input_schema_max_bytes` limit. Claude Code still works.
+- **Fixed cost per turn up 2.6×.** The schema growth doubled Claude's smoke cost: $0.587 for the
+  same 3-click task (62,617 cache-write + 362,727 cache-read tokens) against $0.273–0.289 before.
+- Agent smoke: claude passed (23.6 s, used `macos_find`); codex passed only without
+  `macos_batch`; gemini skipped (ineligible account); opencode's default model
+  ("ll-alpha-free") was retired by its provider (HTTP 410): pass `--opencode-model`.
+- Runner mock on this tree: done, score 1 after reading the compact text observation format;
+  adapter dry run unchanged; `bun run e2e` passed; `bun run check` (with the Chrome launch
+  check over `eval/`) passed.
+
 ### Agent smoke
 
 Task `click-increment` (fixture state +3 clicks), one temporary MCP config per CLI.
