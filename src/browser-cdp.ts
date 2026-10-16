@@ -69,10 +69,25 @@ export class TabCdpClient {
     });
     const client = new TabCdpClient(socket);
     try {
-      const attached = await client.send("Target.attachToTarget", {
-        targetId: tabId,
-        flatten: true,
-      });
+      // An extension loaded before the attach/detach serialization can still be finishing a
+      // detach of this tab; that refusal is transient.
+      let attached: Record<string, unknown> = {};
+      for (let attempt = 0; ; attempt++) {
+        try {
+          attached = await client.send("Target.attachToTarget", {
+            targetId: tabId,
+            flatten: true,
+          });
+          break;
+        } catch (error) {
+          if (
+            attempt >= 5 ||
+            !String(error).includes("Another debugger is already attached")
+          )
+            throw error;
+          await new Promise((resolve) => setTimeout(resolve, 300));
+        }
+      }
       client.sessionId = String(attached.sessionId ?? "");
       if (!client.sessionId) throw new Error("The tab did not attach");
     } catch (error) {
