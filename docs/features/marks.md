@@ -126,7 +126,9 @@ detector, cua-perception) is used or needed.
 31. **Window chrome counted as content.** Title-bar buttons (≤ 24 pt, inside the top 32 pt of the
     window) and the window element itself are not content.
 32. **Big containers counted as coverage.** Groups, scroll areas, web areas, splitters and layout
-    areas only count through their children.
+    areas only count through their children. An empty container is opaque only when no readable
+    element lies inside its frame (Chromium adds full-size empty groups beside its web area; found
+    during implementation).
 33. **Wrong route suggested.** The route is a suggestion: `rich` → `ax`; `sparse` or `empty` →
     `marks`. A marks capture refines it: when marks cover little of an opaque region (fewer than
     three marks in it), it suggests `pixels` (screenshot, zoom and coordinates).
@@ -177,7 +179,10 @@ detector, cua-perception) is used or needed.
 47. **Occluded Electron windows** (Cua's report) may drop or freeze their tree or stop painting.
     The E2E covers the window with another background window and records whether observe, click,
     type and marks still work and whether the captured pixels are current; nothing is claimed
-    that was not measured.
+    that was not measured. Observations of Chromium-family apps report `webAccessibility.covered`
+    (share of the front window hidden by other windows) and a note at 90 % or more, so an agent
+    knows when pixels and pointer input are unreliable (found during implementation: Chromium
+    stops repainting a fully covered window and dropped background clicks and typing).
 48. **Launching Electron takes the user's focus.** Launch with LaunchServices in the background
     (`open -g -n`), create the window hidden and show it with `showInactive()`. If the fixture
     still becomes frontmost, stop the Electron checks, record them as unverified, and fail the

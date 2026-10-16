@@ -222,8 +222,11 @@ services are not advertised as portable implementations.
   suspension writes only the target app's own preference domain (never the global one), so it
   cannot reach sandboxed apps or text views that already exist; Accessibility insertion and
   read-back verification are the guarantee there.
-- `AXManualAccessibility` is set so Electron apps expose their accessibility tree; this
-  follows Electron's documented switch and is not yet verified against a real Electron app.
+- `AXManualAccessibility` is set so Electron apps expose their accessibility tree. Verified
+  against an Electron 43 fixture (docs/features/marks.md): the switch is accepted and the web tree
+  is present on the first observation. With the window covered by other windows, Chromium keeps
+  the tree and runs AXPress but stops repainting and dropped background clicks and typing;
+  observations of Chromium apps report the covered share. The Agent Desk case is not verified.
 - Pixel-identical proprietary artwork and original transition timings are not
   claimed. The native helper reproduces the interaction with original artwork
   for this app. A real cross-app drag into the permission list has not yet been
