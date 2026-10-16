@@ -1,4 +1,5 @@
 import { formatMenu, menuPath, type scrollStrategies } from "./ax-actions.js";
+import { type BlockerReport, formatBlockers } from "./blockers.js";
 import { BrowserAPI, type CellScope } from "./browser.js";
 import { createSystemUI, systemUIDocumentation } from "./system-ui.js";
 
@@ -103,7 +104,7 @@ const aliases: Record<string, string> = {
 
 export const documentation = `Computer Use: persistent JavaScript with native macOS apps.
 Start with await cua.getState() or let app = await cua.getApp("App name or bundle ID").
-App methods: getAXState({emit?, disableDiffing?}), getScreenshot({emit?, windowId?}), getAXStateAndScreenshot({emit?, disableDiffing?, windowId?}), readText({emit?, windowId?, level?, languages?, languageCorrection?, minConfidence?, region?, includeWords?, structure?, maxLines?}), click(elementIndex | [x,y] | textId, {mouseButton?, clickCount?, key?, durationMs?}), drag([x,y], [x,y]), scroll(elementIndex | [x,y], direction, pages?), selectText(index,text,{prefix?,suffix?,selectionType?}), setValue(index,value), performSecondaryAction(index,action), typeText(text), pressKey(key,{durationMs?}), paste(text,{format?:"text"|"md"|"html"}).
+App methods: getAXState({emit?, disableDiffing?}), getScreenshot({emit?, windowId?}), getAXStateAndScreenshot({emit?, disableDiffing?, windowId?}), readText({emit?, windowId?, level?, languages?, languageCorrection?, minConfidence?, region?, includeWords?, structure?, maxLines?}), click(elementIndex | [x,y] | textId, {mouseButton?, clickCount?, key?, durationMs?}), drag([x,y], [x,y]), scroll(elementIndex | [x,y], direction, pages?), selectText(index,text,{prefix?,suffix?,selectionType?}), setValue(index,value), performSecondaryAction(index,action), typeText(text), pressKey(key,{durationMs?}), paste(text,{format?:"text"|"md"|"html"}), getBlockers({emit?}) (sheets, alerts, modal windows and security/permission dialogs; actions on a blocked window throw blocked_by_modal, security UI throws security_dialog_protected and must be left to the user).
 Precise scrolling without wheel events: scrollIntoView(index), scrollTo(index, {vertical?, horizontal?}) with 0-1 fractions, scrollPage(index, direction, pages?); each returns the positions before and after. Menus: getMenu({menu?, depth?}) lists commands with shortcuts and enabled state; invokeMenu("File > Export…") presses one in the background. Background apps report window commands (Copy, Paste, Undo) disabled; pressKey uses a matching enabled menu command.
 Observations emit automatically; pass {emit:false} to read without emitting. Use nodeRepl.write(value) for other output and nodeRepl.emitImage(bytes) for images. Variables persist until js_reset.
 Native screenshot reads validate the app state and exact window around a fresh capture. If the UI changes or the tree is incomplete, no paired image is returned; read again before acting. A failed capture invalidates the previous image's coordinates.
@@ -606,6 +607,15 @@ export class NativeApp {
       path: menuPath(path),
     });
     return result.menu as Record<string, unknown>;
+  }
+  /** Read-only report of modal UI blocking this app (see docs/features/blockers.md). */
+  async getBlockers(options: { emit?: boolean } = {}) {
+    const report = (await this.native("blockers", {
+      app: this.identity,
+    })) as unknown as BlockerReport;
+    if (options.emit !== false)
+      this.emit({ type: "text", text: formatBlockers(report) });
+    return report.blockers;
   }
   async activate(): Promise<void> {
     await this.native("activate_app", { app: this.identity });

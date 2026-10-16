@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod/v4";
 import { registerAxActionTools } from "./ax-actions.js";
+import { registerBlockersTool } from "./blockers.js";
 import { endBrowserTask } from "./browser.js";
 import { NativeError, NativeWorker } from "./native.js";
 import {
@@ -18,7 +19,13 @@ const server = new McpServer({ name: "desktop-use-mcp", version: "0.1.0" });
 const outputSchema = z.object({
   ok: z.boolean(),
   data: z.record(z.string(), z.unknown()).optional(),
-  error: z.object({ code: z.string(), message: z.string() }).optional(),
+  error: z
+    .object({
+      code: z.string(),
+      message: z.string(),
+      details: z.record(z.string(), z.unknown()).optional(),
+    })
+    .optional(),
 });
 
 async function invoke(method: string, args: Record<string, unknown> = {}) {
@@ -35,6 +42,9 @@ async function invoke(method: string, args: Record<string, unknown> = {}) {
       error: {
         code: error instanceof NativeError ? error.code : "server_error",
         message: error instanceof Error ? error.message : String(error),
+        ...(error instanceof NativeError && error.details
+          ? { details: error.details }
+          : {}),
       },
     };
     return {
@@ -168,12 +178,13 @@ server.registerTool(
   {
     title: "Observe app accessibility",
     description:
-      "Read a bounded accessibility tree, element actions, frames, and window IDs. includeScreenshot validates the state around one fresh window capture and returns a PNG with matching observation and geometry; changes or truncation fail explicitly. text: 'ocr' adds on-device OCR lines from that capture (options in ocr, see desktop_read_text) whose ids desktop_click accepts as textId. Returns an observation valid for one mutation within 60 seconds. Secure values are redacted. Read again after every action.",
+      "Read a bounded accessibility tree, element actions, frames, and window IDs. includeBlockers adds desktop_blockers' report with this observation's button element IDs. includeScreenshot validates the state around one fresh window capture and returns a PNG with matching observation and geometry; changes or truncation fail explicitly. text: 'ocr' adds on-device OCR lines from that capture (options in ocr, see desktop_read_text) whose ids desktop_click accepts as textId. Returns an observation valid for one mutation within 60 seconds. Secure values are redacted. Read again after every action.",
     inputSchema: z.object({
       app,
       limit: z.number().int().min(1).max(2000).default(500),
       depth: z.number().int().min(1).max(30).default(14),
       includeScreenshot: z.boolean().default(false),
+      includeBlockers: z.boolean().default(false),
       windowId: z.number().int().positive().optional(),
       text: z.enum(["none", "ocr"]).default("none"),
       ocr: textOptionsSchema.optional(),
@@ -221,6 +232,11 @@ server.registerTool(
 );
 
 registerTextTools(server, { invoke, app, outputSchema, annotations: readOnly });
+registerBlockersTool(server, invoke, {
+  app,
+  outputSchema,
+  annotations: readOnly,
+});
 
 for (const [name, method, description] of [
   [

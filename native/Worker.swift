@@ -6,6 +6,8 @@ import Darwin
 struct Failure: Error {
     let code: String
     let message: String
+    /// Optional structured context (JSON types only), returned as error.details.
+    var details: [String: Any]? = nil
 }
 
 func fail(_ code: String, _ message: String) throws -> Never { throw Failure(code: code, message: message) }
@@ -112,13 +114,14 @@ final class Worker {
     func runningApplication(_ pid: pid_t) -> NSRunningApplication? {
         NSRunningApplication(processIdentifier: pid) ?? NSWorkspace.shared.runningApplications.first { $0.processIdentifier == pid }
     }
-    func resolve(_ identity: String) throws -> NSRunningApplication {
+    func resolve(_ identity: String, allowProtected: Bool = false) throws -> NSRunningApplication {
         let found = NSWorkspace.shared.runningApplications.filter {
             $0.bundleIdentifier == identity || $0.localizedName == identity || $0.bundleURL?.path == identity || String($0.processIdentifier) == identity
         }
         guard found.count == 1, let app = found.first, !app.isTerminated else {
             try fail(found.isEmpty ? "app_not_running" : "ambiguous_app", "Expected one running app matching \(identity); found \(found.count). Use an exact bundle ID or PID from desktop_list_apps.")
         }
+        if !allowProtected { try refuseProtectedTarget(app.processIdentifier, bundleId: app.bundleIdentifier) }
         return app
     }
     func appJSON(_ app: NSRunningApplication) -> [String: Any] {
@@ -625,10 +628,7 @@ final class Worker {
     func mouse(_ point: CGPoint, type: CGEventType, button: CGMouseButton, count: Int, pid: pid_t, flags: CGEventFlags = []) throws {
         if ![CGEventType.leftMouseUp, .rightMouseUp, .otherMouseUp].contains(type) { try checkAction() }
         let windows = windowInfo(pid, cached: true)
-        let window = windows.first { row in
-            guard let bounds = row["bounds"] as? [String: Any], let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { return false }
-            return rect.contains(point)
-        } ?? windows.first
+        let window = modalAwareWindow(containing: point, in: windows) ?? windows.first
         let windowId = window?["windowId"] as? Int ?? 0
         guard let cocoaType = NSEvent.EventType(rawValue: UInt(type.rawValue)),
               let event = NSEvent.mouseEvent(with: cocoaType, location: point, modifierFlags: [],
@@ -661,10 +661,7 @@ final class Worker {
     }
     func routeScroll(_ event: CGEvent, point: CGPoint, pid: pid_t) throws {
         let windows = windowInfo(pid, cached: true)
-        let window = windows.first { row in
-            guard let bounds = row["bounds"] as? [String: Any], let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { return false }
-            return rect.contains(point)
-        } ?? windows.first
+        let window = modalAwareWindow(containing: point, in: windows) ?? windows.first
         guard let window = window, let id = window["windowId"] as? Int,
               let bounds = window["bounds"] as? [String: Any], let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { try fail("window_not_found", "No window for scroll delivery") }
         event.location = point
@@ -702,6 +699,7 @@ final class Worker {
             defer { actingSnapshot = nil }
             try checkAction()
             let operation = try string(input, "operation")
+            try enforceBlockers(state, input, operation: operation)
             var pasteResult: [String: Any]?
             var extraResult: [String: Any]?
             let duration = input["durationMs"] as? Double ?? 0
@@ -875,8 +873,9 @@ final class Worker {
             }
             return ["apps": result]
         case "menu": return try axListMenus(input)
-        case "observe": return try observe(input)
-        case "observe_with_screenshot": return try observeWithScreenshot(input)
+        case "observe": return try withBlockers(input, observe(input))
+        case "observe_with_screenshot": return try withBlockers(input, observeWithScreenshot(input))
+        case "blockers": return try blockers(input)
         case "act": return try act(resolveTextTarget(input))
         case "read_text": return try readText(input)
         case "screenshot": return try screenshot(input)
@@ -935,7 +934,9 @@ enum WorkerMain {
             id = input["id"] ?? NSNull()
             result = ["id": id, "ok": true, "result": try worker.handle(input)]
         } catch let error as Failure {
-            result = ["id": id, "ok": false, "error": ["code": error.code, "message": error.message]]
+            var failure: [String: Any] = ["code": error.code, "message": error.message]
+            if let details = error.details, JSONSerialization.isValidJSONObject(details) { failure["details"] = details }
+            result = ["id": id, "ok": false, "error": failure]
         } catch {
             result = ["id": id, "ok": false, "error": ["code": "native_error", "message": String(describing: error)]]
         }
