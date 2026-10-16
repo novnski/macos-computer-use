@@ -191,6 +191,9 @@ function moved(before: Probe, after: Probe, excludePids: Set<number>) {
       (w) =>
         !excludePids.has(w.pid) &&
         !(w.owner === "Window Server" && w.layer >= CURSOR_LAYER) &&
+        // Remote view services (ThemeWidgetControlViewService, CursorUIViewService) draw parts of
+        // another app's UI; their frames follow the host's layout, not windows the user arranged.
+        !w.owner.endsWith("ViewService") &&
         // A zero-size window had not been laid out yet (an alert appearing), not moved.
         w.bounds.width > 0 &&
         w.bounds.height > 0,

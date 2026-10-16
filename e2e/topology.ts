@@ -1182,7 +1182,7 @@ try {
     fixture = await until(
       fixtureState,
       (s) => near(byTitle(s, "Topology Main").frame, mainBeforeFull, 2),
-      "frame restored after full screen",
+      `frame restored after full screen (before: ${JSON.stringify(mainBeforeFull)})`,
       5000,
     );
     check(
@@ -1277,6 +1277,13 @@ try {
       ),
     );
     check("operator paused from the status menu", pause.ok === true, pause);
+    // The menu press returns before the worker's main thread applies it.
+    await until(
+      () => control.request("feedback"),
+      (row) => row.paused === true,
+      "worker paused",
+      3000,
+    );
     const beforePause = byTitle(await fixtureState(), "Fixed").frame;
     await windowOp(
       {
@@ -1321,6 +1328,15 @@ try {
       ),
     );
     check("operator stopped the fixture app", stop.ok === true, stop);
+    await until(
+      () => control.request("feedback"),
+      (row) =>
+        !(row.targets as { name: string }[]).some(
+          (entry) => entry.name === "Desktop Use Topology Fixture",
+        ),
+      "fixture left the status menu",
+      3000,
+    );
     await windowOp(
       {
         operation: "set_frame",

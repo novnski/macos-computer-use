@@ -29,6 +29,17 @@ const shared = "/Volumes/My Shared Files";
 const guestRepo = "~/desktop-use-mcp";
 const out = resolve(root, "artifacts/vm", vm);
 
+/** The newest Chrome for Testing in the host's Playwright cache, e.g. chromium-1200. */
+function chromiumName(): string {
+  const cache = resolve(homedir(), "Library/Caches/ms-playwright");
+  const chromium = readdirSync(cache)
+    .filter((name) => /^chromium-\d+$/.test(name))
+    .sort((a, b) => Number(b.split("-")[1]) - Number(a.split("-")[1]))[0];
+  if (!chromium)
+    throw new Error("No Chrome for Testing in the host's Playwright cache");
+  return chromium;
+}
+
 /** Self-contained host tools shared into the guest. */
 function hostShares(): string[] {
   const bun = dirname(
@@ -39,11 +50,7 @@ function hostShares(): string[] {
     "../..",
   );
   const cache = resolve(homedir(), "Library/Caches/ms-playwright");
-  const chromium = readdirSync(cache)
-    .filter((name) => /^chromium-\d+$/.test(name))
-    .sort((a, b) => Number(b.split("-")[1]) - Number(a.split("-")[1]))[0];
-  if (!chromium)
-    throw new Error("No Chrome for Testing in the host's Playwright cache");
+  const chromium = chromiumName();
   return [
     `--dir=repo:${root}:ro`,
     `--dir=bun:${bun}:ro`,
@@ -82,7 +89,9 @@ function guest(script: string, options: { allowFailure?: boolean } = {}) {
 async function start(graphics: boolean) {
   if (running()) return;
   await mkdir(out, { recursive: true });
-  const args = ["run", vm, ...hostShares()];
+  // No clipboard sharing: the guest agent would copy the suites' clipboard writes to the host
+  // (and the host's into the guest, which replaced a paste's clipboard mid-paste).
+  const args = ["run", vm, "--no-clipboard", ...hostShares()];
   if (!graphics) args.push("--no-graphics");
   const child = spawn("tart", args, { detached: true, stdio: "ignore" });
   child.unref();
@@ -105,7 +114,9 @@ function sync() {
       `mkdir -p ~/vm-tools ~/Library/Caches/ms-playwright ${guestRepo}`,
       `rsync -a --delete "${shared}/bun/" ~/vm-tools/bun/`,
       `rsync -a --delete "${shared}/node/" ~/vm-tools/node/`,
-      `rsync -a "${shared}/pw/" ~/Library/Caches/ms-playwright/$(basename "$(cd "${shared}/pw" && pwd -P)")/ 2>/dev/null || rsync -a "${shared}/pw/" ~/Library/Caches/ms-playwright/chromium-shared/`,
+      // The browser suites look for ms-playwright/chromium-<revision>, the host's own name.
+      `rm -rf ~/Library/Caches/ms-playwright/pw ~/Library/Caches/ms-playwright/chromium-shared`,
+      `rsync -a "${shared}/pw/" ~/Library/Caches/ms-playwright/${chromiumName()}/`,
     ].join(" && "),
   );
   // The guest's virtiofs view of a running VM's share serves stale data for minutes after the

@@ -28,7 +28,22 @@ if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "--probe" {
                 "bounds": rectJSON(bounds), "onscreen": row[kCGWindowIsOnscreen as String] as? Bool ?? false]
     }
     let pointer = CGEvent(source: nil)?.location ?? .zero
-    let front = NSWorkspace.shared.frontmostApplication
+    // A short-lived process can get nil from NSWorkspace (seen on macOS 26); LaunchServices'
+    // own front-app record (what lsappinfo prints) is the fallback.
+    func lsFrontPid() -> pid_t? {
+        func run(_ arguments: [String]) -> String {
+            let process = Process(), pipe = Pipe()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/lsappinfo")
+            process.arguments = arguments
+            process.standardOutput = pipe
+            guard (try? process.run()) != nil else { return "" }
+            process.waitUntilExit()
+            return String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        }
+        let asn = run(["front"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        return run(["info", "-only", "pid", asn]).split(separator: "=").last.flatMap { pid_t($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    }
+    let front = NSWorkspace.shared.frontmostApplication ?? lsFrontPid().flatMap { NSRunningApplication(processIdentifier: $0) }
     emit(["displays": displays, "windows": windows, "pointer": ["x": pointer.x, "y": pointer.y],
           "frontmost": ["pid": Int(front?.processIdentifier ?? 0), "bundleId": front?.bundleIdentifier ?? "", "name": front?.localizedName ?? ""]])
     exit(0)

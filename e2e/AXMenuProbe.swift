@@ -26,7 +26,12 @@ func invocations() -> Int { (state()["invocations"] as? [Any])?.count ?? 0 }
 func front() -> Int { Int(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0) }
 func windows() -> [[String: Any]] { CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? [] }
 func signature(_ w: [String: Any]) -> String { "\(w[kCGWindowOwnerName as String] ?? "?")|layer \(w[kCGWindowLayer as String] ?? 0)|#\(w[kCGWindowNumber as String] ?? 0)" }
-func fixtureZ() -> Int { windows().filter { ($0[kCGWindowLayer as String] as? Int) == 0 }.firstIndex { ($0[kCGWindowOwnerPID as String] as? Int) == Int(pid) } ?? -1 }
+/// Window numbers stacked above the fixture's front window right now.
+func windowsAbove() -> [Int] {
+    let rows = windows().filter { ($0[kCGWindowLayer as String] as? Int) == 0 }
+    guard let index = rows.firstIndex(where: { ($0[kCGWindowOwnerPID as String] as? Int) == Int(pid) }) else { return [] }
+    return rows.prefix(index).compactMap { $0[kCGWindowNumber as String] as? Int }
+}
 /// AppKit revalidates on an AX children read at most about once per second.
 func freshValidation() { usleep(1_200_000); _ = kids(menu); usleep(200_000) }
 func lastValidationContext() -> Any { ((state()["validations"] as? [[String: Any]]) ?? []).last.map { ["active": $0["active"] ?? NSNull(), "keyWindow": $0["keyWindow"] ?? NSNull(), "mainWindow": $0["mainWindow"] ?? NSNull()] } ?? NSNull() }
@@ -41,15 +46,18 @@ func measure(_ strategy: String, foregroundClass: Bool = false, _ body: () -> [S
         rows.append(["strategy": strategy, "skipped": "foreground-class; set DESKTOP_USE_E2E_FOREGROUND=1 to measure"])
         return
     }
-    let front0 = front(), z0 = fixtureZ(), before = invocations()
+    let front0 = front(), above0 = windowsAbove(), before = invocations()
     var row = body()
     usleep(300_000)
     row["strategy"] = strategy
     row["commandRan"] = invocations() > before
     row["frontmostChanged"] = front() != front0
     row["fixtureActivated"] = state()["active"] as? Bool ?? false
-    // Other apps' windows may open or close meanwhile; only a raise to the front is attributable.
-    row["fixtureWindowRaised"] = z0 != 0 && fixtureZ() == 0
+    // Other apps' windows may open or close meanwhile: a raise means the fixture now sits above a
+    // window that was above it before and is still on screen.
+    let aboveNow = Set(windowsAbove())
+    let stillOnScreen = Set(windows().compactMap { $0[kCGWindowNumber as String] as? Int })
+    row["fixtureWindowRaised"] = above0.contains { stillOnScreen.contains($0) && !aboveNow.contains($0) }
     rows.append(row)
 }
 command("context on")

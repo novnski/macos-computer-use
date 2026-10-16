@@ -268,7 +268,11 @@ async function settle(label: string) {
     `${label} blockers cleared`,
   );
 }
-async function scenario(name: string, body: () => Promise<void>) {
+async function scenario(
+  name: string,
+  body: () => Promise<void>,
+  options: { mayActivate?: boolean } = {},
+) {
   try {
     await body();
   } catch (error) {
@@ -281,7 +285,15 @@ async function scenario(name: string, body: () => Promise<void>) {
     await settle(name).catch((error) =>
       check(`${name}: cleanup`, false, String(error)),
     );
-    focusKept(name);
+    // A foreground-only modal session may activate the fixture: record it and give the
+    // foreground back, instead of reporting the expected activation as stolen focus.
+    const front = frontmostApp();
+    if (options.mayActivate && userFront && front.pid !== userFront.pid) {
+      userSwitches.push({ label: name, activatedByModalSession: front });
+      await call("desktop_activate_app", { app: String(userFront.pid) }).catch(
+        () => {},
+      );
+    } else focusKept(name);
   }
 }
 let userFront: FrontmostApp | undefined;
@@ -308,7 +320,7 @@ function focusKept(label: string) {
 const foreground = foregroundTests;
 const skipped: { name: string; reason: string }[] = [];
 async function foregroundOnly(name: string, body: () => Promise<void>) {
-  if (foreground) return scenario(name, body);
+  if (foreground) return scenario(name, body, { mayActivate: true });
   skipped.push({ name, reason: foregroundSkipReason });
 }
 let outcome = "failed";

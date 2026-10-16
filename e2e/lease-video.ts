@@ -149,6 +149,8 @@ function clipboard(operation: string, data: Record<string, unknown> = {}) {
   const result = spawnSync(resolve(root, "dist/clipboard-bridge"), {
     input: JSON.stringify({ operation, ...data }),
     encoding: "utf8",
+    // The user's clipboard can exceed spawnSync's 1 MB default (an image, a long document).
+    maxBuffer: 256 * 1024 * 1024,
   });
   const parsed = JSON.parse(result.stdout);
   assert.equal(parsed.ok, true, `clipboard ${operation}`);
