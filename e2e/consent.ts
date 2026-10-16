@@ -3,7 +3,7 @@
 // worker's own panel. Nothing activates an app; fixtures launch in the background. The worker
 // runs as a private test daemon whose consent store is its own defaults domain (…worker.e2e).
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { resolve } from "node:path";
@@ -16,7 +16,11 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
-import { removeStoppedSocket, stageTestWorker } from "./test-worker.js";
+import {
+  endFixtureProcesses,
+  removeStoppedSocket,
+  stageTestWorker,
+} from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
 await stageTestWorker(root);
@@ -58,6 +62,22 @@ const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 // Fixtures: one binary in several bundles; the bundle ID's last component is the role.
 const fixtureDir = resolve(root, "build/consent-fixtures");
+// A fresh test consent store; the user's own domain is never touched. The suite turns app rules
+// on in this test domain, so every exit path clears it and ends this checkout's fixtures: the
+// finally block, an uncaught error ("exit" runs synchronously) and an interrupt.
+const deleteDomain = () => {
+  try {
+    execFileSync("defaults", ["delete", domain], { stdio: "pipe" });
+  } catch {}
+};
+const cleanUp = () => {
+  deleteDomain();
+  endFixtureProcesses(fixtureDir);
+  rmSync(browserRow, { force: true });
+};
+process.on("exit", cleanUp);
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
+  process.on(signal, () => process.exit(130));
 await rm(fixtureDir, { recursive: true, force: true });
 await mkdir(fixtureDir, { recursive: true });
 const binary = resolve(fixtureDir, "consent-fixture");
@@ -155,12 +175,6 @@ for (const [role, spec] of Object.entries(roles)) {
   );
 }
 
-// A fresh test consent store; the user's own domain is never touched.
-const deleteDomain = () => {
-  try {
-    execFileSync("defaults", ["delete", domain], { stdio: "pipe" });
-  } catch {}
-};
 deleteDomain();
 
 // MCP clients: each one is its own server process and worker session.
@@ -275,6 +289,19 @@ function axRun(args: string[]) {
       : { ok: false, error: String(error) };
   }
 }
+type CgWindow = { alpha: number; bounds: Record<string, number> };
+/** The window server's copy of an AX window (same frame): fully transparent in a test worker. */
+function invisible(window: AxWindow, rows?: CgWindow[]) {
+  const list =
+    rows ?? (axRun(["windows", String(workerPid)]).windows as CgWindow[]) ?? [];
+  const match = list.filter(
+    (row) =>
+      Math.abs((row.bounds.X ?? 0) - (window.frame.x ?? -1)) < 1 &&
+      Math.abs((row.bounds.Y ?? 0) - (window.frame.y ?? -1)) < 1 &&
+      Math.abs((row.bounds.Width ?? 0) - (window.frame.width ?? -1)) < 1,
+  );
+  return match.length > 0 && match.every((row) => row.alpha === 0);
+}
 function promptWindows(): AxWindow[] {
   const dump = axRun(["dump", String(workerPid)]);
   return ((dump.windows as AxWindow[]) ?? []).filter((window) =>
@@ -320,9 +347,10 @@ async function answered(
   delayMs = 0,
 ) {
   const window = await waitPrompt(appName);
+  const cg = axRun(["windows", String(workerPid)]).windows as CgWindow[];
   if (delayMs) await sleep(delayMs);
   const pressed = press(window, button);
-  return { result: await call, window, pressed };
+  return { result: await call, window, pressed, cg };
 }
 const key = (role: string) => roles[role].id;
 
@@ -354,6 +382,11 @@ try {
     );
     check("abort hot key registered", hotkey.registered === true, hotkey);
     check(
+      "app rules are off by default",
+      settings.enforced === false,
+      settings,
+    );
+    check(
       "callers can only read",
       String(status.data.changeableBy).includes("callers can only read"),
     );
@@ -368,6 +401,96 @@ try {
       "menu-bar item has an Apps… entry",
       titles.includes('"title":"Apps…"'),
       feedback.data.menu,
+    );
+  });
+
+  await step("with app rules off nothing prompts or refuses", async () => {
+    const plain = a.call("macos_observe", { app: key("plain") });
+    check("off: no prompt for a new app", await noPrompt("Consent Plain"));
+    check("off: a new app is allowed", (await plain).ok, (await plain).error);
+    for (const role of ["finance", "passwords"]) {
+      const result = await a.call("macos_observe", { app: key(role) });
+      check(`off: ${role} is not denied`, result.ok, result.error);
+    }
+    const dev = await a.call("macos_observe", { app: key("devtools") });
+    const field = (
+      dev.data.elements as { elementId: string; role: string }[]
+    ).find((element) => element.role === "AXTextField");
+    const typed = await a.call("macos_type_text", {
+      observationId: dev.data.observationId,
+      elementId: field?.elementId,
+      text: "typed with rules off",
+    });
+    await sleep(300);
+    check(
+      "off: no tier limits typing into a developer tool",
+      typed.ok &&
+        (await fixtureState("devtools")).field.includes("typed with rules off"),
+      typed.error,
+    );
+    const chords = await a.call("macos_observe", { app: key("chords") });
+    const chord = await a.call("macos_press_key", {
+      observationId: chords.data.observationId,
+      key: "shift+cmd+backspace",
+    });
+    check("off: no dangerous-input guard", chord.ok, chord.error);
+    const el = await makeClient("consent-e2e-off-elicit", {
+      elicit: async () => ({
+        action: "accept",
+        content: { decision: "allow_once" },
+      }),
+    });
+    const elicited = await el.call("macos_observe", { app: key("elicit") });
+    check(
+      "off: no elicitation",
+      elicited.ok && el.elicitations.length === 0,
+      el.elicitations,
+    );
+    const own = await a.call("macos_observe", { app: String(workerPid) });
+    check(
+      "off: the worker's own windows are still refused",
+      own.error?.code === "invalid_target" ||
+        own.error?.code === "consent_denied",
+      own.error,
+    );
+    const status = await a.call("macos_consent");
+    check(
+      "off: no prompt was opened and no grant recorded",
+      (status.data.pending as unknown[]).length === 0 &&
+        (status.data.session as { grants: unknown[] }).grants.length === 0 &&
+        promptWindows().length === 0,
+      status.data,
+    );
+  });
+
+  await step("the user turns app rules on in the Apps view", async () => {
+    const shown = await queryWorker("consent_open_apps", socket);
+    await sleep(500);
+    check("Apps view opens to turn rules on (test-only)", shown.shown === true);
+    const view = (
+      (axRun(["dump", String(workerPid)]).windows as AxWindow[]) ?? []
+    ).find((window) => window.identifier === "consent-apps");
+    check(
+      "a test worker's Apps view is not visible on screen",
+      view !== undefined && invisible(view),
+      {
+        frame: view?.frame,
+        windows: axRun(["windows", String(workerPid)]).windows,
+      },
+    );
+    const pressed = axRun([
+      "press",
+      String(workerPid),
+      "consent-setting-enforced",
+      "consent-apps",
+    ]);
+    await sleep(300);
+    const status = await a.call("macos_consent");
+    check(
+      "app rules switched on",
+      pressed.ok === true &&
+        (status.data.settings as { enforced: boolean }).enforced === true,
+      { pressed, settings: status.data.settings },
     );
   });
 
@@ -386,13 +509,21 @@ try {
       Object.keys(observed.data).slice(0, 3),
     );
     check(
-      "text result carries the same notice",
-      observed.texts[0]?.startsWith(
-        `{"ok":true,"data":{"dataNotice":"${notice}`,
-      ) === true,
+      "compact text result starts with the same notice",
+      observed.texts[0]?.startsWith(`[macOS Computer Use] ${notice}`) === true,
       observed.texts[0]?.slice(0, 200),
     );
-    JSON.parse(observed.texts[0] ?? "{}");
+    const json = await a.call("macos_observe", {
+      app: key("auto"),
+      format: "json",
+    });
+    check(
+      "JSON text result carries the notice first in data",
+      json.texts[0]?.startsWith(
+        `{"ok":true,"data":{"dataNotice":"${notice}`,
+      ) === true && JSON.parse(json.texts[0] ?? "").ok === true,
+      json.texts[0]?.slice(0, 200),
+    );
     const status = await a.call("macos_consent");
     const grants = (
       status.data.session as { grants: { key: string; via: string }[] }
@@ -454,6 +585,11 @@ try {
         ),
       );
       check("prompt never takes keyboard focus", once.window.focused === false);
+      check(
+        "a test worker's prompt is not visible on screen",
+        invisible(once.window, once.cg),
+        { frame: once.window.frame, windows: once.cg },
+      );
       check(
         "prompt closes after the answer",
         await noPrompt("Consent Plain", 600),
@@ -905,8 +1041,10 @@ try {
     );
     check(
       "the worker never operates its own windows",
-      (await code(r2, "observe", { app: String(workerPid) })) ===
-        "consent_denied",
+      // Refused by the worker before consent (invalid_target) or by consent (worker_ui).
+      ["invalid_target", "consent_denied"].includes(
+        String(await code(r2, "observe", { app: String(workerPid) })),
+      ),
     );
     r1.close();
     await sleep(400);
@@ -919,6 +1057,7 @@ try {
 
   await step("categories and tiers", async () => {
     const f = await makeClient("consent-e2e-tiers");
+    const fieldBefore = (await fixtureState("devtools")).field;
     for (const role of ["finance", "passwords"]) {
       const pending = f.call("macos_observe", { app: key(role) });
       check(`${role}: no prompt`, await noPrompt(roles[role].name, 800));
@@ -991,7 +1130,10 @@ try {
       keyPress.error?.details?.reason === "tier_click_only",
       keyPress.error,
     );
-    check("nothing was typed", (await fixtureState("devtools")).field === "");
+    check(
+      "nothing was typed",
+      (await fixtureState("devtools")).field === fieldBefore,
+    );
     const classified = await f.call("macos_consent", {
       classify: [
         "com.apple.Terminal",
@@ -1139,6 +1281,7 @@ try {
 
   await step("shell pipes are refused in apps that run commands", async () => {
     const f = await makeClient("consent-e2e-pipes");
+    const fieldBefore = (await fixtureState("devtools")).field;
     await queryWorker("consent_open_apps", socket);
     await sleep(400);
     const full = axRun([
@@ -1181,7 +1324,10 @@ try {
       substitution.error?.details?.reason === "shell_pipe",
       substitution.error,
     );
-    check("nothing was typed", (await fixtureState("devtools")).field === "");
+    check(
+      "nothing was typed",
+      (await fixtureState("devtools")).field === fieldBefore,
+    );
     const normal = await typeInto("echo hello");
     await sleep(300);
     check(
@@ -1194,6 +1340,8 @@ try {
 
   await step("dangerous chords and system menu commands", async () => {
     const g = await makeClient("consent-e2e-chords");
+    // The rules-off step already delivered one chord; count from here.
+    const eventsBefore = (await fixtureState("chords")).events.length;
     const first = await answered(
       g.call("macos_observe", { app: key("chords") }),
       "Consent Chords",
@@ -1242,7 +1390,7 @@ try {
     await sleep(300);
     check(
       "no key reached the app",
-      (await fixtureState("chords")).events.length === 0,
+      (await fixtureState("chords")).events.length === eventsBefore,
       (await fixtureState("chords")).events,
     );
     // The user's separate grant lifts the guard. Empty Trash's chord is used: no menu of this
@@ -1267,7 +1415,7 @@ try {
       key: "shift+cmd+backspace",
     });
     await sleep(300);
-    const events = (await fixtureState("chords")).events;
+    const events = (await fixtureState("chords")).events.slice(eventsBefore);
     check(
       "with the grant the chord is delivered",
       lifted.ok &&
@@ -1456,6 +1604,7 @@ try {
     5000,
   ).catch(() => false);
   for (const app of Object.values(apps)) app.kill();
+  records.endedFixtures = endFixtureProcesses(fixtureDir);
   if (existsSync(gatewayDir)) {
     try {
       execFileSync("node", [resolve(root, "dist/gateway.js"), "--stop"], {
