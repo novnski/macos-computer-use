@@ -10,6 +10,15 @@ import { NativeWorker } from "./native.js";
 const directory = join(homedir(), "Library/Caches/macos-computer-use/browsers");
 await mkdir(directory, { recursive: true, mode: 0o700 });
 const token = randomBytes(32).toString("hex");
+const tokenBytes = Buffer.from(token);
+function authenticated(authorization: string | undefined): boolean {
+  const provided = Buffer.from(authorization?.replace(/^Bearer /, "") ?? "");
+  // timingSafeEqual throws when byte lengths differ; HTTP header string lengths are not bytes.
+  return (
+    provided.length === tokenBytes.length &&
+    timingSafeEqual(provided, tokenBytes)
+  );
+}
 const registry = join(directory, `${process.pid}.json`);
 const clients = new Map<string, WebSocket>();
 const clientTasks = new Map<string, string>();
@@ -124,13 +133,11 @@ function send(packet: unknown) {
   process.stdout.write(Buffer.concat([header, data]));
 }
 const server = createServer((req, res) => {
-  const provided = req.headers.authorization?.replace(/^Bearer /, "") ?? "";
   if (
     req.method === "GET" &&
     req.url === "/status" &&
     !req.headers.origin &&
-    provided.length === token.length &&
-    timingSafeEqual(Buffer.from(provided), Buffer.from(token))
+    authenticated(req.headers.authorization)
   ) {
     res.writeHead(200, {
       "content-type": "application/json",
@@ -147,13 +154,10 @@ const sockets = new WebSocketServer({
   maxPayload: 80 * 1024 * 1024,
 });
 server.on("upgrade", (req, socket, head) => {
-  const value = req.headers.authorization?.replace(/^Bearer /, "") ?? "";
+  // Rejected upgrades still own a raw socket; a peer reset must not crash the native host.
+  socket.on("error", () => {});
   const origin = req.headers.origin;
-  if (
-    origin ||
-    value.length !== token.length ||
-    !timingSafeEqual(Buffer.from(value), Buffer.from(token))
-  ) {
+  if (origin || !authenticated(req.headers.authorization)) {
     socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
     return;
   }

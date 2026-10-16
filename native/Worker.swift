@@ -365,6 +365,7 @@ final class Worker {
     }
     func heldKey(_ key: String?, pid: pid_t) throws -> (CGEventFlags, () -> Void) {
         guard let key = key, !key.isEmpty else { return ([], {}) }
+        try refuseSecureFocus(pid)
         let modifiers: [String:(CGKeyCode,CGEventFlags)] = ["cmd":(55,.maskCommand),"command":(55,.maskCommand),"meta":(55,.maskCommand),"super":(55,.maskCommand),"shift":(56,.maskShift),"ctrl":(59,.maskControl),"control":(59,.maskControl),"alt":(58,.maskAlternate),"option":(58,.maskAlternate)]
         let parts = key.lowercased().split(separator: "+").map(String.init)
         var keys: [(CGKeyCode, CGEventFlags?)] = []
@@ -389,6 +390,7 @@ final class Worker {
         return (flags, release)
     }
     func pressKey(_ key: String, _ pid: pid_t, durationMs: Double = 0, useMenu: Bool = true, foreground: Bool = false) throws {
+        try refuseSecureFocus(pid)
         if durationMs > 0 { let (_, release) = try heldKey(key,pid:pid); defer { release() }; try hold(durationMs); return }
         let parts = key.lowercased().split(separator: "+").map(String.init)
         guard let last = parts.last else { try fail("invalid_key", "Empty key") }
@@ -687,8 +689,7 @@ final class Worker {
         defer { try? post(code, false, flags, modifier: false) }
     }
     func refuseSecureFocus(_ pid: pid_t) throws {
-        let root = AXUIElementCreateApplication(pid)
-        if let focused = attribute(root, kAXFocusedUIElementAttribute), CFGetTypeID(focused) == AXUIElementGetTypeID(), secure(unsafeBitCast(focused, to: AXUIElement.self)) {
+        if let focused = focusedElement(pid), secure(focused) {
             try fail("secure_field", "Text input into secure fields is not supported")
         }
     }
@@ -770,6 +771,32 @@ final class Worker {
         try actionGuard?()
         if let state = actingSnapshot { try interventions.check(pid: state.pid, owner: sessionID, token: state.interventionToken) }
     }
+    /// macOS 14 delivers an unmodified background click to NSTableView without selecting its row.
+    /// Adding Command changes the click's semantics. For a plain row/cell label, use the table's
+    /// public AXSelectedRows instead; buttons, editors, modified and double clicks keep their routes.
+    func selectBackgroundRow(at point: CGPoint, pid: pid_t) throws -> Bool {
+        if #available(macOS 15.0, *) { return false }
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(pid), Float(point.x), Float(point.y), &hit) == .success,
+              let hit = hit, [kAXStaticTextRole, kAXCellRole, kAXRowRole].contains(textAttribute(hit, kAXRoleAttribute)) else { return false }
+        var current: AXUIElement? = hit
+        var row: AXUIElement?
+        for _ in 0..<20 {
+            guard let item = current else { break }
+            let role = textAttribute(item, kAXRoleAttribute)
+            if role == kAXRowRole { row = item }
+            if [kAXTableRole, kAXOutlineRole].contains(role) {
+                guard let row = row else { return false }
+                var settable: DarwinBoolean = false
+                guard AXUIElementIsAttributeSettable(item, kAXSelectedRowsAttribute as CFString, &settable) == .success, settable.boolValue else { return false }
+                try checkAction()
+                try axCheck(AXUIElementSetAttributeValue(item, kAXSelectedRowsAttribute as CFString, [row] as CFArray), "select background table row")
+                return true
+            }
+            current = AXActionSupport.element(attribute(item, kAXParentAttribute))
+        }
+        return false
+    }
     func act(_ input: [String: Any]) throws -> [String: Any] {
         return try withActionLock {
             let state = try validSnapshot(input)
@@ -829,6 +856,12 @@ final class Worker {
                     let location: CGPoint
                     if input["elementId"] != nil, let rect = frame(try target(input,state)) { location = CGPoint(x:rect.midX,y:rect.midY) }
                     else { location = try point(input, state) }
+                    if wasBackground, pointer.kind == .appkit, !specialClick,
+                       pointer.requestedRoute == "auto", pointer.requestedModifier == "auto", !pointer.backgroundCommand,
+                       try selectBackgroundRow(at: location, pid: state.pid) {
+                        extraResult = ["selection": ["route": "accessibility_selected_rows"]]
+                        break
+                    }
                     let buttonName = input["button"] as? String ?? "left"
                     let button: CGMouseButton = buttonName == "right" ? .right : buttonName == "middle" ? .center : .left
                     let down: CGEventType = button == .right ? .rightMouseDown : button == .center ? .otherMouseDown : .leftMouseDown
@@ -876,10 +909,11 @@ final class Worker {
             case "scroll":
                 let direction = try string(input, "direction")
                 let amount = Int32(min(max(input["amount"] as? Int ?? 300, 1), 3000))
-                // CG hardware-style scroll events are inverted by the user's
-                // natural-scrolling setting before AppKit receives them.
-                let natural = UserDefaults.standard.object(forKey: "com.apple.swipescrolldirection") as? Bool ?? true
-                let towardEnd: Int32 = natural ? amount : -amount
+                // Synthetic CG wheel deltas already express direction: positive is up/left.
+                // Applying the physical-device natural-scroll preference inverted Chromium's
+                // DOM wheel delta (a requested down produced deltaY=-300 and stayed at the top).
+                // Native E2E verifies all four directions in background/foreground/occluded UI.
+                let towardEnd: Int32 = -amount
                 let vertical = direction == "down" ? towardEnd : direction == "up" ? -towardEnd : 0
                 let horizontal = direction == "right" ? towardEnd : direction == "left" ? -towardEnd : 0
                 guard let source = CGEventSource(stateID: .hidSystemState), let event = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: horizontal == 0 ? 1 : 2, wheel1: vertical, wheel2: horizontal, wheel3: 0) else { try fail("event_creation_failed", "Could not create scroll event") }

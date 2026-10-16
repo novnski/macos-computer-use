@@ -21,6 +21,27 @@ type Reply = {
   };
 };
 type Transport = { input: Writable; close(graceful?: boolean): void };
+/** Keep the gateway's transport deadlines outside the worker's own operation budget. */
+export function nativeRequestTimeout(
+  args: Record<string, unknown> = {},
+): number {
+  const milliseconds = (value: unknown) =>
+    typeof value === "number" && Number.isFinite(value) && value > 0
+      ? value
+      : 0;
+  return Math.min(
+    2 ** 31 - 1,
+    Math.max(
+      60000,
+      milliseconds(args.durationMs) * Math.max(1, milliseconds(args.count)) +
+        milliseconds(args.timeoutMs) +
+        (args.foreground === "lease"
+          ? milliseconds(args.leaseTimeoutMs ?? 15000)
+          : 0) +
+        30000,
+    ),
+  );
+}
 /**
  * Read at call time: modules that import this one before a caller sets MACOS_COMPUTER_USE_SOCKET_PATH
  * (for example a test choosing a private socket) must not fall back to the user's shared worker.
@@ -123,6 +144,7 @@ export class NativeWorker {
   private transport?: Transport;
   private nextId = 0;
   private queue: Promise<unknown> = Promise.resolve();
+  private generation = 0;
   private pending?: {
     id: number;
     resolve: (reply: Record<string, unknown>) => void;
@@ -349,6 +371,9 @@ export class NativeWorker {
     }
   }
   private abort(error: Error, graceful = false): void {
+    // Requests already queued belong to the connection being ended, even if it is still
+    // starting. They must never reconnect and dispatch after reset, cancellation or timeout.
+    this.generation++;
     const transport = this.transport;
     this.transport = undefined;
     if (this.pending) {
@@ -362,8 +387,22 @@ export class NativeWorker {
     method: string,
     args: Record<string, unknown> = {},
   ): Promise<Record<string, unknown>> {
+    const generation = this.generation;
+    const cancelled = () =>
+      new NativeError(
+        "server_closed",
+        "Native request cancelled before dispatch because its connection ended. Observe before issuing new actions.",
+      );
     const operation = this.queue.then(async () => {
+      if (generation !== this.generation) throw cancelled();
       const transport = await this.start();
+      if (generation !== this.generation) {
+        // Startup may finish after close(). Dispose that unused transport without invalidating
+        // fresh requests submitted after close() in the new generation.
+        if (this.transport === transport) this.transport = undefined;
+        transport.close();
+        throw cancelled();
+      }
       return new Promise<Record<string, unknown>>((resolve, reject) => {
         const id = ++this.nextId;
         const timer = setTimeout(
@@ -374,12 +413,7 @@ export class NativeWorker {
                 "Native request timed out. Mutation outcome is unknown; observe again and do not automatically retry.",
               ),
             ),
-          Math.max(
-            60000,
-            (Number(args.durationMs) || 0) * (Number(args.count) || 1) +
-              (Number(args.timeoutMs) || 0) +
-              30000,
-          ),
+          nativeRequestTimeout(args),
         );
         this.pending = { id, resolve, reject, timer };
         transport.input.write(

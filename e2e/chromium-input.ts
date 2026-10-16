@@ -137,15 +137,15 @@ const page = `<!doctype html><html><head><meta charset="utf-8"><title>Chromium I
 <p><button id="btn" aria-label="Probe button">Probe button</button> &nbsp; <a id="link" href="#linked" aria-label="Probe link">Probe link</a> &nbsp; <input id="text" aria-label="Probe input"></p>
 <ul id="list" role="listbox" aria-label="Probe list" aria-multiselectable="true"><li id="o1" role="option" aria-label="Option 1">Option 1</li><li id="o2" role="option" aria-label="Option 2">Option 2</li><li id="o3" role="option" aria-label="Option 3">Option 3</li><li id="o4" role="option" aria-label="Option 4">Option 4</li></ul>
 <div id="ctx" class="box" role="button" tabindex="0" aria-label="Context target">Context target</div><div id="dbl" class="box" role="button" tabindex="0" aria-label="Double target">Double target</div>
-<div id="scroller" role="region" tabindex="0" aria-label="Probe scroller"><div style="height:3000px">Scroll content</div></div>
+<div id="scroller" role="region" tabindex="0" aria-label="Probe scroller"><div style="height:3000px;width:1200px">Scroll content</div></div>
 <script>
 const log = [];
 const owner = (el) => { for (let n = el; n; n = n.parentElement) if (n.id) return n.id; return ""; };
 function rec(e) {
-  log.push({ type: e.type, id: owner(e.target), button: e.button, buttons: e.buttons, meta: e.metaKey, ctrl: e.ctrlKey, shift: e.shiftKey, detail: e.detail, x: Math.round(e.clientX), y: Math.round(e.clientY), trusted: e.isTrusted, active: navigator.userActivation.isActive, focus: document.hasFocus(), vis: document.visibilityState, t: Math.round(performance.now()) });
+  log.push({ type: e.type, id: owner(e.target), button: e.button, buttons: e.buttons, meta: e.metaKey, ctrl: e.ctrlKey, shift: e.shiftKey, detail: e.detail, deltaX: e.deltaX, deltaY: e.deltaY, x: Math.round(e.clientX), y: Math.round(e.clientY), trusted: e.isTrusted, active: navigator.userActivation.isActive, focus: document.hasFocus(), vis: document.visibilityState, t: Math.round(performance.now()) });
   if (log.length > 300) log.shift();
 }
-for (const type of ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "auxclick", "dblclick", "contextmenu"]) addEventListener(type, rec, true);
+for (const type of ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "auxclick", "dblclick", "contextmenu", "wheel"]) addEventListener(type, rec, true);
 // Never let a synthetic right-click open a native context menu (a modal tracking loop).
 addEventListener("contextmenu", (e) => e.preventDefault());
 let selection = ["o1"];
@@ -157,8 +157,8 @@ document.getElementById("list").addEventListener("click", (e) => {
   paint();
 });
 const scroller = document.getElementById("scroller");
-window.__state = () => ({ log: log.slice(), selection: selection.slice(), hash: location.hash, active: document.activeElement ? document.activeElement.id : "", scrollTop: scroller.scrollTop, vis: document.visibilityState, focus: document.hasFocus() });
-window.__reset = () => { log.length = 0; selection = ["o1"]; paint(); if (location.hash) location.hash = ""; scroller.scrollTop = 0; if (document.activeElement) document.activeElement.blur(); return true; };
+window.__state = () => ({ log: log.slice(), selection: selection.slice(), hash: location.hash, active: document.activeElement ? document.activeElement.id : "", scrollTop: scroller.scrollTop, scrollLeft: scroller.scrollLeft, vis: document.visibilityState, focus: document.hasFocus() });
+window.__reset = () => { log.length = 0; selection = ["o1"]; paint(); if (location.hash) location.hash = ""; scroller.scrollTop = 0; scroller.scrollLeft = 0; if (document.activeElement) document.activeElement.blur(); return true; };
 paint();
 </script></body></html>`;
 // A file page needs no network: Chrome's network service may be refused loopback connections
@@ -519,7 +519,8 @@ try {
   // ---- fixtures and Chrome for Testing, all launched hidden or without activation ----
   // The cover instance starts hidden and reports the displays and the pointer location.
   await cover.launch();
-  // Test windows go on a display without the pointer, away from where the user is working.
+  // Background-only runs need a spare display. Explicit foreground runs (including the VM
+  // harness) may use its single display; otherwise the entire matrix was silently blocked.
   const placement = await cover.state();
   const inside = (screen: Rect, point: { x: number; y: number }) =>
     point.x >= screen.x &&
@@ -527,7 +528,7 @@ try {
     point.y >= screen.y &&
     point.y < screen.y + screen.height;
   const stage = placement.screens
-    .filter((screen) => !inside(screen, placement.pointer))
+    .filter((screen) => foregroundTests || !inside(screen, placement.pointer))
     .filter((screen) => screen.width >= 1360 && screen.height >= 840)
     .sort((a, b) => b.width * b.height - a.width * a.height)[0];
   records.push({
@@ -538,7 +539,9 @@ try {
   if (!stage) {
     outcome = "blocked";
     throw new Error(
-      "No display of at least 1360x840 without the pointer: background verification blocked (windows would appear where the user works)",
+      foregroundTests
+        ? "No display of at least 1360x840: Chromium input verification blocked"
+        : "No display of at least 1360x840 without the pointer: background verification blocked (windows would appear where the user works)",
     );
   }
   const chromeAt = {
@@ -749,7 +752,24 @@ try {
     assert.ok(result.ok, `macos_activate_app: ${JSON.stringify(result.error)}`);
   }
   let covered = false;
+  let previousPlacement: Placement | undefined;
   async function establish(c: Case) {
+    // A foreground case intentionally activated a fixture. Restore the original app before
+    // the next background case, while still failing unexpected activations during an action.
+    if (
+      previousPlacement === "foreground" &&
+      c.placement !== "foreground" &&
+      originalFront.bundleId
+    ) {
+      await activate(originalFront.bundleId);
+      assert.ok(
+        await eventually(
+          async () => Number((await must("macos_permissions")).frontmostPid),
+          (pid) => pid === originalFront.pid,
+        ),
+        "original foreground restored between placements",
+      );
+    }
     const coverWanted = c.placement === "occluded";
     if (coverWanted !== covered) {
       // The cover window is ordered in front of Chrome without activating its app.
@@ -779,6 +799,7 @@ try {
         !testPids().includes(frontmost),
         `background placement, but test process ${frontmost} is frontmost`,
       );
+    previousPlacement = c.placement;
     if (c.app === "chromium" && c.placement !== "foreground")
       return {
         visibility: await evaluate<string>("document.visibilityState"),
@@ -819,6 +840,8 @@ try {
         type: string;
         id: string;
         button: number;
+        deltaX?: number;
+        deltaY?: number;
         meta: boolean;
         active: boolean;
         detail: number;
@@ -867,6 +890,9 @@ try {
         const detail = {
           ...state,
           tabs,
+          wheel: state.log
+            .filter((item) => item.type === "wheel")
+            .map(({ deltaX, deltaY }) => ({ deltaX, deltaY })),
           log: state.log.map(
             (item) =>
               `${item.type}#${item.id}:b${item.button}${item.meta ? "+meta" : ""}:d${item.detail}${item.active ? ":ua" : ""}${item.focus ? ":focus" : ""}:${item.vis}`,
@@ -1081,10 +1107,52 @@ try {
       const actStarted = Date.now();
       const result = await perform(c, observation, element);
       row.dispatch = result.ok ? "dispatched" : result.error?.code;
+      if (c.action === "scroll") row.scrollRoute = result.data?.scroll;
       if (!result.ok) row.error = result.error;
       row.pointer = result.data.pointer;
+      if (result.data.selection) row.selectionRoute = result.data.selection;
       if (result.data.warning) row.warning = result.data.warning;
       Object.assign(row, await effect(c));
+      // Failure inventory: down/right inverted by applying a physical-device preference to
+      // synthetic deltas; up/left reversed; scrolling moves the real pointer or changes focus.
+      // Each reverse/other-axis action uses a fresh observation and independent DOM readback.
+      if (c.action === "scroll" && row.meaningOk === true) {
+        const directions: unknown[] = [];
+        row.scrollDirections = directions;
+        for (const [direction, property, sign] of [
+          ["up", "scrollTop", -1],
+          ["right", "scrollLeft", 1],
+          ["left", "scrollLeft", -1],
+        ] as const) {
+          const beforePosition = await evaluate<number>(`scroller.${property}`);
+          const fresh = await observeApp(c.app);
+          const scrollTarget = locate(fresh, label, c.action);
+          assert.ok(scrollTarget?.bounds);
+          const bounds = scrollTarget.bounds;
+          const dispatch = await call("macos_scroll", {
+            observationId: fresh.observationId,
+            x: bounds.x + bounds.width / 2,
+            y: bounds.y + bounds.height / 2,
+            direction,
+            amount: 300,
+          });
+          assert.ok(dispatch.ok, JSON.stringify(dispatch.error));
+          const afterPosition = await eventually(
+            () => evaluate<number>(`scroller.${property}`),
+            (value) => (value - beforePosition) * sign > 0,
+            1500,
+          );
+          directions.push({
+            direction,
+            before: beforePosition,
+            after: afterPosition,
+          });
+          assert.ok(
+            afterPosition !== undefined,
+            `native ${direction} moves ${property} in the requested direction`,
+          );
+        }
+      }
       row.latencyMs = Date.now() - actStarted;
       const after = await must("macos_permissions");
       const targetAfter = await target.state();
@@ -1105,7 +1173,18 @@ try {
       if (c.app === "appkit")
         row.targetActivated = targetAfter.activations > activationsBefore;
       if (c.placement !== "foreground") {
-        const passed = overtaken(orderBefore, targetAfter.zOrder, windowId);
+        // The worker intentionally moves its transparent cursor panel above each target. On
+        // macOS 14 it is a layer-0 window, so comparing it as a user window falsely reports a raise.
+        // Exclude only the exact panel ID reported by this worker; every other window still counts.
+        const cursorWindowId = Number(
+          (await must("macos_feedback")).cursorWindowId,
+        );
+        row.cursorWindowId = cursorWindowId;
+        const passed = overtaken(
+          orderBefore.filter((id) => id !== cursorWindowId),
+          targetAfter.zOrder.filter((id) => id !== cursorWindowId),
+          windowId,
+        );
         row.zOrderRaised =
           passed === "unknown" ? "unknown" : passed.length > 0 ? passed : false;
       }
@@ -1203,7 +1282,7 @@ try {
   failure =
     error instanceof Error ? (error.stack ?? error.message) : String(error);
   console.error(failure);
-  if (outcome !== "blocked") process.exitCode = 1;
+  process.exitCode = outcome === "blocked" ? 2 : 1;
 } finally {
   await browserCdp?.send("Browser.close").catch(() => {});
   pageCdp?.close();

@@ -90,6 +90,8 @@ const context = await chromium.launchPersistentContext(
       "chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
     ),
     args: [
+      "--use-mock-keychain",
+      "--password-store=basic",
       `--disable-extensions-except=${resolve(root, "dist/extension")}`,
       `--load-extension=${resolve(root, "dist/extension")}`,
     ],
