@@ -19,6 +19,7 @@ import {
   presentImage,
   presentObservation,
   registerPerceptionTools,
+  trackResultForm,
   trackToolProfile,
   withoutImageOptions,
 } from "./perception.js";
@@ -30,7 +31,9 @@ import { registerWaitTool, WaitAwareWorker } from "./waits.js";
 const worker = new WaitAwareWorker();
 const runtime = new CuaRepl(worker);
 const server = new McpServer({ name: "macos-computer-use", version: "0.1.0" });
-// Before any registration: tools outside MACOS_COMPUTER_USE_TOOL_PROFILE are removed at the end.
+// Before any registration: MACOS_COMPUTER_USE_STRUCTURED_CONTENT=off strips structuredContent,
+// and tools outside MACOS_COMPUTER_USE_TOOL_PROFILE are removed at the end.
+trackResultForm(server);
 const applyToolProfile = trackToolProfile(server);
 const outputSchema = z.object({
   ok: z.boolean(),

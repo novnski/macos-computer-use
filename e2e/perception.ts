@@ -128,7 +128,7 @@ type Reply = {
   ms: number;
 };
 type Row = {
-  build: "before" | "after";
+  build: "before" | "after" | "after-off";
   step: string;
   tool: string;
   args: Record<string, unknown>;
@@ -143,6 +143,8 @@ type Row = {
   height?: number;
   pixels: number;
   estimatedTokens: number;
+  /** Estimated tokens each client hands its model (docs/features/perception-budget.md). */
+  forwarded: { claudeCode: number; codex: number; wholeResult: number };
 };
 
 const rows: Row[] = [];
@@ -304,9 +306,28 @@ async function measure(
     pixels,
     // Text at ~4 characters per token; images at width × height / 750 (Anthropic's estimate).
     estimatedTokens: Math.ceil(contentTextBytes / 4) + Math.ceil(pixels / 750),
+    forwarded: forwarded(reply, contentTextBytes, pixels),
   };
   rows.push(row);
   return { reply, row };
+}
+
+/**
+ * Claude Code builds the model input from `content`; Codex sends only the serialized
+ * structuredContent when present (dropping text and images); an Executor script that returns
+ * the whole result shows both.
+ */
+function forwarded(reply: Reply, textBytes: number, pixels: number) {
+  const image = Math.ceil(pixels / 750);
+  const structured = reply.structured
+    ? Buffer.byteLength(JSON.stringify(reply.structured))
+    : 0;
+  const claudeCode = Math.ceil(textBytes / 4) + image;
+  return {
+    claudeCode,
+    codex: reply.structured ? Math.ceil(structured / 4) : claudeCode,
+    wholeResult: Math.ceil((textBytes + structured) / 4) + image,
+  };
 }
 
 async function catalog(session: Session, label: string) {
@@ -355,6 +376,8 @@ async function observe(session: Session, args: Record<string, unknown> = {}) {
 
 /** The steps both builds support, with the arguments the baseline accepts. */
 async function common(session: Session, build: Row["build"], size: string) {
+  if (size === "default")
+    await measure(session, build, "permissions", "macos_permissions", {});
   const { state } = await observe(session);
   const windowId = state.windows[0].windowId;
   await measure(session, build, `observe ${size}`, "macos_observe", { app });
@@ -493,6 +516,98 @@ try {
     refused &&
       bogusError.includes("MACOS_COMPUTER_USE_TOOL_PROFILE must be one of"),
     bogusError.slice(0, 400),
+  );
+
+  // One result form per call (MACOS_COMPUTER_USE_STRUCTURED_CONTENT=off), for clients that forward
+  // only structuredContent (Codex) or the whole result (an Executor script).
+  const single = await connect(server, {
+    MACOS_COMPUTER_USE_STRUCTURED_CONTENT: "off",
+  });
+  sessions.push(single);
+  const offCatalog = await catalog(single, "after full, structuredContent off");
+  const offPermissions = await measure(
+    single,
+    "after-off",
+    "permissions",
+    "macos_permissions",
+    {},
+  );
+  const offObserve = await measure(
+    single,
+    "after-off",
+    "observe default",
+    "macos_observe",
+    { app },
+  );
+  const offPaired = await measure(
+    single,
+    "after-off",
+    "observe+screenshot default",
+    "macos_observe",
+    { app, includeScreenshot: true },
+  );
+  const offFind = await measure(
+    single,
+    "after-off",
+    "find Increment",
+    "macos_find",
+    { app, role: "button", title: "Increment" },
+  );
+  const offError = await single.call("macos_click", {
+    observationId: "00000000-0000-0000-0000-000000000000",
+    elementId: "1",
+  });
+  check(
+    "structuredContent off publishes no output schemas and returns one form",
+    offCatalog.tools.every((tool) => tool.outputSchema === undefined) &&
+      [offPermissions, offObserve, offPaired, offFind].every(
+        (entry) => entry.reply.structured === undefined,
+      ) &&
+      (JSON.parse(textOf(offPermissions.reply)) as { ok: boolean }).ok ===
+        true &&
+      textOf(offObserve.reply).includes('AXButton "Increment"') &&
+      offPaired.reply.content.some((item) => item.type === "image") &&
+      textOf(offFind.reply).includes("1 of 1 matches"),
+    {
+      schemas: offCatalog.tools.filter((tool) => tool.outputSchema).length,
+      observe: textOf(offObserve.reply).slice(0, 200),
+    },
+  );
+  check(
+    "structuredContent off keeps the JSON error with its code in the text",
+    offError.isError &&
+      offError.structured === undefined &&
+      textOf(offError).includes('"code":"stale_observation"'),
+    offError.content,
+  );
+  await single.call("turn_ended", {});
+  await single.client.close();
+  sessions.pop();
+  const badForm = new StdioClientTransport({
+    command: process.execPath,
+    args: [server],
+    stderr: "pipe",
+    env: {
+      ...process.env,
+      MACOS_COMPUTER_USE_STRUCTURED_CONTENT: "sometimes",
+    } as Record<string, string>,
+  });
+  let badFormError = "";
+  badForm.stderr?.on("data", (chunk: Buffer) => {
+    badFormError += chunk.toString();
+  });
+  const formRefused = await new Client({ name: "bad-form", version: "1" })
+    .connect(badForm)
+    .then(
+      () => false,
+      () => true,
+    );
+  await Bun.sleep(200);
+  check(
+    "an unknown structuredContent value stops the server",
+    formRefused &&
+      badFormError.includes("MACOS_COMPUTER_USE_STRUCTURED_CONTENT must be"),
+    badFormError.slice(0, 400),
   );
 
   // Before-equivalent and new requests at the fixture's default size.
@@ -1010,6 +1125,16 @@ const pairs: [string, Row | undefined, Row | undefined][] = [
     pick("after", "observe+screenshot default"),
   ],
 ];
+const clientSteps = [
+  "permissions",
+  "observe default",
+  "observe+screenshot default",
+  "find Increment",
+];
+const clientCell = (row?: Row) =>
+  row
+    ? `${row.forwarded.claudeCode} / ${row.forwarded.codex} / ${row.forwarded.wholeResult}`
+    : "n/a";
 const cell = (row?: Row) =>
   row
     ? `${row.contentTextBytes + row.imageBytes} B, ${row.pixels ? `${row.width}×${row.height} px, ` : ""}~${row.estimatedTokens} tok, ${row.ms} ms`
@@ -1023,6 +1148,15 @@ const summary = [
   "| --- | --- | --- |",
   ...pairs.map(
     ([name, before, after]) => `| ${name} | ${cell(before)} | ${cell(after)} |`,
+  ),
+  "",
+  "Estimated tokens each client's model receives (Claude Code / Codex / an Executor script returning the whole result):",
+  "",
+  "| Step | Before | After (default) | After (structuredContent off) |",
+  "| --- | --- | --- | --- |",
+  ...clientSteps.map(
+    (step) =>
+      `| ${step} | ${clientCell(pick("before", step))} | ${clientCell(pick("after", step))} | ${clientCell(pick("after-off", step))} |`,
   ),
   "",
   "| Catalog | Tools | Wire bytes | Model-facing bytes | ~Tokens |",

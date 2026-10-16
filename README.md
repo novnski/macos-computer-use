@@ -59,7 +59,10 @@ for development. `MACOS_COMPUTER_USE_WORKER_MODE=stdio` is a development-only tr
 `MACOS_COMPUTER_USE_TOOL_PROFILE` chooses the published tools: `full` (default, 32
 tools), `core` (15 tools for observe, find, act, screenshot, zoom, menu and wait; about
 60 % of the schema) or `js-only` (`js`, `js_reset`, `turn_ended`). An unknown value stops
-the server. See [perception budget](docs/features/perception-budget.md).
+the server. `MACOS_COMPUTER_USE_STRUCTURED_CONTENT=off` returns each result once, as `content`,
+for clients that would otherwise see only `structuredContent` (Codex, which then also drops
+images) or both copies (an Executor script returning the whole result). See
+[perception budget](docs/features/perception-budget.md).
 
 The `js` and `js_reset` tools expose persistent `cua` bindings. Start with
 `await cua.getState()` or `var app = await cua.getApp("TextEdit")` and read the

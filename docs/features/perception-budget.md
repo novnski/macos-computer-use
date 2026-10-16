@@ -122,9 +122,26 @@ before it acts. This feature bounds all three without weakening the paired-read 
     replay after errors", the foreground policy and the secure-field rules in the shortened
     text.
 
+### Result form (written before the `MACOS_COMPUTER_USE_STRUCTURED_CONTENT` switch)
+
+44. **Clients forward different parts of a result.** Claude Code builds the model's input from
+    `content`; Codex sends only the serialized `structuredContent` when it is present and
+    drops `content`, images included; Executor hands the whole result to the agent's script.
+    A pointer-only text block would leave Claude Code's model with nothing, and dropping
+    `structuredContent` by default would break programmatic clients. Keep both by default and
+    offer `off` for clients that need one form.
+45. **`off` with a declared output schema.** The SDK rejects a result without
+    `structuredContent` when the tool declares `outputSchema`, so `off` removes the schema at
+    registration, not only the field from results.
+46. **Errors in `off` mode.** The text block already carries the JSON error with its code;
+    nothing else is needed, and nothing may be dropped from it.
+47. **Compact text in `off` mode.** `macos_observe` and `macos_find` then carry only their text
+    form; a client that needs fields asks for `format: "json"`.
+48. **Unknown value.** The server refuses to start, as for the tool profile.
+
 ### Measurement
 
-44. **Numbers without a baseline.** The E2E suite measures the same steps against an optional
+49. **Numbers without a baseline.** The E2E suite measures the same steps against an optional
     baseline build and against the current build, and records content bytes,
     `structuredContent` bytes, image bytes, image pixels, estimated tokens and wall time per call.
 
@@ -225,6 +242,24 @@ The gateway starts servers with its own environment, so set the profile where th
 starts. The longest descriptions (`macos_wait`, `macos_observe`, `macos_click`,
 `macos_read_text`, and the foreground-lease option repeated in five action tools) are
 shorter, and `observationId` is checked by length instead of a 250-character UUID pattern.
+
+## What each client hands the model
+
+Every tool that declares an output schema returns the same result twice: a text block and
+`structuredContent`. Which copy reaches the model depends on the client (checked 2026-10-16):
+
+| Client | Model receives | Source |
+| --- | --- | --- |
+| Claude Code 2.1.301 | `content` (text and images); `structuredContent` is kept as transcript metadata and dropped above a size limit | installed binary: the MCP call returns `{data: content, mcpMeta: {structuredContent}}` |
+| Codex 0.162 | only `JSON.stringify(structuredContent)` when present; `content`, images included, is dropped | `openai/codex` `codex-rs/protocol/src/models.rs`, `CallToolResult::as_function_call_output_payload` |
+| Executor | whatever the agent's script returns or emits; the whole result if it returns `data` | Executor `execute` guide: `data` is the upstream payload |
+
+So a short pointer in the text block would leave Claude Code's model with nothing, and under
+Codex the compact text form and the image of `macos_observe({includeScreenshot})` never reach
+the model. `MACOS_COMPUTER_USE_STRUCTURED_CONTENT=off` publishes every tool without an output
+schema and returns only `content`: one copy for Codex and Executor scripts, and the text and
+images Claude Code already sees. Leave it `on` (the default) for programmatic clients that read
+`structuredContent`, including this repository's E2E suites.
 
 ## Measurements
 
