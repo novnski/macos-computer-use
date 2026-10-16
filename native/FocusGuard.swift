@@ -24,17 +24,28 @@ enum FrontProcess {
 
 /// Always-on focus guard. While any agent session is active (from its first native operation on an
 /// app until turn_ended, disconnect, Stop or Pause), every app the agent has touched is a target.
-/// When a target becomes frontmost, or the active Space changes, without recent physical user
-/// input, the app that was in front before is activated again (which also returns the user to a
-/// full-screen Space) and the next result of the affected sessions reports `target_self_activated`
-/// or `space_switch_reverted`. Activation the agent requested (desktop_activate_app) is allowed.
-/// Physical input is read from HID-state counters only: no event tap, no new permission, no key
-/// identity. Main thread only. See docs/features/agent-desk.md.
+/// It never undoes the user's own switch: it reverts only when a target becomes frontmost, or the
+/// active Space changes, while the worker is dispatching a launch/input/AX action to that target or
+/// within `agentCausalSeconds` after it, and the user gave no deliberate input (click, modifier key,
+/// gesture, Return/Enter/Space) in the last second. It then activates the app that was in front
+/// before (which also returns the user to a full-screen Space), and the next result of the affected
+/// sessions reports `target_self_activated` or `space_switch_reverted`. Outside that window the
+/// activation is recorded as the user's. Agent-requested activation (desktop_activate_app) is
+/// allowed. Input comes from HID-state counters and key-state polling: no event tap, no new
+/// permission, no key identity retained. Main thread only. See docs/features/focus-guard.md.
 final class FocusGuard {
     static let shared = FocusGuard()
     /// A click, modifier key or trackpad gesture this recent means the user switched on purpose.
     static let userInputSeconds: TimeInterval = 1.0
     static let allowSeconds: TimeInterval = 3
+    /// Only activations and Space switches this soon after the worker dispatched a launch, input
+    /// or AX action to the target (or while one is in flight) can be the agent's doing.
+    static let agentCausalSeconds: TimeInterval = 3
+    /// Operations that only read an app; they cannot make it activate itself.
+    static let readOperations: Set<String> = ["observing", "capturing"]
+    /// Return, keypad Enter and Space: confirming a launcher (Spotlight, Raycast, Alfred,
+    /// Terminal `open -a`) or a dialog.
+    static let confirmKeys: [CGKeyCode] = [36, 76, 49]
     /// After this many reverts of one target within the window, stop fighting it and report it.
     static let loopLimit = 3, loopSeconds: TimeInterval = 10
 
@@ -43,6 +54,8 @@ final class FocusGuard {
         let bundleId: String
         let name: String
         var sessions: Set<String>
+        var inFlight = 0
+        var lastAction = Date.distantPast
     }
     private var targets: [String: Target] = [:]
     private var events: [String: [[String: Any]]] = [:]
@@ -52,7 +65,10 @@ final class FocusGuard {
     private var allowed: [pid_t: Date] = [:]
     private var incidentUntil = Date.distantPast
     private var incident: [String: Any]?
-    private var lastAgentWork = Date.distantPast
+    /// Target keys with an action in the request each session is running.
+    private var requestTargets: [String: Set<String>] = [:]
+    private var keyTimer: Timer?
+    private var lastConfirmKey = Date.distantPast
     private var reverts: [pid_t: [Date]] = [:]
     private var counts: [String: Int] = [:]
     private var lastEvent: [String: Any]?
@@ -65,23 +81,36 @@ final class FocusGuard {
 
     /// Called by Feedback.begin for every agent operation on an app (observe, act, capture, start,
     /// activate, browser and Agent Desk operations).
-    func noteTarget(pids: Set<pid_t>, bundleId: String?, name: String, session: String, feedback: Feedback) {
+    func noteTarget(pids: Set<pid_t>, bundleId: String?, name: String, session: String, operation: String, feedback: Feedback) {
         let pids = pids.filter { $0 > 0 && $0 != getpid() }
         guard let first = pids.min() else { return }
         let key = bundleId.flatMap { $0.isEmpty ? nil : $0 } ?? "pid:\(first)"
         var target = targets[key] ?? Target(pids: [], bundleId: bundleId ?? "", name: name, sessions: [])
         target.pids.formUnion(pids)
         target.sessions.insert(session)
+        if !Self.readOperations.contains(operation) {
+            target.lastAction = Date()
+            if requestTargets[session, default: []].insert(key).inserted { target.inFlight += 1 }
+        }
         targets[key] = target
-        lastAgentWork = Date()
         if self.feedback !== feedback {
             self.feedback = feedback
             feedback.registerStop("focus-guard") { [weak self] in self?.clear(reason: "operator_stop") }
         }
         if !active { start() }
     }
+    /// Called after every native request: actions it dispatched are no longer in flight, and the
+    /// causal window starts from their end.
+    func requestFinished(_ session: String) {
+        guard let keys = requestTargets.removeValue(forKey: session) else { return }
+        for key in keys where targets[key] != nil {
+            targets[key]!.inFlight = max(0, targets[key]!.inFlight - 1)
+            targets[key]!.lastAction = Date()
+        }
+    }
     func sessionEnded(_ session: String) {
         events[session] = nil
+        requestTargets[session] = nil
         guard active else { return }
         for key in Array(targets.keys) {
             targets[key]?.sessions.remove(session)
@@ -97,7 +126,6 @@ final class FocusGuard {
     /// The agent asked for this app in front (desktop_activate_app or a foreground lease).
     func allowActivation(_ pid: pid_t, seconds: TimeInterval = FocusGuard.allowSeconds) {
         allowed[pid] = Date().addingTimeInterval(seconds)
-        lastAgentWork = Date()
     }
     /// Native method `focus_guard`: `status`, or `allow` {app, seconds?} before an intended
     /// foreground operation (for example a browser layer bringing a tab's window to the front).
@@ -121,8 +149,10 @@ final class FocusGuard {
     }
     func status() -> [String: Any] {
         var row: [String: Any] = ["active": active, "sessions": sessions.count, "userInputSeconds": Self.userInputSeconds,
-            "frontProcessFallback": FrontProcess.functions != nil, "counts": counts,
-            "targets": targets.values.map { ["bundleId": $0.bundleId, "name": $0.name, "pids": $0.pids.sorted().map { Int($0) }] as [String: Any] }]
+            "agentCausalSeconds": Self.agentCausalSeconds, "frontProcessFallback": FrontProcess.functions != nil, "counts": counts,
+            "listenEventAccess": CGPreflightListenEventAccess(),
+            "targets": targets.values.map { ["bundleId": $0.bundleId, "name": $0.name, "pids": $0.pids.sorted().map { Int($0) },
+                "inFlight": $0.inFlight > 0, "agentCausal": agentCaused($0)] as [String: Any] }]
         if let front = lastFront { row["previousApp"] = ["pid": Int(front.processIdentifier), "bundleId": front.bundleIdentifier ?? ""] }
         if let event = lastEvent { row["lastEvent"] = event }
         return row
@@ -143,10 +173,17 @@ final class FocusGuard {
             guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
             self?.onMain { self?.terminated(app.processIdentifier) }
         })
+        // Key state is polled (no tap): a confirm key held at any 20 ms sample counts as pressed.
+        let timer = Timer(timeInterval: 0.02, repeats: true) { [weak self] _ in
+            if Self.confirmKeys.contains(where: { CGEventSource.keyState(.hidSystemState, key: $0) }) { self?.lastConfirmKey = Date() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        keyTimer = timer
     }
     private func stop() {
         for observer in observers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
         observers.removeAll(); allowed.removeAll(); reverts.removeAll(); incident = nil; incidentUntil = .distantPast
+        keyTimer?.invalidate(); keyTimer = nil
     }
     private func clear(reason: String) {
         targets.removeAll()
@@ -166,10 +203,13 @@ final class FocusGuard {
 
     private func target(_ pid: pid_t) -> Target? { targets.values.first { $0.pids.contains(pid) } }
     private func isAllowed(_ pid: pid_t) -> Bool { (allowed[pid] ?? .distantPast) > Date() }
+    private func agentCaused(_ target: Target) -> Bool {
+        target.inFlight > 0 || Date().timeIntervalSince(target.lastAction) < Self.agentCausalSeconds
+    }
     /// The most recent physical input that signals a deliberate switch, if any: clicks, modifier
-    /// keys (Command-Tab, Control-arrows, Spotlight) and trackpad gestures. Plain typing does not
-    /// count, so a user who keeps typing stays protected.
+    /// keys (Command-Tab, Control-arrows, Spotlight), trackpad gestures and Return/Enter/Space.
     private func userInput() -> String? {
+        if Date().timeIntervalSince(lastConfirmKey) < Self.userInputSeconds { return "confirm_key" }
         let kinds: [(String, UInt32)] = [("mouse_down", CGEventType.leftMouseDown.rawValue), ("mouse_down", CGEventType.rightMouseDown.rawValue),
             ("mouse_down", CGEventType.otherMouseDown.rawValue), ("modifier_key", CGEventType.flagsChanged.rawValue),
             ("gesture", 29), ("gesture", 30), ("gesture", 31), ("gesture", 32)]
@@ -189,6 +229,11 @@ final class FocusGuard {
         guard let target = target(pid), lastFront?.processIdentifier != pid else { lastFront = app; return }
         if isAllowed(pid) { record(target, "target_activated", ["by": "agent", "pid": Int(pid)]); lastFront = app; return }
         if let input = userInput() { record(target, "target_activated_by_user", ["input": input, "pid": Int(pid)]); lastFront = app; return }
+        // Never undo the user's own switch: without a recent agent action on this target, the
+        // activation is the user's (keyboard-only switching, launchers, `open -a`).
+        guard agentCaused(target) else {
+            record(target, "target_activated_by_user", ["reason": "no_agent_action_in_window", "pid": Int(pid)]); lastFront = app; return
+        }
         revert("target_self_activated", trigger: pid, target: target)
     }
     private func spaceChanged() {
@@ -197,6 +242,9 @@ final class FocusGuard {
         if userInput() != nil { return }
         guard let front = NSWorkspace.shared.frontmostApplication else { return }
         if let target = target(front.processIdentifier), !isAllowed(front.processIdentifier) {
+            guard agentCaused(target) else {
+                record(target, "space_switch_observed", ["reason": "no_agent_action_in_window", "pid": Int(front.processIdentifier)]); return
+            }
             // A target in front on another Space: give the previous app (and its Space) back.
             if let previous = lastFront, previous.processIdentifier != front.processIdentifier {
                 revert("space_switch_reverted", trigger: front.processIdentifier, target: target)
@@ -206,7 +254,7 @@ final class FocusGuard {
         // The user's app is still in front, but agent work just moved the Space away from its
         // focused window: raise that window, which returns to its Space. A window still on screen
         // means the switch did not hide the user's work, so nothing is done.
-        guard Date().timeIntervalSince(lastAgentWork) < Self.allowSeconds, front.processIdentifier != getpid() else { return }
+        guard targets.values.contains(where: agentCaused), front.processIdentifier != getpid() else { return }
         let root = AXUIElementCreateApplication(front.processIdentifier)
         AXUIElementSetMessagingTimeout(root, 1)
         guard let window = element(root, kAXFocusedWindowAttribute) ?? element(root, kAXMainWindowAttribute), !onScreen(window) else { return }

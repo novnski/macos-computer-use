@@ -84,6 +84,7 @@ type FixtureState = {
   pid: number;
   activations: number[];
   activationAttempts: { method: string; at: number }[];
+  clicks: number;
   resignations: number[];
   windows: FixtureWindow[];
   timeline: (FixtureWindow & { t: number })[];
@@ -277,12 +278,36 @@ const collect = (result: Result) => {
 type GuardStatus = {
   active: boolean;
   sessions: number;
-  targets: { bundleId: string; pids: number[] }[];
+  targets: {
+    bundleId: string;
+    pids: number[];
+    inFlight: boolean;
+    agentCausal: boolean;
+  }[];
   previousApp?: { pid: number; bundleId: string };
   counts: Record<string, number>;
 };
 const guardStatus = async () =>
   (await call("desktop_feedback")).data.focusGuard as GuardStatus;
+const causal = (status: GuardStatus, id: string) =>
+  status.targets.find((t) => t.bundleId === id)?.agentCausal;
+/** Presses a fixture button through AXPress in the background (an agent input action). */
+async function pressButton(app: string, title: string) {
+  const observed = await call("desktop_observe", { app, limit: 200 });
+  const elements = (observed.data.elements ?? []) as {
+    elementId: string;
+    role: string;
+    title: string;
+  }[];
+  const button = elements.find(
+    (e) => e.role === "AXButton" && e.title === title,
+  );
+  if (!button) throw new Error(`${title} button missing in ${app}`);
+  return await call("desktop_click", {
+    observationId: observed.data.observationId,
+    elementId: button.elementId,
+  });
+}
 /** Focus guard without a virtual display. Focus-taking steps need DESKTOP_USE_E2E_FOREGROUND=1. */
 async function guardMode() {
   const idle = await guardStatus();
@@ -324,8 +349,35 @@ async function guardMode() {
     { previousApp: on.previousApp, userFront },
   );
   check(
-    "background observation kept the user's app in front",
+    "observing alone opens no agent-causal window",
+    causal(on, fixtures.windows.id) === false &&
+      causal(on, fixtures.activator.id) === false,
+    on.targets,
+  );
+  const pressed = await pressButton(fixtures.windows.id, "Count");
+  const afterPress = await guardStatus();
+  const counted = await eventually(
+    () => fixtureState(fixtures.windows.id),
+    (s) => (s?.clicks ?? 0) === 1,
+  );
+  check(
+    "a background AX action opens the causal window for its target only",
+    pressed.ok &&
+      counted.ok &&
+      causal(afterPress, fixtures.windows.id) === true &&
+      causal(afterPress, fixtures.activator.id) === false,
+    afterPress.targets,
+  );
+  check(
+    "background observation and AX action kept the user's app in front",
     frontmostApp().pid === userFront.pid,
+  );
+  await sleep(3500);
+  const closed = await guardStatus();
+  check(
+    "the causal window closes 3 seconds after the action",
+    causal(closed, fixtures.windows.id) === false,
+    closed.targets,
   );
   collect(await desk("status"));
   check(
@@ -341,12 +393,14 @@ async function guardMode() {
   );
   if (!foreground) {
     for (const name of [
-      "target self-activation reverted to the user's app",
+      "self-activation right after an agent action is reverted",
+      "activation outside the causal window is left to the user",
       "agent-requested activation is not reverted",
     ])
       note(name, "skip", foregroundSkipReason);
   } else {
-    await command(fixtures.activator.id, "activate 300");
+    // The agent presses "Activate Later"; the app then takes focus by itself.
+    await pressButton(fixtures.activator.id, "Activate Later");
     const activated = await eventually(
       () => fixtureState(fixtures.activator.id),
       (s) => (s?.activations.length ?? 0) >= 1,
@@ -354,7 +408,7 @@ async function guardMode() {
     );
     if (!activated.ok)
       note(
-        "target self-activation reverted to the user's app",
+        "self-activation right after an agent action is reverted",
         "capability-unavailable",
         activated.value?.activationAttempts,
       );
@@ -379,11 +433,51 @@ async function guardMode() {
         (e) => e.type === "target_self_activated" && e.pid === aPid,
       );
       check(
-        "target self-activation reverted to the user's app",
+        "self-activation right after an agent action is reverted",
         back.ok && event?.restored === true,
         { event, attempts: activated.value?.activationAttempts },
       );
     }
+    // No agent action for longer than the causal window: like a keyboard-only or launcher
+    // switch by the user, the activation must stay.
+    await sleep(3500);
+    const before = (await fixtureState(fixtures.activator.id))?.activations
+      .length;
+    await command(fixtures.activator.id, "activate 0");
+    const userLike = await eventually(
+      () => fixtureState(fixtures.activator.id),
+      (s) => (s?.activations.length ?? 0) > (before ?? 0),
+      6000,
+    );
+    if (!userLike.ok)
+      note(
+        "activation outside the causal window is left to the user",
+        "capability-unavailable",
+        userLike.value?.activationAttempts,
+      );
+    else {
+      await sleep(1200);
+      const reported = await eventually(
+        async () => {
+          collect(await desk("status"));
+          return events;
+        },
+        (list) =>
+          list.some(
+            (e) =>
+              e.type === "target_activated_by_user" &&
+              e.reason === "no_agent_action_in_window",
+          ),
+        3000,
+      );
+      check(
+        "activation outside the causal window is left to the user",
+        frontmostApp().pid === aPid && reported.ok,
+        { now: frontmostApp() },
+      );
+    }
+    if (userFront.bundleId)
+      await call("desktop_activate_app", { app: userFront.bundleId });
     await call("desktop_activate_app", { app: fixtures.activator.id });
     const front = await eventually(frontmostApp, (f) => f.pid === aPid, 3000);
     await sleep(1200);
@@ -706,7 +800,7 @@ try {
       else {
         const userFront = probe().frontmost;
         const fixtureFront = fixturePids.has(userFront.pid);
-        await command(fixtures.activator.id, "activate 400");
+        await pressButton(fixtures.activator.id, "Activate Later");
         const activated = await eventually(
           () => fixtureState(fixtures.activator.id),
           (s) => (s?.activations.length ?? 0) >= 1,

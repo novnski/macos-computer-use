@@ -947,6 +947,7 @@ enum WorkerMain {
       return autoreleasepool {
         var result: [String: Any]
         var id: Any = NSNull()
+        defer { FocusGuard.shared.requestFinished(worker.sessionID) }
         do {
             guard line.utf8.count <= 1_000_000, let data = line.data(using: .utf8), let input = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { try fail("invalid_request", "Expected one JSON object under 1 MB") }
             id = input["id"] ?? NSNull()

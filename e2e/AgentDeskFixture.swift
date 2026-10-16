@@ -82,12 +82,27 @@ final class Fixture: NSObject, NSApplicationDelegate {
         label.textColor = .white
         label.frame = NSRect(x: 24, y: 24, width: 300, height: 64)
         window.contentView?.addSubview(label)
+        // "Count" is a harmless background AX action; "Activate Later" makes the app take focus
+        // shortly after the agent pressed it, like an "Open in app" button.
+        for (index, title) in ["Count", "Activate Later"].enumerated() {
+            let button = NSButton(title: title, target: self, action: #selector(pressed(_:)))
+            button.frame = NSRect(x: 24 + CGFloat(index) * 150, y: 120, width: 140, height: 32)
+            window.contentView?.addSubview(button)
+        }
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.activations.append(self?.now ?? 0) }
         NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.resignations.append(self?.now ?? 0) }
         let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(timer, forMode: .common)
     }
     var now: Double { Date().timeIntervalSince(started) * 1000 }
+    var clicks = 0
+    @objc func pressed(_ sender: NSButton) {
+        commands.append(["pressed": sender.title, "at": now])
+        if sender.title == "Count" { clicks += 1; return }
+        activationsBefore = activations.count
+        let fire = Timer(timeInterval: 0.3, repeats: false) { [weak self] _ in self?.activateSelf(0) }
+        RunLoop.main.add(fire, forMode: .common)
+    }
     func makeWindow(title: String, frame: NSRect) -> NSWindow {
         let window = NSWindow(contentRect: frame, styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.title = title
@@ -124,7 +139,7 @@ final class Fixture: NSObject, NSApplicationDelegate {
             }
         }
         let state: [String: Any] = ["pid": Int(getpid()), "bundleId": bundleId, "role": activator ? "activator" : "windows", "active": NSApp.isActive,
-            "activations": activations, "activationAttempts": activationAttempts, "resignations": resignations, "windows": rows, "timeline": timeline, "created": created, "ticks": ticks, "commands": commands, "now": now]
+            "activations": activations, "activationAttempts": activationAttempts, "resignations": resignations, "windows": rows, "timeline": timeline, "created": created, "ticks": ticks, "commands": commands, "now": now, "clicks": clicks]
         if let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]) { try? data.write(to: URL(fileURLWithPath: statePath), options: .atomic) }
     }
     func runCommands() {
