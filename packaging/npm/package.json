@@ -1,0 +1,28 @@
+{
+  "name": "macos-computer-use",
+  "version": "{{VERSION}}",
+  "description": "Background computer use for AI agents on macOS: MCP server, gateway and the mcu CLI",
+  "type": "module",
+  "bin": {
+    "macos-computer-use": "dist/cli.js",
+    "mcu": "dist/cli.js"
+  },
+  "files": [
+    "dist/cli.js",
+    "dist/server.js",
+    "dist/gateway.js",
+    "dist/repl-worker.js",
+    "dist/service-worker.js",
+    "dist/browser-host.js",
+    "dist/extension",
+    "skills",
+    "README.md"
+  ],
+  "os": ["darwin"],
+  "engines": {
+    "node": ">=22 <26"
+  },
+  "keywords": ["mcp", "macos", "computer-use", "accessibility", "agent"],
+  "license": "UNLICENSED",
+  "dependencies": {}
+}

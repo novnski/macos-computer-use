@@ -16,7 +16,7 @@ import {
 } from "./browsers.js";
 import { clientIds, clientNames, installClient } from "./clients.js";
 import { doctor, formatDoctor } from "./doctor.js";
-import { InstallError, layout } from "./layout.js";
+import { gatewayDirectory, InstallError, layout } from "./layout.js";
 import {
   bundleBuildId,
   NativeError,
@@ -1146,6 +1146,9 @@ async function runTool(entry: "server" | "gateway", args: string[]) {
       1,
     );
   process.argv = [process.argv[0] as string, file.pathname, ...args];
+  // Outside a checkout gateway.js's default directory would be inside the package or app bundle.
+  if (entry === "gateway")
+    process.env.MACOS_COMPUTER_USE_GATEWAY_DIR ??= gatewayDirectory();
   await import(file.href);
 }
 

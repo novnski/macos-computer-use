@@ -40,7 +40,7 @@ export function workerAppPath(): string {
   if (process.env.MACOS_COMPUTER_USE_APP_PATH)
     return process.env.MACOS_COMPUTER_USE_APP_PATH;
   const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
-  const enclosing = root.match(/^(.*?\.app)\/Contents\/Resources\/mcp$/)?.[1];
+  const enclosing = root.match(/^(.*\.app)\/Contents\/Resources\/mcp$/)?.[1];
   const name = "macOS Computer Use Worker.app";
   return (
     [
