@@ -185,6 +185,17 @@ extension Worker {
     func visibleInScrollArea(_ rect: CGRect, _ area: CGRect) -> Bool {
         area.insetBy(dx: -1, dy: -1).contains(rect) || (rect.height > area.height && rect.minY <= area.minY + 1 && rect.maxY >= area.maxY - 1 && rect.minX >= area.minX - 1 && rect.maxX <= area.maxX + 1)
     }
+    /// Which way one axis of a scroll area moved: `requested`, `opposite`, `none`, or `unverified`
+    /// when that axis has no readable scroll-bar value or nothing to scroll (a Chromium web
+    /// scroller inside the page's own area). Movement alone does not show that a wheel went the
+    /// requested way (WheelDirection.swift).
+    func scrollDirection(_ before: AXScrollGeometry, _ after: AXScrollGeometry, vertical: Bool, towardEnd: Bool) -> String {
+        let from = vertical ? before.vertical : before.horizontal
+        let to = vertical ? after.vertical : after.horizontal
+        guard let start = from.value, let end = to.value, let range = from.range, range > 0 else { return "unverified" }
+        if abs(end - start) * range < 0.5 { return "none" }
+        return (end > start) == towardEnd ? "requested" : "opposite"
+    }
     func setScrollValue(_ axis: AXScrollAxis, _ value: Double) throws -> AXError {
         guard let bar = axis.bar else { try fail("scroll_bar_unavailable", "The scroll area exposes no scroll bar for this axis") }
         guard axis.settable else { try fail("scroll_value_not_settable", "The app does not allow setting this scroll bar's value through Accessibility") }
