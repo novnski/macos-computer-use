@@ -165,6 +165,10 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         panel.contentView = drawing
         panel.level = .normal
+        // A Space change (for example into a full-screen video) must not carry the cursor along.
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.hideCursor()
+        }
         let menu = NSMenu()
         menu.autoenablesItems = true
         menu.delegate = self
@@ -327,6 +331,7 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
         if target.bundleURL == nil { target.bundleURL = identity.bundleURL }
         target.sessions[session, default: []].formUnion(taskId.map { [$0] } ?? [])
         targets[identity.key] = target
+        FocusGuard.shared.noteTarget(pids: target.pids.union(target.pid.map { [$0] } ?? []), bundleId: target.bundleId, name: target.name, session: session, operation: operation, feedback: self)
         if !order.contains(identity.key) { order.append(identity.key) }
         frames.append((session, identity.key))
         self.operation = operation
@@ -337,12 +342,19 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
     func move(to point: CGPoint, above windowId: Int?, pressed: Bool = false) throws {
         try check()
         fadeTimer?.invalidate()
+        // The panel joins every Space, so it is drawn only above a target window the user can see
+        // right now. A target on another Space (for example behind the user's full-screen video) or
+        // without a known window gets no cursor instead of one drawn over whatever the user watches.
+        guard let windowId = windowId, Feedback.isOnScreen(windowId) else {
+            hideCursor()
+            position = point
+            return
+        }
         let start = position ?? point
         let top = NSScreen.screens.first?.frame.maxY ?? 0
         drawing.pressed = pressed
         panel.alphaValue = 1
-        if let windowId = windowId { panel.order(.above, relativeTo: windowId) }
-        else { panel.orderFrontRegardless() }
+        panel.order(.above, relativeTo: windowId)
         for step in 1...12 {
             try check()
             let t = Double(step) / 12
@@ -371,6 +383,10 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
         updateVisibility(); syncMenu()
     }
     func hideCursor() { panel.orderOut(nil); fadeTimer?.invalidate() }
+    static func isOnScreen(_ windowId: Int) -> Bool {
+        let rows = CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(windowId)) as? [[String: Any]]
+        return rows?.first?[kCGWindowIsOnscreen as String] as? Bool ?? false
+    }
     func endTurn(session: String = "default") {
         activeSessions.removeValue(forKey: session)
         frames.removeAll { $0.session == session }

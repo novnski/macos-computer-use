@@ -50,6 +50,8 @@
   foreground (`desktop_activate_app`/`app.activate()`, formatted paste and session-level
   shortcuts to the app in front, foreground leases) asks the policy first and otherwise
   fails `foreground_blocked_by_policy` before anything is activated, pasted or sent.
+- Covered paths: `desktop_activate_app`, foreground leases, session-level keys (formatted
+  paste and shortcuts to the app in front) and opening status-item menus.
 - Policy values: `never` (default, also for a missing or unknown stored value),
   `when_idle` (only after 30 s without input, configurable 5–3600 s via
   `ForegroundPolicyIdleSeconds`; the foreground is restored afterwards: a lease at once,
@@ -150,7 +152,23 @@
   clipboard bridge, `minos 14.2`, same signing identity on every slice, signed staged test
   worker, native `--version`, default build stays arm64-only with the same designated
   requirement. Blocked: Rosetta is not installed, so the x86_64 slice was not executed.
-- Finding: right after a recording stops, the worker briefly lists a second 280×168
-  untitled window for the recorded app (a system sharing overlay that
-  `Worker.isSharingIndicator` does not recognize), so calls without `windowId`
-  (`desktop_record`, `desktop_screenshot`) can fail `window_required` for a moment.
+- Fixed finding: the second 280×168 untitled window was not caused by recording. macOS
+  27.0.1 adds an untitled `AXDialog` hosting a "Siri Waveform Orb" button (identifier
+  `siri`) to AppKit apps some time after launch (probe: it existed before, during and
+  after a recording). `Worker.isSharingIndicator` now skips it like the sharing indicator,
+  so single-window apps resolve without `windowId`, observations no longer list it, and
+  blockers do not report another app's orb dialog as a modal. The E2E checks one window
+  after each recording and starts later recordings without `windowId`.
+
+## Interplay with merged features
+
+- FocusGuard: a lease allows its target (10 s) and the app it gives the foreground back
+  to, and `when_idle` turn-end restoration allows the previous app, so the guard does not
+  revert activations the policy permitted. `recording` is a read operation for the guard:
+  switching to a recorded app is never treated as agent-caused.
+- Blockers: a lease runs `enforceBlockers` before activating (protected or modal-blocked
+  targets are refused with nothing brought to the front); the wrapped act checks again.
+- OCR text targets resolve to coordinates before the lease starts.
+- Status-item menus: `desktop_menu_extras` open/select through the default `open_menu`
+  route start menu tracking, which takes the user's input, so they require the foreground
+  policy; the `attached_menu` route does not.

@@ -88,6 +88,7 @@ final class Worker {
             self.interventions.release(owner: self.sessionID)
             SessionRecordings.shared.stop(session: self.sessionID, reason: "operator_stop")
             SystemUI.forget(session: self.sessionID)
+            Waits.cancel(session: self.sessionID, failure: Failure(code: "operator_paused", message: Waits.pausedMessage))
         }
         feedback.registerTargetStop(sessionID) { [weak self] pid in
             guard let self = self, let pid = pid else { return }
@@ -95,7 +96,10 @@ final class Worker {
             self.snapshots = self.snapshots.filter { $0.value.pid != pid }
             self.interventions.release(owner: self.sessionID, pid: pid)
             SessionRecordings.shared.stop(session: self.sessionID, pid: pid, reason: "app_stopped_by_user")
+            AgentDesk.shared.targetStopped(pid)
+            FocusGuard.shared.targetStopped(pid)
             SystemUI.forget(session: self.sessionID, pid: pid)
+            Waits.cancel(session: self.sessionID, pid: pid, failure: Failure(code: "app_stopped_by_user", message: "The user stopped computer use in this app from the menu bar during the wait. Do not retry it in this task; ask the user before using it again."))
         }
     }
     func endSession() {
@@ -103,6 +107,8 @@ final class Worker {
         snapshots.removeAll(); stableIDs.removeAll(); interventions.release(owner: sessionID)
         SessionRecordings.shared.stop(session: sessionID, reason: "turn_ended")
         ForegroundPolicy.shared.restoreActivation(session: sessionID)
+        AgentDesk.shared.sessionEnded(sessionID)
+        FocusGuard.shared.sessionEnded(sessionID)
         SystemUI.forget(session: sessionID)
     }
     func dispose() { endSession(); feedback.unregisterStop(sessionID) }
@@ -737,7 +743,11 @@ final class Worker {
             else if input["x"] != nil { location = try point(input, state) }
             else { location = nil }
             if let location = location {
-                try feedback.move(to: location, above: windowInfo(state.pid, cached: true).first?["windowId"] as? Int)
+                let windows = windowInfo(state.pid, cached: true)
+                let under = windows.first { row in
+                    (row["bounds"] as? [String: Any]).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) }?.contains(location) == true
+                } ?? windows.first
+                try feedback.move(to: location, above: under?["windowId"] as? Int)
                 if operation == "click" { try feedback.press() }
             }
             try checkAction()
@@ -871,7 +881,7 @@ final class Worker {
     func handle(_ input: [String: Any]) throws -> [String: Any] {
         switch try string(input, "method") {
         case "shutdown_if_idle":
-            guard !feedback.hasActiveTasks else { try fail("active_sessions", "Finish active computer-use sessions before restarting the worker") }
+            guard !feedback.hasActiveTasks, Waits.activeCount == 0 else { try fail("active_sessions", "Finish active computer-use sessions and waits before restarting the worker") }
             DispatchQueue.main.asyncAfter(deadline:.now()+0.15) { NSApp.terminate(nil) }
             return ["stopping":true]
         case "permissions":
@@ -913,7 +923,7 @@ final class Worker {
         case "menu_extras": return try menuExtras(input)
         case "notifications": return try notifications(input)
         case "dock_items": return try dockItems(input)
-        case "feedback": return feedback.state().merging(["capturedWindows": captures.count, "interventionMonitors": interventions.status(owner: sessionID)]) { _, new in new }
+        case "feedback": return feedback.state().merging(["capturedWindows": captures.count, "interventionMonitors": interventions.status(owner: sessionID), "focusGuard": FocusGuard.shared.status(), "waits": Waits.status(session: sessionID)]) { _, new in new }
         case "browser_activity":
             let name = input["name"] as? String ?? "Browser"
             try feedback.begin(app:name,operation:"browser",session:sessionID,pid:Int32(input["app"] as? String ?? ""),taskId:input["taskId"] as? String)
@@ -933,6 +943,7 @@ final class Worker {
             try feedback.begin(app: app.localizedName ?? "App", operation: "activating", session: sessionID, pid: app.processIdentifier)
             defer { feedback.finish() }
             snapshots = snapshots.filter { $0.value.pid != app.processIdentifier }
+            FocusGuard.shared.allowActivation(app.processIdentifier)
             guard app.activate(options: []) else { try fail("activation_failed", "macOS refused activation") }
             ForegroundPolicy.shared.didActivate(app, previous: previousForeground, session: sessionID)
             return ["status": "dispatched", "app": appJSON(app)]
@@ -946,10 +957,16 @@ final class Worker {
                stopped.contains(where: { ($0["bundleId"] as? String) == bundleId && (($0["sessions"] as? [String]) ?? []).contains(sessionID) }) {
                 try fail("app_stopped_by_user", "The user stopped this app in the current task; no app was launched")
             }
+            let onAgentDesk = input["onAgentDesk"] as? Bool == true
+            if onAgentDesk { try requireAX(); try AgentDesk.shared.requireEnabled() }
             let app = try NSWorkspace.shared.launchApplication(at: url, options: [.withoutActivation], configuration: [:])
             try feedback.begin(app: app.localizedName ?? identity, operation: "starting", session: sessionID, pid: app.processIdentifier)
             defer { feedback.finish() }
-            return ["status": "dispatched", "app": appJSON(app)]
+            var started: [String: Any] = ["status": "dispatched", "app": appJSON(app)]
+            if onAgentDesk { started["agentDesk"] = AgentDesk.shared.adoptLaunched(app, worker: self) }
+            return started
+        case "agent_desk": return try AgentDesk.shared.handle(input, worker: self)
+        case "focus_guard": return try FocusGuard.shared.handle(input, worker: self)
         default: try fail("unknown_method", "Unknown native method")
         }
     }
@@ -962,10 +979,11 @@ enum WorkerMain {
       return autoreleasepool {
         var result: [String: Any]
         var id: Any = NSNull()
+        defer { FocusGuard.shared.requestFinished(worker.sessionID) }
         do {
             guard line.utf8.count <= 1_000_000, let data = line.data(using: .utf8), let input = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { try fail("invalid_request", "Expected one JSON object under 1 MB") }
             id = input["id"] ?? NSNull()
-            result = ["id": id, "ok": true, "result": try worker.handle(input)]
+            result = ["id": id, "ok": true, "result": FocusGuard.shared.annotate(AgentDesk.shared.annotate(try worker.handle(input), method: input["method"] as? String, session: worker.sessionID), method: input["method"] as? String, session: worker.sessionID)]
         } catch let error as Failure {
             var failure: [String: Any] = ["code": error.code, "message": error.message]
             if let details = error.details, JSONSerialization.isValidJSONObject(details) { failure["details"] = details }
@@ -982,6 +1000,7 @@ enum WorkerMain {
         app.setActivationPolicy(.accessory)
         if CommandLine.arguments.contains("--clipboard-lease") { PasteboardOwner().run(); return }
         app.delegate = PermissionSetup.shared
+        AgentDesk.recoverAtLaunch()
         if let index = CommandLine.arguments.firstIndex(of: "--daemon"), CommandLine.arguments.count > index + 1 {
             let daemon = NativeDaemon(path: CommandLine.arguments[index + 1])
             do { try daemon.start() } catch { fputs("\(error)\n", stderr); return }
@@ -1002,7 +1021,7 @@ enum WorkerMain {
         let worker = Worker()
         DispatchQueue.global(qos: .userInitiated).async {
             while let line = readLine() {
-                let data = DispatchQueue.main.sync { response(line, worker: worker) }
+                let data = Waits.response(line, worker: worker, client: nil) ?? DispatchQueue.main.sync { response(line, worker: worker) }
                 FileHandle.standardOutput.write(data); FileHandle.standardOutput.write(Data([10]))
             }
             DispatchQueue.main.async { app.terminate(nil) }

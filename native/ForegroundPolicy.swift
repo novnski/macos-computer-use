@@ -93,6 +93,7 @@ final class ForegroundPolicy: NSObject, NSMenuDelegate {
         guard let entry = activations.removeValue(forKey: session), !entry.previous.isTerminated,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == entry.target.processIdentifier,
               Self.inputIdle >= 2 else { return }
+        FocusGuard.shared.allowActivation(entry.previous.processIdentifier)
         _ = entry.previous.activate(options: [])
     }
     /// Before session-level input to the frontmost app (foreground paste, shortcuts).

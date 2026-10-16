@@ -174,6 +174,9 @@ enum ForegroundLease {
             do {
                 try monitor.check()
                 // Cooperative activation (macOS 14+) can refuse or delay; bounded wait.
+                // The policy allowed this activation: FocusGuard must not revert it, nor the Space
+                // change it may cause, while the lease runs (bounded).
+                FocusGuard.shared.allowActivation(target.processIdentifier, seconds: 10)
                 _ = target.activate(options: [])
                 guard try wait(2, { try monitor.check(); try worker.feedback.check(); return frontmost(target) }) else {
                     try fail("lease_activation_failed", "macOS did not bring \(name) to the front within 2 s; nothing was sent.")
@@ -227,6 +230,8 @@ enum ForegroundLease {
                 // The user (or the system) chose another app during the lease: do not fight them.
                 result["app"] = "skipped_foreground_changed"
             } else {
+                // Giving the foreground back is not a target self-activation either.
+                FocusGuard.shared.allowActivation(previous.processIdentifier)
                 _ = previous.activate(options: [])
                 appBack = wait(1.5) { frontmost(previous) }
                 result["app"] = appBack ? "restored" : "failed"
