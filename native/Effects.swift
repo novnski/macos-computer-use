@@ -21,8 +21,15 @@ enum EffectNotifications {
     static let depthLimit = 30
     static let readBudget: TimeInterval = 0.25
     static let messagingTimeout: Float = 0.5
-    static let quiet: TimeInterval = 0.12
-    static let minimumSettle: TimeInterval = 0.08
+    /// Adaptive settle (failure mode 22a): done once no notification arrived for `quiet`.
+    static let quiet: TimeInterval = 0.04
+    static let minimumSettle: TimeInterval = 0.03
+    /// Roles whose value is not state worth comparing; skipping their value read halves the IPC.
+    static let valueless: Set<String> = ["AXWindow", "AXSheet", "AXDrawer", "AXGroup", "AXSplitGroup", "AXSplitter",
+        "AXToolbar", "AXScrollArea", "AXLayoutArea", "AXList", "AXTable", "AXOutline", "AXBrowser", "AXImage",
+        "AXMenuBar", "AXMenu", "AXApplication", "AXButton", "AXGrowArea", "AXRow", "AXColumn"]
+    /// Default effects are compact (failure mode 15e).
+    static let summaryLimit = 160
     static let defaultSettleMs = 1000.0
 }
 
@@ -170,7 +177,7 @@ enum EffectRead {
         let secure = subrole == kAXSecureTextFieldSubrole
         var value: String?
         if secure { value = "[REDACTED]" }
-        else {
+        else if !EffectNotifications.valueless.contains(string(values[0]) ?? "") {
             let (valueCode, rawValue) = copy(element, kAXValueAttribute)
             if valueCode == .success { value = string(rawValue as AnyObject?).map { String($0.prefix(100_000)) } }
         }
@@ -499,8 +506,15 @@ extension Worker {
             let settle = effectSettle(monitor, from: Date(), cap: settleMs / 1000)
             let after = settle.interrupted == nil ? effectRead(state.pid) : nil
             let tokenAfter = effectInterventionToken(state.pid)
-            result["effect"] = effectReport(before: before, after: after, pid: state.pid, target: target, settle: settle,
+            var effect = effectReport(before: before, after: after, pid: state.pid, target: target, settle: settle,
                 monitor: monitor, externalInput: tokenBefore != nil && tokenBefore != tokenAfter, result: result)
+            // Compact unless asked for: kind and a one-line summary (failure mode 15e).
+            if input["effect"] as? String != "full", expectation == nil {
+                let summary = effect["summary"] as? String ?? ""
+                effect = ["kind": effect["kind"] ?? "unknown",
+                          "summary": summary.count > EffectNotifications.summaryLimit ? String(summary.prefix(EffectNotifications.summaryLimit - 1)) + "…" : summary]
+            }
+            result["effect"] = effect
             if let expectation = expectation {
                 if let interrupted = settle.interrupted { result["expectationSkipped"] = interrupted.code }
                 else {
