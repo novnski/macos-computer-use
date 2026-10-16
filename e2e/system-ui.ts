@@ -1,14 +1,19 @@
 // System UI E2E: status items, menus, background-app inventory, read-only notifications and Dock.
-// Repeat: bun run build && lockf -t 5400 -k ~/Library/Caches/desktop-use-mcp/e2e-suite.lock bun e2e/system-ui.ts
-// Drives the real MCP server and a private daemon worker (this checkout's signed build). Only the
-// included accessory fixture's status items are pressed; real system extras, the Dock and
-// notifications are enumerated read-only. Writes artifacts/system-ui-<timestamp>/result.json.
-import { spawnSync } from "node:child_process";
+// Repeat (background-only steps):
+//   bun run build && lockf -t 5400 -k ~/Library/Caches/desktop-use-mcp/e2e-suite.lock bun e2e/system-ui.ts
+// Opening a status-item menu starts menu tracking that receives the user's keyboard and mouse
+// input, so every step that opens a menu runs only with DESKTOP_USE_E2E_FOREGROUND=1 and is
+// otherwise recorded as skipped. Drives the real MCP server and a private daemon worker staged by
+// stageTestWorker. Only the included accessory fixture's status items are pressed; real system
+// extras, the Dock and notifications are enumerated read-only. No app is activated.
+// Writes artifacts/system-ui-<timestamp>/result.json.
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
 const dir = resolve(
@@ -16,6 +21,7 @@ const dir = resolve(
   `artifacts/system-ui-${new Date().toISOString().replace(/[:.]/g, "-")}`,
 );
 await mkdir(dir, { recursive: true });
+const foreground = process.env.DESKTOP_USE_E2E_FOREGROUND === "1";
 const fixtureId = "dev.novnski.desktop-use.fixture.system-ui";
 const fixtureApp = resolve(root, "build/Desktop Use System UI Fixture.app");
 await mkdir(`${fixtureApp}/Contents/MacOS`, { recursive: true });
@@ -54,10 +60,7 @@ for (const [source, output] of [
     throw new Error(`${source} compile failed: ${helper.stderr}`);
 }
 
-process.env.DESKTOP_USE_APP_PATH = resolve(
-  root,
-  "build/Desktop Use Worker.app",
-);
+process.env.DESKTOP_USE_APP_PATH = await stageTestWorker(root);
 // A private worker socket. Unix socket paths are limited to 104 bytes, which a worktree's build
 // directory can exceed, so it lives in the shared cache directory under a unique name.
 process.env.DESKTOP_USE_SOCKET_PATH = resolve(
@@ -65,7 +68,7 @@ process.env.DESKTOP_USE_SOCKET_PATH = resolve(
   `Library/Caches/desktop-use-mcp/sysui-e2e-${process.pid}.sock`,
 );
 process.env.DESKTOP_USE_WORKER_MODE = "daemon";
-const { NativeWorker } = await import("../src/native.js");
+const { NativeWorker, queryWorker } = await import("../src/native.js");
 const control = new NativeWorker();
 const client = new Client({ name: "system-ui-e2e", version: "1" });
 await client.connect(
@@ -118,6 +121,12 @@ type FixtureState = {
 
 const records: Record<string, unknown>[] = [];
 const checks: { name: string; passed: boolean; detail?: unknown }[] = [];
+const skipped: Record<string, string> = {
+  fixtureNotification:
+    "Posting a notification needs the fixture bundle's notification authorization, which shows a system permission prompt; the suite never triggers or clicks permission dialogs. Notification enumeration is verified for shape against the live Notification Center only.",
+};
+const foregroundReason =
+  "Opens a status-item menu (system menu tracking receives the user's keyboard and mouse input); set DESKTOP_USE_E2E_FOREGROUND=1 to run.";
 function expect(name: string, passed: boolean, detail?: unknown) {
   checks.push({ name, passed, ...(detail === undefined ? {} : { detail }) });
   if (!passed) console.error(`FAIL ${name}: ${JSON.stringify(detail)}`);
@@ -126,11 +135,7 @@ function expect(name: string, passed: boolean, detail?: unknown) {
 async function call(name: string, args: Record<string, unknown> = {}) {
   const result = await client.callTool({ name, arguments: args });
   const output = result.structuredContent as Structured | undefined;
-  records.push({
-    name,
-    args,
-    output: output ?? result.content,
-  });
+  records.push({ name, args, output: output ?? result.content });
   return { result, output, data: output?.data ?? {} };
 }
 async function ok(name: string, args: Record<string, unknown> = {}) {
@@ -167,8 +172,9 @@ async function until<T>(
   }
   return value;
 }
-async function frontmostPid() {
-  return Number((await ok("desktop_permissions")).frontmostPid);
+async function frontmost() {
+  const data = await ok("desktop_permissions");
+  return Number(data.frontmostPid);
 }
 async function fixtureItems(app?: string, includeMenus = false) {
   const data = await ok("desktop_menu_extras", {
@@ -177,26 +183,65 @@ async function fixtureItems(app?: string, includeMenus = false) {
     includeMenus,
   });
   const items = data.items as Extra[];
-  const menu = items.find(
-    (item) =>
-      item.owner.bundleId === fixtureId && item.description === "DU SysUI Menu",
-  );
-  const action = items.find(
-    (item) =>
-      item.owner.bundleId === fixtureId &&
-      item.description === "DU SysUI Action",
-  );
-  return { data, items, menu, action, listId: data.listId as string };
+  const find = (description: string) =>
+    items.find(
+      (item) =>
+        item.owner.bundleId === fixtureId && item.description === description,
+    );
+  return {
+    data,
+    items,
+    menu: find("DU SysUI Menu"),
+    action: find("DU SysUI Action"),
+    listId: data.listId as string,
+  };
 }
 const titles = (rows: MenuRow[] = []) => rows.map((row) => row.title);
+async function select(
+  path: string[],
+  route: "open_menu" | "attached_menu",
+  item: "menu" | "action" = "menu",
+) {
+  const list = await fixtureItems(fixtureId);
+  return call("desktop_menu_extras", {
+    operation: "select",
+    listId: list.listId,
+    itemId: list[item]?.itemId,
+    path,
+    route,
+  });
+}
+/** Refused selects resolve before pressing; check the menu state and selections afterwards. */
+async function refusedSelect(
+  label: string,
+  path: string[],
+  route: "open_menu" | "attached_menu",
+  code: string,
+) {
+  const before = await fixtureState();
+  const { output } = await select(path, route);
+  const state = await until(fixtureState, (value) => value.menuOpen === false);
+  expect(
+    `${route}: ${label} is refused with ${code}`,
+    output?.error?.code === code,
+    output?.error ?? output,
+  );
+  expect(
+    `${route}: ${label} leaves no menu open and selects nothing`,
+    state.menuOpen === false &&
+      state.menuOpens - before.menuOpens ===
+        state.menuCloses - before.menuCloses &&
+      state.selections.length === before.selections.length &&
+      (route === "attached_menu" ||
+        String(output?.error?.message).includes("menu is closed")),
+    { error: output?.error, state },
+  );
+}
 
 let outcome: "passed" | "failed" | "blocked" = "failed";
 let failure: string | undefined;
-let fixture: ReturnType<typeof Bun.spawn> | undefined;
-const skipped: Record<string, string> = {
-  fixtureNotification:
-    "Posting a notification needs the fixture bundle's notification authorization, which shows a system permission prompt; the suite never triggers or clicks permission dialogs. Notification enumeration is verified for shape against the live Notification Center only.",
-};
+let fixturePid: number | undefined;
+let frontBefore: number | undefined;
 try {
   const tools = (await client.listTools()).tools.map((tool) => tool.name);
   expect(
@@ -207,37 +252,37 @@ try {
     tools,
   );
   const permissions = await ok("desktop_permissions");
+  frontBefore = Number(permissions.frontmostPid);
+  records.push({ frontBefore, foreground });
   if (permissions.accessibility !== true) {
     outcome = "blocked";
     throw new Error(
       "Accessibility permission is missing for the worker; UI verification blocked",
     );
   }
-  const frontBefore = Number(permissions.frontmostPid);
-  records.push({ frontBefore });
 
-  // Default inventory is unchanged and excludes accessory apps.
+  // Launch the accessory fixture in the background through LaunchServices.
   await rm(statePath, { force: true });
-  fixture = Bun.spawn(
-    [`${fixtureApp}/Contents/MacOS/system-ui-fixture`, statePath],
-    { cwd: root, stdout: "ignore", stderr: "pipe" },
-  );
+  execFileSync("/usr/bin/open", ["-g", "-n", fixtureApp, "--args", statePath]);
   let state = await until(
     () => fixtureState().catch(() => ({}) as FixtureState),
     (value) => typeof value.pid === "number",
+    8000,
   );
   if (typeof state.pid !== "number") throw new Error("fixture did not start");
-  const fixturePid = state.pid;
-  const fixtureMenus = await until(
+  fixturePid = state.pid;
+  const ready = await until(
     () => fixtureItems(fixtureId),
     (value) => value.menu !== undefined && value.action !== undefined,
     8000,
   );
   expect(
     "fixture status items are exposed to Accessibility",
-    fixtureMenus.menu !== undefined && fixtureMenus.action !== undefined,
-    fixtureMenus.items,
+    ready.menu !== undefined && ready.action !== undefined,
+    ready.items,
   );
+
+  // Background-app inventory: default output unchanged; opt-in adds kind.
   const defaultApps = (await ok("desktop_list_apps")).apps as Record<
     string,
     unknown
@@ -289,7 +334,7 @@ try {
     },
   );
 
-  // System-wide status-item list (read-only for everything but the fixture).
+  // System-wide status-item list (read-only).
   const wide = await fixtureItems();
   const owners = new Map<string, number>();
   for (const item of wide.items)
@@ -357,7 +402,7 @@ try {
     "app_required",
   );
 
-  // Attached menu read for one exact owner.
+  // Attached menu read for one exact owner (no menu is shown).
   const attached = await fixtureItems(fixtureId, true);
   const attachedMenu = attached.menu?.attachedMenu ?? [];
   const more = attachedMenu.find((row) => row.title === "More");
@@ -374,52 +419,89 @@ try {
   records.push({ menuOpensAfterAttachedRead: state.menuOpens });
   expect("attached read leaves no menu open", state.menuOpen === false, state);
 
-  // Open a menu, choose an item, close it: frontmost and activation unchanged.
-  const selectedBefore = state.selections.length;
-  let list = await fixtureItems(fixtureId);
-  const alpha = await ok("desktop_menu_extras", {
-    operation: "select",
-    listId: list.listId,
-    itemId: list.menu?.itemId,
-    path: ["Record Alpha"],
-  });
+  // attached_menu route: choose entries without opening any menu (no menu tracking).
+  const beforeDirect = await fixtureState();
+  const direct = await select(["Record Beta"], "attached_menu");
   state = await until(fixtureState, (value) =>
-    value.selections.some((row) => row.title === "Record Alpha"),
+    value.selections.some((row) => row.title === "Record Beta"),
   );
   expect(
-    "open_menu select records Record Alpha",
-    state.selections.at(-1)?.title === "Record Alpha" &&
-      state.selections.length === selectedBefore + 1,
-    state.selections,
+    "attached_menu route records Record Beta without an open menu",
+    direct.output?.ok === true &&
+      state.selections.at(-1)?.title === "Record Beta" &&
+      state.selections.at(-1)?.menuOpen === false &&
+      direct.data.menuOpened === undefined &&
+      direct.data.frontmostUnchanged === true &&
+      state.menuOpen === false,
+    { direct: direct.output, state },
+  );
+  const nested = await select(["More", "Record Nested"], "attached_menu");
+  state = await until(fixtureState, (value) =>
+    value.selections.some((row) => row.title === "Record Nested"),
   );
   expect(
-    "select really opened the menu and reports it closed",
-    alpha.menuOpened === true &&
-      alpha.menuClosed === true &&
-      state.menuOpen === false &&
-      state.menuOpens === state.menuCloses,
-    { alpha, state },
+    "attached_menu submenu path records Record Nested",
+    nested.output?.ok === true &&
+      state.selections.at(-1)?.title === "Record Nested",
+    { nested: nested.output, state },
   );
   expect(
-    "select did not change the frontmost app",
-    alpha.frontmostUnchanged === true && (await frontmostPid()) === frontBefore,
-    alpha,
+    "attached_menu selects showed no menu",
+    state.menuOpen === false &&
+      state.selections
+        .slice(beforeDirect.selections.length)
+        .every((row) => row.menuOpen === false),
+    state,
   );
-  await refused(
-    "a consumed list is refused",
-    "desktop_menu_extras",
-    {
+  await refusedSelect(
+    "disabled item",
+    ["Disabled Item"],
+    "attached_menu",
+    "menu_item_disabled",
+  );
+  await refusedSelect(
+    "missing item",
+    ["Nope"],
+    "attached_menu",
+    "menu_item_not_found",
+  );
+  await refusedSelect(
+    "non-leaf item",
+    ["More"],
+    "attached_menu",
+    "menu_item_has_submenu",
+  );
+  {
+    const list = await fixtureItems(fixtureId);
+    await ok("desktop_menu_extras", {
       operation: "select",
       listId: list.listId,
       itemId: list.menu?.itemId,
-      path: ["Record Beta"],
-    },
-    "stale_observation",
-  );
-  expect(
-    "the refused stale select pressed nothing",
-    (await fixtureState()).selections.length === selectedBefore + 1,
-  );
+      path: ["Record Alpha"],
+      route: "attached_menu",
+    });
+    const count = (
+      await until(fixtureState, (value) =>
+        value.selections.some((row) => row.title === "Record Alpha"),
+      )
+    ).selections.length;
+    await refused(
+      "a consumed list is refused",
+      "desktop_menu_extras",
+      {
+        operation: "select",
+        listId: list.listId,
+        itemId: list.menu?.itemId,
+        path: ["Record Beta"],
+        route: "attached_menu",
+      },
+      "stale_observation",
+    );
+    expect(
+      "the refused stale select pressed nothing",
+      (await fixtureState()).selections.length === count,
+    );
+  }
 
   // The worker's own status item is shown while a session is active; it is described in-process.
   const feedback = await ok("desktop_feedback");
@@ -438,225 +520,212 @@ try {
       "self_target_refused",
     );
 
-  list = await fixtureItems(fixtureId);
-  await ok("desktop_menu_extras", {
-    operation: "select",
-    listId: list.listId,
-    itemId: list.menu?.itemId,
-    path: ["More", "Record Nested"],
-  });
-  state = await until(fixtureState, (value) =>
-    value.selections.some((row) => row.title === "Record Nested"),
-  );
-  expect(
-    "submenu path records Record Nested",
-    state.selections.at(-1)?.title === "Record Nested" &&
-      state.menuOpen === false,
-    state,
-  );
+  // A status item without a menu: AXPress runs its button action (no menu tracking).
+  {
+    const list = await fixtureItems(fixtureId);
+    const pressed = await ok("desktop_menu_extras", {
+      operation: "open",
+      listId: list.listId,
+      itemId: list.action?.itemId,
+    });
+    state = await until(fixtureState, (value) => value.buttonPresses === 1);
+    expect(
+      "menu-less item reports no menu and its action ran once",
+      pressed.menuOpened === false &&
+        state.buttonPresses === 1 &&
+        state.menuOpens === state.menuCloses &&
+        pressed.frontmostUnchanged === true &&
+        String(pressed.message).includes("no menu opened"),
+      { pressed, state },
+    );
+    const { output } = await select(["Anything"], "open_menu", "action");
+    state = await until(fixtureState, (value) => value.buttonPresses === 2);
+    expect(
+      "select on a menu-less item is refused after exactly one press",
+      output?.error?.code === "menu_not_opened" && state.buttonPresses === 2,
+      { error: output?.error, state },
+    );
+  }
 
-  for (const [label, path, code] of [
-    ["disabled item", ["Disabled Item"], "menu_item_disabled"],
-    ["missing item", ["Nope"], "menu_item_not_found"],
-    ["non-leaf item", ["More"], "menu_item_has_submenu"],
-  ] as const) {
-    const count = (await fixtureState()).selections.length;
-    list = await fixtureItems(fixtureId);
-    const error = await refused(
-      `${label} is refused`,
-      "desktop_menu_extras",
-      {
+  // cua API through the js tool (attached route; listApps with includeBackground).
+  {
+    const before = (await fixtureState()).selections.length;
+    const js = await call("js", {
+      code: `const r = await cua.systemUI.selectMenuExtra({bundleId:${JSON.stringify(fixtureId)}, description:"DU SysUI Menu"}, ["Record Beta"], {route:"attached_menu", emit:false}); const apps = await cua.listApps({includeBackground:true, emit:false}); const extras = await cua.systemUI.menuExtras({app:${JSON.stringify(fixtureId)}, emit:false}); nodeRepl.write(JSON.stringify({marker:"system-ui", status:r.status, fixtureKind: apps.find(a => a.id === ${JSON.stringify(fixtureId)})?.kind, extras: extras.items.length}));`,
+    });
+    const text = (js.result.content as { type: string; text?: string }[])
+      .map((item) => item.text ?? "")
+      .find((value) => value.includes('"marker":"system-ui"'));
+    const parsed = text ? JSON.parse(text) : undefined;
+    state = await until(
+      fixtureState,
+      (value) => value.selections.length === before + 1,
+    );
+    expect(
+      "cua.systemUI selectMenuExtra/menuExtras and listApps({includeBackground}) work",
+      parsed?.status === "dispatched" &&
+        parsed?.fixtureKind === "accessory" &&
+        parsed?.extras === 2 &&
+        state.selections.at(-1)?.title === "Record Beta",
+      { parsed, content: js.result.content },
+    );
+  }
+
+  if (!foreground) {
+    for (const step of [
+      "open_menu select (Record Alpha, submenu path)",
+      "open_menu refusals (disabled, missing, non-leaf) close the opened menu",
+      "open reads the live menu and closes it",
+      "external input while the menu opens aborts and closes it",
+      "operator pause from the worker's own menu refuses before pressing",
+    ])
+      skipped[step] = foregroundReason;
+  } else {
+    // Open a menu, choose an item, close it: frontmost and activation unchanged.
+    const before = await fixtureState();
+    const alpha = await select(["Record Alpha"], "open_menu");
+    state = await until(
+      fixtureState,
+      (value) => value.selections.length === before.selections.length + 1,
+    );
+    expect(
+      "open_menu select records Record Alpha and reports the menu closed",
+      alpha.output?.ok === true &&
+        state.selections.at(-1)?.title === "Record Alpha" &&
+        alpha.data.menuOpened === true &&
+        alpha.data.menuClosed === true &&
+        alpha.data.frontmostUnchanged === true &&
+        state.menuOpen === false &&
+        state.menuOpens === state.menuCloses,
+      { alpha: alpha.output, state },
+    );
+    records.push({ openMenuSelectMs: alpha.data.elapsedMs });
+    const sub = await select(["More", "Record Nested"], "open_menu");
+    state = await until(
+      fixtureState,
+      (value) => value.selections.length === before.selections.length + 2,
+    );
+    expect(
+      "open_menu submenu path records Record Nested",
+      sub.output?.ok === true &&
+        state.selections.at(-1)?.title === "Record Nested" &&
+        state.menuOpen === false,
+      { sub: sub.output, state },
+    );
+    await refusedSelect(
+      "disabled item",
+      ["Disabled Item"],
+      "open_menu",
+      "menu_item_disabled",
+    );
+    await refusedSelect(
+      "missing item",
+      ["Nope"],
+      "open_menu",
+      "menu_item_not_found",
+    );
+    await refusedSelect(
+      "non-leaf item",
+      ["More"],
+      "open_menu",
+      "menu_item_has_submenu",
+    );
+
+    // Read the live menu: the retitled item proves the menu really opened.
+    {
+      const list = await fixtureItems(fixtureId);
+      const opensBefore = (await fixtureState()).menuOpens;
+      const opened = await ok("desktop_menu_extras", {
+        operation: "open",
+        listId: list.listId,
+        itemId: list.menu?.itemId,
+      });
+      state = await until(fixtureState, (value) => value.menuOpen === false);
+      const liveTitles = titles(opened.menu as MenuRow[]);
+      records.push({ openMs: opened.elapsedMs });
+      expect(
+        "open reads the live menu and closes it",
+        opened.menuOpened === true &&
+          opened.menuClosed === true &&
+          liveTitles.includes("Record Beta") &&
+          liveTitles.some((title) => /^Opened \d+$/.test(title)) &&
+          state.menuOpen === false &&
+          state.menuOpens > opensBefore,
+        { liveTitles, opened, state },
+      );
+    }
+
+    // External input reaching the owner while its menu opens aborts and closes it. The injector
+    // is a separate process (OS-delivered external input, not physical hardware input).
+    {
+      const count = (await fixtureState()).selections.length;
+      await Bun.sleep(800);
+      await writeFile(`${statePath}.cmd`, "slow");
+      await until(fixtureState, (value) => value.slowPending === true);
+      const pending = select(["Record Alpha"], "open_menu");
+      await Bun.sleep(600);
+      const injected = spawnSync(injector, [String(fixturePid)]);
+      const { output } = await pending;
+      state = await until(
+        fixtureState,
+        (value) =>
+          value.menuOpen === false && value.menuOpens === value.menuCloses,
+      );
+      expect(
+        "external input while the menu opens aborts, closes it and selects nothing",
+        injected.status === 0 &&
+          [
+            "user_interaction_active",
+            "user_intervention_requires_observation",
+          ].includes(String(output?.error?.code)) &&
+          String(output?.error?.message).includes("menu is closed") &&
+          state.menuOpen === false &&
+          state.menuOpens === state.menuCloses &&
+          state.selections.length === count,
+        { error: output?.error ?? output?.data, state },
+      );
+    }
+
+    // Pause from the worker's own menu (as the user would) refuses before anything is pressed.
+    {
+      const workerPid = String((await ok("desktop_permissions")).pid);
+      const menu = (title: string): { trusted?: boolean; pressed?: boolean } =>
+        JSON.parse(
+          spawnSync(menuControl, [title, workerPid], { encoding: "utf8" })
+            .stdout || "{}",
+        );
+      // AppKit runs a command chosen in an open menu only after its selection flash.
+      const pausedState = async () => (await ok("desktop_feedback")).paused;
+      await Bun.sleep(800);
+      const list = await fixtureItems(fixtureId);
+      const before = await fixtureState();
+      const paused = menu("Pause computer use");
+      const pausedNow = await until(pausedState, (value) => value === true);
+      const { output } = await call("desktop_menu_extras", {
         operation: "select",
         listId: list.listId,
         itemId: list.menu?.itemId,
-        path,
-      },
-      code,
-    );
-    state = await until(fixtureState, (value) => value.menuOpen === false);
-    expect(
-      `${label}: menu closed, nothing selected`,
-      state.menuOpen === false &&
-        state.menuOpens === state.menuCloses &&
-        state.selections.length === count &&
-        String(error?.message).includes("menu is closed"),
-      { error, state },
-    );
-  }
-
-  // External input reaching the owner while its menu opens aborts and closes it. The injector is a
-  // separate process (OS-delivered external input, not physical hardware input).
-  {
-    const count = (await fixtureState()).selections.length;
-    await writeFile(`${statePath}.cmd`, "slow");
-    await until(fixtureState, (value) => value.slowPending === true);
-    list = await fixtureItems(fixtureId);
-    const pending = call("desktop_menu_extras", {
-      operation: "select",
-      listId: list.listId,
-      itemId: list.menu?.itemId,
-      path: ["Record Alpha"],
-    });
-    await Bun.sleep(600);
-    const injected = spawnSync(injector, [String(fixturePid)]);
-    const { output } = await pending;
-    state = await until(
-      fixtureState,
-      (value) =>
-        value.menuOpen === false && value.menuOpens === value.menuCloses,
-    );
-    expect(
-      "external input while the menu opens aborts, closes it and selects nothing",
-      injected.status === 0 &&
-        [
-          "user_interaction_active",
-          "user_intervention_requires_observation",
-        ].includes(String(output?.error?.code)) &&
-        String(output?.error?.message).includes("menu is closed") &&
-        state.menuOpen === false &&
-        state.menuOpens === state.menuCloses &&
-        state.selections.length === count,
-      { error: output?.error ?? output?.data, state },
-    );
-  }
-
-  // Pause from the worker's own menu (as the user would) refuses before anything is pressed.
-  {
-    const workerPid = String((await ok("desktop_permissions")).pid);
-    const menu = (title: string): { trusted?: boolean; pressed?: boolean } => {
-      const run = spawnSync(menuControl, [title, workerPid], {
-        encoding: "utf8",
+        path: ["Record Alpha"],
       });
-      return JSON.parse(run.stdout || "{}");
-    };
-    await Bun.sleep(800);
-    list = await fixtureItems(fixtureId);
-    const before = await fixtureState();
-    // AppKit runs a menu command chosen in an open menu only after its selection flash.
-    const pausedState = async () => (await ok("desktop_feedback")).paused;
-    const paused = menu("Pause computer use");
-    const pausedNow = await until(pausedState, (value) => value === true);
-    const { output } = await call("desktop_menu_extras", {
-      operation: "select",
-      listId: list.listId,
-      itemId: list.menu?.itemId,
-      path: ["Record Alpha"],
-    });
-    const resumed = menu("Resume computer use");
-    const resumedNow = await until(pausedState, (value) => value === false);
-    expect(
-      "the worker menu paused and resumed",
-      pausedNow === true && resumedNow === false,
-    );
-    state = await fixtureState();
-    expect(
-      "operator pause refuses the select before pressing the status item",
-      paused.pressed === true &&
-        output?.error?.code === "operator_paused" &&
-        state.menuOpens === before.menuOpens &&
-        state.selections.length === before.selections.length,
-      { paused, resumed, error: output?.error, state },
-    );
-    expect("resume from the worker menu", resumed.pressed === true, resumed);
+      const resumed = menu("Resume computer use");
+      const resumedNow = await until(pausedState, (value) => value === false);
+      state = await fixtureState();
+      expect(
+        "operator pause refuses the select before pressing the status item",
+        paused.pressed === true &&
+          pausedNow === true &&
+          output?.error?.code === "operator_paused" &&
+          state.menuOpens === before.menuOpens &&
+          state.selections.length === before.selections.length,
+        { paused, error: output?.error, state },
+      );
+      expect(
+        "resume from the worker menu",
+        resumed.pressed === true && resumedNow === false,
+        resumed,
+      );
+    }
   }
-
-  // Read the live menu: the retitled item proves the menu really opened.
-  list = await fixtureItems(fixtureId);
-  const opensBefore = (await fixtureState()).menuOpens;
-  const opened = await ok("desktop_menu_extras", {
-    operation: "open",
-    listId: list.listId,
-    itemId: list.menu?.itemId,
-  });
-  state = await until(fixtureState, (value) => value.menuOpen === false);
-  const liveTitles = titles(opened.menu as MenuRow[]);
-  expect(
-    "open reads the live menu and closes it",
-    opened.menuOpened === true &&
-      opened.menuClosed === true &&
-      liveTitles.includes("Record Beta") &&
-      liveTitles.some((title) => /^Opened \d+$/.test(title)) &&
-      state.menuOpen === false &&
-      state.menuOpens > opensBefore,
-    { liveTitles, opened, state },
-  );
-
-  // Attached route: no menu is opened at all.
-  list = await fixtureItems(fixtureId);
-  const direct = await ok("desktop_menu_extras", {
-    operation: "select",
-    listId: list.listId,
-    itemId: list.menu?.itemId,
-    path: ["Record Beta"],
-    route: "attached_menu",
-  });
-  state = await until(fixtureState, (value) =>
-    value.selections.some((row) => row.title === "Record Beta"),
-  );
-  expect(
-    "attached_menu route records Record Beta without an open menu",
-    state.selections.at(-1)?.title === "Record Beta" &&
-      state.selections.at(-1)?.menuOpen === false &&
-      direct.menuOpened === undefined &&
-      state.menuOpen === false,
-    { direct, state },
-  );
-
-  // A status item without a menu: its own action runs, nothing stays open.
-  list = await fixtureItems(fixtureId);
-  const pressed = await ok("desktop_menu_extras", {
-    operation: "open",
-    listId: list.listId,
-    itemId: list.action?.itemId,
-  });
-  state = await until(fixtureState, (value) => value.buttonPresses === 1);
-  expect(
-    "menu-less item reports no menu and its action ran once",
-    pressed.menuOpened === false &&
-      state.buttonPresses === 1 &&
-      String(pressed.message).includes("no menu opened"),
-    { pressed, state },
-  );
-  list = await fixtureItems(fixtureId);
-  await refused(
-    "select on a menu-less item is refused after one press",
-    "desktop_menu_extras",
-    {
-      operation: "select",
-      listId: list.listId,
-      itemId: list.action?.itemId,
-      path: ["Anything"],
-    },
-    "menu_not_opened",
-  );
-  state = await until(fixtureState, (value) => value.buttonPresses === 2);
-  expect(
-    "the refused select pressed the item exactly once",
-    state.buttonPresses === 2,
-  );
-
-  // cua API through the js tool.
-  const js = await call("js", {
-    code: `const r = await cua.systemUI.selectMenuExtra({bundleId:${JSON.stringify(fixtureId)}, description:"DU SysUI Menu"}, ["Record Alpha"], {emit:false}); const apps = await cua.listApps({includeBackground:true, emit:false}); nodeRepl.write(JSON.stringify({marker:"system-ui", menuClosed:r.menuClosed, fixtureKind: apps.find(a => a.id === ${JSON.stringify(fixtureId)})?.kind}));`,
-  });
-  const jsText = (js.result.content as { type: string; text?: string }[])
-    .map((item) => item.text ?? "")
-    .find((text) => text.includes('"marker":"system-ui"'));
-  const jsResult = jsText ? JSON.parse(jsText) : undefined;
-  state = await until(
-    fixtureState,
-    (value) =>
-      value.selections.filter((row) => row.title === "Record Alpha").length ===
-      2,
-  );
-  expect(
-    "cua.systemUI.selectMenuExtra and listApps({includeBackground}) work",
-    jsResult?.menuClosed === true &&
-      jsResult?.fixtureKind === "accessory" &&
-      state.selections.filter((row) => row.title === "Record Alpha").length ===
-        2,
-    { jsResult, content: js.result.content },
-  );
 
   // Read-only system UI.
   const notifications = await ok("desktop_notifications");
@@ -712,7 +781,7 @@ try {
       .every((item) => typeof item.running === "boolean"),
   );
 
-  // Final invariants for the whole sequence.
+  // Whole-sequence invariants.
   state = await fixtureState();
   expect(
     "fixture was never activated",
@@ -724,32 +793,50 @@ try {
     state.menuOpen === false && state.menuOpens === state.menuCloses,
     state,
   );
-  expect(
-    "frontmost app is unchanged after the sequence",
-    (await frontmostPid()) === frontBefore,
-  );
-  outcome = checks.every((check) => check.passed) ? "passed" : "failed";
 } catch (error) {
   failure =
     error instanceof Error ? (error.stack ?? error.message) : String(error);
   console.error(failure);
-  if (outcome !== "blocked") outcome = "failed";
 } finally {
+  if (fixturePid !== undefined) {
+    await writeFile(`${statePath}.cmd`, "quit").catch(() => {});
+    const end = Date.now() + 3000;
+    const alive = () => {
+      try {
+        process.kill(fixturePid as number, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    while (alive() && Date.now() < end) await Bun.sleep(100);
+    if (alive()) {
+      const command = spawnSync(
+        "ps",
+        ["-p", String(fixturePid), "-o", "command="],
+        {
+          encoding: "utf8",
+        },
+      ).stdout;
+      if (command.includes(fixtureApp)) process.kill(fixturePid, "SIGTERM");
+    }
+  }
+  // The suite must leave the user's frontmost app as it found it.
+  if (frontBefore !== undefined) {
+    const after = await frontmost().catch(() => undefined);
+    records.push({ frontAfter: after });
+    expect(
+      "frontmost app is unchanged after the suite",
+      after === frontBefore,
+      { frontBefore, after },
+    );
+  }
   await client.callTool({ name: "turn_ended", arguments: {} }).catch(() => {});
   await client.close().catch(() => {});
-  if (fixture) {
-    await writeFile(`${statePath}.cmd`, "quit").catch(() => {});
-    const exited = await Promise.race([
-      fixture.exited.then(() => true),
-      Bun.sleep(2000).then(() => false),
-    ]);
-    if (!exited) fixture.kill();
-  }
   await control.request("shutdown_if_idle").catch(() => {});
   control.close();
   // Remove this run's private socket once its worker no longer answers.
   const socket = String(process.env.DESKTOP_USE_SOCKET_PATH);
-  const { queryWorker } = await import("../src/native.js");
   const deadline = Date.now() + 3000;
   let alive = true;
   while (alive && Date.now() < deadline) {
@@ -763,9 +850,15 @@ try {
     for (const file of [socket, `${socket}.lock`])
       await rm(file, { force: true });
   const passed = checks.filter((check) => check.passed).length;
+  if (outcome !== "blocked")
+    outcome =
+      failure === undefined && checks.every((check) => check.passed)
+        ? "passed"
+        : "failed";
   const result = {
     outcome,
     failure,
+    foreground,
     passed,
     failed: checks.length - passed,
     checks,
@@ -775,6 +868,7 @@ try {
         encoding: "utf8",
       }).stdout.trim(),
       arch: process.arch,
+      worker: process.env.DESKTOP_USE_APP_PATH,
     },
     observedAt: new Date().toISOString(),
     records,
@@ -783,8 +877,10 @@ try {
   console.log(
     JSON.stringify({
       outcome,
+      foreground,
       passed,
       failed: checks.length - passed,
+      skipped: Object.keys(skipped).length,
       artifact: resolve(dir, "result.json"),
     }),
   );

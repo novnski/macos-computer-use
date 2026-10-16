@@ -104,12 +104,15 @@ list is taken for every call). `cua.listApps({includeBackground: true})` adds `k
 - Opening a status-item menu starts AppKit menu tracking inside the owner process. While it is open
   the owner receives the user's keyboard and mouse input: typed letters move the highlighted item,
   Return chooses it, a click elsewhere closes the menu. The tool therefore opens, acts and closes
-  inside one worker call. On this Mac a full `select` takes about 0.5–1.5 s (most of it AppKit's
-  selection flash), an `open` about 0.4 s.
+  inside one worker call (`elapsedMs` is reported). The status-item press waits at most 0.3 s and
+  AppKit's selection flash adds 0.3–1.5 s before the chosen command runs (probe on the fixture).
 - The owner's per-PID input monitor (the same tap as app actions) watches for external input from
   the moment the item is validated. Input before the leaf is pressed aborts with
   `user_interaction_active` and the menu is closed; nothing is chosen. After the leaf press the
-  choice is committed and is not undone.
+  choice is committed and is not undone. Evidence: during one E2E run the user's real mouse
+  movement reached the fixture while its menu was open; the select aborted with
+  `user_interaction_active` ("Input source: hardware_or_system event type 5", mouseMoved) and the
+  menu was closed.
 - Nothing is activated: neither `AXPress` on a status item nor choosing a menu entry activates the
   owner, and the frontmost app is unchanged (fixture: `activations == 0`, `frontmostUnchanged`).
   A command such as "Open …" can still activate its app; the result reports frontmost before/after.
@@ -158,6 +161,13 @@ list is taken for every call). `cua.listApps({includeBackground: true})` adds `k
 ### Verification
 
 `bun run build && lockf -t 5400 -k ~/Library/Caches/desktop-use-mcp/e2e-suite.lock bun e2e/system-ui.ts`
-writes `artifacts/system-ui-<timestamp>/result.json` with every check, the system-wide scan
+stages the worker with `stageTestWorker`, launches the fixture with `open -g -n`, and runs the
+background-only steps: inventory, system-wide and attached-menu reads, `attached_menu` selects and
+refusals, stale/consumed lists, the self-item refusal, the menu-less item press, the `cua` API,
+Notification Center and Dock reads. Steps that open a status-item menu (system menu tracking takes
+the user's input) run only with `DESKTOP_USE_E2E_FOREGROUND=1` and are otherwise listed under
+`skipped`: `open_menu` selects and refusals, `open`, the external-input abort and the operator
+pause from the worker's own menu. The suite fails if the frontmost app differs before and after.
+It writes `artifacts/system-ui-<timestamp>/result.json` with every check, the system-wide scan
 summary (counts by owner kind, timing, errors), Notification Center and Dock shapes, and the
-skipped notification-posting reason.
+skipped steps with reasons.
