@@ -63,6 +63,33 @@ Code: `native/CapturePrivacy.swift`, `native/DisplayCapture.swift`, small hooks 
 13. **The user's apps in test images.** The E2E suite refuses to save a display image whose
     `windows` list contains anything but fixture bundle IDs.
 
+#### Revised 2026-10-17, before implementing: app rules are off by default
+
+The user turned the in-server consent layer off by default (the MCP client already approves each
+call; integration/build-out 4f32f07). Item 1 then reads:
+
+1a. **Which apps a display capture draws.** With app rules off (the default), every app's windows
+    except the worker's own (item 2) and never-capture apps (item 25). With **Use app rules** on,
+    only apps that pass the consent evaluation, as in item 1. Never a prompt in either mode.
+1b. **A caller needs less than the whole display** (and E2E suites must never draw the user's
+    windows). `apps: [bundle ID, name or PID]` narrows a display capture to those apps' windows;
+    it can never add a window the rules above leave out. Windows left out by it are counted in
+    `excluded.notRequested`. An `apps` value that matches no running app is not an error: those
+    apps simply have no windows to draw.
+
+### Browser tab recordings and screenshots (revised 2026-10-17, before implementing)
+
+29. **Tab recordings** (`tab.record`, CDP screencast to GIF) and **tab screenshots** (Playwright)
+    come from the browser, not the worker, but show the same password fields. Recordings add a
+    rule to the stylesheet they already inject (which hides the activity cursor) that paints
+    `input[type=password]` as a solid `#787878` box with transparent text, on every document of
+    the tab while the recording runs; the rule is removed with the cursor rule when it stops.
+    Tab screenshots pass Playwright's `mask` for the same inputs with `maskColor: #787878`.
+30. **What this cannot cover in a browser:** password fields drawn without
+    `type=password` (custom widgets), closed shadow roots, and cross-origin iframes the
+    stylesheet does not reach. Chrome's autofill background may stay visible behind the
+    transparent text; the characters and their count do not.
+
 ### Secure-field redaction
 
 14. **Which fields.** Elements whose subrole is `AXSecureTextField` (AppKit, WebKit and
