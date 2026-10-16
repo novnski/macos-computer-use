@@ -4,6 +4,15 @@ Status: failure modes written before implementation (2026-10-16). Measurements a
 adopted policy are recorded in the "Evidence" and "Adopted policy" sections below, and
 were added after `e2e/chromium-input.ts` produced its result matrix.
 
+Audit updates on 2026-10-16: synthetic wheel directions no longer reapply the physical-device
+natural-scrolling preference. On macOS 14, a plain default background click on an accessible
+table row/cell label uses `AXSelectedRows` when settable, before any mouse event is sent;
+explicit routes/modifiers, editors, buttons, holds and double clicks retain their routes.
+See [the audit report](../AUDIT-2026-10-16.md) for the reproduced failures and current evidence.
+The VM matrix now runs on its single display, restores the foreground between placements,
+excludes only the worker's exact cursor-panel ID from window-order comparisons, and fails
+explicitly when verification is blocked.
+
 ## Background
 
 `Worker.mouse()` builds an `NSEvent` mouse event, converts it to a `CGEvent`, sets the

@@ -335,7 +335,7 @@ try {
     assert.ok(found, `fixture window ${title}`);
     return found;
   };
-  const front = await state(frontStatePath);
+  await state(frontStatePath);
 
   // Layout shape against an independent NSScreen/CGWindowList read in the fixture process.
   const oracle = snapshot();

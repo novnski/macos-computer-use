@@ -159,6 +159,10 @@ This guards against stray work; it is not a sandbox, since cell code has full No
 access. Never replay an input action automatically after a timeout or disconnected
 transport.
 
+Reset or timeout also discards cells already queued behind the interrupted cell.
+Cancelling an MCP JavaScript request discards it if queued; if already running, it
+ends that runtime and reports an uncertain outcome. New calls can start a fresh runtime.
+
 The menu lists the actual apps in use with their icons. **Stop using <app>** blocks
 that app for tasks already running, releases its input/captures and lets other
 apps continue. A new task may use it again. **Stop all computer use** ends current
@@ -219,6 +223,8 @@ builds arm64 and x86_64 slices.
 bun run build
 bun run check
 bun run e2e:runtime
+bun run e2e:cancellation
+bun run e2e:browser-host
 bun run e2e
 bun run e2e:native
 bun e2e/intervention.ts
@@ -235,8 +241,7 @@ bun e2e/lifecycle.ts
 bun e2e/setup-ui.ts preview
 bun e2e/setup-ui.ts live
 bun e2e/setup-ui.ts chrome
-bun build e2e/target-stop.ts --target node --outfile build/target-stop.mjs --external playwright-core
-node build/target-stop.mjs
+bun run e2e:target-stop
 bun e2e/setup-ui.ts consent --installed
 ```
 
@@ -261,7 +266,7 @@ windows are reported as skipped. Set `MACOS_COMPUTER_USE_E2E_FOREGROUND=1` to ru
 for example in a VM or while nobody is using the Mac. A test app that takes the
 foreground fails the suite; the user switching apps is only recorded.
 
-`scripts/vm-e2e.ts` runs every suite with foreground steps in a [Tart](https://tart.run)
+`scripts/vm-e2e.ts` runs the default regression matrix with foreground steps in a [Tart](https://tart.run)
 macOS guest (Cirrus Labs base images: SIP off, passwordless sudo, guest agent). Build on the
 host first; nothing is signed or downloaded in the guest:
 
@@ -269,13 +274,16 @@ host first; nothing is signed or downloaded in the guest:
 tart clone ghcr.io/cirruslabs/macos-tahoe-base:latest mcu-macos-26
 tart set mcu-macos-26 --cpu 6 --memory 12288 --display 1920x1080
 bun scripts/vm-e2e.ts prepare mcu-macos-26   # copy checkout and tools, grant worker and Terminal
-bun scripts/vm-e2e.ts run mcu-macos-26       # every suite; or name suites after the VM
+bun scripts/vm-e2e.ts run mcu-macos-26       # default matrix; or name suites after the VM
 ```
 
 `prepare` grants the staged worker and Terminal in the guest's own TCC database and approves
 the monthly screen-capture alert there, so no clicks are needed. The guest runs without
 clipboard sharing, and results land in `artifacts/vm/<vm>/<stamp>/` (`summary.json`, one log
 per suite, the guest's artifacts).
+The runner exits nonzero if a selected suite fails or its result is missing or malformed.
+Installed-app lifecycle/setup, live Executor integration, and universal-build checks remain
+separate opt-in commands above; the default matrix does not certify those environments.
 Run the UI and fixture suites sequentially: their test controllers share setup
 windows, status menus and the fixture identity. The explicit concurrency suites
 create separate task owners and verify their isolation.
