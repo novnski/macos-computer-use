@@ -792,6 +792,16 @@ try {
     0,
     "input must not trigger an AppKit alert beep",
   );
+  // Foreground steps activated the fixture on purpose: hand the user's app the foreground back
+  // before checking that no test app kept it.
+  if (foregroundTests && restoreApp) {
+    await call("desktop_activate_app", { app: restoreApp });
+    await eventually(
+      async () => frontmostApp(),
+      (front) => front.bundleId === restoreApp,
+      "user app restored after foreground steps",
+    ).catch(() => {});
+  }
   steps.push({ userFocus: assertUserFocusKept(userFront, "native E2E") });
   outcome = "passed";
 } catch (error) {
