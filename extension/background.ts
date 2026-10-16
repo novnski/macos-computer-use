@@ -194,6 +194,29 @@ function eligible(tab: chrome.tabs.Tab): boolean {
     tab.id !== undefined && /^(https?:|file:|about:blank)/.test(tab.url ?? "")
   );
 }
+const attaching = new Map<number, Promise<Set<string>>>();
+const detaching = new Map<number, Promise<void>>();
+/**
+ * Detaches the tab's debugger after `before` (held-input release, page cleanup), bounded to 5 s.
+ * The tab has already left `attached`, but Chrome keeps the session until this resolves: an
+ * attach in that window would fail with "Another debugger is already attached", so attach waits.
+ */
+function releaseDebugger(tabId: number, before?: () => Promise<unknown>) {
+  const previous = detaching.get(tabId);
+  const done: Promise<void> = (async () => {
+    await previous;
+    if (before)
+      await Promise.race([
+        before().catch(() => {}),
+        new Promise((resolve) => setTimeout(resolve, 5000)),
+      ]);
+    await chrome.debugger.detach({ tabId }).catch(() => {});
+  })().finally(() => {
+    if (detaching.get(tabId) === done) detaching.delete(tabId);
+  });
+  detaching.set(tabId, done);
+  return done;
+}
 async function attach(tab: chrome.tabs.Tab, clientId: string) {
   assertClientActive(clientId);
   if (tab.id === undefined) throw new Error("Tab has no ID");
@@ -201,34 +224,44 @@ async function attach(tab: chrome.tabs.Tab, clientId: string) {
     throw new Error("Tab is outside this connection's selected scope");
   let owners = attached.get(tab.id);
   if (!owners) {
-    await chrome.debugger.attach({ tabId: tab.id }, "1.3");
-    try {
-      assertClientActive(clientId);
-      // connectOverCDP(noDefaults) skips this override. Real background Chrome tabs
-      // need it for focus and animation-frame-based actionability checks to progress.
-      await chrome.debugger.sendCommand(
-        { tabId: tab.id },
-        "Emulation.setFocusEmulationEnabled",
-        { enabled: true },
-      );
-    } catch (error) {
-      await chrome.debugger.detach({ tabId: tab.id }).catch(() => {});
-      throw error;
+    const tabId = tab.id;
+    // Concurrent first attaches share one debugger session.
+    let pending = attaching.get(tabId);
+    if (!pending) {
+      pending = (async () => {
+        while (detaching.has(tabId)) await detaching.get(tabId);
+        await chrome.debugger.attach({ tabId }, "1.3");
+        try {
+          // connectOverCDP(noDefaults) skips this override. Real background Chrome tabs
+          // need it for focus and animation-frame-based actionability checks to progress.
+          await chrome.debugger.sendCommand(
+            { tabId },
+            "Emulation.setFocusEmulationEnabled",
+            { enabled: true },
+          );
+        } catch (error) {
+          await chrome.debugger.detach({ tabId }).catch(() => {});
+          throw error;
+        }
+        const created = new Set<string>();
+        attached.set(tabId, created);
+        const info = (await chrome.debugger.sendCommand(
+          { tabId },
+          "Target.getTargetInfo",
+        )) as { targetInfo: Record<string, unknown> };
+        targetInfo.set(tabId, info.targetInfo);
+        return created;
+      })().finally(() => attaching.delete(tabId));
+      attaching.set(tabId, pending);
     }
-    owners = new Set();
-    attached.set(tab.id, owners);
-    const info = (await chrome.debugger.sendCommand(
-      { tabId: tab.id },
-      "Target.getTargetInfo",
-    )) as { targetInfo: Record<string, unknown> };
-    targetInfo.set(tab.id, info.targetInfo);
+    owners = await pending;
   }
   try {
     assertClientActive(clientId);
   } catch (error) {
     if (!owners.size) {
       attached.delete(tab.id);
-      await chrome.debugger.detach({ tabId: tab.id }).catch(() => {});
+      await releaseDebugger(tab.id);
     }
     throw error;
   }
@@ -269,8 +302,7 @@ async function detachClient(clientId: string) {
       attached.delete(id);
       // The task's tabs are restored later (after a reconnect grace period), but the page
       // feedback can only be removed while the debugger is still attached.
-      await settleFeedback(id);
-      await chrome.debugger.detach({ tabId: id }).catch(() => {});
+      await releaseDebugger(id, () => settleFeedback(id));
     }
   }
 }
@@ -453,7 +485,7 @@ async function command(clientId: string, message: Packet): Promise<unknown> {
       attached.get(id)?.delete(clientId);
       if (attached.get(id)?.size === 0) {
         attached.delete(id);
-        await chrome.debugger.detach({ tabId: id });
+        await releaseDebugger(id);
       }
       return {};
     }
@@ -604,13 +636,12 @@ async function connect() {
         const pausedTasks = [...new Set(tasks.values())];
         // Refuse commands already awaiting preparation, before async release.
         tasks.clear();
-        void Promise.all(pausedClients.map(releaseHeldInput))
-          .then(() => Promise.all(pausedTasks.map((task) => endTask(task))))
-          .finally(() => {
-            for (const id of attached.keys())
-              void chrome.debugger.detach({ tabId: id }).catch(() => {});
-            attached.clear();
-          });
+        const released = Promise.all(pausedClients.map(releaseHeldInput)).then(
+          () => Promise.all(pausedTasks.map((task) => endTask(task))),
+        );
+        for (const id of attached.keys())
+          void releaseDebugger(id, () => released);
+        attached.clear();
         return;
       }
       if (packet.type === "ready") {
@@ -661,14 +692,10 @@ async function connect() {
       const oldTasks = [...new Set(tasks.values())];
       const oldTabs = [...attached.keys()];
       tasks.clear();
-      void Promise.all(oldClients.map(releaseHeldInput)).then(async () => {
-        await Promise.all(oldTasks.map(endTask));
-        await Promise.all(
-          oldTabs.map((tabId) =>
-            chrome.debugger.detach({ tabId }).catch(() => {}),
-          ),
-        );
-      });
+      const released = Promise.all(oldClients.map(releaseHeldInput)).then(() =>
+        Promise.all(oldTasks.map(endTask)),
+      );
+      for (const tabId of oldTabs) void releaseDebugger(tabId, () => released);
       stoppedTasks.clear();
       attached.clear();
       clients.clear();

@@ -152,7 +152,8 @@ task ownership, bounded cancellation and no browser-wide download settings chang
 Reload an already loaded extension after upgrading to enable transfer protocol 2;
 older loaded versions refuse new transfers explicitly.
 See [browser and execution APIs](docs/BROWSER-API.md) for the contracts and
-provider limits. The JavaScript evaluator and computer-use bindings now run in
+provider limits. Tabs also offer compact ref snapshots, `find`, traces, GIF recordings, a
+sensitive-site guard and an isolated logged-out profile ([browser features](docs/features/browser.md)). The JavaScript evaluator and computer-use bindings now run in
 separate processes. Calls already issued through the bridge settle before the
 cell reports completion, including its error path.
 
@@ -331,6 +332,7 @@ bun e2e/teach.ts        # teach overlays, anchors, Next/Exit by external click, 
 bun e2e/gateway.ts
 bun e2e/executor.ts
 bun run e2e:browser
+bun run e2e:browser-features
 bun run e2e:surfaces
 bun run e2e:transfers
 bun e2e/lifecycle.ts
