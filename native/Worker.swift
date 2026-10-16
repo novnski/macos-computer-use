@@ -78,6 +78,7 @@ final class Worker {
     var isCancelled: () -> Bool = { false }
     let interventions = InterventionMonitor.shared
     var actingSnapshot: Snapshot?
+    var pointer = PointerPlan()
     init(feedback: Feedback = Feedback()) {
         self.feedback = feedback; sessionID = UUID().uuidString
         feedback.registerStop(sessionID) { [weak self] in
@@ -193,8 +194,8 @@ final class Worker {
         let inputRead = interventions.begin(app, owner: sessionID)
         let root = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(root, 1)
-        // Electron exposes its web accessibility tree only after an assistive client requests it.
-        _ = AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        // Electron and Chrome expose their web accessibility trees only after an assistive client requests it.
+        enableWebAccessibility(root, pid: app.processIdentifier)
         let appWindows = axWindows(app.processIdentifier)
         // Observe the app's windows, not the menu bar: menus (including the system Apple menu's
         // Recent Items) are unrelated user data and exhaust the node budget. Opt in to include them.
@@ -647,6 +648,7 @@ final class Worker {
             return rect.contains(point)
         } ?? windows.first
         let windowId = window?["windowId"] as? Int ?? 0
+        try primePointerIfNeeded(type, pid: pid, window: window)
         guard let cocoaType = NSEvent.EventType(rawValue: UInt(type.rawValue)),
               let event = NSEvent.mouseEvent(with: cocoaType, location: point, modifierFlags: [],
                   timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: windowId,
@@ -656,7 +658,9 @@ final class Worker {
         event.location = point
         event.setIntegerValueField(.mouseEventButtonNumber, value: Int64(button.rawValue))
         event.setIntegerValueField(.mouseEventSubtype, value: 3)
-        if NSWorkspace.shared.frontmostApplication?.processIdentifier != pid { event.flags.insert(.maskCommand) }
+        // ⌘ keeps AppKit from activating a background app on click, but changes the click's meaning
+        // (list toggle, open link in new tab); the per-app-type policy is in PointerRoute.swift.
+        if pointer.backgroundCommand, NSWorkspace.shared.frontmostApplication?.processIdentifier != pid { event.flags.insert(.maskCommand) }
         event.setIntegerValueField(.mouseEventClickState, value: Int64(count))
         if windowId != 0 {
             event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(windowId))
@@ -669,7 +673,7 @@ final class Worker {
                 } else { try fail("window_routing_unavailable", "macOS does not expose CGEventSetWindowLocation; precise background input is unavailable") }
             }
         }
-        event.postToPid(pid)
+        try postPointer(event, pid: pid)
     }
     func windowLocal(_ point: CGPoint, bounds: CGRect, pid: pid_t) -> CGPoint {
         // CGEventSetWindowLocation uses top-left coordinates. AppKit performs
@@ -719,6 +723,8 @@ final class Worker {
             defer { actingSnapshot = nil }
             try checkAction()
             let operation = try string(input, "operation")
+            pointer = try pointerPlan(input, pid: state.pid)
+            defer { pointer = PointerPlan() }
             var pasteResult: [String: Any]?
             let duration = input["durationMs"] as? Double ?? 0
             guard duration.isFinite, duration >= 0, duration <= 120000 else { try fail("invalid_duration", "durationMs must be between 0 and 120000") }
@@ -837,6 +843,7 @@ final class Worker {
             }
             var result: [String: Any] = ["status": "dispatched", "operation": operation, "requiresObservation": true, "message": "Input was dispatched. Observe the app to verify its effect; do not replay automatically."]
             if let pasteResult = pasteResult { result["paste"] = pasteResult }
+            if pointer.used { result["pointer"] = pointer.json }
             return result
         }
     }
@@ -875,7 +882,7 @@ final class Worker {
                 while !done, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
             }
             let consent = ScreenCaptureConsent.shared
-            return ["accessibility": AXIsProcessTrusted(), "screenRecording": CGPreflightScreenCaptureAccess(), "screenCapture": consent.json, "screenRecordingUsable": CGPreflightScreenCaptureAccess() && consent.state == .ok && !consent.checking, "platform": "macOS", "runtime": "independent-swift", "bundlePath":Bundle.main.bundlePath,"buildId":WorkerMain.buildID, "pid": Int(getpid()), "hardwarePointer": ["x": cursor.x, "y": cursor.y], "frontmostPid": Int(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0), "modifierFlags": Int(CGEventSource.flagsState(.combinedSessionState).rawValue & 0x1e0000), "secondsSinceUserPointerMove": CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .mouseMoved)]
+            return ["accessibility": AXIsProcessTrusted(), "screenRecording": CGPreflightScreenCaptureAccess(), "screenCapture": consent.json, "screenRecordingUsable": CGPreflightScreenCaptureAccess() && consent.state == .ok && !consent.checking, "platform": "macOS", "runtime": "independent-swift", "bundlePath":Bundle.main.bundlePath,"buildId":WorkerMain.buildID, "pid": Int(getpid()), "hardwarePointer": ["x": cursor.x, "y": cursor.y], "frontmostPid": Int(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0), "modifierFlags": Int(CGEventSource.flagsState(.combinedSessionState).rawValue & 0x1e0000), "secondsSinceUserPointerMove": CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .mouseMoved), "pointerInput": PointerPolicy.capability]
         case "list_apps":
             let running = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
             var result = running.map(appJSON)
