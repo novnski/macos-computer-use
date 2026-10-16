@@ -11,13 +11,14 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { chromium } from "playwright-core";
+import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const dir = resolve(root, `artifacts/target-stop-${Date.now()}`);
 await mkdir(resolve(dir, "profile/NativeMessagingHosts"), { recursive: true });
 // Unix-domain socket paths must fit sockaddr_un.sun_path (104 bytes on macOS).
 const socket = resolve(root, `build/s-${process.pid}.sock`);
-const app = resolve(root, "build/Desktop Use Worker.app");
+const app = await stageTestWorker(root);
 process.env.DESKTOP_USE_SOCKET_PATH = socket;
 process.env.DESKTOP_USE_APP_PATH = app;
 const { NativeWorker } = await import("../src/native.js");
