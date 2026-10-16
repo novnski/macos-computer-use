@@ -20,6 +20,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { signForTests } from "./sign.js";
 import { socketPath } from "./socket-dir.js";
 import { stageTestWorker } from "./test-worker.js";
 
@@ -60,13 +61,14 @@ execFileSync(
   ],
   { cwd: root, stdio: "pipe" },
 );
-execFileSync("codesign", ["--force", "--sign", "-", fixtureApp]);
+signForTests(fixtureApp);
 // Input from another process, as e2e/intervention.ts sends it (never hardware input).
 const injector = resolve(dir, "external-input");
 execFileSync("xcrun", ["swiftc", "e2e/ExternalInput.swift", "-o", injector], {
   cwd: root,
   stdio: "pipe",
 });
+signForTests(injector);
 
 type Element = {
   elementId: string;
@@ -1356,10 +1358,12 @@ try {
       { app: "com.apple.dock" },
       "app_protected",
     );
+    // The worker's own process is refused for every tool (resolve: invalid_target) before the
+    // quit-specific checks; cannot_quit_self covers other worker instances and the agent's host.
     const self = await refused(
       "macos_quit_app",
       { app: String(await workerPid()) },
-      "cannot_quit_self",
+      "invalid_target",
     );
     return { dock: dock?.code, self: self?.code };
   });

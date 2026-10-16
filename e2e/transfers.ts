@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { chromium } from "playwright-core";
+import { nativeHostManifest } from "./browser-harness.js";
 import { socketPath } from "./socket-dir.js";
 import { stageTestWorker } from "./test-worker.js";
 
@@ -189,15 +190,7 @@ await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
 const address = server.address();
 assert.ok(address && typeof address !== "string");
 const origin = `http://127.0.0.1:${address.port}`;
-const manifest = JSON.parse(
-  await readFile(
-    resolve(
-      homedir(),
-      "Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.novnski.macos_computer_use.json",
-    ),
-    "utf8",
-  ),
-);
+const manifest = await nativeHostManifest(root);
 const extensionId = new URL(manifest.allowed_origins[0]).host;
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 const launcher = resolve(dir, "host");

@@ -124,6 +124,7 @@ final class Worker {
         AgentDesk.shared.sessionEnded(sessionID)
         FocusGuard.shared.sessionEnded(sessionID)
         SystemUI.forget(session: sessionID)
+        Teach.sessionEnded(sessionID); Demonstrations.sessionEnded(sessionID)
     }
     func dispose() { endSession(); feedback.unregisterStop(sessionID); Consent.shared.sessionEnded(sessionID) }
     let maxAge: TimeInterval = 60
@@ -922,15 +923,16 @@ final class Worker {
             case "menu_invoke": extraResult = try axInvokeMenu(input, state)
             case "scroll":
                 let direction = try string(input, "direction")
+                guard ["up", "down", "left", "right"].contains(direction) else { try fail("invalid_direction", "direction must be up, down, left or right") }
                 let amount = Int32(min(max(input["amount"] as? Int ?? 300, 1), 3000))
-                // Synthetic CG wheel deltas already express direction: positive is up/left.
-                // Applying the physical-device natural-scroll preference inverted Chromium's
-                // DOM wheel delta (a requested down produced deltaY=-300 and stayed at the top).
-                // Native E2E verifies all four directions in background/foreground/occluded UI.
-                let towardEnd: Int32 = -amount
-                let vertical = direction == "down" ? towardEnd : direction == "up" ? -towardEnd : 0
-                let horizontal = direction == "right" ? towardEnd : direction == "left" ? -towardEnd : 0
-                guard let source = CGEventSource(stateID: .hidSystemState), let event = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: horizontal == 0 ? 1 : 2, wheel1: vertical, wheel2: horizontal, wheel3: 0) else { try fail("event_creation_failed", "Could not create scroll event") }
+                let vertical = direction == "up" || direction == "down"
+                let towardEnd = direction == "down" || direction == "right"
+                // A negative delta scrolls toward the end once delivered. Where this session inverts
+                // posted wheels (natural scrolling on a Mac, not in a VM), post the opposite sign so
+                // the target still receives it (WheelDirection.swift).
+                let session = WheelDirection.session()
+                let delta = (towardEnd == session.inverted ? amount : -amount)
+                guard let source = CGEventSource(stateID: .hidSystemState), let event = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: vertical ? 1 : 2, wheel1: vertical ? delta : 0, wheel2: vertical ? 0 : delta, wheel3: 0) else { try fail("event_creation_failed", "Could not create scroll event") }
                 event.flags = []
                 // AppKit smooths and accelerates wheel events, so the distance is approximate (300 px
                 // requested scrolls about 700 px in the fixture). Continuous/phased events posted to a
@@ -945,23 +947,30 @@ final class Worker {
                 let area = hit.flatMap(enclosingScrollArea)
                 let before = area.flatMap(scrollGeometry)
                 try routeScroll(event, point: event.location, pid: state.pid)
-                extraResult = ["scroll": ["route": "wheel_event"]]
-                // Some sessions ignore wheel events posted to a process (a macOS virtual machine does;
-                // clicks still arrive). When the area did not move, set its scroll bar through
-                // Accessibility instead: still background, still no pointer or focus change.
+                let wheelInversion: [String: Any] = ["inverted": session.inverted, "source": session.source, "naturalScrolling": session.natural]
+                var scroll: [String: Any] = ["route": "wheel_event", "direction": "unverified", "wheelInversion": wheelInversion]
+                // Check the direction, not only movement: a wheel that moved the area away from the
+                // requested end is as wrong as one that was ignored. Some sessions ignore wheel events
+                // posted to a process (a macOS virtual machine does; clicks still arrive). In both
+                // cases set the area's scroll bar from the starting position through Accessibility
+                // instead: still background, still no pointer or focus change.
                 if let area = area, let before = before {
                     let after = settledScroll(area, from: before, timeout: 0.5)
-                    if after.signature == before.signature {
-                        let axis = vertical != 0 ? before.vertical : before.horizontal
-                        let distance = Double(vertical != 0 ? (direction == "down" ? amount : -amount) : (direction == "right" ? amount : -amount))
+                    let wheel = scrollDirection(before, after, vertical: vertical, towardEnd: towardEnd)
+                    scroll["direction"] = wheel
+                    if wheel == "none" || wheel == "opposite" {
+                        // Let a wrong-way wheel's smoothed tail finish before setting the bar.
+                        let rest = wheel == "opposite" ? settledScroll(area, from: after, timeout: 0.6) : after
+                        let axis = vertical ? before.vertical : before.horizontal
                         if let value = axis.value, let range = axis.range, range > 0, axis.settable {
-                            let code = try setScrollValue(axis, value + distance / range)
-                            let moved = settledScroll(area, from: before, timeout: 0.6)
-                            extraResult = ["scroll": ["route": "scroll_bar", "wheelEventIgnored": true, "axError": Int(code.rawValue),
-                                                      "moved": moved.signature != before.signature, "after": moved.json]]
-                        } else { extraResult = ["scroll": ["route": "wheel_event", "moved": false, "scrollBarSettable": axis.settable]] }
-                    } else { extraResult = ["scroll": ["route": "wheel_event", "moved": true]] }
+                            let code = try setScrollValue(axis, value + Double(towardEnd ? amount : -amount) / range)
+                            let moved = settledScroll(area, from: rest, timeout: 0.6)
+                            scroll = ["route": "scroll_bar", "wheel": wheel == "none" ? "ignored" : "opposite", "axError": Int(code.rawValue),
+                                      "direction": scrollDirection(before, moved, vertical: vertical, towardEnd: towardEnd), "after": moved.json, "wheelInversion": wheelInversion]
+                        } else { scroll["scrollBarSettable"] = axis.settable }
+                    }
                 }
+                extraResult = ["scroll": scroll]
             case "move": extraResult = try hoverAction(input, state)
             case "context_menu": extraResult = try contextMenuAction(input, state)
             case "drag":
@@ -1146,6 +1155,10 @@ final class Worker {
             return started
         case "agent_desk": return try AgentDesk.shared.handle(input, worker: self)
         case "focus_guard": return try FocusGuard.shared.handle(input, worker: self)
+        case "workflow_describe": return try workflowDescribe(input)
+        case "workflow_resolve": return try workflowResolve(input)
+        case let method where method.hasPrefix("teach_"): return try Teach.handle(method, input, worker: self)
+        case let method where method.hasPrefix("demonstration_"): return try Demonstrations.handle(method, input, worker: self)
         default: try fail("unknown_method", "Unknown native method")
         }
     }

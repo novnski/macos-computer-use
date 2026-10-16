@@ -11,6 +11,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { chromium } from "playwright-core";
 import { BrowserAPI, endBrowserTask } from "../src/browser.js";
 import type { Output } from "../src/cua.js";
+import { nativeHostManifest } from "./browser-harness.js";
 import { socketPath } from "./socket-dir.js";
 import { stageTestWorker } from "./test-worker.js";
 
@@ -27,15 +28,7 @@ process.env.MACOS_COMPUTER_USE_APP_PATH = await stageTestWorker(root);
 process.env.MACOS_COMPUTER_USE_SOCKET_PATH = socketPath();
 process.env.MACOS_COMPUTER_USE_WORKER_MODE = "daemon";
 const { NativeWorker, queryWorker } = await import("../src/native.js");
-const manifest = JSON.parse(
-  await readFile(
-    resolve(
-      homedir(),
-      "Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.novnski.macos_computer_use.json",
-    ),
-    "utf8",
-  ),
-);
+const manifest = await nativeHostManifest(root);
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 const launcher = resolve(artifacts, "host");
 await writeFile(

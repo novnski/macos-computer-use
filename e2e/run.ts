@@ -105,8 +105,9 @@ async function call(
   name: string,
   args: Record<string, unknown> = {},
   expectedError?: string,
+  via: Client = client,
 ) {
-  const result = await client.callTool({ name, arguments: args });
+  const result = await via.callTool({ name, arguments: args });
   const structured = result.structuredContent as
     | {
         ok: boolean;
@@ -164,6 +165,176 @@ function element(
   const found = state.elements.find(predicate);
   assert.ok(found, `${label} missing from accessibility observation`);
   return found;
+}
+// Wheel direction (regression from 4acd59c): each direction starts mid-document, so a wheel
+// sent the wrong way can move and is caught. From the top, a wrong-way "down" cannot move and
+// the scroll-bar fallback hid it. Besides the position, the sign of every wheel delta AppKit
+// delivered must point the requested way (negative scrollingDelta scrolls toward the end), so
+// a fallback that repairs a wrong-way wheel still fails here. Tested under this Mac's
+// natural-scrolling setting only (docs/features/chromium-input.md, "Scroll direction").
+async function scrollDirections() {
+  const results: Record<string, unknown>[] = [];
+  for (const [direction, axis, sign] of [
+    ["down", "scrollY", 1],
+    ["up", "scrollY", -1],
+    ["right", "scrollX", 1],
+    ["left", "scrollX", -1],
+  ] as const) {
+    await fixtureCommand("scroll 300 600\nclearevents");
+    const start = await eventually(
+      fixtureState,
+      (value) =>
+        Math.abs(Number(value.scrollX) - 300) < 1 &&
+        Math.abs(Number(value.scrollY) - 600) < 1 &&
+        (value.events as unknown[]).length === 0,
+      `${direction} scroll start position`,
+    );
+    const state = await observe();
+    const dispatched = await call("macos_scroll", {
+      observationId: state.observationId,
+      elementId: element(
+        state,
+        (item) =>
+          item.role === "AXScrollArea" &&
+          item.description !== "Fixture rich text area",
+        "scroll area",
+      ).elementId,
+      direction,
+      amount: 150,
+      delivery: "background",
+    });
+    await eventually(
+      fixtureState,
+      (value) => (Number(value[axis]) - Number(start[axis])) * sign > 0,
+      `${direction} scroll moves ${direction}`,
+    );
+    // AppKit smooths one wheel event over about 250 ms; read after the tail.
+    await Bun.sleep(400);
+    const settled = await fixtureState();
+    const wheel = (settled.events as Record<string, number>[])
+      .filter((event) => event.type === 22)
+      .map((event) => ({
+        towardEnd: -(axis === "scrollY" ? event.deltaY : event.deltaX),
+        inverted: event.inverted,
+        cgInverted: event.cgInverted,
+      }));
+    const scroll = dispatched.data.scroll as Record<string, unknown>;
+    results.push({
+      direction,
+      before: start[axis],
+      after: settled[axis],
+      scroll,
+      wheelEvents: wheel.length,
+      firstWheel: wheel[0],
+    });
+    assert.ok(
+      (Number(settled[axis]) - Number(start[axis])) * sign > 0,
+      `${direction} scroll stays moved ${direction}: ${JSON.stringify(results.at(-1))}`,
+    );
+    assert.ok(
+      wheel.every((event) => event.towardEnd * sign >= 0),
+      `every delivered ${direction} wheel delta points ${direction}: ${JSON.stringify(results.at(-1))}`,
+    );
+    assert.equal(
+      scroll.direction,
+      "requested",
+      `${direction} result reports the observed direction: ${JSON.stringify(scroll)}`,
+    );
+  }
+  return results;
+}
+// A wheel that went the wrong way must be repaired through the scroll bar and reported as
+// `wheel: "opposite"`, never as moved. A second stdio worker is given the opposite inversion
+// (MACOS_COMPUTER_USE_WHEEL_INVERTED), so its wheel really goes up for "down" where this session
+// honors wheels. Where wheels are ignored (a VM), the repair reports `ignored` instead.
+async function wrongWayScroll(measured: Record<string, unknown>) {
+  const inverted = (measured.wheelInversion as { inverted: boolean }).inverted;
+  const forced = new Client({
+    name: "macos-computer-use-e2e-wrong-way",
+    version: "0.1.0",
+  });
+  await forced.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: [resolve(root, "dist/server.js")],
+      stderr: "pipe",
+      env: {
+        ...process.env,
+        MACOS_COMPUTER_USE_WORKER_MODE: "stdio",
+        MACOS_COMPUTER_USE_WHEEL_INVERTED: inverted ? "0" : "1",
+      } as Record<string, string>,
+    }),
+  );
+  try {
+    await fixtureCommand("scroll 300 600\nclearevents");
+    const start = await eventually(
+      fixtureState,
+      (value) =>
+        Math.abs(Number(value.scrollY) - 600) < 1 &&
+        (value.events as unknown[]).length === 0,
+      "wrong-way scroll start position",
+    );
+    const state = (await call("macos_observe", { app }, undefined, forced))
+      .data as unknown as Observation;
+    const scroll = (
+      await call(
+        "macos_scroll",
+        {
+          observationId: state.observationId,
+          elementId: element(
+            state,
+            (item) =>
+              item.role === "AXScrollArea" &&
+              item.description !== "Fixture rich text area",
+            "scroll area",
+          ).elementId,
+          direction: "down",
+          amount: 150,
+          delivery: "background",
+        },
+        undefined,
+        forced,
+      )
+    ).data.scroll as Record<string, unknown>;
+    await Bun.sleep(400);
+    const settled = await fixtureState();
+    const wheel = (settled.events as Record<string, number>[])
+      .filter((event) => event.type === 22)
+      .map((event) => -event.deltaY);
+    const result = {
+      before: start.scrollY,
+      after: settled.scrollY,
+      scroll,
+      wheelTowardEnd: wheel.slice(0, 4),
+    };
+    const detail = JSON.stringify(result);
+    assert.equal(
+      (scroll.wheelInversion as { source: string }).source,
+      "override",
+      detail,
+    );
+    assert.ok(!("moved" in scroll), `no moved flag: ${detail}`);
+    assert.equal(scroll.route, "scroll_bar", detail);
+    assert.equal(
+      scroll.wheel,
+      measured.route === "wheel_event" ? "opposite" : "ignored",
+      detail,
+    );
+    if (scroll.wheel === "opposite")
+      assert.ok(
+        wheel.some((delta) => delta < 0),
+        `the forced wheel really went up: ${detail}`,
+      );
+    assert.equal(scroll.direction, "requested", detail);
+    assert.ok(Number(settled.scrollY) > Number(start.scrollY), detail);
+    return result;
+  } finally {
+    await forced.close();
+    // The other worker's wheel is external input to this session's intervention monitor, which
+    // requires a fresh read after 750 ms without target input before the next action.
+    await Bun.sleep(1000);
+    await observe();
+  }
 }
 let outcome = "failed";
 let failure: string | undefined;
@@ -436,6 +607,13 @@ try {
   }
   await fixtureCommand("unhide");
   await eventually(observe, onScreen, "fixture shown again");
+  const backgroundScroll = await scrollDirections();
+  steps.push({
+    backgroundScrollDirections: backgroundScroll,
+    wrongWayScroll: await wrongWayScroll(
+      backgroundScroll[0].scroll as Record<string, unknown>,
+    ),
+  });
   const afterBackground = (await call("macos_permissions")).data;
   if (afterBackground.frontmostPid !== beforeBackground.frontmostPid) {
     // The user may switch apps while the suite runs; only a test app taking the foreground fails.
@@ -657,59 +835,7 @@ try {
       (value) => typeof value.slider === "number" && value.slider > 50,
       "drag readback",
     );
-    state = await observe();
-    const scrollArea = element(
-      state,
-      (item) =>
-        item.role === "AXScrollArea" &&
-        item.description !== "Fixture rich text area",
-      "scroll area",
-    );
-    await call("macos_scroll", {
-      observationId: state.observationId,
-      elementId: scrollArea.elementId,
-      direction: "down",
-      amount: 300,
-    });
-    await eventually(
-      fixtureState,
-      (value) => typeof value.scrollY === "number" && value.scrollY > 0,
-      "scroll readback",
-    );
-    steps.push({
-      scrollDistance: {
-        requested: 300,
-        scrolled: (await fixtureState()).scrollY,
-      },
-    });
-    // A wheel-direction correction must preserve AppKit's reverse direction from a nonzero
-    // position, not merely make a down request at the top pass through an AX fallback.
-    const beforeUp = Number((await fixtureState()).scrollY);
-    state = await observe();
-    await call("macos_scroll", {
-      observationId: state.observationId,
-      elementId: element(
-        state,
-        (item) =>
-          item.role === "AXScrollArea" &&
-          item.description !== "Fixture rich text area",
-        "scroll area",
-      ).elementId,
-      direction: "up",
-      amount: 150,
-      delivery: "background",
-    });
-    await eventually(
-      fixtureState,
-      (value) => Number(value.scrollY) < beforeUp,
-      "reverse scroll readback",
-    );
-    steps.push({
-      reverseScroll: {
-        before: beforeUp,
-        after: (await fixtureState()).scrollY,
-      },
-    });
+    steps.push({ foregroundScrollDirections: await scrollDirections() });
     state = await observe();
     const feedback = (await call("macos_feedback")).data;
     assert.equal(feedback.realPointerWarping, false);

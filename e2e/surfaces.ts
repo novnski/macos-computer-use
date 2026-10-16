@@ -10,6 +10,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { chromium } from "playwright-core";
 import { BrowserAPI } from "../src/browser";
 import { queryWorker } from "../src/native";
+import { nativeHostManifest } from "./browser-harness.js";
 import { foregroundTests } from "./focus-guard.js";
 import { socketPath } from "./socket-dir.js";
 import { removeStoppedSocket, stageTestWorker } from "./test-worker.js";
@@ -41,15 +42,7 @@ await writeFile(
     "profile/NativeMessagingHosts/dev.novnski.macos_computer_use.json",
   ),
   JSON.stringify({
-    ...JSON.parse(
-      await readFile(
-        resolve(
-          homedir(),
-          "Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.novnski.macos_computer_use.json",
-        ),
-        "utf8",
-      ),
-    ),
+    ...(await nativeHostManifest(root)),
     path: launcher,
   }),
 );
@@ -99,6 +92,9 @@ const context = await chromium.launchPersistentContext(
     headless: !foregroundTests,
     viewport: null,
     args: [
+      // Keep Chrome off the user's login keychain (no Safe Storage password prompt).
+      "--use-mock-keychain",
+      "--password-store=basic",
       `--disable-extensions-except=${resolve(root, "dist/extension")}`,
       `--load-extension=${resolve(root, "dist/extension")}`,
     ],

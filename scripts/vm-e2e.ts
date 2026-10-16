@@ -29,6 +29,8 @@ const shared = "/Volumes/My Shared Files";
 const guestRepo = "~/macos-computer-use";
 const out = resolve(root, "artifacts/vm", vm);
 
+// check-chrome-launches: no launch. This file copies Chrome for Testing into the guest; the
+// suites that launch it there pass the keychain flags themselves.
 /** The newest Chrome for Testing in the host's Playwright cache, e.g. chromium-1200. */
 function chromiumName(): string {
   const cache = resolve(homedir(), "Library/Caches/ms-playwright");

@@ -17,6 +17,7 @@ import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { assertUserFocusKept, frontmostApp } from "./focus-guard.js";
+import { signForTests } from "./sign.js";
 import { socketPath } from "./socket-dir.js";
 import { removeStoppedSocket, stageTestWorker } from "./test-worker.js";
 
@@ -166,7 +167,7 @@ async function buildFixture() {
     "-o",
     resolve(fixtureApp, "Contents/MacOS/permissions-fixture"),
   ]);
-  await run(["codesign", "--force", "--sign", "-", fixtureApp]);
+  signForTests(fixtureApp);
 }
 type FixtureReport = {
   pid: number;
