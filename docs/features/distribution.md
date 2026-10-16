@@ -253,3 +253,61 @@ this launcher). `scripts/install-browser.ts` (`bun run install:browser`) is the 
 `MACOS_COMPUTER_USE_RELEASE_IDENTITY`, `MACOS_COMPUTER_USE_NOTARY_PROFILE` and
 `MACOS_COMPUTER_USE_RELEASE_URL` configure `scripts/release.ts`; results go to
 `build/release/<version>-<time>/release.json` and `artifacts/release-<time>/result.json`.
+
+## Verification (2026-10-16, macOS 27.0.1, Apple M3 Max, final universal build)
+
+| Suite | Result | Artifact |
+| --- | --- | --- |
+| `bun e2e/installers.ts` | 59/59 | `artifacts/installers-2026-10-16T19-58-20-319Z/result.json` |
+| `bun e2e/doctor.ts` | 14/14, 0 blocked | `artifacts/doctor-2026-10-16T19-58-33-509Z/result.json` |
+| `bun e2e/cli.ts` | 29/29, 0 blocked | `artifacts/cli-2026-10-16T19-58-37-774Z/result.json` |
+| `bun scripts/release.ts` | preview built and verified; distribution stages skipped (no Developer ID identity, no notary profile) | `artifacts/release-2026-10-16T19-55-46-372Z/result.json` (and `hardened-runtime.log`) |
+| `bun run e2e` (regression) | passed, 43 steps; foreground and full-screen steps skipped by policy | `artifacts/e2e-2026-10-16T19-58-57-474Z/result.json` |
+
+- **Installers** ran every client (Claude Code, Claude Desktop, Codex, Cursor, Gemini CLI,
+  opencode, VS Code), the skill and the browser registration in a temporary HOME with fake
+  browser bundles. They checked create/unchanged/update with exact-byte backups, preservation of
+  other servers, key order, comments in Codex's TOML and the entry's `env`, refusals that leave
+  files byte-identical, a symlinked config, `CODEX_HOME`/`CLAUDE_CONFIG_DIR`, a foreign native
+  host left alone and then replaced, and the registered launcher answering a real
+  native-messaging `hello` with `ready`. The user's real configs, skills and manifests hashed the
+  same before and after, and no backup or temporary file appeared in the real HOME.
+- **Doctor** launched the staged signed worker through LaunchServices, read 13 Dock items through
+  Accessibility and confirmed Screen Recording with the 2×2 capture (exit 0). `--passive` probed
+  neither. `--no-launch` on an unused socket exited 2 and left no socket; a missing app exited 2
+  without launching. An ad-hoc copy under its own bundle ID (never granted) was reachable, failed
+  Accessibility and Screen Recording, was reported ad-hoc, attempted no capture, and exited 1.
+- **CLI** drove the native fixture by PID in separate `mcu` processes: background click, `set`,
+  secure-field refusal, click-to-focus + `cmd+a` + Unicode `type`, scroll by `--nth`, a wait that
+  ended on another command's click, a wait timeout, menu listing, a screenshot (PNG of the window,
+  no overwrite without `--force`), Quit through the menu in the background and `wait --terminated`.
+  Ambiguous and missing selectors dispatched nothing (fixture click count unchanged). A fake
+  worker that drops the connection on `act` made the CLI exit 3 with `outcome_unknown`, and it
+  received exactly one `act`. The fixture never became frontmost; no alert sound was attempted.
+- **Release**: universal build (arm64 + x86_64), runtime embedded with 14 production packages,
+  hardened runtime, `codesign --verify --deep --strict`, mounted-DMG verification, `hdiutil
+  verify`, the embedded CLI finding its enclosing worker, `npm pack` (16 files) and the npx
+  layout writing `npx -y macos-computer-use@0.1.0 mcp` and refusing `install-browser`, the cask
+  rendered with the DMG's SHA-256 and `ruby -c` clean. Gatekeeper and stapler rejected the app and
+  DMG, which is the expected result for a preview that is not notarized.
+- **Hardened runtime**: the staged release app, launched through LaunchServices on a private
+  socket, kept the Accessibility and Screen Recording grants (same designated requirement) and
+  listed Finder's menus through Accessibility.
+
+### Not verified
+
+- Developer ID signing, notarization and stapling: no Developer ID Application certificate or
+  notary keychain profile exists on this Mac, and creating them is the account holder's step.
+  The notarytool, stapler and secure-timestamp paths have not run.
+- Capture, input and clipboard under the hardened runtime beyond the AX menu read: launching a
+  capture from a new bundle path could raise the Screen Recording confirmation on the user's
+  screen, so it was not attempted outside the stable test-worker path.
+- Setup's browser page with the new wording: `bun e2e/setup-ui.ts` runs only with
+  `MACOS_COMPUTER_USE_E2E_FOREGROUND=1`, which is not allowed on this Mac, and the VMs belong to
+  another session. The Swift sources and the preview harness typecheck.
+- Native-host manifests in each real browser other than Chrome: directories follow Chromium's
+  `<user data dir>/NativeMessagingHosts` rule and match the folders other extensions (1Password,
+  Claude) already use on this Mac for Arc, Opera and Helium; loading the extension in Edge, Brave,
+  Arc, Vivaldi, Opera or Helium was not exercised.
+- `npx` from the registry, the Homebrew cask through `brew` and the DMG on a clean Mac: nothing
+  was published.
