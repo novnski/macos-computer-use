@@ -280,6 +280,16 @@ this launcher). `scripts/install-browser.ts` (`bun run install:browser`) is the 
 
 ## Verification (2026-10-16, macOS 27.0.1, Apple M3 Max, final universal build)
 
+Latest, on integration/build-out d928952 (merge 8aab8a7) with the simulated missing grants and the
+screen watch (items 50–53): doctor 19/19 (`artifacts/doctor-2026-10-16T22-36-44-697Z`), CLI 34/34
+(`artifacts/cli-2026-10-16T22-36-53-758Z`), installers 59/59
+(`artifacts/installers-2026-10-16T22-37-18-423Z`), `bun run e2e` passed with 62 steps
+(`artifacts/e2e-2026-10-16T22-37-33-399Z`). Each suite's `prompt-watch.json` records no window
+from the system's permission, security or Gatekeeper agents, no worker setup or helper window,
+and the worker never frontmost; the CLI run recorded 45 agent-cursor and menu-bar windows. The
+missing-grant report came from the granted test worker with the simulation flag (app and
+signature ok, both grants failing with "[simulated by the worker's test-only flag]", no capture).
+
 On integration/build-out c71039d (wave 1 merged, app rules off by default), after the fixes in
 cdfc606: installers 59/59 (`artifacts/installers-2026-10-16T22-09-47-380Z`), doctor 15/15
 (`artifacts/doctor-2026-10-16T22-10-02-086Z`, app rules reported as `info`, `settings.enforced`
