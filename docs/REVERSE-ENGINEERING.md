@@ -57,3 +57,16 @@ their limits separate. Native user-intervention handling, coherent paired
 state/screenshot capture, pasteboard-read acknowledgement, host approval policy,
 audio and lock-screen integrations are explicitly accounted for without a blanket
 parity claim.
+
+## Durable feature and address index
+
+The committed [research map](research-map/README.md) accounts for all 220 audited
+features and all 20,176 selected native addresses, including selection ancestry,
+recovered entries, call edges, pseudocode/assembly locations, binary hashes,
+implementation hints and unresolved cases. It distinguishes 89 direct native
+feature links from symbol-derived hints; it does not claim every runtime helper
+was semantically ported. [Follow-ups](research-map/FOLLOWUPS.md) record the separate
+session gateway, concurrency/Stop evidence, UI state flows and remaining limits.
+Regenerate metadata with `bun scripts/export-research-map.ts` when the ignored
+snapshot is available. No reference code or local handoff is committed by that
+exporter.

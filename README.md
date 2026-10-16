@@ -125,6 +125,13 @@ This guards against stray work; it is not a sandbox, since cell code has full No
 access. Never replay an input action automatically after a timeout or disconnected
 transport.
 
+The menu lists the actual apps in use with their icons. **Stop using <app>** blocks
+that app for tasks already running, releases its input/captures and lets other
+apps continue. A new task may use it again. **Stop all computer use** ends current
+activity and pauses until Resume. Separate sessions can work in different browser
+tabs alongside native tasks; simultaneous conflicting native input is refused
+with `action_busy`. See the [ownership and Stop contract](docs/research-map/FOLLOWUPS.md).
+
 ## Verify
 
 ```sh
@@ -137,6 +144,11 @@ bun e2e/executor.ts
 bun run e2e:browser
 bun run e2e:surfaces
 bun e2e/lifecycle.ts
+bun e2e/setup-ui.ts preview
+bun e2e/setup-ui.ts live
+bun e2e/setup-ui.ts chrome
+bun build e2e/target-stop.ts --target node --outfile build/target-stop.mjs --external playwright-core
+node build/target-stop.mjs
 ```
 
 Tests write timestamped JSON results and screenshots under `artifacts/`. Native
@@ -148,4 +160,6 @@ Lifecycle E2E restarts an idle worker and races GUI startup with two MCP clients
 it refuses to stop a worker with active tasks.
 
 See [parity and verified limits](docs/PARITY.md), [onboarding audit](docs/ONBOARDING-AUDIT.md),
-and [binary research provenance](docs/REVERSE-ENGINEERING.md).
+the [setup UI state contract](docs/SETUP-UI.md),
+[binary research provenance](docs/REVERSE-ENGINEERING.md), and the complete
+[feature and selected-address map](docs/research-map/README.md).

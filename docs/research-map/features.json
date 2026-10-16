@@ -1,0 +1,5170 @@
+{
+  "schemaVersion": 1,
+  "auditGeneratedAt": "2026-10-15T22:35:12.640163+00:00",
+  "lineNumbers": "Reference and implementation line numbers belong to the 2026-10-15 audit snapshot. Resolve current code by path and symbol; follow-ups are in FOLLOWUPS.md.",
+  "features": [
+    {
+      "id": "B-Agent.browsers",
+      "domain": "browser",
+      "surface": "Agent.browsers",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 3
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 1008
+        },
+        {
+          "path": "src/cua.ts",
+          "line": 373
+        }
+      ],
+      "scopeNotes": "Browser facade and collection methods; selected/claimed tab operations use this exact browser instance.",
+      "verification": "e2e:surfaces covers browser identity, tab/user inventories, creation/close, history, session names and capability access.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-Agent.documentation",
+      "domain": "browser",
+      "surface": "Agent.documentation",
+      "exposure": "portable browser",
+      "auditStatusBefore": "partial",
+      "auditStatusAfter": "partial",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 3
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/cua.ts",
+          "line": 384
+        }
+      ],
+      "scopeNotes": "The public cua facade supplies documentation text and redisplay. The underlying browser agent named-document catalog is not cloned.",
+      "verification": "Documentation emits in normal getBrowser/getTab flows.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-Browsers.get",
+      "domain": "browser",
+      "surface": "Browsers.get",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 28
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 1008
+        },
+        {
+          "path": "src/cua.ts",
+          "line": 373
+        }
+      ],
+      "scopeNotes": "Browser facade and collection methods; selected/claimed tab operations use this exact browser instance.",
+      "verification": "e2e:surfaces covers browser identity, tab/user inventories, creation/close, history, session names and capability access.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-Browsers.getDefault",
+      "domain": "browser",
+      "surface": "Browsers.getDefault",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 28
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 1008
+        },
+        {
+          "path": "src/cua.ts",
+          "line": 373
+        }
+      ],
+      "scopeNotes": "Browser facade and collection methods; selected/claimed tab operations use this exact browser instance.",
+      "verification": "e2e:surfaces covers browser identity, tab/user inventories, creation/close, history, session names and capability access.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-Browsers.getForUrl",
+      "domain": "browser",
+      "surface": "Browsers.getForUrl",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "partial",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 28
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 1008
+        },
+        {
+          "path": "src/cua.ts",
+          "line": 373
+        }
+      ],
+      "scopeNotes": "Resolves exactly one existing tab URL. General provider routing for arbitrary URLs is not implemented.",
+      "verification": "e2e:surfaces covers browser identity, tab/user inventories, creation/close, history, session names and capability access.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-Browsers.list",
+      "domain": "browser",
+      "surface": "Browsers.list",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 28
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 1008
+        },
+        {
+          "path": "src/cua.ts",
+          "line": 373
+        }
+      ],
+      "scopeNotes": "Browser facade and collection methods; selected/claimed tab operations use this exact browser instance.",
+      "verification": "e2e:surfaces covers browser identity, tab/user inventories, creation/close, history, session names and capability access.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-Browser.browserId",
+      "domain": "browser",
+      "surface": "Browser.browserId",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 76
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 1008
+        },
+        {
+          "path": "src/cua.ts",
+          "line": 373
+        }
+      ],
+      "scopeNotes": "Browser facade and collection methods; selected/claimed tab operations use this exact browser instance.",
+      "verification": "e2e:surfaces covers browser identity, tab/user inventories, creation/close, history, session names and capability access.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-Browser.capabilities",
+      "domain": "browser",
+      "surface": "Browser.capabilities",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 76
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 1008
+        },
+        {
+          "path": "src/cua.ts",
+          "line": 373
+        }
+      ],
+      "scopeNotes": "Discovery returns only implemented capabilities: browser viewport/visibility and tab cdp. CDP child-target selectors and host auth/webmcp/assets/bot-detection capabilities are not advertised.",
+      "verification": "e2e:surfaces covers browser identity, tab/user inventories, creation/close, history, session names and capability access.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-Browser.tabs",
+      "domain": "browser",
+      "surface": "Browser.tabs",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 76
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 1008
+        },
+        {
+          "path": "src/cua.ts",
+          "line": 373
+        }
+      ],
+      "scopeNotes": "Browser facade and collection methods; selected/claimed tab operations use this exact browser instance.",
+      "verification": "e2e:surfaces covers browser identity, tab/user inventories, creation/close, history, session names and capability access.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-Browser.user",
+      "domain": "browser",
+      "surface": "Browser.user",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 76
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 1008
+        },
+        {
+          "path": "src/cua.ts",
+          "line": 373
+        }
+      ],
+      "scopeNotes": "Browser facade and collection methods; selected/claimed tab operations use this exact browser instance.",
+      "verification": "e2e:surfaces covers browser identity, tab/user inventories, creation/close, history, session names and capability access.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-Browser.documentation",
+      "domain": "browser",
+      "surface": "Browser.documentation",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 76
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 1008
+        },
+        {
+          "path": "src/cua.ts",
+          "line": 373
+        }
+      ],
+      "scopeNotes": "Browser facade and collection methods; selected/claimed tab operations use this exact browser instance.",
+      "verification": "e2e:surfaces covers browser identity, tab/user inventories, creation/close, history, session names and capability access.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-Browser.history",
+      "domain": "browser",
+      "surface": "Browser.history",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 76
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 1008
+        },
+        {
+          "path": "src/cua.ts",
+          "line": 373
+        }
+      ],
+      "scopeNotes": "Browser facade and collection methods; selected/claimed tab operations use this exact browser instance.",
+      "verification": "e2e:surfaces covers browser identity, tab/user inventories, creation/close, history, session names and capability access.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-Browser.nameSession",
+      "domain": "browser",
+      "surface": "Browser.nameSession",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 76
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 1008
+        },
+        {
+          "path": "src/cua.ts",
+          "line": 373
+        }
+      ],
+      "scopeNotes": "Browser facade and collection methods; selected/claimed tab operations use this exact browser instance.",
+      "verification": "e2e:surfaces covers browser identity, tab/user inventories, creation/close, history, session names and capability access.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-BrowserUser.claimTab",
+      "domain": "browser",
+      "surface": "BrowserUser.claimTab",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 162
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Independent implementation of the portable reference surface.",
+      "verification": "e2e:surfaces exercises the family; specific edge methods are not all individually exercised.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-BrowserUser.getTabContext",
+      "domain": "browser",
+      "surface": "BrowserUser.getTabContext",
+      "exposure": "reference default-disabled for extension",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 162
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "The reference schema disables this member (or its Tab.ax parent) for the extension provider by default. The shared getAXState/click facade remains independently supported.",
+      "verification": "Provider schema flag, not a claim of a missing default Chrome feature.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-BrowserUser.openTabs",
+      "domain": "browser",
+      "surface": "BrowserUser.openTabs",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 162
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Independent implementation of the portable reference surface.",
+      "verification": "e2e:surfaces exercises the family; specific edge methods are not all individually exercised.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-Tabs.content",
+      "domain": "browser",
+      "surface": "Tabs.content",
+      "exposure": "reference default-disabled for extension",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 209
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 1008
+        },
+        {
+          "path": "src/cua.ts",
+          "line": 373
+        }
+      ],
+      "scopeNotes": "The reference schema disables this member (or its Tab.ax parent) for the extension provider by default. The shared getAXState/click facade remains independently supported.",
+      "verification": "Provider schema flag, not a claim of a missing default Chrome feature.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-Tabs.get",
+      "domain": "browser",
+      "surface": "Tabs.get",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 209
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 1008
+        },
+        {
+          "path": "src/cua.ts",
+          "line": 373
+        }
+      ],
+      "scopeNotes": "Browser facade and collection methods; selected/claimed tab operations use this exact browser instance.",
+      "verification": "e2e:surfaces covers browser identity, tab/user inventories, creation/close, history, session names and capability access.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-Tabs.list",
+      "domain": "browser",
+      "surface": "Tabs.list",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 209
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 1008
+        },
+        {
+          "path": "src/cua.ts",
+          "line": 373
+        }
+      ],
+      "scopeNotes": "Browser facade and collection methods; selected/claimed tab operations use this exact browser instance.",
+      "verification": "e2e:surfaces covers browser identity, tab/user inventories, creation/close, history, session names and capability access.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-Tabs.new",
+      "domain": "browser",
+      "surface": "Tabs.new",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 209
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 1008
+        },
+        {
+          "path": "src/cua.ts",
+          "line": 373
+        }
+      ],
+      "scopeNotes": "Browser facade and collection methods; selected/claimed tab operations use this exact browser instance.",
+      "verification": "e2e:surfaces covers browser identity, tab/user inventories, creation/close, history, session names and capability access.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-Tabs.selected",
+      "domain": "browser",
+      "surface": "Tabs.selected",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 209
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 1008
+        },
+        {
+          "path": "src/cua.ts",
+          "line": 373
+        }
+      ],
+      "scopeNotes": "Browser facade and collection methods; selected/claimed tab operations use this exact browser instance.",
+      "verification": "e2e:surfaces covers browser identity, tab/user inventories, creation/close, history, session names and capability access.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-Tab.ax",
+      "domain": "browser",
+      "surface": "Tab.ax",
+      "exposure": "reference default-disabled for extension",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 274
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 295
+        }
+      ],
+      "scopeNotes": "The reference schema disables this member (or its Tab.ax parent) for the extension provider by default. The shared getAXState/click facade remains independently supported.",
+      "verification": "Provider schema flag, not a claim of a missing default Chrome feature.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-Tab.capabilities",
+      "domain": "browser",
+      "surface": "Tab.capabilities",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 274
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 295
+        },
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Discovery returns only implemented capabilities: browser viewport/visibility and tab cdp. CDP child-target selectors and host auth/webmcp/assets/bot-detection capabilities are not advertised.",
+      "verification": "Browser and surfaces E2E cover normal actions, returned bytes, navigation/cleanup and newly added families.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-Tab.clipboard",
+      "domain": "browser",
+      "surface": "Tab.clipboard",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 274
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 295
+        },
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Selected tab wrapper; new secondary surfaces are composed through TabSurfaces.",
+      "verification": "Browser and surfaces E2E cover normal actions, returned bytes, navigation/cleanup and newly added families.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-Tab.content",
+      "domain": "browser",
+      "surface": "Tab.content",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 274
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 295
+        },
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Selected tab wrapper; new secondary surfaces are composed through TabSurfaces.",
+      "verification": "Browser and surfaces E2E cover normal actions, returned bytes, navigation/cleanup and newly added families.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-Tab.cua",
+      "domain": "browser",
+      "surface": "Tab.cua",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 274
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 295
+        },
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Selected tab wrapper; new secondary surfaces are composed through TabSurfaces.",
+      "verification": "Browser and surfaces E2E cover normal actions, returned bytes, navigation/cleanup and newly added families.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-Tab.dev",
+      "domain": "browser",
+      "surface": "Tab.dev",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 274
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 295
+        },
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Selected tab wrapper; new secondary surfaces are composed through TabSurfaces.",
+      "verification": "Browser and surfaces E2E cover normal actions, returned bytes, navigation/cleanup and newly added families.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-Tab.dom_cua",
+      "domain": "browser",
+      "surface": "Tab.dom_cua",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 274
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 295
+        },
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Selected tab wrapper; new secondary surfaces are composed through TabSurfaces.",
+      "verification": "Browser and surfaces E2E cover normal actions, returned bytes, navigation/cleanup and newly added families.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-Tab.id",
+      "domain": "browser",
+      "surface": "Tab.id",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 274
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 295
+        }
+      ],
+      "scopeNotes": "Selected tab wrapper; new secondary surfaces are composed through TabSurfaces.",
+      "verification": "Browser and surfaces E2E cover normal actions, returned bytes, navigation/cleanup and newly added families.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-Tab.playwright",
+      "domain": "browser",
+      "surface": "Tab.playwright",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 274
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 295
+        }
+      ],
+      "scopeNotes": "Selected tab wrapper; new secondary surfaces are composed through TabSurfaces.",
+      "verification": "Browser and surfaces E2E cover normal actions, returned bytes, navigation/cleanup and newly added families.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-Tab.back",
+      "domain": "browser",
+      "surface": "Tab.back",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 274
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 295
+        }
+      ],
+      "scopeNotes": "Selected tab wrapper; new secondary surfaces are composed through TabSurfaces.",
+      "verification": "Browser and surfaces E2E cover normal actions, returned bytes, navigation/cleanup and newly added families.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-Tab.close",
+      "domain": "browser",
+      "surface": "Tab.close",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 274
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 295
+        }
+      ],
+      "scopeNotes": "Selected tab wrapper; new secondary surfaces are composed through TabSurfaces.",
+      "verification": "Browser and surfaces E2E cover normal actions, returned bytes, navigation/cleanup and newly added families.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-Tab.forward",
+      "domain": "browser",
+      "surface": "Tab.forward",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 274
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 295
+        }
+      ],
+      "scopeNotes": "Selected tab wrapper; new secondary surfaces are composed through TabSurfaces.",
+      "verification": "Browser and surfaces E2E cover normal actions, returned bytes, navigation/cleanup and newly added families.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-Tab.getJsDialog",
+      "domain": "browser",
+      "surface": "Tab.getJsDialog",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 274
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 295
+        },
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Selected tab wrapper; new secondary surfaces are composed through TabSurfaces.",
+      "verification": "Browser and surfaces E2E cover normal actions, returned bytes, navigation/cleanup and newly added families.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-Tab.goto",
+      "domain": "browser",
+      "surface": "Tab.goto",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 274
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 295
+        }
+      ],
+      "scopeNotes": "Selected tab wrapper; new secondary surfaces are composed through TabSurfaces.",
+      "verification": "Browser and surfaces E2E cover normal actions, returned bytes, navigation/cleanup and newly added families.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-Tab.markDeliverable",
+      "domain": "browser",
+      "surface": "Tab.markDeliverable",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 274
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 295
+        }
+      ],
+      "scopeNotes": "Selected tab wrapper; new secondary surfaces are composed through TabSurfaces.",
+      "verification": "Browser and surfaces E2E cover normal actions, returned bytes, navigation/cleanup and newly added families.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-Tab.markHandoff",
+      "domain": "browser",
+      "surface": "Tab.markHandoff",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 274
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 295
+        }
+      ],
+      "scopeNotes": "Selected tab wrapper; new secondary surfaces are composed through TabSurfaces.",
+      "verification": "Browser and surfaces E2E cover normal actions, returned bytes, navigation/cleanup and newly added families.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-Tab.reload",
+      "domain": "browser",
+      "surface": "Tab.reload",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 274
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 295
+        }
+      ],
+      "scopeNotes": "Selected tab wrapper; new secondary surfaces are composed through TabSurfaces.",
+      "verification": "Browser and surfaces E2E cover normal actions, returned bytes, navigation/cleanup and newly added families.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-Tab.requestManualHandoff",
+      "domain": "browser",
+      "surface": "Tab.requestManualHandoff",
+      "exposure": "reference default-disabled for extension",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 274
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 295
+        }
+      ],
+      "scopeNotes": "The reference schema disables this member (or its Tab.ax parent) for the extension provider by default. The shared getAXState/click facade remains independently supported.",
+      "verification": "Provider schema flag, not a claim of a missing default Chrome feature.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-Tab.screenshot",
+      "domain": "browser",
+      "surface": "Tab.screenshot",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 274
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 295
+        },
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Selected tab wrapper; new secondary surfaces are composed through TabSurfaces.",
+      "verification": "Browser and surfaces E2E cover normal actions, returned bytes, navigation/cleanup and newly added families.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-Tab.title",
+      "domain": "browser",
+      "surface": "Tab.title",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 274
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 295
+        },
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Selected tab wrapper; new secondary surfaces are composed through TabSurfaces.",
+      "verification": "Browser and surfaces E2E cover normal actions, returned bytes, navigation/cleanup and newly added families.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-Tab.url",
+      "domain": "browser",
+      "surface": "Tab.url",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 274
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 295
+        },
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Selected tab wrapper; new secondary surfaces are composed through TabSurfaces.",
+      "verification": "Browser and surfaces E2E cover normal actions, returned bytes, navigation/cleanup and newly added families.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-AXAPI.click",
+      "domain": "browser",
+      "surface": "AXAPI.click",
+      "exposure": "reference default-disabled for extension",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 520
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "The reference schema disables this member (or its Tab.ax parent) for the extension provider by default. The shared getAXState/click facade remains independently supported.",
+      "verification": "Provider schema flag, not a claim of a missing default Chrome feature.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-AXAPI.drag",
+      "domain": "browser",
+      "surface": "AXAPI.drag",
+      "exposure": "reference default-disabled for extension",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 520
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "The reference schema disables this member (or its Tab.ax parent) for the extension provider by default. The shared getAXState/click facade remains independently supported.",
+      "verification": "Provider schema flag, not a claim of a missing default Chrome feature.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-AXAPI.get",
+      "domain": "browser",
+      "surface": "AXAPI.get",
+      "exposure": "reference default-disabled for extension",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 520
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "The reference schema disables this member (or its Tab.ax parent) for the extension provider by default. The shared getAXState/click facade remains independently supported.",
+      "verification": "Provider schema flag, not a claim of a missing default Chrome feature.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-AXAPI.paste",
+      "domain": "browser",
+      "surface": "AXAPI.paste",
+      "exposure": "reference default-disabled for extension",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 520
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "The reference schema disables this member (or its Tab.ax parent) for the extension provider by default. The shared getAXState/click facade remains independently supported.",
+      "verification": "Provider schema flag, not a claim of a missing default Chrome feature.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-AXAPI.performSecondaryAction",
+      "domain": "browser",
+      "surface": "AXAPI.performSecondaryAction",
+      "exposure": "reference default-disabled for extension",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 520
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "The reference schema disables this member (or its Tab.ax parent) for the extension provider by default. The shared getAXState/click facade remains independently supported.",
+      "verification": "Provider schema flag, not a claim of a missing default Chrome feature.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-AXAPI.pressKey",
+      "domain": "browser",
+      "surface": "AXAPI.pressKey",
+      "exposure": "reference default-disabled for extension",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 520
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "The reference schema disables this member (or its Tab.ax parent) for the extension provider by default. The shared getAXState/click facade remains independently supported.",
+      "verification": "Provider schema flag, not a claim of a missing default Chrome feature.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-AXAPI.scroll",
+      "domain": "browser",
+      "surface": "AXAPI.scroll",
+      "exposure": "reference default-disabled for extension",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 520
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "The reference schema disables this member (or its Tab.ax parent) for the extension provider by default. The shared getAXState/click facade remains independently supported.",
+      "verification": "Provider schema flag, not a claim of a missing default Chrome feature.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-AXAPI.selectText",
+      "domain": "browser",
+      "surface": "AXAPI.selectText",
+      "exposure": "reference default-disabled for extension",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 520
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "The reference schema disables this member (or its Tab.ax parent) for the extension provider by default. The shared getAXState/click facade remains independently supported.",
+      "verification": "Provider schema flag, not a claim of a missing default Chrome feature.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-AXAPI.setValue",
+      "domain": "browser",
+      "surface": "AXAPI.setValue",
+      "exposure": "reference default-disabled for extension",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 520
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "The reference schema disables this member (or its Tab.ax parent) for the extension provider by default. The shared getAXState/click facade remains independently supported.",
+      "verification": "Provider schema flag, not a claim of a missing default Chrome feature.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-AXAPI.typeText",
+      "domain": "browser",
+      "surface": "AXAPI.typeText",
+      "exposure": "reference default-disabled for extension",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 520
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "The reference schema disables this member (or its Tab.ax parent) for the extension provider by default. The shared getAXState/click facade remains independently supported.",
+      "verification": "Provider schema flag, not a claim of a missing default Chrome feature.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-AXAPI.write",
+      "domain": "browser",
+      "surface": "AXAPI.write",
+      "exposure": "reference default-disabled for extension",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 520
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "The reference schema disables this member (or its Tab.ax parent) for the extension provider by default. The shared getAXState/click facade remains independently supported.",
+      "verification": "Provider schema flag, not a claim of a missing default Chrome feature.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-ContentAPI.export",
+      "domain": "browser",
+      "surface": "ContentAPI.export",
+      "exposure": "reference default-disabled for extension",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 681
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 323
+        }
+      ],
+      "scopeNotes": "The reference schema disables this member (or its Tab.ax parent) for the extension provider by default. The shared getAXState/click facade remains independently supported.",
+      "verification": "Provider schema flag, not a claim of a missing default Chrome feature.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-ContentAPI.exportGsuite",
+      "domain": "browser",
+      "surface": "ContentAPI.exportGsuite",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "partial",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 681
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 323
+        }
+      ],
+      "scopeNotes": "Provider-specific helpers are implemented with explicit URL/type checks. Google export requires the active signed-in page and CORS-compatible export endpoint; YouTube requires an already visible transcript. Live provider exports were not tested.",
+      "verification": "No authenticated Google/YouTube content was accessed. Requires a user-selected representative document/video for positive E2E.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-ContentAPI.exportYouTubeTranscript",
+      "domain": "browser",
+      "surface": "ContentAPI.exportYouTubeTranscript",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "partial",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 681
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 323
+        }
+      ],
+      "scopeNotes": "Provider-specific helpers are implemented with explicit URL/type checks. Google export requires the active signed-in page and CORS-compatible export endpoint; YouTube requires an already visible transcript. Live provider exports were not tested.",
+      "verification": "No authenticated Google/YouTube content was accessed. Requires a user-selected representative document/video for positive E2E.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-CUAAPI.click",
+      "domain": "browser",
+      "surface": "CUAAPI.click",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 719
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Independent implementation of the portable reference surface.",
+      "verification": "e2e:surfaces exercises the family; specific edge methods are not all individually exercised.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-CUAAPI.double_click",
+      "domain": "browser",
+      "surface": "CUAAPI.double_click",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 719
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Independent implementation of the portable reference surface.",
+      "verification": "e2e:surfaces exercises the family; specific edge methods are not all individually exercised.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-CUAAPI.downloadMedia",
+      "domain": "browser",
+      "surface": "CUAAPI.downloadMedia",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "partial",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 719
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Saves media to the local artifact directory. Browser-native download event/stream semantics remain unverified.",
+      "verification": "e2e:surfaces exercises the family; specific edge methods are not all individually exercised.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-CUAAPI.drag",
+      "domain": "browser",
+      "surface": "CUAAPI.drag",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 719
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Independent implementation of the portable reference surface.",
+      "verification": "e2e:surfaces exercises the family; specific edge methods are not all individually exercised.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-CUAAPI.keypress",
+      "domain": "browser",
+      "surface": "CUAAPI.keypress",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 719
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Independent implementation of the portable reference surface.",
+      "verification": "e2e:surfaces exercises the family; specific edge methods are not all individually exercised.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-CUAAPI.move",
+      "domain": "browser",
+      "surface": "CUAAPI.move",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 719
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Independent implementation of the portable reference surface.",
+      "verification": "e2e:surfaces exercises the family; specific edge methods are not all individually exercised.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-CUAAPI.scroll",
+      "domain": "browser",
+      "surface": "CUAAPI.scroll",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 719
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Independent implementation of the portable reference surface.",
+      "verification": "e2e:surfaces exercises the family; specific edge methods are not all individually exercised.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-CUAAPI.type",
+      "domain": "browser",
+      "surface": "CUAAPI.type",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 719
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Independent implementation of the portable reference surface.",
+      "verification": "e2e:surfaces exercises the family; specific edge methods are not all individually exercised.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-DomCUAAPI.click",
+      "domain": "browser",
+      "surface": "DomCUAAPI.click",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 827
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Independent implementation of the portable reference surface.",
+      "verification": "e2e:surfaces exercises the family; specific edge methods are not all individually exercised.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-DomCUAAPI.double_click",
+      "domain": "browser",
+      "surface": "DomCUAAPI.double_click",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 827
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Independent implementation of the portable reference surface.",
+      "verification": "e2e:surfaces exercises the family; specific edge methods are not all individually exercised.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-DomCUAAPI.downloadMedia",
+      "domain": "browser",
+      "surface": "DomCUAAPI.downloadMedia",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "partial",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 827
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Saves media to the local artifact directory. Browser-native download event/stream semantics remain unverified.",
+      "verification": "e2e:surfaces exercises the family; specific edge methods are not all individually exercised.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-DomCUAAPI.get_visible_dom",
+      "domain": "browser",
+      "surface": "DomCUAAPI.get_visible_dom",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 827
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Independent implementation of the portable reference surface.",
+      "verification": "e2e:surfaces exercises the family; specific edge methods are not all individually exercised.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-DomCUAAPI.keypress",
+      "domain": "browser",
+      "surface": "DomCUAAPI.keypress",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 827
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Independent implementation of the portable reference surface.",
+      "verification": "e2e:surfaces exercises the family; specific edge methods are not all individually exercised.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-DomCUAAPI.scroll",
+      "domain": "browser",
+      "surface": "DomCUAAPI.scroll",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 827
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Independent implementation of the portable reference surface.",
+      "verification": "e2e:surfaces exercises the family; specific edge methods are not all individually exercised.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-DomCUAAPI.type",
+      "domain": "browser",
+      "surface": "DomCUAAPI.type",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 827
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Independent implementation of the portable reference surface.",
+      "verification": "e2e:surfaces exercises the family; specific edge methods are not all individually exercised.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightAPI.domSnapshot",
+      "domain": "browser",
+      "surface": "PlaywrightAPI.domSnapshot",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 920
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightAPI.elementInfo",
+      "domain": "browser",
+      "surface": "PlaywrightAPI.elementInfo",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 920
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 393
+        }
+      ],
+      "scopeNotes": "Independent adapter for the reference helper.",
+      "verification": "Point metadata and annotated screenshot exercised by surfaces E2E; expectNavigation requires its separate action/navigation scenario.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightAPI.elementScreenshot",
+      "domain": "browser",
+      "surface": "PlaywrightAPI.elementScreenshot",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 920
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 402
+        }
+      ],
+      "scopeNotes": "Independent adapter for the reference helper.",
+      "verification": "Point metadata and annotated screenshot exercised by surfaces E2E; expectNavigation requires its separate action/navigation scenario.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightAPI.evaluate",
+      "domain": "browser",
+      "surface": "PlaywrightAPI.evaluate",
+      "exposure": "portable browser",
+      "auditStatusBefore": "partial",
+      "auditStatusAfter": "partial",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 920
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "The standalone tool exposes ordinary Playwright evaluate, including mutation. The reference advertises a read-only evaluation scope; that restriction is not reproduced. Source callback is serialized into the page without evaluating it inside the service.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightAPI.expectNavigation",
+      "domain": "browser",
+      "surface": "PlaywrightAPI.expectNavigation",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 920
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 411
+        }
+      ],
+      "scopeNotes": "Independent adapter for the reference helper.",
+      "verification": "Point metadata and annotated screenshot exercised by surfaces E2E; expectNavigation requires its separate action/navigation scenario.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightAPI.frameLocator",
+      "domain": "browser",
+      "surface": "PlaywrightAPI.frameLocator",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 920
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightAPI.getByLabel",
+      "domain": "browser",
+      "surface": "PlaywrightAPI.getByLabel",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 920
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightAPI.getByPlaceholder",
+      "domain": "browser",
+      "surface": "PlaywrightAPI.getByPlaceholder",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 920
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightAPI.getByRole",
+      "domain": "browser",
+      "surface": "PlaywrightAPI.getByRole",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 920
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightAPI.getByTestId",
+      "domain": "browser",
+      "surface": "PlaywrightAPI.getByTestId",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 920
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightAPI.getByText",
+      "domain": "browser",
+      "surface": "PlaywrightAPI.getByText",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 920
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightAPI.locator",
+      "domain": "browser",
+      "surface": "PlaywrightAPI.locator",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 920
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightAPI.waitForEvent",
+      "domain": "browser",
+      "surface": "PlaywrightAPI.waitForEvent",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "unverified",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 920
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated API exists, but file-chooser and browser-native download transport were not positively exercised by this pass. Do not infer working downloads from media-file export.",
+      "verification": "Follow-up E2E: start wait before a fixture upload/download action, verify saved bytes or selected file and no dialog leak.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightAPI.waitForLoadState",
+      "domain": "browser",
+      "surface": "PlaywrightAPI.waitForLoadState",
+      "exposure": "portable browser",
+      "auditStatusBefore": "partial",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 920
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Supports the reference options object as well as the existing Playwright state argument; timeoutMs is mapped to timeout.",
+      "verification": "surfaces E2E calls the reference options shape.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightAPI.waitForTimeout",
+      "domain": "browser",
+      "surface": "PlaywrightAPI.waitForTimeout",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 920
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightAPI.waitForURL",
+      "domain": "browser",
+      "surface": "PlaywrightAPI.waitForURL",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 920
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightFrameLocator.frameLocator",
+      "domain": "browser",
+      "surface": "PlaywrightFrameLocator.frameLocator",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1115
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightFrameLocator.getByLabel",
+      "domain": "browser",
+      "surface": "PlaywrightFrameLocator.getByLabel",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1115
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightFrameLocator.getByPlaceholder",
+      "domain": "browser",
+      "surface": "PlaywrightFrameLocator.getByPlaceholder",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1115
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightFrameLocator.getByRole",
+      "domain": "browser",
+      "surface": "PlaywrightFrameLocator.getByRole",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1115
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightFrameLocator.getByTestId",
+      "domain": "browser",
+      "surface": "PlaywrightFrameLocator.getByTestId",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1115
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightFrameLocator.getByText",
+      "domain": "browser",
+      "surface": "PlaywrightFrameLocator.getByText",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1115
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightFrameLocator.locator",
+      "domain": "browser",
+      "surface": "PlaywrightFrameLocator.locator",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1115
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightLocator.all",
+      "domain": "browser",
+      "surface": "PlaywrightLocator.all",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1191
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightLocator.allTextContents",
+      "domain": "browser",
+      "surface": "PlaywrightLocator.allTextContents",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1191
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightLocator.and",
+      "domain": "browser",
+      "surface": "PlaywrightLocator.and",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1191
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightLocator.check",
+      "domain": "browser",
+      "surface": "PlaywrightLocator.check",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1191
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightLocator.click",
+      "domain": "browser",
+      "surface": "PlaywrightLocator.click",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1191
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightLocator.count",
+      "domain": "browser",
+      "surface": "PlaywrightLocator.count",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1191
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightLocator.dblclick",
+      "domain": "browser",
+      "surface": "PlaywrightLocator.dblclick",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1191
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightLocator.downloadMedia",
+      "domain": "browser",
+      "surface": "PlaywrightLocator.downloadMedia",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "partial",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1191
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 507
+        }
+      ],
+      "scopeNotes": "Saves selected media bytes under the artifact directory and emits its path. Native browser download-event integration is not established.",
+      "verification": "Coordinate media saving is verified byte-for-byte; locator variant follows the same saver but was not individually run.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightLocator.evaluate",
+      "domain": "browser",
+      "surface": "PlaywrightLocator.evaluate",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1191
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightLocator.evaluateAll",
+      "domain": "browser",
+      "surface": "PlaywrightLocator.evaluateAll",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1191
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightLocator.fill",
+      "domain": "browser",
+      "surface": "PlaywrightLocator.fill",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1191
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightLocator.filter",
+      "domain": "browser",
+      "surface": "PlaywrightLocator.filter",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1191
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightLocator.first",
+      "domain": "browser",
+      "surface": "PlaywrightLocator.first",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1191
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightLocator.getAttribute",
+      "domain": "browser",
+      "surface": "PlaywrightLocator.getAttribute",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1191
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightLocator.getByLabel",
+      "domain": "browser",
+      "surface": "PlaywrightLocator.getByLabel",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1191
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightLocator.getByPlaceholder",
+      "domain": "browser",
+      "surface": "PlaywrightLocator.getByPlaceholder",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1191
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightLocator.getByRole",
+      "domain": "browser",
+      "surface": "PlaywrightLocator.getByRole",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1191
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightLocator.getByTestId",
+      "domain": "browser",
+      "surface": "PlaywrightLocator.getByTestId",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1191
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightLocator.getByText",
+      "domain": "browser",
+      "surface": "PlaywrightLocator.getByText",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1191
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightLocator.innerText",
+      "domain": "browser",
+      "surface": "PlaywrightLocator.innerText",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1191
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightLocator.isEnabled",
+      "domain": "browser",
+      "surface": "PlaywrightLocator.isEnabled",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1191
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightLocator.isVisible",
+      "domain": "browser",
+      "surface": "PlaywrightLocator.isVisible",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1191
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightLocator.last",
+      "domain": "browser",
+      "surface": "PlaywrightLocator.last",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1191
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightLocator.locator",
+      "domain": "browser",
+      "surface": "PlaywrightLocator.locator",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1191
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightLocator.nth",
+      "domain": "browser",
+      "surface": "PlaywrightLocator.nth",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1191
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightLocator.or",
+      "domain": "browser",
+      "surface": "PlaywrightLocator.or",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1191
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightLocator.press",
+      "domain": "browser",
+      "surface": "PlaywrightLocator.press",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1191
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightLocator.pressSequentially",
+      "domain": "browser",
+      "surface": "PlaywrightLocator.pressSequentially",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1191
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightLocator.selectOption",
+      "domain": "browser",
+      "surface": "PlaywrightLocator.selectOption",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1191
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightLocator.setChecked",
+      "domain": "browser",
+      "surface": "PlaywrightLocator.setChecked",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1191
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightLocator.textContent",
+      "domain": "browser",
+      "surface": "PlaywrightLocator.textContent",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1191
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightLocator.type",
+      "domain": "browser",
+      "surface": "PlaywrightLocator.type",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1191
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightLocator.uncheck",
+      "domain": "browser",
+      "surface": "PlaywrightLocator.uncheck",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1191
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightLocator.waitFor",
+      "domain": "browser",
+      "surface": "PlaywrightLocator.waitFor",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1191
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated to installed Playwright through the guarded object bridge. This row is not individual runtime parity certification.",
+      "verification": "Existing browser E2E covers representative locators, saved objects, callbacks, frames, pause and reconnect. Most methods are API/source coverage only.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightDownload.path",
+      "domain": "browser",
+      "surface": "PlaywrightDownload.path",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "unverified",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1533
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated API exists, but file-chooser and browser-native download transport were not positively exercised by this pass. Do not infer working downloads from media-file export.",
+      "verification": "Follow-up E2E: start wait before a fixture upload/download action, verify saved bytes or selected file and no dialog leak.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightFileChooser.isMultiple",
+      "domain": "browser",
+      "surface": "PlaywrightFileChooser.isMultiple",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "unverified",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1546
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated API exists, but file-chooser and browser-native download transport were not positively exercised by this pass. Do not infer working downloads from media-file export.",
+      "verification": "Follow-up E2E: start wait before a fixture upload/download action, verify saved bytes or selected file and no dialog leak.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PlaywrightFileChooser.setFiles",
+      "domain": "browser",
+      "surface": "PlaywrightFileChooser.setFiles",
+      "exposure": "portable browser",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "unverified",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1546
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 170
+        }
+      ],
+      "scopeNotes": "Delegated API exists, but file-chooser and browser-native download transport were not positively exercised by this pass. Do not infer working downloads from media-file export.",
+      "verification": "Follow-up E2E: start wait before a fixture upload/download action, verify saved bytes or selected file and no dialog leak.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-TabClipboardAPI.read",
+      "domain": "browser",
+      "surface": "TabClipboardAPI.read",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1572
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Independent implementation of the portable reference surface.",
+      "verification": "e2e:surfaces exercises the family; specific edge methods are not all individually exercised.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-TabClipboardAPI.readText",
+      "domain": "browser",
+      "surface": "TabClipboardAPI.readText",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1572
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Independent implementation of the portable reference surface.",
+      "verification": "e2e:surfaces exercises the family; specific edge methods are not all individually exercised.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-TabClipboardAPI.write",
+      "domain": "browser",
+      "surface": "TabClipboardAPI.write",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1572
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Independent implementation of the portable reference surface.",
+      "verification": "e2e:surfaces exercises the family; specific edge methods are not all individually exercised.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-TabClipboardAPI.writeText",
+      "domain": "browser",
+      "surface": "TabClipboardAPI.writeText",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1572
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Independent implementation of the portable reference surface.",
+      "verification": "e2e:surfaces exercises the family; specific edge methods are not all individually exercised.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-TabDevAPI.logs",
+      "domain": "browser",
+      "surface": "TabDevAPI.logs",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1622
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Independent implementation of the portable reference surface.",
+      "verification": "e2e:surfaces exercises the family; specific edge methods are not all individually exercised.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-AlertDialog.type",
+      "domain": "browser",
+      "surface": "AlertDialog.type",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1638
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Independent implementation of the portable reference surface.",
+      "verification": "e2e:surfaces exercises the family; specific edge methods are not all individually exercised.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-AlertDialog.dismiss",
+      "domain": "browser",
+      "surface": "AlertDialog.dismiss",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1638
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Independent implementation of the portable reference surface.",
+      "verification": "e2e:surfaces exercises the family; specific edge methods are not all individually exercised.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-BeforeUnloadDialog.type",
+      "domain": "browser",
+      "surface": "BeforeUnloadDialog.type",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1662
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Independent implementation of the portable reference surface.",
+      "verification": "e2e:surfaces exercises the family; specific edge methods are not all individually exercised.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-BeforeUnloadDialog.dismiss",
+      "domain": "browser",
+      "surface": "BeforeUnloadDialog.dismiss",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1662
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Independent implementation of the portable reference surface.",
+      "verification": "e2e:surfaces exercises the family; specific edge methods are not all individually exercised.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-ConfirmDialog.type",
+      "domain": "browser",
+      "surface": "ConfirmDialog.type",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1686
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Independent implementation of the portable reference surface.",
+      "verification": "e2e:surfaces exercises the family; specific edge methods are not all individually exercised.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-ConfirmDialog.accept",
+      "domain": "browser",
+      "surface": "ConfirmDialog.accept",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1686
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Independent implementation of the portable reference surface.",
+      "verification": "e2e:surfaces exercises the family; specific edge methods are not all individually exercised.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-ConfirmDialog.dismiss",
+      "domain": "browser",
+      "surface": "ConfirmDialog.dismiss",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1686
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Independent implementation of the portable reference surface.",
+      "verification": "e2e:surfaces exercises the family; specific edge methods are not all individually exercised.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-Documentation.get",
+      "domain": "browser",
+      "surface": "Documentation.get",
+      "exposure": "portable browser",
+      "auditStatusBefore": "partial",
+      "auditStatusAfter": "partial",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1721
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/cua.ts",
+          "line": 384
+        }
+      ],
+      "scopeNotes": "The public cua facade supplies documentation text and redisplay. The underlying browser agent named-document catalog is not cloned.",
+      "verification": "Documentation emits in normal getBrowser/getTab flows.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PromptDialog.type",
+      "domain": "browser",
+      "surface": "PromptDialog.type",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1734
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Independent implementation of the portable reference surface.",
+      "verification": "e2e:surfaces exercises the family; specific edge methods are not all individually exercised.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PromptDialog.accept",
+      "domain": "browser",
+      "surface": "PromptDialog.accept",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1734
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Independent implementation of the portable reference surface.",
+      "verification": "e2e:surfaces exercises the family; specific edge methods are not all individually exercised.",
+      "confidence": "high"
+    },
+    {
+      "id": "B-PromptDialog.dismiss",
+      "domain": "browser",
+      "surface": "PromptDialog.dismiss",
+      "exposure": "portable browser",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1734
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 73
+        }
+      ],
+      "scopeNotes": "Independent implementation of the portable reference surface.",
+      "verification": "e2e:surfaces exercises the family; specific edge methods are not all individually exercised.",
+      "confidence": "high"
+    },
+    {
+      "id": "R01",
+      "domain": "runtime",
+      "surface": "Persistent bindings / error survival",
+      "exposure": "portable or lower-level",
+      "auditStatusBefore": "partial",
+      "auditStatusAfter": "partial",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/node-repl/kernel.js",
+          "line": 169
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/repl-worker.ts",
+          "line": 82
+        }
+      ],
+      "scopeNotes": "Uses Node REPL semantics rather than the reference custom SourceTextModule compiler. Top-level lexical redeclaration and failed-cell binding semantics are not claimed identical.",
+      "verification": "See verification section in REPORT.md and the relevant E2E artifacts.",
+      "confidence": "high"
+    },
+    {
+      "id": "R02",
+      "domain": "runtime",
+      "surface": "Separate user evaluator and computer-use service",
+      "exposure": "portable or lower-level",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/node-repl/trusted-worker.js",
+          "line": 23
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/repl.ts",
+          "line": 41
+        }
+      ],
+      "scopeNotes": "Two supervised processes; browser/native bindings and endpoint tokens live in the service. Arbitrary Node code remains unsandboxed.",
+      "verification": "See verification section in REPORT.md and the relevant E2E artifacts.",
+      "confidence": "high"
+    },
+    {
+      "id": "R03",
+      "domain": "runtime",
+      "surface": "Originating execution identity",
+      "exposure": "portable or lower-level",
+      "auditStatusBefore": "partial",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/node-repl/worker-runtime.js",
+          "line": 199
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/service-rpc.ts",
+          "line": 140
+        }
+      ],
+      "scopeNotes": "Client and parent reject expired-cell actions; service also checks active execution. Stored bindings can be used by a new active cell.",
+      "verification": "See verification section in REPORT.md and the relevant E2E artifacts.",
+      "confidence": "high"
+    },
+    {
+      "id": "R04",
+      "domain": "runtime",
+      "surface": "Drain issued calls before successful completion",
+      "exposure": "portable or lower-level",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/node-repl/kernel.js",
+          "line": 1754
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/service-rpc.ts",
+          "line": 359
+        }
+      ],
+      "scopeNotes": "Tracks remote calls and image emissions, including unawaited calls. Timers that have not issued an operation are not held open indefinitely.",
+      "verification": "See verification section in REPORT.md and the relevant E2E artifacts.",
+      "confidence": "high"
+    },
+    {
+      "id": "R05",
+      "domain": "runtime",
+      "surface": "Drain issued calls on an exception",
+      "exposure": "portable or lower-level",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/node-repl/kernel.js",
+          "line": 1770
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/repl-worker.ts",
+          "line": 251
+        }
+      ],
+      "scopeNotes": "Error completion waits for issued bridge work. Timeout still terminates processes with an explicitly uncertain action outcome.",
+      "verification": "See verification section in REPORT.md and the relevant E2E artifacts.",
+      "confidence": "high"
+    },
+    {
+      "id": "R06",
+      "domain": "runtime",
+      "surface": "Observed versus ignored operation errors",
+      "exposure": "portable or lower-level",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/node-repl/worker-runtime.js",
+          "line": 45
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/service-rpc.ts",
+          "line": 220
+        }
+      ],
+      "scopeNotes": "Caught operation errors stay caught; ignored errors make the cell fail.",
+      "verification": "See verification section in REPORT.md and the relevant E2E artifacts.",
+      "confidence": "high"
+    },
+    {
+      "id": "R07",
+      "domain": "runtime",
+      "surface": "Promise-valued image emission",
+      "exposure": "portable or lower-level",
+      "auditStatusBefore": "partial",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/node-repl/worker-runtime.js",
+          "line": 274
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/repl-worker.ts",
+          "line": 153
+        }
+      ],
+      "scopeNotes": "Bytes cross realms; promise inputs and unawaited image output drain on both completion paths. Existing stricter image validation is retained.",
+      "verification": "See verification section in REPORT.md and the relevant E2E artifacts.",
+      "confidence": "high"
+    },
+    {
+      "id": "R08",
+      "domain": "runtime",
+      "surface": "Output item identity / replacement",
+      "exposure": "portable or lower-level",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/node-repl/worker-runtime.js",
+          "line": 250
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/repl-worker.ts",
+          "line": 19
+        }
+      ],
+      "scopeNotes": "The last write to an item ID replaces that item in this cell; empty IDs are rejected.",
+      "verification": "See verification section in REPORT.md and the relevant E2E artifacts.",
+      "confidence": "high"
+    },
+    {
+      "id": "R09",
+      "domain": "runtime",
+      "surface": "Runtime cwd/env/home/tmp metadata",
+      "exposure": "portable or lower-level",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/node-repl/worker-runtime.js",
+          "line": 235
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/repl-worker.ts",
+          "line": 113
+        }
+      ],
+      "scopeNotes": "Exposes sanitized metadata; requestMeta is null without a host metadata adapter.",
+      "verification": "See verification section in REPORT.md and the relevant E2E artifacts.",
+      "confidence": "high"
+    },
+    {
+      "id": "R10",
+      "domain": "runtime",
+      "surface": "Synchronous event metadata and callback origin",
+      "exposure": "portable or lower-level",
+      "auditStatusBefore": "partial",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/node-repl/kernel.js",
+          "line": 1686
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/service-worker.ts",
+          "line": 84
+        }
+      ],
+      "scopeNotes": "Remote Request/Response/ConsoleMessage scalar getters preserve callback usage. Calls made from expired callbacks are refused.",
+      "verification": "See verification section in REPORT.md and the relevant E2E artifacts.",
+      "confidence": "high"
+    },
+    {
+      "id": "R11",
+      "domain": "runtime",
+      "surface": "Reset / timeout supervision",
+      "exposure": "portable or lower-level",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/node-repl/kernel.js",
+          "line": 1854
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/repl.ts",
+          "line": 239
+        }
+      ],
+      "scopeNotes": "Reset and timeout terminate evaluator and service, without replay. Native requests already dispatched can have uncertain outcomes.",
+      "verification": "See verification section in REPORT.md and the relevant E2E artifacts.",
+      "confidence": "high"
+    },
+    {
+      "id": "R12",
+      "domain": "runtime",
+      "surface": "Trusted host configuration / authenticated fetch / elicitation",
+      "exposure": "host-dependent",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/node-repl/privileged-node-repl.js",
+          "line": 57
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/repl.ts",
+          "line": 32
+        }
+      ],
+      "scopeNotes": "Codex host authority, credential forwarding, approval UI and suspended timeout hooks are not portable dependencies.",
+      "verification": "See verification section in REPORT.md and the relevant E2E artifacts.",
+      "confidence": "high"
+    },
+    {
+      "id": "R13",
+      "domain": "runtime",
+      "surface": "Optional audio emission",
+      "exposure": "host-dependent",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/node-repl/worker-runtime.js",
+          "line": 295
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/repl-worker.ts",
+          "line": 145
+        }
+      ],
+      "scopeNotes": "Reference emitAudio is feature-gated. This pass does not record audio or claim audio support.",
+      "verification": "See verification section in REPORT.md and the relevant E2E artifacts.",
+      "confidence": "high"
+    },
+    {
+      "id": "D01",
+      "domain": "native",
+      "surface": "App inventory and canonical identity",
+      "exposure": "portable or lower-level",
+      "auditStatusBefore": "partial",
+      "auditStatusAfter": "partial",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/sky/dist/project/cua/sky_js/src/targets/mac/client.d.ts",
+          "line": 4
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "native/Worker.swift",
+          "line": 104
+        }
+      ],
+      "scopeNotes": "Name/path/bundle/PID resolution is present. lastUsedDate/useCount ranking and app-specific instructions are not reproduced.",
+      "verification": "See verification section in REPORT.md and the relevant E2E artifacts.",
+      "confidence": "high"
+    },
+    {
+      "id": "D02",
+      "domain": "native",
+      "surface": "Paired state and screenshot",
+      "exposure": "portable or lower-level",
+      "auditStatusBefore": "partial",
+      "auditStatusAfter": "partial",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/cua/dist/lib/js/oai_js_cua/src/tinysky_alt/bind_mac_app.js",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/cua.ts",
+          "line": 135
+        }
+      ],
+      "scopeNotes": "Reference uses one get_app_state result; standalone gets AX state and screenshot through separate observations. A changing UI can produce a mismatched pair.",
+      "verification": "See verification section in REPORT.md and the relevant E2E artifacts.",
+      "confidence": "high"
+    },
+    {
+      "id": "D03",
+      "domain": "native",
+      "surface": "Shared native action facade",
+      "exposure": "portable or lower-level",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "partial",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/cua/dist/lib/js/oai_js_cua/src/tinysky_alt/types.d.ts",
+          "line": 75
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/cua.ts",
+          "line": 57
+        }
+      ],
+      "scopeNotes": "All shared actions exist. Timing, parameter contracts and app-specific behavior are not universally identical.",
+      "verification": "See verification section in REPORT.md and the relevant E2E artifacts.",
+      "confidence": "high"
+    },
+    {
+      "id": "D04",
+      "domain": "native",
+      "surface": "Hold-duration validation",
+      "exposure": "portable or lower-level",
+      "auditStatusBefore": "partial",
+      "auditStatusAfter": "partial",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/cua/dist/lib/js/oai_js_cua/src/tinysky_alt/types.d.ts",
+          "line": 37
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "native/Worker.swift",
+          "line": 276
+        }
+      ],
+      "scopeNotes": "Reference caps mac/browser holds at 30000 safe-integer ms; current standalone contracts permit a wider range. Audit finding, unchanged in this browser/runtime pass.",
+      "verification": "See verification section in REPORT.md and the relevant E2E artifacts.",
+      "confidence": "high"
+    },
+    {
+      "id": "D05",
+      "domain": "native",
+      "surface": "Physical user intervention / requery debounce",
+      "exposure": "portable or lower-level",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "missing",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/1000a88b8.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/cua.ts",
+          "line": 208
+        }
+      ],
+      "scopeNotes": "Reference tracks user-interruption reasons, debounce and required requery. Manual Pause/Stop and stale-target checks do not establish the same behavior.",
+      "verification": "See verification section in REPORT.md and the relevant E2E artifacts.",
+      "confidence": "high"
+    },
+    {
+      "id": "D06",
+      "domain": "native",
+      "surface": "Clear intervention after fresh state",
+      "exposure": "portable or lower-level",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "missing",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/1000a9288.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "native/Worker.swift",
+          "line": 168
+        }
+      ],
+      "scopeNotes": "Reference clears only after state requery and debounce expiry. Requires a controlled physical-input E2E before a portable implementation.",
+      "verification": "See verification section in REPORT.md and the relevant E2E artifacts.",
+      "confidence": "high"
+    },
+    {
+      "id": "D07",
+      "domain": "native",
+      "surface": "Pasteboard read acknowledgement",
+      "exposure": "portable or lower-level",
+      "auditStatusBefore": "partial",
+      "auditStatusAfter": "partial",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/1001c3480.c",
+          "line": 108
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "native/Worker.swift",
+          "line": 471
+        }
+      ],
+      "scopeNotes": "Reference lazy pasteboard provider observes actual data reads and failure. Standalone paste uses AX insertion or foreground paste with restoration; it has no equivalent provider acknowledgement.",
+      "verification": "See verification section in REPORT.md and the relevant E2E artifacts.",
+      "confidence": "high"
+    },
+    {
+      "id": "D08",
+      "domain": "native",
+      "surface": "UI settling and serial paste queue",
+      "exposure": "portable or lower-level",
+      "auditStatusBefore": "partial",
+      "auditStatusAfter": "partial",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/1007058fc.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "native/Worker.swift",
+          "line": 649
+        }
+      ],
+      "scopeNotes": "Reference combines notification-aware settling and async serial queues. Standalone action lock and local waits are not proven equivalent.",
+      "verification": "See verification section in REPORT.md and the relevant E2E artifacts.",
+      "confidence": "high"
+    },
+    {
+      "id": "D09",
+      "domain": "native",
+      "surface": "Per-app policy / persistent approvals",
+      "exposure": "host-dependent",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/sky/dist/project/cua/sky_js/src/targets/mac/computer-use-policy.js",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "native/Permissions.swift",
+          "line": 1
+        }
+      ],
+      "scopeNotes": "Reference allowed/denied/forbidden policy and host elicitation are distinct from macOS TCC. Standalone uses OS permissions and operator Pause/Stop; no Codex approvals are copied.",
+      "verification": "See verification section in REPORT.md and the relevant E2E artifacts.",
+      "confidence": "high"
+    },
+    {
+      "id": "D10",
+      "domain": "native",
+      "surface": "Optional system audio recording",
+      "exposure": "host-dependent",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/sky/dist/project/cua/sky_js/src/targets/mac/create_client.js",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "native/Capture.swift",
+          "line": 1
+        }
+      ],
+      "scopeNotes": "Reference audio methods are gated by SKY_ENABLE_AUDIO. No recording was attempted.",
+      "verification": "See verification section in REPORT.md and the relevant E2E artifacts.",
+      "confidence": "high"
+    },
+    {
+      "id": "D11",
+      "domain": "native",
+      "surface": "Lock-screen guardian / unlock lease",
+      "exposure": "host-dependent",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/CUALockScreenGuardian/decompiled/bodies/1000049f4.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "native/Permissions.swift",
+          "line": 1
+        }
+      ],
+      "scopeNotes": "Guardian and authorization plugin were analyzed statically. No lock/unlock, authorization database or credentials were modified.",
+      "verification": "See verification section in REPORT.md and the relevant E2E artifacts.",
+      "confidence": "high"
+    },
+    {
+      "id": "D12",
+      "domain": "native",
+      "surface": "Independent signed transport and permissions UI",
+      "exposure": "portable or lower-level",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use Installer/decompiled/index.jsonl",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "native/Daemon.swift",
+          "line": 1
+        }
+      ],
+      "scopeNotes": "Standalone signed app and owner-scoped socket remain independent. Proprietary bootstrap/XPC/auth-plugin protocols are not runtime requirements.",
+      "verification": "See verification section in REPORT.md and the relevant E2E artifacts.",
+      "confidence": "high"
+    },
+    {
+      "id": "D13",
+      "domain": "native",
+      "surface": "AX tree, window capture, background input, feedback",
+      "exposure": "portable or lower-level",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/cua/dist/lib/js/oai_js_cua/src/tinysky_alt/types.d.ts",
+          "line": 75
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "native/Worker.swift",
+          "line": 168
+        }
+      ],
+      "scopeNotes": "Existing implementation and E2E cover native fixture input, screenshots, background delivery, redaction, feedback and cleanup. The reference extraction is not universal third-party-app runtime proof.",
+      "verification": "See verification section in REPORT.md and the relevant E2E artifacts.",
+      "confidence": "high"
+    },
+    {
+      "id": "D14",
+      "domain": "native",
+      "surface": "cua.computer lower-level methods",
+      "exposure": "portable or lower-level",
+      "auditStatusBefore": "partial",
+      "auditStatusAfter": "partial",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/sky/dist/project/cua/sky_js/src/targets/mac/create_client.js",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/cua.ts",
+          "line": 348
+        }
+      ],
+      "scopeNotes": "Reference exposes lower-level list_apps/get_app_state/action methods. Standalone exposes target and launch_app plus the richer bound App facade; low-level aliases are not all implemented.",
+      "verification": "See verification section in REPORT.md and the relevant E2E artifacts.",
+      "confidence": "high"
+    },
+    {
+      "id": "W01",
+      "domain": "browser transport",
+      "surface": "Multiple clients and execution context replay",
+      "exposure": "portable or lower-level",
+      "auditStatusBefore": "partial",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 920
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "extension/background.ts",
+          "line": 36
+        }
+      ],
+      "scopeNotes": "Replay valid context inventory to a new client, deduplicate by context identity, and discard cleared/destroyed contexts. Regression covers Pause/Resume and helper restart.",
+      "verification": "See verification section in REPORT.md and the relevant E2E artifacts.",
+      "confidence": "high"
+    },
+    {
+      "id": "W02",
+      "domain": "browser transport",
+      "surface": "Tab close protocol identity",
+      "exposure": "portable or lower-level",
+      "auditStatusBefore": "partial",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 398
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "extension/background.ts",
+          "line": 521
+        }
+      ],
+      "scopeNotes": "Close events use protocol target IDs and explicit detachment before destruction; fixes a hanging Page.close.",
+      "verification": "See verification section in REPORT.md and the relevant E2E artifacts.",
+      "confidence": "high"
+    },
+    {
+      "id": "W03",
+      "domain": "browser transport",
+      "surface": "Dialogs that block the triggering action",
+      "exposure": "portable or lower-level",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 420
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser.ts",
+          "line": 502
+        }
+      ],
+      "scopeNotes": "Return an explicit dialog_pending interruption; query and resolve the current dialog token in the next call without replaying the click.",
+      "verification": "See verification section in REPORT.md and the relevant E2E artifacts.",
+      "confidence": "high"
+    },
+    {
+      "id": "W04",
+      "domain": "browser transport",
+      "surface": "Background typed clipboard without focus",
+      "exposure": "portable or lower-level",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 1572
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "native/Clipboard.swift",
+          "line": 30
+        }
+      ],
+      "scopeNotes": "Native AppKit helper after selected-tab authorization and Pause check. Supports typed text/binary representations and original UTI preservation. E2E restored the original clipboard.",
+      "verification": "See verification section in REPORT.md and the relevant E2E artifacts.",
+      "confidence": "high"
+    },
+    {
+      "id": "W05",
+      "domain": "browser transport",
+      "surface": "Bounded DOM/log/event snapshots",
+      "exposure": "portable or lower-level",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "added",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 827
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "extension/surfaces.ts",
+          "line": 36
+        }
+      ],
+      "scopeNotes": "DOM generations prevent reused node IDs; logs/events have bounded buffers; events expose cursor/truncation. Existing user tabs remain explicit claims.",
+      "verification": "See verification section in REPORT.md and the relevant E2E artifacts.",
+      "confidence": "high"
+    },
+    {
+      "id": "W06",
+      "domain": "browser transport",
+      "surface": "Optional capabilities and host providers",
+      "exposure": "portable or lower-level",
+      "auditStatusBefore": "missing",
+      "auditStatusAfter": "partial",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/reference/packages/browser-desktop/environment-docs/codex-app/api.json",
+          "line": 88
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/browser-surfaces.ts",
+          "line": 263
+        }
+      ],
+      "scopeNotes": "Only available local capabilities are advertised. IAB, MCP Apps, tab mentions, browser-auth, WebMCP, bot-detection and asset catalog integrations are not claimed.",
+      "verification": "See verification section in REPORT.md and the relevant E2E artifacts.",
+      "confidence": "high"
+    },
+    {
+      "id": "IPC-ListApps-10015240c",
+      "domain": "native IPC",
+      "surface": "ListApps",
+      "exposure": "lower-level native IPC",
+      "auditStatusBefore": "partial",
+      "auditStatusAfter": "partial",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/10015240c.c",
+          "line": 1
+        },
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled-code/bodies/10015246c.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "native/Worker.swift",
+          "line": 793
+        }
+      ],
+      "scopeNotes": "Independent implementation has a related facade; the original IPC wire protocol is not cloned.",
+      "verification": "Static native call-path coverage; no runtime execution of host-adjacent requests.",
+      "confidence": "high"
+    },
+    {
+      "id": "IPC-StartAudioRecording-100152574",
+      "domain": "native IPC",
+      "surface": "StartAudioRecording",
+      "exposure": "feature-gated native audio",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/100152574.c",
+          "line": 1
+        },
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled-code/bodies/100152590.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [],
+      "scopeNotes": "Audio wrapper exists behind SKY_ENABLE_AUDIO. Not enabled or probed.",
+      "verification": "Static native call-path coverage; no runtime execution of host-adjacent requests.",
+      "confidence": "high"
+    },
+    {
+      "id": "IPC-StopAudioRecording-1001527c4",
+      "domain": "native IPC",
+      "surface": "StopAudioRecording",
+      "exposure": "feature-gated native audio",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/1001527c4.c",
+          "line": 1
+        },
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled-code/bodies/100152824.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [],
+      "scopeNotes": "Audio wrapper exists behind SKY_ENABLE_AUDIO. Not enabled or probed.",
+      "verification": "Static native call-path coverage; no runtime execution of host-adjacent requests.",
+      "confidence": "high"
+    },
+    {
+      "id": "IPC-FrontmostWindow-100152aec",
+      "domain": "native IPC",
+      "surface": "FrontmostWindow",
+      "exposure": "lower-level native IPC",
+      "auditStatusBefore": "partial",
+      "auditStatusAfter": "partial",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/100152aec.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "native/Worker.swift",
+          "line": 793
+        }
+      ],
+      "scopeNotes": "Independent implementation has a related facade; the original IPC wire protocol is not cloned.",
+      "verification": "Static native call-path coverage; no runtime execution of host-adjacent requests.",
+      "confidence": "high"
+    },
+    {
+      "id": "IPC-AppStart-100152bc4",
+      "domain": "native IPC",
+      "surface": "AppStart",
+      "exposure": "lower-level native IPC",
+      "auditStatusBefore": "partial",
+      "auditStatusAfter": "partial",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/100152bc4.c",
+          "line": 1
+        },
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled-code/bodies/100152c2c.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "native/Worker.swift",
+          "line": 793
+        }
+      ],
+      "scopeNotes": "Independent implementation has a related facade; the original IPC wire protocol is not cloned.",
+      "verification": "Static native call-path coverage; no runtime execution of host-adjacent requests.",
+      "confidence": "high"
+    },
+    {
+      "id": "IPC-AppStop-1001536cc",
+      "domain": "native IPC",
+      "surface": "AppStop",
+      "exposure": "lower-level native IPC",
+      "auditStatusBefore": "partial",
+      "auditStatusAfter": "partial",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/1001536cc.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "native/Worker.swift",
+          "line": 793
+        }
+      ],
+      "scopeNotes": "Independent implementation has a related facade; the original IPC wire protocol is not cloned.",
+      "verification": "Static native call-path coverage; no runtime execution of host-adjacent requests.",
+      "confidence": "high"
+    },
+    {
+      "id": "IPC-AppModify-100153810",
+      "domain": "native IPC",
+      "surface": "AppModify",
+      "exposure": "lower-level native IPC",
+      "auditStatusBefore": "partial",
+      "auditStatusAfter": "partial",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/100153810.c",
+          "line": 1
+        },
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled-code/bodies/100153870.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "native/Worker.swift",
+          "line": 793
+        }
+      ],
+      "scopeNotes": "Independent implementation has a related facade; the original IPC wire protocol is not cloned.",
+      "verification": "Static native call-path coverage; no runtime execution of host-adjacent requests.",
+      "confidence": "high"
+    },
+    {
+      "id": "IPC-AppPerformAction-100154d90",
+      "domain": "native IPC",
+      "surface": "AppPerformAction",
+      "exposure": "lower-level native IPC",
+      "auditStatusBefore": "partial",
+      "auditStatusAfter": "partial",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/100154d90.c",
+          "line": 1
+        },
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled-code/bodies/100154dec.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "native/Worker.swift",
+          "line": 793
+        }
+      ],
+      "scopeNotes": "Independent implementation has a related facade; the original IPC wire protocol is not cloned.",
+      "verification": "Static native call-path coverage; no runtime execution of host-adjacent requests.",
+      "confidence": "high"
+    },
+    {
+      "id": "IPC-AppGetSkyshot-10015d598",
+      "domain": "native IPC",
+      "surface": "AppGetSkyshot",
+      "exposure": "lower-level native IPC",
+      "auditStatusBefore": "partial",
+      "auditStatusAfter": "partial",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/10015d598.c",
+          "line": 1
+        },
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled-code/bodies/10015d608.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "native/Worker.swift",
+          "line": 793
+        }
+      ],
+      "scopeNotes": "Independent implementation has a related facade; the original IPC wire protocol is not cloned.",
+      "verification": "Static native call-path coverage; no runtime execution of host-adjacent requests.",
+      "confidence": "high"
+    },
+    {
+      "id": "IPC-AppStartCapture-10015e608",
+      "domain": "native IPC",
+      "surface": "AppStartCapture",
+      "exposure": "lower-level native IPC",
+      "auditStatusBefore": "partial",
+      "auditStatusAfter": "partial",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/10015e608.c",
+          "line": 1
+        },
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled-code/bodies/10015e66c.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "native/Worker.swift",
+          "line": 793
+        }
+      ],
+      "scopeNotes": "Independent implementation has a related facade; the original IPC wire protocol is not cloned.",
+      "verification": "Static native call-path coverage; no runtime execution of host-adjacent requests.",
+      "confidence": "high"
+    },
+    {
+      "id": "IPC-AppNextCaptureUpdate-100164228",
+      "domain": "native IPC",
+      "surface": "AppNextCaptureUpdate",
+      "exposure": "lower-level native IPC",
+      "auditStatusBefore": "partial",
+      "auditStatusAfter": "partial",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/100164228.c",
+          "line": 1
+        },
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled-code/bodies/100164244.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "native/Worker.swift",
+          "line": 793
+        }
+      ],
+      "scopeNotes": "Independent implementation has a related facade; the original IPC wire protocol is not cloned.",
+      "verification": "Static native call-path coverage; no runtime execution of host-adjacent requests.",
+      "confidence": "high"
+    },
+    {
+      "id": "IPC-CodexTurnEnded-100164490",
+      "domain": "native IPC",
+      "surface": "CodexTurnEnded",
+      "exposure": "lower-level native IPC",
+      "auditStatusBefore": "present",
+      "auditStatusAfter": "present",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/100164490.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "src/server.ts",
+          "line": 101
+        }
+      ],
+      "scopeNotes": "Portable explicit turn-ended cleanup is implemented; generic MCP has no automatic conversation-end notification.",
+      "verification": "Static native call-path coverage; no runtime execution of host-adjacent requests.",
+      "confidence": "high"
+    },
+    {
+      "id": "IPC-CodexStatusItemMenuState-1001644bc",
+      "domain": "native IPC",
+      "surface": "CodexStatusItemMenuState",
+      "exposure": "lower-level native IPC",
+      "auditStatusBefore": "partial",
+      "auditStatusAfter": "partial",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/1001644bc.c",
+          "line": 1
+        },
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled-code/bodies/1001644d0.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [
+        {
+          "path": "native/Worker.swift",
+          "line": 793
+        }
+      ],
+      "scopeNotes": "Independent implementation has a related facade; the original IPC wire protocol is not cloned.",
+      "verification": "Static native call-path coverage; no runtime execution of host-adjacent requests.",
+      "confidence": "high"
+    },
+    {
+      "id": "IPC-EventStreamStart-1001659e8",
+      "domain": "native IPC",
+      "surface": "EventStreamStart",
+      "exposure": "host-adjacent service",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/1001659e8.c",
+          "line": 1
+        },
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled-code/bodies/100165a00.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [],
+      "scopeNotes": "Present in the shipped native binary but not exposed by the public portable cua computer facade. Static analysis only; no user calendar, messages, screen-history or event recording was accessed.",
+      "verification": "Static native call-path coverage; no runtime execution of host-adjacent requests.",
+      "confidence": "high"
+    },
+    {
+      "id": "IPC-EventStreamStatus-100165d4c",
+      "domain": "native IPC",
+      "surface": "EventStreamStatus",
+      "exposure": "host-adjacent service",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/100165d4c.c",
+          "line": 1
+        },
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled-code/bodies/100165d64.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [],
+      "scopeNotes": "Present in the shipped native binary but not exposed by the public portable cua computer facade. Static analysis only; no user calendar, messages, screen-history or event recording was accessed.",
+      "verification": "Static native call-path coverage; no runtime execution of host-adjacent requests.",
+      "confidence": "high"
+    },
+    {
+      "id": "IPC-EventStreamStop-100166224",
+      "domain": "native IPC",
+      "surface": "EventStreamStop",
+      "exposure": "host-adjacent service",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/100166224.c",
+          "line": 1
+        },
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled-code/bodies/100166240.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [],
+      "scopeNotes": "Present in the shipped native binary but not exposed by the public portable cua computer facade. Static analysis only; no user calendar, messages, screen-history or event recording was accessed.",
+      "verification": "Static native call-path coverage; no runtime execution of host-adjacent requests.",
+      "confidence": "high"
+    },
+    {
+      "id": "IPC-SkysightStart-100166728",
+      "domain": "native IPC",
+      "surface": "SkysightStart",
+      "exposure": "host-adjacent service",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/100166728.c",
+          "line": 1
+        },
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled-code/bodies/100166740.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [],
+      "scopeNotes": "Present in the shipped native binary but not exposed by the public portable cua computer facade. Static analysis only; no user calendar, messages, screen-history or event recording was accessed.",
+      "verification": "Static native call-path coverage; no runtime execution of host-adjacent requests.",
+      "confidence": "high"
+    },
+    {
+      "id": "IPC-SkysightStatus-100166c30",
+      "domain": "native IPC",
+      "surface": "SkysightStatus",
+      "exposure": "host-adjacent service",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/100166c30.c",
+          "line": 1
+        },
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled-code/bodies/100166c48.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [],
+      "scopeNotes": "Present in the shipped native binary but not exposed by the public portable cua computer facade. Static analysis only; no user calendar, messages, screen-history or event recording was accessed.",
+      "verification": "Static native call-path coverage; no runtime execution of host-adjacent requests.",
+      "confidence": "high"
+    },
+    {
+      "id": "IPC-SkysightStop-100167108",
+      "domain": "native IPC",
+      "surface": "SkysightStop",
+      "exposure": "host-adjacent service",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/100167108.c",
+          "line": 1
+        },
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled-code/bodies/100167120.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [],
+      "scopeNotes": "Present in the shipped native binary but not exposed by the public portable cua computer facade. Static analysis only; no user calendar, messages, screen-history or event recording was accessed.",
+      "verification": "Static native call-path coverage; no runtime execution of host-adjacent requests.",
+      "confidence": "high"
+    },
+    {
+      "id": "IPC-SkysightPause-1001675e8",
+      "domain": "native IPC",
+      "surface": "SkysightPause",
+      "exposure": "host-adjacent service",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/1001675e8.c",
+          "line": 1
+        },
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled-code/bodies/1001676d0.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [],
+      "scopeNotes": "Present in the shipped native binary but not exposed by the public portable cua computer facade. Static analysis only; no user calendar, messages, screen-history or event recording was accessed.",
+      "verification": "Static native call-path coverage; no runtime execution of host-adjacent requests.",
+      "confidence": "high"
+    },
+    {
+      "id": "IPC-SkysightResume-1001683c8",
+      "domain": "native IPC",
+      "surface": "SkysightResume",
+      "exposure": "host-adjacent service",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/1001683c8.c",
+          "line": 1
+        },
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled-code/bodies/1001683e0.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [],
+      "scopeNotes": "Present in the shipped native binary but not exposed by the public portable cua computer facade. Static analysis only; no user calendar, messages, screen-history or event recording was accessed.",
+      "verification": "Static native call-path coverage; no runtime execution of host-adjacent requests.",
+      "confidence": "high"
+    },
+    {
+      "id": "IPC-SkysightGetSettings-1001688d0",
+      "domain": "native IPC",
+      "surface": "SkysightGetSettings",
+      "exposure": "host-adjacent service",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/1001688d0.c",
+          "line": 1
+        },
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled-code/bodies/100168928.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [],
+      "scopeNotes": "Present in the shipped native binary but not exposed by the public portable cua computer facade. Static analysis only; no user calendar, messages, screen-history or event recording was accessed.",
+      "verification": "Static native call-path coverage; no runtime execution of host-adjacent requests.",
+      "confidence": "high"
+    },
+    {
+      "id": "IPC-SkysightUpdateSettings-100168a7c",
+      "domain": "native IPC",
+      "surface": "SkysightUpdateSettings",
+      "exposure": "host-adjacent service",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/100168a7c.c",
+          "line": 1
+        },
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled-code/bodies/100170f34.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [],
+      "scopeNotes": "Present in the shipped native binary but not exposed by the public portable cua computer facade. Static analysis only; no user calendar, messages, screen-history or event recording was accessed.",
+      "verification": "Static native call-path coverage; no runtime execution of host-adjacent requests.",
+      "confidence": "high"
+    },
+    {
+      "id": "IPC-SkysightUpdateObservationPolicy-100168b8c",
+      "domain": "native IPC",
+      "surface": "SkysightUpdateObservationPolicy",
+      "exposure": "host-adjacent service",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/100168b8c.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [],
+      "scopeNotes": "Present in the shipped native binary but not exposed by the public portable cua computer facade. Static analysis only; no user calendar, messages, screen-history or event recording was accessed.",
+      "verification": "Static native call-path coverage; no runtime execution of host-adjacent requests.",
+      "confidence": "high"
+    },
+    {
+      "id": "IPC-SkysightClearHistory-100168ccc",
+      "domain": "native IPC",
+      "surface": "SkysightClearHistory",
+      "exposure": "host-adjacent service",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/100168ccc.c",
+          "line": 1
+        },
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled-code/bodies/100168e2c.c",
+          "line": 1
+        },
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled-code/bodies/100dac9ac.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [],
+      "scopeNotes": "Present in the shipped native binary but not exposed by the public portable cua computer facade. Static analysis only; no user calendar, messages, screen-history or event recording was accessed.",
+      "verification": "Static native call-path coverage; no runtime execution of host-adjacent requests.",
+      "confidence": "high"
+    },
+    {
+      "id": "IPC-CalendarListCalendars-100169cb8",
+      "domain": "native IPC",
+      "surface": "CalendarListCalendars",
+      "exposure": "host-adjacent service",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/100169cb8.c",
+          "line": 1
+        },
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled-code/bodies/100170bc8.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [],
+      "scopeNotes": "Present in the shipped native binary but not exposed by the public portable cua computer facade. Static analysis only; no user calendar, messages, screen-history or event recording was accessed.",
+      "verification": "Static native call-path coverage; no runtime execution of host-adjacent requests.",
+      "confidence": "high"
+    },
+    {
+      "id": "IPC-CalendarListEvents-100169d6c",
+      "domain": "native IPC",
+      "surface": "CalendarListEvents",
+      "exposure": "host-adjacent service",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/100169d6c.c",
+          "line": 1
+        },
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled-code/bodies/100169dc4.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [],
+      "scopeNotes": "Present in the shipped native binary but not exposed by the public portable cua computer facade. Static analysis only; no user calendar, messages, screen-history or event recording was accessed.",
+      "verification": "Static native call-path coverage; no runtime execution of host-adjacent requests.",
+      "confidence": "high"
+    },
+    {
+      "id": "IPC-CalendarGetEvent-100169ef0",
+      "domain": "native IPC",
+      "surface": "CalendarGetEvent",
+      "exposure": "host-adjacent service",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/100169ef0.c",
+          "line": 1
+        },
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled-code/bodies/100169f08.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [],
+      "scopeNotes": "Present in the shipped native binary but not exposed by the public portable cua computer facade. Static analysis only; no user calendar, messages, screen-history or event recording was accessed.",
+      "verification": "Static native call-path coverage; no runtime execution of host-adjacent requests.",
+      "confidence": "high"
+    },
+    {
+      "id": "IPC-CalendarCreateEvent-10016a0f0",
+      "domain": "native IPC",
+      "surface": "CalendarCreateEvent",
+      "exposure": "host-adjacent service",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/10016a0f0.c",
+          "line": 1
+        },
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled-code/bodies/10016a108.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [],
+      "scopeNotes": "Present in the shipped native binary but not exposed by the public portable cua computer facade. Static analysis only; no user calendar, messages, screen-history or event recording was accessed.",
+      "verification": "Static native call-path coverage; no runtime execution of host-adjacent requests.",
+      "confidence": "high"
+    },
+    {
+      "id": "IPC-CalendarUpdateEvent-10016a2bc",
+      "domain": "native IPC",
+      "surface": "CalendarUpdateEvent",
+      "exposure": "host-adjacent service",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/10016a2bc.c",
+          "line": 1
+        },
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled-code/bodies/10016a2d4.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [],
+      "scopeNotes": "Present in the shipped native binary but not exposed by the public portable cua computer facade. Static analysis only; no user calendar, messages, screen-history or event recording was accessed.",
+      "verification": "Static native call-path coverage; no runtime execution of host-adjacent requests.",
+      "confidence": "high"
+    },
+    {
+      "id": "IPC-CalendarDeleteEvent-10016a488",
+      "domain": "native IPC",
+      "surface": "CalendarDeleteEvent",
+      "exposure": "host-adjacent service",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/10016a488.c",
+          "line": 1
+        },
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled-code/bodies/1001700c8.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [],
+      "scopeNotes": "Present in the shipped native binary but not exposed by the public portable cua computer facade. Static analysis only; no user calendar, messages, screen-history or event recording was accessed.",
+      "verification": "Static native call-path coverage; no runtime execution of host-adjacent requests.",
+      "confidence": "high"
+    },
+    {
+      "id": "IPC-MessagesFindChats-10016a538",
+      "domain": "native IPC",
+      "surface": "MessagesFindChats",
+      "exposure": "host-adjacent service",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/10016a538.c",
+          "line": 1
+        },
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled-code/bodies/10016fb20.c",
+          "line": 1
+        },
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled-code/bodies/10016a590.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [],
+      "scopeNotes": "Present in the shipped native binary but not exposed by the public portable cua computer facade. Static analysis only; no user calendar, messages, screen-history or event recording was accessed.",
+      "verification": "Static native call-path coverage; no runtime execution of host-adjacent requests.",
+      "confidence": "high"
+    },
+    {
+      "id": "IPC-MessagesSearchChats-10016a6c8",
+      "domain": "native IPC",
+      "surface": "MessagesSearchChats",
+      "exposure": "host-adjacent service",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/10016a6c8.c",
+          "line": 1
+        },
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled-code/bodies/100170278.c",
+          "line": 1
+        },
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled-code/bodies/10016a740.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [],
+      "scopeNotes": "Present in the shipped native binary but not exposed by the public portable cua computer facade. Static analysis only; no user calendar, messages, screen-history or event recording was accessed.",
+      "verification": "Static native call-path coverage; no runtime execution of host-adjacent requests.",
+      "confidence": "high"
+    },
+    {
+      "id": "IPC-MessagesReadMessages-10016a880",
+      "domain": "native IPC",
+      "surface": "MessagesReadMessages",
+      "exposure": "host-adjacent service",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/10016a880.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [],
+      "scopeNotes": "Present in the shipped native binary but not exposed by the public portable cua computer facade. Static analysis only; no user calendar, messages, screen-history or event recording was accessed.",
+      "verification": "Static native call-path coverage; no runtime execution of host-adjacent requests.",
+      "confidence": "high"
+    },
+    {
+      "id": "IPC-MessagesSearchMessages-10016a99c",
+      "domain": "native IPC",
+      "surface": "MessagesSearchMessages",
+      "exposure": "host-adjacent service",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/10016a99c.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [],
+      "scopeNotes": "Present in the shipped native binary but not exposed by the public portable cua computer facade. Static analysis only; no user calendar, messages, screen-history or event recording was accessed.",
+      "verification": "Static native call-path coverage; no runtime execution of host-adjacent requests.",
+      "confidence": "high"
+    },
+    {
+      "id": "IPC-MessagesPrepareSend-10016aa64",
+      "domain": "native IPC",
+      "surface": "MessagesPrepareSend",
+      "exposure": "host-adjacent service",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/10016aa64.c",
+          "line": 1
+        },
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled-code/bodies/10016aa7c.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [],
+      "scopeNotes": "Present in the shipped native binary but not exposed by the public portable cua computer facade. Static analysis only; no user calendar, messages, screen-history or event recording was accessed.",
+      "verification": "Static native call-path coverage; no runtime execution of host-adjacent requests.",
+      "confidence": "high"
+    },
+    {
+      "id": "IPC-MessagesCommitSend-10016ac8c",
+      "domain": "native IPC",
+      "surface": "MessagesCommitSend",
+      "exposure": "host-adjacent service",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/10016ac8c.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [],
+      "scopeNotes": "Present in the shipped native binary but not exposed by the public portable cua computer facade. Static analysis only; no user calendar, messages, screen-history or event recording was accessed.",
+      "verification": "Static native call-path coverage; no runtime execution of host-adjacent requests.",
+      "confidence": "high"
+    },
+    {
+      "id": "IPC-MessagesCommitSend-10016ace4",
+      "domain": "native IPC",
+      "surface": "MessagesCommitSend",
+      "exposure": "host-adjacent service",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/10016ace4.c",
+          "line": 1
+        },
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled-code/bodies/10016ad00.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [],
+      "scopeNotes": "Present in the shipped native binary but not exposed by the public portable cua computer facade. Static analysis only; no user calendar, messages, screen-history or event recording was accessed.",
+      "verification": "Static native call-path coverage; no runtime execution of host-adjacent requests.",
+      "confidence": "high"
+    },
+    {
+      "id": "IPC-MessagesCountActivity-10016af5c",
+      "domain": "native IPC",
+      "surface": "MessagesCountActivity",
+      "exposure": "host-adjacent service",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/10016af5c.c",
+          "line": 1
+        },
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled-code/bodies/10016af74.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [],
+      "scopeNotes": "Present in the shipped native binary but not exposed by the public portable cua computer facade. Static analysis only; no user calendar, messages, screen-history or event recording was accessed.",
+      "verification": "Static native call-path coverage; no runtime execution of host-adjacent requests.",
+      "confidence": "high"
+    },
+    {
+      "id": "IPC-MessagesReadImage-10016b130",
+      "domain": "native IPC",
+      "surface": "MessagesReadImage",
+      "exposure": "host-adjacent service",
+      "auditStatusBefore": "outside-portable-scope",
+      "auditStatusAfter": "outside-portable-scope",
+      "reference": [
+        {
+          "path": "research/feature-audit-20261015/native/Codex Computer Use/decompiled/bodies/10016b130.c",
+          "line": 1
+        }
+      ],
+      "auditImplementation": [],
+      "scopeNotes": "Present in the shipped native binary but not exposed by the public portable cua computer facade. Static analysis only; no user calendar, messages, screen-history or event recording was accessed.",
+      "verification": "Static native call-path coverage; no runtime execution of host-adjacent requests.",
+      "confidence": "high"
+    }
+  ]
+}

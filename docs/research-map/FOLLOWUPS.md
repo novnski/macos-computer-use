@@ -1,0 +1,124 @@
+# Implementation follow-ups after the feature audit
+
+These entries supplement the frozen 220-feature ledger. They describe independent
+code and live checks performed on 2026-10-16, not changes to the reference binaries.
+Commands run from the repository root and produce repeatable local artifacts.
+
+## F-GATEWAY: persistent sessions through per-call stdio launchers
+
+`src/gateway.ts` supplies an opt-in stdio gateway for clients such as Executor
+that start a process for each tool invocation. `session_open` returns an explicit
+UUID, and every wrapped tool requires that `session_id`. A private Unix-domain
+socket connects short-lived proxies to a daemon holding one persistent MCP server
+per session. The socket is mode 0600 in a mode 0700 directory; there is no TCP
+listener. Direct Claude configuration continues to use `dist/server.js`.
+
+Each session has its own evaluator, computer-use service, bindings, native owner
+and browser task ID. Calls serialize within a session; separate sessions proceed
+independently. The gateway caps concurrent sessions at eight and expires idle
+sessions after eight hours by default. Unknown, closed, crashed or expired IDs
+fail. They never recreate a task or replay an uncertain action. Disconnected
+queued calls are discarded before dispatch. Closing/resetting one session leaves
+others available. `--status` and `--stop` inspect or stop the owned gateway daemon.
+
+Verification: `bun e2e/gateway.ts` starts a new stdio proxy per request and covers
+persistence, isolation, concurrency, reset, close, cancellation, upstream crash,
+capacity, expiry and daemon restart. `bun e2e/executor.ts` goes through the real
+Executor CLI for each call and overlaps two independent background browser tasks
+with a native fixture task. Earlier live MCP verification also retained a binding
+across three separate Executor `execute` calls. Session IDs are opaque owners,
+not a sandbox against arbitrary code running as the same macOS user.
+
+## F-CONCURRENCY-STOP: task ownership and per-app operator Stop
+
+Reference evidence in the pinned Computer Use service:
+
+| Selected address | Evidence read | Independent location |
+| --- | --- | --- |
+| `10006ef24`, `10006f000` | Controller initialization with application target/chat ID | `src/cua.ts`, `native/Worker.swift` |
+| `1000a74a8`, `1000a7658` | Active-instance inventory and locked lookup | `native/Feedback.swift`, `native/Daemon.swift` |
+| `1000a53f4`, `1000a540c`, `1000a5708` | End-by-user-request path and continuation | `native/Feedback.swift`, `src/browser-host.ts`, `extension/background.ts` |
+| `1000a534c` | Instance/controller deactivation | `native/Worker.swift`, `native/Capture.swift` |
+| `100083dd0` | Paste continuation using a shared async serial queue | `native/Worker.swift` (different mechanism; no equivalence claim) |
+
+The reference also has per-tab download leases and session-configuration locks in
+`formatted/chrome-extension/1.26.1005.11759_0/chunks/js-kernel-host-Biytnb6r.js`
+(around audit lines 14912 and 15120). These establish specific ownership and lock
+boundaries; they do not imply that every operation is independent or that every
+tab action is serialized. Search the retained snapshot if formatted paths change.
+
+In this implementation, native calls use per-connection observations and owner
+IDs; browser connections carry per-task IDs. `Feedback` records actual app PIDs,
+all owners and browser task IDs. The menu groups instances by bundle identity,
+shows their real app icons and provides **Stop using <app>**. Stop blocks the
+sessions already running when selected until they end; new tasks can use the app.
+Other apps remain usable. Stopping a row that represents multiple PIDs stops all
+of those PIDs. Global Pause/Resume and Stop all remain separate actions.
+
+The native worker checks the innermost active action, stops only the target's
+capture streams and invalidates its observations. The browser host checks target
+PID/task IDs before dispatch, closes affected connections and tells the extension
+to discard their ownership. The extension rechecks after asynchronous preparation,
+releases tracked held keys/buttons best-effort, restores activity feedback and
+refuses stopped clients. Already dispatched operations can have an uncertain
+outcome; no automatic replay occurs. Host stop polling is every 500 ms, with an
+additional check before commands. This is bounded cooperative cancellation, not
+an instantaneous rollback of an action already delivered to an app.
+
+Native input primitives still share an action lock: conflicting native input is
+refused with `action_busy`. Separate browser tabs can work alongside native tasks.
+Two agents editing the same field/tab are not promised conflict-free results.
+Clipboard use is a shared resource with restoration and serialization. Physical
+user intervention/requery debounce remains missing (`D05`, `D06`); manual Stop is
+a different control.
+
+Verification:
+
+```sh
+bun build e2e/target-stop.ts --target node --outfile build/target-stop.mjs --external playwright-core
+node build/target-stop.mjs
+bun e2e/setup-ui.ts live
+bun run e2e:browser
+bun e2e/executor.ts
+```
+
+The live targeted-Stop run `artifacts/target-stop-1792111054756/result.json`
+recorded 12 steps: actual menu press, two stopped browser owners, held Shift
+release, unchanged page click counts after refusal, a surviving Finder owner,
+a new browser owner and preserved selected tab. The native UI run exercised
+interruption of an in-flight held key, refusal by existing sessions, another app
+surviving, a fresh session, end-turn cleanup, target exit and global Pause/Stop.
+The menu action is asynchronous; the verifier waits for `feedback.stoppedTargets`
+before asserting behavior. Result files are local evidence, not bundled assets.
+
+## F-SETUP: permission and connection state reflected in the UI
+
+`native/Permissions.swift` polls actual Accessibility/Screen Recording grants and
+shows a staged permissions → optional Chrome → ready flow. Button availability
+follows observed grants and connection state. Returning from Settings rechecks
+state, and revocation returns to the required step. Chrome is optional; skipping
+it does not claim a browser connection. `native/Feedback.swift` supplies the app
+menu. `extension/setup.ts` and `setup.html` distinguish connecting, connected,
+missing-host/disconnected and timed-out states and update on live storage changes.
+
+The browser-host reconnect test exposed a listener-order race in
+`extension/background.ts`: a missing host could disconnect before listeners were
+installed, leaving a dead port and permanent Connecting state. The implementation
+now writes initial UI state before opening the port and installs both listeners
+synchronously before sending hello.
+
+Verification is split deliberately: `bun e2e/setup-ui.ts preview` injects states
+into the shipped native UI classes and does not prove real TCC changes;
+`bun e2e/setup-ui.ts live` uses the actual signed worker and current live grants;
+`bun e2e/setup-ui.ts chrome` exercises both labelled preview states and an isolated
+real Chrome profile through missing host, Retry, connection, host exit and recovery.
+See [SETUP-UI.md](../SETUP-UI.md) for the completed UI design and state contract.
+
+## Remaining limits carried forward
+
+- Paired AX state and screenshot still come from separate observations (`D02`).
+- Reference physical-intervention debounce/requery behavior is not implemented (`D05`, `D06`).
+- Pasteboard read acknowledgement and reference UI-settling semantics remain partial (`D07`, `D08`).
+- Host app approval policy, lock/unlock integration, privileged authorization plugin and optional audio remain outside the standalone scope.
+- Real-profile browser checks found that a 1Password extension popup can cause Chrome to detach the debugger when it navigates to a protected extension page. The successful ordinary form fixture used `autocomplete="off"` and `data-1p-ignore`; global 1Password settings were unchanged.
+- Provider/account-specific browser capabilities are advertised conditionally. Presence of the generic API does not prove account-dependent export behavior.

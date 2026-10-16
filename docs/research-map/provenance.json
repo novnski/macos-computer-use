@@ -1,0 +1,1997 @@
+{
+  "schemaVersion": 1,
+  "observedAt": "2026-10-15T20:54:57.424488+00:00",
+  "snapshotRoot": "research/feature-audit-20261015",
+  "native": [
+    {
+      "name": "Codex Computer Use",
+      "file": "native-codex-computer-use.tsv",
+      "binary": "reference/native/Codex Computer Use/SkyComputerUseService",
+      "sha256": "ac8bfe406d01a7cb43f7550c080587ae3a5f404f82fa6dcc399bf72a85cd765d",
+      "bytes": 24583472,
+      "bundle": {
+        "CFBundleIdentifier": "com.openai.sky.CUAService",
+        "CFBundleVersion": "1001425",
+        "CFBundleShortVersionString": "26.1005.1001425",
+        "LSMinimumSystemVersion": "14.4",
+        "LSUIElement": true
+      },
+      "targets": 8749,
+      "decompiled": 8747,
+      "unresolved": [
+        {
+          "address": "100efc078",
+          "label": "static SlimCore.ScreenshotImplementation.captureScreenshotFile(appName: Swift.String?, delay: Swift.Int?, imageSize: __C.CGSize?, includedWindowIDs: [Swift.UInt32]?, cropToFirstWindow: Swift.Bool) async throws -> SlimCore.File",
+          "depth": 0,
+          "parent": "",
+          "functionName": "_$s8SlimCore24ScreenshotImplementationO07captureC4File7appName5delay9imageSize17includedWindowIDs011cropToFirstM0AA0F0OSSSg_SiSgSo6CGSizeVSgSays6UInt32VGSgSbtYaKFZ",
+          "entry": "100efc078",
+          "signature": "undefined _$s8SlimCore24ScreenshotImplementationO07captureC4File7appName5delay9imageSize17includedWindowIDs011cropToFirstM0AA0F0OSSSg_SiSgSo6CGSizeVSgSays6UInt32VGSgSbtYaKFZ(void)",
+          "size": 240,
+          "calls": [
+            {
+              "address": "100f00a4c",
+              "name": "FUN_100f00a4c",
+              "external": false
+            },
+            {
+              "address": "1010baf70",
+              "name": "_swift_task_alloc",
+              "external": false
+            },
+            {
+              "address": "100efe730",
+              "name": "_$s8SlimCore14ScreenshotFileVMa",
+              "external": false
+            }
+          ],
+          "warnings": "\nLow-level Error: Cannot properly adjust input varnodes",
+          "status": "decompile-failed",
+          "phase": "decompiled-retry",
+          "assembly": "native/Codex Computer Use/assembly-fallback/100efc078.s",
+          "assemblyExitCode": 0,
+          "classification": "assembly available; pseudocode unresolved"
+        },
+        {
+          "address": "100792988",
+          "label": "call-or-code-pointer from 1007918a0",
+          "depth": 0,
+          "parent": "",
+          "functionName": "FUN_100792988",
+          "entry": "100792988",
+          "signature": "undefined FUN_100792988(void)",
+          "size": 1736,
+          "calls": [
+            {
+              "address": "100793050",
+              "name": "FUN_100793050",
+              "external": false
+            },
+            {
+              "address": "1010baab4",
+              "name": "_swift_beginAccess",
+              "external": false
+            },
+            {
+              "address": "1010b8abc",
+              "name": "_$ss27_stringCompareWithSmolCheck__9expectingSbs11_StringGutsV_ADs01_G16ComparisonResultOtF",
+              "external": false
+            }
+          ],
+          "warnings": "\nRecoverable Error: Unable to find unique hash for varnode",
+          "status": "decompile-failed",
+          "phase": "decompiled-retry",
+          "assembly": "native/Codex Computer Use/assembly-fallback/100792988.s",
+          "assemblyExitCode": 0,
+          "classification": "assembly available; pseudocode unresolved"
+        }
+      ],
+      "directlyMapped": 88
+    },
+    {
+      "name": "Codex Computer Use Installer",
+      "file": "native-codex-computer-use-installer.tsv",
+      "binary": "reference/native/Codex Computer Use Installer/Codex Computer Use Installer",
+      "sha256": "e95dc21c2b6c05e42ccff6f21bb6707be326e0dd1919ec6b83d6d0b649e6568a",
+      "bytes": 90480,
+      "bundle": {
+        "CFBundleIdentifier": "com.openai.sky.CUAService.AuthorizationPluginInstaller",
+        "CFBundleVersion": "1001425",
+        "CFBundleShortVersionString": "26.1005.1001425",
+        "LSMinimumSystemVersion": "14.4",
+        "LSUIElement": null
+      },
+      "targets": 195,
+      "decompiled": 194,
+      "unresolved": [
+        {
+          "address": "100000000",
+          "label": "__mh_execute_header",
+          "depth": 0,
+          "parent": "",
+          "status": "no-function",
+          "phase": "decompiled",
+          "classification": "non-code Mach-O header"
+        }
+      ],
+      "directlyMapped": 0
+    },
+    {
+      "name": "CodexComputerUseAuthorizationPlugin",
+      "file": "native-codexcomputeruseauthorizationplugin.tsv",
+      "binary": "reference/native/CodexComputerUseAuthorizationPlugin/CodexComputerUseAuthorizationPlugin",
+      "sha256": "71c9c0a1c8a505ceab9b0b8d8e20b7bce319e717cc0efcafb024f518461d4ba8",
+      "bytes": 67872,
+      "bundle": {
+        "CFBundleIdentifier": "com.openai.sky.CUAService.AuthorizationPlugin",
+        "CFBundleVersion": "1001425",
+        "CFBundleShortVersionString": "26.1005.1001425",
+        "LSMinimumSystemVersion": "14.4",
+        "LSUIElement": null
+      },
+      "targets": 44,
+      "decompiled": 44,
+      "unresolved": [],
+      "directlyMapped": 0
+    },
+    {
+      "name": "SkyComputerUseClient",
+      "file": "native-skycomputeruseclient.tsv",
+      "binary": "reference/native/SkyComputerUseClient/SkyComputerUseClient",
+      "sha256": "1bc7716cf9e0437caff3de3a6fc8f8988a70f853865633c7a754b409f30149e9",
+      "bytes": 15219696,
+      "bundle": {
+        "CFBundleIdentifier": "com.openai.sky.CUAService.cli",
+        "CFBundleVersion": "1001425",
+        "CFBundleShortVersionString": "26.1005.1001425",
+        "LSMinimumSystemVersion": "14.4",
+        "LSUIElement": true
+      },
+      "targets": 1487,
+      "decompiled": 1487,
+      "unresolved": [],
+      "directlyMapped": 0
+    },
+    {
+      "name": "CUALockScreenGuardian",
+      "file": "native-cualockscreenguardian.tsv",
+      "binary": "reference/native/CUALockScreenGuardian/CUALockScreenGuardian",
+      "sha256": "249f2106c9ef52091ab4e7e7c47643529f3ea65b7afb43f62d8fb30f12451b84",
+      "bytes": 24213664,
+      "bundle": {
+        "CFBundleIdentifier": "com.openai.sky.CUAService.guardian",
+        "CFBundleVersion": "1001425",
+        "CFBundleShortVersionString": "26.1005.1001425",
+        "LSMinimumSystemVersion": "14.4",
+        "LSUIElement": true
+      },
+      "targets": 411,
+      "decompiled": 411,
+      "unresolved": [],
+      "directlyMapped": 1
+    },
+    {
+      "name": "Node REPL",
+      "file": "native-node-repl.tsv",
+      "binary": "reference/native/Node REPL/node_repl",
+      "sha256": "540d1c5f3197ac078bcb407f9fed9d81bcf134e31c4e9bdb1fde272fb281c32e",
+      "bytes": 19171456,
+      "bundle": null,
+      "targets": 5846,
+      "decompiled": 5837,
+      "unresolved": [
+        {
+          "address": "1000966c8",
+          "label": "__RNCNvXs_NtCs2JBqdKs8HAo_9node_repl10mcp_serverNtB6_14NodeReplServerNtNtNtCsa2GJPCs6q2l_4rmcp7handler6server13ServerHandler9call_tool0Csa9cT5DhOXss_9node_repl",
+          "depth": 0,
+          "parent": "",
+          "functionName": "{closure#0}",
+          "entry": "1000966c8",
+          "signature": "undefined __rustcall {closure#0}(void)",
+          "size": 8788,
+          "calls": [
+            {
+              "address": "100174704",
+              "name": "<core[318a34b566a36fe]::iter::adapters::rev::Rev<std[7648081134ee26d8]::path::Components>,<core[318a34b566a36fe]::iter::adapters::rev::Rev<std[7648081134ee26d8]::path::Components>as_core[318a34b566a36fe]::iter::traits::iterator::Iterator>::eq<core[318a34b566a36fe]::iter::adapters::rev::Rev<std[7648081134ee26d8]::path::Components>>::{closure#0}>",
+              "external": false
+            },
+            {
+              "address": "10006f37c",
+              "name": "<core[318a34b566a36fe]::option::Option<node_repl[1fdccff31f94537e]::repl_manager::PendingExec>>",
+              "external": false
+            },
+            {
+              "address": "100118fb0",
+              "name": "<node_repl[1fdccff31f94537e]::mcp_server::JsResetArgs>",
+              "external": false
+            },
+            {
+              "address": "10015a038",
+              "name": "<node_repl[1fdccff31f94537e]::repl_manager::ExecTimeoutEvent,tokio[64d00a0a11938d33]::sync::mpsc::unbounded::Semaphore>",
+              "external": false
+            },
+            {
+              "address": "100911478",
+              "name": "from_utf8_lossy",
+              "external": false
+            },
+            {
+              "address": "100231394",
+              "name": "drop_slow",
+              "external": false
+            },
+            {
+              "address": "1001e6e4c",
+              "name": "__rust_no_alloc_shim_is_unstable_v2",
+              "external": false
+            },
+            {
+              "address": "10124c000",
+              "name": "__tlv_bootstrap",
+              "external": false
+            },
+            {
+              "address": "1001e0d9c",
+              "name": "<tokio[64d00a0a11938d33]::sync::oneshot::Receiver<node_repl[1fdccff31f94537e]::repl_manager::ExecResultMessage>>",
+              "external": false
+            },
+            {
+              "address": "100076bf0",
+              "name": "<<node_repl[1fdccff31f94537e]::repl_manager::JsRuntimeManager>::add_node_module_dir::{closure#0}>",
+              "external": false
+            },
+            {
+              "address": "100119570",
+              "name": "<&str>",
+              "external": false
+            },
+            {
+              "address": "1001e6e3c",
+              "name": "__rust_alloc",
+              "external": false
+            },
+            {
+              "address": "100886ac4",
+              "name": "poll",
+              "external": false
+            },
+            {
+              "address": "100163090",
+              "name": "drop",
+              "external": false
+            },
+            {
+              "address": "1002845fc",
+              "name": "normalized_node_module_base",
+              "external": false
+            },
+            {
+              "address": "100231494",
+              "name": "drop_slow",
+              "external": false
+            },
+            {
+              "address": "100147728",
+              "name": "drop",
+              "external": false
+            },
+            {
+              "address": "100074fc8",
+              "name": "<<tokio[64d00a0a11938d33]::sync::semaphore::Semaphore>::acquire_owned::{closure#0}>",
+              "external": false
+            },
+            {
+              "address": "10024fffc",
+              "name": "grow_one",
+              "external": false
+            },
+            {
+              "address": "10008ae8c",
+              "name": "{closure#0}",
+              "external": false
+            },
+            {
+              "address": "100073094",
+              "name": "<tokio[64d00a0a11938d33]::time::timeout::Timeout<tokio[64d00a0a11938d33]::sync::oneshot::Receiver<node_repl[1fdccff31f94537e]::repl_manager::ExecResultMessage>>>",
+              "external": false
+            },
+            {
+              "address": "10091a7b4",
+              "name": "panic_const_async_fn_resumed_panic",
+              "external": false
+            },
+            {
+              "address": "100887224",
+              "name": "drop",
+              "external": false
+            },
+            {
+              "address": "100119368",
+              "name": "<alloc[fd24334a81e9fcd2]::string::String>",
+              "external": false
+            },
+            {
+              "address": "100146a40",
+              "name": "clone",
+              "external": false
+            },
+            {
+              "address": "100075e10",
+              "name": "<<node_repl[1fdccff31f94537e]::repl_manager::JsRuntimeManager>::reset_kernel::{closure#0}>",
+              "external": false
+            },
+            {
+              "address": "100141614",
+              "name": "<node_repl[1fdccff31f94537e]::repl_manager::ExecResultMessage>",
+              "external": false
+            },
+            {
+              "address": "1009128b0",
+              "name": "clone",
+              "external": false
+            },
+            {
+              "address": "10007ff4c",
+              "name": "{closure#0}",
+              "external": false
+            },
+            {
+              "address": "100912588",
+              "name": "handle_alloc_error",
+              "external": false
+            },
+            {
+              "address": "10023197c",
+              "name": "drop_slow",
+              "external": false
+            },
+            {
+              "address": "100070c40",
+              "name": "<rmcp[74fb3e341193520b]::service::RequestContext<rmcp[74fb3e341193520b]::service::server::RoleServer>>",
+              "external": false
+            },
+            {
+              "address": "100911f84",
+              "name": "grow_one",
+              "external": false
+            },
+            {
+              "address": "1001d2780",
+              "name": "<hashbrown[6d426cd06290710e]::map::equivalent_key<alloc[fd24334a81e9fcd2]::string::String,alloc[fd24334a81e9fcd2]::string::String,node_repl[1fdccff31f94537e]::repl_manager::PendingExec>::{closure#0}>",
+              "external": false
+            },
+            {
+              "address": "1001caad8",
+              "name": "<&alloc[fd24334a81e9fcd2]::string::String>",
+              "external": false
+            },
+            {
+              "address": "100919304",
+              "name": "unwrap_failed",
+              "external": false
+            },
+            {
+              "address": "1009194e0",
+              "name": "panic",
+              "external": false
+            },
+            {
+              "address": "100130324",
+              "name": "<alloc[fd24334a81e9fcd2]::string::String>",
+              "external": false
+            },
+            {
+              "address": "1001d07b8",
+              "name": "slice_contains",
+              "external": false
+            },
+            {
+              "address": "100143b1c",
+              "name": "insert",
+              "external": false
+            },
+            {
+              "address": "100144620",
+              "name": "insert",
+              "external": false
+            },
+            {
+              "address": "100071664",
+              "name": "<alloc[fd24334a81e9fcd2]::vec::Vec<alloc[fd24334a81e9fcd2]::string::String>>",
+              "external": false
+            },
+            {
+              "address": "10091a798",
+              "name": "panic_const_async_fn_resumed",
+              "external": false
+            },
+            {
+              "address": "10007f8c0",
+              "name": "<std[7648081134ee26d8]::io::error::Error>",
+              "external": false
+            },
+            {
+              "address": "100095d7c",
+              "name": "{closure#0}",
+              "external": false
+            },
+            {
+              "address": "10007a988",
+              "name": "<node_repl[1fdccff31f94537e]::repl_manager::HostToKernel>",
+              "external": false
+            },
+            {
+              "address": "100298134",
+              "name": "request_meta_from_request_context",
+              "external": false
+            },
+            {
+              "address": "10091266c",
+              "name": "format_inner",
+              "external": false
+            },
+            {
+              "address": "1001cfdb8",
+              "name": "clone",
+              "external": false
+            },
+            {
+              "address": "100231eb4",
+              "name": "drop_slow",
+              "external": false
+            },
+            {
+              "address": "100085a74",
+              "name": "{closure#0}",
+              "external": false
+            },
+            {
+              "address": "1009236e8",
+              "name": "_memcpy",
+              "external": false
+            },
+            {
+              "address": "100888600",
+              "name": "has_remaining",
+              "external": false
+            },
+            {
+              "address": "100900e14",
+              "name": "register",
+              "external": false
+            },
+            {
+              "address": "1008717f4",
+              "name": "poll_delay",
+              "external": false
+            },
+            {
+              "address": "1009056f0",
+              "name": "fmt",
+              "external": false
+            },
+            {
+              "address": "10088af44",
+              "name": "drop",
+              "external": false
+            },
+            {
+              "address": "10007ac40",
+              "name": "<node_repl[1fdccff31f94537e]::repl_manager::ExecResultMessage>",
+              "external": false
+            },
+            {
+              "address": "1008ea2f0",
+              "name": "components",
+              "external": false
+            },
+            {
+              "address": "1008803fc",
+              "name": "drop_slow",
+              "external": false
+            },
+            {
+              "address": "1001e6e40",
+              "name": "__rust_dealloc",
+              "external": false
+            },
+            {
+              "address": "100073fac",
+              "name": "<<node_repl[1fdccff31f94537e]::repl_manager::JsRuntimeManager>::write_message<node_repl[1fdccff31f94537e]::repl_manager::HostToKernel>::{closure#0}>",
+              "external": false
+            },
+            {
+              "address": "100147cec",
+              "name": "poll",
+              "external": false
+            },
+            {
+              "address": "10011916c",
+              "name": "<node_repl[1fdccff31f94537e]::trusted_process::TurnEnded>",
+              "external": false
+            },
+            {
+              "address": "1009236dc",
+              "name": "_memcmp",
+              "external": false
+            },
+            {
+              "address": "100231804",
+              "name": "drop_slow",
+              "external": false
+            },
+            {
+              "address": "100885f1c",
+              "name": "release",
+              "external": false
+            },
+            {
+              "address": "10007b0f4",
+              "name": "<node_repl[1fdccff31f94537e]::trusted_process::TurnEnded>",
+              "external": false
+            },
+            {
+              "address": "100173738",
+              "name": "<&mut_serde_json[9f0833cc2fa1434d]::ser::Serializer<&mut_alloc[fd24334a81e9fcd2]::vec::Vec<u8>>>",
+              "external": false
+            },
+            {
+              "address": "10007da2c",
+              "name": "<rmcp[74fb3e341193520b]::model::CallToolRequestParams>",
+              "external": false
+            },
+            {
+              "address": "1001463b0",
+              "name": "poll",
+              "external": false
+            },
+            {
+              "address": "100074808",
+              "name": "<<node_repl[1fdccff31f94537e]::mcp_server::NodeReplServer>::handle_js::{closure#0}>",
+              "external": false
+            },
+            {
+              "address": "10006ec34",
+              "name": "<[opentelemetry[954fb011cfbd1d10]::common::KeyValue;2usize]>",
+              "external": false
+            },
+            {
+              "address": "10007b1e4",
+              "name": "<node_repl[1fdccff31f94537e]::browser_gaas_config::BrowserGaasConfig>",
+              "external": false
+            },
+            {
+              "address": "100148d58",
+              "name": "default",
+              "external": false
+            },
+            {
+              "address": "1005730f4",
+              "name": "fmt",
+              "external": false
+            },
+            {
+              "address": "100297d48",
+              "name": "parse_js_add_node_module_dir_args",
+              "external": false
+            },
+            {
+              "address": "1009125a0",
+              "name": "handle_error",
+              "external": false
+            },
+            {
+              "address": "1001d04c8",
+              "name": "clone",
+              "external": false
+            },
+            {
+              "address": "10007e634",
+              "name": "<serde_json[9f0833cc2fa1434d]::value::Value>",
+              "external": false
+            },
+            {
+              "address": "1000755b4",
+              "name": "<<node_repl[1fdccff31f94537e]::repl_manager::JsRuntimeManager>::turn_ended::{closure#0}>",
+              "external": false
+            },
+            {
+              "address": "10008a988",
+              "name": "{closure#0}",
+              "external": false
+            },
+            {
+              "address": "1001a5214",
+              "name": "<<char>::is_whitespace>",
+              "external": false
+            },
+            {
+              "address": "100572bec",
+              "name": "new_v4",
+              "external": false
+            }
+          ],
+          "warnings": "\nLow-level Error: Cannot properly adjust input varnodes",
+          "status": "decompile-failed",
+          "phase": "decompiled-retry",
+          "assembly": "native/Node REPL/assembly-fallback/1000966c8.s",
+          "assemblyExitCode": 0,
+          "classification": "assembly available; pseudocode unresolved"
+        },
+        {
+          "address": "1000b0a24",
+          "label": "__RNCNvMs2_NtCs2JBqdKs8HAo_9node_repl12repl_managerNtB7_16JsRuntimeManager11read_stdout0Csa9cT5DhOXss_9node_repl.llvm.279017367895121842",
+          "depth": 0,
+          "parent": "",
+          "functionName": "{closure#0}",
+          "entry": "1000b0a24",
+          "signature": "undefined __rustcall {closure#0}(void)",
+          "size": 88,
+          "calls": [],
+          "warnings": "Exception while decompiling 1000b0a24: Response buffer size exceeded for: node_repl\n",
+          "status": "decompile-failed",
+          "phase": "decompiled-retry",
+          "assembly": "native/Node REPL/assembly-fallback/1000b0a24.s",
+          "assemblyExitCode": 0,
+          "classification": "assembly available; pseudocode unresolved"
+        },
+        {
+          "address": "1008b2d28",
+          "label": "executable-code-reference from 100129ef0",
+          "depth": 0,
+          "parent": "",
+          "functionName": "format_error",
+          "entry": "1008b2d28",
+          "signature": "undefined __rustcall format_error(void)",
+          "size": 5780,
+          "calls": [
+            {
+              "address": "1008cc930",
+              "name": "<alloc[fd24334a81e9fcd2]::vec::Vec<clap_builder[e0a32dece4b5b83]::builder::command::Command>>",
+              "external": false
+            },
+            {
+              "address": "1009236d0",
+              "name": "__Unwind_Resume",
+              "external": false
+            },
+            {
+              "address": "1008b9b48",
+              "name": "<alloc[fd24334a81e9fcd2]::vec::Vec<clap_builder[e0a32dece4b5b83]::builder::styled_str::StyledStr>>",
+              "external": false
+            },
+            {
+              "address": "1008b3f1c",
+              "name": "eq",
+              "external": false
+            },
+            {
+              "address": "1008b9ac8",
+              "name": "<alloc[fd24334a81e9fcd2]::vec::Vec<alloc[fd24334a81e9fcd2]::string::String>>",
+              "external": false
+            },
+            {
+              "address": "1001e6e40",
+              "name": "__rust_dealloc",
+              "external": false
+            },
+            {
+              "address": "10091936c",
+              "name": "panic_in_cleanup",
+              "external": false
+            },
+            {
+              "address": "1008c11b0",
+              "name": "push_str",
+              "external": false
+            },
+            {
+              "address": "1008b6afc",
+              "name": "dying_next",
+              "external": false
+            },
+            {
+              "address": "1008bfda0",
+              "name": "drop_slow",
+              "external": false
+            },
+            {
+              "address": "1008e910c",
+              "name": "unlock",
+              "external": false
+            },
+            {
+              "address": "1008c1ab8",
+              "name": "drop",
+              "external": false
+            },
+            {
+              "address": "1008cc7ec",
+              "name": "<alloc[fd24334a81e9fcd2]::vec::Vec<clap_builder[e0a32dece4b5b83]::builder::styled_str::StyledStr>>",
+              "external": false
+            },
+            {
+              "address": "100918c80",
+              "name": "write",
+              "external": false
+            },
+            {
+              "address": "1008be28c",
+              "name": "<alloc[fd24334a81e9fcd2]::alloc::Global>",
+              "external": false
+            },
+            {
+              "address": "1008ccc1c",
+              "name": "<clap_builder[e0a32dece4b5b83]::mkeymap::MKeyMap>",
+              "external": false
+            },
+            {
+              "address": "1009236e8",
+              "name": "_memcpy",
+              "external": false
+            },
+            {
+              "address": "1008b9dc4",
+              "name": "<clap_builder[e0a32dece4b5b83]::error::Error>",
+              "external": false
+            },
+            {
+              "address": "1008b1adc",
+              "name": "<clap_builder[e0a32dece4b5b83]::error::context::ContextValue>",
+              "external": false
+            },
+            {
+              "address": "1008cc764",
+              "name": "<alloc[fd24334a81e9fcd2]::vec::Vec<core[318a34b566a36fe]::option::Option<clap_builder[e0a32dece4b5b83]::builder::styled_str::StyledStr>>>",
+              "external": false
+            },
+            {
+              "address": "1009192e8",
+              "name": "unwrap_failed",
+              "external": false
+            },
+            {
+              "address": "1008b2700",
+              "name": "write_values_list",
+              "external": false
+            },
+            {
+              "address": "1009128b0",
+              "name": "clone",
+              "external": false
+            },
+            {
+              "address": "1008b2350",
+              "name": "did_you_mean",
+              "external": false
+            },
+            {
+              "address": "1008bc86c",
+              "name": "get",
+              "external": false
+            },
+            {
+              "address": "1008ccaa8",
+              "name": "<clap_builder[e0a32dece4b5b83]::util::graph::ChildGraph<clap_builder[e0a32dece4b5b83]::util::id::Id>>",
+              "external": false
+            }
+          ],
+          "warnings": "Exception while decompiling 1008b2d28: process: timeout\n",
+          "status": "timeout",
+          "phase": "decompiled-code",
+          "assembly": "native/Node REPL/assembly-fallback/1008b2d28.s",
+          "assemblyExitCode": 0,
+          "classification": "assembly available; pseudocode unresolved"
+        },
+        {
+          "address": "100024d10",
+          "label": "executable-code-reference from 10017283c",
+          "depth": 0,
+          "parent": "",
+          "functionName": "<<node_repl[1fdccff31f94537e]::repl_manager::KernelToHost_as_serde_core[b48648a9c71faa89]::de::Deserialize>::deserialize::__Visitor>",
+          "entry": "100024d10",
+          "signature": "undefined __rustcall <<node_repl[1fdccff31f94537e]::repl_manager::KernelToHost_as_serde_core[b48648a9c71faa89]::de::Deserialize>::deserialize::__Visitor>(void)",
+          "size": 68,
+          "calls": [],
+          "warnings": "Pcode: Decoding error: Attribute size is not present",
+          "status": "decompile-failed",
+          "phase": "decompiled-code",
+          "assembly": "native/Node REPL/assembly-fallback/100024d10.s",
+          "assemblyExitCode": 0,
+          "classification": "assembly available; pseudocode unresolved"
+        },
+        {
+          "address": "10083b450",
+          "label": "executable-code-reference from 10083b314",
+          "depth": 0,
+          "parent": "",
+          "functionName": "FUN_10083b450",
+          "entry": "10083b450",
+          "signature": "undefined FUN_10083b450(void)",
+          "size": 84,
+          "calls": [
+            {
+              "address": "100923700",
+              "name": "_memmove",
+              "external": false
+            }
+          ],
+          "warnings": "\nLow-level Error: Cannot properly adjust input varnodes",
+          "status": "decompile-failed",
+          "phase": "decompiled-code",
+          "assembly": "native/Node REPL/assembly-fallback/10083b450.s",
+          "assemblyExitCode": 0,
+          "classification": "assembly available; pseudocode unresolved"
+        },
+        {
+          "address": "10083b4a8",
+          "label": "executable-code-reference from 10083b314",
+          "depth": 0,
+          "parent": "",
+          "functionName": "FUN_10083b4a8",
+          "entry": "10083b4a8",
+          "signature": "undefined FUN_10083b4a8(void)",
+          "size": 548,
+          "calls": [
+            {
+              "address": "10083e7ec",
+              "name": "<core[318a34b566a36fe]::ops::range::Range<usize>>",
+              "external": false
+            },
+            {
+              "address": "1008dae98",
+              "name": "<u8,u8>",
+              "external": false
+            },
+            {
+              "address": "100919384",
+              "name": "panic_bounds_check",
+              "external": false
+            },
+            {
+              "address": "10083b75c",
+              "name": "parse_query_and_fragment",
+              "external": false
+            },
+            {
+              "address": "10083b734",
+              "name": "FUN_10083b734",
+              "external": false
+            },
+            {
+              "address": "1001e6e40",
+              "name": "__rust_dealloc",
+              "external": false
+            }
+          ],
+          "warnings": "\nLow-level Error: Cannot properly adjust input varnodes",
+          "status": "decompile-failed",
+          "phase": "decompiled-code",
+          "assembly": "native/Node REPL/assembly-fallback/10083b4a8.s",
+          "assemblyExitCode": 0,
+          "classification": "assembly available; pseudocode unresolved"
+        },
+        {
+          "address": "10083b4a4",
+          "label": "executable-code-reference from 10083b314",
+          "depth": 0,
+          "parent": "",
+          "functionName": "FUN_10083b4a4",
+          "entry": "10083b4a4",
+          "signature": "undefined FUN_10083b4a4(void)",
+          "size": 4,
+          "calls": [],
+          "warnings": "\nLow-level Error: Cannot properly adjust input varnodes",
+          "status": "decompile-failed",
+          "phase": "decompiled-code",
+          "assembly": "native/Node REPL/assembly-fallback/10083b4a4.s",
+          "assemblyExitCode": 0,
+          "classification": "assembly available; pseudocode unresolved"
+        },
+        {
+          "address": "100021b24",
+          "label": "executable-code-reference from 100025a84",
+          "depth": 0,
+          "parent": "",
+          "functionName": "<<serde_json[9f0833cc2fa1434d]::value::Value_as_serde_core[b48648a9c71faa89]::de::Deserialize>::deserialize::ValueVisitor>",
+          "entry": "100021b24",
+          "signature": "undefined __rustcall <<serde_json[9f0833cc2fa1434d]::value::Value_as_serde_core[b48648a9c71faa89]::de::Deserialize>::deserialize::ValueVisitor>(void)",
+          "size": 1752,
+          "calls": [
+            {
+              "address": "100021b24",
+              "name": "<<serde_json[9f0833cc2fa1434d]::value::Value_as_serde_core[b48648a9c71faa89]::de::Deserialize>::deserialize::ValueVisitor>",
+              "external": false
+            },
+            {
+              "address": "1001b7678",
+              "name": "drop",
+              "external": false
+            },
+            {
+              "address": "10085c4a4",
+              "name": "grow_one",
+              "external": false
+            },
+            {
+              "address": "1009236d0",
+              "name": "__Unwind_Resume",
+              "external": false
+            },
+            {
+              "address": "10091936c",
+              "name": "panic_in_cleanup",
+              "external": false
+            },
+            {
+              "address": "1001e6e3c",
+              "name": "__rust_alloc",
+              "external": false
+            },
+            {
+              "address": "1001d102c",
+              "name": "drop",
+              "external": false
+            },
+            {
+              "address": "100005550",
+              "name": "<serde_core[b48648a9c71faa89]::private::content::Content>",
+              "external": false
+            },
+            {
+              "address": "1009236e8",
+              "name": "_memcpy",
+              "external": false
+            },
+            {
+              "address": "1001b49bc",
+              "name": "<serde[fcfce80faba3ab5f]::private::de::content::ContentDeserializer<serde_json[9f0833cc2fa1434d]::error::Error>>",
+              "external": false
+            },
+            {
+              "address": "1001ad724",
+              "name": "<serde_json[9f0833cc2fa1434d]::value::Value>",
+              "external": false
+            },
+            {
+              "address": "100001684",
+              "name": "<alloc[fd24334a81e9fcd2]::vec::Vec<serde_json[9f0833cc2fa1434d]::value::Value>>",
+              "external": false
+            },
+            {
+              "address": "10017be4c",
+              "name": "invalid_length",
+              "external": false
+            },
+            {
+              "address": "1001b4928",
+              "name": "<serde_json[9f0833cc2fa1434d]::error::Error>",
+              "external": false
+            },
+            {
+              "address": "1001e6e4c",
+              "name": "__rust_no_alloc_shim_is_unstable_v2",
+              "external": false
+            },
+            {
+              "address": "1001b7838",
+              "name": "drop",
+              "external": false
+            },
+            {
+              "address": "1001add64",
+              "name": "<serde_core[b48648a9c71faa89]::private::content::Content>",
+              "external": false
+            },
+            {
+              "address": "100862b88",
+              "name": "invalid_type",
+              "external": false
+            },
+            {
+              "address": "1009125a0",
+              "name": "handle_error",
+              "external": false
+            },
+            {
+              "address": "100057e8c",
+              "name": "end",
+              "external": false
+            },
+            {
+              "address": "1001e6e40",
+              "name": "__rust_dealloc",
+              "external": false
+            },
+            {
+              "address": "100004948",
+              "name": "<serde_json[9f0833cc2fa1434d]::value::Value>",
+              "external": false
+            },
+            {
+              "address": "1001b12a4",
+              "name": "<&mut_serde[fcfce80faba3ab5f]::private::de::content::MapDeserializer<serde_json[9f0833cc2fa1434d]::error::Error>>",
+              "external": false
+            }
+          ],
+          "warnings": "Pcode: Decoding error: Attribute size is not present",
+          "status": "decompile-failed",
+          "phase": "decompiled-code",
+          "assembly": "native/Node REPL/assembly-fallback/100021b24.s",
+          "assemblyExitCode": 0,
+          "classification": "assembly available; pseudocode unresolved"
+        },
+        {
+          "address": "10002e41c",
+          "label": "executable-code-reference from 10003192c",
+          "depth": 0,
+          "parent": "",
+          "functionName": "<<node_repl[1fdccff31f94537e]::launch_services::LaunchServicesAction_as_serde_core[b48648a9c71faa89]::de::Deserialize>::deserialize::__Visitor>",
+          "entry": "10002e41c",
+          "signature": "undefined __rustcall <<node_repl[1fdccff31f94537e]::launch_services::LaunchServicesAction_as_serde_core[b48648a9c71faa89]::de::Deserialize>::deserialize::__Visitor>(void)",
+          "size": 3988,
+          "calls": [
+            {
+              "address": "100034d60",
+              "name": "<serde_core[b48648a9c71faa89]::de::impls::OptionVisitor<alloc[fd24334a81e9fcd2]::string::String>>",
+              "external": false
+            },
+            {
+              "address": "100057e14",
+              "name": "invalid_type",
+              "external": false
+            },
+            {
+              "address": "1001b7678",
+              "name": "drop",
+              "external": false
+            },
+            {
+              "address": "1009236d0",
+              "name": "__Unwind_Resume",
+              "external": false
+            },
+            {
+              "address": "100003210",
+              "name": "<node_repl[1fdccff31f94537e]::launch_services::LaunchServicesAction>",
+              "external": false
+            },
+            {
+              "address": "100174520",
+              "name": "<core[318a34b566a36fe]::fmt::Arguments>",
+              "external": false
+            },
+            {
+              "address": "100005550",
+              "name": "<serde_core[b48648a9c71faa89]::private::content::Content>",
+              "external": false
+            },
+            {
+              "address": "1009192b8",
+              "name": "expect_failed",
+              "external": false
+            },
+            {
+              "address": "1001619b0",
+              "name": "<serde[fcfce80faba3ab5f]::private::de::content::ContentDeserializer<serde_json[9f0833cc2fa1434d]::error::Error>>",
+              "external": false
+            },
+            {
+              "address": "100161aac",
+              "name": "<serde[fcfce80faba3ab5f]::private::de::content::ContentDeserializer<serde_json[9f0833cc2fa1434d]::error::Error>>",
+              "external": false
+            },
+            {
+              "address": "10017be4c",
+              "name": "invalid_length",
+              "external": false
+            },
+            {
+              "address": "100003324",
+              "name": "<node_repl[1fdccff31f94537e]::authenticated_fetch::AuthenticatedFetchRequest>",
+              "external": false
+            },
+            {
+              "address": "100161b18",
+              "name": "<serde_json[9f0833cc2fa1434d]::error::Error>",
+              "external": false
+            },
+            {
+              "address": "100034c58",
+              "name": "<serde_core[b48648a9c71faa89]::de::impls::OptionVisitor<std[7648081134ee26d8]::path::PathBuf>>",
+              "external": false
+            },
+            {
+              "address": "100004d94",
+              "name": "<rmcp[74fb3e341193520b]::model::capabilities::TaskRequestsCapability>",
+              "external": false
+            },
+            {
+              "address": "100002884",
+              "name": "<serde[fcfce80faba3ab5f]::private::de::content::MapDeserializer<serde_json[9f0833cc2fa1434d]::error::Error>>",
+              "external": false
+            },
+            {
+              "address": "100146604",
+              "name": "drop",
+              "external": false
+            },
+            {
+              "address": "100161a1c",
+              "name": "<serde_json[9f0833cc2fa1434d]::error::Error>",
+              "external": false
+            },
+            {
+              "address": "1001add64",
+              "name": "<serde_core[b48648a9c71faa89]::private::content::Content>",
+              "external": false
+            },
+            {
+              "address": "1001b7838",
+              "name": "drop",
+              "external": false
+            },
+            {
+              "address": "100862b88",
+              "name": "invalid_type",
+              "external": false
+            },
+            {
+              "address": "100057e8c",
+              "name": "end",
+              "external": false
+            },
+            {
+              "address": "1001e6e40",
+              "name": "__rust_dealloc",
+              "external": false
+            }
+          ],
+          "warnings": "Exception while decompiling 10002e41c: process: timeout\n",
+          "status": "timeout",
+          "phase": "decompiled-code",
+          "assembly": "native/Node REPL/assembly-fallback/10002e41c.s",
+          "assemblyExitCode": 0,
+          "classification": "assembly available; pseudocode unresolved"
+        }
+      ],
+      "directlyMapped": 0
+    },
+    {
+      "name": "Sky Node addon",
+      "file": "native-sky-node-addon.tsv",
+      "binary": "reference/native/Sky Node addon/sky.node",
+      "sha256": "3b27581e4f814bd68331e59255676172f66c715a85cd0abc09d26271089a20cd",
+      "bytes": 1385120,
+      "bundle": null,
+      "targets": 3444,
+      "decompiled": 3444,
+      "unresolved": [],
+      "directlyMapped": 0
+    }
+  ],
+  "packages": [
+    {
+      "name": "browser-desktop",
+      "version": "0.1.1",
+      "files": 103
+    },
+    {
+      "name": "cua",
+      "version": "0.2.6",
+      "files": 362
+    },
+    {
+      "name": "cua-repl",
+      "version": "0.1.0",
+      "files": 37
+    },
+    {
+      "name": "sky",
+      "version": "0.7.7",
+      "files": 252
+    }
+  ],
+  "extensions": [
+    {
+      "version": "1.26.1005.11759_0",
+      "files": 40
+    },
+    {
+      "version": "1.26.901.11451_0",
+      "files": 1636
+    }
+  ],
+  "hostArchive": {
+    "sha256": "2f231a64e6dd30111bcd09e03c149cd06c8679b25914842772423251c4608ded",
+    "entries": 21073,
+    "textFilesScanned": 16396,
+    "selected": [
+      {
+        "path": ".vite/build/application-network-startup-YSC7OAs0.js",
+        "bytes": 293097,
+        "sha256": "52f0be375fb08281e88ad41be64220fb73f85210523e53e7d7acf094fda6344e"
+      },
+      {
+        "path": ".vite/build/bootstrap-DOZRFVdo.js",
+        "bytes": 461537,
+        "sha256": "8602f1022fc835148268e8cdfcfb939d8ab5a969e4fd0b4141e264ce8ec4be4d"
+      },
+      {
+        "path": ".vite/build/main-CwxgTOle.js",
+        "bytes": 3827852,
+        "sha256": "87d52265eb13608a380fabcac47ecf13a39b981115c0960c18af563ea6d32d51"
+      },
+      {
+        "path": ".vite/build/src-CP7XXlpZ.js",
+        "bytes": 203781,
+        "sha256": "79623d50989f9efbcb8e5752c56b3cc608a0f5993c05112e03e11b718ac7a586"
+      },
+      {
+        "path": ".vite/build/src-DCNiwad_.js",
+        "bytes": 1591385,
+        "sha256": "86fb2066bbc2f7428864b76b46ef570b09eb1e92e81e9d6f089f5b048a66df25"
+      },
+      {
+        "path": ".vite/build/worker.js",
+        "bytes": 2381633,
+        "sha256": "0874df6a424d1d6a1adb85931964c2e0cec128790a835c35e96b529624896fc2"
+      },
+      {
+        "path": "package.json",
+        "bytes": 5754,
+        "sha256": "9157288fa1fd802710f4021bb6155681274c40a41e5576098277e9c223d888f7"
+      },
+      {
+        "path": "webview/assets/_virtual_settings-search-documents-f5c236b41799.js",
+        "bytes": 525714,
+        "sha256": "974ef8139b4e54ecf4629c782e2b18d72d7edae708279388cb252fe2f9d96c09"
+      },
+      {
+        "path": "webview/assets/am-b334745c1805.js",
+        "bytes": 3453475,
+        "sha256": "025242f432bf97560a357b9c6167d0bd752c5ec5a49156045cb389952d4f2661"
+      },
+      {
+        "path": "webview/assets/app-initial-1ab6fbe93c4f.js",
+        "bytes": 11441756,
+        "sha256": "f3d5fedc993d0ead2720c9877d8c72a82dc5fb2d935f13ad9426e6964fb6f105"
+      },
+      {
+        "path": "webview/assets/app-prefetch-impl-5d6e7fc0c38c.js",
+        "bytes": 21976,
+        "sha256": "ffed8d7ae19bdacc3ce3ca24c4050ae4dcaed0d2414fb4c33497495540d360ee"
+      },
+      {
+        "path": "webview/assets/app-primary-2a670e99a60c.js",
+        "bytes": 2385396,
+        "sha256": "c002f1b37cb1a48dfab17b89aae2d3f20521b443d65ed64b6c5c1629c6ca528f"
+      },
+      {
+        "path": "webview/assets/app-shared-8340f229c2b3.js",
+        "bytes": 8175575,
+        "sha256": "3b4cabc382e71f0da7398393a619d7c62d13dfae598a5fe2e9880ab8d31d1bf5"
+      },
+      {
+        "path": "webview/assets/ar-839d5f384f1f.js",
+        "bytes": 3331886,
+        "sha256": "d5eb9e5ea2c83a60c837c1cc8142d94362cbf6c2543c9a7895158445fb589a70"
+      },
+      {
+        "path": "webview/assets/avatar-overlay-native-page-badc56ef0b6f.js",
+        "bytes": 343713,
+        "sha256": "e4992415ba90a721e6fe84f8ae4c839183cb44819d74d4e8d1d8ef8bdde67ee8"
+      },
+      {
+        "path": "webview/assets/bg-BG-6d794c9e58a9.js",
+        "bytes": 3799901,
+        "sha256": "8fb5f7edc9a9797b3c36b9a0521149c926d0193d4361bbeb96e694b7289e063f"
+      },
+      {
+        "path": "webview/assets/bn-BD-95e47d1080a5.js",
+        "bytes": 4479912,
+        "sha256": "71325678a193e16acf5601c0f43c7a30ce0ea3fb23b157ab3ef9edb9e15cd3e6"
+      },
+      {
+        "path": "webview/assets/bs-BA-aa1b393d2156.js",
+        "bytes": 2751080,
+        "sha256": "043967035b4f2c58aa597ffc6132a35519433d198ba97e88e7575b0cd6afe705"
+      },
+      {
+        "path": "webview/assets/bundle-112974f04a47.js",
+        "bytes": 3278,
+        "sha256": "629e5ef97a5b549c160fc058af17c058ebeb984ad04c06e1bd91ec2a8f965ce4"
+      },
+      {
+        "path": "webview/assets/ca-ES-ca4cec674f22.js",
+        "bytes": 2860112,
+        "sha256": "4d615dceb19e92d5a49123283576d30688947e1a6a90bcf86e72f7ffd7915618"
+      },
+      {
+        "path": "webview/assets/catalog-1a791f58818b.js",
+        "bytes": 12427,
+        "sha256": "482e2584b12cdaef0ad25a30810c07d2bb32c81fa14ca94e994b39abecffe5ae"
+      },
+      {
+        "path": "webview/assets/chatgpt-entity-side-panel-content-e1c6c68e9c8b.js",
+        "bytes": 22164,
+        "sha256": "b760a843bbfb01dbd84c6fca8ac26d4b97700ce93a4e447a7cef787a101cf734"
+      },
+      {
+        "path": "webview/assets/chronicle-permissions-dialog-97680cef059d.js",
+        "bytes": 31218,
+        "sha256": "31224579f4d101b9ef9de789a94ae47feca6c1ffe990b4c5bd2bafe502a0228b"
+      },
+      {
+        "path": "webview/assets/cloud-automation-detail-panel-163457c109eb.js",
+        "bytes": 35695,
+        "sha256": "60482cf437a9fabdc3d92143ca10271ae0f8adcac37a906d53cf6266552b4588"
+      },
+      {
+        "path": "webview/assets/codex-mobile-setup-dialog-ac86fda26087.js",
+        "bytes": 98191,
+        "sha256": "eedaf294046b54d921b32ed2cb34fbe73dd0ae9add4ffe8b03a2a2bd19fd443b"
+      },
+      {
+        "path": "webview/assets/computer-use-app-approval-request-card-8843e5ac3948.js",
+        "bytes": 4237,
+        "sha256": "fbc4976fe5dd4311e566f7bd68dd32cb8bab83916b2813f9d6aced0c8930fdd2"
+      },
+      {
+        "path": "webview/assets/computer-use-app-approvals-query-be7492d83f4e.js",
+        "bytes": 2228,
+        "sha256": "2c06f7ab93caa2d67f091ef0f486eee995e0767fcd9d078a1e810c352a2ac1cb"
+      },
+      {
+        "path": "webview/assets/computer-use-native-app-metadata-a16b19ab5a94.js",
+        "bytes": 879,
+        "sha256": "2eb3fe7a94165f8104273294c525b87cf3cfa641559f3978461a0235f1742e8f"
+      },
+      {
+        "path": "webview/assets/computer-use-settings-3e8c6c9a34d4.js",
+        "bytes": 71775,
+        "sha256": "172306bea5c3501f81736b28f76d9337c73177ce1aa5679d1d0f0661cc4b27d0"
+      },
+      {
+        "path": "webview/assets/conversational-onboarding-task-completion-dynamic-tool-51d404e65293.js",
+        "bytes": 7480,
+        "sha256": "4aee56ec27b6a4eb8537cc992528a12f7309a9f750169051b9208c15c3c0ae4b"
+      },
+      {
+        "path": "webview/assets/cs-CZ-38653d6a6fb8.js",
+        "bytes": 2827240,
+        "sha256": "b73021e286ea672b204bf630951eeec41e5443bc609d379efe75a2edfb7700d6"
+      },
+      {
+        "path": "webview/assets/da-DK-3a9f8fb58eac.js",
+        "bytes": 2672896,
+        "sha256": "eb25a8fb7227e86d9208da9dffa2e0b67df051b01445ebc7cb9306a4c79c902d"
+      },
+      {
+        "path": "webview/assets/de-DE-75fd030a2a40.js",
+        "bytes": 2845142,
+        "sha256": "9010c9b149071f859f9582e3b3413656ea60ffa1d142f7e3ce84c9b432f8bd63"
+      },
+      {
+        "path": "webview/assets/el-GR-8ac8e1a07029.js",
+        "bytes": 3953540,
+        "sha256": "f90b85496305a83e40a3d12e03f9da5f9dc2c6ca8097be82b823541d37edbd63"
+      },
+      {
+        "path": "webview/assets/es-419-f28f3fdd9e3c.js",
+        "bytes": 2801811,
+        "sha256": "041c92a826477d0e6357f5bd4640da6fd219f1325b654e816a4a75df13965a6b"
+      },
+      {
+        "path": "webview/assets/es-ES-6f2550864543.js",
+        "bytes": 2812707,
+        "sha256": "d742ea5219e7e1565ea9ed5fc12e8cebd7491b416e232ea1e0d6801b09e5e8d3"
+      },
+      {
+        "path": "webview/assets/et-EE-4534d3470e7a.js",
+        "bytes": 2682688,
+        "sha256": "d8cea20b9616f8bba727b5b84a3f051e5c5aec6c8843132781b8b4ea84039f48"
+      },
+      {
+        "path": "webview/assets/fa-2864da95d1ce.js",
+        "bytes": 3481231,
+        "sha256": "d00f8c7f49ae5f1206deff42df301cf961afd56751d5acb6180169400cb8460a"
+      },
+      {
+        "path": "webview/assets/fi-FI-7dab675311c2.js",
+        "bytes": 2776279,
+        "sha256": "55a23c883622017b7c30b33ca129e248fe00c32952406e3f1720da9be7df3e35"
+      },
+      {
+        "path": "webview/assets/fr-CA-42f0a6d00e0f.js",
+        "bytes": 2961920,
+        "sha256": "61840e34c64d51162460f8b97e6d24e3655b0971365ed32a2d32233c47ca0ad9"
+      },
+      {
+        "path": "webview/assets/fr-FR-56a7ceac4099.js",
+        "bytes": 2937899,
+        "sha256": "480f24a6c5b4590cb91d6078925f043d55263be636e95efe892b0a1213c380a4"
+      },
+      {
+        "path": "webview/assets/gu-IN-d2d1ba768295.js",
+        "bytes": 4320592,
+        "sha256": "7dd86c24f98ec4bd7968ed1f2c49493950ab9997bd810dd98799e729ec356736"
+      },
+      {
+        "path": "webview/assets/hi-IN-9cda1bbdda83.js",
+        "bytes": 4405288,
+        "sha256": "ca69d9a079bd4e18971c1592c5c52d128ba73596c83e6cc32d9ee17f73f2d34d"
+      },
+      {
+        "path": "webview/assets/hr-HR-c9b3a9e11701.js",
+        "bytes": 2779299,
+        "sha256": "b3a3d2dc22858efd37c9b73a4de790e5a5a329129aa3a025ac1ff7d503f5ccab"
+      },
+      {
+        "path": "webview/assets/hu-HU-9e25c562c570.js",
+        "bytes": 2961562,
+        "sha256": "eac9b4461b06fd53e4f1eb3039e764ef13db6030fb7db67ead75b200e8d2f04f"
+      },
+      {
+        "path": "webview/assets/hy-AM-da3868168dd9.js",
+        "bytes": 3783989,
+        "sha256": "65fdadb0cb8a51b363b71b93e75d8004dc315a989fb2fd514594edc106da1129"
+      },
+      {
+        "path": "webview/assets/id-ID-f489d648d750.js",
+        "bytes": 2677652,
+        "sha256": "c8ea579e6043c348574bd7fc18032eb90492c85c17026fe7ac754b61d44f9d78"
+      },
+      {
+        "path": "webview/assets/inline-followup-markdown-e2a46b832038.js",
+        "bytes": 23142,
+        "sha256": "4fb303d6453402e913f02bf5388bb80fe67438b2cab7d07b9ab99dda1966dcac"
+      },
+      {
+        "path": "webview/assets/is-IS-4155132dbcfe.js",
+        "bytes": 2777507,
+        "sha256": "77490a14d4fab6002c5715f705e1bc4ae3df3a8120132fc6a1b69cdc2fa893c8"
+      },
+      {
+        "path": "webview/assets/it-IT-ce8fdcdad313.js",
+        "bytes": 2795173,
+        "sha256": "3204229340bdb5e3f8c9c2d147bc60dfba41ab17930ba7ee8b2816b80caa77f9"
+      },
+      {
+        "path": "webview/assets/ja-JP-48d1c96c47df.js",
+        "bytes": 3126599,
+        "sha256": "3e4775d8318ddd03204a76c36810c8f87e4b46ce95eb163d64ccd99a783dbbcb"
+      },
+      {
+        "path": "webview/assets/ka-GE-e9eaee0c9b73.js",
+        "bytes": 4793422,
+        "sha256": "b6fe4ef473217dc7d228119d96314cf9addbcdb47b4dbe9d4483de1727dffb00"
+      },
+      {
+        "path": "webview/assets/kk-562296c8a991.js",
+        "bytes": 3738345,
+        "sha256": "eb2193bcc9366c7730fc89b4f103d26889ce56ae2a310f345a17c45f5dc75d50"
+      },
+      {
+        "path": "webview/assets/kn-IN-2bcb7faa75ed.js",
+        "bytes": 4845567,
+        "sha256": "b07aabc231f558a56e92fd810d6e9644d63bd2d0bf66466a9b0b8512a0cb992a"
+      },
+      {
+        "path": "webview/assets/ko-KR-ae664f4a60ab.js",
+        "bytes": 2877686,
+        "sha256": "19fd599f02c25494476653f8b019e6d08cd64f45b89e22b5b4f9afbd60adab5d"
+      },
+      {
+        "path": "webview/assets/local-conversation-summary-panel-sources-model-27137b4c9bad.js",
+        "bytes": 4276,
+        "sha256": "93f374fe527ff92ad09d5d77fd9173b85f6f579a73bf325aae0668280f008923"
+      },
+      {
+        "path": "webview/assets/local-conversation-thread-269c4ee9ddf0.js",
+        "bytes": 347576,
+        "sha256": "9b5561cdb97fb19052f3f7ed0b15cd061a4285f694a19d31fb092db7b35afbb8"
+      },
+      {
+        "path": "webview/assets/local-conversation-turn-29618f918e88.js",
+        "bytes": 92375,
+        "sha256": "3135e61faf7f4e39b2da6bc98dc8849690be45d9cbe4876004e9e6d910bbfd47"
+      },
+      {
+        "path": "webview/assets/lt-afcef1d8aa28.js",
+        "bytes": 2855561,
+        "sha256": "7c2873aaf423914bca81a2aed68e42cdbc73fb8ba7825390afa03bf13058d171"
+      },
+      {
+        "path": "webview/assets/lv-LV-d6dd76ca8d2b.js",
+        "bytes": 2794134,
+        "sha256": "b30e5cfef55872cf08af9790ab63cfdce4dc8a8183bd49e771e502373f46ce2d"
+      },
+      {
+        "path": "webview/assets/mcp-request-card-ca3565536b6f.js",
+        "bytes": 20304,
+        "sha256": "d2da710f69c0284a0297cb52a2eff31c3e2acd6969df6bacd4b70ba008581dad"
+      },
+      {
+        "path": "webview/assets/mcp-server-elicitation-request-panel-288398255e86.js",
+        "bytes": 14878,
+        "sha256": "2509848c0cf780a9fc88470d7c99a2ba33386dab3401e3d676bfa219a541d7c1"
+      },
+      {
+        "path": "webview/assets/mcp-tool-activity-label-b25c1a7a883a.js",
+        "bytes": 478034,
+        "sha256": "d559e615f2765f17bce94da47e1df911b8d79f1bee0d6288febb6fd2a6719773"
+      },
+      {
+        "path": "webview/assets/mcp-tool-item-content-be155320caeb.js",
+        "bytes": 61849,
+        "sha256": "c7b68a897c0d9ca2b405b37d565cac6555aaf7776dfce1de0fb2fe055ecbab25"
+      },
+      {
+        "path": "webview/assets/mk-MK-3c3af2f0a7d2.js",
+        "bytes": 3774812,
+        "sha256": "cc15ac113f9d1e7116a9e65766cfa5c70eebedb0c21af66b6e42819cc32af4de"
+      },
+      {
+        "path": "webview/assets/ml-a61e74b308dc.js",
+        "bytes": 5075412,
+        "sha256": "448a98bda016c30e8d1f36c9784fb008e24edfe02c19dc03d756e72cd00b6eb6"
+      },
+      {
+        "path": "webview/assets/mn-5d90b835a7cd.js",
+        "bytes": 3704966,
+        "sha256": "d9a59e498f684cc9bb0d0515be8129613104c1b50969c32f069731ddd97d9b19"
+      },
+      {
+        "path": "webview/assets/model-138a1fb44713.js",
+        "bytes": 912,
+        "sha256": "1be58ec4b0fd93db0dca08d30bb675c7b28ef6dd4821070d7297d148ef49543a"
+      },
+      {
+        "path": "webview/assets/mr-IN-769f334f14fa.js",
+        "bytes": 4415996,
+        "sha256": "805d87d30adc08b2b9f9d01b10f1e066e1c7f1a055250b0124ce196e4c2a74e2"
+      },
+      {
+        "path": "webview/assets/ms-MY-58aca5eae4c7.js",
+        "bytes": 2711186,
+        "sha256": "106e6e5a65e90af01bfe4a34f6ca43d0cf07e30f924f5a87544fa44f0bdd73f0"
+      },
+      {
+        "path": "webview/assets/my-MM-24cc070845a5.js",
+        "bytes": 5232166,
+        "sha256": "5324433327d90ee81f0782ef7e51fd2be17864b97c55d8a268c2ecc8776903a7"
+      },
+      {
+        "path": "webview/assets/nb-NO-a69a0991e171.js",
+        "bytes": 2686364,
+        "sha256": "1735ba0573e3bd9f16e8b5711abd1c30a626b685f9cd074f0fd49212f9494c15"
+      },
+      {
+        "path": "webview/assets/nl-NL-89d55986eaa7.js",
+        "bytes": 2766770,
+        "sha256": "5b2cfb2c33b8c468f32ba99d3c31b8f2c82909629b7ca529654c609e95ed97a0"
+      },
+      {
+        "path": "webview/assets/onboarding-page-ffe986d45cb3.js",
+        "bytes": 236587,
+        "sha256": "76737ba380de4d64c7b5d77e8d51edb214670f26280a31ff9acd1743b07f15d2"
+      },
+      {
+        "path": "webview/assets/open-local-conversation-sources-side-panel-tab-6432bf842ff0.js",
+        "bytes": 4120,
+        "sha256": "16b5c1cbf23dc2bae583d6c39514910df555ab63d4e46e92c1c734377096f858"
+      },
+      {
+        "path": "webview/assets/pa-f8ce6ef6be92.js",
+        "bytes": 4358852,
+        "sha256": "ad727df209cd00dc9b96dbef182117e37c98e1e0668050b727bbdfd516df8789"
+      },
+      {
+        "path": "webview/assets/page-470bdc6017df.js",
+        "bytes": 58943,
+        "sha256": "895e7ced88374b949f5a6e06d04ddb027d32d6c104bdab74a271c84d229f4b41"
+      },
+      {
+        "path": "webview/assets/page-bootstrap-display.worker-a251533f04e5.js",
+        "bytes": 519870,
+        "sha256": "7ed2f925cc86e40042b8e15e7c3ee6ed450a6fdc381f53752910d648f00df69d"
+      },
+      {
+        "path": "webview/assets/pl-PL-9487533fda69.js",
+        "bytes": 2862624,
+        "sha256": "1a4eddaac76c48c566caa1bf1f5e12f800848dfe63180ef7fd74993fbb652202"
+      },
+      {
+        "path": "webview/assets/plugin-install-modal-f4fbdbac34de.js",
+        "bytes": 42327,
+        "sha256": "6ede68b7ec9ef4a81f610aef3df054c2f5ffc5b8a139fbd4f2fbea6f0edaba65"
+      },
+      {
+        "path": "webview/assets/plugin-installation-content-862083b08ea7.js",
+        "bytes": 70417,
+        "sha256": "f6b0dd076a404afb605842532d4d27c4d84a1b92bdad8fa42ac059be9be31392"
+      },
+      {
+        "path": "webview/assets/plugin-view-frame-2c32f7d4f16c.js",
+        "bytes": 20952,
+        "sha256": "fe7bf13cdb08c789c5e611ea82c424ac285853899d8db2399d6e0287340013b8"
+      },
+      {
+        "path": "webview/assets/profile-dropdown-items-4aea5fc452e5.js",
+        "bytes": 46587,
+        "sha256": "2d26369fc68445a768b9b15be7fbf1a7cb1156262bb4eb90da5f0c1c9943e9a0"
+      },
+      {
+        "path": "webview/assets/pt-BR-f98d3f2c4ff0.js",
+        "bytes": 2776196,
+        "sha256": "0e2ce4e5f48ae178ebf8e6605e5d146f9e7629341628bebb529bc80259dd082c"
+      },
+      {
+        "path": "webview/assets/pt-PT-53509267efbc.js",
+        "bytes": 2819802,
+        "sha256": "64be8223c5b0cf97c53333cc19a050dfdaadfe3cee77ba8f47a23b8c13757cc7"
+      },
+      {
+        "path": "webview/assets/ro-RO-98fc4f12fe3b.js",
+        "bytes": 2865601,
+        "sha256": "61c2c85e9ee81d469888eef994c9137103a2b10dfd5b397e376a6665fc7795c5"
+      },
+      {
+        "path": "webview/assets/ru-RU-a217fd0a716a.js",
+        "bytes": 3791578,
+        "sha256": "521a38896b1d4319f1b1d4b70ea44c4341959017ff2e123a5dfa1bc8c1e5342f"
+      },
+      {
+        "path": "webview/assets/settings-page-42af43aa985c.js",
+        "bytes": 48139,
+        "sha256": "d7caf0128c503b80255d6a059179e43be7ad3ec46de142b7a7693d5f789c3f37"
+      },
+      {
+        "path": "webview/assets/side-panel-762637f7913f.js",
+        "bytes": 99739,
+        "sha256": "5edebcc0e92af3a4bf5ce9a26eb02112038095f571a848398407f1425596c8bc"
+      },
+      {
+        "path": "webview/assets/sidebar-onboarding-checklist-task-config-b07a4e8647f6.js",
+        "bytes": 18555,
+        "sha256": "80569aa9a7ae3ef9d9d1be12ae47e0dd24ebf4f685b2196cceb2ed7dbb4eaca8"
+      },
+      {
+        "path": "webview/assets/sites-end-resource-95f165ef7b06.js",
+        "bytes": 413206,
+        "sha256": "a918e7649c137b48cb3b4bb9b9ac74b6d9197eb6d111d552d98d0417955eb97b"
+      },
+      {
+        "path": "webview/assets/sk-SK-cb80f6b80d9c.js",
+        "bytes": 2848074,
+        "sha256": "25f5cbd838b06bde681beb8aeb720bcf8ee9f5126275b356b4359d1c60574f08"
+      },
+      {
+        "path": "webview/assets/sl-SI-501912ab96ea.js",
+        "bytes": 2765080,
+        "sha256": "b1e816f53b0c5660f72b5343d91be0c574a3b2e5bfb7ebef9e75eeeec2630d88"
+      },
+      {
+        "path": "webview/assets/so-SO-ce139e7c8283.js",
+        "bytes": 2878554,
+        "sha256": "5529e958b9f5df04dfc8bb70d84249e37e7826ebd08106b3a62373c2919719c3"
+      },
+      {
+        "path": "webview/assets/sq-AL-fe0bb049fabc.js",
+        "bytes": 2810829,
+        "sha256": "81fb50ea5088249597b5cee1ace48e2dea7d2424ba944b14b734133c8411d039"
+      },
+      {
+        "path": "webview/assets/sr-RS-a916607b1cb0.js",
+        "bytes": 3648608,
+        "sha256": "94e7b8a541d944887fa4317ee7b05f91fd6e88a960a0b36c42cde4b58a031977"
+      },
+      {
+        "path": "webview/assets/suggestion-bindings-7d93f130b4a7.js",
+        "bytes": 19761,
+        "sha256": "1e8108d3c0981e223a97a505ce7366af6105e17acd1ebd7cfd9891e778adfef1"
+      },
+      {
+        "path": "webview/assets/sv-SE-408e3a640c0c.js",
+        "bytes": 2731333,
+        "sha256": "0b446334d37635f17c27b07ead93f7e0f156d4afe991ad68759f6590d7d3b03b"
+      },
+      {
+        "path": "webview/assets/sw-TZ-56771b607c8e.js",
+        "bytes": 2737818,
+        "sha256": "0efcebd7d9bd4da8c1a82175071d9295a92c1c03cada8621af91fae3269eb30b"
+      },
+      {
+        "path": "webview/assets/ta-IN-53510d67b86b.js",
+        "bytes": 5214371,
+        "sha256": "dde23e9f696cb4cc4e603ff32fdc83af9c426461a4e2e2db8cf06405498bcd5f"
+      },
+      {
+        "path": "webview/assets/te-IN-d86af1e6e5d1.js",
+        "bytes": 4792927,
+        "sha256": "d945f4dffccc326cc20d931edaad10eedacb4bdc34eb51c41413c9d74eba8079"
+      },
+      {
+        "path": "webview/assets/th-TH-558223f34505.js",
+        "bytes": 4301275,
+        "sha256": "62315b00ebcd8959674d531686ba40cf7067c0bb7b3a3929dc7e2796492dcba2"
+      },
+      {
+        "path": "webview/assets/thread-app-shell-chrome-283504a55587.js",
+        "bytes": 76725,
+        "sha256": "8c7f175c4e1aeca328b01b51c2725ee474104960af63dd15eeb6ebcb43058c1a"
+      },
+      {
+        "path": "webview/assets/tl-57750b85175d.js",
+        "bytes": 2801158,
+        "sha256": "d36273d03f99a1b7de814b6f71a7920d0fcda5cae342e3ed4d5cbadc34fe7871"
+      },
+      {
+        "path": "webview/assets/tr-TR-2aae9ec392f0.js",
+        "bytes": 2762830,
+        "sha256": "ac9528b0ae675e497c861e0d33ac772740fd993044b2973e174b0b3df2311a02"
+      },
+      {
+        "path": "webview/assets/uk-UA-7a1dbb0cbc7c.js",
+        "bytes": 3769441,
+        "sha256": "4b290329c2f8beefe7a5d89c2ed5fe5c8680dbc85e0d15df711b0b0a0bb37fe7"
+      },
+      {
+        "path": "webview/assets/ur-68e18a988904.js",
+        "bytes": 3515954,
+        "sha256": "92769cc4dd2e263a2f28c533247406954368df3db28efb52cf4f929d65e2cac6"
+      },
+      {
+        "path": "webview/assets/use-can-use-locked-computer-use-64da0f76dec2.js",
+        "bytes": 658,
+        "sha256": "811f0fe052fa84b2ed8b82a0015be54a498963012f44500b9e11e6e9b3e543e5"
+      },
+      {
+        "path": "webview/assets/use-imported-setup-opportunity-359b4f97b337.js",
+        "bytes": 161765,
+        "sha256": "e919e18c746dfe20bf34abfed753ccd909c012a9ddbb199fbbcc2bf34b183f66"
+      },
+      {
+        "path": "webview/assets/use-visible-settings-sections-e6e6910aa5c9.js",
+        "bytes": 40809,
+        "sha256": "a23116fbc1ad32839633324a59b96be611a67cb54e507b9a68e2fae08c2e3bfd"
+      },
+      {
+        "path": "webview/assets/vi-VN-4b87e7a88ad5.js",
+        "bytes": 3053618,
+        "sha256": "b4f67e1315e1c1d266423c8ca3e2de44ad35848ea215b78ec5818c905498320a"
+      },
+      {
+        "path": "webview/assets/view-page-e64db1b892e2.js",
+        "bytes": 26672,
+        "sha256": "b2b3735deb0e220a31e0be5b172e2a946fcccb92a68bcf7c76db26998d13c1b6"
+      },
+      {
+        "path": "webview/assets/zh-CN-3727db380fd4.js",
+        "bytes": 2528038,
+        "sha256": "82cbde1bb54d0bb6dcf3fddf8e339cc033b7c89023285f0dcd470621f57f8699"
+      },
+      {
+        "path": "webview/assets/zh-HK-3ed0f213baf5.js",
+        "bytes": 2541675,
+        "sha256": "d0018a8451aaf737e225292dffef48b13980c395eef09d64b88f58abe49e1677"
+      },
+      {
+        "path": "webview/assets/zh-TW-7ea35936b352.js",
+        "bytes": 2542023,
+        "sha256": "9c2703fa832ef3c35795321dd478402e8b3ded71b2e36b3aea98027657b96888"
+      }
+    ]
+  },
+  "nodeReplEmbeddedSources": [
+    {
+      "name": "kernel.js",
+      "local": "reference/node-repl/kernel.js",
+      "offset": 10177739,
+      "bytes": 56208,
+      "sha256": "e8c0a6195aaaa2de21ad80cf1e22bcba5b1ee4721f1f143fce76c5e24d3458ec"
+    },
+    {
+      "name": "diagnostics.js",
+      "local": "reference/node-repl/diagnostics.js",
+      "offset": 10233961,
+      "bytes": 5195,
+      "sha256": "710362fe80dd9cd597690d20d6e0f32545fc72307ff0c28f7d410fe64742a464"
+    },
+    {
+      "name": "privileged-node-repl.js",
+      "local": "reference/node-repl/privileged-node-repl.js",
+      "offset": 10239179,
+      "bytes": 19539,
+      "sha256": "63cfa5fc673b97de1419e1ef0c6f35f40f1ee195d832a1528fa1bd4c00b22766"
+    },
+    {
+      "name": "privileged-node-repl-config.js",
+      "local": "reference/node-repl/privileged-node-repl-config.js",
+      "offset": 10258748,
+      "bytes": 7189,
+      "sha256": "44819284aa933b06002c01a3abd447a348346a4ad22ba5ebc62e4ee316a03f5e"
+    },
+    {
+      "name": "realmChecks.js",
+      "local": "reference/node-repl/realmChecks.js",
+      "offset": 10265951,
+      "bytes": 640,
+      "sha256": "92592b5f8f0bba4b21970bf8f04fcaab4a0abe73a1606a066153648a6672cc2b"
+    },
+    {
+      "name": "meriyah.umd.min.js",
+      "local": "reference/node-repl/meriyah.umd.min.js",
+      "offset": 10266609,
+      "bytes": 133892,
+      "sha256": "97d3c4e192c24ee88f1a2ab2d0fa6b9da44d777305618eb80f08317e6b46e8b7"
+    },
+    {
+      "name": "tracing.js",
+      "local": "reference/node-repl/tracing.js",
+      "offset": 10400511,
+      "bytes": 6987,
+      "sha256": "5fed2038cb90b4a5dbf160bf7ef6713fbd1ad553b883e0e75e4c920b9e8e2a86"
+    },
+    {
+      "name": "trusted-worker.js",
+      "local": "reference/node-repl/trusted-worker.js",
+      "offset": 10407498,
+      "bytes": 7281,
+      "sha256": "a518a0d1cdeced0022737998e221dfc29b5c948d0be01e516ed4baa83534777c"
+    },
+    {
+      "name": "worker-runtime.js",
+      "local": "reference/node-repl/worker-runtime.js",
+      "offset": 10414796,
+      "bytes": 12941,
+      "sha256": "735d72f7b40d005e6d7f86160ffc61018943f0f0f3b239980a3b753f6a0049d3"
+    },
+    {
+      "name": "kernel.js",
+      "local": "reference/node-repl/kernel.js",
+      "offset": 10435344,
+      "bytes": 56208,
+      "sha256": "e8c0a6195aaaa2de21ad80cf1e22bcba5b1ee4721f1f143fce76c5e24d3458ec"
+    },
+    {
+      "name": "diagnostics.js",
+      "local": "reference/node-repl/diagnostics.js",
+      "offset": 10491566,
+      "bytes": 5195,
+      "sha256": "710362fe80dd9cd597690d20d6e0f32545fc72307ff0c28f7d410fe64742a464"
+    },
+    {
+      "name": "privileged-node-repl.js",
+      "local": "reference/node-repl/privileged-node-repl.js",
+      "offset": 10496784,
+      "bytes": 19539,
+      "sha256": "63cfa5fc673b97de1419e1ef0c6f35f40f1ee195d832a1528fa1bd4c00b22766"
+    },
+    {
+      "name": "privileged-node-repl-config.js",
+      "local": "reference/node-repl/privileged-node-repl-config.js",
+      "offset": 10516353,
+      "bytes": 7189,
+      "sha256": "44819284aa933b06002c01a3abd447a348346a4ad22ba5ebc62e4ee316a03f5e"
+    },
+    {
+      "name": "realmChecks.js",
+      "local": "reference/node-repl/realmChecks.js",
+      "offset": 10523556,
+      "bytes": 640,
+      "sha256": "92592b5f8f0bba4b21970bf8f04fcaab4a0abe73a1606a066153648a6672cc2b"
+    },
+    {
+      "name": "meriyah.umd.min.js",
+      "local": "reference/node-repl/meriyah.umd.min.js",
+      "offset": 10524214,
+      "bytes": 133892,
+      "sha256": "97d3c4e192c24ee88f1a2ab2d0fa6b9da44d777305618eb80f08317e6b46e8b7"
+    },
+    {
+      "name": "tracing.js",
+      "local": "reference/node-repl/tracing.js",
+      "offset": 10658116,
+      "bytes": 6987,
+      "sha256": "5fed2038cb90b4a5dbf160bf7ef6713fbd1ad553b883e0e75e4c920b9e8e2a86"
+    },
+    {
+      "name": "trusted-worker.js",
+      "local": "reference/node-repl/trusted-worker.js",
+      "offset": 10665103,
+      "bytes": 7281,
+      "sha256": "a518a0d1cdeced0022737998e221dfc29b5c948d0be01e516ed4baa83534777c"
+    },
+    {
+      "name": "worker-runtime.js",
+      "local": "reference/node-repl/worker-runtime.js",
+      "offset": 10672401,
+      "bytes": 12941,
+      "sha256": "735d72f7b40d005e6d7f86160ffc61018943f0f0f3b239980a3b753f6a0049d3"
+    }
+  ],
+  "inputHashes": [
+    {
+      "path": "manifest.json",
+      "sha256": "0bf5eb91d344ba9bfce0c4ed84d8ae651a25d1c87252a6c9a71f7c728a9a5702"
+    },
+    {
+      "path": "reports/FEATURE-LEDGER.json",
+      "sha256": "257dbc015c573ae45454aee6b2ea537e1ed932f7b48a971802e3b5231ffcbe3e"
+    },
+    {
+      "path": "native/Codex Computer Use/decompiled/index.jsonl",
+      "sha256": "fc4d3c62e8e91f530a561dbff478acd1a4c0cbad6072dfa29b04d4526b00900a"
+    },
+    {
+      "path": "native/Codex Computer Use/decompiled-expanded/index.jsonl",
+      "sha256": "f4365830316a63ab6390b3b4224553de9cd9c2a23853fc9f38d7cddf56dd170a"
+    },
+    {
+      "path": "native/Codex Computer Use/decompiled-code/index.jsonl",
+      "sha256": "70fa0d82f799d28f21fb927e6ab90170baf74f7c4c76de0dbe170471a20e48d4"
+    },
+    {
+      "path": "native/Codex Computer Use/decompiled-retry/index.jsonl",
+      "sha256": "93892a9f64727ec19a106c205698e5c8a5926a79d8cb70d6327016e2c09572f7"
+    },
+    {
+      "path": "native/Codex Computer Use Installer/decompiled/index.jsonl",
+      "sha256": "f2698ea386b39cb7718033c5776318bc776081bf7f74b4585aa4a1b80c0056c5"
+    },
+    {
+      "path": "native/CodexComputerUseAuthorizationPlugin/decompiled/index.jsonl",
+      "sha256": "1823350f6fb570dc44c060d971bc957b5da9d3c7d9e312efb7c56fc811cce2b3"
+    },
+    {
+      "path": "native/SkyComputerUseClient/decompiled/index.jsonl",
+      "sha256": "ee6fba6a41552659fadca85b7e9c1600529637ade901722778290e17477bca2c"
+    },
+    {
+      "path": "native/SkyComputerUseClient/decompiled-code/index.jsonl",
+      "sha256": "2ee16a36ce202a82c9a11fe2cf2eb2c21fc2c1be1cd78ed5e1c1cc695011a8c8"
+    },
+    {
+      "path": "native/CUALockScreenGuardian/decompiled/index.jsonl",
+      "sha256": "4528c9225ac89cfc4688b7eb0a374aa01e51c7c397bd4de228ac003bf9fea92c"
+    },
+    {
+      "path": "native/CUALockScreenGuardian/decompiled-code/index.jsonl",
+      "sha256": "f8f05482114186352b16fbcee257f036fc5574bf1b9d91f884f0640c45e3783b"
+    },
+    {
+      "path": "native/Node REPL/decompiled/index.jsonl",
+      "sha256": "3a57a9bfba49e8e04cd1210681a8d447129e67a5e8de4672d81caac8191b2d3f"
+    },
+    {
+      "path": "native/Node REPL/decompiled-code/index.jsonl",
+      "sha256": "30e1373b81d57d5d6afc5607578d426fb8358a3e056ebaad78d25bf674d07561"
+    },
+    {
+      "path": "native/Node REPL/decompiled-retry/index.jsonl",
+      "sha256": "bcdb2ab4f61106d2b58be130599a6c2cf9881870b08bdbcaad8173ae5b26aaeb"
+    },
+    {
+      "path": "native/Sky Node addon/decompiled/index.jsonl",
+      "sha256": "6d6850e69dd3f65b2de87ab30cf1fe656a50c35554456489c4693a7e1469a5e7"
+    },
+    {
+      "path": "native/Sky Node addon/decompiled-code/index.jsonl",
+      "sha256": "2757d0ac177357f99981af2845e27b932771f2aa9c17fe61bb16747ce582022b"
+    }
+  ],
+  "generatedHashes": {
+    "features.json": "e5491702414ccea08b446e5a6fbb9ba83637886b61750a18389d9a7db8b0f482",
+    "FEATURES.md": "f3458703c85f5b1210007a8a4888f8fac14418b232af2f0d571e5399556a7c95",
+    "native-codex-computer-use.tsv": "867e6288b76a0b7af7fa93b20dbcf398c82f080e29a5cb73da040a6e2f5ad002",
+    "native-codex-computer-use-installer.tsv": "952daadae79d21c019fbcf203e9d02addcbfc1949ec2d72491fbafa9153ca45d",
+    "native-codexcomputeruseauthorizationplugin.tsv": "627b714e66b7bc251dd56cf0d9fc215958402401320075586715c5e7074472cd",
+    "native-skycomputeruseclient.tsv": "ba1fa2837f10289a2083eef3a6ccd2f0447e6bd826f311846d363a3b6335b163",
+    "native-cualockscreenguardian.tsv": "ced54daac90353404e86c0e9c95b484c758d8224d61b3e01693a84bc290342d0",
+    "native-node-repl.tsv": "64ea90c53f5e4a8a2614d51e9bbad9b7522cf0fa8f8855f8aa1fa04cbd74bf88",
+    "native-sky-node-addon.tsv": "1d822174980e3d977c51d1ccc57479db7ea7adacdf8a51dc4f5f685ff8c5ebb9",
+    "source-files.tsv": "b175e967dab1b1b6e7ac0047e25bed7647563520994de9b1fa5f41b57a8045db"
+  }
+}
