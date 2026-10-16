@@ -104,6 +104,22 @@ final class Canvas: NSView {
     override func draw(_ dirtyRect: NSRect) { NSColor.systemGray.withAlphaComponent(0.2).setFill(); bounds.fill() }
 }
 
+/// Stalls the main thread once on the next insertion, by whichever path it arrives, so a test can
+/// kill the worker while an Accessibility insert is in flight.
+var stallNextInsertMs = 0
+func stallIfRequested(_ path: String) {
+    guard stallNextInsertMs > 0 else { return }
+    let ms = stallNextInsertMs
+    stallNextInsertMs = 0
+    record("stall", ["ms": ms, "path": path])
+    usleep(useconds_t(ms * 1000))
+}
+final class FixtureTextView: NSTextView {
+    override func setAccessibilitySelectedText(_ text: String?) { stallIfRequested("ax_selected_text"); super.setAccessibilitySelectedText(text) }
+    override func setAccessibilityValue(_ value: Any?) { stallIfRequested("ax_value"); super.setAccessibilityValue(value) }
+    override func insertText(_ string: Any, replacementRange: NSRange) { stallIfRequested("insert_text"); super.insertText(string, replacementRange: replacementRange) }
+}
+
 final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScriptMessageHandler, WKNavigationDelegate {
     var window: NSWindow!
     var followView: NSTextView!
@@ -114,7 +130,6 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
     let canvas = Canvas(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
     var web: WKWebView!
     var webState: [String: Any] = [:]
-    var stallNextInsertMs = 0
     var dirty = role == "quit-dirty"
     var alertShown = false
 
@@ -196,7 +211,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
     }
     func textView(name: String, frame: NSRect, content: NSView) -> NSTextView {
         let scroll = NSScrollView(frame: frame)
-        let view = NSTextView(frame: NSRect(origin: .zero, size: frame.size))
+        let view = FixtureTextView(frame: NSRect(origin: .zero, size: frame.size))
         view.delegate = self
         view.setAccessibilityLabel(name)
         scroll.documentView = view
@@ -236,12 +251,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
                                   "freshViewFlags": flags(NSTextView(frame: NSRect(x: 0, y: 0, width: 10, height: 10))),
                                   "spellChecker": ["quote": NSSpellChecker.isAutomaticQuoteSubstitutionEnabled, "dash": NSSpellChecker.isAutomaticDashSubstitutionEnabled,
                                                    "replacement": NSSpellChecker.isAutomaticTextReplacementEnabled, "spelling": NSSpellChecker.isAutomaticSpellingCorrectionEnabled]])
-        if stallNextInsertMs > 0 {
-            let ms = stallNextInsertMs
-            stallNextInsertMs = 0
-            record("stall", ["ms": ms])
-            usleep(useconds_t(ms * 1000))
-        }
+        stallIfRequested("should_change")
         return true
     }
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {

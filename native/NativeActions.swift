@@ -378,7 +378,10 @@ extension Worker {
 
     /// An open context menu of the app: an AXMenu child of the application element.
     func openContextMenu(_ pid: pid_t) -> AXUIElement? {
-        AXActionSupport.children(AXUIElementCreateApplication(pid)).first { textAttribute($0, kAXRoleAttribute) == kAXMenuRole }
+        let root = AXUIElementCreateApplication(pid)
+        // Bounded: an app busy in menu tracking must not stall the worker for the default 6 s.
+        AXUIElementSetMessagingTimeout(root, 0.5)
+        return AXActionSupport.children(root).first { textAttribute($0, kAXRoleAttribute) == kAXMenuRole }
     }
     func menuItems(_ menu: AXUIElement, depth: Int = 0, budget: inout Int) -> [[String: Any]] {
         var rows: [[String: Any]] = []
@@ -428,8 +431,12 @@ extension Worker {
             menu = openContextMenu(state.pid)
         }
         guard let open = menu else {
-            throw Failure(code: "context_menu_not_shown", message: "No context menu appeared within 1.5 s; the app ignores this request in the background or has no menu there. Observe before another action.",
-                          details: ["method": useShowMenu ? "show_menu" : "right_click", "frontmostChanged": NSWorkspace.shared.frontmostApplication?.processIdentifier != frontBefore])
+            // A menu window without an AX menu would leave the app in tracking: end it with Escape.
+            let popups = screenWindows(state.pid).filter { !before.contains($0[kCGWindowNumber as String] as? Int ?? -1) && ($0[kCGWindowLayer as String] as? Int ?? 0) > 0 }
+            if !popups.isEmpty { try? keyEvent(53, true, [], state.pid); try? keyEvent(53, false, [], state.pid) }
+            throw Failure(code: "context_menu_not_shown", message: "No accessible context menu appeared within 1.5 s; the app ignores this request in the background or has no menu there. Observe before another action.",
+                          details: ["method": useShowMenu ? "show_menu" : "right_click", "frontmostChanged": NSWorkspace.shared.frontmostApplication?.processIdentifier != frontBefore,
+                                    "popupWindows": popups.map(windowJSON), "escapeSent": !popups.isEmpty])
         }
         let shownMs = Int(Date().timeIntervalSince(opened) * 1000)
         let menuWindows = screenWindows(state.pid).filter { !before.contains($0[kCGWindowNumber as String] as? Int ?? -1) }.map(windowJSON)
