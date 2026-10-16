@@ -21,6 +21,7 @@ import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { foregroundSkipReason, foregroundTests } from "./focus-guard.js";
+import { signForTests } from "./sign.js";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const mode = process.argv[2] ?? "preview";
@@ -94,7 +95,7 @@ async function preview() {
     "-o",
     `${bundle}/MacOS/setup-preview`,
   ]);
-  await run(["codesign", "--force", "--sign", "-", resolve(bundle, "..")]);
+  signForTests(resolve(bundle, ".."));
   const result = await run([`${bundle}/MacOS/setup-preview`, artifacts], {
     allowFailure: true,
   });

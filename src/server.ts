@@ -7,12 +7,9 @@ import { registerAxActionTools } from "./ax-actions.js";
 import { actionOptions, registerBatchTool } from "./batch.js";
 import { registerBlockersTool } from "./blockers.js";
 import { endBrowserTask } from "./browser.js";
-import {
-  ConsentAwareWorker,
-  installConsent,
-  registerConsentTool,
-} from "./consent.js";
+import { installConsent, registerConsentTool } from "./consent.js";
 import { leaseInput, registerLeaseVideoTools } from "./lease-video.js";
+import { markIdSchema, marksOptionsSchema } from "./marks.js";
 import { NativeError } from "./native.js";
 import {
   dragArgs,
@@ -39,11 +36,16 @@ import {
 } from "./perception.js";
 import { CuaRepl } from "./repl.js";
 import { trackResultShape } from "./result-shape.js";
+import { registerStructuredActionTools } from "./structured-actions.js";
 import { registerSystemUITools } from "./system-ui.js";
+import { registerTeachTool } from "./teach.js";
 import { registerTopologyTools } from "./topology-tools.js";
 import { registerWaitTool } from "./waits.js";
+import { registerWorkflowTool, WorkflowWorker } from "./workflows.js";
 
-const worker = new ConsentAwareWorker();
+// The consent-aware worker that also records native calls while a workflow recording runs
+// (src/workflows.ts).
+const worker = new WorkflowWorker();
 const runtime = new CuaRepl(worker);
 const server = new McpServer({ name: "macos-computer-use", version: "0.1.0" });
 // Before any registration: results take the shape the client can use (structuredContent and
@@ -222,7 +224,7 @@ server.registerTool(
   {
     title: "Observe app accessibility",
     description:
-      "Read an app's accessibility tree (element ids, roles, titles, values, actions, screen-point bounds) and window IDs. Returns an observationId for one action within 60 s; observe again after every action. format text (default) is one line per element, json the fields; structuredContent always has the full JSON. filter interactive keeps actionable elements. includeScreenshot adds a validated window image (image sets its size); text 'ocr' adds OCR lines whose ids macos_click takes as textId; includeBlockers adds macos_blockers' report. Secure values are redacted.",
+      "Read an app's accessibility tree (element ids, roles, titles, values, actions, screen-point bounds) and window IDs. Returns an observationId for one action within 60 s; observe again after every action. format text (default) is one line per element, json the fields; structuredContent always has the full JSON. filter interactive keeps actionable elements. includeScreenshot adds a validated window image (image sets its size); text 'ocr' adds OCR lines whose ids macos_click takes as textId; marks adds a numbered set-of-marks image and list for apps with little accessibility (axQuality says when: rich, sparse or empty, with a route); includeBlockers adds macos_blockers' report. distractions lists windows that appeared after your last action or imitate system dialogs. Secure values are redacted.",
     inputSchema: z.object({
       app,
       limit: z.number().int().min(1).max(2000).default(500),
@@ -241,25 +243,31 @@ server.registerTool(
       windowId: z.number().int().positive().optional(),
       text: z.enum(["none", "ocr"]).default("none"),
       ocr: textOptionsSchema.optional(),
+      marks: marksOptionsSchema.optional(),
     }),
     outputSchema,
     annotations: readOnly,
   },
   async (args) => {
-    const { text, ocr, format, filter, ...observe } = args;
+    const { text, ocr, format, filter, marks, ...observe } = args;
+    const withMarks = marks !== undefined && marks !== false;
     const result = await invoke(
-      text === "ocr"
-        ? "read_text"
-        : args.includeScreenshot
-          ? "observe_with_screenshot"
-          : "observe",
-      text === "ocr"
-        ? {
-            ...observe,
-            ...textOptionsSchema.parse(ocr ?? {}),
-            includeObservation: true,
-          }
-        : observe,
+      withMarks
+        ? "observe_with_screenshot"
+        : text === "ocr"
+          ? "read_text"
+          : args.includeScreenshot
+            ? "observe_with_screenshot"
+            : "observe",
+      withMarks
+        ? { ...observe, marks }
+        : text === "ocr"
+          ? {
+              ...observe,
+              ...textOptionsSchema.parse(ocr ?? {}),
+              includeObservation: true,
+            }
+          : observe,
     );
     return presentObservation(result, { format, filter });
   },
@@ -279,6 +287,7 @@ registerBlockersTool(server, invoke, {
   annotations: readOnly,
 });
 registerWaitTool(server, worker);
+registerStructuredActionTools(server, worker, outputSchema);
 
 for (const [name, method, description] of [
   [
@@ -335,7 +344,7 @@ server.registerTool(
   "macos_click",
   {
     title: "Click observed control",
-    description: `Click an element (AXPress), recognized text (textId) or screen-point x/y. ${actionDescription}`,
+    description: `Click an element (AXPress), recognized text (textId), a mark (markId) or screen-point x/y. ${actionDescription}`,
     inputSchema: z
       .object({
         observationId,
@@ -349,6 +358,7 @@ server.registerTool(
           .max(64)
           .optional()
           .describe(textIdDescription),
+        markId: markIdSchema.optional(),
         x: z.number().finite().optional(),
         y: z.number().finite().optional(),
         button: z.enum(["left", "right", "middle"]).default("left"),
@@ -365,8 +375,9 @@ server.registerTool(
           v.target !== undefined ||
           v.elementId !== undefined ||
           v.textId !== undefined ||
+          v.markId !== undefined ||
           (v.x !== undefined && v.y !== undefined),
-        "Supply elementId, textId, x and y, or target focused",
+        "Supply elementId, textId, markId, x and y, or target focused",
       ),
     outputSchema,
     annotations: mutation,
@@ -583,6 +594,8 @@ registerTopologyTools(server, invoke, {
 });
 registerLeaseVideoTools(server, invoke);
 registerBatchTool(server, worker);
+registerWorkflowTool(server, worker);
+registerTeachTool(server, (method, args) => worker.request(method, args));
 
 server.server.onclose = () => {
   // End the browser task before the runtime (and its CDP connections) goes away, so the

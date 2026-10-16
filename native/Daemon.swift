@@ -97,7 +97,7 @@ final class NativeDaemon {
                 // Consent prompts and waits block this client's thread, not the main run loop
                 // (native/ConsentGate.swift, native/Waits.swift).
                 let (refused, line) = Consent.gate(received, worker: worker, client: client)
-                let output = (refused ?? Waits.response(line, worker: worker, client: client) ?? onMain { WorkerMain.response(line, worker: worker) }) + Data([10])
+                let output = (refused ?? Waits.response(line, worker: worker, client: client) ?? StructuredActions.response(line, worker: worker, client: client) ?? onMain { WorkerMain.response(line, worker: worker) }) + Data([10])
                 let written = output.withUnsafeBytes { pointer -> Bool in
                     guard let base = pointer.baseAddress else { return false }
                     var offset = 0

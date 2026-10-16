@@ -270,13 +270,24 @@ process.stdin.on("data", (chunk: Buffer) => {
       protocolVersion = packet.protocolVersion ?? 1;
       registered = true;
       send({ type: "ready" });
+      // An isolated managed profile (src/browser-isolated.ts) registers with its owner task, so
+      // only that task selects it and it never matches the user's browser by name.
+      const isolated = process.env.MACOS_COMPUTER_USE_ISOLATED_PROFILE
+        ? {
+            profile: process.env.MACOS_COMPUTER_USE_ISOLATED_PROFILE,
+            taskId: process.env.MACOS_COMPUTER_USE_ISOLATED_TASK ?? "",
+          }
+        : undefined;
       void writeFile(
         registry,
         JSON.stringify({
           pid: process.pid,
           browserPid: process.ppid,
           id: packet.instanceId,
-          name: packet.name ?? "Chrome",
+          ...(isolated ? { isolated } : {}),
+          name: isolated
+            ? "Chrome for Testing (isolated)"
+            : (packet.name ?? "Chrome"),
           type: "extension",
           protocolVersion,
           port: address.port,

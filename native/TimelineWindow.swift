@@ -20,6 +20,7 @@ final class TimelineWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
     private var reloadScheduled = false
     private let thumbnailsItem = NSMenuItem(title: "Save Window Thumbnails", action: #selector(toggleThumbnails), keyEquivalent: "")
     private let displayItem = NSMenuItem(title: "Let Agents Keep the Display On", action: #selector(toggleDisplay), keyEquivalent: "")
+    private let noticesItem = NSMenuItem(title: "Show a Notice When a Task Starts", action: #selector(toggleNotices), keyEquivalent: "")
 
     override init() {
         super.init()
@@ -36,10 +37,11 @@ final class TimelineWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
         let options = NSMenuItem(title: "Activity Options", action: nil, keyEquivalent: "")
         options.image = NSImage(systemSymbolName: "slider.horizontal.3", accessibilityDescription: nil)
         let submenu = NSMenu()
-        for item in [thumbnailsItem, displayItem] { item.target = self; submenu.addItem(item) }
+        for item in [noticesItem, thumbnailsItem, displayItem] { item.target = self; submenu.addItem(item) }
         if #available(macOS 14.4, *) {
             thumbnailsItem.subtitle = "Low-resolution, local; turning off deletes them"
             displayItem.subtitle = "Only when an agent asks during a task"
+            noticesItem.subtitle = "Off by default: the menu-bar icon already shows activity"
         }
         options.submenu = submenu
         return [open, options]
@@ -48,13 +50,15 @@ final class TimelineWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
         let settings = ActivityStore.shared.settings
         if menuItem === thumbnailsItem { menuItem.state = settings.thumbnails ? .on : .off }
         if menuItem === displayItem { menuItem.state = settings.displayAwakeAllowed ? .on : .off }
+        if menuItem === noticesItem { menuItem.state = settings.notices ? .on : .off }
         return true
     }
     @objc private func toggleThumbnails() { ActivityStore.shared.update { $0.thumbnails.toggle() } }
     @objc private func toggleDisplay() {
         ActivityStore.shared.update { $0.displayAwakeAllowed.toggle() }
-        KeepAwake.shared.update(active: Feedback.current?.hasActiveTasks ?? false, inFlight: false)
+        KeepAwake.shared.policyChanged()
     }
+    @objc private func toggleNotices() { ActivityStore.shared.update { $0.notices.toggle() } }
     @objc private func showFromMenu() { show(activate: true) }
 
     // MARK: Window

@@ -27,6 +27,15 @@ final class Consent: NSObject {
         return URL(fileURLWithPath: arguments[index + 1]).standardizedFileURL.path != URL(fileURLWithPath: defaultSocket).standardizedFileURL.path
     }()
     static let fixturePrefixes = ["dev.novnski.macos-computer-use.fixture", "dev.novnski.macos-computer-use.setup-preview"]
+    /// A test worker never shows a prompt or the Apps view on the user's screen: the window is
+    /// fully transparent and lets the pointer through, and stays reachable through Accessibility,
+    /// where the suite answers it. Pressing it needs Accessibility, which can drive any app anyway.
+    static func hideFromScreenInTests(_ window: NSWindow) {
+        guard testMode else { return }
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        window.hasShadow = false
+    }
     /// The persistent defaults domain holding Always/Deny choices, tiers and settings. A test worker
     /// keeps its own so suites never touch the user's choices.
     let domain = Consent.workerBundle + (Consent.testMode ? ".e2e" : "")
@@ -119,7 +128,8 @@ final class Consent: NSObject {
     /// Methods that never need a grant: status, inventories and lifecycle.
     static let ungated: Set<String> = ["permissions", "capabilities", "feedback", "shutdown_if_idle", "turn_ended", "list_apps",
                                        "request_permissions", "clipboard", "browser_activity", "macos_layout", "notifications",
-                                       "dock_items", "focus_guard", "wait_cancel", "activity", "keep_awake"]
+                                       "dock_items", "focus_guard", "wait_cancel", "activity", "keep_awake",
+                                       "shortcuts", "app_actions", "structured_cancel"]
 
     /// The app a request acts on, or nil when it targets no app (or cannot be resolved: the normal
     /// path then reports the exact error).
@@ -148,6 +158,8 @@ final class Consent: NSObject {
             return ConsentTarget.of(app)
         case "agent_desk":
             return ["move", "release"].contains(input["action"] as? String ?? "status") ? running("app") : nil
+        case "shortcut_run": return StructuredConsent.shortcutTarget(input)
+        case "script_run": return StructuredConsent.scriptTarget(worker, input)
         default:
             return running("app")
         }
@@ -163,6 +175,7 @@ final class Consent: NSObject {
             default: return .input
             }
         case "window", "menu_extras", "agent_desk": return .click
+        case "shortcut_run", "script_run": return .input
         default: return .read
         }
     }
@@ -180,6 +193,8 @@ final class Consent: NSObject {
         case "window": return "move, resize or arrange its windows"
         case "menu_extras": return "open its menu-bar item"
         case "agent_desk": return "move its windows to the Agent Desk"
+        case "shortcut_run": return "run the shortcut \"\(input["name"] as? String ?? "")\""
+        case "script_run": return "run \((input["language"] as? String) == "javascript" ? "JavaScript (JXA)" : "AppleScript") against it"
         case "act":
             let operation = input["operation"] as? String ?? ""
             switch operation {
