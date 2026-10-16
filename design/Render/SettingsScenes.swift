@@ -7,7 +7,7 @@ extension Scenes {
 
     static let settings3A = SceneEntry(id: "3A") { ctx in
         for pane in SettingsPane.allCases {
-            let key = ["cursor", "notices", "blockedApps", "activity"].contains(pane.rawValue)
+            let key = ["general", "cursor", "blockedApps", "activity"].contains(pane.rawValue)
             let appearances = key || ctx.generation == .liquidGlass ? ctx.appearances() : Array(ctx.appearances().prefix(1))
             windowShot(ctx, "3A-\(pane.rawValue)", spec: settingsSpec3A, margin: 40, appearances: appearances) {
                 AnyView(Settings3A(settings: .sample, selection: pane))

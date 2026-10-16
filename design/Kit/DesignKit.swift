@@ -260,6 +260,24 @@ struct AppIconView: View {
     }
 }
 
+/// A small disc in the session colour carrying the dart: the session's avatar in notices.
+struct SessionAvatar: View {
+    let color: Color
+    var size: CGFloat = 22
+    var finished = false
+    var body: some View {
+        ZStack {
+            Circle().fill(finished ? Color.green : color)
+            if finished {
+                Image(systemName: "checkmark").font(.system(size: size * 0.48, weight: .bold)).foregroundStyle(.white)
+            } else {
+                PolygonShape(polygon: PointerArt.dart, centered: true).fill(.white).frame(width: size * 0.36, height: size * 0.5).offset(x: size * 0.03)
+            }
+        }
+        .frame(width: size, height: size)
+    }
+}
+
 /// A keycap row such as ⌃⌥⌘. used for the Stop shortcut.
 struct KeyCaps: View {
     let keys: [String]

@@ -64,7 +64,8 @@
   <p class="lede">Three designs for each of seven elements, built as real SwiftUI/AppKit prototype code in <code>design/Prototypes</code> and rendered offscreen. Every surface is shown on macOS 26/27 (Liquid Glass) in light and dark, and on macOS 14/15, where AppKit draws the genuine Sonoma/Sequoia controls.</p>
   <div class="how">
     <strong>Choosing:</strong> reply with one letter per element, for example <code>1A 2C 3A 4A 5C 6A 7A</code>. Mixing is fine (say "3A with 3C's preview stage").<br>
-    <strong>About the renders:</strong> nothing was shown on screen. Offscreen rendering cannot run the system's Liquid Glass compositor, so glass surfaces are a calibrated stand-in (blurred backdrop, tint, specular rim); the code calls the real <code>glassEffect</code> API on macOS 26+ and materials on 14/15. Menus and the 4B panel are drawn mocks of what <code>NSMenu</code> draws. Tahoe's floating sidebar is a stand-in for <code>NavigationSplitView</code>'s.
+    <strong>Performance:</strong> every animation is GPU-driven (Core Animation), runs only while its surface is visible, stops when agents go idle, and never sits on an agent's action path. Panels and menus do no work while closed.<br>
+    <strong>About the renders:</strong> nothing was shown on screen. Offscreen rendering cannot run the system's Liquid Glass compositor, so glass surfaces are a calibrated stand-in (blurred backdrop, tint, specular rim); the code calls the real <code>glassEffect</code> API on macOS 26+ and materials on 14/15. Menus (6A, 6C) are drawn mocks of what <code>NSMenu</code> draws from the same data. Tahoe's floating sidebar is a stand-in for <code>NavigationSplitView</code>'s.
   </div>
 </header>
 <nav><div id="nav"></div></nav>
@@ -88,29 +89,29 @@ const setup = (id, states, file) => ({
   motion: motion(id, id === "2C" ? [{ src: "2C-capture-tahoe-motion.apng.png", label: "Screen Recording scene" }] : []),
   code: [`design/Prototypes/Setup/${file}`, "design/Prototypes/Setup/SetupShared.swift"],
 });
-const panes3A = ["general", "cursor", "notices", "blockedApps", "blockedSites", "activity", "permissions", "clients", "advanced"];
-const tabs3B = ["general", "cursor", "notices", "blocked", "activity", "advanced"];
+const panes3A = ["general", "cursor", "blockedApps", "blockedSites", "activity", "permissions", "clients", "advanced"];
+const tabs3B = ["general", "cursor", "blocked", "activity", "advanced"];
 const pages3C = ["appearance", "blocked", "activity", "general"];
 const settings = (id, names, hero, file) => ({
   hero: `${id}-${hero}-tahoe-light.png`,
   groups: [["macOS 26/27", names.flatMap(n => both(`${id}-${n}`, ["tahoe"]))], ["macOS 14/15", names.flatMap(n => both(`${id}-${n}`, ["legacy"]))]],
   motion: [], code: [`design/Prototypes/Settings/${file}`, "design/Prototypes/Settings/SettingsPanes.swift", "design/Prototypes/Settings/SettingsModel.swift"],
 });
-const menu = (id, paused) => ({
-  hero: `${id}-menu-tahoe-light.png`,
-  groups: [["Menu", both(`${id}-menu`)], ...(paused ? [["Paused", both(`${id}-paused`)]] : []), ["Glyphs", [{ src: `${id}-tahoe-glyphs.png`, label: "idle · active · paused" }]]],
-  motion: paused ? [{ src: `${id}-glyph-tahoe-motion.apng.png`, label: "Active glyph" }, { src: `${id}-glyph-tahoe-strip.png`, label: "Active glyph frames" }] : [],
-  code: ["design/Prototypes/MenuBar/MenuBarDesigns.swift", "design/Prototypes/MenuBar/MenuBarShared.swift"],
+const glyph = (id, animated) => ({
+  hero: `${id}-bar-tahoe-light.png`,
+  groups: [["In the menu bar", both(`${id}-bar`)], ["Glyphs", [{ src: `${id}-tahoe-glyphs.png`, label: "idle · active · paused" }]]],
+  motion: animated ? [{ src: `${id}-glyph-tahoe-motion.apng.png`, label: "Active motion" }, { src: `${id}-glyph-tahoe-strip.png`, label: "Active motion frames" }] : [],
+  code: ["design/Prototypes/MenuBar/MenuBarDesigns.swift"],
+});
+const panel = id => ({
+  hero: `${id}-active-close-tahoe-light.png`,
+  groups: [["Active · paused · idle", ["active", "paused", "idle"].flatMap(s => both(`${id}-${s}-close`))], ["On the desktop", ["active", "paused", "idle"].flatMap(s => both(`${id}-${s}`))]],
+  motion: [], code: ["design/Prototypes/MenuBar/MenuPanels.swift", "design/Prototypes/MenuBar/MenuBarShared.swift"],
 });
 const cursor = id => ({
   hero: `${id}-closeup-tahoe-light.png`,
   groups: [["Three sessions", [...both(`${id}-sessions`), ...both(`${id}-closeup`)]], ["Contrast", [{ src: `${id}-backgrounds-tahoe-light.png`, label: "five backgrounds" }]]],
   motion: motion(id), code: ["design/Prototypes/Cursor/CursorDesigns.swift"],
-});
-const notice = id => ({
-  hero: `${id}-started-tahoe-light.png`,
-  groups: [["Started · finished · two sessions", ["started", "finished", "stacked"].flatMap(s => both(`${id}-${s}`))]],
-  motion: motion(id), code: ["design/Prototypes/Notice/NoticeDesigns.swift"],
 });
 const timeline = id => ({ hero: `${id}-window-tahoe-light.png`, groups: [["Appearances", both(`${id}-window`)]], motion: [], code: ["design/Prototypes/Timeline/TimelineDesigns.swift"] });
 
@@ -123,29 +124,29 @@ const elements = [
     ["2A", "Guided", "One permission per page: a large lit glyph on a soft halo, one sentence of why, one button. A grant draws a check, fills the progress capsule and slides to the next page (Reduce Motion: fades).", setup("2A", ["fresh", "waiting", "browser", "ready"], "Setup2A.swift")],
     ["2B", "Checklist", "Today's single window, refined into System Settings-style rows. The row being set up expands in place with drag-in help; on grant it collapses with a spring and Done lights up.", setup("2B", ["fresh", "waiting", "ready"], "Setup2B.swift")],
     ["2C", "Storyboard", "Steps in a glass sidebar; each permission shows a looping scene of what it enables: the cursor pressing a button in a background window, a capture frame closing on one window, a tab being driven.", setup("2C", ["fresh", "waiting", "browser", "ready"], "Setup2C.swift")]] },
-  { n: 3, title: "Settings", sub: "A real Settings window from the menu (⌘,) with settings the worker will honour: sounds, cursor, notices, block lists (no-prompt refusals), history, plus Permissions, Clients and Advanced.", designs: [
-    ["3A", "System Settings", "Coloured glyph sidebar with search and a live status card where System Settings shows your account; grouped panes with a header. Familiar from macOS itself.", settings("3A", panes3A, "cursor", "Settings3A.swift")],
+  { n: 3, title: "Settings", sub: "A real Settings window from the menu (⌘,) with settings the worker will honour: sounds, cursor, block lists (no-prompt refusals), history, plus Permissions, Clients and Advanced. Notifications are a single off-by-default row in General.", designs: [
+    ["3A", "System Settings", "Coloured glyph sidebar with search and a live status card where System Settings shows your account; eight grouped panes with a header. Familiar from macOS itself.", settings("3A", panes3A, "cursor", "Settings3A.swift")],
     ["3B", "Classic Preferences", "The Safari/Mail shape: toolbar tabs on NSTabViewController that resize the window per tab, and right-aligned \"Label:\" columns. Dense, native, nothing to learn.", settings("3B", tabs3B, "cursor", "Settings3B.swift")],
-    ["3C", "Live Preview", "Five pages under a segmented control. Appearance opens on a stage where the cursors and the notice redraw as you change them; Blocked uses drop zones and chips; Activity leads with numbers.", settings("3C", pages3C, "appearance", "Settings3C.swift")]] },
-  { n: 4, title: "Menu-bar item", sub: "Template glyphs for idle, active and paused, and the menu or panel they open.", designs: [
-    ["4A", "Native Menu", "An app-centric NSMenu like today's: one row per app with live activity and a Stop submenu, then Pause, Stop All (⌃⌥⌘.), Timeline, Settings. The dart glyph gains an orbiting dot while agents work.", menu("4A", true)],
-    ["4B", "Control Center Panel", "A glass panel: session cards with their own Stop, the latest actions, Pause as a big round toggle, and Timeline / Settings / Stop All buttons. The glyph is a disc that pulses while active.", menu("4B", true)],
-    ["4C", "Sessions Menu", "Session-centric: each agent with what it is doing and its own Stop, Pause All / Stop All inline. The menu bar shows the dart and the number of working agents; nothing while idle.", menu("4C", false)]] },
+    ["3C", "Live Preview", "Five pages under a segmented control. Appearance opens on a stage where the cursors redraw as you change them (static otherwise); Blocked uses drop zones and chips; Activity leads with numbers.", settings("3C", pages3C, "appearance", "Settings3C.swift")]] },
+  { n: 4, title: "Menu-bar icon", sub: "Template glyphs for idle, active and paused. The active motion is a Core Animation layer on the status-item button: the GPU animates it, it exists only while agents work, and Reduce Motion keeps it still.", designs: [
+    ["4A", "Dart", "Outline when idle, filled with a dot orbiting the tip while agents work, pause bars when paused. Echoes the agent cursor.", glyph("4A", true)],
+    ["4B", "Disc", "A disc with the dart cut out; a ring pulses outward while active; pause bars when paused. Reads like a system status icon.", glyph("4B", true)],
+    ["4C", "Dart and Count", "Shows how many agents are working; nothing in the menu bar while idle (Settings can keep it shown); says Paused when paused.", glyph("4C", false)]] },
   { n: 5, title: "Agent cursor", sub: "Shape, colour, label, motion and click feedback, with several sessions on screen at once and a Reduce Motion fallback (jump, still ring).", designs: [
     ["5A", "Classic Arrow", "The Mac's own arrow proportions in the session colour with a white rim and a flag-shaped label. Thinking: a comet orbits the tip. Click: the arrow dips and a ring ripples.", cursor("5A")],
     ["5B", "Glass Dart", "A tinted Liquid Glass dart with a glass name capsule (solid gradient on 14/15). Thinking: a highlight sweeps across the glass and the label breathes three dots. Moving: two ghosts.", cursor("5B")],
     ["5C", "Name Tag", "A compact dart with a multiplayer-style tag hanging from its tail: the most legible with several sessions. Draws its path as fading dots; thinking shows dots in the tag.", cursor("5C")]] },
-  { n: 6, title: "Presence notice", sub: "\"<client> is using <app>\" and \"finished\", in the worker's own non-activating, click-through panel (never Notification Center, never focus).", designs: [
-    ["6A", "Island", "A black capsule grows from the top centre, hugging the notch where there is one: avatar, \"Claude is using Safari\", ⌃⌥⌘. stops, app icon. Always dark, very calm.", notice("6A")],
-    ["6B", "Glass Banner", "A Notification Center-shaped glass banner at the top right: the app icon badged with the session avatar, a title and the stop hint. Familiar, never interactive.", notice("6B")],
-    ["6C", "Window Tag", "A tag centred on the target window's top edge plus a soft outline in the session colour while the agent works there: presence exactly where the work happens.", notice("6C")]] },
+  { n: 6, title: "Menu-bar panel", sub: "What opens from the icon, now that the top-of-screen notices are off by default: live state, each agent in its cursor colour with the app it is using and for how long, Stop per app, Stop All (⌃⌥⌘.), Pause/Resume, and Timeline, Settings and permission status. Nothing exists while closed; while open, durations tick from one 1 Hz timer and activity follows the worker's existing change notifications.", designs: [
+    ["6A", "Richer Native Menu", "A real NSMenu: each agent as a small label in its colour with its time, each app with its live action and time, and Stop Using <App> in the app's submenu. Arrow keys, type-to-select and VoiceOver come free and it looks identical on 14/15. Like every menu it captures input while open (timers must run in the common modes) and closes on any click, so Stop sits one level down.", panel("6A")],
+    ["6B", "Glass Panel", "A Control Center-style panel: one card per agent listing its apps with their own Stop, a big Pause/Resume, Stop All with ⌃⌥⌘., and Timeline / Settings / Setup. Non-modal: the user keeps working while it is open, and it shows the most. It has to earn its nativeness: a non-activating panel that never steals focus, Tab/arrow focus and Esc, VoiceOver grouping, closing on outside clicks; on 14/15 it uses the popover material.", panel("6B")],
+    ["6C", "Control Center Menu", "The pattern of macOS's own Wi-Fi menu: a switch in the header pauses and resumes, agents are rows with round avatars in their cursor colour, and the hovered agent expands to list its apps with a Stop each; permission chips sit at the bottom. Menu behaviour users know, very much at home on 26/27; the switch and inline Stops are custom views that need their own focus and VoiceOver work, and expansion is plainer on 14/15.", panel("6C")]] },
   { n: 7, title: "Timeline", sub: "The metadata-only activity history (time, session, app, action, the agent's summary, outcome). Only the user clears or exports.", designs: [
     ["7A", "Console Table", "Today's table refined like Console and Activity Monitor: toolbar search and filters, session colours, real app icons, and an inspector for the selected action.", timeline("7A")],
     ["7B", "Sessions & Story", "Sessions by day in a sidebar; the selected session reads as a story on a vertical rail, with a window thumbnail at each step when thumbnails are on.", timeline("7B")],
     ["7C", "Overview", "Screen Time-style: actions per hour stacked by agent, most-used apps and sessions, and the latest actions, with the full list one click away.", timeline("7C")]] },
 ];
 
-const extras = ["Permissions pane: live Accessibility, Screen Recording, browser and Paste-from-Other-Apps status with Open Setup", "Clients pane: one-click Connect for Claude Code, Claude Desktop, Codex, Cursor and VS Code (mcu install-client)", "Customisable Stop shortcut (⌃⌥⌘. by default)", "Menu-bar item: always, or only while agents work", "Sound choice per event (start, finish, failure, refusal, your Stop/Pause)", "Cursor label content (client, client and app, none) and an optional motion path", "Block whole categories: password managers, finance and crypto apps, terminals and editors", "Block sign-in and account pages everywhere; apply blocks in private windows", "Hide notices while sharing the screen or presenting; announce with VoiceOver", "History on/off, retention, thumbnails, display-awake policy, export and clear", "Developer: gateway idle limit, debug overlays (hit targets, cover checks), verbose logs, Run Doctor", "Reset all settings"];
+const extras = ["Permissions pane: live Accessibility, Screen Recording, browser and Paste-from-Other-Apps status with Open Setup", "Clients pane: one-click Connect for Claude Code, Claude Desktop, Codex, Cursor and VS Code (mcu install-client)", "Customisable Stop shortcut (⌃⌥⌘. by default)", "Menu-bar item: always, or only while agents work", "Sound choice per event (start, finish, failure, refusal, your Stop/Pause)", "Cursor label content (client, client and app, none) and an optional motion path", "Block whole categories: password managers, finance and crypto apps, terminals and editors", "Block sign-in and account pages everywhere; apply blocks in private windows", "Notifications as one row in General: off by default, with a position", "History on/off, retention, thumbnails, display-awake policy, export and clear", "Developer: gateway idle limit, debug overlays (hit targets, cover checks), verbose logs, Run Doctor", "Reset all settings"];
 
 const $ = (tag, attrs = {}, ...kids) => { const e = document.createElement(tag); Object.assign(e, attrs); kids.forEach(k => e.append(k)); return e; };
 const zoom = document.getElementById("zoom");

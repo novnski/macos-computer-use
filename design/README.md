@@ -8,9 +8,27 @@ that can move into `native/` once one is chosen, and rendered offscreen into a g
 | 1 | App icon | 1A Agent Cursor · 1B Window & Click · 1C Path | `Prototypes/Icon`, `Icons/*.icon` |
 | 2 | Setup | 2A Guided · 2B Checklist · 2C Storyboard | `Prototypes/Setup` |
 | 3 | Settings | 3A System Settings · 3B Classic Preferences · 3C Live Preview | `Prototypes/Settings` |
-| 4 | Menu-bar item | 4A Native Menu · 4B Control Center Panel · 4C Sessions Menu | `Prototypes/MenuBar` |
+| 4 | Menu-bar icon | 4A Dart · 4B Disc · 4C Dart and Count | `Prototypes/MenuBar/MenuBarDesigns.swift` |
 | 5 | Agent cursor | 5A Classic Arrow · 5B Glass Dart · 5C Name Tag | `Prototypes/Cursor` |
-| 6 | Presence notice | 6A Island · 6B Glass Banner · 6C Window Tag | `Prototypes/Notice` |
+| 6 | Menu-bar panel | 6A Richer Native Menu · 6B Glass Panel · 6C Control Center Menu | `Prototypes/MenuBar/MenuPanels.swift` |
+
+The top-of-screen presence notices are off by default (the menu-bar icon already shows activity),
+so they have no designs of their own: Settings has one Notifications row in General (an
+off-by-default toggle and a position), and the activity they carried lives in the menu-bar panel.
+
+## Performance
+
+Nothing here may slow computer use down:
+
+- Every animation is Core Animation (the render server animates it; no main-thread work per
+  frame), runs only while its surface is visible, and is removed when agents go idle.
+- The menu-bar icon's active motion is one layer on the status-item button, added on active and
+  removed on idle, pause or Reduce Motion (`StatusItemMotion`).
+- The menu or panel does no work while closed. It is built on open from the feedback state the
+  worker already keeps, ticks durations from one 1 Hz timer in the common run-loop modes while
+  open, follows the existing change notifications coalesced to 4 Hz, and is torn down on close.
+- Cursor travel is set after an action's reply; agent actions never wait on UI.
+- Setup scenes and the Settings preview stage animate only while their window is visible.
 | 7 | Timeline | 7A Console Table · 7B Sessions & Story · 7C Overview | `Prototypes/Timeline` |
 
 Open `gallery/index.html` after rendering. It has every state in light and dark, on macOS 26/27 and
@@ -51,8 +69,8 @@ process only. It never launches the worker, Chrome or a VM, never touches TCC, a
   materials when not rendering.
 - **The Tahoe sidebar.** `NavigationSplitView`'s floating glass sidebar draws no rows offscreen, so
   3A's renders use a replica; the live branch of `Settings3A` uses the real split view.
-- **Menus.** The system draws `NSMenu`. Menus are described as data (`MenuEntry`) that builds the
-  product `NSMenu` and the drawn mock.
+- **Menus.** The system draws `NSMenu`. 6A and 6C are described as data (`MenuEntry`) that builds
+  the product `NSMenu` and the drawn mock.
 - **Blur and blend modes.** SwiftUI `.blur` and `.blendMode` do not draw offscreen; glows are radial
   gradients and the 4B glyph uses an even-odd fill.
 - **Window radii.** Offscreen theme frames report 16 pt on macOS 27, so the renderer uses 10 pt on
@@ -79,5 +97,5 @@ Targets: 1 → an `AppIcon.icon` compiled by `actool` (checked: `xcrun actool Ap
 `Assets.car` and `AppIcon.icns` and sets `CFBundleIconName`/`CFBundleIconFile`), with the drawn 14/15
 fallback replacing `scripts/icon.swift`;
 2 → `native/Permissions.swift`; 3 → a new Settings window opened from the menu (⌘,);
-4 → `native/Feedback.swift` status item and menu; 5 → `CursorDrawing` in `native/AgentCursors.swift`;
-6 → `native/Presence.swift`; 7 → `native/TimelineWindow.swift`.
+4 and 6 → the status item and its menu in `native/Feedback.swift` (6B adds a non-activating panel);
+5 → `CursorDrawing` in `native/AgentCursors.swift`; 7 → `native/TimelineWindow.swift`.

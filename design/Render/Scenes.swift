@@ -16,9 +16,9 @@ enum Scenes {
             iconDocuments, iconSheet,
             setup2A, setup2B, setup2C,
             settings3A, settings3B, settings3C,
-            menu4A, menu4B, menu4C,
+            icon4A, icon4B, icon4C,
             cursorScenes("5A"), cursorScenes("5B"), cursorScenes("5C"),
-            noticeScenes("6A"), noticeScenes("6B"), noticeScenes("6C"),
+            panelScenes("6A"), panelScenes("6B"), panelScenes("6C"),
             timeline7A, timeline7B, timeline7C,
             contactSheets,
         ]

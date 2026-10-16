@@ -5,6 +5,8 @@ import SwiftUI
 // scene that shows what it enables (the agent cursor pressing a button in a background window,
 // a capture frame closing on just one window, a tab being driven) above one sentence and the
 // action. Reduce Motion: each scene holds its final frame; steps change with a cross-fade.
+// Performance: a scene's TimelineView runs only while the setup window is visible and not
+// occluded (NSWindow.occlusionState), and stops when the window closes.
 //
 // Window: titled + closable, full-size content, transparent titlebar, 780 × 520. Liquid Glass:
 // the sidebar is a floating glass pane (NavigationSplitView sidebar); 14/15: the classic sidebar.

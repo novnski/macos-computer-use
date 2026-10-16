@@ -6,6 +6,12 @@ import SwiftUI
 // is a pure function of a phase so motion can be rendered frame by frame and driven live by a
 // TimelineView. Reduce Motion: the cursor jumps, there is no trail, ripple or orbit, and thinking
 // is a still ring.
+//
+// Performance: in the product every looping state (comet, sweep, typing dots, ripple) becomes a
+// Core Animation layer animation, as AgentCursors already does for its thinking motion, so the
+// render server animates it with no main-thread work per frame. Animations are added when a state
+// starts and removed when the cursor hides, is covered or idles (30 s); travel is one keyframe
+// animation per move, set after the action's reply, never before it.
 
 enum CursorActivity: Equatable { case idle, moving, pressed, thinking }
 
