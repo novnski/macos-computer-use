@@ -2,6 +2,9 @@
 //   <state.json>               bundle ...fixture.topology: several windows (identical twins,
 //                              non-resizable, min/max constrained, closable, full-screen capable)
 //   <state.json>               bundle ...fixture.topology.front: one window, made frontmost only in foreground mode
+//   (no arguments)             bundle ...fixture.topology.placement, launched by desktop_start_app:
+//                              state path from Resources/state-path.txt; two windows at launch, a
+//                              third after 2 s, and one more per "open" command
 //   --snapshot                 print an independent CGWindowList/NSScreen/frontmost snapshot
 // The app reports its own windows (NSWindow numbers are CG window IDs) so the E2E can check the
 // worker's AX-to-window mapping against ground truth.
@@ -45,6 +48,8 @@ if CommandLine.arguments.contains("--snapshot") {
 final class Delegate: NSObject, NSApplicationDelegate {
     let statePath: String
     let front = Bundle.main.bundleIdentifier?.hasSuffix(".front") == true
+    let placement = Bundle.main.bundleIdentifier?.hasSuffix(".placement") == true
+    var opened = 0
     var windows: [NSWindow] = []
     var closed: [String] = []
     init(statePath: String) { self.statePath = statePath }
@@ -68,6 +73,11 @@ final class Delegate: NSObject, NSApplicationDelegate {
         if front {
             // Never activates itself; the E2E activates it only in explicit foreground mode.
             make("Topology Front", at(40, 520, 360, 200)).orderFront(nil)
+        } else if placement {
+            openPlacementWindow()
+            openPlacementWindow()
+            // A window that appears after launch, when only the AX observer can catch it early.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.openPlacementWindow() }
         } else {
             let main = make("Topology Main", at(60, 40, 480, 300))
             main.collectionBehavior.insert(.fullScreenPrimary)
@@ -90,10 +100,19 @@ final class Delegate: NSObject, NSApplicationDelegate {
         Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in self?.tick() }
         tick()
     }
+    func openPlacementWindow() {
+        opened += 1
+        let visible = NSScreen.screens.first?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1400, height: 900)
+        let rect = NSRect(x: visible.minX + 120 + CGFloat(opened) * 30, y: visible.maxY - 360 - CGFloat(opened) * 30, width: 340, height: 220)
+        make("Placement \(opened)", rect).orderFront(nil)
+    }
     func tick() {
         if let text = try? String(contentsOfFile: statePath + ".cmd", encoding: .utf8), !text.isEmpty {
             try? FileManager.default.removeItem(atPath: statePath + ".cmd")
-            for command in text.split(separator: "\n") where command == "quit" { NSApp.terminate(nil) }
+            for command in text.split(separator: "\n") {
+                if command == "quit" { NSApp.terminate(nil) }
+                if command == "open", placement { openPlacementWindow() }
+            }
         }
         let ordered = NSApp.orderedWindows.map { $0.windowNumber }
         let state: [String: Any] = [
@@ -110,7 +129,9 @@ final class Delegate: NSObject, NSApplicationDelegate {
 }
 
 let arguments = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-") }
-guard let statePath = arguments.first else { fputs("usage: topology-fixture <state.json> | --snapshot\n", stderr); exit(2) }
+let bundledState = Bundle.main.path(forResource: "state-path", ofType: "txt")
+    .flatMap { try? String(contentsOfFile: $0, encoding: .utf8) }?.trimmingCharacters(in: .whitespacesAndNewlines)
+guard let statePath = arguments.first ?? bundledState else { fputs("usage: topology-fixture <state.json> | --snapshot\n", stderr); exit(2) }
 let app = NSApplication.shared
 app.setActivationPolicy(.regular)
 let delegate = Delegate(statePath: statePath)

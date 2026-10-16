@@ -8,6 +8,11 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import {
+  assertUserFocusKept,
+  type FrontmostApp,
+  frontmostApp,
+} from "./focus-guard.js";
 import { stageTestWorker } from "./test-worker.js";
 
 type Rect = { x: number; y: number; width: number; height: number };
@@ -100,6 +105,17 @@ const fixtureApp = await bundle(
 const frontApp = await bundle(
   "Desktop Use Topology Front",
   "dev.novnski.desktop-use.fixture.topology.front",
+);
+// Launched by desktop_start_app (no arguments), so its state path ships inside the bundle.
+const placementApp = await bundle(
+  "Desktop Use Topology Placement",
+  "dev.novnski.desktop-use.fixture.topology.placement",
+);
+const placementStatePath = resolve(dir, "placement.json");
+await mkdir(resolve(placementApp, "Contents/Resources"), { recursive: true });
+await writeFile(
+  resolve(placementApp, "Contents/Resources/state-path.txt"),
+  placementStatePath,
 );
 const menuHelper = resolve(dir, "status-menu");
 execFileSync("xcrun", ["swiftc", "e2e/SetupAX.swift", "-o", menuHelper], {
@@ -243,6 +259,8 @@ let fixturePid = 0;
 let frontPid = 0;
 let workerPid = 0;
 let suiteFrontmostBefore = 0;
+const userFront: FrontmostApp = frontmostApp();
+let placementPid = 0;
 let suiteFrontmostAfter = 0;
 const otherChanges: Record<string, unknown>[] = [];
 try {
@@ -296,10 +314,13 @@ try {
   }
   // The app that must stay frontmost through every window operation.
   const keptFront = foreground ? frontPid : suiteFrontmostBefore;
+  const afterLaunch = Number((await call("desktop_permissions")).frontmostPid);
   check(
     "background launch did not activate the fixture",
-    Number((await call("desktop_permissions")).frontmostPid) === keptFront,
+    afterLaunch !== fixturePid,
+    { afterLaunch, keptFront },
   );
+  if (!foreground) assertUserFocusKept(userFront, "fixture launch");
   // AX publishes the windows shortly after the process starts.
   await until(
     () => call("desktop_window", { app, operation: "get" }),
@@ -485,9 +506,25 @@ try {
   }
   // Every mutation: the frontmost app stays frontmost, the target never activates, the pointer
   // stays put, other apps' windows keep their frames (independent CGWindowList read).
-  const ownPids = () => new Set([fixturePid, frontPid, workerPid]);
-  async function guarded<T>(label: string, body: () => Promise<T>): Promise<T> {
+  const ownPids = () =>
+    new Set([fixturePid, frontPid, workerPid, placementPid]);
+  const currentSpaces = async () =>
+    JSON.stringify(
+      (
+        (await call("desktop_layout", { limit: 1 })).displays as {
+          displayId: number;
+          currentSpaceId?: number;
+        }[]
+      ).map((d) => [d.displayId, d.currentSpaceId]),
+    );
+  async function guarded<T>(
+    label: string,
+    body: () => Promise<T>,
+    options: { spaces?: boolean } = {},
+  ): Promise<T> {
     let before = await call("desktop_permissions");
+    const focusBefore = frontmostApp();
+    const spacesBefore = options.spaces === false ? "" : await currentSpaces();
     if (foreground && before.frontmostPid !== frontPid) {
       // A system alert (for example macOS's capture consent) can take focus between steps.
       records.push({ label, refocused: before.frontmostPid });
@@ -503,10 +540,13 @@ try {
     const result = await body();
     const after = await call("desktop_permissions");
     const elapsed = (Date.now() - started) / 1000;
+    // Foreground mode owns the front; in the background the user may switch apps themselves
+    // (assertUserFocusKept below fails only when a test app took the focus).
     check(
-      `${label}: frontmost app unchanged`,
-      after.frontmostPid === before.frontmostPid &&
-        after.frontmostPid !== fixturePid,
+      `${label}: ${foreground ? "front fixture stays frontmost" : "no fixture became frontmost"}`,
+      foreground
+        ? after.frontmostPid === frontPid
+        : ![fixturePid, placementPid].includes(Number(after.frontmostPid)),
       {
         before: before.frontmostPid,
         after: after.frontmostPid,
@@ -516,6 +556,18 @@ try {
       `${label}: target app never activated`,
       (await fixtureState()).active === false,
     );
+    try {
+      const kept = assertUserFocusKept(focusBefore, label);
+      if (kept.userSwitched) records.push({ label, userSwitchedApps: kept });
+    } catch (error) {
+      check(`${label}: user focus kept`, false, String(error));
+    }
+    if (options.spaces !== false)
+      check(
+        `${label}: no display switched Spaces`,
+        (await currentSpaces()) === spacesBefore,
+        { before: spacesBefore },
+      );
     if (Number(after.secondsSinceUserPointerMove) < elapsed + 0.5)
       records.push({
         label,
@@ -795,6 +847,173 @@ try {
   } else
     records.push({ skipped: "move_to_display: only one display attached" });
 
+  // Smart placement: the user's focus display and the agent display.
+  const placementLayout = await call("desktop_layout", { limit: 1000 });
+  const focusDisplay = placementLayout.userFocusDisplay as number | null;
+  const agentDisplay = placementLayout.agentDisplay as number | null;
+  const placementInfo = placementLayout.placement as {
+    userFocusSource: string;
+    reason: string;
+  };
+  const placementUser = placementLayout.user as typeof user;
+  const expectedFocus =
+    placementInfo.userFocusSource === "focused_window"
+      ? placementUser.focusedWindow?.displayId
+      : placementInfo.userFocusSource === "pointer"
+        ? placementUser.pointerDisplayId
+        : displays.find((d) => d.isMain)?.displayId;
+  check(
+    "user focus display follows the focused window, else the pointer",
+    focusDisplay === expectedFocus &&
+      (displays.length > 1
+        ? agentDisplay !== null && agentDisplay !== focusDisplay
+        : agentDisplay === null),
+    { focusDisplay, agentDisplay, placementInfo, user: placementUser },
+  );
+  records.push({
+    placementScenario: { focusDisplay, agentDisplay, placementInfo },
+  });
+  // An app the agent launches opens its windows on the agent display, never activated.
+  const placementState = () => state(placementStatePath);
+  const placementWindowsOn = (s: FixtureState, display: number | null) =>
+    s.windows?.length > 0 &&
+    s.windows.every((w) => display === null || w.screen === display);
+  const started = await guarded(
+    "start app with placement",
+    async () => {
+      const launch = await call("desktop_start_app", { app: placementApp });
+      placementPid = Number((launch.app as { pid: number }).pid);
+      await until(
+        placementState,
+        (s) =>
+          s.windows?.length === 3 &&
+          (agentDisplay === null || placementWindowsOn(s, agentDisplay)),
+        "placement fixture windows on the agent display",
+        15000,
+      );
+      return launch;
+    },
+    { spaces: true },
+  );
+  const startPlacement = started.placement as {
+    active: boolean;
+    fresh: boolean;
+    decision?: { agentDisplay: number | null };
+    reason?: string;
+  };
+  check(
+    "fresh launch places every window, including a late one",
+    displays.length > 1
+      ? startPlacement.active &&
+          startPlacement.fresh &&
+          startPlacement.decision?.agentDisplay === agentDisplay
+      : !startPlacement.active && startPlacement.reason === "single_display",
+    started,
+  );
+  check(
+    "placed app was never activated",
+    (await placementState()).active === false,
+  );
+  if (agentDisplay !== null && focusDisplay !== null) {
+    const watch = (
+      (
+        (await call("desktop_layout", { limit: 1 })).placement as {
+          watches: {
+            pid: number;
+            events: { event: string; windowId: number }[];
+          }[];
+        }
+      ).watches ?? []
+    ).find((w) => w.pid === placementPid);
+    records.push({ placementWatch: watch });
+    check(
+      "watcher handled all three windows",
+      (watch?.events.filter((e) => ["moved", "kept"].includes(e.event))
+        .length ?? 0) === 3,
+      watch,
+    );
+    // An app that is already running keeps its existing windows where they are.
+    const first = (await placementState()).windows[0];
+    await guarded("user window moved back to the focus display", () =>
+      call("desktop_window", {
+        app: String(placementPid),
+        operation: "move_to_display",
+        windowId: first.windowNumber,
+        displayId: focusDisplay,
+      }),
+    );
+    const again = await call("desktop_start_app", { app: placementApp });
+    const againPlacement = again.placement as {
+      fresh: boolean;
+      preexistingWindows: number;
+    };
+    check(
+      "relaunching a running app keeps its existing windows",
+      Number((again.app as { pid: number }).pid) === placementPid &&
+        againPlacement.fresh === false &&
+        againPlacement.preexistingWindows === 3,
+      again,
+    );
+    await Bun.write(`${placementStatePath}.cmd`, "open");
+    const opened = await until(
+      placementState,
+      (s) =>
+        s.windows?.length === 4 &&
+        s.windows[3].screen === agentDisplay &&
+        s.windows[0].screen === focusDisplay,
+      "only the new window moves to the agent display",
+      15000,
+    );
+    await Bun.sleep(1500);
+    check(
+      "pre-existing window stayed on the focus display",
+      (await placementState()).windows[0].screen === focusDisplay &&
+        near(
+          (await placementState()).windows[0].frame,
+          opened.windows[0].frame,
+        ),
+    );
+  } else
+    skipped.push(
+      "placement moves: only one display, windows stay where they open",
+    );
+  // The same policy on demand for a target window.
+  if (agentDisplay !== null) {
+    const homeFrame = byTitle(await fixtureState(), "Topology Main").frame;
+    const toAgent = (await guarded("move to the agent display", () =>
+      windowOp({
+        operation: "move_to_agent_display",
+        windowId: main.windowNumber,
+      }),
+    )) as Mutation & {
+      targetDisplayId?: number;
+      placement?: { agentDisplay: number };
+    };
+    check(
+      "move_to_agent_display uses the agent display",
+      toAgent.onTargetDisplay === true &&
+        toAgent.targetDisplayId === toAgent.placement?.agentDisplay &&
+        toAgent.targetDisplayId !== focusDisplay,
+      toAgent,
+    );
+    await guarded("move back from the agent display", () =>
+      windowOp({
+        operation: "set_frame",
+        windowId: main.windowNumber,
+        ...homeFrame,
+      }),
+    );
+    await until(
+      fixtureState,
+      (s) => near(byTitle(s, "Topology Main").frame, homeFrame),
+      "frame restored after the agent display",
+    );
+  } else
+    await windowOp(
+      { operation: "move_to_agent_display", windowId: main.windowNumber },
+      "no_agent_display",
+    );
+
   // Minimize and restore one twin.
   result = await guarded("minimize", () =>
     windowOp({ operation: "minimize", windowId: twinB.windowNumber }),
@@ -1062,6 +1281,7 @@ try {
   for (const [pid, path] of [
     [fixturePid, fixtureApp],
     [frontPid, frontApp],
+    [placementPid, placementApp],
   ] as const) {
     if (!pid) continue;
     const command = spawnSync("ps", ["-p", String(pid), "-o", "command="], {
@@ -1069,24 +1289,24 @@ try {
     }).stdout;
     if (command.includes(path)) process.kill(pid, "SIGTERM");
   }
-  // The suite must leave the user's frontmost app exactly as it found it.
-  if (suiteFrontmostBefore) {
-    await Bun.sleep(500);
-    suiteFrontmostAfter = Number(
-      (
-        (
-          await client
-            .callTool({ name: "desktop_permissions", arguments: {} })
-            .catch(() => ({ structuredContent: {} }))
-        ).structuredContent as Output
-      ).data?.frontmostPid ?? 0,
-    );
-    if (suiteFrontmostAfter !== suiteFrontmostBefore && outcome === "passed") {
+  // A test app must never take the user's focus; the user switching apps is reported only.
+  await Bun.sleep(500);
+  let userSwitched = false;
+  try {
+    const kept = assertUserFocusKept(userFront, "topology suite");
+    userSwitched = kept.userSwitched;
+    suiteFrontmostAfter = kept.after.pid;
+  } catch (error) {
+    suiteFrontmostAfter = frontmostApp().pid;
+    if (!foreground) {
       outcome = "failed";
-      failure = `Frontmost app changed during the suite: ${suiteFrontmostBefore} -> ${suiteFrontmostAfter}`;
+      failure = `${failure ?? ""}\n${String(error)}`.trim();
       process.exitCode = 1;
     }
   }
+  records.push({
+    suiteFocus: { before: userFront, after: suiteFrontmostAfter, userSwitched },
+  });
   await client.close().catch(() => {});
   // Never launches a worker just to stop it.
   await queryWorker(
