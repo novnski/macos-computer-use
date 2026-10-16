@@ -390,10 +390,20 @@ try {
     onDesk.ok && !!deskFrame && inside(deskFrame, deskBounds),
     { deskFrame, deskBounds },
   );
-  check(
-    "window on the desk reports a visible occlusion state",
-    onDesk.value?.windows[0]?.occlusionVisible === true,
+  // AppKit updates occlusionState asynchronously after the move.
+  const visible = await eventually(
+    () => fixtureState(fixtures.windows.id),
+    (s) =>
+      s?.windows[0]?.screen === display.displayId &&
+      s?.windows[0]?.occlusionVisible === true,
+    3000,
   );
+  check("window on the desk reports a visible occlusion state", visible.ok, {
+    msAfterLanding: visible.ms,
+    onUserDisplayBeforeMove: firstState.value.windows[0].occlusionVisible
+      ? "visible"
+      : "occluded",
+  });
 
   if (mode === "normal") {
     if (screenRecording) {
@@ -723,7 +733,9 @@ try {
       ),
     ),
   );
-  const cycleMoves = moved(baseline, final.value, fixturePids);
+  // Apps re-lay out overlays asynchronously after a display change; let them settle.
+  await sleep(1500);
+  const cycleMoves = moved(baseline, probe(), fixturePids);
   check(
     "no user window (layer 0) moved over the full cycle",
     cycleMoves.filter((w) => w.layer === 0).length === 0,

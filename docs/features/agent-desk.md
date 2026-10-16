@@ -134,12 +134,62 @@ without activation, moves the app's windows to the desk as they appear and guard
 the app. Guard events are delivered in the next successful native result of each
 session that uses the target, under `agentDeskEvents`.
 
+Revert order for a self-activation: `NSRunningApplication.activate`, then the AX
+frontmost attribute, then the private SkyLight `_SLPSSetFrontProcessWithOptions`
+(isolated in `FrontProcess` and listed as `frontProcessFallback` in `status`). The
+event says which `method` worked and whether the key window was restored.
+
+## Private API surface
+
+All of it is in `native/AgentDesk.swift`, resolved at runtime with provenance comments:
+`CGVirtualDisplay*` (classes and selectors checked before use), `_AXUIElementGetWindow`
+(with a public CGWindowList frame-match fallback) and `_SLPSSetFrontProcessWithOptions`
+with `GetProcessForPID` (last revert fallback). Without the virtual display classes
+`enable` fails with `agent_desk_unavailable`; nothing else depends on them.
+
+## Verification
+
+Run under the shared suite lock, one display cycle per run:
+
+```sh
+bun run build
+lockf -t 5400 -k ~/Library/Caches/desktop-use-mcp/e2e-suite.lock bun e2e/agent-desk.ts
+lockf -t 5400 -k ~/Library/Caches/desktop-use-mcp/e2e-suite.lock bun e2e/agent-desk.ts crash
+```
+
+The E2E uses an isolated worker socket and two fixture apps built from
+`e2e/AgentDeskFixture.swift`. The fixture binary also provides read-only probes:
+`CGGetOnlineDisplayList`, the full `CGWindowList`, the hardware pointer and the
+frontmost app, plus PNG colour statistics. It writes
+`artifacts/agent-desk-<timestamp>/result.json` (crash mode:
+`artifacts/agent-desk-crash-<timestamp>/`) and the captured desk window image.
+
 ## Verified on this Mac only
 
 macOS 27.0.1 (26A434), Apple M3 Max, built-in Retina display plus one external
-1920x1080 display, separate Spaces per display. A standalone probe created a
-1920x1080 virtual display in about 0.1 s. Its initial origin was (1728, 0), to the
-right of the main display. Requesting the union corner placed it at (1728, 1117), which
-touches the main display only at its bottom-right corner. No layer-0 window moved.
-A third-party overlay (DockDoor, layer 25) repositioned itself when the display
-attached. Everything below macOS 27 is unverified.
+1920x1080 display, separate Spaces per display. Everything below macOS 27 is
+unverified, as is `hiDPI: true` (never created here).
+
+- The desk comes online in about 0.13 s at (1728, 0), to the right of the main
+  display. Requesting the union's bottom-right corner (1852, 1117) is snapped to
+  (1728, 1117): corner-only contact with the main display, so no edge is shared.
+  ScreenCaptureKit lists the display; NSScreen lists it at scale 1.
+- No layer-0 window and no user display moved on attach, during the run or after
+  removal. A third-party overlay (DockDoor, layer 25) repositions itself on every
+  display change and returned to its place after removal; the E2E reports it as a
+  warning, not a pass.
+- A moved window reports `NSWindow.occlusionState` visible on the desk. A
+  ScreenCaptureKit window capture of it is 480x352 px with 90% of pixels the
+  fixture's fill colour.
+- A window the app opened later on the main display reached the desk within about
+  30 ms (upper bound, sampled every 50 ms) through the AX window-created observer.
+  It returned to the frame AppKit first gave it on release.
+- Each regular app also owns per-display 30-point-high layer-0 windows that are not AX
+  windows; they are never moved.
+- macOS ignored `NSApp.activate(ignoringOtherApps:)` from the background fixture.
+  LaunchServices activation (`openApplication` with `activates`) succeeded. The
+  guard restored the user's app with the public activation call after about 64 ms in
+  front, restored its key window, and reported `target_self_activated`. The AX and
+  SkyLight fallbacks were not needed in that run.
+- Launch with `onAgentDesk` kept the user's app in front, and the hardware pointer
+  did not move.
