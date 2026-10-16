@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod/v4";
+import { registerActivityTool, summaryInput } from "./activity.js";
 import { onAgentDesk, registerAgentDeskTools } from "./agent-desk.js";
 import { registerAxActionTools } from "./ax-actions.js";
 import { actionOptions, registerBatchTool } from "./batch.js";
@@ -52,6 +53,7 @@ const applyToolProfile = trackToolProfile(server);
 // Installed last, so its wrapper is outermost at registration and runs inside the shaping:
 // consent context and data labels apply to the raw result before it is shaped per client.
 installConsent(server, worker, runtime);
+worker.clientInfo = () => server.server.getClientVersion();
 const outputSchema = z.object({
   ok: z.boolean(),
   data: z.record(z.string(), z.unknown()).optional(),
@@ -175,7 +177,8 @@ server.registerTool(
   "macos_feedback",
   {
     title: "Read control feedback",
-    description: "Read cursor visibility and menu-bar pause/activity state.",
+    description:
+      "Read cursors, menu-bar pause/activity state, presence notices, keep-awake and activity timeline status.",
     inputSchema: z.object({}),
     outputSchema,
     annotations: readOnly,
@@ -195,6 +198,7 @@ server.registerTool(
   },
   () => invoke("permissions"),
 );
+registerActivityTool(server, invoke, outputSchema);
 
 server.registerTool(
   "macos_list_apps",
@@ -295,8 +299,13 @@ for (const [name, method, description] of [
       description,
       inputSchema:
         method === "start_app"
-          ? z.object({ app, onAgentDesk, placement: startPlacement })
-          : z.object({ app }),
+          ? z.object({
+              app,
+              onAgentDesk,
+              placement: startPlacement,
+              ...summaryInput,
+            })
+          : z.object({ app, ...summaryInput }),
       outputSchema,
       annotations: mutation,
     },
@@ -349,6 +358,7 @@ server.registerTool(
         pointerRoute,
         backgroundModifier,
         target: focusedTarget,
+        ...summaryInput,
       })
       .refine(
         (v) =>
@@ -374,6 +384,7 @@ server.registerTool(
       ...actionOptions,
       elementId,
       text: z.string().max(100000),
+      ...summaryInput,
     }),
     outputSchema,
     annotations: mutation,
@@ -393,6 +404,7 @@ server.registerTool(
       ...leaseInput,
       text: z.string().min(1).max(100000),
       ...typeTextOptions,
+      ...summaryInput,
     }),
     outputSchema,
     annotations: mutation,
@@ -413,6 +425,7 @@ server.registerTool(
       key: z.string().min(1).max(100),
       durationMs: z.number().int().min(0).max(120000).optional(),
       target: focusedTarget,
+      ...summaryInput,
     }),
     outputSchema,
     annotations: mutation,
@@ -430,6 +443,7 @@ server.registerTool(
       ...actionOptions,
       elementId,
       action: z.string().min(1).max(100),
+      ...summaryInput,
     }),
     outputSchema,
     annotations: mutation,
@@ -452,6 +466,7 @@ server.registerTool(
       selection: z
         .enum(["text", "cursor_before", "cursor_after"])
         .default("text"),
+      ...summaryInput,
     }),
     outputSchema,
     annotations: mutation,
@@ -475,6 +490,7 @@ server.registerTool(
         y: z.number().finite().optional(),
         direction: z.enum(["up", "down", "left", "right"]),
         amount: z.number().int().min(1).max(3000).default(300),
+        ...summaryInput,
       })
       .refine(
         (v) =>
@@ -514,6 +530,7 @@ server.registerTool(
         points: dragPoints,
         pointerRoute,
         backgroundModifier,
+        ...summaryInput,
       })
       .refine(...dragRefinement),
     outputSchema,

@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
+import { summaryArg, summaryInput } from "./activity.js";
 
 /** Explicit foreground lease options shared by the direct action tools and `cua`. */
 export const leaseInput = {
@@ -135,6 +136,7 @@ export function registerLeaseVideoTools(server: McpServer, invoke: Invoke) {
           .describe(
             "auto uses SCRecordingOutput on macOS 15+ and AVAssetWriter on 14.x; asset_writer forces the fallback.",
           ),
+        ...summaryInput,
       }),
       outputSchema,
       annotations: {
@@ -144,7 +146,10 @@ export function registerLeaseVideoTools(server: McpServer, invoke: Invoke) {
         openWorldHint: false,
       },
     },
-    ({ action, app, ...options }) =>
-      invoke("record", recordArgs(action, app, options)),
+    ({ action, app, summary, ...options }) =>
+      invoke("record", {
+        ...recordArgs(action, app, options),
+        ...summaryArg({ summary }),
+      }),
   );
 }

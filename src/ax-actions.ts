@@ -2,6 +2,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
 import { actionOptions } from "./batch.js";
+import { summaryInput } from "./activity.js";
 
 type ToolResult = {
   content: { type: "text"; text: string }[];
@@ -64,6 +65,7 @@ export function registerAxActionTools(
             .describe(
               "auto picks AXScrollToVisible, then AppKit's visible-rectangle attribute, then the scroll bar (reveal), or the scroll bar then the page action (page).",
             ),
+          ...summaryInput,
         })
         .refine(
           (v) =>
@@ -111,6 +113,7 @@ export function registerAxActionTools(
             .optional()
             .describe("invoke: exact titles from the top-level menu down."),
           ...actionOptions,
+          ...summaryInput,
         })
         .refine(
           (v) =>
@@ -136,6 +139,7 @@ export function registerAxActionTools(
             operation: "menu_invoke",
             expect: args.expect,
             settleMs: args.settleMs,
+            summary: args.summary,
           }),
   );
 }

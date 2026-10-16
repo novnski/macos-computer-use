@@ -1,5 +1,6 @@
 import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
+import { summaryInput } from "./activity.js";
 
 /** The macos_start_app option that launches an app straight onto the Agent Desk. */
 export const onAgentDesk = z
@@ -51,6 +52,7 @@ export function registerAgentDeskTools(
           .boolean()
           .optional()
           .describe("disable: also release other sessions' windows."),
+        ...summaryInput,
       }),
       outputSchema,
       annotations: {

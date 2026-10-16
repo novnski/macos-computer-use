@@ -1,53 +1,5 @@
 import AppKit
 
-final class CursorPanel: NSPanel {
-    override var canBecomeKey: Bool { false }
-    override var canBecomeMain: Bool { false }
-}
-
-final class CursorDrawing: NSView {
-    var pressed = false { didSet { needsDisplay = true } }
-    var busy = false { didSet { needsDisplay = true } }
-    override var isFlipped: Bool { true }
-    override func draw(_ dirtyRect: NSRect) {
-        NSColor.clear.setFill()
-        dirtyRect.fill(using: .copy)
-        NSGraphicsContext.saveGraphicsState()
-        let shadow = NSShadow()
-        shadow.shadowColor = .black.withAlphaComponent(0.35)
-        shadow.shadowBlurRadius = 4
-        shadow.shadowOffset = NSSize(width: 0, height: 2)
-        shadow.set()
-        let path = NSBezierPath()
-        let scale: CGFloat = pressed ? 0.86 : 1
-        // Normalized geometry recovered from AgentCursor.path, with provenance
-        // recorded in docs/REVERSE-ENGINEERING.md. Runtime is independent.
-        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: 9 + x * 31 * scale, y: 7 + y * 31 * scale) }
-        path.move(to: p(0.00599, 0.15864))
-        path.curve(to: p(0.15158, 0.00627), controlPoint1: p(-0.02364, 0.06456), controlPoint2: p(0.06169, -0.02474))
-        path.line(to: p(0.87634, 0.25652))
-        path.curve(to: p(0.88794, 0.48095), controlPoint1: p(0.97594, 0.29096), controlPoint2: p(0.9834, 0.43547))
-        path.line(to: p(0.59343, 0.62108))
-        path.line(to: p(0.45955, 0.92925))
-        path.curve(to: p(0.2451, 0.91717), controlPoint1: p(0.41611, 1.02925), controlPoint2: p(0.27801, 1.02146))
-        path.line(to: p(0.00599, 0.15864))
-        path.close()
-        (pressed ? NSColor(white: 0.8, alpha: 1) : NSColor.white).setFill()
-        path.fill()
-        NSColor.black.withAlphaComponent(0.85).setStroke()
-        path.lineWidth = 1.4
-        path.lineJoinStyle = .round
-        path.stroke()
-        NSGraphicsContext.restoreGraphicsState()
-        if busy {
-            NSColor.systemBlue.withAlphaComponent(0.3).setStroke()
-            let halo = NSBezierPath(ovalIn: NSRect(x: 2, y: 0, width: 24, height: 24))
-            halo.lineWidth = 2
-            halo.stroke()
-        }
-    }
-}
-
 /// A menu row with an app icon. Menu item images are not drawn on every macOS release (macOS 27
 /// omits them), so rows that identify an app draw their own icon, title and status.
 final class MenuRowView: NSView {
@@ -124,8 +76,8 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
     /// The process's feedback, for setup to avoid restarting while tasks are active.
     private(set) static weak var current: Feedback?
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    private let panel = CursorPanel(contentRect: NSRect(x: 0, y: 0, width: 54, height: 54), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    private let drawing = CursorDrawing(frame: NSRect(x: 0, y: 0, width: 54, height: 54))
+    /// One agent cursor per session (native/AgentCursors.swift).
+    private let cursors = AgentCursors()
     private let header = NSMenuItem(title: "macOS Computer Use", action: nil, keyEquivalent: "")
     private let headerView = MenuRowView(height: 48, iconSize: 30, selectable: false, submenu: false, bold: true)
     // e2e/browser.ts presses these exact titles through Accessibility.
@@ -136,8 +88,6 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
     private var menuOpen = false
     private var liveTimer: Timer?
     private var terminationObserver: NSObjectProtocol?
-    private var fadeTimer: Timer?
-    private var position: CGPoint?
     private(set) var paused = false
     private var stoppedAll = false
     private(set) var activeApp = ""
@@ -157,14 +107,6 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
     override init() {
         super.init()
         Feedback.current = self
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = false
-        panel.ignoresMouseEvents = true
-        panel.hidesOnDeactivate = false
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        panel.contentView = drawing
-        panel.level = .normal
         // A Space change (for example into a full-screen video) must not carry the cursor along.
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
             self?.hideCursor()
@@ -190,6 +132,7 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
         setup.target = PermissionSetup.shared
         setup.image = symbol("checklist")
         menu.addItem(setup)
+        for entry in TimelineWindow.shared.makeMenuItems() { menu.addItem(entry) }
         menu.addItem(ForegroundPolicy.shared.makeMenuItem())
         menu.addItem(ConsentApps.shared.makeMenuItem())
         item.menu = menu
@@ -242,7 +185,9 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
     /// creates its status item hidden): for the whole task, from its first action until it ends
     /// (turn_ended, client exit or Stop), and while paused.
     private func updateVisibility() {
-        item.isVisible = paused || drawing.busy || !activeSessions.isEmpty
+        item.isVisible = paused || !frames.isEmpty || !activeSessions.isEmpty
+        KeepAwake.shared.update(active: !paused && !activeSessions.isEmpty, inFlight: !frames.isEmpty)
+        cursors.refresh(busy: Set(frames.map(\.session)), active: Set(activeSessions.keys))
         let image = NSImage(systemSymbolName: paused ? "pause.circle" : "cursorarrow.rays", accessibilityDescription: paused ? "macOS Computer Use paused" : "macOS Computer Use active")
         image?.isTemplate = true
         item.button?.image = image
@@ -260,7 +205,9 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
     @objc private func stopSession() {
         paused = true; stoppedAll = true; hideCursor()
         for handler in stopHandlers.values { handler() }
-        activeSessions.removeAll(); activeApp = ""; drawing.busy = false; operation = "idle"
+        for session in Array(cursors.cursors.keys) { cursors.remove(session: session) }
+        Presence.shared.stopped()
+        activeSessions.removeAll(); activeApp = ""; operation = "idle"
         targets.removeAll(); order.removeAll(); stopped.removeAll(); frames.removeAll()
         updateVisibility(); syncMenu()
     }
@@ -286,7 +233,7 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
         for session in target.sessions.keys {
             if let handler = targetStopHandlers[session] { for pid in pids { handler(pid) } } else { stopHandlers[session]?() }
         }
-        if frames.last?.key == key || frames.isEmpty { hideCursor() }
+        cursors.hide(pids: target.pids.union(target.pid.map { [$0] } ?? []))
         updateVisibility(); syncMenu()
     }
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
@@ -321,7 +268,6 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
             if let taskId = taskId { stopped[identity.key]?.sessions[session]?.insert(taskId) }
             throw stoppedFailure(identity.name)
         }
-        fadeTimer?.invalidate()
         activeApp = app
         activeSessions[session] = app
         var target = targets[identity.key] ?? identity
@@ -336,54 +282,31 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
         if !order.contains(identity.key) { order.append(identity.key) }
         frames.append((session, identity.key))
         self.operation = operation
-        drawing.busy = true
         if recent.last != app { recent.append(app); recent = Array(recent.suffix(8)) }
         updateVisibility(); syncMenu()
+        Presence.shared.began(session: session, key: identity.key, name: target.name, pid: target.pid)
     }
+    /// Moves the acting session's cursor (the innermost frame's session) above its target window.
     func move(to point: CGPoint, above windowId: Int?, pressed: Bool = false) throws {
         try check()
-        fadeTimer?.invalidate()
-        // The panel joins every Space, so it is drawn only above a target window the user can see
-        // right now. A target on another Space (for example behind the user's full-screen video) or
-        // without a known window gets no cursor instead of one drawn over whatever the user watches.
-        guard let windowId = windowId, Feedback.isOnScreen(windowId) else {
-            hideCursor()
-            position = point
-            return
-        }
-        let start = position ?? point
-        let top = NSScreen.screens.first?.frame.maxY ?? 0
-        drawing.pressed = pressed
-        panel.alphaValue = 1
-        panel.order(.above, relativeTo: windowId)
-        for step in 1...12 {
-            try check()
-            let t = Double(step) / 12
-            let eased = t * t * (3 - 2 * t)
-            let location = CGPoint(x: start.x + (point.x - start.x) * eased, y: start.y + (point.y - start.y) * eased)
-            panel.setFrameOrigin(CGPoint(x: location.x - 9, y: top - location.y - 47))
-            RunLoop.current.run(until: Date().addingTimeInterval(0.008))
-        }
-        position = point
+        let session = frames.last?.session ?? "default"
+        let pid = frames.last.flatMap { targets[$0.key]?.pid }
+        try cursors.move(session: session, label: String(SessionClients.shared.display(session).prefix(24)), to: point, above: windowId, pid: pid, pressed: pressed) { try self.check() }
     }
     func press() throws {
-        try check()
-        drawing.pressed = true
-        RunLoop.current.run(until: Date().addingTimeInterval(0.08))
-        drawing.pressed = false
+        try cursors.press(session: frames.last?.session ?? "default") { try self.check() }
     }
     func finish() {
         if !frames.isEmpty { frames.removeLast() }
         settle()
     }
     private func settle() {
-        drawing.busy = !frames.isEmpty
         operation = frames.last.flatMap { targets[$0.key]?.operation } ?? (activeApp.isEmpty ? "idle" : "waiting")
-        fadeTimer?.invalidate()
-        fadeTimer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: false) { [weak self] _ in self?.hideCursor() }
+        // Between actions an active session's cursor stays above its target with the thinking motion,
+        // until its task ends or it idles (AgentCursors.idleLimit).
         updateVisibility(); syncMenu()
     }
-    func hideCursor() { panel.orderOut(nil); fadeTimer?.invalidate() }
+    func hideCursor() { cursors.hideAll() }
     static func isOnScreen(_ windowId: Int) -> Bool {
         let rows = CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(windowId)) as? [[String: Any]]
         return rows?.first?[kCGWindowIsOnscreen as String] as? Bool ?? false
@@ -400,12 +323,21 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
             stopped[key]?.sessions.removeValue(forKey: session)
             if stopped[key]?.sessions.isEmpty == true { stopped.removeValue(forKey: key) }
         }
-        // The cursor is shared; keep it for other clients that are still working.
-        if activeSessions.isEmpty { hideCursor() }
+        // Only this session's cursor goes; other clients' cursors stay while they work.
+        // The completion notice first: it takes the session's cursor color.
+        Presence.shared.ended(session: session)
+        cursors.remove(session: session)
+        KeepAwake.shared.sessionEnded(session)
         activeApp = activeSessions.values.first ?? ""
-        if activeSessions.isEmpty { drawing.busy = false; operation = "idle"; updateVisibility(); syncMenu() } else { settle() }
+        if activeSessions.isEmpty { operation = "idle"; updateVisibility(); syncMenu() } else { settle() }
     }
     var hasActiveTasks: Bool { !activeSessions.isEmpty }
+    func hasActiveTask(_ session: String) -> Bool { activeSessions[session] != nil }
+    var hasFramesInFlight: Bool { !frames.isEmpty }
+    /// The window the session's cursor is drawn above, when it belongs to pid (timeline thumbnails).
+    func cursorTarget(session: String, pid: pid_t) -> Int? { cursors.target(session: session, pid: pid) }
+    /// The session's cursor color (assigned now if the session has not moved its cursor yet).
+    func cursorColor(session: String) -> NSColor { cursors.cursor(session).drawing.color }
 
     // MARK: Menu
 
@@ -537,9 +469,12 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
             return row
         }
     }
-    func state() -> [String: Any] {
+    /// cursorVisible and cursorWindowId describe the calling session's own cursor; `cursors` lists all.
+    func state(session: String = "default") -> [String: Any] {
         syncMenu()
-        return ["paused": paused, "activeApp": activeApp, "activeApps": Array(Set(activeSessions.values)), "activeSessions": activeSessions.count, "operation": operation, "cursorVisible": panel.isVisible, "cursorWindowId": panel.windowNumber, "statusItemVisible": item.isVisible, "recentApps": recent, "realPointerWarping": false,
+        let own = cursors.cursors[session]
+        return ["paused": paused, "activeApp": activeApp, "activeApps": Array(Set(activeSessions.values)), "activeSessions": activeSessions.count, "operation": operation, "cursorVisible": own?.shown ?? false, "cursorWindowId": own.map { $0.panel.windowNumber as Any } ?? NSNull(), "statusItemVisible": item.isVisible, "recentApps": recent, "realPointerWarping": false,
+                "cursors": cursors.json(), "reduceMotion": ["enabled": cursors.reduceMotion, "source": cursors.reduceMotionSource], "presence": Presence.shared.state(), "keepAwake": KeepAwake.shared.json(), "activity": ActivityStore.shared.status(),
                 "targets": order.compactMap { targets[$0]?.json(busy: busy($0)) }, "stoppedTargets": stopped.keys.sorted().compactMap { stopped[$0]?.json(busy: false) }, "menu": item.menu.map(menuJSON) ?? []]
     }
     deinit {

@@ -114,7 +114,7 @@ final class Consent: NSObject {
     /// Methods that never need a grant: status, inventories and lifecycle.
     static let ungated: Set<String> = ["permissions", "capabilities", "feedback", "shutdown_if_idle", "turn_ended", "list_apps",
                                        "request_permissions", "clipboard", "browser_activity", "macos_layout", "notifications",
-                                       "dock_items", "focus_guard", "wait_cancel"]
+                                       "dock_items", "focus_guard", "wait_cancel", "activity", "keep_awake"]
 
     /// The app a request acts on, or nil when it targets no app (or cannot be resolved: the normal
     /// path then reports the exact error).

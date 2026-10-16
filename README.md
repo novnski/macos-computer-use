@@ -242,6 +242,12 @@ focus, Space, pointer or view:
 - **Cursor and indicator.** The agent cursor is drawn only above a target window
   the user can see, and every operation runs under the menu-bar indicator. See
   [permissions](docs/features/permissions.md).
+- **Presence and history.** Each session has its own colored cursor labeled with
+  the client's name. The first action of a task on an app shows a short,
+  non-activating notice ("Claude Code is using TextEdit · Stop all computer use in the menu bar").
+  Every action is recorded in a local, metadata-only Activity Timeline (menu-bar
+  item), and mutating tools accept a `summary` line for it. The Mac does not
+  idle-sleep while a task is active. See [activity](docs/features/activity.md).
 - **Clicks keep their meaning.** Background clicks no longer add ⌘, and Chromium
   apps receive them through the SkyLight route. See
   [chromium input](docs/features/chromium-input.md).
@@ -289,6 +295,7 @@ See [consent](docs/features/consent.md) for every failure mode and the test-only
 | `macos_batch` | Several actions in one call under one lock, captures anywhere, stop at the first failure; every action result reports its `effect` and accepts `expect` | [batch](docs/features/batch.md) |
 | `macos_move`, `macos_context_menu`, `macos_quit_app` | Hover without clicking, background context menus, graceful quit with save prompts reported; `disableSubstitutions`, `mode: "replace"` with an overwrite guard, `target: "focused"` and drag `points` on the existing tools | [native actions](docs/features/native-actions.md) |
 | `macos_consent` | Read-only app consent: always-allowed and denied apps, tiers, session grants, open prompts | [consent](docs/features/consent.md) |
+| `macos_activity` | This session's own entries in the local activity timeline (read-only, metadata only) | [activity](docs/features/activity.md) |
 
 `macos_permissions` also reports Paste from Other Apps, passive Screen Recording
 evidence (including the Remote Desktop pane), the foreground policy and a
@@ -324,6 +331,7 @@ bun e2e/setup-ui.ts preview
 bun e2e/setup-ui.ts live
 bun e2e/setup-ui.ts chrome
 bun run e2e:target-stop
+bun run e2e:activity   # timeline, per-session cursors, presence, keep-awake (docs/features/activity.md)
 bun e2e/setup-ui.ts consent --installed
 bun run e2e:installers   # client, skill and browser installers in a temporary HOME
 bun run e2e:doctor       # doctor: healthy, passive, worker down, app missing, missing grants
