@@ -7,11 +7,7 @@ import { registerAxActionTools } from "./ax-actions.js";
 import { actionOptions, registerBatchTool } from "./batch.js";
 import { registerBlockersTool } from "./blockers.js";
 import { endBrowserTask } from "./browser.js";
-import {
-  ConsentAwareWorker,
-  installConsent,
-  registerConsentTool,
-} from "./consent.js";
+import { installConsent, registerConsentTool } from "./consent.js";
 import { leaseInput, registerLeaseVideoTools } from "./lease-video.js";
 import { markIdSchema, marksOptionsSchema } from "./marks.js";
 import { NativeError } from "./native.js";
@@ -41,10 +37,14 @@ import {
 import { CuaRepl } from "./repl.js";
 import { trackResultShape } from "./result-shape.js";
 import { registerSystemUITools } from "./system-ui.js";
+import { registerTeachTool } from "./teach.js";
 import { registerTopologyTools } from "./topology-tools.js";
 import { registerWaitTool } from "./waits.js";
+import { registerWorkflowTool, WorkflowWorker } from "./workflows.js";
 
-const worker = new ConsentAwareWorker();
+// The consent-aware worker that also records native calls while a workflow recording runs
+// (src/workflows.ts).
+const worker = new WorkflowWorker();
 const runtime = new CuaRepl(worker);
 const server = new McpServer({ name: "macos-computer-use", version: "0.1.0" });
 // Before any registration: results take the shape the client can use (structuredContent and
@@ -592,6 +592,8 @@ registerTopologyTools(server, invoke, {
 });
 registerLeaseVideoTools(server, invoke);
 registerBatchTool(server, worker);
+registerWorkflowTool(server, worker);
+registerTeachTool(server, (method, args) => worker.request(method, args));
 
 server.server.onclose = () => {
   // End the browser task before the runtime (and its CDP connections) goes away, so the

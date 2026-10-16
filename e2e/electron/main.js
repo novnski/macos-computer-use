@@ -6,7 +6,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const statePath = process.argv.find((arg) => arg.endsWith(".json"));
-// No Keychain prompt and no files in the user's Application Support.
+// No keychain prompt and no files in the user's Application Support: e2e/marks.ts also passes
+// --use-mock-keychain --password-store=basic on the command line. safeStorage is never used.
 app.commandLine.appendSwitch("use-mock-keychain");
 app.commandLine.appendSwitch("password-store", "basic");
 if (statePath)

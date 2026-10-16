@@ -1145,10 +1145,12 @@ try {
       { app: "com.apple.dock" },
       "app_protected",
     );
+    // The worker's own process is refused for every tool (resolve: invalid_target) before the
+    // quit-specific checks; cannot_quit_self covers other worker instances and the agent's host.
     const self = await refused(
       "macos_quit_app",
       { app: String(await workerPid()) },
-      "cannot_quit_self",
+      "invalid_target",
     );
     return { dock: dock?.code, self: self?.code };
   });

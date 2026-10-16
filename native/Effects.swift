@@ -438,6 +438,9 @@ extension Worker {
         if movedNodes > 0 { changes["moved"] = movedNodes; facts.append("\(movedNodes) element\(movedNodes == 1 ? "" : "s") moved or resized") }
         details["changes"] = changes
 
+        // The scroll route reports its own readback: direction requested | opposite | none | unverified.
+        let scrollDirection = (result["scroll"] as? [String: Any])?["direction"] as? String
+        if scrollDirection == "opposite" { facts.insert("the scroll area moved away from the requested direction", at: 0) }
         if !facts.isEmpty {
             if !complete { details["partial"] = true }
             let summary = String(facts.prefix(5).joined(separator: "; ").prefix(600))
@@ -458,7 +461,7 @@ extension Worker {
             details["unaccountedNotifications"] = unaccounted.count
             return report("unknown", "The app reported \(names) for elements outside both reads (shown and removed during the settle, or outside the windows), and the reads show no difference.")
         }
-        if let scroll = result["scroll"] as? [String: Any], scroll["moved"] as? Bool == false {
+        if scrollDirection == "none" {
             return report("no_visible_change", "The scroll area did not move (already at its end, or the input was ignored).")
         }
         if target.opaque, result["route"] as? String != "menu" {

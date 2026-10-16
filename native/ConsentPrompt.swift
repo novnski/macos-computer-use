@@ -24,6 +24,7 @@ final class ConsentPrompt: NSObject {
         super.init()
         build()
         place(index: index)
+        Consent.hideFromScreenInTests(panel)
         panel.orderFrontRegardless()
         tick()
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }

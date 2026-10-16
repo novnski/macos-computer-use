@@ -901,7 +901,8 @@ try {
     const focusBefore = frontmostApp();
     const electronApp = await launchInBackground(
       electron.app,
-      [electronStatePath],
+      // Electron is Chromium: keep it off the login keychain ("Chromium Safe Storage" prompts).
+      [electronStatePath, "--use-mock-keychain", "--password-store=basic"],
       async () => (await readElectron()).pid,
       30000,
     );

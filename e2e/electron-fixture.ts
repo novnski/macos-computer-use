@@ -2,6 +2,8 @@
 // `electron` dev dependency (or the matching zip in Electron's own download cache) with the
 // fixture's bundle ID, so consent test grants cover it, and e2e/electron as its app. Never
 // downloads anything; reports why when no Electron binary is available.
+// check-chrome-launches: no launch (this file copies and signs Electron.app; e2e/marks.ts launches it
+// with --use-mock-keychain --password-store=basic).
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { cp, mkdir, rm } from "node:fs/promises";
