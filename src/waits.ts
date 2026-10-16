@@ -185,7 +185,7 @@ const outputSchema = z.object({
 /** One request on a separate connection; the waiting connection is busy until its wait ends. */
 function sideRequest(
   payload: Record<string, unknown>,
-  path = workerSocket,
+  path = workerSocket(),
 ): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
     const socket = createConnection(path);

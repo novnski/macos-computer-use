@@ -544,8 +544,22 @@ try {
     );
   }
 
-  // A status item without a menu: AXPress runs its button action (no menu tracking).
-  {
+  // A status item without a menu: AXPress runs its button action. Pressing a menu-bar app's item
+  // usually opens a popover or brings that app forward, so the default "never" foreground policy
+  // refuses it before anything is pressed.
+  if (!foreground) {
+    const list = await fixtureItems(fixtureId);
+    await refused(
+      "the foreground policy refuses pressing a status item",
+      "desktop_menu_extras",
+      { operation: "open", listId: list.listId, itemId: list.action?.itemId },
+      "foreground_blocked_by_policy",
+    );
+    expect(
+      "a refused press runs nothing",
+      (await fixtureState()).buttonPresses === 0,
+    );
+  } else {
     const list = await fixtureItems(fixtureId);
     const pressed = await ok("desktop_menu_extras", {
       operation: "open",

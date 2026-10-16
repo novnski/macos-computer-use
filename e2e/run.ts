@@ -15,6 +15,14 @@ import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
 await stageTestWorker(root);
+// The daemon transport runs on a private socket: the shared control socket belongs to the user's
+// own clients, which must never end up talking to a test build.
+const privateSocket =
+  process.env.DESKTOP_USE_WORKER_MODE === "daemon" &&
+  !process.env.DESKTOP_USE_SOCKET_PATH
+    ? resolve(root, `build/n-${process.pid}.sock`)
+    : undefined;
+if (privateSocket) process.env.DESKTOP_USE_SOCKET_PATH = privateSocket;
 const directory = resolve(
   root,
   `artifacts/e2e-${new Date().toISOString().replace(/[:.]/g, "-")}`,
@@ -786,6 +794,10 @@ try {
   fixture?.kill();
   if (fixture) await fixture.exited;
   await client.close();
+  if (privateSocket) {
+    const { queryWorker } = await import("../src/native.js");
+    await queryWorker("shutdown_if_idle", privateSocket).catch(() => {});
+  }
   await Bun.write(
     resolve(directory, "result.json"),
     JSON.stringify(

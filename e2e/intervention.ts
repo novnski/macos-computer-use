@@ -119,6 +119,16 @@ try {
     (method, args) => a.request(method, args),
     () => {},
   );
+  // A fixture reports its pid before macOS publishes its Accessibility tree; wait for the control.
+  for (const index of [0, 1])
+    await until(
+      () => observe(a, index),
+      (snapshot) =>
+        snapshot.elements.some(
+          (element) =>
+            element.role === "AXButton" && element.title === "Increment",
+        ),
+    );
   await app.getAXState({ emit: false });
   let first = await observe();
   record("initial input monitor", first.intervention);

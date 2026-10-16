@@ -28,6 +28,7 @@ export async function stageTestWorker(root: string): Promise<string> {
   const incoming = resolve(directory, `incoming-${process.pid}.app`);
   const previous = resolve(directory, `previous-${process.pid}.app`);
   await mkdir(directory, { recursive: true, mode: 0o700 });
+  await retireStagedWorkers(destination);
   await rm(incoming, { recursive: true, force: true });
   execFileSync("ditto", [source, incoming]);
   execFileSync("codesign", ["--verify", "--strict", incoming]);
@@ -92,4 +93,25 @@ export async function removeStoppedSocket(
     await sleep(200);
   }
   return false;
+}
+
+/**
+ * A worker keeps running the code it started with; once its bundle is replaced on disk, macOS
+ * stops answering its Accessibility calls (empty trees). Before staging a new build, ask every
+ * idle worker still running from the staged path to exit. A worker with active tasks refuses and
+ * is left alone. Never launches a worker.
+ */
+async function retireStagedWorkers(destination: string): Promise<void> {
+  const executable = `${destination}/Contents/MacOS/desktop-use-worker --daemon `;
+  const listing = execFileSync("ps", ["-axo", "command="], {
+    encoding: "utf8",
+  });
+  const sockets = listing
+    .split("\n")
+    .filter((line) => line.startsWith(executable))
+    .map((line) => line.slice(executable.length).trim());
+  if (sockets.length === 0) return;
+  const { queryWorker } = await import("../src/native.js");
+  for (const socket of sockets)
+    await queryWorker("shutdown_if_idle", socket).catch(() => {});
 }

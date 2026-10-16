@@ -21,10 +21,16 @@ type Reply = {
   };
 };
 type Transport = { input: Writable; close(graceful?: boolean): void };
-export const workerSocket = resolve(
-  process.env.DESKTOP_USE_SOCKET_PATH ??
-    resolve(homedir(), "Library/Caches/desktop-use-mcp/control.sock"),
-);
+/**
+ * Read at call time: modules that import this one before a caller sets DESKTOP_USE_SOCKET_PATH
+ * (for example a test choosing a private socket) must not fall back to the user's shared worker.
+ */
+export function workerSocket(): string {
+  return resolve(
+    process.env.DESKTOP_USE_SOCKET_PATH ??
+      resolve(homedir(), "Library/Caches/desktop-use-mcp/control.sock"),
+  );
+}
 /** The build ID recorded in a worker bundle, or undefined for a bundle without one. */
 export async function bundleBuildId(app: string): Promise<string | undefined> {
   const plist = await readFile(
@@ -49,7 +55,7 @@ async function abandonedLock(lock: string): Promise<boolean> {
 /** One request to an already running worker; never launches one. */
 export function queryWorker(
   method: string,
-  path = workerSocket,
+  path = workerSocket(),
 ): Promise<Record<string, unknown>> {
   return new Promise((resolvePromise, reject) => {
     const socket = createConnection(path);
@@ -205,8 +211,8 @@ export class NativeWorker {
       });
       return transport;
     }
-    const directory = dirname(workerSocket);
-    const path = workerSocket;
+    const path = workerSocket();
+    const directory = dirname(path);
     await this.replaceOutdatedWorker(app, path);
     try {
       const socket = await this.connect(path);

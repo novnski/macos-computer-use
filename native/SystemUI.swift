@@ -343,6 +343,16 @@ extension Worker {
         case "open", "select":
             // Opening the menu starts menu tracking, which takes the user's keyboard and pointer input:
             // the user's foreground policy decides. The attached_menu route presses without opening.
+            var input = input
+            // Desktop Use's own item is refused by actOnMenuExtra with a precise error; no policy check.
+            let listed = (input["listId"] as? String).flatMap { SystemUI.lists[$0] }.flatMap { list in (input["itemId"] as? String).flatMap { list.items[$0] } }
+            if listed?.isSelf == true { return try actOnMenuExtra(input, operation: operation) }
+            if operation == "select", input["route"] == nil {
+                // No route requested: when the policy would refuse opening the menu, choose the item
+                // through the menu-free route instead of failing.
+                do { try ForegroundPolicy.shared.authorizeForegroundInput("status-item menu \(operation)") }
+                catch { input["route"] = "attached_menu" }
+            }
             if (input["route"] as? String ?? "open_menu") == "open_menu" {
                 try ForegroundPolicy.shared.authorizeForegroundInput("status-item menu \(operation)")
             }
