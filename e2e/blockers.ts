@@ -1,0 +1,895 @@
+// Repeat: bun run build && lockf -t 5400 -k ~/Library/Caches/desktop-use-mcp/e2e-suite.lock bun e2e/blockers.ts
+// Drives dist/server.js and the built worker (stdio transport) against an included fixture app
+// that presents an app-modal alert, an alert sheet, a document sheet, an open panel (remote
+// view), a save sheet and a custom modal window. Protection is exercised with a stand-in guard
+// app declared protected through DESKTOP_USE_EXTRA_PROTECTED_BUNDLE_IDS, and by refusals for real
+// system agents that only resolve the process: no real security or permission prompt is raised,
+// clicked or answered. Writes artifacts/blockers-<timestamp>/result.json.
+import { execFileSync } from "node:child_process";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+
+const root = resolve(import.meta.dir, "..");
+const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+const dir = resolve(root, `artifacts/blockers-${stamp}`);
+await mkdir(dir, { recursive: true });
+const fixtureId = "dev.novnski.desktop-use.fixture.blockers";
+const guardId = `${fixtureId}.guard`;
+const binary = resolve(root, "build/blockers-fixture");
+execFileSync(
+  "xcrun",
+  [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "-framework",
+    "AppKit",
+    "e2e/BlockersFixture.swift",
+    "-o",
+    binary,
+  ],
+  { cwd: root, stdio: "pipe" },
+);
+async function bundle(name: string, id: string) {
+  const contents = resolve(root, `build/${name}.app/Contents`);
+  await mkdir(`${contents}/MacOS`, { recursive: true });
+  await writeFile(
+    `${contents}/Info.plist`,
+    `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${id}</string><key>CFBundleName</key><string>${name}</string><key>CFBundleExecutable</key><string>blockers-fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
+  );
+  await copyFile(binary, `${contents}/MacOS/blockers-fixture`);
+  return resolve(root, `build/${name}.app`);
+}
+const fixtureApp = await bundle("Blockers Fixture", fixtureId);
+const guardApp = await bundle("Blockers Guard", guardId);
+
+type Result = {
+  ok: boolean;
+  data?: Record<string, unknown>;
+  error?: { code: string; message: string; details?: Record<string, unknown> };
+};
+type Blocker = {
+  kind: string;
+  scope: string;
+  ownerBundleId: string;
+  ownerPid: number;
+  windowId: number | null;
+  parentWindowId?: number;
+  title: string;
+  message: string;
+  buttons: string[];
+  buttonElementIds?: string[];
+  blocksTarget: boolean;
+  agentMayDismiss: boolean;
+  protected: boolean;
+  reason: string;
+  style?: string;
+  remoteService?: { bundleId: string };
+  bounds?: { x: number; y: number; width: number; height: number };
+};
+type Element = {
+  elementId: string;
+  role: string;
+  title: string;
+  bounds?: { x: number; y: number; width: number; height: number };
+};
+type Observation = {
+  observationId: string;
+  elements: Element[];
+  windows: {
+    windowId: number;
+    bounds: { X: number; Y: number; Width: number; Height: number };
+  }[];
+  blockers?: Blocker[];
+};
+
+const env = {
+  ...process.env,
+  DESKTOP_USE_WORKER_MODE: "stdio",
+  DESKTOP_USE_APP_PATH: resolve(root, "build/Desktop Use Worker.app"),
+} as Record<string, string>;
+async function connect(name: string, extra: Record<string, string>) {
+  const client = new Client({ name, version: "1" });
+  await client.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: [resolve(root, "dist/server.js")],
+      stderr: "pipe",
+      env: { ...env, ...extra },
+    }),
+  );
+  return client;
+}
+// The guard bundle is protected only for this client's worker; `plain` sees it as an ordinary app.
+const client = await connect("blockers-e2e", {
+  DESKTOP_USE_EXTRA_PROTECTED_BUNDLE_IDS: guardId,
+});
+const plain = await connect("blockers-e2e-plain", {});
+
+const steps: Record<string, unknown>[] = [];
+const checks: { name: string; pass: boolean; detail?: unknown }[] = [];
+const check = (name: string, pass: boolean, detail?: unknown) => {
+  checks.push({ name, pass, detail });
+  if (!pass) console.error(`FAIL ${name} ${JSON.stringify(detail ?? "")}`);
+  return pass;
+};
+async function call(
+  name: string,
+  args: Record<string, unknown> = {},
+  via = client,
+): Promise<Result & { images: number }> {
+  const result = await via.callTool({ name, arguments: args });
+  const structured = (result.structuredContent ?? {}) as Result;
+  const images = result.content.filter((item) => item.type === "image");
+  steps.push({
+    name,
+    args,
+    client: via === client ? "protected" : "plain",
+    result: structured,
+    images: images.length,
+  });
+  for (const image of images)
+    if (image.type === "image" && name === "desktop_screenshot")
+      await writeFile(
+        resolve(dir, `screenshot-${steps.length}.png`),
+        Buffer.from(image.data, "base64"),
+      );
+  return { ...structured, images: images.length };
+}
+const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
+async function until<T>(
+  read: () => Promise<T>,
+  ok: (value: T) => boolean,
+  label: string,
+  timeout = 8000,
+): Promise<T> {
+  const end = Date.now() + timeout;
+  for (;;) {
+    const value = await read();
+    if (ok(value)) return value;
+    if (Date.now() > end) throw new Error(`Timed out: ${label}`);
+    await sleep(150);
+  }
+}
+const statePath = resolve(dir, "fixture.json");
+const guardPath = resolve(dir, "guard.json");
+type FixtureState = {
+  pid: number;
+  mainClicks: number;
+  secondClicks: number;
+  responses: string[];
+  presenting: string[];
+  mainWindowNumber: number;
+  active: boolean;
+};
+const state = async (): Promise<FixtureState> =>
+  JSON.parse(await readFile(statePath, "utf8").catch(() => "{}"));
+const guardState = async () =>
+  JSON.parse(await readFile(guardPath, "utf8").catch(() => "{}")) as {
+    pid?: number;
+    placed?: boolean;
+    modal?: boolean;
+    allowClicks?: number;
+    denyClicks?: number;
+    active?: boolean;
+  };
+const command = (text: string) => writeFile(`${statePath}.cmd`, text);
+function windowOrder() {
+  return JSON.parse(
+    execFileSync(binary, ["--window-order"], { encoding: "utf8" }),
+  ) as { frontmostPid: number; windows: { id: number; pid: number }[] };
+}
+async function observe(includeBlockers = false): Promise<Observation> {
+  // Open panels expose a large file browser; read the whole app, not the default 500 nodes.
+  const result = await call("desktop_observe", {
+    app: fixtureId,
+    includeBlockers,
+    limit: 2000,
+  });
+  if (!result.ok) throw new Error(JSON.stringify(result.error));
+  return result.data as unknown as Observation;
+}
+async function blockers(app?: string, via = client) {
+  const result = await call("desktop_blockers", app ? { app } : {}, via);
+  if (!result.ok) throw new Error(JSON.stringify(result.error));
+  return result.data as unknown as { blockers: Blocker[]; blocked: boolean };
+}
+let fixturePid = 0;
+const own = (list: Blocker[]) =>
+  list.filter((item) => item.ownerPid === fixturePid);
+function button(observation: Observation, title: string) {
+  const found = observation.elements.find(
+    (item) => item.role === "AXButton" && item.title === title,
+  );
+  if (!found) throw new Error(`Button ${title} missing from observation`);
+  return found;
+}
+async function present(name: string, kind: string) {
+  await command(name);
+  await until(state, (value) => value.presenting?.includes(name), name);
+  const report = await until(
+    () => blockers(fixtureId),
+    // AppKit can publish a deferred window to AX before the window server lists it.
+    (value) =>
+      own(value.blockers).some(
+        (item) => item.kind === kind && typeof item.windowId === "number",
+      ),
+    `${name} detected as ${kind}`,
+  );
+  return {
+    report,
+    blocker: own(report.blockers).find((item) => item.kind === kind) as Blocker,
+  };
+}
+async function clickElement(title: string, expectError?: string) {
+  const observation = await observe();
+  const target = button(observation, title);
+  const result = await call("desktop_click", {
+    observationId: observation.observationId,
+    elementId: target.elementId,
+  });
+  return {
+    result,
+    ok: expectError ? result.error?.code === expectError : result.ok,
+  };
+}
+async function clickPoint(x: number, y: number) {
+  const observation = await observe();
+  return call("desktop_click", {
+    observationId: observation.observationId,
+    x,
+    y,
+  });
+}
+async function settle(label: string) {
+  await command("dismiss");
+  await until(
+    state,
+    (value) => (value.presenting ?? []).length === 0,
+    `${label} dismissed`,
+  );
+  await until(
+    () => blockers(fixtureId),
+    (value) => own(value.blockers).length === 0,
+    `${label} blockers cleared`,
+  );
+}
+async function scenario(name: string, body: () => Promise<void>) {
+  try {
+    await body();
+  } catch (error) {
+    check(
+      `${name}: completed`,
+      false,
+      String(error instanceof Error ? error.stack : error),
+    );
+  } finally {
+    await settle(name).catch((error) =>
+      check(`${name}: cleanup`, false, String(error)),
+    );
+  }
+}
+
+let outcome = "failed";
+let failure: string | undefined;
+let restore: string | undefined;
+let guardPid = 0;
+const opportunistic: Record<string, unknown> = {};
+try {
+  const tools = await client.listTools();
+  const blockerTool = tools.tools.find(
+    (tool) => tool.name === "desktop_blockers",
+  );
+  const observeTool = tools.tools.find(
+    (tool) => tool.name === "desktop_observe",
+  );
+  check(
+    "discovery: desktop_blockers is listed and read-only",
+    blockerTool?.annotations?.readOnlyHint === true,
+  );
+  check(
+    "discovery: desktop_observe accepts includeBlockers",
+    JSON.stringify(observeTool?.inputSchema ?? {}).includes("includeBlockers"),
+  );
+  const permissions = (await call("desktop_permissions")).data ?? {};
+  if (permissions.accessibility !== true)
+    throw new Error(
+      "Accessibility permission required; UI verification blocked",
+    );
+  const apps = ((await call("desktop_list_apps")).data?.apps ?? []) as {
+    bundleId: string;
+    pid: number;
+    isFrontmost: boolean;
+  }[];
+  restore = apps.find((item) => item.isFrontmost)?.bundleId;
+  execFileSync("open", ["-g", "-n", fixtureApp, "--args", statePath, dir]);
+  fixturePid = (await until(state, (value) => value.pid > 0, "fixture started"))
+    .pid;
+  await until(
+    () => observe().catch(() => ({ elements: [] }) as unknown as Observation),
+    (value) => value.elements.some((item) => item.title === "Main Action"),
+    "fixture accessibility ready",
+  );
+
+  // Read-only enumeration must not raise, focus or reorder anything.
+  const orderBefore = windowOrder();
+  const system = await blockers();
+  const baseline = await blockers(fixtureId);
+  const orderAfter = windowOrder();
+  const common = orderBefore.windows
+    .filter((item) => orderAfter.windows.some((other) => other.id === item.id))
+    .map((item) => item.id);
+  const afterCommon = orderAfter.windows
+    .filter((item) => common.includes(item.id))
+    .map((item) => item.id);
+  check(
+    "read-only: frontmost app unchanged by enumeration",
+    orderBefore.frontmostPid === orderAfter.frontmostPid,
+    { before: orderBefore.frontmostPid, after: orderAfter.frontmostPid },
+  );
+  check(
+    "read-only: on-screen window order unchanged by enumeration",
+    JSON.stringify(common) === JSON.stringify(afterCommon),
+    { windows: common.length },
+  );
+  check(
+    "baseline: fixture has no blockers",
+    own(baseline.blockers).length === 0 && baseline.blocked === false,
+    baseline,
+  );
+  opportunistic.systemBlockersOnScreen = system.blockers;
+  check(
+    "system UI already on screen is protected and not dismissable",
+    system.blockers.every(
+      (item) =>
+        item.protected &&
+        !item.agentMayDismiss &&
+        item.kind.startsWith("system_"),
+    ),
+    system.blockers.map((item) => ({
+      kind: item.kind,
+      owner: item.ownerBundleId,
+      title: item.title,
+      buttons: item.buttons,
+    })),
+  );
+
+  await scenario("app-modal alert", async () => {
+    const { blocker } = await present("alert", "app_alert");
+    check(
+      "alert: classified",
+      blocker.scope === "app" &&
+        blocker.blocksTarget &&
+        blocker.agentMayDismiss &&
+        !blocker.protected &&
+        blocker.style === "alert",
+      blocker,
+    );
+    check(
+      "alert: title, message and buttons",
+      blocker.title === "Fixture Alert Title" &&
+        blocker.message.includes("Fixture alert message body") &&
+        ["Proceed", "Cancel"].every((item) => blocker.buttons.includes(item)),
+      blocker,
+    );
+    check(
+      "alert: window id",
+      typeof blocker.windowId === "number" && blocker.windowId > 0,
+      blocker.windowId,
+    );
+    const observed = await observe(true);
+    const listed = own(observed.blockers ?? []).find(
+      (item) => item.kind === "app_alert",
+    );
+    check(
+      "alert: observe includeBlockers maps button element IDs",
+      (listed?.buttonElementIds ?? []).length >= 2,
+      listed,
+    );
+    // Opt-in: ScreenCaptureKit must not run while macOS shows a capture consent prompt.
+    if (
+      process.env.DESKTOP_USE_E2E_BLOCKER_SCREENSHOTS === "1" &&
+      blocker.windowId
+    )
+      await call("desktop_screenshot", {
+        app: fixtureId,
+        windowId: blocker.windowId,
+      });
+    const clicks = await state();
+    const blocked = await clickElement("Second Action", "blocked_by_modal");
+    const details = blocked.result.error?.details?.blockers as
+      | Blocker[]
+      | undefined;
+    check(
+      "alert: element click on another window refused with blocked_by_modal",
+      blocked.ok && details?.[0]?.kind === "app_alert",
+      blocked.result.error,
+    );
+    check(
+      "alert: error message names the blocker",
+      (blocked.result.error?.message ?? "").includes("Fixture Alert Title"),
+      blocked.result.error?.message,
+    );
+    const observation = await observe();
+    const main = observation.windows.find(
+      (item) => item.windowId === clicks.mainWindowNumber,
+    );
+    if (main && blocker.bounds) {
+      const b = blocker.bounds;
+      const corners = [
+        [main.bounds.X + 30, main.bounds.Y + main.bounds.Height - 30],
+        [
+          main.bounds.X + main.bounds.Width - 30,
+          main.bounds.Y + main.bounds.Height - 30,
+        ],
+        [main.bounds.X + 30, main.bounds.Y + 60],
+      ].filter(
+        ([x, y]) =>
+          !(x >= b.x && x <= b.x + b.width && y >= b.y && y <= b.y + b.height),
+      );
+      if (corners.length) {
+        const [x, y] = corners[0] as [number, number];
+        const point = await clickPoint(x, y);
+        check(
+          "alert: coordinate click on the blocked main window refused",
+          point.error?.code === "blocked_by_modal",
+          point.error,
+        );
+      } else
+        check(
+          "alert: coordinate click on the blocked main window refused",
+          false,
+          "no uncovered point",
+        );
+    }
+    await sleep(400);
+    const unchanged = await state();
+    check(
+      "alert: blocked windows received nothing",
+      unchanged.secondClicks === clicks.secondClicks &&
+        unchanged.mainClicks === clicks.mainClicks,
+      unchanged,
+    );
+    const proceed = await clickElement("Proceed");
+    check(
+      "alert: clicking the alert's own button works",
+      proceed.ok,
+      proceed.result.error,
+    );
+    await until(
+      state,
+      (value) => value.responses.includes("alert:Proceed"),
+      "alert answered",
+    );
+    check("alert: fixture recorded Proceed", true);
+  });
+
+  await scenario("alert sheet", async () => {
+    const { blocker } = await present("alertsheet", "app_sheet");
+    const current = await state();
+    check(
+      "alert sheet: classified",
+      blocker.scope === "window" &&
+        blocker.style === "alert" &&
+        blocker.blocksTarget &&
+        blocker.agentMayDismiss,
+      blocker,
+    );
+    check(
+      "alert sheet: title, message, buttons",
+      blocker.title === "Fixture Sheet Alert" &&
+        blocker.message.includes("Fixture sheet alert body") &&
+        ["Sheet OK", "Sheet Cancel"].every((item) =>
+          blocker.buttons.includes(item),
+        ),
+      blocker,
+    );
+    check(
+      "alert sheet: parent window is the main window",
+      blocker.parentWindowId === current.mainWindowNumber,
+      { parent: blocker.parentWindowId, main: current.mainWindowNumber },
+    );
+    const blocked = await clickElement("Main Action", "blocked_by_modal");
+    check(
+      "alert sheet: click in the sheet's parent window refused",
+      blocked.ok &&
+        (blocked.result.error?.details?.blockers as Blocker[])?.[0]?.kind ===
+          "app_sheet",
+      blocked.result.error,
+    );
+    const other = await clickElement("Second Action");
+    check(
+      "alert sheet: another window of the app still works",
+      other.ok,
+      other.result.error,
+    );
+    await until(
+      state,
+      (value) => value.secondClicks === current.secondClicks + 1,
+      "second window click",
+    );
+    // The JavaScript API reports the same blockers and surfaces the refusal as an error string.
+    const js = await client.callTool({
+      name: "js",
+      arguments: {
+        code: `const app = await cua.getApp(${JSON.stringify(fixtureId)});
+const found = await app.getBlockers({ emit: false });
+const text = await app.getAXState({ emit: false, disableDiffing: true });
+const id = Number(text.match(/\\[(\\d+)\\] AXButton "Main Action"/)[1]);
+let error = "";
+try { await app.click(id); } catch (caught) { error = String(caught); }
+nodeRepl.write(JSON.stringify({ kinds: found.map((item) => item.kind), error }));`,
+      },
+    });
+    const texts = (js.content as { type: string; text?: string }[])
+      .filter((item) => item.type === "text")
+      .map((item) => item.text ?? "");
+    const line = texts
+      .flatMap((item) => item.split("\n"))
+      .find((item) => item.startsWith('{"kinds"'));
+    const parsed = line
+      ? (JSON.parse(line) as { kinds: string[]; error: string })
+      : undefined;
+    steps.push({
+      name: "js getBlockers",
+      result: parsed ?? texts.map((item) => item.slice(0, 400)),
+    });
+    check(
+      "js: app.getBlockers reports the sheet",
+      parsed?.kinds.includes("app_sheet") === true,
+      parsed,
+    );
+    check(
+      "js: blocked click throws blocked_by_modal naming the sheet",
+      (parsed?.error ?? "").includes("blocked_by_modal") &&
+        (parsed?.error ?? "").includes("Fixture Sheet Alert"),
+      parsed?.error,
+    );
+    const unchanged = await state();
+    check(
+      "alert sheet: blocked main window received nothing",
+      unchanged.mainClicks === current.mainClicks,
+      unchanged.mainClicks,
+    );
+    const ok = await clickElement("Sheet OK");
+    check(
+      "alert sheet: clicking the sheet's own button works",
+      ok.ok,
+      ok.result.error,
+    );
+    await until(
+      state,
+      (value) => value.responses.includes("alertsheet:Sheet OK"),
+      "sheet answered",
+    );
+  });
+
+  await scenario("document sheet", async () => {
+    const { blocker } = await present("sheet", "app_sheet");
+    check(
+      "document sheet: classified custom",
+      blocker.style === "custom" &&
+        blocker.message.includes("Fixture document sheet text") &&
+        blocker.buttons.includes("Close Sheet"),
+      blocker,
+    );
+    const observation = await observe();
+    const close = button(observation, "Close Sheet");
+    if (!close.bounds) throw new Error("Close Sheet has no bounds");
+    const point = await call("desktop_click", {
+      observationId: observation.observationId,
+      x: close.bounds.x + close.bounds.width / 2,
+      y: close.bounds.y + close.bounds.height / 2,
+    });
+    check(
+      "document sheet: coordinate click inside the sheet is dispatched",
+      point.ok,
+      point.error,
+    );
+    const answered = await until(
+      state,
+      (value) => value.responses.includes("sheet:closed"),
+      "sheet closed by coordinate click",
+      4000,
+    ).then(
+      () => true,
+      () => false,
+    );
+    check(
+      "document sheet: coordinate click reached the sheet's button",
+      answered,
+    );
+  });
+
+  await scenario("open panel", async () => {
+    const { blocker } = await present("open", "app_dialog");
+    check(
+      "open panel: app-modal panel",
+      blocker.scope === "app" &&
+        blocker.style === "panel" &&
+        blocker.blocksTarget &&
+        blocker.title === "Open",
+      blocker,
+    );
+    check(
+      "open panel: message and buttons",
+      blocker.message.includes("Fixture open panel") &&
+        ["Cancel", "Open"].every((item) => blocker.buttons.includes(item)),
+      blocker,
+    );
+    check(
+      "open panel: out-of-process remote view detected",
+      blocker.remoteService?.bundleId ===
+        "com.apple.appkit.xpc.openAndSavePanelService",
+      blocker.remoteService,
+    );
+    check(
+      "open panel: file list is not read into the message",
+      !blocker.message.includes("fixture.json") &&
+        !blocker.message.includes("guard.json"),
+      blocker.message,
+    );
+    const blocked = await clickElement("Second Action", "blocked_by_modal");
+    check(
+      "open panel: other windows refused",
+      blocked.ok,
+      blocked.result.error,
+    );
+    const cancel = await clickElement("Cancel");
+    check("open panel: panel Cancel works", cancel.ok, cancel.result.error);
+    await until(
+      state,
+      (value) => value.responses.includes("open:cancel"),
+      "open panel cancelled",
+    );
+  });
+
+  await scenario("save sheet", async () => {
+    const { blocker } = await present("savesheet", "app_sheet");
+    check(
+      "save sheet: panel sheet",
+      blocker.style === "panel" &&
+        ["Cancel", "Save"].every((item) => blocker.buttons.includes(item)),
+      blocker,
+    );
+    check(
+      "save sheet: text field values are not read",
+      !JSON.stringify(blocker).includes("fixture-untitled"),
+      blocker.message,
+    );
+    const cancel = await clickElement("Cancel");
+    check("save sheet: Cancel works", cancel.ok, cancel.result.error);
+    await until(
+      state,
+      (value) => value.responses.includes("savesheet:cancel"),
+      "save sheet cancelled",
+    );
+  });
+
+  await scenario("custom modal window", async () => {
+    const { blocker } = await present("modalwindow", "app_modal_window");
+    check(
+      "modal window: title, message and button",
+      blocker.title === "Fixture Modal Window" &&
+        blocker.message.includes("Fixture custom modal window") &&
+        blocker.buttons.includes("Modal Done") &&
+        blocker.scope === "app",
+      blocker,
+    );
+    const blocked = await clickElement("Second Action", "blocked_by_modal");
+    check(
+      "modal window: other windows refused",
+      blocked.ok,
+      blocked.result.error,
+    );
+    const done = await clickElement("Modal Done");
+    check("modal window: its own button works", done.ok, done.result.error);
+    await until(
+      state,
+      (value) => value.responses.includes("modalwindow:done"),
+      "modal window done",
+    );
+  });
+
+  // Real system agents: refusal happens while resolving the process, before any monitor,
+  // capture, activation or event. Nothing is shown or clicked.
+  for (const agent of [
+    "com.apple.coreservices.uiagent",
+    "com.apple.UserNotificationCenter",
+  ]) {
+    const observed = await call("desktop_observe", { app: agent });
+    if (observed.error?.code === "app_not_running") {
+      check(`system agent ${agent}: not running (skipped)`, true);
+      continue;
+    }
+    check(
+      `system agent ${agent}: observe refused`,
+      observed.error?.code === "security_dialog_protected",
+      observed.error,
+    );
+    const activated = await call("desktop_activate_app", { app: agent });
+    check(
+      `system agent ${agent}: activation refused`,
+      activated.error?.code === "security_dialog_protected",
+      activated.error,
+    );
+    const report = await call("desktop_blockers", { app: agent });
+    check(
+      `system agent ${agent}: read-only report allowed`,
+      report.ok,
+      report.error,
+    );
+  }
+
+  // Stand-in protected dialog above the target.
+  execFileSync("open", [
+    "-g",
+    "-n",
+    guardApp,
+    "--args",
+    guardPath,
+    dir,
+    "guard",
+  ]);
+  guardPid =
+    (await until(guardState, (value) => (value.pid ?? 0) > 0, "guard started"))
+      .pid ?? 0;
+  const ready = await observe();
+  const mainNumber = (await state()).mainWindowNumber;
+  const main = ready.windows.find((item) => item.windowId === mainNumber);
+  if (!main) throw new Error("main window not observed");
+  const rect = {
+    x: main.bounds.X + 300,
+    y: main.bounds.Y + 200,
+    width: 220,
+    height: 140,
+  };
+  await writeFile(
+    `${guardPath}.cmd`,
+    `place ${rect.x} ${rect.y} ${rect.width} ${rect.height}`,
+  );
+  await until(
+    guardState,
+    (value) => value.placed === true && value.modal === true,
+    "guard placed",
+  );
+  const guarded = await until(
+    () => blockers(fixtureId),
+    (value) => value.blockers.some((item) => item.ownerBundleId === guardId),
+    "guard detected",
+  );
+  const entry = guarded.blockers.find(
+    (item) => item.ownerBundleId === guardId,
+  ) as Blocker;
+  check(
+    "protected stand-in: reported as system_security, not dismissable, blocking",
+    entry.kind === "system_security" &&
+      entry.protected &&
+      !entry.agentMayDismiss &&
+      entry.blocksTarget &&
+      entry.reason === "covers_target_window",
+    entry,
+  );
+  check(
+    "protected stand-in: title and buttons read",
+    entry.title === "Guard Dialog" &&
+      ["Allow", "Deny"].every((item) => entry.buttons.includes(item)),
+    entry,
+  );
+  const before = { fixture: await state(), guard: await guardState() };
+  const covered = await clickPoint(
+    rect.x + rect.width / 2,
+    rect.y + rect.height / 2,
+  );
+  check(
+    "protected stand-in: coordinate click over it refused with security_dialog_protected",
+    covered.error?.code === "security_dialog_protected" &&
+      (covered.error?.details?.owner as { bundleId?: string })?.bundleId ===
+        guardId,
+    covered.error,
+  );
+  const fresh = await observe();
+  const action = button(fresh, "Main Action");
+  if (!action.bounds) throw new Error("Main Action has no bounds");
+  const uncovered = await call("desktop_click", {
+    observationId: fresh.observationId,
+    x: action.bounds.x + action.bounds.width / 2,
+    y: action.bounds.y + action.bounds.height / 2,
+  });
+  check(
+    "protected stand-in: uncovered coordinate click still dispatched",
+    uncovered.ok,
+    uncovered.error,
+  );
+  await until(
+    state,
+    (value) => value.mainClicks === before.fixture.mainClicks + 1,
+    "uncovered click delivered",
+  );
+  await sleep(300);
+  const guardAfter = await guardState();
+  check(
+    "protected stand-in: guard received no input",
+    guardAfter.allowClicks === before.guard.allowClicks &&
+      guardAfter.denyClicks === before.guard.denyClicks,
+    guardAfter,
+  );
+  const direct = await call("desktop_observe", { app: guardId });
+  check(
+    "protected stand-in: observing it as a target refused",
+    direct.error?.code === "security_dialog_protected",
+    direct.error,
+  );
+  const directActivate = await call("desktop_activate_app", { app: guardId });
+  check(
+    "protected stand-in: activating it refused",
+    directActivate.error?.code === "security_dialog_protected",
+    directActivate.error,
+  );
+  const ordinary = await blockers(fixtureId, plain);
+  const other = ordinary.blockers.find(
+    (item) => item.ownerBundleId === guardId,
+  );
+  check(
+    "unconfigured worker: the same window is other_process_modal (visual only)",
+    other?.kind === "other_process_modal" &&
+      !other.protected &&
+      !other.blocksTarget &&
+      other.reason === "occludes_target_window",
+    other,
+  );
+  outcome = checks.every((item) => item.pass) ? "passed" : "failed";
+} catch (error) {
+  failure = error instanceof Error ? error.stack : String(error);
+  console.error(failure);
+} finally {
+  await command("dismiss").catch(() => {});
+  const front = (await call("desktop_permissions").catch(() => undefined))?.data
+    ?.frontmostPid;
+  for (const [pid, app] of [
+    [fixturePid, fixtureApp],
+    [guardPid, guardApp],
+  ] as const) {
+    if (!pid) continue;
+    const running = execFileSync("ps", ["-p", String(pid), "-o", "command="], {
+      encoding: "utf8",
+    }).trim();
+    if (running.includes(app)) process.kill(pid, "SIGTERM");
+  }
+  if (restore && (front === fixturePid || front === guardPid))
+    await call("desktop_activate_app", { app: restore }).catch(() => {});
+  await client.callTool({ name: "turn_ended", arguments: {} }).catch(() => {});
+  await plain.callTool({ name: "turn_ended", arguments: {} }).catch(() => {});
+  await client.close();
+  await plain.close();
+  const passed = checks.filter((item) => item.pass).length;
+  const failed = checks.length - passed;
+  if (failed || failure) outcome = "failed";
+  await writeFile(
+    resolve(dir, "result.json"),
+    JSON.stringify(
+      {
+        outcome,
+        failure,
+        passed,
+        failed,
+        observedAt: new Date().toISOString(),
+        environment: {
+          macOS: execFileSync("sw_vers", ["-productVersion"], {
+            encoding: "utf8",
+          }).trim(),
+          arch: process.arch,
+        },
+        checks,
+        opportunistic,
+        steps,
+      },
+      null,
+      2,
+    ),
+  );
+  console.log(JSON.stringify({ outcome, passed, failed, artifact: dir }));
+  process.exitCode = outcome === "passed" ? 0 : 1;
+}

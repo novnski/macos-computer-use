@@ -1,0 +1,254 @@
+import AppKit
+import Foundation
+
+// Blocker detection fixture: presents app-modal alerts, document sheets, open/save panels and a
+// custom modal window on command. Commands arrive through `<state>.cmd`; state goes to `<state>`.
+// The polling timer runs in common modes so it keeps working inside modal sessions, and every
+// presentation starts from a separate perform so the polling timer is never blocked by runModal.
+// `--window-order` prints the on-screen window stack and frontmost PID, then exits (no UI).
+// `<state> <dir> guard` runs a stand-in "security dialog": a floating modal window that the E2E
+// places over the target and declares protected through DESKTOP_USE_EXTRA_PROTECTED_BUNDLE_IDS,
+// so protection is exercised without triggering any real security or permission prompt.
+final class BlockersFixture: NSObject, NSApplicationDelegate {
+    let statePath = CommandLine.arguments.dropFirst().first
+    let directory = CommandLine.arguments.dropFirst(2).first ?? NSTemporaryDirectory()
+    let guardMode = CommandLine.arguments.dropFirst(3).first == "guard"
+    var guardWindow: NSWindow?
+    var allowClicks = 0
+    var denyClicks = 0
+    var placed = false
+    var desiredFrame: NSRect?
+    var main: NSWindow!
+    var second: NSWindow!
+    var mainClicks = 0
+    var secondClicks = 0
+    var responses: [String] = []
+    var presenting: [String] = []
+    var customSheet: NSWindow?
+    var modalWindow: NSWindow?
+    var openPanel: NSOpenPanel?
+    var savePanel: NSSavePanel?
+    var alert: NSAlert?
+    var previous = ""
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        if guardMode { startGuard(); return }
+        let menu = NSMenu()
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = appMenu
+        menu.addItem(appItem)
+        NSApp.mainMenu = menu
+        main = NSWindow(contentRect: NSRect(x: 160, y: 200, width: 560, height: 360), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        main.title = "Blockers Main Window"
+        main.isReleasedWhenClosed = false
+        let button = NSButton(title: "Main Action", target: self, action: #selector(mainAction))
+        button.frame = NSRect(x: 24, y: 290, width: 160, height: 32)
+        main.contentView?.addSubview(button)
+        let label = NSTextField(labelWithString: "Blockers fixture main window")
+        label.frame = NSRect(x: 200, y: 294, width: 320, height: 24)
+        main.contentView?.addSubview(label)
+        second = NSWindow(contentRect: NSRect(x: 760, y: 200, width: 360, height: 200), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        second.title = "Blockers Second Window"
+        second.isReleasedWhenClosed = false
+        let other = NSButton(title: "Second Action", target: self, action: #selector(secondAction))
+        other.frame = NSRect(x: 24, y: 130, width: 160, height: 32)
+        second.contentView?.addSubview(other)
+        main.makeKeyAndOrderFront(nil)
+        second.orderFront(nil)
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in self?.poll() }
+        RunLoop.main.add(timer, forMode: .common)
+        record()
+    }
+    func startGuard() {
+        let window = NSWindow(contentRect: NSRect(x: 900, y: 500, width: 240, height: 150), styleMask: [.titled], backing: .buffered, defer: false)
+        window.title = "Guard Dialog"
+        window.isReleasedWhenClosed = false
+        window.level = .floating
+        let label = NSTextField(labelWithString: "Guard dialog protecting the target")
+        label.frame = NSRect(x: 16, y: 80, width: 210, height: 40)
+        window.contentView?.addSubview(label)
+        let allow = NSButton(title: "Allow", target: self, action: #selector(allowAction))
+        allow.frame = NSRect(x: 16, y: 16, width: 90, height: 32)
+        window.contentView?.addSubview(allow)
+        let deny = NSButton(title: "Deny", target: self, action: #selector(denyAction))
+        deny.frame = NSRect(x: 130, y: 16, width: 90, height: 32)
+        window.contentView?.addSubview(deny)
+        guardWindow = window
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in self?.poll() }
+        RunLoop.main.add(timer, forMode: .common)
+        record()
+    }
+    @objc func allowAction() { allowClicks += 1; record() }
+    @objc func denyAction() { denyClicks += 1; record() }
+    @objc func mainAction() { mainClicks += 1; record() }
+    @objc func secondAction() { secondClicks += 1; record() }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func finish(_ name: String, _ response: String) {
+        responses.append("\(name):\(response)")
+        presenting.removeAll { $0 == name }
+        record()
+    }
+    func later(_ body: @escaping () -> Void) {
+        // A one-shot timer in common modes: presentation (and its nested modal loop) happens
+        // outside the polling timer's callout.
+        let timer = Timer(timeInterval: 0.01, repeats: false) { _ in body() }
+        RunLoop.main.add(timer, forMode: .common)
+    }
+    func button(_ title: String, in content: NSView, x: CGFloat, action: Selector) {
+        let item = NSButton(title: title, target: self, action: action)
+        item.frame = NSRect(x: x, y: 16, width: 130, height: 32)
+        content.addSubview(item)
+    }
+    func poll() {
+        if let window = guardWindow, let desired = desiredFrame, NSApp.modalWindow == window {
+            if window.frame != desired { window.setFrame(desired, display: true) }
+            placed = window.frame == desired
+        }
+        guard let statePath = statePath, let text = try? String(contentsOfFile: statePath + ".cmd", encoding: .utf8), !text.isEmpty else { record(); return }
+        try? FileManager.default.removeItem(atPath: statePath + ".cmd")
+        for command in text.split(separator: "\n").map(String.init) { run(command) }
+        record()
+    }
+    func run(_ command: String) {
+        let parts = command.split(separator: " ").map(String.init)
+        if parts.first == "place", parts.count == 5, let window = guardWindow, let primary = NSScreen.screens.first {
+            // CG top-left coordinates on the primary display -> AppKit bottom-left coordinates.
+            let values = parts.dropFirst().compactMap { Double($0) }
+            guard values.count == 4 else { return }
+            desiredFrame = NSRect(x: values[0], y: primary.frame.height - values[1] - values[3], width: values[2], height: values[3])
+            // Modal like a real system prompt (AXModal / AXDialog), started outside the poll callout.
+            // runModal(for:) centers the window, so poll() re-applies the requested frame.
+            if NSApp.modalWindow == nil { later { _ = NSApp.runModal(for: window) } }
+            return
+        }
+        switch command {
+        case "alert":
+            presenting.append("alert")
+            later {
+                let alert = NSAlert()
+                alert.messageText = "Fixture Alert Title"
+                alert.informativeText = "Fixture alert message body"
+                alert.addButton(withTitle: "Proceed")
+                alert.addButton(withTitle: "Cancel")
+                self.alert = alert
+                let response = alert.runModal()
+                self.alert = nil
+                self.finish("alert", response == .alertFirstButtonReturn ? "Proceed" : response == .alertSecondButtonReturn ? "Cancel" : "aborted")
+            }
+        case "alertsheet":
+            presenting.append("alertsheet")
+            let alert = NSAlert()
+            alert.messageText = "Fixture Sheet Alert"
+            alert.informativeText = "Fixture sheet alert body"
+            alert.addButton(withTitle: "Sheet OK")
+            alert.addButton(withTitle: "Sheet Cancel")
+            self.alert = alert
+            alert.beginSheetModal(for: main) { response in
+                self.alert = nil
+                self.finish("alertsheet", response == .alertFirstButtonReturn ? "Sheet OK" : response == .alertSecondButtonReturn ? "Sheet Cancel" : "aborted")
+            }
+        case "sheet":
+            presenting.append("sheet")
+            let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 140), styleMask: [.titled], backing: .buffered, defer: false)
+            sheet.title = "Fixture Document Sheet"
+            let label = NSTextField(labelWithString: "Fixture document sheet text")
+            label.frame = NSRect(x: 20, y: 80, width: 320, height: 24)
+            sheet.contentView?.addSubview(label)
+            button("Close Sheet", in: sheet.contentView!, x: 210, action: #selector(closeSheet))
+            customSheet = sheet
+            main.beginSheet(sheet) { _ in self.customSheet = nil; self.finish("sheet", "closed") }
+        case "open":
+            presenting.append("open")
+            later {
+                let panel = NSOpenPanel()
+                panel.message = "Fixture open panel"
+                panel.directoryURL = URL(fileURLWithPath: self.directory)
+                panel.canChooseDirectories = false
+                self.openPanel = panel
+                let response = panel.runModal()
+                self.openPanel = nil
+                self.finish("open", response == .OK ? "ok" : "cancel")
+            }
+        case "savesheet":
+            presenting.append("savesheet")
+            let panel = NSSavePanel()
+            panel.message = "Fixture save sheet"
+            panel.directoryURL = URL(fileURLWithPath: directory)
+            panel.nameFieldStringValue = "fixture-untitled.txt"
+            savePanel = panel
+            panel.beginSheetModal(for: main) { response in
+                self.savePanel = nil
+                self.finish("savesheet", response == .OK ? "ok" : "cancel")
+            }
+        case "modalwindow":
+            presenting.append("modalwindow")
+            later {
+                let window = NSWindow(contentRect: NSRect(x: 300, y: 300, width: 380, height: 160), styleMask: [.titled], backing: .buffered, defer: false)
+                window.title = "Fixture Modal Window"
+                window.isReleasedWhenClosed = false
+                let label = NSTextField(labelWithString: "Fixture custom modal window")
+                label.frame = NSRect(x: 20, y: 100, width: 340, height: 24)
+                window.contentView?.addSubview(label)
+                self.button("Modal Done", in: window.contentView!, x: 230, action: #selector(self.modalDone))
+                self.modalWindow = window
+                let response = NSApp.runModal(for: window)
+                window.orderOut(nil)
+                self.modalWindow = nil
+                self.finish("modalwindow", response == .OK ? "done" : "aborted")
+            }
+        case "dismiss":
+            if let sheet = customSheet { main.endSheet(sheet) }
+            if let panel = savePanel { panel.cancel(nil) }
+            if let panel = openPanel { panel.cancel(nil) }
+            if let alert = alert {
+                if let sheet = main.attachedSheet, sheet == alert.window { main.endSheet(sheet, returnCode: .abort) }
+                else { NSApp.abortModal() }
+            }
+            if modalWindow != nil { NSApp.abortModal() }
+        default: break
+        }
+    }
+    @objc func closeSheet() { if let sheet = customSheet { main.endSheet(sheet) } }
+    @objc func modalDone() { NSApp.stopModal(withCode: .OK) }
+    func record() {
+        guard let statePath = statePath else { return }
+        if guardMode {
+            let frame = guardWindow.map { [$0.frame.minX, $0.frame.minY, $0.frame.width, $0.frame.height] } ?? []
+            let state: [String: Any] = ["pid": Int(getpid()), "guard": true, "placed": placed, "allowClicks": allowClicks, "denyClicks": denyClicks,
+                "frame": frame, "windowNumber": guardWindow?.windowNumber ?? 0, "modal": NSApp.modalWindow != nil, "active": NSApp.isActive]
+            if let bytes = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]),
+               let text = String(data: bytes, encoding: .utf8), text != previous {
+                try? bytes.write(to: URL(fileURLWithPath: statePath), options: .atomic)
+                previous = text
+            }
+            return
+        }
+        let state: [String: Any] = [
+            "pid": Int(getpid()), "mainClicks": mainClicks, "secondClicks": secondClicks,
+            "responses": responses, "presenting": presenting,
+            "modalWindow": NSApp.modalWindow?.title ?? "", "attachedSheet": main.attachedSheet?.title ?? "",
+            "mainWindowNumber": main.windowNumber, "secondWindowNumber": second.windowNumber, "active": NSApp.isActive,
+        ]
+        if let bytes = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]),
+           let text = String(data: bytes, encoding: .utf8), text != previous {
+            try? bytes.write(to: URL(fileURLWithPath: statePath), options: .atomic)
+            previous = text
+        }
+    }
+}
+
+if CommandLine.arguments.dropFirst().first == "--window-order" {
+    let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    let windows = rows.map { ["id": $0[kCGWindowNumber as String] as? Int ?? 0, "pid": $0[kCGWindowOwnerPID as String] as? Int ?? 0, "layer": $0[kCGWindowLayer as String] as? Int ?? 0] }
+    let output: [String: Any] = ["frontmostPid": Int(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0), "windows": windows]
+    if let data = try? JSONSerialization.data(withJSONObject: output) { FileHandle.standardOutput.write(data) }
+    exit(0)
+}
+let app = NSApplication.shared
+let delegate = BlockersFixture()
+app.delegate = delegate
+app.setActivationPolicy(CommandLine.arguments.dropFirst(3).first == "guard" ? .accessory : .regular)
+app.run()
