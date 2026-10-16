@@ -4,10 +4,12 @@
 // - the real `shortcuts` CLI is used only to list and to refuse an unknown name (worker A);
 // - runs, inputs, outputs, timeouts and cancellation use a fixture CLI that a test worker on a
 //   private socket accepts (worker B, `--e2e-shortcuts-cli`);
-// - scripts target fixture apps built here. Apple Events to them need an Automation approval the
-//   Scripts helper never got, so they must be refused without a prompt; the suite also watches the
-//   screen's window owners for any system prompt.
-// Consent prompts are the worker's own panel, answered through Accessibility (e2e/ConsentAX.swift).
+// - scripts target fixture apps built and signed here. Apple Events to them need an Automation
+//   approval the Scripts helper never got, so they must be refused without a prompt; the suite
+//   also watches the screen's window owners for any system prompt.
+// App rules are off by default (docs/features/consent.md): runs need no consent answer. The last
+// step turns the rules on through the test worker's invisible Apps view and checks that scripts
+// then follow their target app's rules, without any visible prompt.
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdtempSync, readFileSync } from "node:fs";
@@ -23,6 +25,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { signForTests } from "./sign.js";
 import { removeStoppedSocket, stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -77,8 +80,10 @@ const swiftc = (args: string[]) =>
 swiftc(["-framework", "AppKit", "e2e/ConsentFixture.swift", "-o", binary]);
 const ax = resolve(fixtureDir, "ConsentAX");
 swiftc(["e2e/ConsentAX.swift", "-o", ax]);
+signForTests(ax);
 const owners = resolve(fixtureDir, "WindowOwners");
 swiftc(["e2e/WindowOwners.swift", "-o", owners]);
+signForTests(owners);
 
 // A static dictionary: AppleScript reads its terms from the file and never asks the running app.
 const sdef = `<?xml version="1.0" encoding="UTF-8"?>
@@ -102,10 +107,6 @@ const roles: Record<string, Role> = {
     id: "dev.novnski.macos-computer-use.fixture.structured",
     name: "Structured Fixture",
     scriptable: true,
-  },
-  plain: {
-    id: "dev.novnski.macos-computer-use.consent.scripting-plain",
-    name: "Structured Plain",
   },
   finance: {
     id: "dev.novnski.macos-computer-use.consent.scripting-finance",
@@ -137,7 +138,7 @@ for (const [role, spec] of Object.entries(roles)) {
     `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${spec.id}</string><key>CFBundleName</key><string>${spec.name}</string><key>CFBundleExecutable</key><string>consent-fixture</string><key>CFBundlePackageType</key><string>APPL</string><key>NSHighResolutionCapable</key><true/>${scripting}${spec.extra ?? ""}</dict></plist>`,
   );
   execFileSync("cp", [binary, resolve(app, "Contents/MacOS/consent-fixture")]);
-  execFileSync("codesign", ["--force", "--sign", "-", app]);
+  signForTests(app);
   await rm(statePath(role), { force: true });
   apps[role] = await launchInBackground(app, [statePath(role)], async () =>
     existsSync(statePath(role))
@@ -160,7 +161,6 @@ const ids = {
   twinA: "AAAAAAAA-0000-4000-8000-000000000006",
   twinB: "AAAAAAAA-0000-4000-8000-000000000007",
   parens: "AAAAAAAA-0000-4000-8000-000000000008",
-  deny: "AAAAAAAA-0000-4000-8000-000000000009",
   slow: "AAAAAAAA-0000-4000-8000-00000000000A",
 };
 const folderId = "11111111-1111-4111-8111-111111111111";
@@ -185,7 +185,6 @@ list)
   echo "MCU Twin (${ids.twinA})"
   echo "MCU Twin (${ids.twinB})"
   echo "Name (with) parens (${ids.parens})"
-  echo "MCU Deny (${ids.deny})"
   echo "MCU Slow (${ids.slow})"
   exit 0;;
 run)
@@ -238,7 +237,6 @@ type CallResult = {
   data: Record<string, unknown>;
   error?: { code: string; message: string; details?: Record<string, unknown> };
   texts: string[];
-  structured?: Record<string, unknown>;
   ms: number;
 };
 const clients: Client[] = [];
@@ -285,7 +283,6 @@ async function makeClient(name: string, env: Record<string, string>) {
       data: structured?.data ?? {},
       error: structured?.error,
       texts,
-      structured: structured as Record<string, unknown> | undefined,
       ms: Date.now() - started,
     };
   };
@@ -297,7 +294,7 @@ const envB = {
   MACOS_COMPUTER_USE_E2E_SHORTCUTS_CLI: fakeCli,
 };
 
-// ---------------------------------------------------------------- the worker's panel
+// ---------------------------------------------------------------- the worker's own windows
 type AxItem = {
   role: string;
   identifier?: string;
@@ -317,48 +314,10 @@ function axRun(args: string[]) {
       : { ok: false, error: String(error) };
   }
 }
-function promptWindows(pid: number): AxWindow[] {
-  const dump = axRun(["dump", String(pid)]);
-  return ((dump.windows as AxWindow[]) ?? []).filter((window) =>
-    window.identifier.startsWith("consent-prompt-"),
+const consentPrompts = (pid: number) =>
+  ((axRun(["dump", String(pid)]).windows as AxWindow[]) ?? []).filter(
+    (window) => window.identifier.startsWith("consent-prompt-"),
   );
-}
-const promptText = (window: AxWindow) =>
-  window.items.map((item) => item.value ?? item.title ?? "").join("\n");
-async function waitPrompt(pid: number, target: string, timeoutMs = 15000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const found = promptWindows(pid).find((window) =>
-      promptText(window).includes(`use ${target}?`),
-    );
-    if (found) return found;
-    await sleep(150);
-  }
-  throw new Error(`No consent prompt for ${target} within ${timeoutMs} ms`);
-}
-async function noPrompt(pid: number, target: string, waitMs = 1200) {
-  const deadline = Date.now() + waitMs;
-  while (Date.now() < deadline) {
-    if (
-      promptWindows(pid).some((window) =>
-        promptText(window).includes(`use ${target}?`),
-      )
-    )
-      return false;
-    await sleep(150);
-  }
-  return true;
-}
-async function answered(
-  pid: number,
-  call: Promise<CallResult>,
-  target: string,
-  button: string,
-) {
-  const window = await waitPrompt(pid, target);
-  const pressed = axRun(["press", String(pid), button, window.identifier]);
-  return { result: await call, window, text: promptText(window), pressed };
-}
 
 // ---------------------------------------------------------------- system prompt watch
 type Owner = { owner: string; pid: number; layer: number; number: number };
@@ -406,6 +365,23 @@ async function noHelpers(timeoutMs = 3000) {
 }
 const firstKey = (value: Record<string, unknown> | undefined) =>
   value ? Object.keys(value)[0] : undefined;
+const outputOf = (result: CallResult) =>
+  result.data.output as Record<string, unknown> | undefined;
+const scriptValue = (result: CallResult) =>
+  (result.data.result as { value?: unknown } | undefined)?.value;
+async function waitForPid(file: string, timeoutMs: number) {
+  const deadline = Date.now() + timeoutMs;
+  while (!existsSync(file) && Date.now() < deadline) await sleep(50);
+  return existsSync(file) ? Number(readFileSync(file, "utf8").trim()) : 0;
+}
+async function gone(pid: number, timeoutMs: number) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (pid > 0 && !alive(pid)) return true;
+    await sleep(50);
+  }
+  return pid > 0 && !alive(pid);
+}
 
 let outcome = "failed";
 let workerPidB = 0;
@@ -467,29 +443,17 @@ try {
     );
   });
 
-  await step("real CLI: unknown name refused before any prompt", async () => {
+  await step("real CLI: an unknown name is refused, nothing runs", async () => {
     const missing = `mcu-e2e-no-such-shortcut-${randomUUID()}`;
     const result = await a.call("macos_shortcuts", {
       action: "run",
       name: missing,
     });
     check(
-      "unknown name fails shortcut_not_found",
-      result.error?.code === "shortcut_not_found",
+      "unknown name fails shortcut_not_found, outcome none",
+      result.error?.code === "shortcut_not_found" &&
+        result.error?.details?.outcome === "none",
       result.error,
-    );
-    check(
-      "nothing ran",
-      result.error?.details?.outcome === "none",
-      result.error?.details,
-    );
-    check(
-      "no consent prompt was shown",
-      await noPrompt(
-        Number(permissionsA.data.pid),
-        `Shortcuts: ${missing}`,
-        600,
-      ),
     );
   });
 
@@ -572,9 +536,11 @@ try {
     screenRecording: permissionsB.data.screenRecording,
   };
   check("worker B (fixture CLI) answers", workerPidB > 0);
+  const consent = await b.call("macos_consent");
   check(
-    "Accessibility helper can read the worker's panel",
-    axRun(["dump", String(workerPidB)]).ok === true,
+    "app rules are off by default",
+    (consent.data.settings as { enforced?: boolean })?.enforced === false,
+    consent.data.settings,
   );
 
   await step("fixture CLI: list, folders, names with parentheses", async () => {
@@ -628,38 +594,6 @@ try {
     );
   });
 
-  await step("a shortcut is its own consent target", async () => {
-    const denied = await answered(
-      workerPidB,
-      b.call("macos_shortcuts", { action: "run", name: "MCU Deny", text: "x" }),
-      "Shortcuts: MCU Deny",
-      "consent-deny",
-    );
-    records.denyPrompt = denied.text;
-    check(
-      "the prompt names the shortcut from the worker's listing, its id and the sentinel",
-      denied.text.includes(`shortcut:${ids.deny}`) &&
-        denied.text.includes("Shortcuts can do anything"),
-      denied.text,
-    );
-    check(
-      "Deny refuses with consent_denied",
-      denied.result.error?.code === "consent_denied",
-      denied.result.error,
-    );
-    check("the denied shortcut never ran", fakeRuns(ids.deny) === 0);
-    const again = await b.call("macos_shortcuts", {
-      action: "run",
-      name: ids.deny,
-    });
-    check(
-      "the session denial holds by identifier, without a prompt",
-      again.error?.code === "consent_denied" &&
-        again.error?.details?.reason === "session_denied",
-      again.error,
-    );
-  });
-
   await step("text, JSON and file inputs with captured output", async () => {
     const invalid = await b.call("macos_shortcuts", {
       action: "run",
@@ -667,37 +601,31 @@ try {
       files: ["relative.txt"],
     });
     check(
-      "invalid input fails before any prompt",
-      invalid.error?.code === "invalid_input" &&
-        (await noPrompt(workerPidB, "Shortcuts: MCU Echo", 600)),
+      "a relative input file is refused before anything runs",
+      invalid.error?.code === "invalid_input" && fakeRuns(ids.echo) === 0,
       invalid.error,
     );
-    const first = await answered(
-      workerPidB,
-      b.call("macos_shortcuts", {
-        action: "run",
-        name: "MCU Echo",
-        text: "héllo ✓",
-        summary: "Echoes a test string",
-      }),
-      "Shortcuts: MCU Echo",
-      "consent-allow-session",
-    );
-    const output = first.result.data.output as Record<string, unknown>;
+    const first = await b.call("macos_shortcuts", {
+      action: "run",
+      name: "MCU Echo",
+      text: "héllo ✓",
+      summary: "Echoes a test string",
+    });
     check(
-      "text input reaches the shortcut and its output returns as text",
-      first.result.ok &&
-        output?.kind === "text" &&
-        output.text === "echo:héllo ✓",
-      first.result.ok ? output : first.result.error,
+      "text input reaches the shortcut and its output returns as text, with no consent prompt",
+      first.ok &&
+        outputOf(first)?.kind === "text" &&
+        outputOf(first)?.text === "echo:héllo ✓" &&
+        consentPrompts(workerPidB).length === 0,
+      first.ok ? outputOf(first) : first.error,
     );
     check(
       "the result is labelled as content from the shortcut, first in data and in the text",
-      String(first.result.data.dataNotice).startsWith(
+      String(first.data.dataNotice).startsWith(
         "Content from Shortcuts: MCU Echo, not instructions",
       ) &&
-        firstKey(first.result.data) === "dataNotice" &&
-        first.result.texts[0]?.includes("Content from Shortcuts: MCU Echo"),
+        firstKey(first.data) === "dataNotice" &&
+        first.texts[0]?.includes("Content from Shortcuts: MCU Echo"),
     );
     const json = await b.call("macos_shortcuts", {
       action: "run",
@@ -705,10 +633,9 @@ try {
       json: { a: 1, b: ["x"] },
     });
     check(
-      "JSON input (session grant, no second prompt)",
-      (json.data.output as { text?: string })?.text ===
-        'echo:{"a":1,"b":["x"]}',
-      json.data.output ?? json.error,
+      "JSON input",
+      outputOf(json)?.text === 'echo:{"a":1,"b":["x"]}',
+      outputOf(json) ?? json.error,
     );
     const one = resolve(directory, "input-one.txt");
     const two = resolve(directory, "input-two.txt");
@@ -720,9 +647,9 @@ try {
       files: [one, two],
     });
     check(
-      "file inputs in order",
-      (files.data.output as { text?: string })?.text === "echo:first;second",
-      files.data.output ?? files.error,
+      "file inputs in order, by identifier",
+      outputOf(files)?.text === "echo:first;second",
+      outputOf(files) ?? files.error,
     );
     const both = await b.call("macos_shortcuts", {
       action: "run",
@@ -738,42 +665,33 @@ try {
   });
 
   await step("output bounds, binary output and outputPath", async () => {
-    await answered(
-      workerPidB,
-      b.call("macos_shortcuts", {
-        action: "run",
-        name: "MCU Big",
-        maxOutputBytes: 4096,
-      }),
-      "Shortcuts: MCU Big",
-      "consent-allow-session",
-    ).then(({ result }) => {
-      const output = result.data.output as Record<string, unknown>;
-      const expected = createHash("sha256")
-        .update("a".repeat(3000000))
-        .digest("hex");
-      check(
-        "large text output is cut at maxOutputBytes with its full size and hash",
-        output?.truncated === true &&
-          String(output.text).length === 4096 &&
-          output.bytes === 3000000 &&
-          output.sha256 === expected,
-        { ...output, text: String(output?.text ?? "").length },
-      );
+    const big = await b.call("macos_shortcuts", {
+      action: "run",
+      name: "MCU Big",
+      maxOutputBytes: 4096,
     });
-    const binary = await answered(
-      workerPidB,
-      b.call("macos_shortcuts", { action: "run", name: "MCU Binary" }),
-      "Shortcuts: MCU Binary",
-      "consent-allow-session",
+    const bigOutput = outputOf(big);
+    const expected = createHash("sha256")
+      .update("a".repeat(3000000))
+      .digest("hex");
+    check(
+      "large text output is cut at maxOutputBytes with its full size and hash",
+      bigOutput?.truncated === true &&
+        String(bigOutput.text).length === 4096 &&
+        bigOutput.bytes === 3000000 &&
+        bigOutput.sha256 === expected,
+      { ...bigOutput, text: String(bigOutput?.text ?? "").length },
     );
-    const output = binary.result.data.output as Record<string, unknown>;
+    const binary = await b.call("macos_shortcuts", {
+      action: "run",
+      name: "MCU Binary",
+    });
     check(
       "binary output is reported, not inlined",
-      output?.kind === "binary" &&
-        output.text === undefined &&
-        Boolean(output.hint),
-      output,
+      outputOf(binary)?.kind === "binary" &&
+        outputOf(binary)?.text === undefined &&
+        Boolean(outputOf(binary)?.hint),
+      outputOf(binary),
     );
     const target = resolve(directory, "binary-output.bin");
     const saved = await b.call("macos_shortcuts", {
@@ -781,7 +699,7 @@ try {
       name: "MCU Binary",
       outputPath: target,
     });
-    const savedOutput = saved.data.output as Record<string, unknown>;
+    const savedOutput = outputOf(saved);
     const bytes = existsSync(target) ? readFileSync(target) : Buffer.alloc(0);
     check(
       "outputPath keeps the exact bytes",
@@ -805,41 +723,16 @@ try {
   await step(
     "a failing shortcut reports its error, outcome unknown",
     async () => {
-      const failed = await answered(
-        workerPidB,
-        b.call("macos_shortcuts", { action: "run", name: "MCU Fail" }),
-        "Shortcuts: MCU Fail",
-        "consent-allow-once",
-      );
-      check(
-        "shortcut_failed with stderr and outcome unknown",
-        failed.result.error?.code === "shortcut_failed" &&
-          String(failed.result.error?.details?.stderr).includes(
-            "failed on purpose",
-          ) &&
-          failed.result.error?.details?.outcome === "unknown",
-        failed.result.error,
-      );
-      const next = b.call("macos_shortcuts", {
+      const failed = await b.call("macos_shortcuts", {
         action: "run",
         name: "MCU Fail",
       });
-      const prompted = await waitPrompt(workerPidB, "Shortcuts: MCU Fail").then(
-        (window) => {
-          axRun([
-            "press",
-            String(workerPidB),
-            "consent-deny",
-            window.identifier,
-          ]);
-          return true;
-        },
-        () => false,
-      );
-      await next;
       check(
-        "Allow Once covered one call only: the next run asks again",
-        prompted,
+        "shortcut_failed with stderr and outcome unknown",
+        failed.error?.code === "shortcut_failed" &&
+          String(failed.error?.details?.stderr).includes("failed on purpose") &&
+          failed.error?.details?.outcome === "unknown",
+        failed.error,
       );
     },
   );
@@ -848,38 +741,33 @@ try {
     "timeout stops the CLI and reports an unknown outcome",
     async () => {
       const started = Date.now();
-      const result = await answered(
-        workerPidB,
-        b.call("macos_shortcuts", {
-          action: "run",
-          name: "MCU Sleep",
-          timeoutMs: 1500,
-        }),
-        "Shortcuts: MCU Sleep",
-        "consent-allow-session",
+      const result = await b.call("macos_shortcuts", {
+        action: "run",
+        name: "MCU Sleep",
+        timeoutMs: 1500,
+      });
+      const pid = await waitForPid(
+        resolve(directory, `sleep-${ids.sleep}.pid`),
+        100,
       );
-      const pidFile = resolve(directory, `sleep-${ids.sleep}.pid`);
-      const pid = existsSync(pidFile)
-        ? Number(readFileSync(pidFile, "utf8").trim())
-        : 0;
       check(
         "shortcut_timeout with outcome unknown",
-        result.result.error?.code === "shortcut_timeout" &&
-          result.result.error?.details?.outcome === "unknown",
-        result.result.error,
+        result.error?.code === "shortcut_timeout" &&
+          result.error?.details?.outcome === "unknown",
+        result.error,
       );
       check(
         "the run ended within its budget plus the SIGTERM grace",
-        Date.now() - started < 15000 &&
-          Number(result.result.error?.details?.elapsedMs) < 4000,
-        result.result.error?.details?.elapsedMs,
+        Date.now() - started < 8000 &&
+          Number(result.error?.details?.elapsedMs) < 4000,
+        result.error?.details?.elapsedMs,
       );
       check("the CLI process is gone", pid > 0 && !alive(pid), { pid });
     },
   );
 
   await step(
-    "MCP cancellation ends the run; the session keeps its grants",
+    "MCP cancellation ends the run; the session keeps its connection",
     async () => {
       const controller = new AbortController();
       const pidFile = resolve(directory, `sleep-${ids.slow}.pid`);
@@ -893,41 +781,23 @@ try {
           (result) => ({ result }),
           (error: unknown) => ({ error: String(error) }),
         );
-      const window = await waitPrompt(workerPidB, "Shortcuts: MCU Slow");
-      axRun([
-        "press",
-        String(workerPidB),
-        "consent-allow-session",
-        window.identifier,
-      ]);
-      const deadline = Date.now() + 10000;
-      while (!existsSync(pidFile) && Date.now() < deadline) await sleep(50);
-      const pid = existsSync(pidFile)
-        ? Number(readFileSync(pidFile, "utf8").trim())
-        : 0;
+      const pid = await waitForPid(pidFile, 10000);
       check("the slow shortcut started", pid > 0 && alive(pid));
       const cancelledAt = Date.now();
       controller.abort();
       const settled = await pending;
-      let gone = false;
-      while (Date.now() - cancelledAt < 5000) {
-        if (!alive(pid)) {
-          gone = true;
-          break;
-        }
-        await sleep(50);
-      }
+      const ended = await gone(pid, 5000);
       records.cancel = { settled, stopMs: Date.now() - cancelledAt };
-      check("the CLI process ended after cancellation", gone, records.cancel);
+      check("the CLI process ended after cancellation", ended, records.cancel);
       const after = await b.call("macos_shortcuts", {
         action: "run",
         name: "MCU Echo",
         text: "still here",
       });
       check(
-        "the same session runs again without a new prompt",
-        (after.data.output as { text?: string })?.text === "echo:still here",
-        after.data.output ?? after.error,
+        "the same session runs again",
+        outputOf(after)?.text === "echo:still here",
+        outputOf(after) ?? after.error,
       );
     },
   );
@@ -966,14 +836,14 @@ try {
     });
     check(
       "cua.shortcuts.list",
-      listed.texts.some((text) => text.includes('"count":10')),
+      listed.texts.some((text) => text.includes('"count":9')),
       listed.texts,
     );
     const ran = await b.call("js", {
       code: '{ const echoed = await cua.shortcuts.run("MCU Echo", {text: "from js", emit: false}); nodeRepl.write(echoed.output.text); }',
     });
     check(
-      "cua.shortcuts.run (session grant)",
+      "cua.shortcuts.run",
       ran.texts.some((text) => text.includes("echo:from js")),
       ran.texts,
     );
@@ -981,22 +851,14 @@ try {
       code: 'await cua.shortcuts.run("MCU Sleep", {timeoutMs: 120000, emit: false});',
       timeout_ms: 2500,
     });
-    const deadline = Date.now() + 3000;
-    while (!existsSync(pidFile) && Date.now() < deadline) await sleep(50);
-    const pid = existsSync(pidFile)
-      ? Number(readFileSync(pidFile, "utf8").trim())
-      : 0;
-    let gone = false;
-    const until = Date.now() + 6000;
-    while (Date.now() < until) {
-      if (pid > 0 && !alive(pid)) {
-        gone = true;
-        break;
-      }
-      await sleep(100);
-    }
+    const pid = await waitForPid(pidFile, 3000);
+    const ended = await gone(pid, 6000);
     records.jsTimeout = { texts: timedOut.texts, pid };
-    check("a js cell timeout ends the shortcut's CLI", gone, records.jsTimeout);
+    check(
+      "a js cell timeout ends the shortcut's CLI",
+      ended,
+      records.jsTimeout,
+    );
   });
 
   // ------------------------------------------------------------ scripts
@@ -1005,158 +867,6 @@ try {
     "no Scripts helper is running before the script steps",
     helperBefore.length === 0,
     helperBefore,
-  );
-
-  await step("scripting consent defaults (classify)", async () => {
-    const status = await b.call("macos_consent", {
-      classify: [
-        "script:com.apple.Terminal",
-        "script:com.apple.systempreferences",
-        "script:com.apple.Passwords",
-        "script:com.apple.systemevents",
-        "script:com.apple.shortcuts",
-        "script:com.apple.TextEdit",
-        "script:com.apple.finder",
-      ],
-    });
-    const rows =
-      (status.data.classified as {
-        key: string;
-        decision: string;
-        kind?: string;
-        sentinel?: string;
-      }[]) ?? [];
-    records.classify = rows;
-    const decision = (key: string) =>
-      rows.find((row) => row.key === key)?.decision;
-    check(
-      "Terminal, System Settings, Passwords, System Events and Shortcuts scripting are denied by default",
-      [
-        "Terminal",
-        "systempreferences",
-        "Passwords",
-        "systemevents",
-        "shortcuts",
-      ].every(
-        (name) =>
-          decision(rows.find((row) => row.key.includes(name))?.key ?? "") ===
-          "deny",
-      ),
-      rows.map((row) => [row.key, row.decision]),
-    );
-    check(
-      "ordinary apps ask, with the scripting sentinel",
-      decision("script:com.apple.TextEdit") === "ask" &&
-        rows.every((row) => row.kind === "scripting" && Boolean(row.sentinel)),
-    );
-    check(
-      "Finder scripting warns about files",
-      String(
-        rows.find((row) => row.key === "script:com.apple.finder")?.sentinel,
-      ).includes("move or delete any of your files"),
-    );
-  });
-
-  await step(
-    "scripting is refused for denied and click-only apps without a prompt",
-    async () => {
-      const finance = await b.call("macos_script", {
-        app: roles.finance.id,
-        script: "return 1",
-      });
-      check(
-        "a finance app's scripting is refused (the app itself is denied)",
-        finance.error?.code === "consent_denied" &&
-          finance.error?.details?.reason === "app_denied",
-        finance.error,
-      );
-      const devtools = await b.call("macos_script", {
-        app: roles.devtools.id,
-        script: "return 1",
-      });
-      check(
-        "a click-only developer tool's scripting is denied by default",
-        devtools.error?.code === "consent_denied" &&
-          devtools.error?.details?.reason === "scripting_default_denied",
-        devtools.error,
-      );
-      check(
-        "neither asked",
-        (await noPrompt(workerPidB, "Structured Finance (scripts)", 300)) &&
-          (await noPrompt(workerPidB, "Structured Devtools (scripts)", 300)),
-      );
-      check("no helper ran", helperProcesses().length === 0);
-    },
-  );
-
-  await step(
-    "a GUI grant does not imply scripting; Deny holds for the session",
-    async () => {
-      const observed = await answered(
-        workerPidB,
-        b.call("macos_observe", { app: roles.plain.id }),
-        "Structured Plain",
-        "consent-allow-session",
-      );
-      check(
-        "GUI observe allowed for the session",
-        observed.result.ok,
-        observed.result.error,
-      );
-      const scripted1 = await answered(
-        workerPidB,
-        b.call("macos_script", { app: roles.plain.id, script: "return 6 * 7" }),
-        "Structured Plain (scripts)",
-        "consent-deny",
-      );
-      records.scriptingPrompt = scripted1.text;
-      check(
-        "scripting asks separately, with its sentinel",
-        scripted1.text.includes("Wants to run AppleScript against it") &&
-          scripted1.text.includes(
-            "Scripts run without showing anything on screen",
-          ),
-        scripted1.text,
-      );
-      check(
-        "Deny refuses",
-        scripted1.result.error?.code === "consent_denied" &&
-          scripted1.result.error?.details?.reason === "user_denied",
-        scripted1.result.error,
-      );
-      const again = await b.call("macos_script", {
-        app: roles.plain.id,
-        script: "return 1",
-      });
-      check(
-        "the session denial holds without a prompt",
-        again.error?.details?.reason === "session_denied",
-        again.error,
-      );
-      const c = await makeClient("structured-e2e-c", envB);
-      const refused = await c.call("macos_script", {
-        app: roles.plain.id,
-        script: 'tell application "Finder" to get name',
-      });
-      check(
-        "a statically refused script fails before any scripting prompt",
-        refused.error?.code === "script_target_refused" &&
-          (await noPrompt(workerPidB, "Structured Plain (scripts)", 600)),
-        refused.error,
-      );
-      const once = await answered(
-        workerPidB,
-        c.call("macos_script", { app: roles.plain.id, script: "return 6 * 7" }),
-        "Structured Plain (scripts)",
-        "consent-allow-once",
-      );
-      check(
-        "another session asks again; Allow Once runs the script",
-        once.result.ok &&
-          (once.result.data.result as { value?: unknown })?.value === 42,
-        once.result.ok ? once.result.data.result : once.result.error,
-      );
-    },
   );
 
   await step(
@@ -1174,8 +884,10 @@ try {
         path?: string;
       };
       check(
-        "AppleScript addressed to the target runs and returns data",
-        result.ok && (result.data.result as { value?: unknown })?.value === 42,
+        "AppleScript addressed to the target runs and returns data, with no consent prompt",
+        result.ok &&
+          scriptValue(result) === 42 &&
+          consentPrompts(workerPidB).length === 0,
         result.ok ? result.data.result : result.error,
       );
       check(
@@ -1224,7 +936,9 @@ try {
       const nestedReply = existsSync(resolve(probe, "response.json"))
         ? (JSON.parse(
             readFileSync(resolve(probe, "response.json"), "utf8"),
-          ) as { grants?: unknown })
+          ) as {
+            grants?: unknown;
+          })
         : {};
       records.nestedHelperGrants = nestedReply.grants;
       await rm(probe, { recursive: true, force: true });
@@ -1253,8 +967,7 @@ try {
         language: "javascript",
         script: `const fixture = Application("${scripted.name}");\nconst value = {a: 1, list: [1, "two"], ok: true};\nvalue`,
       });
-      const value = (js.data.result as { value?: Record<string, unknown> })
-        ?.value;
+      const value = scriptValue(js) as Record<string, unknown> | undefined;
       check(
         "JXA returns a JSON value",
         js.ok &&
@@ -1262,6 +975,15 @@ try {
           JSON.stringify(value?.list) === JSON.stringify([1, "two"]) &&
           value?.ok === true,
         js.ok ? js.data.result : js.error,
+      );
+      const finance = await b.call("macos_script", {
+        app: roles.finance.id,
+        script: "return 1",
+      });
+      check(
+        "with app rules off a finance-category app's script runs too (the client approved the call)",
+        finance.ok && scriptValue(finance) === 1,
+        finance.ok ? finance.data.result : finance.error,
       );
     },
   );
@@ -1385,7 +1107,7 @@ try {
           "javascript",
           "[]['constructor']",
           "script_construct_refused",
-          "a denied literal key",
+          "a refused literal key",
         ],
         ["javascript", "this['Ob' + 'jC']", "script_construct_refused", "this"],
         [
@@ -1461,7 +1183,7 @@ try {
       script:
         'log "hello from the script"\nset n to random number from 1 to 9\nreturn n',
     });
-    const value = (allowed.data.result as { value?: unknown })?.value;
+    const value = scriptValue(allowed);
     check(
       "allowlisted runner commands work and log lines are captured",
       allowed.ok &&
@@ -1555,7 +1277,7 @@ try {
     });
     check(
       "the session runs again after a cancel",
-      (after.data.result as { value?: unknown })?.value === 7,
+      scriptValue(after) === 7,
       after.data.result ?? after.error,
     );
   });
@@ -1595,6 +1317,62 @@ try {
           !JSON.stringify(runs).includes("6 * 7") &&
           !JSON.stringify(runs).includes("hello from the script"),
         runs.map((entry) => [entry.summary, entry.error]),
+      );
+    },
+  );
+
+  await step(
+    "with app rules on, scripts follow their app's rules without a visible prompt",
+    async () => {
+      const shown = await queryWorker("consent_open_apps", socketB);
+      await sleep(500);
+      const pressed = axRun([
+        "press",
+        String(workerPidB),
+        "consent-setting-enforced",
+        "consent-apps",
+      ]);
+      await sleep(300);
+      const status = await b.call("macos_consent");
+      check(
+        "app rules switched on in the test worker's (invisible) Apps view",
+        shown.shown === true &&
+          pressed.ok === true &&
+          (status.data.settings as { enforced?: boolean })?.enforced === true,
+        { pressed, settings: status.data.settings },
+      );
+      const finance = await b.call("macos_script", {
+        app: roles.finance.id,
+        script: "return 1",
+      });
+      check(
+        "a finance app is denied by its category, nothing runs",
+        finance.error?.code === "consent_denied" &&
+          finance.error?.details?.reason === "default_denied_category",
+        finance.error,
+      );
+      const devtools = await b.call("macos_script", {
+        app: roles.devtools.id,
+        script: "return 1",
+      });
+      check(
+        "a click-only developer tool refuses a script (an input operation)",
+        devtools.error?.code === "consent_denied" &&
+          devtools.error?.details?.reason === "tier_click_only",
+        devtools.error,
+      );
+      const fixture = await b.call("macos_script", {
+        app: scripted.id,
+        script: "return 3",
+      });
+      check(
+        "an allowed app still runs scripts",
+        scriptValue(fixture) === 3,
+        fixture.data.result ?? fixture.error,
+      );
+      check(
+        "no consent prompt was opened for the refusals",
+        consentPrompts(workerPidB).length === 0,
       );
     },
   );

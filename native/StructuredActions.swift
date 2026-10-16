@@ -91,12 +91,6 @@ enum StructuredActions {
 
     // MARK: Entry
 
-    /// The consent gate calls this off the main thread before resolving targets, so `target()` on
-    /// the main thread reads a fresh shortcut listing instead of running the CLI there.
-    static func warm(_ method: String, _ input: [String: Any]) {
-        if method == "shortcut_run" { _ = try? ShortcutsCLI.flat(maxAge: 2) }
-    }
-
     /// Handles the structured methods on the calling (client serve) thread; nil for other methods.
     static func response(_ line: String, worker: Worker, client: Int32?) -> Data? {
         guard line.contains("\"shortcut") || line.contains("\"script_run") || line.contains("\"app_actions") || line.contains("\"structured_cancel") else { return nil }
@@ -142,8 +136,9 @@ enum StructuredActions {
         return try Waits.onMain { try ActivityRecorder.run(worker, entry, started: started) { try outcome.get() } }
     }
 
-    /// Consent for exactly the target the run uses, on the main thread right before it starts
-    /// (the gate asked; this accepts only a grant or the gate's token, like `authorize` before dispatch).
+    /// Consent on the main thread right before the run starts, like `authorize` before dispatch. With
+    /// app rules off (the default) it allows every app except the worker's own windows; with them on
+    /// it accepts only a grant or the gate's token.
     static func authorize(_ worker: Worker, _ input: [String: Any]) throws {
         try Waits.onMain {
             // Fail closed: a run whose consent target cannot be resolved here never starts.
@@ -455,10 +450,6 @@ enum ShortcutsCLI {
 
         let shortcut = try resolve(input, refresh: true)
         try StructuredActions.authorize(worker, input)
-        // The grant was checked against the listing as it is now; run only the shortcut it named.
-        guard (try? resolve(input, refresh: false))?.id == shortcut.id else {
-            throw Failure(code: "consent_required", message: "The shortcut listing changed while consent was checked. Nothing ran; try again.", details: ["outcome": "none"])
-        }
         let label = "Shortcuts: \(shortcut.name)"
         let run = try StructuredActions.register(input, session: worker.sessionID)
         defer { StructuredActions.unregister(run) }

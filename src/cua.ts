@@ -25,6 +25,7 @@ import {
   structuredActionsDocumentation,
 } from "./structured-actions.js";
 import { createSystemUI, systemUIDocumentation } from "./system-ui.js";
+import { createTeach, teachDocumentation } from "./teach.js";
 import {
   getLayout,
   topologyDocumentation,
@@ -39,6 +40,7 @@ import {
   type WaitOptions,
   waitDocumentation,
 } from "./waits.js";
+import { createWorkflows, workflowDocumentation } from "./workflows.js";
 
 export type NativeCall = (
   method: string,
@@ -176,6 +178,8 @@ ${waitDocumentation}
 ${leaseVideoDocumentation}
 ${nativeActionsDocumentation}
 ${activityDocumentation}
+${workflowDocumentation}
+${teachDocumentation}
 ${structuredActionsDocumentation}`;
 
 export class NativeApp {
@@ -1127,6 +1131,8 @@ export function createCua(native: NativeCall, emit: Emit, scope?: CellScope) {
     getLayout: (options: { emit?: boolean; limit?: number } = {}) =>
       getLayout(native, emit, options),
     systemUI: createSystemUI(native, emit),
+    workflows: createWorkflows(native, emit),
+    teach: createTeach(native, emit),
     ...createStructuredActions(native, emit),
     async waitFor(
       conditions: WaitCondition | WaitCondition[],

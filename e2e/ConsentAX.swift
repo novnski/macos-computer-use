@@ -6,6 +6,8 @@
 //   segment <pid> <identifier> <label>          AXPress the segment titled <label> of a segmented control
 //   hotkey <front pid>                          post a lone keyUp control and the ⌃⌥⌘. chord at the
 //                                               HID level; report which reached the front app
+//   windows <pid>                               the process's windows from the window server: bounds,
+//                                               alpha, layer, on screen (no titles, no capture)
 import AppKit
 
 func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
@@ -64,6 +66,17 @@ if arguments[1] == "hotkey" {
     seen = (box as? [[String: Any]]) ?? []
     let chord = Array(seen.dropFirst(control))
     emit(["ok": true, "controlSeen": control > 0, "chordEvents": chord, "chordKeyDownSeen": chord.contains { $0["type"] as? String == "down" }])
+}
+
+if arguments[1] == "windows" {
+    let rows = (CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []).filter {
+        ($0[kCGWindowOwnerPID as String] as? Int) == Int(pid)
+    }
+    emit(["ok": true, "windows": rows.map { row -> [String: Any] in
+        ["number": row[kCGWindowNumber as String] as? Int ?? 0, "alpha": row[kCGWindowAlpha as String] as? Double ?? -1,
+         "layer": row[kCGWindowLayer as String] as? Int ?? 0, "onScreen": row[kCGWindowIsOnscreen as String] as? Bool ?? false,
+         "bounds": row[kCGWindowBounds as String] as? [String: Double] ?? [:]]
+    }])
 }
 
 let app = AXUIElementCreateApplication(pid)

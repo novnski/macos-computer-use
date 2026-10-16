@@ -254,23 +254,9 @@ focus, Space, pointer or view:
 
 ## Consent and safety
 
-Before an agent first observes or acts on an app in a session, the worker asks the user in
-its own floating panel (never a system privacy prompt): **Deny**, **Allow Once**, **Allow
-for This Session** or **Always Allow**, naming the app with its icon, the requesting client
-and session, the operation and any warning. Clients that support MCP elicitation get the
-same question (once, session or deny); the worker stays the authority and the panel stays
-up. Unanswered prompts refuse with `consent_timeout` after 60 s; nothing is approved
-unattended. Agents can read grants with `macos_consent` but cannot change them.
+Your MCP client asks you before an agent may use this server, so macOS Computer Use adds no
+second approval by default: app rules are off, and nothing prompts. Always on:
 
-- **Defaults.** Password managers, Keychain Access and banking, trading or crypto apps are
-  denied without asking. Terminals, IDEs and developer tools are click-only. Finder and
-  System Settings ask with a warning. Chrome with the extension connected is read-only:
-  pages go through the browser API. The user changes any of this in **Apps…** in the
-  menu-bar item.
-- **Dangerous input.** Log out, lock, force quit, empty trash and shut-down chords (and
-  those menu commands) and download-and-run shell pipes typed into terminals or IDEs fail
-  `dangerous_input_blocked` unless the user turns on "System shortcuts and shell pipes" for
-  that app.
 - **Abort key.** ⌃⌥⌘. stops all computer use from anywhere. It is a Carbon hot key: the
   system consumes it before any app sees it, and it needs no Input Monitoring permission.
 - **Shortcuts and scripts.** Each shortcut is its own consent target ("Shortcuts: <name>"), and
@@ -279,7 +265,18 @@ unattended. Agents can read grants with `macos_consent` but cannot change them.
   only the granted app and never raise macOS's Automation prompt unless the caller says the user
   is there to answer it.
 - **App content is data.** Results carrying window, menu and element titles, notification
-  text or OCR start with a notice that these strings are untrusted data, not instructions.
+  text or OCR carry a notice (`data.dataNotice`, or a first text line) that these strings are
+  untrusted data, not instructions.
+- **Refusals.** The worker's own windows, secure fields and security, permission or
+  Gatekeeper dialogs are never operated.
+
+To have the worker ask as well, turn on **Use app rules** in **Apps…** in the menu-bar item.
+Then the worker asks before an agent first uses an app in a session (Deny, Allow Once, Allow for
+This Session, Always Allow) in its own floating panel, clients that support MCP elicitation get
+the same question, password managers, Keychain Access and finance apps are denied, terminals and
+IDEs are click-only, Finder and System Settings ask with a warning, Chrome with the extension
+connected is read-only, and system shortcuts and download-and-run shell pipes are refused
+(`dangerous_input_blocked`). Agents can read all of this with `macos_consent` but cannot change it.
 
 See [consent](docs/features/consent.md) for every failure mode and the test-only grant path.
 
@@ -302,6 +299,8 @@ See [consent](docs/features/consent.md) for every failure mode and the test-only
 | `macos_move`, `macos_context_menu`, `macos_quit_app` | Hover without clicking, background context menus, graceful quit with save prompts reported; `disableSubstitutions`, `mode: "replace"` with an overwrite guard, `target: "focused"` and drag `points` on the existing tools | [native actions](docs/features/native-actions.md) |
 | `macos_consent` | Read-only app consent: always-allowed and denied apps, tiers, session grants, open prompts | [consent](docs/features/consent.md) |
 | `macos_activity` | This session's own entries in the local activity timeline (read-only, metadata only) | [activity](docs/features/activity.md) |
+| `macos_workflow`, `cua.workflows` | Record a session or the user's own demonstration, compile it into a reviewable workflow file, replay it without a model with self-healing targets and a hand-off report at the first divergence | [workflows](docs/features/workflows.md) |
+| `macos_teach`, `cua.teach` | Step-by-step tooltips anchored to real controls in a panel that never takes focus; the user presses Next | [teach](docs/features/teach.md) |
 
 `macos_permissions` also reports Paste from Other Apps, passive Screen Recording
 evidence (including the Remote Desktop pane), the foreground policy and a
@@ -328,6 +327,8 @@ bun e2e/consent.ts     # consent prompts, elicitation, tiers, dangerous input, a
 bun e2e/structured-actions.ts   # shortcuts (fixture CLI), scripts in the Scripts helper, App Intents (docs/features/structured-actions.md)
 bun e2e/chromium-input.ts
 bun e2e/batch.ts       # macos_batch, action effects, expectations (docs/features/batch.md)
+bun e2e/workflows.ts    # record, compile, self-healing replay, divergence, demonstration (docs/features/workflows.md)
+bun e2e/teach.ts        # teach overlays, anchors, Next/Exit by external click, focus kept (docs/features/teach.md)
 bun e2e/gateway.ts
 bun e2e/executor.ts
 bun run e2e:browser
