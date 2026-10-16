@@ -43,7 +43,7 @@ struct Setup2A: View {
 
     private var grantProgress: Double { transition.map { Ease.window($0, 0, 0.35) } ?? 0 }
     private var pageProgress: Double { transition.map { Ease.window($0, 0.35, 1) } ?? 0 }
-    private var slide: Double { Ease.spring(pageProgress, bounce: 0.12) }
+    private var slide: Double { Ease.spring(pageProgress * 0.5, bounce: 0.12) }
     private func kind(for step: Int) -> PermissionKind? { step < 3 ? PermissionKind.allCases[step] : nil }
 
     @ViewBuilder private func page(step: Int, morph: Double) -> some View {

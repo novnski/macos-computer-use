@@ -134,6 +134,8 @@ enum Render {
         state.reduceMotion = reduceMotion
         let host = NSHostingView(rootView: SnapshotRoot(state: state, content: content, generation: generation))
         host.sceneBridgingOptions = spec.toolbar ? [.toolbars, .title] : [.title]
+        // The window keeps the spec's size, like the product windows that set their own size.
+        host.sizingOptions = []
         window.contentView = host
         if spec.toolbar { window.toolbarStyle = spec.toolbarStyle }
         window.setContentSize(spec.size)
