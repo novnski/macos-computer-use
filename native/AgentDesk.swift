@@ -92,26 +92,6 @@ enum AXWindowNumber {
     }()
 }
 
-/// Private SkyLight front-process call. Provenance: yabai and AeroSpace call
-/// _SLPSSetFrontProcessWithOptions(psn, 0, kCPSUserGenerated = 0x200); dlsym resolves it and the
-/// deprecated GetProcessForPID on macOS 27.0.1. Used only to undo a target's self-activation after
-/// macOS ignored both the public activation request and the AX frontmost attribute.
-enum FrontProcess {
-    typealias ProcessFor = @convention(c) (pid_t, UnsafeMutablePointer<ProcessSerialNumber>) -> OSStatus
-    typealias SetFront = @convention(c) (UnsafeMutablePointer<ProcessSerialNumber>, UInt32, UInt32) -> Int32
-    static let functions: (ProcessFor, SetFront)? = {
-        guard let handle = dlopen(nil, RTLD_LAZY), let lookup = dlsym(handle, "GetProcessForPID"),
-              let front = dlsym(handle, "_SLPSSetFrontProcessWithOptions") else { return nil }
-        return (unsafeBitCast(lookup, to: ProcessFor.self), unsafeBitCast(front, to: SetFront.self))
-    }()
-    static func activate(_ pid: pid_t) -> Bool {
-        guard let (lookup, front) = functions else { return false }
-        var psn = ProcessSerialNumber()
-        guard lookup(pid, &psn) == noErr else { return false }
-        return front(&psn, 0, 0x200) == 0
-    }
-}
-
 // MARK: - Accessibility helpers (no paired-read bookkeeping: the guard runs between requests)
 
 private func deskCopy(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
@@ -195,8 +175,6 @@ final class AgentDesk {
     private var owners: Set<String> = []
     private var targets: [pid_t: Target] = [:]
     private var events: [String: [[String: Any]]] = [:]
-    private var lastUserApp: NSRunningApplication?
-    private var allowedActivations: [pid_t: Date] = [:]
     private var observers: [NSObjectProtocol] = []
     private var timer: Timer?
     private var signalSources: [DispatchSourceSignal] = []
@@ -313,8 +291,6 @@ final class AgentDesk {
     func requireEnabled() throws {
         guard display != nil, !transitioning else { try fail("agent_desk_not_enabled", "The Agent Desk is not enabled. Call desktop_agent_desk with action enable first; nothing was launched or moved.") }
     }
-    /// The agent itself asked for this activation (desktop_activate_app); the guard leaves it alone.
-    func allowActivation(_ pid: pid_t) { allowedActivations[pid] = Date().addingTimeInterval(3) }
     /// Guard events for the session, attached to its next successful result (not to screenshots,
     /// whose MCP result carries only the image).
     func annotate(_ result: [String: Any], method: String?, session: String) -> [String: Any] {
@@ -343,7 +319,7 @@ final class AgentDesk {
         let api = VirtualDisplayAPI.availability()
         var capability: [String: Any] = ["available": api.available, "classes": api.classes, "missingSelectors": api.missingSelectors,
             "windowNumberLookup": AXWindowNumber.function != nil ? "private" : "frame-match",
-            "frontProcessFallback": FrontProcess.functions != nil, "creationAttempts": creationAttempts,
+            "creationAttempts": creationAttempts,
             "creationSucceeded": creationSucceeded.map { $0 as Any } ?? NSNull()]
         if let error = lastCreationError { capability["lastCreationError"] = error }
         var row: [String: Any] = ["enabled": display != nil, "capability": capability, "journalPath": journalPath,
@@ -422,7 +398,6 @@ final class AgentDesk {
         owners.insert(worker.sessionID)
         feedback = worker.feedback
         worker.feedback.registerStop("agent-desk") { [weak self] in self?.shutdown(reason: "operator_stop") }
-        if let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != getpid() { lastUserApp = front }
         startObserving()
         return status().merging(["created": true]) { _, new in new }
     }
@@ -727,46 +702,6 @@ final class AgentDesk {
         if inside, !pointerReported { broadcast("pointer_on_agent_desk", ["x": pointer.x, "y": pointer.y]) }
         pointerReported = inside
     }
-    private func activated(_ app: NSRunningApplication) {
-        let pid = app.processIdentifier
-        guard display != nil, let target = targets[pid] else {
-            if pid != getpid() { lastUserApp = app }
-            return
-        }
-        if let until = allowedActivations[pid], until > Date() { event(target, "target_activated", ["by": "agent"]); return }
-        let userInput: [CGEventType] = [.leftMouseDown, .rightMouseDown, .otherMouseDown, .flagsChanged]
-        if userInput.contains(where: { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) < 0.6 }) {
-            event(target, "target_activated_by_user", [:]); return
-        }
-        guard let previous = lastUserApp, !previous.isTerminated, targets[previous.processIdentifier] == nil else {
-            event(target, "target_self_activated", ["restored": false, "reason": "no_previous_app"]); return
-        }
-        let root = AXUIElementCreateApplication(previous.processIdentifier)
-        AXUIElementSetMessagingTimeout(root, 1)
-        let window = deskElement(root, kAXFocusedWindowAttribute) ?? deskElement(root, kAXMainWindowAttribute)
-        var method = "activate"
-        previous.activate(options: [])
-        // Asynchronous follow-up: never spin the run loop inside a workspace notification.
-        func verify(_ attempt: Int) {
-            let front = NSWorkspace.shared.frontmostApplication?.processIdentifier == previous.processIdentifier
-            if !front, attempt < 2 {
-                if attempt == 0 {
-                    method = "accessibility_frontmost"
-                    _ = AXUIElementSetAttributeValue(root, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
-                } else if FrontProcess.activate(previous.processIdentifier) { method = "skylight_front_process" }
-                later(0.25) { verify(attempt + 1) }
-                return
-            }
-            var keyRestored: Any = NSNull()
-            if front, let window = window {
-                if let focused = deskElement(root, kAXFocusedWindowAttribute), CFEqual(focused, window) { keyRestored = true }
-                else { _ = AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue); keyRestored = deskElement(root, kAXFocusedWindowAttribute).map { CFEqual($0, window) } ?? false }
-            }
-            event(target, "target_self_activated", ["restored": front, "restoredPid": Int(previous.processIdentifier),
-                "restoredBundleId": previous.bundleIdentifier ?? "", "method": method, "keyWindowRestored": keyRestored])
-        }
-        later(0.25) { verify(0) }
-    }
     private func later(_ seconds: TimeInterval, _ body: @escaping () -> Void) {
         RunLoop.main.add(Timer(timeInterval: seconds, repeats: false) { _ in body() }, forMode: .common)
     }
@@ -784,10 +719,6 @@ final class AgentDesk {
     // MARK: Lifecycle
 
     private func startObserving() {
-        let workspace = NSWorkspace.shared.notificationCenter
-        observers.append(workspace.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
-            if let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication { self?.activated(app) }
-        })
         observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self = self, self.display != nil, !self.transitioning else { return }
             if !self.onlineDisplays().contains(self.displayID) { self.lost(reason: "display_disappeared") }

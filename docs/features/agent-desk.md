@@ -84,13 +84,14 @@ Each item lists the failure and the required behaviour. Codes follow
     on a user display.
 20. **Observer cannot register** (app still launching). Retry on every sweep while
     still sweeping.
-21. **Target activates itself** during agent work. Re-activate the user's previous app
-    (NSRunningApplication, then the AX frontmost attribute as fallback), restore its
-    main window when possible, and report `target_self_activated` in the next result.
-22. **User activated the target on purpose** (mouse click or Command-Tab in the last
-    600 ms) or the agent called `desktop_activate_app`. Do not revert; report it as
-    `target_activated_by_user` or `agent`.
-23. **No previous app to restore** or reactivation refused. Report `restored: false`.
+21. **Target activates itself** during agent work. This and Space switches are handled
+    for every agent target, not only desk targets, by the always-on
+    [focus guard](focus-guard.md), which reports `target_self_activated` and
+    `space_switch_reverted` under `focusGuardEvents`.
+22. **User activated the target on purpose**, or the agent asked for it: not reverted
+    (see the focus guard).
+23. **No previous app to restore**, or reactivation refused: reported with
+    `restored: false` (see the focus guard).
 
 ### Lifecycle
 
@@ -134,18 +135,17 @@ without activation, moves the app's windows to the desk as they appear and guard
 the app. Guard events are delivered in the next successful native result of each
 session that uses the target, under `agentDeskEvents`.
 
-Revert order for a self-activation: `NSRunningApplication.activate`, then the AX
-frontmost attribute, then the private SkyLight `_SLPSSetFrontProcessWithOptions`
-(isolated in `FrontProcess` and listed as `frontProcessFallback` in `status`). The
-event says which `method` worked and whether the key window was restored.
+Self-activation and Space switches of desk targets are reverted by the
+[focus guard](focus-guard.md).
 
 ## Private API surface
 
-All of it is in `native/AgentDesk.swift`, resolved at runtime with provenance comments:
-`CGVirtualDisplay*` (classes and selectors checked before use), `_AXUIElementGetWindow`
-(with a public CGWindowList frame-match fallback) and `_SLPSSetFrontProcessWithOptions`
-with `GetProcessForPID` (last revert fallback). Without the virtual display classes
-`enable` fails with `agent_desk_unavailable`; nothing else depends on them.
+`native/AgentDesk.swift` resolves `CGVirtualDisplay*` (classes and selectors checked
+before use) and `_AXUIElementGetWindow` (with a public CGWindowList frame-match
+fallback) at runtime, with provenance comments. `native/FocusGuard.swift` isolates
+`_SLPSSetFrontProcessWithOptions` with `GetProcessForPID`, the last revert fallback.
+Without the virtual display classes `enable` fails with `agent_desk_unavailable`;
+nothing else depends on them.
 
 ## Verification
 
@@ -196,6 +196,7 @@ unverified, as is `hiDPI: true` (never created here).
   LaunchServices activation (`openApplication` with `activates`) succeeded. The
   guard restored the user's app with the public activation call after about 64 ms in
   front, restored its key window, and reported `target_self_activated`. The AX and
-  SkyLight fallbacks were not needed in that run.
+  SkyLight fallbacks were not needed in that run. That revert logic now lives in the
+  focus guard; its foreground step has not been re-run since the move.
 - Launch with `onAgentDesk` kept the user's app in front, and the hardware pointer
   did not move.

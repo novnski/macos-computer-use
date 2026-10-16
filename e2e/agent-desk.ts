@@ -1,5 +1,6 @@
 // Agent Desk E2E: one virtual display create/destroy cycle per run against an isolated worker.
 // Normal: bun e2e/agent-desk.ts        Crash recovery: bun e2e/agent-desk.ts crash
+// Focus guard only, no virtual display: bun e2e/agent-desk.ts guard
 // Run under the shared suite lock; it attaches a display (screens may blink once).
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -9,14 +10,24 @@ import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import {
+  assertUserFocusKept,
+  foregroundSkipReason,
+  foregroundTests,
+  frontmostApp,
+} from "./focus-guard.js";
 import { stageTestWorker } from "./test-worker.js";
 
-const mode = process.argv.includes("crash") ? "crash" : "normal";
+const mode = process.argv.includes("crash")
+  ? "crash"
+  : process.argv.includes("guard")
+    ? "guard"
+    : "normal";
 const root = resolve(import.meta.dir, "..");
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const dir = resolve(
   root,
-  `artifacts/agent-desk-${mode === "crash" ? "crash-" : ""}${stamp}`,
+  `artifacts/agent-desk-${mode === "normal" ? "" : `${mode}-`}${stamp}`,
 );
 await mkdir(dir, { recursive: true });
 // sockaddr_un allows 104 bytes; the worktree path is too long for the socket.
@@ -255,10 +266,148 @@ const desk = (action: string, extra: Record<string, unknown> = {}) =>
 type DeskEvent = { type: string; pid?: number } & Record<string, unknown>;
 const events: DeskEvent[] = [];
 const collect = (result: Result) => {
-  const list = (result.data.agentDeskEvents as DeskEvent[] | undefined) ?? [];
+  const list = [
+    ...((result.data.agentDeskEvents as DeskEvent[] | undefined) ?? []),
+    ...((result.data.focusGuardEvents as DeskEvent[] | undefined) ?? []),
+  ];
   events.push(...list);
   return list;
 };
+
+type GuardStatus = {
+  active: boolean;
+  sessions: number;
+  targets: { bundleId: string; pids: number[] }[];
+  previousApp?: { pid: number; bundleId: string };
+  counts: Record<string, number>;
+};
+const guardStatus = async () =>
+  (await call("desktop_feedback")).data.focusGuard as GuardStatus;
+/** Focus guard without a virtual display. Focus-taking steps need DESKTOP_USE_E2E_FOREGROUND=1. */
+async function guardMode() {
+  const idle = await guardStatus();
+  check(
+    "focus guard is idle before any agent session",
+    idle.active === false && idle.sessions === 0,
+    idle,
+  );
+  for (const fixture of [fixtures.windows, fixtures.activator])
+    execFileSync("/usr/bin/open", ["-g", "-n", fixture.path]);
+  const states = await Promise.all(
+    [fixtures.windows, fixtures.activator].map((fixture) =>
+      eventually(
+        () => fixtureState(fixture.id),
+        (s) => (s?.windows.length ?? 0) >= 1,
+      ),
+    ),
+  );
+  for (const state of states) if (state.value) fixturePids.add(state.value.pid);
+  const aPid = states[1].value?.pid ?? 0;
+  const userFront = frontmostApp();
+  for (const fixture of [fixtures.windows, fixtures.activator])
+    await eventually(
+      () => call("desktop_observe", { app: fixture.id, limit: 50 }),
+      (r) => r.ok,
+    );
+  const on = await guardStatus();
+  check(
+    "focus guard is on for every agent target, with no opt-in",
+    on.active &&
+      [fixtures.windows.id, fixtures.activator.id].every((id) =>
+        on.targets.some((t) => t.bundleId === id),
+      ),
+    on,
+  );
+  check(
+    "focus guard will restore the user's frontmost app",
+    on.previousApp?.pid === userFront.pid,
+    { previousApp: on.previousApp, userFront },
+  );
+  check(
+    "background observation kept the user's app in front",
+    frontmostApp().pid === userFront.pid,
+  );
+  collect(await desk("status"));
+  check(
+    "no focus guard event without an activation",
+    !events.some((e) =>
+      ["target_self_activated", "space_switch_reverted"].includes(e.type),
+    ),
+    events,
+  );
+  check(
+    "guard mode created no virtual display",
+    deskDisplays(probe()).length === 0,
+  );
+  if (!foreground) {
+    for (const name of [
+      "target self-activation reverted to the user's app",
+      "agent-requested activation is not reverted",
+    ])
+      note(name, "skip", foregroundSkipReason);
+  } else {
+    await command(fixtures.activator.id, "activate 300");
+    const activated = await eventually(
+      () => fixtureState(fixtures.activator.id),
+      (s) => (s?.activations.length ?? 0) >= 1,
+      6000,
+    );
+    if (!activated.ok)
+      note(
+        "target self-activation reverted to the user's app",
+        "capability-unavailable",
+        activated.value?.activationAttempts,
+      );
+    else {
+      const back = await eventually(
+        frontmostApp,
+        (f) => f.pid === userFront.pid,
+        4000,
+      );
+      const reported = await eventually(
+        async () => {
+          collect(await desk("status"));
+          return events;
+        },
+        (list) =>
+          list.some(
+            (e) => e.type === "target_self_activated" && e.pid === aPid,
+          ),
+        3000,
+      );
+      const event = reported.value.find(
+        (e) => e.type === "target_self_activated" && e.pid === aPid,
+      );
+      check(
+        "target self-activation reverted to the user's app",
+        back.ok && event?.restored === true,
+        { event, attempts: activated.value?.activationAttempts },
+      );
+    }
+    await call("desktop_activate_app", { app: fixtures.activator.id });
+    const front = await eventually(frontmostApp, (f) => f.pid === aPid, 3000);
+    await sleep(1200);
+    check(
+      "agent-requested activation is not reverted",
+      front.ok && frontmostApp().pid === aPid,
+      { now: frontmostApp() },
+    );
+    if (userFront.bundleId)
+      await call("desktop_activate_app", { app: userFront.bundleId });
+  }
+  note(
+    "Space switch revert",
+    "skip",
+    "not automated: needs a full-screen Space owned by a user stand-in app",
+  );
+  await call("turn_ended");
+  const off = await guardStatus();
+  check(
+    "focus guard turns off when the session ends",
+    off.active === false && off.sessions === 0,
+    off,
+  );
+}
 
 let outcome = "failed";
 let failure: string | undefined;
@@ -266,8 +415,8 @@ let workerPid = 0;
 const fixturePids = new Set<number>();
 let restoreApp: string | undefined;
 // Steps that take focus from the user's app run only on request; otherwise they are skipped.
-const foreground = process.env.DESKTOP_USE_E2E_FOREGROUND === "1";
-const suiteFront = probe().frontmost;
+const foreground = foregroundTests;
+const suiteFront = frontmostApp();
 try {
   const permissions = await call("desktop_permissions");
   workerPid = Number(permissions.data.pid);
@@ -278,492 +427,506 @@ try {
     );
   }
   const screenRecording = permissions.data.screenRecording === true;
-  const before = await desk("status");
-  collect(before);
-  const capability = before.data.capability as {
-    available: boolean;
-    classes: Record<string, boolean>;
-    missingSelectors: string[];
-  };
-  note("capability reported", "info", capability);
-  check(
-    "no Agent Desk before enable",
-    before.data.enabled === false &&
-      (before.data.virtualDisplaysOnline as number[]).length === 0 &&
-      deskDisplays(probe()).length === 0,
-  );
-
-  // The user's frontmost app is what the guard must restore.
-  const startFront = probe().frontmost;
-  restoreApp = startFront.bundleId || undefined;
-  // Background launch: never activates the fixture.
-  execFileSync("/usr/bin/open", ["-g", "-n", fixtures.windows.path]);
-  const firstState = await eventually(
-    () => fixtureState(fixtures.windows.id),
-    (s) => (s?.windows.length ?? 0) >= 1,
-  );
-  if (!firstState.value) throw new Error("window fixture never started");
-  const wPid = firstState.value.pid;
-  const wNumber = firstState.value.windows[0].number;
-  fixturePids.add(wPid);
-  await eventually(
-    () => call("desktop_observe", { app: fixtures.windows.id, limit: 50 }),
-    (r) => r.ok,
-  );
-  const baseline = probe();
-  const originalFrame = windowById(baseline, wNumber)?.bounds;
-  steps.push({ baseline: { displays: baseline.displays, originalFrame } });
-
-  const enabled = await desk("enable");
-  collect(enabled);
-  if (!enabled.ok) {
-    note("Agent Desk creation", "capability-unavailable", enabled.error);
-    outcome = "capability_unavailable";
-    throw new Error(`enable failed: ${enabled.error?.code}`);
-  }
-  const display = enabled.data.display as {
-    displayId: number;
-    bounds: Rect;
-    scale: number;
-    inScreenList: boolean;
-    pixelWidth: number;
-  };
-  const placement = enabled.data.placement as {
-    contact: { kind: string };
-    sckListsDisplay: boolean | null;
-    sckError?: string;
-    userDisplaysMoved: unknown[];
-  };
-  const deskBounds = display.bounds;
-  const attached = probe();
-  check(
-    "desk is listed by CGGetOnlineDisplayList",
-    attached.displays.some((d) => d.id === display.displayId) &&
-      deskDisplays(attached).length === 1,
-    display,
-  );
-  check("desk is listed by NSScreen", display.inScreenList === true);
-  check(
-    "user displays did not move",
-    placement.userDisplaysMoved.length === 0 &&
-      baseline.displays.every((d) =>
-        same(d.bounds, attached.displays.find((a) => a.id === d.id)?.bounds, 0),
-      ),
-    placement,
-  );
-  const attachMoves = moved(baseline, attached, fixturePids);
-  check(
-    "no user window moved when the desk attached",
-    attachMoves.filter((w) => w.layer === 0).length === 0,
-    attachMoves,
-  );
-  if (attachMoves.some((w) => w.layer !== 0))
-    note(
-      "overlay windows (layer > 0) repositioned by their own apps on attach",
-      "warn",
-      attachMoves.filter((w) => w.layer !== 0),
-    );
-  check(
-    "desk touches the user's displays only at a corner",
-    placement.contact.kind === "corner",
-    placement.contact,
-  );
-  if (placement.sckListsDisplay === null)
-    note(
-      "ScreenCaptureKit lists the desk",
-      placement.sckError ? "blocked" : "skip",
-      placement.sckError ?? "no Screen Recording grant",
-    );
-  else
+  if (mode === "guard") await guardMode();
+  else {
+    const before = await desk("status");
+    collect(before);
+    const capability = before.data.capability as {
+      available: boolean;
+      classes: Record<string, boolean>;
+      missingSelectors: string[];
+    };
+    note("capability reported", "info", capability);
     check(
-      "ScreenCaptureKit lists the desk",
-      placement.sckListsDisplay === true,
+      "no Agent Desk before enable",
+      before.data.enabled === false &&
+        (before.data.virtualDisplaysOnline as number[]).length === 0 &&
+        deskDisplays(probe()).length === 0,
     );
 
-  const movedResult = await desk("move", { app: fixtures.windows.id });
-  collect(movedResult);
-  check("move reports the window moved", movedResult.ok, movedResult);
-  const onDesk = await eventually(
-    () => fixtureState(fixtures.windows.id),
-    (s) => s?.windows[0]?.screen === display.displayId,
-  );
-  const deskFrame = windowById(probe(), wNumber)?.bounds;
-  check(
-    "moved window is on the desk (CGWindowList and NSWindow.screen)",
-    onDesk.ok && !!deskFrame && inside(deskFrame, deskBounds),
-    { deskFrame, deskBounds },
-  );
-  // AppKit updates occlusionState asynchronously after the move.
-  const visible = await eventually(
-    () => fixtureState(fixtures.windows.id),
-    (s) =>
-      s?.windows[0]?.screen === display.displayId &&
-      s?.windows[0]?.occlusionVisible === true,
-    3000,
-  );
-  check("window on the desk reports a visible occlusion state", visible.ok, {
-    msAfterLanding: visible.ms,
-    onUserDisplayBeforeMove: firstState.value.windows[0].occlusionVisible
-      ? "visible"
-      : "occluded",
-  });
-
-  if (mode === "normal") {
-    if (screenRecording) {
-      const shot = await client.callTool({
-        name: "desktop_screenshot",
-        arguments: { app: fixtures.windows.id },
-      });
-      const image = (
-        shot.content as { type: string; data?: string; mimeType?: string }[]
-      ).find((part) => part.type === "image");
-      const shotError = (
-        shot.structuredContent as { error?: { code: string } } | undefined
-      )?.error;
-      if (shotError?.code === "screen_recording_consent_required")
-        note(
-          "ScreenCaptureKit captures the desk window with its content",
-          "blocked",
-          "macOS is waiting for the user's Screen Recording re-confirmation",
-        );
-      else if (image?.data) {
-        const file = resolve(dir, "desk-window.png");
-        await writeFile(file, Buffer.from(image.data, "base64"));
-        const stats = pngStats(file, [26, 140, 77]);
-        const scale = display.scale || 1;
-        check(
-          "ScreenCaptureKit captures the desk window with its content",
-          !!deskFrame &&
-            Math.abs(stats.width - deskFrame.width * scale) <= 2 &&
-            stats.fractionNear > 0.4,
-          { stats, deskFrame, scale },
-        );
-      } else
-        check("ScreenCaptureKit captures the desk window", false, shot.content);
-    } else note("ScreenCaptureKit window capture", "skip", "no permission");
-
-    // Escape guard: a window the app opens later on the main display.
-    await command(fixtures.windows.id, "window 700");
-    const guarded = await eventually(
+    // The user's frontmost app is what the guard must restore.
+    const startFront = probe().frontmost;
+    restoreApp = startFront.bundleId || undefined;
+    // Background launch: never activates the fixture.
+    execFileSync("/usr/bin/open", ["-g", "-n", fixtures.windows.path]);
+    const firstState = await eventually(
       () => fixtureState(fixtures.windows.id),
-      (s) =>
-        (s?.windows.length ?? 0) >= 2 &&
-        s?.windows[1]?.screen === display.displayId,
+      (s) => (s?.windows.length ?? 0) >= 1,
     );
-    const escaped = guarded.value?.windows[1];
-    const escapeTimeline =
-      guarded.value?.timeline.filter((row) => row.number === escaped?.number) ??
-      [];
-    // Where AppKit put the window, recorded by the fixture before anyone could move it.
-    const appeared = guarded.value?.created.find(
-      (row) => row.number === escaped?.number,
+    if (!firstState.value) throw new Error("window fixture never started");
+    const wPid = firstState.value.pid;
+    const wNumber = firstState.value.windows[0].number;
+    fixturePids.add(wPid);
+    await eventually(
+      () => call("desktop_observe", { app: fixtures.windows.id, limit: 50 }),
+      (r) => r.ok,
     );
-    const landed = escapeTimeline.find(
-      (row) => row.screen === display.displayId,
-    );
-    const visibleMs = appeared && landed ? landed.t - appeared.t : null;
-    check(
-      "new window is guarded onto the desk",
-      guarded.ok &&
-        !!escaped &&
-        inside(
-          probe().windows.find((w) => w.id === escaped.number)?.bounds ??
-            escaped.frame,
-          deskBounds,
-        ),
-      { escapeTimeline },
-    );
-    note("new window time on a user display (upper bound)", "info", {
-      visibleMs,
-      sampleIntervalMs: 50,
-      firstSampleOnUserDisplay: escapeTimeline[0]?.screen !== display.displayId,
-    });
-    const afterGuard = await eventually(
-      async () => {
-        collect(await desk("status"));
-        return events;
-      },
-      (list) => list.some((e) => e.type === "window_guarded"),
-      3000,
-    );
-    check(
-      "window_guarded event reported in a result",
-      afterGuard.ok,
-      events.filter((e) => e.type === "window_guarded"),
-    );
+    const baseline = probe();
+    const originalFrame = windowById(baseline, wNumber)?.bounds;
+    steps.push({ baseline: { displays: baseline.displays, originalFrame } });
 
-    // start_app onAgentDesk: launch straight onto the desk.
-    const frontBefore = probe().frontmost;
-    const started = await call("desktop_start_app", {
-      app: fixtures.activator.path,
-      onAgentDesk: true,
-    });
-    collect(started);
+    const enabled = await desk("enable");
+    collect(enabled);
+    if (!enabled.ok) {
+      note("Agent Desk creation", "capability-unavailable", enabled.error);
+      outcome = "capability_unavailable";
+      throw new Error(`enable failed: ${enabled.error?.code}`);
+    }
+    const display = enabled.data.display as {
+      displayId: number;
+      bounds: Rect;
+      scale: number;
+      inScreenList: boolean;
+      pixelWidth: number;
+    };
+    const placement = enabled.data.placement as {
+      contact: { kind: string };
+      sckListsDisplay: boolean | null;
+      sckError?: string;
+      userDisplaysMoved: unknown[];
+    };
+    const deskBounds = display.bounds;
+    const attached = probe();
     check(
-      "start_app onAgentDesk guards the app",
-      started.ok &&
-        (started.data.agentDesk as { guarded?: boolean })?.guarded === true,
-      started.data.agentDesk,
+      "desk is listed by CGGetOnlineDisplayList",
+      attached.displays.some((d) => d.id === display.displayId) &&
+        deskDisplays(attached).length === 1,
+      display,
     );
-    const activatorOnDesk = await eventually(
-      () => fixtureState(fixtures.activator.id),
-      (s) => s?.windows[0]?.screen === display.displayId,
-    );
-    const aPid = activatorOnDesk.value?.pid ?? 0;
-    const aNumber = activatorOnDesk.value?.windows[0]?.number ?? 0;
-    fixturePids.add(aPid);
-    const activatorOriginal = activatorOnDesk.value?.created.find(
-      (row) => row.number === activatorOnDesk.value?.windows[0]?.number,
-    );
+    check("desk is listed by NSScreen", display.inScreenList === true);
     check(
-      "launched app's window landed on the desk",
-      activatorOnDesk.ok &&
-        inside(windowById(probe(), aNumber)?.bounds ?? nowhere, deskBounds),
-      { activatorOriginal },
+      "user displays did not move",
+      placement.userDisplaysMoved.length === 0 &&
+        baseline.displays.every((d) =>
+          same(
+            d.bounds,
+            attached.displays.find((a) => a.id === d.id)?.bounds,
+            0,
+          ),
+        ),
+      placement,
     );
-    const frontAfter = probe().frontmost;
-    if (frontAfter.pid !== frontBefore.pid && systemAlert(frontAfter))
-      note("launch onto the desk kept the user's app in front", "skip", {
-        reason: "a system alert took focus",
-        before: frontBefore,
-        after: frontAfter,
-      });
+    const attachMoves = moved(baseline, attached, fixturePids);
+    check(
+      "no user window moved when the desk attached",
+      attachMoves.filter((w) => w.layer === 0).length === 0,
+      attachMoves,
+    );
+    if (attachMoves.some((w) => w.layer !== 0))
+      note(
+        "overlay windows (layer > 0) repositioned by their own apps on attach",
+        "warn",
+        attachMoves.filter((w) => w.layer !== 0),
+      );
+    check(
+      "desk touches the user's displays only at a corner",
+      placement.contact.kind === "corner",
+      placement.contact,
+    );
+    if (placement.sckListsDisplay === null)
+      note(
+        "ScreenCaptureKit lists the desk",
+        placement.sckError ? "blocked" : "skip",
+        placement.sckError ?? "no Screen Recording grant",
+      );
     else
       check(
-        "launch onto the desk kept the user's app in front",
-        frontAfter.pid === frontBefore.pid,
-        { before: frontBefore, after: frontAfter },
+        "ScreenCaptureKit lists the desk",
+        placement.sckListsDisplay === true,
       );
 
-    // Self-activation guard: the fixture takes focus by design, so it is foreground-only.
-    if (!foreground)
-      note(
-        "self-activation guard",
-        "skip",
-        "foreground-only step (the fixture steals focus); set DESKTOP_USE_E2E_FOREGROUND=1 to run it",
+    const movedResult = await desk("move", { app: fixtures.windows.id });
+    collect(movedResult);
+    check("move reports the window moved", movedResult.ok, movedResult);
+    const onDesk = await eventually(
+      () => fixtureState(fixtures.windows.id),
+      (s) => s?.windows[0]?.screen === display.displayId,
+    );
+    const deskFrame = windowById(probe(), wNumber)?.bounds;
+    check(
+      "moved window is on the desk (CGWindowList and NSWindow.screen)",
+      onDesk.ok && !!deskFrame && inside(deskFrame, deskBounds),
+      { deskFrame, deskBounds },
+    );
+    // AppKit updates occlusionState asynchronously after the move.
+    const visible = await eventually(
+      () => fixtureState(fixtures.windows.id),
+      (s) =>
+        s?.windows[0]?.screen === display.displayId &&
+        s?.windows[0]?.occlusionVisible === true,
+      3000,
+    );
+    check("window on the desk reports a visible occlusion state", visible.ok, {
+      msAfterLanding: visible.ms,
+      onUserDisplayBeforeMove: firstState.value.windows[0].occlusionVisible
+        ? "visible"
+        : "occluded",
+    });
+
+    if (mode === "normal") {
+      if (screenRecording) {
+        const shot = await client.callTool({
+          name: "desktop_screenshot",
+          arguments: { app: fixtures.windows.id },
+        });
+        const image = (
+          shot.content as { type: string; data?: string; mimeType?: string }[]
+        ).find((part) => part.type === "image");
+        const shotError = (
+          shot.structuredContent as { error?: { code: string } } | undefined
+        )?.error;
+        if (shotError?.code === "screen_recording_consent_required")
+          note(
+            "ScreenCaptureKit captures the desk window with its content",
+            "blocked",
+            "macOS is waiting for the user's Screen Recording re-confirmation",
+          );
+        else if (image?.data) {
+          const file = resolve(dir, "desk-window.png");
+          await writeFile(file, Buffer.from(image.data, "base64"));
+          const stats = pngStats(file, [26, 140, 77]);
+          const scale = display.scale || 1;
+          check(
+            "ScreenCaptureKit captures the desk window with its content",
+            !!deskFrame &&
+              Math.abs(stats.width - deskFrame.width * scale) <= 2 &&
+              stats.fractionNear > 0.4,
+            { stats, deskFrame, scale },
+          );
+        } else
+          check(
+            "ScreenCaptureKit captures the desk window",
+            false,
+            shot.content,
+          );
+      } else note("ScreenCaptureKit window capture", "skip", "no permission");
+
+      // Escape guard: a window the app opens later on the main display.
+      await command(fixtures.windows.id, "window 700");
+      const guarded = await eventually(
+        () => fixtureState(fixtures.windows.id),
+        (s) =>
+          (s?.windows.length ?? 0) >= 2 &&
+          s?.windows[1]?.screen === display.displayId,
       );
-    else {
-      const userFront = probe().frontmost;
-      const fixtureFront = fixturePids.has(userFront.pid);
-      await command(fixtures.activator.id, "activate 400");
-      const activated = await eventually(
+      const escaped = guarded.value?.windows[1];
+      const escapeTimeline =
+        guarded.value?.timeline.filter(
+          (row) => row.number === escaped?.number,
+        ) ?? [];
+      // Where AppKit put the window, recorded by the fixture before anyone could move it.
+      const appeared = guarded.value?.created.find(
+        (row) => row.number === escaped?.number,
+      );
+      const landed = escapeTimeline.find(
+        (row) => row.screen === display.displayId,
+      );
+      const visibleMs = appeared && landed ? landed.t - appeared.t : null;
+      check(
+        "new window is guarded onto the desk",
+        guarded.ok &&
+          !!escaped &&
+          inside(
+            probe().windows.find((w) => w.id === escaped.number)?.bounds ??
+              escaped.frame,
+            deskBounds,
+          ),
+        { escapeTimeline },
+      );
+      note("new window time on a user display (upper bound)", "info", {
+        visibleMs,
+        sampleIntervalMs: 50,
+        firstSampleOnUserDisplay:
+          escapeTimeline[0]?.screen !== display.displayId,
+      });
+      const afterGuard = await eventually(
+        async () => {
+          collect(await desk("status"));
+          return events;
+        },
+        (list) => list.some((e) => e.type === "window_guarded"),
+        3000,
+      );
+      check(
+        "window_guarded event reported in a result",
+        afterGuard.ok,
+        events.filter((e) => e.type === "window_guarded"),
+      );
+
+      // start_app onAgentDesk: launch straight onto the desk.
+      const frontBefore = probe().frontmost;
+      const started = await call("desktop_start_app", {
+        app: fixtures.activator.path,
+        onAgentDesk: true,
+      });
+      collect(started);
+      check(
+        "start_app onAgentDesk guards the app",
+        started.ok &&
+          (started.data.agentDesk as { guarded?: boolean })?.guarded === true,
+        started.data.agentDesk,
+      );
+      const activatorOnDesk = await eventually(
         () => fixtureState(fixtures.activator.id),
-        (s) => (s?.activations.length ?? 0) >= 1,
+        (s) => s?.windows[0]?.screen === display.displayId,
+      );
+      const aPid = activatorOnDesk.value?.pid ?? 0;
+      const aNumber = activatorOnDesk.value?.windows[0]?.number ?? 0;
+      fixturePids.add(aPid);
+      const activatorOriginal = activatorOnDesk.value?.created.find(
+        (row) => row.number === activatorOnDesk.value?.windows[0]?.number,
+      );
+      check(
+        "launched app's window landed on the desk",
+        activatorOnDesk.ok &&
+          inside(windowById(probe(), aNumber)?.bounds ?? nowhere, deskBounds),
+        { activatorOriginal },
+      );
+      const frontAfter = probe().frontmost;
+      if (frontAfter.pid !== frontBefore.pid && systemAlert(frontAfter))
+        note("launch onto the desk kept the user's app in front", "skip", {
+          reason: "a system alert took focus",
+          before: frontBefore,
+          after: frontAfter,
+        });
+      else
+        check(
+          "launch onto the desk kept the user's app in front",
+          frontAfter.pid === frontBefore.pid,
+          { before: frontBefore, after: frontAfter },
+        );
+
+      // Self-activation guard: the fixture takes focus by design, so it is foreground-only.
+      if (!foreground)
+        note(
+          "self-activation guard",
+          "skip",
+          "foreground-only step (the fixture steals focus); set DESKTOP_USE_E2E_FOREGROUND=1 to run it",
+        );
+      else {
+        const userFront = probe().frontmost;
+        const fixtureFront = fixturePids.has(userFront.pid);
+        await command(fixtures.activator.id, "activate 400");
+        const activated = await eventually(
+          () => fixtureState(fixtures.activator.id),
+          (s) => (s?.activations.length ?? 0) >= 1,
+          6000,
+        );
+        if (!activated.ok)
+          note("self-activation guard", "capability-unavailable", {
+            reason:
+              "macOS ignored every self-activation request; nothing to revert",
+            attempts: activated.value?.activationAttempts,
+          });
+        else {
+          const back = await eventually(
+            probe,
+            (p) => p.frontmost.pid === userFront.pid,
+            4000,
+          );
+          const aState = await fixtureState(fixtures.activator.id);
+          const alertTookFocus = !back.ok && systemAlert(back.value.frontmost);
+          (alertTookFocus
+            ? (name: string, _ok: boolean, detail: unknown) =>
+                note(name, "skip", {
+                  reason: "a system alert took focus",
+                  detail,
+                })
+            : check)(
+            "self-activation reverted to the user's previous app",
+            back.ok && !fixtureFront,
+            {
+              userFront,
+              now: back.value.frontmost,
+              attempts: aState?.activationAttempts,
+              activatedAt: aState?.activations,
+              activeForMs: aState?.resignations.length
+                ? aState.resignations[aState.resignations.length - 1] -
+                  aState.activations[0]
+                : null,
+            },
+          );
+          const reported = await eventually(
+            async () => {
+              collect(await desk("status"));
+              return events;
+            },
+            (list) =>
+              list.some(
+                (e) => e.type === "target_self_activated" && e.pid === aPid,
+              ),
+            3000,
+          );
+          const event = reported.value.find(
+            (e) => e.type === "target_self_activated",
+          );
+          check(
+            "target_self_activated reported with the restored app",
+            reported.ok &&
+              event?.restored === true &&
+              event?.restoredPid === userFront.pid,
+            event,
+          );
+        }
+      }
+
+      const pointerNow = probe().pointer;
+      const userMoved = await call("desktop_permissions");
+      const idle = Number(userMoved.data.secondsSinceUserPointerMove);
+      if (
+        pointerNow.x === baseline.pointer.x &&
+        pointerNow.y === baseline.pointer.y
+      )
+        check("hardware pointer unchanged", true, pointerNow);
+      else if (idle < 120)
+        note("hardware pointer unchanged", "skip", {
+          reason: "the user moved the pointer during the run",
+          baseline: baseline.pointer,
+          now: pointerNow,
+          secondsSinceUserPointerMove: idle,
+        });
+      else
+        check("hardware pointer unchanged", false, {
+          baseline: baseline.pointer,
+          now: pointerNow,
+        });
+      check(
+        "pointer never reported on the desk",
+        !events.some((e) => e.type === "pointer_on_agent_desk"),
+      );
+
+      const released = await desk("release", { app: fixtures.windows.id });
+      collect(released);
+      const afterRelease = probe();
+      check(
+        "released window is back at its original frame",
+        same(windowById(afterRelease, wNumber)?.bounds, originalFrame),
+        { now: windowById(afterRelease, wNumber)?.bounds, originalFrame },
+      );
+      check(
+        "guarded window is back where it appeared",
+        !!appeared &&
+          same(
+            afterRelease.windows.find((w) => w.id === escaped?.number)?.bounds,
+            appeared.frame,
+          ),
+        {
+          now: afterRelease.windows.find((w) => w.id === escaped?.number)
+            ?.bounds,
+          appeared: appeared?.frame,
+        },
+      );
+
+      const disabled = await desk("disable");
+      collect(disabled);
+      check(
+        "disable removed the desk",
+        disabled.data.destroyed === true,
+        disabled,
+      );
+      check(
+        "launched app's window restored to where it opened",
+        !!activatorOriginal &&
+          same(windowById(probe(), aNumber)?.bounds, activatorOriginal.frame),
+        {
+          now: windowById(probe(), aNumber)?.bounds,
+          opened: activatorOriginal?.frame,
+        },
+      );
+    } else {
+      // Crash: the worker dies with a window on the desk; the next worker restores it.
+      const status = await desk("status");
+      const journal = String(status.data.journalPath);
+      const entries = JSON.parse(await readFile(journal, "utf8")).entries;
+      check(
+        "crash journal records the original frame before the move",
+        entries.length === 1 &&
+          same(
+            {
+              x: entries[0].original.x,
+              y: entries[0].original.y,
+              width: entries[0].original.width,
+              height: entries[0].original.height,
+            },
+            originalFrame,
+          ),
+        entries,
+      );
+      process.kill(workerPid, "SIGKILL");
+      const gone = await eventually(
+        probe,
+        (p) => deskDisplays(p).length === 0,
         6000,
       );
-      if (!activated.ok)
-        note("self-activation guard", "capability-unavailable", {
-          reason:
-            "macOS ignored every self-activation request; nothing to revert",
-          attempts: activated.value?.activationAttempts,
-        });
-      else {
-        const back = await eventually(
-          probe,
-          (p) => p.frontmost.pid === userFront.pid,
-          4000,
-        );
-        const aState = await fixtureState(fixtures.activator.id);
-        const alertTookFocus = !back.ok && systemAlert(back.value.frontmost);
-        (alertTookFocus
-          ? (name: string, _ok: boolean, detail: unknown) =>
-              note(name, "skip", {
-                reason: "a system alert took focus",
-                detail,
-              })
-          : check)(
-          "self-activation reverted to the user's previous app",
-          back.ok && !fixtureFront,
-          {
-            userFront,
-            now: back.value.frontmost,
-            attempts: aState?.activationAttempts,
-            activatedAt: aState?.activations,
-            activeForMs: aState?.resignations.length
-              ? aState.resignations[aState.resignations.length - 1] -
-                aState.activations[0]
-              : null,
-          },
-        );
-        const reported = await eventually(
-          async () => {
-            collect(await desk("status"));
-            return events;
-          },
-          (list) =>
-            list.some(
-              (e) => e.type === "target_self_activated" && e.pid === aPid,
-            ),
-          3000,
-        );
-        const event = reported.value.find(
-          (e) => e.type === "target_self_activated",
-        );
-        check(
-          "target_self_activated reported with the restored app",
-          reported.ok &&
-            event?.restored === true &&
-            event?.restoredPid === userFront.pid,
-          event,
-        );
-      }
+      check("virtual display disappears with the crashed worker", gone.ok, {
+        ms: gone.ms,
+      });
+      steps.push({
+        relocatedBySystem: windowById(gone.value, wNumber)?.bounds,
+      });
+      let next = await call("desktop_permissions");
+      if (!next.ok) next = await call("desktop_permissions");
+      check(
+        "a new worker started",
+        next.ok && Number(next.data.pid) !== workerPid,
+        { old: workerPid, new: next.data.pid },
+      );
+      workerPid = Number(next.data.pid);
+      const restored = await eventually(
+        probe,
+        (p) => same(windowById(p, wNumber)?.bounds, originalFrame),
+        8000,
+      );
+      check("window restored from the crash journal", restored.ok, {
+        now: windowById(restored.value, wNumber)?.bounds,
+        originalFrame,
+      });
+      const after = await desk("status");
+      collect(after);
+      check(
+        "recovery recorded and journal cleared",
+        ((after.data.lastRecovery as { restored?: unknown[] })?.restored
+          ?.length ?? 0) === 1 && !existsSync(journal),
+        after.data.lastRecovery,
+      );
     }
 
-    const pointerNow = probe().pointer;
-    const userMoved = await call("desktop_permissions");
-    const idle = Number(userMoved.data.secondsSinceUserPointerMove);
-    if (
-      pointerNow.x === baseline.pointer.x &&
-      pointerNow.y === baseline.pointer.y
-    )
-      check("hardware pointer unchanged", true, pointerNow);
-    else if (idle < 120)
-      note("hardware pointer unchanged", "skip", {
-        reason: "the user moved the pointer during the run",
-        baseline: baseline.pointer,
-        now: pointerNow,
-        secondsSinceUserPointerMove: idle,
-      });
-    else
-      check("hardware pointer unchanged", false, {
-        baseline: baseline.pointer,
-        now: pointerNow,
-      });
-    check(
-      "pointer never reported on the desk",
-      !events.some((e) => e.type === "pointer_on_agent_desk"),
-    );
-
-    const released = await desk("release", { app: fixtures.windows.id });
-    collect(released);
-    const afterRelease = probe();
-    check(
-      "released window is back at its original frame",
-      same(windowById(afterRelease, wNumber)?.bounds, originalFrame),
-      { now: windowById(afterRelease, wNumber)?.bounds, originalFrame },
-    );
-    check(
-      "guarded window is back where it appeared",
-      !!appeared &&
-        same(
-          afterRelease.windows.find((w) => w.id === escaped?.number)?.bounds,
-          appeared.frame,
-        ),
-      {
-        now: afterRelease.windows.find((w) => w.id === escaped?.number)?.bounds,
-        appeared: appeared?.frame,
-      },
-    );
-
-    const disabled = await desk("disable");
-    collect(disabled);
-    check(
-      "disable removed the desk",
-      disabled.data.destroyed === true,
-      disabled,
-    );
-    check(
-      "launched app's window restored to where it opened",
-      !!activatorOriginal &&
-        same(windowById(probe(), aNumber)?.bounds, activatorOriginal.frame),
-      {
-        now: windowById(probe(), aNumber)?.bounds,
-        opened: activatorOriginal?.frame,
-      },
-    );
-  } else {
-    // Crash: the worker dies with a window on the desk; the next worker restores it.
-    const status = await desk("status");
-    const journal = String(status.data.journalPath);
-    const entries = JSON.parse(await readFile(journal, "utf8")).entries;
-    check(
-      "crash journal records the original frame before the move",
-      entries.length === 1 &&
-        same(
-          {
-            x: entries[0].original.x,
-            y: entries[0].original.y,
-            width: entries[0].original.width,
-            height: entries[0].original.height,
-          },
-          originalFrame,
-        ),
-      entries,
-    );
-    process.kill(workerPid, "SIGKILL");
-    const gone = await eventually(
+    const final = await eventually(
       probe,
       (p) => deskDisplays(p).length === 0,
-      6000,
+      5000,
     );
-    check("virtual display disappears with the crashed worker", gone.ok, {
-      ms: gone.ms,
+    check("no virtual display remains (CGGetOnlineDisplayList)", final.ok, {
+      displays: final.value.displays,
     });
-    steps.push({
-      relocatedBySystem: windowById(gone.value, wNumber)?.bounds,
-    });
-    let next = await call("desktop_permissions");
-    if (!next.ok) next = await call("desktop_permissions");
     check(
-      "a new worker started",
-      next.ok && Number(next.data.pid) !== workerPid,
-      { old: workerPid, new: next.data.pid },
-    );
-    workerPid = Number(next.data.pid);
-    const restored = await eventually(
-      probe,
-      (p) => same(windowById(p, wNumber)?.bounds, originalFrame),
-      8000,
-    );
-    check("window restored from the crash journal", restored.ok, {
-      now: windowById(restored.value, wNumber)?.bounds,
-      originalFrame,
-    });
-    const after = await desk("status");
-    collect(after);
-    check(
-      "recovery recorded and journal cleared",
-      ((after.data.lastRecovery as { restored?: unknown[] })?.restored
-        ?.length ?? 0) === 1 && !existsSync(journal),
-      after.data.lastRecovery,
-    );
-  }
-
-  const final = await eventually(
-    probe,
-    (p) => deskDisplays(p).length === 0,
-    5000,
-  );
-  check("no virtual display remains (CGGetOnlineDisplayList)", final.ok, {
-    displays: final.value.displays,
-  });
-  check(
-    "user displays unchanged after the cycle",
-    baseline.displays.every((d) =>
-      same(
-        d.bounds,
-        final.value.displays.find((f) => f.id === d.id)?.bounds,
-        0,
+      "user displays unchanged after the cycle",
+      baseline.displays.every((d) =>
+        same(
+          d.bounds,
+          final.value.displays.find((f) => f.id === d.id)?.bounds,
+          0,
+        ),
       ),
-    ),
-  );
-  // Apps re-lay out overlays asynchronously after a display change; let them settle.
-  await sleep(1500);
-  const cycleMoves = moved(baseline, probe(), fixturePids);
-  check(
-    "no user window (layer 0) moved over the full cycle",
-    cycleMoves.filter((w) => w.layer === 0).length === 0,
-    cycleMoves.filter((w) => w.layer === 0),
-  );
-  const overlays = cycleMoves.filter((w) => w.layer !== 0);
-  if (overlays.length)
-    note(
-      "overlay windows (layer > 0) repositioned by their own apps after the display change",
-      "warn",
-      overlays,
     );
-  else check("no overlay window moved over the full cycle", true);
-  await call("turn_ended");
+    // Apps re-lay out overlays asynchronously after a display change; let them settle.
+    await sleep(1500);
+    const cycleMoves = moved(baseline, probe(), fixturePids);
+    check(
+      "no user window (layer 0) moved over the full cycle",
+      cycleMoves.filter((w) => w.layer === 0).length === 0,
+      cycleMoves.filter((w) => w.layer === 0),
+    );
+    const overlays = cycleMoves.filter((w) => w.layer !== 0);
+    if (overlays.length)
+      note(
+        "overlay windows (layer > 0) repositioned by their own apps after the display change",
+        "warn",
+        overlays,
+      );
+    else check("no overlay window moved over the full cycle", true);
+    await call("turn_ended");
+  }
   outcome = checks.some((c) => c.status === "fail") ? "failed" : "passed";
 } catch (error) {
   failure = error instanceof Error ? error.stack : String(error);
@@ -801,12 +964,20 @@ try {
       detail: leftover,
     });
   await rm(runtime, { recursive: true, force: true });
-  const endFront = probe().frontmost;
-  checks.push({
-    name: "frontmost app unchanged by the suite",
-    status: endFront.pid === suiteFront.pid ? "pass" : "fail",
-    detail: { before: suiteFront, after: endFront },
-  });
+  try {
+    const kept = assertUserFocusKept(suiteFront, "agent-desk");
+    checks.push({
+      name: "no test app took the user's focus",
+      status: kept.userSwitched ? "warn" : "pass",
+      detail: { before: suiteFront, ...kept },
+    });
+  } catch (error) {
+    checks.push({
+      name: "no test app took the user's focus",
+      status: "fail",
+      detail: String(error),
+    });
+  }
   const counts = Object.fromEntries(
     [...new Set(checks.map((c) => c.status))].map((status) => [
       status,
