@@ -57,6 +57,8 @@ struct Target {
     let role: String
     let title: String
     let value: String
+    /// Observed frame; a batch step refuses a target that moved since (Batch.swift).
+    var frame: CGRect? = nil
 }
 struct Snapshot {
     let id: String
@@ -277,10 +279,11 @@ final class Worker {
             let title = textAttribute(element, kAXTitleAttribute)
             let isSecure = secure(element)
             let value = isSecure ? "[REDACTED]" : textAttribute(element, kAXValueAttribute)
-            targets[key] = Target(element: element, role: role, title: title, value: value)
+            let bounds = frame(element)
+            targets[key] = Target(element: element, role: role, title: title, value: value, frame: bounds)
             var row: [String: Any] = ["elementId": key, "role": role, "title": String(title.prefix(1000)), "value": String(value.prefix(4000)), "description": String(textAttribute(element, kAXDescriptionAttribute).prefix(1000)), "actions": actions(element), "depth": depth, "secure": isSecure]
             if let parent = parent { row["parent"] = parent }
-            if let bounds = frame(element) { row["bounds"] = rectJSON(bounds) }
+            if let bounds = bounds { row["bounds"] = rectJSON(bounds) }
             if let enabled = attribute(element, kAXEnabledAttribute) as? Bool { row["enabled"] = enabled }
             if let focused = attribute(element, kAXFocusedAttribute) as? Bool { row["focused"] = focused }
             if !isSecure, let selection = attribute(element, kAXSelectedTextRangeAttribute), CFGetTypeID(selection) == AXValueGetTypeID() {
@@ -1032,7 +1035,8 @@ final class Worker {
         case "observe_with_screenshot": return try withBlockers(input, observeWithScreenshot(input))
         case "blockers": return try blockers(input)
         // Text targets resolve to coordinates first; an explicit lease then wraps the unchanged act.
-        case "act": return try ForegroundLease.run(self, resolveTextTarget(input)) { try self.act($0) }
+        case "act": return try ForegroundLease.run(self, resolveTextTarget(input)) { try self.actWithEffect($0) }
+        case "batch": return try batch(input)
         case "record": return try SessionRecordings.shared.handle(input, worker: self)
         case "read_text": return try readText(input)
         case "screenshot": return try screenshot(input)
