@@ -95,6 +95,16 @@ The native app launches independently at its installed path, so its permissions
 are not inherited from the agent. `MACOS_COMPUTER_USE_APP_PATH` can select another bundle
 for development. `MACOS_COMPUTER_USE_WORKER_MODE=stdio` is a development-only transport.
 
+`MACOS_COMPUTER_USE_TOOL_PROFILE` chooses the published tools: `full` (default, 32
+tools), `core` (15 tools for observe, find, act, screenshot, zoom, menu and wait; about
+60 % of the schema) or `js-only` (`js`, `js_reset`, `turn_ended`). An unknown value stops
+the server. Results are shaped for the connected client: Codex gets each result once as
+`content` with its images (it would otherwise see only `structuredContent`), and sessions of
+the gateway (Executor) get images as private files with a path instead of inline base64.
+`MACOS_COMPUTER_USE_STRUCTURED_CONTENT` (`auto`, `on`, `off`) and
+`MACOS_COMPUTER_USE_IMAGE_OUTPUT` (`auto`, `inline`, `file`) override that choice. See
+[perception budget](docs/features/perception-budget.md).
+
 The `js` and `js_reset` tools expose persistent `cua` bindings. Start with
 `await cua.getState()` or `var app = await cua.getApp("TextEdit")` and read the
 returned API documentation. Native and browser tools also expose direct calls.
@@ -240,6 +250,8 @@ focus, Space, pointer or view:
 
 | Tool | What it adds | Details |
 | --- | --- | --- |
+| `macos_observe`, `macos_find` | Compact text tree by default, `filter: "interactive"`, and element search by role, title, value or text that returns ids for one action | [perception budget](docs/features/perception-budget.md) |
+| `macos_screenshot`, `macos_zoom` | Screenshots sized for every Claude model by default (1568 px, 1.15 MP; PNG or JPEG), and full-density zoom into the last capture without capturing again | [perception budget](docs/features/perception-budget.md) |
 | `macos_layout`, `macos_window` | Displays, Spaces, every window and where the user works; move, resize, minimize, full screen, move to a display, all in the background | [topology](docs/features/topology.md) |
 | `macos_wait` | Wait for elements, windows, sheets, apps, visual settle or files instead of polling screenshots | [waits](docs/features/waits.md) |
 | `macos_blockers` | Which modal or system dialog blocks the target; security dialogs are refused | [blockers](docs/features/blockers.md) |
@@ -267,6 +279,7 @@ bun run e2e
 bun run e2e:native
 bun e2e/intervention.ts
 bun e2e/coherence.ts
+bun run e2e:perception   # image size/zoom, compact observations, find, profiles; before/after numbers
 bun e2e/topology.ts    # displays, Spaces, window operations, smart placement (docs/features/topology.md)
 bun e2e/chromium-input.ts
 bun e2e/gateway.ts

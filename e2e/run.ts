@@ -744,13 +744,25 @@ try {
     );
     assert.ok(resizedImage?.type === "image");
     const resizedPng = Buffer.from(resizedImage.data, "base64");
-    const scale = dimensions.width / currentWindow.Width;
+    // Images are scaled to a size budget, so the scale differs per window size: compare the
+    // image with its own metadata and the metadata with the resized window.
+    const resizedText = resizedCapture.result.content.find(
+      (item) => item.type === "text",
+    );
+    assert.ok(resizedText?.type === "text");
+    const resizedMeta = JSON.parse(resizedText.text) as {
+      pixelWidth: number;
+      pixelHeight: number;
+      bounds: { width: number; height: number };
+    };
     assert.deepEqual(
       [resizedPng.readUInt32BE(16), resizedPng.readUInt32BE(20)],
-      [
-        Math.round(resizedWindow.bounds.Width * scale),
-        Math.round(resizedWindow.bounds.Height * scale),
-      ],
+      [resizedMeta.pixelWidth, resizedMeta.pixelHeight],
+      "screenshot matches its metadata",
+    );
+    assert.deepEqual(
+      [resizedMeta.bounds.width, resizedMeta.bounds.height],
+      [resizedWindow.bounds.Width, resizedWindow.bounds.Height],
       "screenshot follows the resized window",
     );
     await Bun.write(resolve(directory, "fixture-resized.png"), resizedPng);

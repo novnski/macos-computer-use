@@ -36,7 +36,8 @@
     "e2e:cli": "bun e2e/cli.ts",
     "e2e:installers": "bun e2e/installers.ts",
     "e2e:doctor": "bun e2e/doctor.ts",
-    "release": "bun scripts/release.ts"
+    "release": "bun scripts/release.ts",
+    "e2e:perception": "bun e2e/perception.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/client": "^2.3.1",

@@ -84,6 +84,10 @@ final class Worker {
     /// window on a Space that is not shown, so one moved there stays reachable.
     var topologyElements: [Int: AXUIElement] = [:]
     var pointer = PointerPlan()
+    /// The last image this session returned, at full density, for macos_zoom (ImageOutput.swift).
+    var lastCapture: RetainedCapture?
+    /// Counts input and window actions so a zoom can report that the app may have changed since.
+    var actionGeneration = 0
     init(feedback: Feedback = Feedback()) {
         self.feedback = feedback; sessionID = UUID().uuidString
         feedback.registerStop(sessionID) { [weak self] in
@@ -91,7 +95,7 @@ final class Worker {
             // Recordings finish before the screenshot streams stop: on macOS 14 stopping another
             // stream of the same window broke frames the recording's encoder still held.
             SessionRecordings.shared.stop(session: self.sessionID, reason: "operator_stop")
-            self.captures.stopAll(); self.snapshots.removeAll()
+            self.captures.stopAll(); self.snapshots.removeAll(); self.lastCapture = nil
             self.interventions.release(owner: self.sessionID)
             SystemUI.forget(session: self.sessionID)
             Waits.cancel(session: self.sessionID, failure: Failure(code: "operator_paused", message: Waits.pausedMessage))
@@ -112,7 +116,7 @@ final class Worker {
         // Recordings first, as in the Stop handlers above.
         SessionRecordings.shared.stop(session: sessionID, reason: "turn_ended")
         captures.stopAll(); feedback.endTurn(session: sessionID)
-        snapshots.removeAll(); stableIDs.removeAll(); interventions.release(owner: sessionID)
+        snapshots.removeAll(); stableIDs.removeAll(); lastCapture = nil; interventions.release(owner: sessionID)
         Placement.stop(session: sessionID)
         ForegroundPolicy.shared.restoreActivation(session: sessionID)
         AgentDesk.shared.sessionEnded(sessionID)
@@ -1005,6 +1009,7 @@ final class Worker {
         }
     }
     func screenshot(_ input: [String: Any]) throws -> [String: Any] {
+        let options = try ImageOutputOptions(input["image"])
         guard CGPreflightScreenCaptureAccess() else { try fail("screen_recording_permission_required", "Enable Screen & System Audio Recording permission for the launching app or macOS Computer Use Worker, then restart this MCP server.") }
         let app = try resolve(string(input, "app"))
         try feedback.begin(app: app.localizedName ?? "App", operation: "capturing", session: sessionID, pid: app.processIdentifier)
@@ -1018,14 +1023,14 @@ final class Worker {
             guard windows.count == 1, let only = windows.first?["windowId"] as? Int else { try fail("window_required", "Select one exact windowId from macos_observe") }
             selected = only
         }
-        let data = try captures.screenshot(selected)
-        guard data.count <= 16 * 1024 * 1024 else { try fail("image_too_large", "Screenshot exceeds 16 MiB") }
-        return ["mimeType": "image/png", "data": data.base64EncodedString(), "windowId": selected]
+        return try returnImage(captures.capture(selected), options: options)
     }
     /// Method dispatch; requests enter through handle() (MandatoryFeedback.swift), which keeps the
     /// menu-bar indicator visible around every non-passive method.
     func dispatch(_ input: [String: Any]) throws -> [String: Any] {
-        switch try string(input, "method") {
+        let method = try string(input, "method")
+        if ["act", "window", "start_app", "activate_app", "agent_desk"].contains(method) { actionGeneration += 1 }
+        switch method {
         case "shutdown_if_idle":
             guard !feedback.hasActiveTasks, Waits.activeCount == 0 else { try fail("active_sessions", "Finish active computer-use sessions and waits before restarting the worker") }
             if let deferred = ConsentKeepAlive.deferExit() { return deferred }
@@ -1070,6 +1075,7 @@ final class Worker {
         case "record": return try SessionRecordings.shared.handle(input, worker: self)
         case "read_text": return try readText(input)
         case "screenshot": return try screenshot(input)
+        case "zoom": return try zoom(input)
         case "macos_layout": return try desktopLayout(input)
         case "window": return try windowOperation(input)
         case "menu_extras": return try menuExtras(input)
