@@ -251,6 +251,8 @@ type ScenarioSummary = {
   calls?: number;
   load?: { before: number; after: number };
   verification?: string;
+  /** Text of the first measured reply when it is small (diagnosis across branches). */
+  exampleReply?: string;
 };
 function summarize(
   scenario: string,
@@ -727,6 +729,7 @@ async function scenario(
   const before = loadavg()[0];
   const samples: Sample[] = [];
   let verifyFailure: string | undefined;
+  let exampleReply: string | undefined;
   for (let iteration = 0; iteration <= repeat; iteration++) {
     const args = options.prepare
       ? await options.prepare(iteration)
@@ -739,6 +742,11 @@ async function scenario(
       iteration === 0,
     );
     samples.push(sample);
+    if (iteration === 1 && sample.textBytes < 2000)
+      exampleReply = (reply.content as Content[])
+        .filter((item) => item.type === "text")
+        .map((item) => item.text)
+        .join("\n");
     if (sample.ok && options.verify)
       await options.verify(iteration, reply).catch((error) => {
         sample.ok = false;
@@ -749,6 +757,7 @@ async function scenario(
   const summary = summarize(id, tool, samples, {
     load: { before: round(before), after: round(loadavg()[0]) },
     verification: options.verification,
+    exampleReply,
   });
   if (verifyFailure) summary.reason = verifyFailure;
   result.scenarios.push(summary);
@@ -1003,7 +1012,10 @@ try {
             ? Number(s.scrollY) > scrollBefore
             : Number(s.scrollY) < scrollBefore,
         );
-        if (!moved) throw new Error("scroll position did not change");
+        if (!moved)
+          throw new Error(
+            `scroll ${scrollDown ? "down" : "up"} did not move that way: scrollY ${scrollBefore} → ${(await fixture?.state())?.scrollY}`,
+          );
       },
       verification: "fixture scrollY moves in the requested direction",
     });

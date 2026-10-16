@@ -232,11 +232,13 @@ contains the fixture's pid; needs no permission). A pass needs the fixture state
 least one call to our server. `--print` writes the configs and commands without running
 anything.
 
-## Results (2026-10-16, main at 7f4529b, macOS 27.0.1, Apple M3 Max)
+## Results (2026-10-16, macOS 27.0.1, Apple M3 Max)
 
-Server and worker sources on this branch are identical to main `7f4529b`; only the
-evaluation files were added. Every number was taken on a shared Mac while other sessions
-were building and testing.
+Two labelled baselines: `main-7f4529b` (server and worker sources identical to main
+`7f4529b`) and `main-4acd59c` (this branch after merging main `4acd59c`, "Fix audit findings
+and expand native regression coverage", as `ea4ebb4`). Every number was taken on a shared Mac
+while other sessions were building and testing. The tables below are `main-7f4529b`; the
+merged-tree differences follow them.
 
 ### Call benchmark baseline
 
@@ -278,6 +280,29 @@ Finding: a `macos_click` sent by the same client 200 ms into a pending `macos_wa
 only after the wait ends (click reply at 3.43 s for a 3 s wait timeout), so a wait cannot
 observe the effect of an action the same session issues concurrently. Act first, then wait
 with `fromValue`.
+
+### Merged tree (`main-4acd59c`)
+
+`artifacts/bench-main-4acd59c-2026-10-16T20-13-57-018Z/` (worker build `a1a4ec8eb5990b16`,
+load 5.5–8), compared in `artifacts/bench-compare-2026-10-16T20-18-46-133Z.md`. Payloads
+are unchanged except `tools/list` (+193 bytes, 58,649), and timings are within noise except:
+
+- **Scroll direction regression.** `macos_scroll direction: "down"` in the background moves
+  an AppKit scroll area **up** on this Mac (natural scrolling on): fixture scrollY 300.5 → 0
+  with the reply `{"scroll":{"moved":true,"route":"wheel_event"}}`. `4acd59c` changed the
+  wheel delta from `natural ? amount : -amount` to `-amount` for Chromium; the worker's
+  effect check accepts movement in either direction, so the scroll-bar fallback does not run.
+  Scrolls that start at the top look fine (the wheel cannot move, the fallback sets the
+  scroll bar, 711 ms, 661-byte reply), which is why `e2e/run.ts` still passes. The bench
+  alternates scroll direction from mid-list: 5/10 scrolls and 5/10 runs of each 10-step task
+  failed (`artifacts/bench-scroll-probe-2026-10-16T20-20-56-358Z/`). Everything else passed.
+- Agent smoke on the merged tree: claude passed in 15.1 s (7 calls; 10 + 29,757 cache write /
+  102,246 cached / 705 output tokens; $0.273), codex passed in 28.9 s (7 calls; 297,725 /
+  252,416 / 569).
+- Adapter dry run: unchanged (652 tasks, 84 calls valid against the merged `tools/list`).
+- `bun run e2e` passed (`artifacts/e2e-2026-10-16T20-21-12-998Z`); its first attempt
+  failed with `user_interaction_active` (external input reached the fixture) and passed
+  on rerun.
 
 ### Agent smoke
 
