@@ -3,6 +3,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod/v4";
 import { onAgentDesk, registerAgentDeskTools } from "./agent-desk.js";
 import { registerAxActionTools } from "./ax-actions.js";
+import { actionOptions, registerBatchTool } from "./batch.js";
 import { registerBlockersTool } from "./blockers.js";
 import { endBrowserTask } from "./browser.js";
 import { leaseInput, registerLeaseVideoTools } from "./lease-video.js";
@@ -307,6 +308,7 @@ server.registerTool(
     inputSchema: z
       .object({
         observationId,
+        ...actionOptions,
         delivery,
         ...leaseInput,
         elementId: elementId.optional(),
@@ -345,6 +347,7 @@ server.registerTool(
     description: `${actionDescription} Replace an accessible field's value through AX.`,
     inputSchema: z.object({
       observationId,
+      ...actionOptions,
       elementId,
       text: z.string().max(100000),
     }),
@@ -361,6 +364,7 @@ server.registerTool(
     description: `${actionDescription} Insert Unicode text into the target app's focused field. Supports targeted background delivery and does not use the clipboard.`,
     inputSchema: z.object({
       observationId,
+      ...actionOptions,
       delivery,
       ...leaseInput,
       text: z.string().min(1).max(100000),
@@ -378,6 +382,7 @@ server.registerTool(
     description: `${actionDescription} Supports targeted background delivery. Keys include letters, digits, enter, tab, escape, arrows, home/end, pageup/pagedown; modifiers use cmd+shift+a syntax.`,
     inputSchema: z.object({
       observationId,
+      ...actionOptions,
       delivery,
       ...leaseInput,
       key: z.string().min(1).max(100),
@@ -396,6 +401,7 @@ server.registerTool(
     description: `${actionDescription} Use an exact action listed for the element, such as AXShowMenu or AXIncrement.`,
     inputSchema: z.object({
       observationId,
+      ...actionOptions,
       elementId,
       action: z.string().min(1).max(100),
     }),
@@ -412,6 +418,7 @@ server.registerTool(
     description: `${actionDescription} Select an exact unique substring, optionally disambiguated by adjacent prefix/suffix, or place the cursor before/after it.`,
     inputSchema: z.object({
       observationId,
+      ...actionOptions,
       elementId,
       text: z.string().min(1).max(100000),
       prefix: z.string().max(10000).optional(),
@@ -434,6 +441,7 @@ server.registerTool(
     inputSchema: z
       .object({
         observationId,
+        ...actionOptions,
         delivery,
         ...leaseInput,
         elementId: elementId.optional(),
@@ -469,6 +477,7 @@ server.registerTool(
     description: `${actionDescription} Drag between two screen coordinates inside observed app windows, in background or foreground mode.`,
     inputSchema: z.object({
       observationId,
+      ...actionOptions,
       delivery,
       ...leaseInput,
       x: z.number().finite(),
@@ -517,6 +526,7 @@ registerTopologyTools(server, invoke, {
   mutation,
 });
 registerLeaseVideoTools(server, invoke);
+registerBatchTool(server, worker);
 
 server.server.onclose = () => {
   // End the browser task before the runtime (and its CDP connections) goes away, so the

@@ -1,6 +1,7 @@
 // Precise Accessibility scrolling and background menu commands (docs/features/ax-actions.md).
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
+import { actionOptions } from "./batch.js";
 
 type ToolResult = {
   content: { type: "text"; text: string }[];
@@ -48,6 +49,7 @@ export function registerAxActionTools(
       inputSchema: z
         .object({
           observationId,
+          ...actionOptions,
           elementId: elementId.describe(
             "reveal: the element to bring into view. position/page: the scroll area or any element inside it.",
           ),
@@ -108,6 +110,7 @@ export function registerAxActionTools(
             .max(8)
             .optional()
             .describe("invoke: exact titles from the top-level menu down."),
+          ...actionOptions,
         })
         .refine(
           (v) =>
@@ -131,6 +134,8 @@ export function registerAxActionTools(
             observationId: args.observationId,
             path: args.path,
             operation: "menu_invoke",
+            expect: args.expect,
+            settleMs: args.settleMs,
           }),
   );
 }
