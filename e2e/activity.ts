@@ -336,6 +336,7 @@ type Element = {
   role: string;
   title: string;
   value: string;
+  bounds?: { x: number; y: number; width: number; height: number };
 };
 async function observe(client: Client) {
   const result = await call(client, "macos_observe", { app: fixtureId });
@@ -351,10 +352,23 @@ const byTitle = (elements: Element[], title: string) => {
   if (!found) throw new Error(`no element titled ${title}`);
   return found.elementId;
 };
-const field = (elements: Element[], index: 0 | 1) => {
-  const fields = elements.filter((item) => item.role === "AXTextField");
-  if (fields.length < 2) throw new Error("fixture fields not found");
-  return fields[index].elementId;
+/** The text field in the same window as "Press <name>" (observations list windows front to back). */
+const field = (elements: Element[], name: "A" | "B") => {
+  const button = elements.find((item) => item.title === `Press ${name}`);
+  const center = (item?: Element) => [
+    (item?.bounds?.x ?? 0) + (item?.bounds?.width ?? 0) / 2,
+    (item?.bounds?.y ?? 0) + (item?.bounds?.height ?? 0) / 2,
+  ];
+  const [bx, by] = center(button);
+  const fields = elements
+    .filter((item) => item.role === "AXTextField" && item.bounds)
+    .sort((a, b) => {
+      const [ax, ay] = center(a);
+      const [cx, cy] = center(b);
+      return Math.hypot(ax - bx, ay - by) - Math.hypot(cx - bx, cy - by);
+    });
+  if (!button || fields.length < 2) throw new Error("fixture fields not found");
+  return fields[0].elementId;
 };
 async function press(client: Client, title: string, summary: string) {
   const state = await observe(client);
@@ -676,7 +690,7 @@ try {
 
   // ---------- timeline content, secrets and file modes ----------
   let state = await observe(agentA);
-  const fieldA = field(state.elements, 0);
+  const fieldA = field(state.elements, "A");
   const setValue = await call(agentA, "macos_set_value", {
     observationId: state.observationId,
     elementId: fieldA,
@@ -703,7 +717,7 @@ try {
   state = await observe(agentA);
   const select = await call(agentA, "macos_select_text", {
     observationId: state.observationId,
-    elementId: field(state.elements, 1),
+    elementId: field(state.elements, "B"),
     text: missingCanary,
     summary: "Selects text that is not there",
   });
@@ -1105,7 +1119,7 @@ try {
     const current = await observe(agentA);
     await call(agentA, "macos_set_value", {
       observationId: current.observationId,
-      elementId: field(current.elements, 1),
+      elementId: field(current.elements, "B"),
       text: `retention ${step}`,
       summary: `Retention step ${step}`,
     });

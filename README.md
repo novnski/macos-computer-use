@@ -193,6 +193,12 @@ focus, Space, pointer or view:
 - **Cursor and indicator.** The agent cursor is drawn only above a target window
   the user can see, and every operation runs under the menu-bar indicator. See
   [permissions](docs/features/permissions.md).
+- **Presence and history.** Each session has its own colored cursor labeled with
+  the client's name. The first action of a task on an app shows a short,
+  non-activating notice ("Claude Code is using TextEdit · Stop from the menu bar").
+  Every action is recorded in a local, metadata-only Activity Timeline (menu-bar
+  item), and mutating tools accept a `summary` line for it. The Mac does not
+  idle-sleep while a task is active. See [activity](docs/features/activity.md).
 - **Clicks keep their meaning.** Background clicks no longer add ⌘, and Chromium
   apps receive them through the SkyLight route. See
   [chromium input](docs/features/chromium-input.md).
@@ -209,6 +215,7 @@ focus, Space, pointer or view:
 | `macos_scroll_to`, `macos_menu` | Exact scroll positions and background menu commands (also used for shortcuts) | [AX actions](docs/features/ax-actions.md) |
 | `macos_record` | Window video recording as a verifiable artifact | [lease-video](docs/features/lease-video.md) |
 | `macos_agent_desk` | The private agent display | [agent desk](docs/features/agent-desk.md) |
+| `macos_activity` | This session's own entries in the local activity timeline (read-only, metadata only) | [activity](docs/features/activity.md) |
 
 `macos_permissions` also reports Paste from Other Apps, passive Screen Recording
 evidence (including the Remote Desktop pane), the foreground policy and a
@@ -240,6 +247,7 @@ bun e2e/setup-ui.ts preview
 bun e2e/setup-ui.ts live
 bun e2e/setup-ui.ts chrome
 bun run e2e:target-stop
+bun run e2e:activity   # timeline, per-session cursors, presence, keep-awake (docs/features/activity.md)
 bun e2e/setup-ui.ts consent --installed
 ```
 
