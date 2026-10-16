@@ -6,6 +6,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
 const dir = resolve(root, `artifacts/coherence-${Date.now()}`);
@@ -44,10 +45,7 @@ for (const [name, args] of [
   );
   assert.equal(result.status, 0, `Compile ${name}; see ${dir}`);
 }
-process.env.DESKTOP_USE_APP_PATH = resolve(
-  root,
-  "build/Desktop Use Worker.app",
-);
+process.env.DESKTOP_USE_APP_PATH = await stageTestWorker(root);
 process.env.DESKTOP_USE_SOCKET_PATH = resolve(
   root,
   `build/c-${process.pid}.sock`,

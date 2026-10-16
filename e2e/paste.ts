@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
 const dir = resolve(root, `artifacts/paste-${Date.now()}`);
@@ -36,10 +37,7 @@ for (const [name, args] of [
   );
   assert.equal(result.status, 0, `Compile ${name}; see ${dir}`);
 }
-process.env.DESKTOP_USE_APP_PATH = resolve(
-  root,
-  "build/Desktop Use Worker.app",
-);
+process.env.DESKTOP_USE_APP_PATH = await stageTestWorker(root);
 process.env.DESKTOP_USE_SOCKET_PATH = resolve(
   root,
   `build/p-${process.pid}.sock`,

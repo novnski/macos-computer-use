@@ -11,6 +11,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { chromium } from "playwright-core";
 import { BrowserAPI, endBrowserTask } from "../src/browser.js";
 import type { Output } from "../src/cua.js";
+import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const artifacts = resolve(
@@ -21,10 +22,7 @@ await mkdir(artifacts, { recursive: true });
 await mkdir(resolve(artifacts, "profile/NativeMessagingHosts"), {
   recursive: true,
 });
-process.env.DESKTOP_USE_APP_PATH = resolve(
-  root,
-  "build/Desktop Use Worker.app",
-);
+process.env.DESKTOP_USE_APP_PATH = await stageTestWorker(root);
 process.env.DESKTOP_USE_SOCKET_PATH = resolve(
   root,
   `build/b-${process.pid}.sock`,
