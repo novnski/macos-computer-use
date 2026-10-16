@@ -27,6 +27,15 @@ final class Consent: NSObject {
         return URL(fileURLWithPath: arguments[index + 1]).standardizedFileURL.path != URL(fileURLWithPath: defaultSocket).standardizedFileURL.path
     }()
     static let fixturePrefixes = ["dev.novnski.macos-computer-use.fixture", "dev.novnski.macos-computer-use.setup-preview"]
+    /// A test worker never shows a prompt or the Apps view on the user's screen: the window is
+    /// fully transparent and lets the pointer through, and stays reachable through Accessibility,
+    /// where the suite answers it. Pressing it needs Accessibility, which can drive any app anyway.
+    static func hideFromScreenInTests(_ window: NSWindow) {
+        guard testMode else { return }
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        window.hasShadow = false
+    }
     /// The persistent defaults domain holding Always/Deny choices, tiers and settings. A test worker
     /// keeps its own so suites never touch the user's choices.
     let domain = Consent.workerBundle + (Consent.testMode ? ".e2e" : "")
