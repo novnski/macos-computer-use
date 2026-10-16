@@ -102,7 +102,8 @@ server.registerTool(
     }),
     annotations: mutation,
   },
-  ({ code, timeout_ms }) => runtime.evaluate(code, timeout_ms),
+  ({ code, timeout_ms }, ctx) =>
+    runtime.evaluate(code, timeout_ms, ctx.mcpReq.signal),
 );
 server.registerTool(
   "js_reset",
@@ -188,6 +189,12 @@ server.registerTool(
       app,
       limit: z.number().int().min(1).max(2000).default(500),
       depth: z.number().int().min(1).max(30).default(14),
+      includeMenuBar: z
+        .boolean()
+        .default(false)
+        .describe(
+          "Include the app's menu bar in the accessibility tree. Omitted by default to keep unrelated menu content out of observations.",
+        ),
       includeScreenshot: z.boolean().default(false),
       includeBlockers: z.boolean().default(false),
       windowId: z.number().int().positive().optional(),
