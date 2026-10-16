@@ -61,6 +61,7 @@ const hideKey = "macos-computer-use-recording";
 // The same sheet paints password inputs as solid boxes, so no frame shows their characters.
 const recordingRule = `[data-macos-computer-use-cursor]{visibility:hidden!important}${passwordRule}`;
 const hideCursor = `(() => { const key = Symbol.for(${JSON.stringify(hideKey)}); if (document[key]) return true; const rule = ${JSON.stringify(recordingRule)}; try { const sheet = new CSSStyleSheet(); sheet.replaceSync(rule); document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]; document[key] = sheet; } catch { const style = document.createElement("style"); style.textContent = rule; (document.head || document.documentElement).appendChild(style); document[key] = style; } return true; })()`;
+const painted = `new Promise((resolve) => { let done = false; const finish = () => { if (!done) { done = true; resolve(true); } }; requestAnimationFrame(() => requestAnimationFrame(finish)); setTimeout(finish, 300); })`;
 const showCursor = `(() => { const key = Symbol.for(${JSON.stringify(hideKey)}); const item = document[key]; if (!item) return true; if (item instanceof CSSStyleSheet) document.adoptedStyleSheets = document.adoptedStyleSheets.filter((sheet) => sheet !== item); else item.remove(); delete document[key]; return true; })()`;
 
 const maxFrames = 1200;
@@ -232,6 +233,14 @@ export class TabRecording {
       session.cursorHidden =
         !hidden.exceptionDetails &&
         (hidden.result as { value?: unknown })?.value === true;
+      // The screencast's first frame is the last composited one: wait until the sheet (cursor and
+      // password inputs) has been painted, or 300 ms in a background tab that paints nothing
+      // (docs/features/capture-privacy.md, item 29).
+      await client.send("Runtime.evaluate", {
+        expression: painted,
+        awaitPromise: true,
+        returnByValue: true,
+      });
       await client.send("Page.startScreencast", {
         format: "png",
         maxWidth,
