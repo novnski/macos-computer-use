@@ -11,10 +11,21 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { chromium } from "playwright-core";
+import { foregroundSkipReason, foregroundTests } from "./focus-guard.js";
 import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const dir = resolve(root, `artifacts/target-stop-${Date.now()}`);
+if (!foregroundTests) {
+  // A visible Chrome window and the menu-bar Stop take the user's focus.
+  await mkdir(dir, { recursive: true });
+  await writeFile(
+    resolve(dir, "result.json"),
+    JSON.stringify({ outcome: "skipped", reason: foregroundSkipReason }),
+  );
+  console.log(`target-stop E2E ${foregroundSkipReason}`);
+  process.exit(0);
+}
 await mkdir(resolve(dir, "profile/NativeMessagingHosts"), { recursive: true });
 // Unix-domain socket paths must fit sockaddr_un.sun_path (104 bytes on macOS).
 const socket = resolve(root, `build/s-${process.pid}.sock`);
