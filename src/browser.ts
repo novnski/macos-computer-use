@@ -13,6 +13,7 @@ import {
 } from "playwright-core";
 import WebSocket from "ws";
 import { capabilities, TabSurfaces } from "./browser-surfaces.js";
+import { BrowserTransfers } from "./browser-transfers.js";
 import type { Output } from "./cua.js";
 
 type Endpoint = {
@@ -22,6 +23,7 @@ type Endpoint = {
   port: number;
   token: string;
   name: string;
+  protocolVersion?: number;
 };
 type TabInfo = {
   id: string;
@@ -171,7 +173,12 @@ function playwrightGuard(
   permit: () => void,
   scope?: CellScope,
   extra?: (owner: object, key: PropertyKey) => unknown,
-  intercept?: (key: PropertyKey, action: () => unknown) => unknown,
+  intercept?: (
+    key: PropertyKey,
+    action: () => unknown,
+    args: unknown[],
+    owner: object,
+  ) => unknown,
 ) {
   const proxies = new WeakMap<object, object>();
   const originals = new WeakMap<object, object>();
@@ -284,7 +291,7 @@ function playwrightGuard(
             return value;
           }),
         );
-      const result = intercept ? intercept(key, invoke) : invoke();
+      const result = intercept ? intercept(key, invoke, args, owner) : invoke();
       return result instanceof Promise
         ? result.then((value) => wrap(value))
         : wrap(result);
@@ -300,6 +307,7 @@ class BrowserTab {
   private connection?: Connection;
   private connecting?: Promise<Connection>;
   private readonly surfaces: TabSurfaces;
+  private readonly transfers: BrowserTransfers;
   readonly clipboard: TabSurfaces["clipboard"];
   readonly dev: TabSurfaces["dev"];
   readonly cua: TabSurfaces["cua"];
@@ -314,9 +322,20 @@ class BrowserTab {
       method: string,
       params: Record<string, unknown>,
     ) => Promise<unknown>,
+    transferEndpoint: () => Promise<Endpoint>,
     private readonly scope?: CellScope,
   ) {
     this.id = info.id;
+    this.transfers = new BrowserTransfers(
+      transferEndpoint,
+      info.id,
+      taskId,
+      () => this.permit(),
+      () => {
+        if (!this.connection) throw new Error("Tab is disconnected");
+        return this.connection.page;
+      },
+    );
     this.surfaces = new TabSurfaces(
       (run) => this.guard(run),
       control,
@@ -337,8 +356,29 @@ class BrowserTab {
           ? (options?: { timeoutMs?: number }) =>
               this.surfaces.downloadLocator(owner as Locator, options)
           : undefined,
-      (key, action) => {
+      (key, action, args, owner) => {
         const page = this.connection?.page;
+        // The explicit download wait owns completion because the captured response cannot
+        // commit a navigation, including when a server leaves its response unfinished.
+        if (
+          page &&
+          this.transfers.pending() &&
+          ["click", "dblclick", "tap", "press"].includes(String(key)) &&
+          owner !== page.mouse &&
+          owner !== page.keyboard &&
+          owner !== page.touchscreen
+        ) {
+          const optionIndex =
+            typeof args[0] === "string"
+              ? key === "press" && typeof args[1] === "string"
+                ? 2
+                : 1
+              : 0;
+          args[optionIndex] = {
+            ...(args[optionIndex] as Record<string, unknown> | undefined),
+            noWaitAfter: true,
+          };
+        }
         const actions = new Set([
           "click",
           "dblclick",
@@ -356,9 +396,21 @@ class BrowserTab {
           "goForward",
           "evaluate",
           "evaluateHandle",
+          "evaluateAll",
+          "dispatchEvent",
+          "tap",
+          "hover",
+          "focus",
+          "insertText",
+          "down",
+          "up",
+          "move",
+          "wheel",
+          "setInputFiles",
+          "setFiles",
         ]);
         return page && typeof key === "string" && actions.has(key)
-          ? this.dialogAware(page, action)
+          ? this.transfers.ready().then(() => this.dialogAware(page, action))
           : action();
       },
     );
@@ -374,6 +426,44 @@ class BrowserTab {
             "The tab's browser connection was interrupted (pause or browser helper restart). Call a tab method such as await tab.getAXState() to reconnect, then use tab.playwright again; locators created earlier stay closed and nothing is replayed.",
           );
         const page = connection.page;
+        if (key === "waitForEvent")
+          return guard.method(
+            (event, options) =>
+              event === "download"
+                ? this.transfers.wait(
+                    (options ?? {}) as { timeout?: number; timeoutMs?: number },
+                  )
+                : page.waitForEvent(
+                    event as "filechooser",
+                    options as { timeout?: number },
+                  ),
+            page,
+            key,
+          );
+        if (
+          [
+            "on",
+            "once",
+            "addListener",
+            "prependListener",
+            "prependOnceListener",
+          ].includes(String(key))
+        )
+          return guard.method(
+            (event, listener) => {
+              if (event === "download")
+                throw new Error(
+                  "Use an awaited tab.playwright.waitForEvent('download') before the triggering action; persistent download listeners are not supported",
+                );
+              return (Reflect.get(page, key, page) as Callback).call(
+                page,
+                event,
+                listener,
+              );
+            },
+            page,
+            key,
+          );
         if (key === "domSnapshot")
           return guard.method(
             async () =>
@@ -483,6 +573,10 @@ class BrowserTab {
     try {
       this.connection = await this.connecting;
       this.surfaces.bind(this.connection.page);
+      this.connection.page.on("close", () => this.transfers.interrupt());
+      this.connection.browser.on("disconnected", () =>
+        this.transfers.interrupt(),
+      );
     } catch (error) {
       throw new Error(
         `Browser tab is not reachable: ${error instanceof Error ? error.message : String(error)}`,
@@ -518,6 +612,7 @@ class BrowserTab {
     const session = await this.session();
     // Reconnecting waits; the cell may have returned (or failed) meanwhile.
     this.permit();
+    await this.transfers.ready();
     try {
       return await this.dialogAware(session.page, () => run(session));
     } catch (error) {
@@ -681,6 +776,7 @@ class BrowserTab {
           const element = await this.element(session, target);
           try {
             await element.click({
+              noWaitAfter: this.transfers.pending(),
               button,
               clickCount: options.clickCount,
               delay: options.durationMs,
@@ -1145,6 +1241,7 @@ export class BrowserAPI {
           this.permit();
           return rpc(endpoint, method, params, info.id);
         },
+        () => this.endpoint(info.browserId),
         this.scope,
       );
       this.tabs.set(key, tab);

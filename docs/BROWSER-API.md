@@ -33,8 +33,72 @@ The existing shared AX/input methods remain. Additional methods include
 
 Media helpers save bounded resource bytes below `DESKTOP_USE_ARTIFACT_DIR`, or
 `artifacts/downloads` in the server's working directory. They emit the saved
-path. This is distinct from the browser-native download event flow; that flow
-and file chooser uploads require additional transport validation.
+path. They fetch a selected resource; download waits below capture the original
+browser response, including POST bodies and browser authentication.
+
+## Uploads and downloads
+
+Arm a file chooser before the action that opens it:
+
+```js
+var opening = tab.playwright.waitForEvent("filechooser");
+await tab.playwright.getByRole("button", {name: "Choose files"}).click();
+var chooser = await opening;
+nodeRepl.write(chooser.isMultiple());
+await chooser.setFiles(["/absolute/path/report.csv", "/absolute/path/image.png"]);
+```
+
+`locator.setInputFiles(...)` also works, including `[]` to clear the selection.
+References from a prior navigation are stale. Large encoded CDP requests are
+transferred in bounded native-message chunks (80 MiB encoded-request limit);
+an error keeps its CDP session identity instead of crashing the client.
+
+For a download, await both the triggering action and the explicit download wait
+inside the same cell:
+
+```js
+var incoming = tab.playwright.waitForEvent("download", {timeout: 30000});
+await tab.playwright.getByRole("button", {name: "Export"}).click();
+var download = await incoming;
+nodeRepl.write(await download.path());
+// Optional: await download.saveAs("/absolute/path/export.csv");
+```
+
+The wait completes after the entire file has been saved and its byte count and
+SHA-256 verified. `url()`, `suggestedFilename()`, `path()`, `saveAs()`,
+`createReadStream()`, `failure()`, `delete()` and `page()` are available.
+`failure()` is `null` for a completed result; `cancel()` then has no work to do.
+Files persist after the browser connection closes. Each gets its own private
+directory below `DESKTOP_USE_ARTIFACT_DIR` or `artifacts/downloads`, alongside
+`.download.json` provenance. Filenames cannot escape that directory.
+
+The collector handles HTTP(S) attachment/octet-stream/ZIP responses, links with
+`download`, and same-origin Blob links, including script-created detached links.
+It consumes the original response once, preserving cookies, POST data and
+redirects. Blob bytes are read in the originating frame. It does not refetch a
+download request or change Chrome's global download directory/behavior.
+The Blob hook temporarily connects detached download anchors invisibly, dispatches
+their real click once, and restores the page's existing click implementation.
+
+Downloads are limited to 64 MiB. Timeouts are 1–120,000 ms (default 30,000);
+`timeoutMs` is accepted too. A tab has one download owner at a time. Different
+tabs can download the same URL independently. Timeout, reset, disconnect and Stop
+cancel owned interception/streams; failed or incomplete files are never published.
+The explicit download wait controls completion, so its click/key action does not
+also wait for a navigation to commit. A stalled navigation is stopped only in the
+leased tab. After an uncertain result, observe before deciding what to do.
+
+Existing Playwright request routes conflict with collection and cause an explicit
+`download_route_conflict`; remove those routes first. Persistent `on("download")`
+listeners and download predicates are unsupported; use the awaited pattern above.
+Small `data:` links are supported up to a 65,536-character URL; use Blob URLs for
+larger in-memory files. Cross-process iframe downloads, browser-managed Save As
+dialogs and arbitrary non-link Blob navigation are not certified. These are
+independent local artifacts, not Chrome download-shelf handles.
+
+Reload the extension after upgrading. Transfer protocol 2 is required; an older
+loaded extension returns `extension_update_required` before a new collection or
+large payload is dispatched.
 
 ## Dialogs
 

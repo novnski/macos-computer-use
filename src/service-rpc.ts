@@ -327,7 +327,12 @@ export class ServiceClient {
     const item = this.pending.get(message.id);
     this.pending.delete(message.id);
     if (message.error) item?.reject(new Error(message.error));
-    else item?.resolve(this.decode(message.value ?? { tag: "undefined" }));
+    else
+      item?.resolve(
+        this.decode(
+          message.value === undefined ? { tag: "undefined" } : message.value,
+        ),
+      );
   }
   async callback(message: CallbackCall) {
     const entry = this.callbacks.get(message.callbackId);

@@ -71,6 +71,33 @@ screenshot when permission exists; clean client/server/worker shutdown.
 - Exercise real AppKit paste with formatting, delayed handling, no handling,
   asynchronous UI changes, concurrent replacement, disconnect and worker crash.
 
+## Browser transfer cases (planned before implementation)
+
+- Test browsers must use a fresh project-local profile, `--use-mock-keychain` and
+  `--password-store=basic`, with managed Playwright startup and bounded cleanup.
+  Never grant a Keychain prompt or use an existing user's browser profile.
+- Exercise the real intercepted file chooser, multiple files, escaped/Unicode
+  names, clearing selection, navigation/stale handles, and actual multipart bytes.
+- Download original tab responses, including authenticated POST and redirects;
+  never re-fetch a mutation or change browser-wide download behavior. Cover Blob
+  links and `download` attributes as well as Content-Disposition attachments.
+- Give each tab one exclusive download lease; scope data/events to its exact
+  owner. Concurrent tabs, including identical URLs, must remain independent.
+- Bound bytes, time and chunk messages. Reject partial/failed/oversized bodies;
+  publish only a complete file via atomic rename, with safe filenames and hashes.
+- A timeout, Stop, reset, disconnect, closed tab or exception must release owned
+  interception/streams and settle waiters. No automatic replay or leftover pause.
+- Do not disrupt a pre-existing Playwright request route: refuse conflicting
+  interception explicitly. The download collector uses public debugger domains
+  and existing extension permissions, not Chrome's global Downloads configuration.
+- Large Playwright upload payloads must cross Chrome's 1 MiB native-message limit
+  in ordered, bounded chunks. Reject missing, duplicate, mismatched or expired
+  assemblies before dispatch; a completed assembly can dispatch only once. Drop
+  partial assemblies on disconnect/Stop. Preserve CDP session IDs on errors so a
+  rejected payload cannot crash the client or be mistaken for another request.
+- Preserve explicit `null` results across the evaluator/service bridge in both
+  directions, including browser callbacks and `Download.failure()`.
+
 ## Parity closure regression cases (before implementation)
 
 - A synchronous throw, rejected top-level await, syntax error, or native error must

@@ -4,6 +4,77 @@ These entries supplement the frozen 220-feature ledger. They describe independen
 code and live checks performed on 2026-10-16, not changes to the reference binaries.
 Commands run from the repository root and produce repeatable local artifacts.
 
+## F-TRANSFERS: browser files and prompt-free test startup
+
+The pinned reference's `js-kernel-host-Biytnb6r.js` contains file chooser wait/set
+handlers around 8420/8530 and response/Blob download leases around 13580–13675.
+These establish explicit waits, per-tab ownership and completion before path
+delivery. The independent implementation uses public `chrome.debugger`, Fetch/IO,
+Runtime and DOM APIs with the existing extension permissions. It never imports
+the reference runtime or asks for Chrome's global `downloads` permission.
+
+The initial real probe confirmed that Chrome emits `Page.downloadWillBegin` and
+`Page.downloadProgress`, but the existing Playwright connection deliberately left
+browser-wide download defaults untouched and could not deliver a usable file path.
+The new collector captures the original tab response in chunks, preserving POST
+and authentication without a second request, or reads an explicitly clicked Blob
+in its originating frame. One connection owns each tab's lease. Artifacts publish
+by atomic rename only after byte count and SHA-256 readback; errors, interruption
+and size limits cannot publish partial files. See [the API contract](../BROWSER-API.md#uploads-and-downloads)
+for supported methods and remaining boundaries.
+
+Real multipart testing found a separate upload bug: Playwright's inline file
+payload exceeded the native host's single-message limit, and the resulting error
+lost its CDP session ID and crashed Playwright. The host now sends ordered 384 KiB
+raw chunks, and the extension validates/reassembles each request once before
+dispatch. Partial assemblies expire and are dropped on disconnect/Stop. Error
+responses retain their session ID. Chrome documents the
+[1 MiB host-to-extension limit](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging);
+the response collector uses [Fetch response streams](https://chromedevtools.github.io/devtools-protocol/tot/Fetch/#method-takeResponseBodyAsStream)
+and [bounded IO reads](https://chromedevtools.github.io/devtools-protocol/tot/IO/#method-read).
+
+Two other integration defects were caught and fixed: explicit `null` was lost
+across both directions of the object RPC, and the collector's read-only download
+metadata could not be encoded outside its execution scope. Real browser results,
+callbacks and Download methods now preserve their expected values.
+
+Tests use managed Playwright headless startup with explicit `--use-mock-keychain`
+and `--password-store=basic`, a new project-local profile and project-local files.
+A previous raw Chrome launch omitted those defaults and triggered a macOS
+Chromium Safe Storage prompt. That probe was stopped, no prompt was approved,
+and the unsafe launch approach was replaced. Tests inspect the actual process
+arguments. The fixture controller restores default download behavior only in its
+own new browser, preventing Playwright's test-launch configuration from masking
+product gaps. The normal user's browser configuration is not changed.
+
+Repeat with `bun run build && bun run check && bun run e2e:transfers`.
+The first complete transfer run, `artifacts/transfers-1792148790599/result.json`,
+passed 29 checks: real chooser/multipart bytes, Unicode/quoted names, a 3 MiB
+binary, stale/cleared inputs, GET/redirect/authenticated POST, download attributes,
+unsafe names, ordinary/detached Blobs, exact hook restoration, simultaneous same
+URLs, partial/oversized/hung failures, timeout/reset recovery and route conflicts.
+The final run `artifacts/transfers-1792149443861/result.json` passed 39 checks,
+adding runtime bundle hashes, `saveAs`, competing owners of one tab, MCP disconnect
+while another owner remains, the actual worker **Stop using Google Chrome for
+Testing** menu action, interrupted transfer cleanup, and a fresh task downloading
+after Stop. Ownership is checked before attachment/page preparation so a competing
+collector cannot stall behind the active navigation. All test processes were
+closed and the isolated worker stopped after its owners ended.
+
+The runtime suite passed 39 records in
+`artifacts/runtime-1792149588715/result.json`. The existing browser regression
+suite passed in `artifacts/browser-2026-10-16T11-21-09-470Z/result.json`, including
+all six execution/callback guard groups, actual Pause/Resume, native-host crash,
+reconnection and reuse of an existing tab binding. That suite now also defaults
+to headless mode and an isolated native worker; `DESKTOP_USE_E2E_HEADED=1` opts
+into its visible browser. Neither suite pauses the user's normal worker.
+
+Earlier failed runs are retained as diagnostic evidence: 1792147736349 records
+the oversized native message/client crash, 1792147944142 exposed the lost null,
+1792148073784 exposed detached Blob handling and synchronous metadata,
+1792148351712 exposed stalled navigation completion, and 1792149300711 exposed
+late ownership checking. Their failures are not counted as passing verification.
+
 ## F-PASTE: consumption, settling and clipboard ownership
 
 Reference functions `1001c3480` (lazy provider delivery acknowledgment, D07) and

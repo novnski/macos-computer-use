@@ -95,6 +95,11 @@ mechanism.
 
 Browser objects also expose tabs/user collections, history, session naming,
 clipboard, DOM and coordinate APIs, dialogs, logs, and capability discovery.
+File chooser uploads support multiple local files. Explicit download waits collect
+the selected tab's original response or Blob into a verified local artifact, with
+task ownership, bounded cancellation and no browser-wide download settings change.
+Reload an already loaded extension after upgrading to enable transfer protocol 2;
+older loaded versions refuse new transfers explicitly.
 See [browser and execution APIs](docs/BROWSER-API.md) for the contracts and
 provider limits. The JavaScript evaluator and computer-use bindings now run in
 separate processes. Calls already issued through the bridge settle before the
@@ -171,6 +176,7 @@ bun e2e/gateway.ts
 bun e2e/executor.ts
 bun run e2e:browser
 bun run e2e:surfaces
+bun run e2e:transfers
 bun e2e/lifecycle.ts
 bun e2e/setup-ui.ts preview
 bun e2e/setup-ui.ts live
@@ -190,6 +196,14 @@ it refuses to stop a worker with active tasks.
 Run the UI and fixture suites sequentially: their test controllers share setup
 windows, status menus and the fixture identity. The explicit concurrency suites
 create separate task owners and verify their isolation.
+
+The transfer suite uses a fresh headless Chrome profile with explicit
+`--use-mock-keychain` and `--password-store=basic` flags. It verifies the running
+process arguments and keeps downloads inside its artifact directory. Its Stop
+check uses the isolated worker's existing status menu; it never requests new OS
+permissions or Keychain access.
+The browser regression suite also defaults to headless mode and an isolated
+worker; use `DESKTOP_USE_E2E_HEADED=1 bun run e2e:browser` for a visible run.
 
 `bun e2e/paste.ts` exercises rich paste, lazy data requests, delayed handling,
 clipboard ownership, timeouts, disconnect and isolated worker crash recovery.

@@ -1,12 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import {
-  copyFile,
-  mkdir,
-  readdir,
-  readFile,
-  writeFile,
-} from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
@@ -17,7 +11,6 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { chromium } from "playwright-core";
 import { BrowserAPI, endBrowserTask } from "../src/browser.js";
 import type { Output } from "../src/cua.js";
-import { NativeWorker } from "../src/native.js";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const artifacts = resolve(
@@ -28,15 +21,38 @@ await mkdir(artifacts, { recursive: true });
 await mkdir(resolve(artifacts, "profile/NativeMessagingHosts"), {
   recursive: true,
 });
-await copyFile(
-  resolve(
-    homedir(),
-    "Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.novnski.desktop_use.json",
+process.env.DESKTOP_USE_APP_PATH = resolve(
+  root,
+  "build/Desktop Use Worker.app",
+);
+process.env.DESKTOP_USE_SOCKET_PATH = resolve(
+  root,
+  `build/b-${process.pid}.sock`,
+);
+process.env.DESKTOP_USE_WORKER_MODE = "daemon";
+const { NativeWorker, queryWorker } = await import("../src/native.js");
+const manifest = JSON.parse(
+  await readFile(
+    resolve(
+      homedir(),
+      "Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.novnski.desktop_use.json",
+    ),
+    "utf8",
   ),
+);
+const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+const launcher = resolve(artifacts, "host");
+await writeFile(
+  launcher,
+  `#!/bin/sh\nexport DESKTOP_USE_SOCKET_PATH=${quote(process.env.DESKTOP_USE_SOCKET_PATH)}\nexport DESKTOP_USE_APP_PATH=${quote(process.env.DESKTOP_USE_APP_PATH)}\nexec ${quote(process.execPath)} ${quote(resolve(root, "dist/browser-host.js"))} "$@"\n`,
+);
+await chmod(launcher, 0o700);
+await writeFile(
   resolve(
     artifacts,
     "profile/NativeMessagingHosts/dev.novnski.desktop_use.json",
   ),
+  JSON.stringify({ ...manifest, path: launcher }),
 );
 const fixtureServer = createServer((request, response) => {
   response.setHeader("content-type", "text/html");
@@ -66,10 +82,12 @@ const executable = resolve(
 const context = await chromium.launchPersistentContext(
   resolve(artifacts, "profile"),
   {
-    headless: false,
+    headless: process.env.DESKTOP_USE_E2E_HEADED !== "1",
     executablePath: executable,
     viewport: null,
     args: [
+      "--use-mock-keychain",
+      "--password-store=basic",
       `--disable-extensions-except=${resolve(root, "dist/extension")}`,
       `--load-extension=${resolve(root, "dist/extension")}`,
     ],
@@ -597,6 +615,7 @@ try {
   await mcp?.close().catch(() => {});
   await endBrowserTask();
   await context.close();
+  await queryWorker("shutdown_if_idle").catch(() => {});
   fixture.stop();
   await writeFile(
     resolve(artifacts, "result.json"),

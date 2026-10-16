@@ -8,12 +8,27 @@ import {
   updateCursor,
 } from "./activity";
 import {
+  dropNativeChunks,
+  type NativePacket,
+  receiveNativePacket,
+} from "./native-transport";
+import {
   applyViewport,
   forgetSurface,
   recordEvent,
   runtimeContexts,
   surfaceCommand,
 } from "./surfaces";
+import {
+  armDownload,
+  cancelClientDownloads,
+  cancelDownload,
+  cancelTabDownload,
+  cancelTaskDownloads,
+  downloadEvent,
+  readDownload,
+  routingCommand,
+} from "./transfers";
 
 type Packet = {
   id?: number;
@@ -59,7 +74,9 @@ async function sendTrackedCommand(
   assertClientActive(clientId);
   const releasing = params.type === "keyUp" || params.type === "mouseReleased";
   if (!releasing) rememberInput(clientId, debuggee, method, params);
-  const result = await chrome.debugger.sendCommand(debuggee, method, params);
+  const result = await routingCommand(debuggee, clientId, method, () =>
+    chrome.debugger.sendCommand(debuggee, method, params),
+  );
   if (releasing) rememberInput(clientId, debuggee, method, params);
   return result;
 }
@@ -233,8 +250,10 @@ async function attach(tab: chrome.tabs.Tab, clientId: string) {
   return `tab-${tab.id}`;
 }
 async function detachClient(clientId: string) {
+  dropNativeChunks(clientId);
   const taskId = tasks.get(clientId);
   tasks.delete(clientId);
+  await cancelClientDownloads(clientId);
   await releaseHeldInput(clientId);
   for (const key of deliveredContexts.keys())
     if (key.startsWith(`${clientId}:`)) deliveredContexts.delete(key);
@@ -264,9 +283,12 @@ async function command(clientId: string, message: Packet): Promise<unknown> {
   if (
     taskId &&
     stoppedTasks.has(taskId) &&
-    !["DesktopUse.endTask", "DesktopUse.listTabs", "Browser.close"].includes(
-      message.method ?? "",
-    )
+    ![
+      "DesktopUse.endTask",
+      "DesktopUse.listTabs",
+      "DesktopUse.downloadCancel",
+      "Browser.close",
+    ].includes(message.method ?? "")
   )
     throw new Error(
       "app_stopped_by_user: The user stopped this browser task; no command was sent.",
@@ -457,9 +479,39 @@ async function command(clientId: string, message: Packet): Promise<unknown> {
       );
     }
     case "DesktopUse.endTask":
+      if (taskId) await cancelTaskDownloads(taskId);
       await endTask(tasks.get(clientId) ?? clientId);
       if (taskId) stoppedTasks.delete(taskId);
       return {};
+    case "DesktopUse.downloadArm": {
+      const tabId = Number(params.tabId);
+      if (!scopes.get(clientId)?.has(tabId))
+        throw new Error("Tab outside selected scope");
+      return armDownload(
+        tabId,
+        clientId,
+        tasks.get(clientId) ?? clientId,
+        Number(params.timeoutMs ?? 30000),
+        (method, data) => emit(clientId, { method, params: data }),
+        async () => {
+          await attach(await chrome.tabs.get(tabId), clientId);
+          assertClientActive(clientId);
+        },
+      );
+    }
+    case "DesktopUse.downloadRead": {
+      const tabId = Number(params.tabId);
+      if (!scopes.get(clientId)?.has(tabId))
+        throw new Error("Tab outside selected scope");
+      return readDownload(tabId, clientId, String(params.id));
+    }
+    case "DesktopUse.downloadCancel": {
+      const tabId = Number(params.tabId);
+      if (!scopes.get(clientId)?.has(tabId))
+        throw new Error("Tab outside selected scope");
+      await cancelDownload(tabId, clientId);
+      return {};
+    }
     case "DesktopUse.markTab": {
       const tabId = Number(params.tabId);
       if (!scopes.get(clientId)?.has(tabId))
@@ -522,80 +574,80 @@ async function connect() {
     port = connection;
     // A missing host can disconnect immediately. Install both listeners before
     // yielding or sending hello, otherwise Retry can retain a dead port forever.
-    connection.onMessage.addListener(
-      (packet: {
-        type: string;
-        clientId: string;
-        message?: Packet;
-        tabId?: number;
-        taskId?: string;
-        taskIds?: string[];
-      }) => {
-        if (packet.type === "operator_stop") {
-          if (packet.taskIds) {
-            const affected = new Set(packet.taskIds);
-            for (const task of affected) stoppedTasks.add(task);
-            // Drop only these clients. A tab shared with another task keeps its
-            // debugger attachment, and newly started tasks are not blacklisted.
-            void (async () => {
-              const ids = [...tasks]
-                .filter(([, task]) => affected.has(task))
-                .map(([id]) => id);
-              await Promise.all(ids.map((id) => detachClient(id)));
-              await Promise.all([...affected].map((task) => endTask(task)));
-            })();
-            return;
-          }
-          const pausedClients = [...tasks.keys()];
-          const pausedTasks = [...new Set(tasks.values())];
-          // Refuse commands already awaiting preparation, before async release.
-          tasks.clear();
-          void Promise.all(pausedClients.map(releaseHeldInput))
-            .then(() => Promise.all(pausedTasks.map((task) => endTask(task))))
-            .finally(() => {
-              for (const id of attached.keys())
-                void chrome.debugger.detach({ tabId: id }).catch(() => {});
-              attached.clear();
-            });
+    connection.onMessage.addListener((incoming: NativePacket) => {
+      const packet = receiveNativePacket(incoming, (failed, message) =>
+        emit(failed.clientId, {
+          id: failed.messageId,
+          sessionId: failed.sessionId,
+          error: { code: -32000, message },
+        }),
+      );
+      if (!packet) return;
+      if (packet.type === "operator_stop") {
+        if (packet.taskIds) {
+          const affected = new Set(packet.taskIds);
+          for (const task of affected) stoppedTasks.add(task);
+          // Drop only these clients. A tab shared with another task keeps its
+          // debugger attachment, and newly started tasks are not blacklisted.
+          void (async () => {
+            const ids = [...tasks]
+              .filter(([, task]) => affected.has(task))
+              .map(([id]) => id);
+            await Promise.all(ids.map((id) => detachClient(id)));
+            await Promise.all([...affected].map((task) => endTask(task)));
+          })();
           return;
         }
-        if (packet.type === "ready") {
-          retryDelay = 2000;
-          void chrome.storage.session.set({ connected: true, error: null });
-          void chrome.action.setBadgeText({ text: "ON" });
-          return;
-        }
-        if (packet.type === "scope") {
-          scopes.set(
-            packet.clientId,
-            new Set(packet.tabId === undefined ? [] : [packet.tabId]),
-          );
-          tasks.set(packet.clientId, packet.taskId ?? packet.clientId);
-          return;
-        }
-        if (packet.type === "disconnect") {
-          void detachClient(packet.clientId);
-          return;
-        }
-        if (packet.type !== "cdp" || !packet.message) return;
-        const message = packet.message;
-        void command(packet.clientId, message).then(
-          (result) =>
-            emit(packet.clientId, {
-              id: message.id,
-              sessionId: message.sessionId,
-              result: result ?? {},
-            }),
-          (error) =>
-            emit(packet.clientId, {
-              id: message.id,
-              sessionId: message.sessionId,
-              error: { code: -32000, message: String(error) },
-            }),
+        const pausedClients = [...tasks.keys()];
+        const pausedTasks = [...new Set(tasks.values())];
+        // Refuse commands already awaiting preparation, before async release.
+        tasks.clear();
+        void Promise.all(pausedClients.map(releaseHeldInput))
+          .then(() => Promise.all(pausedTasks.map((task) => endTask(task))))
+          .finally(() => {
+            for (const id of attached.keys())
+              void chrome.debugger.detach({ tabId: id }).catch(() => {});
+            attached.clear();
+          });
+        return;
+      }
+      if (packet.type === "ready") {
+        retryDelay = 2000;
+        void chrome.storage.session.set({ connected: true, error: null });
+        void chrome.action.setBadgeText({ text: "ON" });
+        return;
+      }
+      if (packet.type === "scope") {
+        scopes.set(
+          packet.clientId,
+          new Set(packet.tabId === undefined ? [] : [packet.tabId]),
         );
-      },
-    );
+        tasks.set(packet.clientId, packet.taskId ?? packet.clientId);
+        return;
+      }
+      if (packet.type === "disconnect") {
+        void detachClient(packet.clientId);
+        return;
+      }
+      if (packet.type !== "cdp" || !packet.message) return;
+      const message = packet.message;
+      void command(packet.clientId, message).then(
+        (result) =>
+          emit(packet.clientId, {
+            id: message.id,
+            sessionId: message.sessionId,
+            result: result ?? {},
+          }),
+        (error) =>
+          emit(packet.clientId, {
+            id: message.id,
+            sessionId: message.sessionId,
+            error: { code: -32000, message: String(error) },
+          }),
+      );
+    });
     connection.onDisconnect.addListener(() => {
+      dropNativeChunks();
       const error = chrome.runtime.lastError?.message;
       console.warn("Native host disconnected", error);
       void chrome.storage.session.set({
@@ -628,6 +680,7 @@ async function connect() {
     });
     connection.postMessage({
       type: "hello",
+      protocolVersion: 2,
       instanceId,
       name: "Chrome",
       userAgent: navigator.userAgent,
@@ -654,6 +707,8 @@ chrome.runtime.onStartup.addListener(() => void connect());
 chrome.runtime.onInstalled.addListener(() => void connect());
 chrome.debugger.onEvent.addListener((source, method, params) => {
   if (source.tabId === undefined) return;
+  if (downloadEvent(source, method, (params ?? {}) as Record<string, unknown>))
+    return;
   recordEvent(
     source.tabId,
     method,
@@ -675,6 +730,7 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
 });
 chrome.debugger.onDetach.addListener((source, reason) => {
   if (source.tabId === undefined) return;
+  void cancelTabDownload(source.tabId);
   for (const clientId of attached.get(source.tabId) ?? [])
     emit(clientId, {
       method: "Target.detachedFromTarget",
@@ -702,6 +758,7 @@ chrome.tabs.onUpdated.addListener((id, change, tab) => {
   }
 });
 chrome.tabs.onRemoved.addListener((id) => {
+  void cancelTabDownload(id);
   forgetSurface(id);
   forgetTab(id);
   for (const clientId of clients)

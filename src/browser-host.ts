@@ -20,6 +20,7 @@ const clipboardRequests = new Map<
 >();
 let buffered = Buffer.alloc(0);
 let registered = false;
+let protocolVersion = 1;
 const native = new NativeWorker();
 let checkingPause = false;
 let wasPaused = false;
@@ -84,8 +85,40 @@ const pauseMonitor = setInterval(() => {
 pauseMonitor.unref();
 function send(packet: unknown) {
   const data = Buffer.from(JSON.stringify(packet));
-  if (data.length > 1024 * 1024)
-    throw new Error("Native message exceeds Chrome's 1 MiB outbound limit");
+  if (data.length > 1024 * 1024) {
+    if (protocolVersion < 2)
+      throw new Error(
+        "extension_update_required: Reload the Desktop Use MCP extension before transferring large payloads; nothing was sent",
+      );
+    const value = packet as {
+      type: string;
+      clientId: string;
+      message: { id?: number; sessionId?: string };
+    };
+    if (value.type !== "cdp" || data.length > 80 * 1024 * 1024)
+      throw new Error(
+        "Native request exceeds the 80 MiB encoded-message limit",
+      );
+    const transferId = randomUUID();
+    const size = 384 * 1024;
+    for (
+      let offset = 0, sequence = 0;
+      offset < data.length;
+      offset += size, sequence++
+    )
+      send({
+        type: "cdp_chunk",
+        clientId: value.clientId,
+        transferId,
+        messageId: value.message.id,
+        sessionId: value.message.sessionId,
+        sequence,
+        total: Math.ceil(data.length / size),
+        bytes: data.length,
+        data: data.subarray(offset, offset + size).toString("base64"),
+      });
+    return;
+  }
   const header = Buffer.alloc(4);
   header.writeUInt32LE(data.length);
   process.stdout.write(Buffer.concat([header, data]));
@@ -111,7 +144,7 @@ const server = createServer((req, res) => {
 });
 const sockets = new WebSocketServer({
   noServer: true,
-  maxPayload: 16 * 1024 * 1024,
+  maxPayload: 80 * 1024 * 1024,
 });
 server.on("upgrade", (req, socket, head) => {
   const value = req.headers.authorization?.replace(/^Bearer /, "") ?? "";
@@ -152,6 +185,7 @@ sockets.on("connection", (socket, request) => {
       const cleanup = [
         "DesktopUse.listTabs",
         "DesktopUse.endTask",
+        "DesktopUse.downloadCancel",
         "Browser.close",
       ].includes(message.method);
       void (cleanup ? Promise.resolve(false) : operatorPaused())
@@ -188,6 +222,7 @@ sockets.on("connection", (socket, request) => {
             socket.send(
               JSON.stringify({
                 id: message.id,
+                sessionId: message.sessionId,
                 error: { code: -32000, message: String(error) },
               }),
             );
@@ -224,9 +259,11 @@ process.stdin.on("data", (chunk: Buffer) => {
       name?: string;
       clientId?: string;
       message?: unknown;
+      protocolVersion?: number;
     };
     buffered = buffered.subarray(4 + size);
     if (packet.type === "hello" && !registered) {
+      protocolVersion = packet.protocolVersion ?? 1;
       registered = true;
       send({ type: "ready" });
       void writeFile(
@@ -237,6 +274,7 @@ process.stdin.on("data", (chunk: Buffer) => {
           id: packet.instanceId,
           name: packet.name ?? "Chrome",
           type: "extension",
+          protocolVersion,
           port: address.port,
           token,
         }),

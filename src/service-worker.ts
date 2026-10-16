@@ -105,6 +105,7 @@ function encode(value: unknown): Wire {
       Dialog: ["type", "message", "defaultValue"],
       FileChooser: ["isMultiple"],
       Download: ["suggestedFilename", "url"],
+      SavedDownload: ["suggestedFilename", "url"],
     };
     for (const key of synchronous[className] ?? []) {
       const member = Reflect.get(original, key);
@@ -289,7 +290,12 @@ process.on(
       const pending = callbacks.get(packet.id);
       callbacks.delete(packet.id);
       if (packet.error) pending?.reject(new Error(packet.error));
-      else pending?.resolve(decode(packet.value ?? { tag: "undefined" }));
+      else
+        pending?.resolve(
+          decode(
+            packet.value === undefined ? { tag: "undefined" } : packet.value,
+          ),
+        );
       return;
     }
     if (message.type !== "service_call") return;
