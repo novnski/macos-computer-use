@@ -544,8 +544,17 @@ try {
       );
     }
     // Window Server's own windows (the menu bar backdrop) follow Space transitions; not an app's.
-    const appWindow = (w: { pid: number; owner?: string }) =>
-      !ownPids().has(w.pid) && w.owner !== "Window Server";
+    // Tiny windows (a browser's link status bubble, tooltips) come and go with the user's own
+    // pointer; they are not windows the user arranged.
+    const appWindow = (w: {
+      pid: number;
+      owner?: string;
+      bounds?: { Width: number; Height: number };
+    }) =>
+      !ownPids().has(w.pid) &&
+      w.owner !== "Window Server" &&
+      (w.bounds?.Height ?? 100) > 40 &&
+      (w.bounds?.Width ?? 100) > 60;
     const others = snapshot().windows.filter(appWindow);
     const started = Date.now();
     const result = await body();

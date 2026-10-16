@@ -18,6 +18,15 @@ final class FocusGuard {
     func allowActivation(_ pid: pid_t, seconds: TimeInterval = 3) {}
 }
 enum ForegroundLease { static var userIdle: TimeInterval { 3600 } }
+/// Capture.swift asks whether a window is being recorded; the preview never records.
+final class SessionRecording {
+    let pid: pid_t = 0
+    func frame(after requested: Date, timeout: TimeInterval) -> CGImage? { nil }
+}
+final class SessionRecordings {
+    static let shared = SessionRecordings()
+    func recording(windowId: Int) -> SessionRecording? { nil }
+}
 
 final class Runner {
     let out: URL
