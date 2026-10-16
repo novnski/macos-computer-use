@@ -1,0 +1,92 @@
+{
+  "fill-specializations" : [
+    {
+      "value" : {
+        "automatic-gradient" : "extended-srgb:0.93000,0.95000,0.98000,1.00000"
+      }
+    },
+    {
+      "appearance" : "dark",
+      "value" : {
+        "automatic-gradient" : "extended-srgb:0.16000,0.17000,0.20000,1.00000"
+      }
+    }
+  ],
+  "groups" : [
+    {
+      "layers" : [
+        {
+          "glass" : true,
+          "image-name-specializations" : [
+            {
+              "value" : "Arrow.svg"
+            },
+            {
+              "appearance" : "dark",
+              "value" : "Arrow-dark.svg"
+            }
+          ],
+          "name" : "Arrow"
+        }
+      ],
+      "name" : "Arrow",
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.5
+      },
+      "specular" : true
+    },
+    {
+      "layers" : [
+        {
+          "glass" : true,
+          "image-name" : "Ripple.svg",
+          "name" : "Ripple"
+        }
+      ],
+      "name" : "Ripple",
+      "shadow" : {
+        "kind" : "none",
+        "opacity" : 0
+      },
+      "specular" : false
+    },
+    {
+      "layers" : [
+        {
+          "glass" : false,
+          "image-name" : "Details.svg",
+          "name" : "Details"
+        },
+        {
+          "glass" : true,
+          "image-name-specializations" : [
+            {
+              "value" : "Window.svg"
+            },
+            {
+              "appearance" : "dark",
+              "value" : "Window-dark.svg"
+            }
+          ],
+          "name" : "Window"
+        }
+      ],
+      "name" : "Window",
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.34999999999999998
+      },
+      "specular" : true,
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.20000000000000001
+      }
+    }
+  ],
+  "supported-platforms" : {
+    "squares" : [
+      "macOS"
+    ]
+  }
+}
