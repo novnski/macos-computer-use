@@ -139,8 +139,10 @@ consent targets and their sentinels were removed. Everything else below stands.
 ### Tests
 
 31. **No prompts in E2E.** Scripts target only fixture apps built for the suite and signed with
-    `signForTests`. Events to them need Automation the helper never got, so they must fail
-    `automation_permission_required` without a prompt (item 18). Shortcut runs, timeouts and
+    `signForTests`. Whatever Automation status macOS reports for them, nothing may prompt: an
+    authorized target receives the event, an unapproved one fails `automation_permission_required`
+    (item 18), and a screen watcher (`e2e/prompt-watch.ts`) proves that no permission, security or
+    Gatekeeper window appeared. Shortcut runs, timeouts and
     cancellation use a fixture CLI that a test worker on a private transport accepts
     (`--e2e-shortcuts-cli`); the real CLI is used only to list and to refuse an unknown name. The
     user's own shortcuts are never run. The rules-on check turns the rules on in the test worker's
@@ -251,3 +253,45 @@ calls Objective-C directly (no event), and without it sends `ascr/psbr`; JXA's `
 re-exports them. The helper nested in the worker bundle reported Screen Recording granted and
 Accessibility not; the same signed bundle copied elsewhere reported neither. The probe sources
 and the AX comparison are kept in `artifacts/structured-actions-annotation-spike-*`.
+
+## Verification (macOS 27.0, Apple M3 Max, background only)
+
+Suites now run centrally (orchestration protocol of 2026-10-17); these are this branch's own runs.
+
+- `bun e2e/structured-actions.ts`, before the trunk merges (consent layer on, ad-hoc fixtures,
+  2026-10-16T22:32Z): 100 passed, 4 failed (`artifacts/structured-actions-2026-10-16T22-32-13-171Z`).
+  It showed an Apple Event to an unapproved target refused as `automation_permission_required`
+  with nothing sent and no system prompt, and it found that the helper nested in the worker bundle
+  reports the worker's Screen Recording grant. Fixed since: the relocated helper copy, the JXA
+  check order, the activity check (a `js` cell timeout starts a new session) and a test variable.
+- Same suite on trunk 90bd2f9 (app rules off, fixtures signed with `signForTests`,
+  2026-10-16T23:14Z): 87 passed, 8 failed (`artifacts/structured-actions-2026-10-16T23-14-23-673Z`).
+  The relocated helper reported neither Accessibility nor Screen Recording while the worker holds
+  both; the screen watcher saw no permission, security or Gatekeeper window. The failures were
+  suite bugs, fixed in the suite and not rerun here: `js` cells that started with a block (4), the
+  test worker's invisible Apps view counted as a setup window (1), and the Automation steps (3),
+  because macOS reported the Scripts helper as **authorized** for fixtures signed by the same team
+  and delivered the event (status `not_determined` with ad-hoc fixtures). The suite now checks
+  whichever path macOS reports.
+- `bun e2e/consent.ts` on the same tree: 143 passed, 0 failed
+  (`artifacts/consent-2026-10-16T23-14-45-959Z`). `bun run e2e`: passed
+  (`artifacts/e2e-2026-10-16T23-16-19-666Z`).
+- Spike probes: `artifacts/structured-actions-annotation-spike-2026-10-16T22-42-24Z`.
+
+Not verified, and why:
+
+- **A real shortcut run.** None of the user's 17 shortcuts was run: their actions cannot be
+  inspected without opening the Shortcuts editor (`shortcuts view` takes the user's focus) or
+  reading Shortcuts' private store (reading another app's container can raise macOS's "access data
+  from other apps" prompt). The fixture CLI covers runs, inputs, outputs, timeouts and
+  cancellation; the real CLI covers listing and unknown names.
+- **Whether stopping the CLI stops the shortcut** inside Shortcuts' own runner: unknown, so
+  timeouts and cancellations report `outcome: "unknown"`.
+- **`allowAutomationPrompt: true`**: it shows macOS's prompt ("“macOS Computer Use Scripts” wants
+  access to control “<App>”…"), which needs the user. Blocked by design in tests.
+- **The refusal path on the current tree**: with team-signed fixtures macOS authorizes the
+  helper, so only the first run (ad-hoc fixtures) exercised `automation_permission_required`; any
+  other unapproved target would be one of the user's apps.
+- **Pause, Stop all and per-app Stop during a run**: polled every 250 ms in code, not exercised.
+- **Release signing** of the helper (hardened runtime, Apple Events entitlement):
+  `scripts/release.ts` was not run.
