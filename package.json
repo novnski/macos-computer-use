@@ -41,7 +41,8 @@
     "release": "bun scripts/release.ts",
     "e2e:perception": "bun e2e/perception.ts",
     "e2e:native-actions": "bun e2e/native-actions.ts",
-    "e2e:consent": "bun e2e/consent.ts"
+    "e2e:consent": "bun e2e/consent.ts",
+    "e2e:structured-actions": "bun e2e/structured-actions.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/client": "^2.3.1",
