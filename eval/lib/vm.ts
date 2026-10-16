@@ -4,7 +4,7 @@
 // built-in fixture tasks on this Mac. Nothing here stops, clones or deletes a Tart VM.
 import { execFile, spawn } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
@@ -373,6 +373,80 @@ export class UtmProvider implements Provider {
     }
   }
 
+  /** One key-only SSH probe. */
+  async keyWorks(ip: string): Promise<boolean> {
+    return (
+      (
+        await execLocal("ssh", [...this.sshArgs(ip), "true"], {
+          timeoutMs: 15000,
+        })
+      ).code === 0
+    );
+  }
+  /**
+   * Appends the runner's public key to the guest's authorized_keys, logging in with the image's
+   * password through SSH_ASKPASS (read from this process's environment, never a command line or
+   * a file in the repository). Retries until sshd answers or the deadline passes.
+   */
+  async installKey(
+    ip: string,
+    password: string,
+    deadline: number,
+  ): Promise<void> {
+    const publicKey = await readFile(`${this.options.keyPath}.pub`, "utf8");
+    const dir = await mkdtemp(resolve(tmpdir(), "askpass-"));
+    const askpass = resolve(dir, "askpass.sh");
+    await writeFile(
+      askpass,
+      '#!/bin/sh\nprintf "%s\\n" "$MCU_GUEST_PASSWORD"\n',
+      { mode: 0o700 },
+    );
+    try {
+      let last = "";
+      while (Date.now() < deadline) {
+        const result = await execLocal(
+          "ssh",
+          [
+            "-o",
+            "PubkeyAuthentication=no",
+            "-o",
+            "PreferredAuthentications=password,keyboard-interactive",
+            "-o",
+            "NumberOfPasswordPrompts=1",
+            "-o",
+            "StrictHostKeyChecking=no",
+            "-o",
+            "UserKnownHostsFile=/dev/null",
+            "-o",
+            "LogLevel=ERROR",
+            "-o",
+            "ConnectTimeout=5",
+            `${this.options.user}@${ip}`,
+            "umask 077; mkdir -p ~/.ssh; cat >> ~/.ssh/authorized_keys",
+          ],
+          {
+            input: publicKey,
+            timeoutMs: 30000,
+            env: {
+              SSH_ASKPASS: askpass,
+              SSH_ASKPASS_REQUIRE: "force",
+              DISPLAY: "none",
+              MCU_GUEST_PASSWORD: password,
+            },
+          },
+        );
+        if (result.code === 0 && (await this.keyWorks(ip))) return;
+        last = result.stderr.trim().slice(-300);
+        await Bun.sleep(5000);
+      }
+      throw new Error(
+        `could not install the SSH key before the deadline: ${last}`,
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+
   /**
    * One-time, user-approved: clones the imported MacArena VM into the base image, stages this
    * checkout, grants the worker (automatically only with SIP off and passwordless sudo) and sets
@@ -383,6 +457,8 @@ export class UtmProvider implements Provider {
     checkout: string,
     build: { commit: string; workerBuildId: string },
     log: (line: string) => void,
+    password: string,
+    waitForGrant = false,
   ): Promise<void> {
     const vms = await this.listVms();
     if (!vms.some((vm) => vm.name === source))
@@ -402,9 +478,13 @@ export class UtmProvider implements Provider {
     await this.utmctl(["start", this.options.base]);
     const deadline = Date.now() + 20 * 60000;
     const ip = await this.ipAddress(this.options.base, deadline);
-    log(
-      `Guest ${this.options.base} is at ${ip}. If SSH key login is not set up yet, run in another terminal:\n  ssh-copy-id -i ${this.options.keyPath}.pub ${this.options.user}@${ip}\n(enter the guest password when asked). Waiting up to 20 minutes for key login...`,
-    );
+    log(`Guest ${this.options.base} is at ${ip}.`);
+    if (!(await this.keyWorks(ip))) {
+      log(
+        "Installing the runner's SSH key with the image's password (through SSH_ASKPASS; never on a command line)...",
+      );
+      await this.installKey(ip, password, deadline);
+    }
     await this.waitForSsh(ip, deadline);
     const ssh = (command: string, timeoutMs = 600000) =>
       execLocal("ssh", [...this.sshArgs(ip), `bash -lc ${quote(command)}`], {
@@ -462,10 +542,10 @@ export class UtmProvider implements Provider {
       "defaults write dev.novnski.macos-computer-use.worker ForegroundPolicy always",
     );
     const sip = await ssh("csrutil status");
-    const sudo = await ssh("sudo -n true && echo yes || echo no");
-    if (/disabled/i.test(sip.stdout) && sudo.stdout.includes("yes")) {
+    const sipOff = /disabled/i.test(sip.stdout);
+    if (sipOff) {
       log(
-        "SIP is off and sudo needs no password: writing the worker's TCC rows in the guest.",
+        "SIP is off: writing the worker's TCC rows in the guest (sudo reads the password from stdin).",
       );
       const app = `${root}/macOS Computer Use Worker.app`;
       const db = '"/Library/Application Support/com.apple.TCC/TCC.db"';
@@ -474,24 +554,35 @@ export class UtmProvider implements Provider {
         "kTCCServiceScreenCapture",
         "kTCCServicePostEvent",
       ];
-      const grant = await ssh(
-        [
-          "set -e",
-          `req=$(codesign -d -r- ${quote(app)} 2>&1 | sed -n 's/^designated => //p')`,
-          'echo "$req" | csreq -r- -b /tmp/tcc.csreq',
-          "hex=$(xxd -p /tmp/tcc.csreq | tr -d '\\n')",
-          ...services.map(
-            (service) =>
-              `sudo -n sqlite3 ${db} "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, csreq, flags) VALUES ('${service}', 'dev.novnski.macos-computer-use.worker', 0, 2, 3, 1, X'$hex', 0);"`,
-          ),
-          "sudo -n killall tccd || true; killall tccd || true",
-        ].join("\n"),
+      const script = [
+        "set -e",
+        `req=$(codesign -d -r- ${quote(app)} 2>&1 | sed -n 's/^designated => //p')`,
+        'echo "$req" | csreq -r- -b /tmp/tcc.csreq',
+        "hex=$(xxd -p /tmp/tcc.csreq | tr -d '\\n')",
+        ...services.map(
+          (service) =>
+            `sqlite3 ${db} "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, csreq, flags) VALUES ('${service}', 'dev.novnski.macos-computer-use.worker', 0, 2, 3, 1, X'$hex', 0);"`,
+        ),
+        "killall tccd || true",
+      ].join("\n");
+      // First stdin line is sudo's password; the rest is the script bash reads.
+      const grant = await execLocal(
+        "ssh",
+        [...this.sshArgs(ip), "sudo -S -p '' bash -s"],
+        {
+          input: `${password}\n${script}\n`,
+          timeoutMs: 120000,
+        },
       );
       if (grant.code !== 0)
-        throw new Error(`TCC grant failed: ${grant.stderr}`);
+        throw new Error(`TCC grant failed: ${grant.stderr.slice(-500)}`);
+    } else if (!waitForGrant) {
+      throw new Error(
+        `Manual step needed: the guest has SIP enabled, so its TCC database cannot be written. Open the ${this.options.base} window in UTM and allow "macOS Computer Use Worker" (${root}) under Privacy & Security > Accessibility and Screen & System Audio Recording, then rerun prepare-base with --wait-for-grant (the base VM is left running).`,
+      );
     } else {
       log(
-        `Grant "macOS Computer Use Worker" (${root}) Accessibility and Screen & System Audio Recording once in the guest's System Settings (UTM window). Waiting for the grant...`,
+        `Waiting up to 20 minutes for the manual grant of "macOS Computer Use Worker" (${root}) in the guest's System Settings...`,
       );
     }
     // Readiness through our own server in the guest: both permissions and the policy.

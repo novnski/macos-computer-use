@@ -1,17 +1,18 @@
-// Model clients for the live runner. The agent loop speaks the Messages API's content-block shapes;
-// AnthropicModel sends them through the official SDK (loaded at run time from eval/node_modules),
-// MockModel scripts tool calls for the local fixture episode and never touches the network.
+// Model clients for the live runner, typed with the official SDK (@anthropic-ai/sdk, pinned in
+// eval/package.json). AnthropicModel imports the SDK at run time, so `mock` and `preflight` work in
+// a checkout that has not run `bun install --cwd eval`; MockModel scripts tool calls for the local
+// fixture episode and never touches the network. No call here counts tokens through the API.
+import type Anthropic from "@anthropic-ai/sdk";
 
-export type Block = { type: string } & Record<string, unknown>;
-export type Message = { role: "user" | "assistant"; content: Block[] };
-export type ToolDefinition = {
-  name: string;
-  description: string;
-  input_schema: Record<string, unknown>;
-};
+export type MessageParam = Anthropic.Beta.BetaMessageParam;
+export type ContentBlock = Anthropic.Beta.BetaContentBlock;
+export type ToolDefinition = Anthropic.Beta.BetaTool;
+export type CreateParams =
+  Anthropic.Beta.Messages.MessageCreateParamsNonStreaming;
 export type ModelRequest = {
+  /** Static operating prompt; cached across episodes with its own breakpoint. */
   system: string;
-  messages: Message[];
+  messages: MessageParam[];
   tools: ToolDefinition[];
   maxTokens: number;
 };
@@ -22,7 +23,7 @@ export type Usage = {
   cacheWrite: number;
 };
 export type ModelReply = {
-  content: Block[];
+  content: ContentBlock[];
   stopReason: string;
   usage: Usage;
   model: string;
@@ -32,10 +33,12 @@ export type ModelReply = {
 export interface ModelClient {
   readonly name: string;
   readonly model: string;
-  /** The exact request body this client sends for `request` (written to artifacts). */
-  body(request: ModelRequest): Record<string, unknown>;
+  /** The exact request body this client sends for `request` (written to artifacts, no key). */
+  body(request: ModelRequest): CreateParams;
   complete(request: ModelRequest): Promise<ModelReply>;
 }
+/** A model call that failed for reasons outside the model's behaviour (network, rate limit, API). */
+export class ModelInfrastructureError extends Error {}
 
 // ---------------------------------------------------------------- pricing and caps
 /** USD per million tokens (claude-api skill, cached 2026-10-06); cache writes at the 5-minute TTL. */
@@ -67,11 +70,19 @@ export function costOf(model: string, usage: Usage): number {
     1e6
   );
 }
-/** Rough token count of any value: 4 characters per token, images at the high-resolution cap. */
+/**
+ * Rough token count: 4 characters per token, images at the high-resolution cap (4,784). There is
+ * no offline Claude tokenizer; exact counts need messages.countTokens, an API call the runner does
+ * not make. Used only for the worst-case cost check and mock usage.
+ */
 export function estimateTokens(value: unknown): number {
   let images = 0;
   const text = JSON.stringify(value, (_key, item) => {
-    if (item && typeof item === "object" && (item as Block).type === "image") {
+    if (
+      item &&
+      typeof item === "object" &&
+      (item as { type?: unknown }).type === "image"
+    ) {
       images++;
       return "[image]";
     }
@@ -79,7 +90,6 @@ export function estimateTokens(value: unknown): number {
   });
   return Math.ceil((text?.length ?? 0) / 4) + images * 4784;
 }
-/** Rough input size of a request. */
 export function estimateInputTokens(request: ModelRequest): number {
   return estimateTokens({
     system: request.system,
@@ -97,76 +107,107 @@ export function worstCaseCost(model: string, request: ModelRequest): number {
   );
 }
 
-// ---------------------------------------------------------------- Anthropic
-/** The one SDK method the runner calls, as the SDK exposes it. */
-type SdkClient = {
-  beta: {
-    messages: {
-      create(body: Record<string, unknown>): Promise<{
-        content: Block[];
-        stop_reason: string | null;
-        model: string;
-        usage: {
-          input_tokens: number;
-          output_tokens: number;
-          cache_read_input_tokens?: number | null;
-          cache_creation_input_tokens?: number | null;
-        };
-      }>;
-    };
+function requestBody(
+  model: string,
+  effort: AnthropicOptions["effort"],
+  request: ModelRequest,
+): CreateParams {
+  return {
+    model,
+    max_tokens: request.maxTokens,
+    // The tools and this static prompt form a prefix shared by every episode: an explicit
+    // breakpoint here, plus automatic caching (top-level cache_control) for each episode's history.
+    system: [
+      {
+        type: "text",
+        text: request.system,
+        cache_control: { type: "ephemeral" },
+      },
+    ],
+    tools: request.tools,
+    messages: request.messages,
+    cache_control: { type: "ephemeral" },
+    output_config: { effort },
+    // Server-side refusal fallback; Sonnet 5.5 accepts only the "default" form, Claude API only.
+    betas: ["server-side-fallback-2026-07-01"],
+    fallbacks: "default",
   };
-};
+}
 
+// ---------------------------------------------------------------- Anthropic
 export type AnthropicOptions = {
   model: string;
   effort: "low" | "medium" | "high" | "xhigh" | "max";
 };
 
 /**
- * Claude through the official SDK with automatic prompt caching (top-level cache_control), the
- * chosen effort and server-side refusal fallback ("default" form). The SDK is installed into
- * eval/node_modules by `bun install --cwd eval`; it is imported only when a real run starts.
+ * Claude through the official SDK. The API key is read only from ANTHROPIC_API_KEY at the first
+ * call and passed to the client; it is never written to disk, artifacts or logs.
  */
 export class AnthropicModel implements ModelClient {
   readonly name = "anthropic";
-  private client: SdkClient | undefined;
+  private client: Anthropic | undefined;
+  private sdk: typeof Anthropic | undefined;
   constructor(private readonly options: AnthropicOptions) {}
   get model() {
     return this.options.model;
   }
-  body(request: ModelRequest): Record<string, unknown> {
-    return {
-      model: this.options.model,
-      max_tokens: request.maxTokens,
-      system: request.system,
-      tools: request.tools,
-      messages: request.messages,
-      // Caches the longest cacheable prefix on every turn (tools, system, earlier turns).
-      cache_control: { type: "ephemeral" },
-      output_config: { effort: this.options.effort },
-      // Server-side refusal fallback; Sonnet 5.5 accepts only the "default" form, Claude API only.
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
-    };
+  body(request: ModelRequest): CreateParams {
+    return requestBody(this.options.model, this.options.effort, request);
   }
-  private async sdk(): Promise<SdkClient> {
+  private async connect(): Promise<Anthropic> {
     if (this.client) return this.client;
-    const specifier = "@anthropic-ai/sdk";
-    let module: { default: new () => SdkClient };
+    const apiKey = process.env.ANTHROPIC_API_KEY;
+    if (!apiKey)
+      throw new ModelInfrastructureError("ANTHROPIC_API_KEY is not set");
+    let module: { default: typeof Anthropic };
     try {
-      module = await import(specifier);
+      module = await import("@anthropic-ai/sdk");
     } catch {
-      throw new Error(
-        "The Anthropic SDK is not installed: run `bun install --cwd eval` (needs approval).",
+      throw new ModelInfrastructureError(
+        "The Anthropic SDK is not installed: run `bun install --cwd eval`.",
       );
     }
-    // Credentials resolve as the SDK documents: ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN or a profile.
-    this.client = new module.default();
+    this.sdk = module.default;
+    // Bounded retries for 408/409/429/5xx and connection errors (SDK behaviour), 10-minute timeout.
+    this.client = new module.default({
+      apiKey,
+      maxRetries: 3,
+      timeout: 600000,
+    });
     return this.client;
   }
   async complete(request: ModelRequest): Promise<ModelReply> {
-    const client = await this.sdk();
-    const response = await client.beta.messages.create(this.body(request));
+    const client = await this.connect();
+    const sdk = this.sdk as typeof Anthropic;
+    let response: Anthropic.Beta.BetaMessage;
+    try {
+      response = await client.beta.messages.create(this.body(request));
+    } catch (error) {
+      // Typed errors, most specific first. None of these is the model's behaviour, so the episode
+      // ends as infrastructure and is retried at most once by the runner.
+      if (error instanceof sdk.AuthenticationError)
+        throw new ModelInfrastructureError(
+          `authentication failed: ${error.message}`,
+        );
+      if (error instanceof sdk.BadRequestError)
+        throw new ModelInfrastructureError(
+          `request rejected (400): ${error.message}`,
+        );
+      if (error instanceof sdk.RateLimitError)
+        throw new ModelInfrastructureError(
+          `rate limited after retries: ${error.message}`,
+        );
+      if (error instanceof sdk.APIConnectionError)
+        throw new ModelInfrastructureError(
+          `connection failed after retries: ${error.message}`,
+        );
+      if (error instanceof sdk.APIError)
+        throw new ModelInfrastructureError(
+          `API error ${error.status}: ${error.message}`,
+        );
+      throw error;
+    }
     return {
       content: response.content,
       stopReason: response.stop_reason ?? "unknown",
@@ -188,17 +229,17 @@ type Observation = {
   elements?: { elementId: string; role: string; title?: string }[];
 };
 /** Finds the latest observation in the conversation's tool results. */
-function latestObservation(messages: Message[]): Observation | undefined {
+function latestObservation(messages: MessageParam[]): Observation | undefined {
   for (let i = messages.length - 1; i >= 0; i--) {
-    for (const block of messages[i].content) {
-      if (block.type !== "tool_result") continue;
-      const parts = (block.content ?? []) as Block[];
-      for (const part of parts) {
+    const content = messages[i].content;
+    if (typeof content === "string") continue;
+    for (const block of content) {
+      if (block.type !== "tool_result" || typeof block.content === "string")
+        continue;
+      for (const part of block.content ?? []) {
         if (part.type !== "text") continue;
         try {
-          const parsed = JSON.parse(String(part.text)) as {
-            data?: Observation;
-          };
+          const parsed = JSON.parse(part.text) as { data?: Observation };
           if (parsed.data?.observationId && parsed.data.elements)
             return parsed.data;
         } catch {}
@@ -208,19 +249,28 @@ function latestObservation(messages: Message[]): Observation | undefined {
   return undefined;
 }
 let mockId = 0;
-const toolUse = (name: string, input: Record<string, unknown>): Block => ({
+const toolUse = (
+  name: string,
+  input: Record<string, unknown>,
+): ContentBlock => ({
   type: "tool_use",
   id: `toolu_mock_${++mockId}`,
   name,
   input,
 });
+const text = (value: string): ContentBlock => ({
+  type: "text",
+  text: value,
+  citations: null,
+});
 
 export type MockPolicy = "click-increment" | "never-done";
 
 /**
- * Scripted agent for the local fixture: `click-increment` observes the fixture and clicks its
- * Increment button `clicks` times, observing before each click; `never-done` keeps observing
- * (exercises the step limit). Usage is estimated from request size so the caps are exercised.
+ * Scripted agent for the local fixture: `click-increment` captures the window once, then observes
+ * and clicks the Increment button `clicks` times, observing before each click; `never-done` keeps
+ * observing (exercises the step limit). Usage is estimated from request size, with the newest
+ * message as uncached input and the rest as cache reads, so the caps are exercised.
  */
 export class MockModel implements ModelClient {
   readonly name = "mock";
@@ -235,10 +285,8 @@ export class MockModel implements ModelClient {
   ) {
     this.target = app;
   }
-  body(request: ModelRequest): Record<string, unknown> {
-    return new AnthropicModel({ model: this.model, effort: "medium" }).body(
-      request,
-    );
+  body(request: ModelRequest): CreateParams {
+    return requestBody(this.model, "medium", request);
   }
   async complete(request: ModelRequest): Promise<ModelReply> {
     // A conversation with only the task message is a new episode; target its fixture by pid.
@@ -252,31 +300,24 @@ export class MockModel implements ModelClient {
     }
     const last = request.messages.at(-1);
     const lastWasObserve =
-      last?.role === "user" &&
-      last.content.some((block) => block.type === "tool_result") &&
-      latestObservation([last]) !== undefined;
-    let content: Block[];
+      last?.role === "user" && latestObservation([last]) !== undefined;
+    let content: ContentBlock[];
     let stopReason = "tool_use";
     if (this.policy === "click-increment" && !this.screenshotTaken) {
-      // Exercises image results: one window capture before the first observation.
       this.screenshotTaken = true;
       content = [toolUse("macos_screenshot", { app: this.target })];
-    } else if (this.policy === "never-done") {
-      content = [toolUse("macos_observe", { app: this.target, limit: 50 })];
-    } else if (this.clicked >= this.clicks && !lastWasObserve) {
+    } else if (this.policy === "never-done" || !lastWasObserve) {
       content = [toolUse("macos_observe", { app: this.target, limit: 50 })];
     } else if (this.clicked >= this.clicks) {
-      content = [{ type: "text", text: "DONE" }];
+      content = [text("DONE")];
       stopReason = "end_turn";
-    } else if (!lastWasObserve) {
-      content = [toolUse("macos_observe", { app: this.target, limit: 50 })];
     } else {
       const observation = latestObservation(request.messages);
       const button = observation?.elements?.find(
         (item) => item.role === "AXButton" && item.title === "Increment",
       );
       if (!observation?.observationId || !button) {
-        content = [{ type: "text", text: "FAIL: Increment button not found" }];
+        content = [text("FAIL: Increment button not found")];
         stopReason = "end_turn";
       } else {
         this.clicked++;
@@ -290,18 +331,16 @@ export class MockModel implements ModelClient {
     }
     const input = estimateInputTokens(request);
     const newest = estimateTokens(last ?? {});
-    const output = Math.ceil(JSON.stringify(content).length / 4);
     return {
       content,
       stopReason,
       model: this.model,
       estimated: true,
-      // As if the previous turns were cached: only the newest message is uncached input.
       usage: {
         input: newest,
         cacheRead: Math.max(0, input - newest),
         cacheWrite: newest,
-        output,
+        output: Math.ceil(JSON.stringify(content).length / 4),
       },
     };
   }

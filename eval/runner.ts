@@ -4,7 +4,7 @@
 //
 //   bun eval/runner.ts keygen                       create the runner's SSH key (local only)
 //   bun eval/runner.ts preflight                    go/no-go checks for a real run (read-only)
-//   bun eval/runner.ts prepare-base --source <vm> --approved-vm   one-time base image (needs approval)
+//   bun eval/runner.ts prepare-base --source <vm> --approved-vm [--wait-for-grant]   one-time base image
 //   bun eval/runner.ts run --suite macarena --max-usd 25 --approved [--limit N] [--resume <dir>]
 //       [--suite macarena|macosworld-port|both] [--tasks id,...] [--stop-after N] [--max-steps 15]
 //       [--max-usd-episode 1] [--effort medium] [--exclude-tools a,b] [--delay-scale 1]
@@ -299,17 +299,14 @@ if (command === "keygen") {
       ? "eval/node_modules/@anthropic-ai/sdk"
       : "run: bun install --cwd eval",
   });
-  const credentials = Boolean(
-    process.env.ANTHROPIC_API_KEY ||
-      process.env.ANTHROPIC_AUTH_TOKEN ||
-      process.env.ANTHROPIC_PROFILE,
-  );
+  // The key is read only from ANTHROPIC_API_KEY when a run starts; preflight only checks presence.
+  const credentials = Boolean(process.env.ANTHROPIC_API_KEY);
   checks.push({
-    name: "API credentials",
+    name: "API key",
     ok: credentials,
     detail: credentials
-      ? "set in the environment"
-      : "export ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN / ANTHROPIC_PROFILE)",
+      ? "ANTHROPIC_API_KEY is set"
+      : "export ANTHROPIC_API_KEY before a real run",
   });
   const tasks = await loadMacArena(resolve(root, "eval/vendor/MacArena")).catch(
     () => [] as Task[],
@@ -340,8 +337,18 @@ if (command === "keygen") {
   if (!source)
     throw new Error("--source <imported MacArena UTM VM name> is required");
   const utm = new UtmProvider();
-  await utm.prepareBase(source, root, await hostBuild(), (line) =>
-    console.log(line),
+  if (!existsSync(`${defaultUtm.keyPath}.pub`))
+    throw new Error("No runner SSH key: run `bun eval/runner.ts keygen` first");
+  // MacArena's disposable image ships with the password its own provider uses ("admin",
+  // desktop_env/providers/utm/provider.py); read from the environment, never from a flag.
+  const password = process.env.MACARENA_GUEST_PASSWORD ?? "admin";
+  await utm.prepareBase(
+    source,
+    root,
+    await hostBuild(),
+    (line) => console.log(line),
+    password,
+    argv.includes("--wait-for-grant"),
   );
 } else if (command === "run") {
   if (!argv.includes("--approved")) {

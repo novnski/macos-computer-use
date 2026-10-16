@@ -407,8 +407,11 @@ VM lifecycle
 4. **Host contamination.** Upstream `pre_command`s and graders (conda, osascript, defaults)
    run only inside a guest over SSH. The local provider exists for the mock episode and
    refuses every upstream task; it runs only the built-in fixture tasks.
-5. **Credentials.** SSH uses a dedicated key in the runner's state directory, installed in the
-   base image once by the user; no password is stored or passed on a command line.
+5. **Credentials.** SSH uses a dedicated key in the runner's state directory. `prepare-base`
+   installs it with the image's published default password (MacArena's provider uses `admin`;
+   override with `MACARENA_GUEST_PASSWORD`), passed through `SSH_ASKPASS` from the environment
+   and to `sudo` on stdin, never on a command line, in a file in the repository or in artifacts.
+   The model API key is read only from `ANTHROPIC_API_KEY` at run time and never written.
 
 Our server in the guest
 
@@ -459,7 +462,8 @@ Scoring, progress and artifacts
 | VM lifecycle | `eval/lib/vm.ts` `UtmProvider`: `utmctl clone <base> --name mcu-ep-<task>-<attempt>`, `start`, IP from `utmctl ip-address` or the host DHCP lease for the VM's MAC, SSH readiness, then `stop` + `delete` in `finally`; leftover `mcu-ep-` clones are removed before a run. Refuses to start when two macOS guests (Tart + UTM) already run. |
 | Our server in the guest | `prepare-base` (one time) clones the imported MacArena VM to `macarena-mcu-base`, rsyncs the host's Node, `dist/`, `node_modules/` and the signed worker to `/Users/admin/mcu`, sets the foreground policy to `always`, grants the worker (TCC rows only with SIP off and passwordless sudo; otherwise one manual grant in the VM window), checks `macos_permissions` through the guest server and records the build in `BASE.json`. Episodes refuse a base built from a different commit or worker. |
 | MCP transport | `ssh -T admin@<guest> env … node /Users/admin/mcu/dist/server.js` as a stdio MCP transport; the worker starts in the guest's GUI session through LaunchServices. |
-| Agent loop | `eval/lib/agent.ts`: every MCP tool as an API tool (schemas checked), task instruction plus a short operating prompt, tool results back as text and image blocks, append-only history. Claude Sonnet 5.5 through the official SDK (`eval/lib/models.ts`) with automatic prompt caching (top-level `cache_control`), `effort: medium` and server-side refusal fallback (`fallbacks: "default"`). |
+| Agent loop | `eval/lib/agent.ts`: every MCP tool as an API tool (schemas checked), a static operating prompt with the task as the first user message, tool results back as text and image blocks, append-only history. Claude Sonnet 5.5 (`claude-sonnet-5-5`) through the official SDK, `@anthropic-ai/sdk` 0.135.0 pinned in `eval/package.json` (`eval/lib/models.ts`, typed with the SDK's beta message types): `effort: medium`, server-side refusal fallback (`fallbacks: "default"`), bounded SDK retries and typed errors (an API failure ends the episode as `infrastructure`). |
+| Prompt caching | Tools + the static system prompt are one prefix shared by every episode, with an explicit breakpoint on the system block; automatic caching (top-level `cache_control`) covers each episode's growing history. Our MCP tools are sent as custom tools, not Anthropic's computer-use toolset (`computer_toolset_20260801` on Sonnet 5.5), because the benchmark measures this tool layer. Token counts in the runner are estimates (4 characters per token, images at 4,784); exact counts need `countTokens`, an API call the runner does not make. |
 | Limits | 15 model turns, 45 tool calls, 15 minutes, $1 per episode and a required run cap (`--max-usd`), each checked before every model call against the worst case of that call. |
 | Scoring | upstream binary grading over SSH: score-100 graders in order, the first printing `true` passes. OSWorld-format tasks are not run. |
 | Progress and artifacts | `artifacts/macarena-run-<stamp>/plan.json`, `progress.jsonl` (one line per finished episode; `--resume` skips them and keeps the spend), `summary.md`, and per episode `request-1.json` (exact body), `transcript.jsonl`, `tool-calls.jsonl` (timing, bytes, errors), `images/`, `setup.json`, `grade.json`, `summary.json`. |
@@ -480,13 +484,18 @@ Scoring, progress and artifacts
   transcript references the file instead of base64; done, score 1, 9 turns.
 - The `never-done` policy stopped at `--max-steps 4` (`step_limit`, graded 0).
 - `--max-usd 0.01` stopped before the first call (`run_cost_cap`, $0 spent).
+- After installing the SDK, `tsc` checks every request field against its types (fallback
+  `"default"`, both cache breakpoints, `output_config.effort`, the beta header), and a mock
+  episode (`artifacts/runner-mock-2026-10-16T22-35-24-400Z/`) wrote the request body with the
+  static system block; preflight finds the SDK and asks only for `ANTHROPIC_API_KEY`.
 - `prepare-base` refuses a guest older than macOS 14.2 and a Homebrew-linked Node (this Mac's
   Node 24.14.1 from fnm links only system libraries).
 - The first request body shows what Sonnet 5.5 would receive: 30 tools (41,982 bytes),
   `cache_control: {type: "ephemeral"}`, `output_config.effort: "medium"`, the fallback beta.
 
-Not verified: anything involving UTM, SSH into a guest, the MacArena image, the guest's SIP
-state and TCC, the Anthropic SDK call and real usage numbers. These need the approvals below.
+Not verified: anything involving UTM, SSH into a guest (including the password login that
+installs the key), the MacArena image, the guest's SIP state and TCC, a real Anthropic call and
+real usage numbers. These need the approvals below.
 
 ### Go/no-go for a real run
 
@@ -499,7 +508,7 @@ Each phase needs the user's go. Commands that start VMs run through the shared l
 
    ```bash
    brew install --cask utm && open -a UTM   # creates UTM's container folder; quit UTM afterwards
-   bun add --cwd eval @anthropic-ai/sdk
+   bun install --cwd eval                   # the pinned SDK (already installed in this worktree)
    B=https://huggingface.co/buckets/macpaw-research/MacArena/resolve/MacArena.utm
    D="$HOME/Library/Containers/com.utmapp.UTM/Data/Documents/MacArena.utm"
    mkdir -p "$D/Data"
@@ -514,9 +523,10 @@ Each phase needs the user's go. Commands that start VMs run through the shared l
    lock="$HOME/Library/Application Support/macos-computer-use/e2e-lock.sh"
    bun eval/runner.ts keygen
    "$lock" bun eval/runner.ts prepare-base --source MacArena --approved-vm
-   # when prompted, in another terminal: ssh-copy-id -i "$HOME/Library/Application Support/macos-computer-use/eval/ssh/id_ed25519.pub" admin@<guest IP>
    ```
 
+   It installs the SSH key itself (image password, see failure mode 5), stages our build, sets
+   the foreground policy and, when the guest's SIP is off, writes the worker's TCC rows.
 4. **Pilot (approval: model spend up to $2):**
 
    ```bash
@@ -535,6 +545,14 @@ Each phase needs the user's go. Commands that start VMs run through the shared l
    ```
 
    Then `--suite macosworld-port` (151 tasks, ~$47 expected, cap $60) after the second image.
+
+Manual steps that may be unavoidable (each reported by the command that needs it):
+
+- UTM may ask once to allow `utmctl` to control it (an Automation prompt on this Mac).
+- If the MacArena guest runs with SIP enabled, its TCC database cannot be written: allow
+  "macOS Computer Use Worker" under Accessibility and Screen & System Audio Recording in the
+  guest's System Settings (UTM window), then `prepare-base … --wait-for-grant`. Every later
+  episode clones the granted base, so this happens once.
 
 No-go conditions: a NO-GO line in preflight, two macOS guests already running (stop a Tart VM
 yourself; the runner never does), a base built from another commit (prepare it again), or

@@ -2,12 +2,12 @@
 // wall-clock and cost limits, upstream-style binary grading, and per-episode artifacts.
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import type Anthropic from "@anthropic-ai/sdk";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import {
-  type Block,
   costOf,
-  type Message,
+  type MessageParam,
   type ModelClient,
   type ModelRequest,
   type ToolDefinition,
@@ -62,14 +62,16 @@ export type EpisodeResult = {
   finishedAt: string;
 };
 
-const system = (instruction: string) =>
-  [
-    "You operate a macOS virtual machine through the macos-computer-use tools.",
-    `Task: ${instruction}`,
-    "Observe the relevant app with macos_observe before acting and again after each action to verify it; element IDs come from the latest observation. Use macos_screenshot or includeScreenshot when the accessibility tree is not enough.",
-    "This machine is disposable: bringing apps to the front (macos_activate_app) is allowed. Some tasks are checked against the frontmost app, so leave the relevant app in front when you finish.",
-    'When the task is complete, reply with a short final message starting with "DONE". If it cannot be done, reply starting with "FAIL" and say why. Do not ask questions; nobody will answer.',
-  ].join("\n\n");
+/**
+ * Static operating prompt (no task text), so tools + system are one cacheable prefix across every
+ * episode; the task is the first user message.
+ */
+export const systemPrompt = [
+  "You operate a macOS virtual machine through the macos-computer-use tools. The user's first message is the task.",
+  "Observe the relevant app with macos_observe before acting and again after each action to verify it; element IDs come from the latest observation. Use macos_screenshot or includeScreenshot when the accessibility tree is not enough.",
+  "This machine is disposable: bringing apps to the front (macos_activate_app) is allowed. Some tasks are checked against the frontmost app, so leave the relevant app in front when you finish.",
+  'When the task is complete, reply with a short final message starting with "DONE". If it cannot be done, reply starting with "FAIL" and say why. Do not ask questions; nobody will answer.',
+].join("\n\n");
 
 /** MCP tools → API tool definitions; refuses names or schemas the API would reject. */
 export function toToolDefinitions(
@@ -92,28 +94,36 @@ export function toToolDefinitions(
           0,
           4000,
         ),
-        input_schema: schema,
+        input_schema: schema as ToolDefinition["input_schema"],
       };
     });
 }
 
+type ResultPart =
+  | Anthropic.Beta.BetaTextBlockParam
+  | Anthropic.Beta.BetaImageBlockParam;
+const imageTypes = [
+  "image/jpeg",
+  "image/png",
+  "image/gif",
+  "image/webp",
+] as const;
 /** CallToolResult content → tool_result content blocks (text and images, as Claude Code does). */
 function toToolResultContent(
   content: { type: string; text?: string; data?: string; mimeType?: string }[],
-): Block[] {
-  const blocks: Block[] = [];
+): ResultPart[] {
+  const blocks: ResultPart[] = [];
   for (const item of content) {
     if (item.type === "text")
       blocks.push({ type: "text", text: item.text ?? "" });
-    else if (item.type === "image" && item.data)
+    else if (item.type === "image" && item.data) {
+      const mediaType =
+        imageTypes.find((type) => type === item.mimeType) ?? "image/png";
       blocks.push({
         type: "image",
-        source: {
-          type: "base64",
-          media_type: item.mimeType ?? "image/png",
-          data: item.data,
-        },
+        source: { type: "base64", media_type: mediaType, data: item.data },
       });
+    }
   }
   return blocks.length ? blocks : [{ type: "text", text: "(no content)" }];
 }
@@ -221,11 +231,11 @@ export async function runEpisode(options: {
       throw new Error(
         "worker lacks Accessibility or Screen Recording in this environment",
       );
-    const messages: Message[] = [
+    const messages: MessageParam[] = [
       { role: "user", content: [{ type: "text", text: task.instruction }] },
     ];
     const request = (): ModelRequest => ({
-      system: system(task.instruction),
+      system: systemPrompt,
       messages,
       tools,
       maxTokens: limits.maxTokens,
@@ -285,12 +295,15 @@ export async function runEpisode(options: {
         status = "refused";
         break;
       }
-      const uses = reply.content.filter((block) => block.type === "tool_use");
+      const uses = reply.content.filter(
+        (block): block is Anthropic.Beta.BetaToolUseBlock =>
+          block.type === "tool_use",
+      );
       if (!uses.length) {
         status = "done";
         break;
       }
-      const results: Block[] = [];
+      const results: Anthropic.Beta.BetaToolResultBlockParam[] = [];
       savedImages = [];
       for (const use of uses) {
         if (toolCalls >= limits.maxToolCalls) {
@@ -338,13 +351,11 @@ export async function runEpisode(options: {
         for (const [index, block] of blocks.entries()) {
           if (block.type !== "image") continue;
           const file = `images/step-${steps}-${toolCalls}-${index}.png`;
-          await Bun.write(
-            resolve(directory, file),
-            Buffer.from(
-              String((block.source as { data: string }).data),
-              "base64",
-            ),
-          );
+          if (block.source.type === "base64")
+            await Bun.write(
+              resolve(directory, file),
+              Buffer.from(block.source.data, "base64"),
+            );
           savedImages.push(file);
         }
         toolLog.push(
