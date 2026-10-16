@@ -1070,7 +1070,7 @@ final class Worker {
         case "observe_with_screenshot": return try withBlockers(input, observeWithScreenshot(input))
         case "blockers": return try blockers(input)
         // Text targets resolve to coordinates first; an explicit lease then wraps the unchanged act.
-        case "act": return try ForegroundLease.run(self, resolveTextTarget(resolveFocusedTarget(input))) { try self.act($0) }
+        case "act": return try ForegroundLease.run(self, resolveTextTarget(prepareNativeAction(input))) { try self.act($0) }
         case "quit_app": return try quitApp(input)
         case "record": return try SessionRecordings.shared.handle(input, worker: self)
         case "read_text": return try readText(input)

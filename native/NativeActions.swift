@@ -26,6 +26,22 @@ extension Worker {
         if secure(element) { info["secure"] = true }
         return info
     }
+    /// Pre-act checks for these actions, before any input, feedback or observation use.
+    func prepareNativeAction(_ input: [String: Any]) throws -> [String: Any] {
+        if input["operation"] as? String == "move", input["foreground"] as? String != "lease", (input["pointerRoute"] as? String ?? "auto") == "auto" {
+            let state = try validSnapshot(input)
+            if PointerPolicy.kind(runningApplication(state.pid)) == .appkit, NSWorkspace.shared.frontmostApplication?.processIdentifier != state.pid {
+                // Invalid targets keep their own errors.
+                var point = CGPoint.zero
+                if input["elementId"] != nil { if let rect = frame(try target(input, state)) { point = CGPoint(x: rect.midX, y: rect.midY) } }
+                else { point = try self.point(input, state) }
+                let help = hoverHelp(input, state, point)
+                throw Failure(code: "hover_requires_foreground", message: "AppKit apps show hover effects and tool tips only for the real pointer, which background input never moves; nothing was sent.\(help.isEmpty ? "" : " The element's tool tip is in details.help.") Use foreground: \"lease\" if the user's policy allows it, or the browser tools for a web page.",
+                              details: help.isEmpty ? ["appKind": "appkit"] : ["appKind": "appkit", "help": help])
+            }
+        }
+        return try resolveFocusedTarget(input)
+    }
     /// `target: "focused"` on a click becomes an element click on whatever is focused now (AXPress
     /// when it has one, else its centre). The element joins the observation under its own ID, or
     /// "focused" when the observation did not include it, so act() validates it like any element.
@@ -141,6 +157,7 @@ extension Worker {
         }
         defer { restore() }
         let used: String
+        var typing: [String: Any] = ["mode": mode]
         switch route {
         case "keys":
             try sendText(text, pid: state.pid); used = "keys"
@@ -150,17 +167,17 @@ extension Worker {
             }
             used = "value"
         case "accessibility":
-            guard try insertText(text, into: element) else {
+            guard try confirmedInsert(text, element, typing: &typing) else {
                 try fail("ax_insert_unavailable", "The focused element does not accept Accessibility text insertion. Nothing was typed; use textRoute auto or keys.")
             }
             used = "accessibility"
         default:
             // Accessibility insertion is not subject to typing substitutions (measured), so it is
             // also preferred in front when substitutions must not apply or content is replaced.
-            if !foreground || protect || mode == "replace", try insertText(text, into: element) { used = "accessibility" }
+            if !foreground || protect || mode == "replace", try confirmedInsert(text, element, typing: &typing) { used = "accessibility" }
             else { try sendText(text, pid: state.pid); used = "keys" }
         }
-        var typing: [String: Any] = ["route": used, "mode": mode]
+        typing["route"] = used
         var mismatch: [String: Any]?
         if protect || mode == "replace" {
             var expected: String?
@@ -211,6 +228,34 @@ extension Worker {
             throw Failure(code: "replace_not_confirmed", message: "The field does not equal the requested text after the replacement (details.difference). Observe before deciding what to do; do not replay.", details: details)
         }
         return result
+    }
+    /// Accessibility insertion that never inserts twice. A request the app did not answer in time
+    /// (`kAXErrorCannotComplete`) is still delivered and applied later, so it is waited for and,
+    /// unconfirmed, reported as uncertain instead of falling back to another route (measured: a
+    /// key fallback after a late AXSelectedText produced the text twice). Returns false only when
+    /// nothing can have been applied.
+    func confirmedInsert(_ text: String, _ element: AXUIElement, typing: inout [String: Any]) throws -> Bool {
+        let before = stringValue(element)
+        guard AXActionSupport.settable(element, kAXSelectedTextAttribute) else {
+            typing["axInsert"] = "not_settable"
+            return try setValueAtSelection(text, element)
+        }
+        try checkAction()
+        let code = AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFString)
+        typing["axError"] = Int(code.rawValue)
+        guard code == .success || code == .cannotComplete else { return try setValueAtSelection(text, element) }
+        let deadline = Date().addingTimeInterval(code == .success ? 0.5 : 3)
+        while Date() < deadline {
+            if text.isEmpty || stringValue(element) != before { return true }
+            try hold(25)
+        }
+        guard code == .success else {
+            throw Failure(code: "insert_uncertain", message: "The app did not answer the Accessibility insert in time, so it may still apply. Nothing else was sent. Observe the field before deciding what to do; do not replay.", details: ["typing": typing])
+        }
+        // The app accepted the request and nothing changed (Chromium in an inactive window): the
+        // whole-value route at the caret, which the page sees as input.
+        typing["axInsert"] = "accepted_without_change"
+        return try setValueAtSelection(text, element)
     }
     /// The whole-value route: the field's value with the selection replaced, set through AXValue,
     /// then the caret after the inserted text. No typing, so no typing substitutions; rich
@@ -311,10 +356,26 @@ extension Worker {
         guard let window = modalAwareWindow(containing: point, in: windows), window["onScreen"] as? Bool == true else {
             try fail("hover_window_not_visible", "The window at that point is not on screen (another Space, minimized or hidden), so nothing can be hovered there. Nothing was sent.")
         }
+        let help = hoverHelp(input, state, point)
+        // AppKit runs tracking areas (hover highlights, tool tips, WKWebView's :hover) from the
+        // window server's real cursor: posted mouse-moved events reach the window but trigger none
+        // of them, active-always areas included (measured). Refuse instead of a silent no-op;
+        // an explicit pointerRoute still sends them, for views that handle mouseMoved: directly.
+        let leased = actionGuard != nil && NSWorkspace.shared.frontmostApplication?.processIdentifier == state.pid
+        if !leased, pointer.kind == .appkit, pointer.requestedRoute == "auto" {
+            throw Failure(code: "hover_requires_foreground", message: "AppKit apps show hover effects and tool tips only for the real pointer, which background input never moves; nothing was sent.\(help.isEmpty ? "" : " The element's tool tip is in details.help.") Use foreground: \"lease\" if the user's policy allows it, or the browser tools for a web page.",
+                          details: help.isEmpty ? ["appKind": "appkit"] : ["appKind": "appkit", "help": help])
+        }
         let hold = min(max(input["durationMs"] as? Double ?? 1000, 0), 10000)
         let before = Set(screenWindows(state.pid).compactMap { $0[kCGWindowNumber as String] as? Int })
-        // A short approach inside the window, so enter and move handlers both run; never the
-        // hardware pointer (per-process, window-routed events only).
+        // Inside a foreground lease the real cursor may move: the lease restores it afterwards.
+        // Outside one, only per-process, window-routed events; the hardware pointer never moves.
+        if leased {
+            try checkAction()
+            CGWarpMouseCursorPosition(point)
+            CGAssociateMouseAndMouseCursorPosition(1)
+        }
+        // A short approach inside the window, so enter and move handlers both run.
         let approach = (0...4).map { CGPoint(x: point.x - 8 + CGFloat($0) * 2, y: point.y) }.filter { windowContains(window, $0) }
         for step in approach.isEmpty ? [point] : approach {
             try mouse(step, type: .mouseMoved, button: .left, count: 0, pid: state.pid)
@@ -327,9 +388,17 @@ extension Worker {
                let text = appearedText(state.pid, bounds: bounds) { item.merge(text) { a, _ in a } }
             return item
         }
-        // The element's tool tip from AX (AXHelp), which a background app may never display.
+        var report: [String: Any] = ["point": ["x": point.x, "y": point.y], "windowId": window["windowId"] ?? 0, "heldMs": Int(hold), "appeared": appeared,
+                                     "route": leased ? "lease_pointer" : "per_process", "confirmation": leased ? "lease" : "unverified",
+                                     "lingers": "The app keeps this hover state until another move; hover a neutral point to clear it."]
+        if !help.isEmpty { report["help"] = help }
+        return ["hover": report]
+    }
+    /// The tool tip (AXHelp) of the element at the hover point or its nearest ancestors, which a
+    /// background app never displays.
+    func hoverHelp(_ input: [String: Any], _ state: Snapshot, _ point: CGPoint) -> String {
         var hit: AXUIElement?
-        if input["elementId"] != nil { hit = try target(input, state) }
+        if input["elementId"] != nil { hit = try? target(input, state) }
         else { _ = AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(state.pid), Float(point.x), Float(point.y), &hit) }
         var help = ""
         var candidate = hit
@@ -338,10 +407,7 @@ extension Worker {
             help = textAttribute(element, kAXHelpAttribute)
             candidate = AXActionSupport.element(attribute(element, kAXParentAttribute))
         }
-        var report: [String: Any] = ["point": ["x": point.x, "y": point.y], "windowId": window["windowId"] ?? 0, "heldMs": Int(hold), "appeared": appeared,
-                                     "lingers": "The app keeps this hover state until another move; hover a neutral point to clear it."]
-        if !help.isEmpty { report["help"] = String(help.prefix(500)) }
-        return ["hover": report]
+        return String(help.prefix(500))
     }
     func windowContains(_ window: [String: Any], _ point: CGPoint) -> Bool {
         (window["bounds"] as? [String: Any]).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) }?.contains(point) ?? false

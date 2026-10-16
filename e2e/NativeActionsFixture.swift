@@ -218,7 +218,6 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
         <script>
         const post = (kind, extra) => window.webkit.messageHandlers.fixture.postMessage(Object.assign({kind}, extra || {}));
         for (const name of ['mouseover', 'mouseenter', 'mousemove', 'mouseleave']) document.getElementById('hv').addEventListener(name, () => post('web_' + name, {hover: document.getElementById('hv').matches(':hover')}));
-        setInterval(() => post('web_state', {ta: document.getElementById('ta').value, ce: document.getElementById('ce').innerText, hovered: document.getElementById('hv').matches(':hover'), focused: document.activeElement && document.activeElement.id}), 150);
         </script></body></html>
         """, baseURL: nil)
         content.addSubview(web)
@@ -322,6 +321,12 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
         if let text = try? String(contentsOfFile: statePath + ".cmd", encoding: .utf8), !text.isEmpty {
             try? FileManager.default.removeItem(atPath: statePath + ".cmd")
             for line in text.split(separator: "\n") { command(String(line)) }
+        }
+        // Page timers are throttled in a background window; ask the page from this timer instead.
+        if role == "main", web != nil {
+            web.evaluateJavaScript("({ta: document.getElementById('ta').value, ce: document.getElementById('ce').innerText, hovered: document.getElementById('hv').matches(':hover'), focused: document.activeElement && document.activeElement.id})") { [weak self] value, _ in
+                if let value = value as? [String: Any] { self?.webState = value }
+            }
         }
         let fresh = NSTextView(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
         var state: [String: Any] = ["pid": Int(getpid()), "role": role, "active": NSApp.isActive, "events": events, "alertShown": alertShown, "dirty": dirty,

@@ -206,6 +206,79 @@ scale/zoom, batching and whole-display capture are other pages.
    journal stays; the next worker launch, or the next suspension, restores it. A journal whose
    owner is alive with the same start time is never touched.
 
+## Experiment and decisions
+
+Measured on macOS 27.0 (Apple M3 Max) with `e2e/NativeActionsFixture.swift`, launched with
+`open -g` and never activated, through the MCP server and an isolated worker daemon. The
+fixture's own preference domain is set like a user who has every substitution on
+(`NS…`/`Web…` keys `true`, `NSAutomaticCapitalizationEnabled` the integer 1,
+`NSAutomaticPeriodSubstitutionEnabled` absent), and the fixture registers a private Text
+Replacement `zqx` → `zebra quartz` in its own process (NSSpellChecker's
+`setAdditionalTextReplacementsDictionary:`, found in AppKit; fixture only), so the user's
+replacements are never touched. Probe text: `"Hi" -- teh zqx ` (smart quotes, dash,
+autocorrect, Text Replacement). Repeat with `bun e2e/native-actions.ts` (under the shared
+E2E lock); the artifact's `substitutionTable` holds every row.
+
+### Which route substitutes (background, nothing suspended)
+
+| Field | Accessibility insertion (`AXSelectedText`) | Keys (per-process key events) | Whole value (`AXValue`) |
+| --- | --- | --- | --- |
+| AppKit `NSTextView`, flags from defaults | none | smart quotes, dash, Text Replacement | none |
+| AppKit `NSTextView`, flags set in code | none | smart quotes, dash, Text Replacement | none |
+| AppKit `NSTextField` (field editor) | none | Text Replacement | none |
+WEBKIT_ROWS
+
+Autocorrect (`teh` → `the`) never fired in these runs, with keys either: AppKit corrects
+after a pause or on the next word, which a burst of key events does not give it.
+
+### What the suspension reaches
+
+Inside the fixture, at the moment the insert runs (`insert_context` events):
+
+- `NSSpellChecker`'s class getters for quotes, dashes and spelling read the suspended
+  app-domain values (`false`) live. `isAutomaticTextReplacementEnabled` stayed `true`: it
+  does not follow the app domain.
+- A text view created during the suspension starts with quotes and dashes off.
+- Existing text views keep their flags (both the defaults-following and the explicit view
+  reported every flag `true` while suspended), and keys still produced smart quotes, dashes
+  and Text Replacement there. Distributed notifications with the setting names
+  (`NSAutomatic…EnabledChanged`, `Automatic…Disabled`) reached the app but changed no view
+  (probe in a scratch app, app domain only).
+
+So the suspension only helps views and web views an app creates during the insert, and code
+that asks `NSSpellChecker` at the time. Writing the global domain would not change existing
+views either, and would change every app the user types in; it is never used.
+
+Decisions:
+
+- `disableSubstitutions` uses Accessibility insertion in front and behind (AppKit applied
+  nothing through it), suspends the app domain for the duration (cheap, and it covers new
+  views), and always reads the field back. A field that differs fails with
+  `substitutions_applied` and `details.difference` (offset, expected and actual segments),
+  so the caller never gets "dispatched" for text it did not ask for.
+- A single-line field (`AXTextField`, `AXComboBox`) holds plain text, so after a detected
+  substitution its value is set back to the requested text once and read again
+  (`typing.corrected`). Multi-line and rich editors are never rewritten automatically: that
+  could drop formatting.
+- `textRoute: "value"` sets the whole value with the text at the caret. AppKit applied
+  nothing through it; rich editors lose formatting, so it is explicit.
+
+### Restoration
+
+- After every one of the matrix's calls the fixture domain equalled the prior state exactly,
+  including the absent key and the integer, and no journal remained.
+- A key the "user" changed during the suspension (written to `2` while the insert was held)
+  stayed `2` and was reported `preserved_user_change`; the rest were restored.
+- Worker killed (SIGKILL) during an Accessibility insert that the fixture held for 4 s: the
+  owner saw EOF and restored every key within 78 ms; the call failed with
+  `worker_disconnected`, never success.
+- Owner killed (SIGKILL) and then the worker: the keys stayed suspended with the journal on
+  disk until the next request launched a worker, which restored them at launch and removed
+  the journal.
+- Found by the first version of that test: a stopped owner whose worker died received SIGHUP
+  (its process group became orphaned) and exited without restoring. The owner now ignores
+  SIGHUP and restores on EOF.
+
 ## Not verified
 
 - **Chromium and Electron.** Substitutions, hover and context menus were not measured in

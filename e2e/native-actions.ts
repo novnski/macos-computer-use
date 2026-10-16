@@ -411,6 +411,7 @@ try {
               ...(field.startsWith("web-") ? { web: s.web } : {}),
               ...found,
               typing: reply.data?.typing ?? reply.error?.details?.typing,
+              difference: reply.error?.details?.difference,
               appSawDuringInsert: context && {
                 viewFlags: context.viewFlags,
                 freshViewFlags: context.freshViewFlags,
@@ -846,7 +847,8 @@ try {
   await focusKept("drag");
 
   // ---- 6. Hover ----
-  // Two passes: the first pass after the drag measured no delivered events for its first targets.
+  // Measurement with an explicit pointer route (the default refuses AppKit hover, below). Two
+  // passes: one run after the drag delivered no events to its first two targets.
   for (const pass of [1, 2])
     for (const label of [
       "Hover always",
@@ -863,6 +865,7 @@ try {
           observationId: o.observationId,
           elementId: target.elementId,
           durationMs: label === "Tool tip button" ? 2500 : 300,
+          pointerRoute: "pid",
         });
         await Bun.sleep(300);
         const events = await eventsSince(t, [
@@ -902,6 +905,7 @@ try {
       observationId: o.observationId,
       elementId: target.elementId,
       durationMs: 500,
+      pointerRoute: "pid",
     });
     await Bun.sleep(300);
     const delivered = (await eventsSince(t, ["window_event"])).map(
@@ -922,6 +926,27 @@ try {
     hoverTable.push(row);
     return row;
   });
+  await check(
+    "background hover in an AppKit app is refused with the tool tip text",
+    async () => {
+      const o = await observe();
+      const target = find(o, "Tool tip button");
+      const t = await fixtureTime();
+      const error = await refused(
+        "macos_move",
+        { observationId: o.observationId, elementId: target.elementId },
+        "hover_requires_foreground",
+      );
+      assert.equal(error?.details?.help, "Fixture tool tip text");
+      await Bun.sleep(400);
+      assert.equal(
+        (await eventsSince(t, ["window_event"])).length,
+        0,
+        "nothing sent",
+      );
+      return error;
+    },
+  );
   await check("hover outside the windows is refused", async () => {
     const o = await observe();
     return await refused(
@@ -961,7 +986,9 @@ try {
     assert.equal(menu.frontmostChanged, false);
     assert.equal(menu.pointerMoved, false);
     assert.deepEqual(
-      (menu.items as { title: string }[]).map((item) => item.title),
+      (menu.items as { title: string; separator?: boolean }[])
+        .filter((item) => !item.separator)
+        .map((item) => item.title),
       ["Alpha", "Beta", "More", "Disabled"],
     );
     assert.equal(
@@ -1140,7 +1167,7 @@ try {
       var na = await cua.getApp(${JSON.stringify(app())});
       var typed = await na.typeText(${JSON.stringify(probeText)}, {disableSubstitutions: true});
       var guarded; try { await na.typeText("x", {mode: "replace"}); } catch (e) { guarded = String(e); }
-      var hover = await na.hover([30, 300], {durationMs: 100});
+      var hover; try { await na.hover([30, 300], {durationMs: 100}); } catch (e) { hover = String(e); }
       nodeRepl.write(JSON.stringify({typed, guarded, hover}));
     `;
       const result = await client.callTool({ name: "js", arguments: { code } });
@@ -1149,6 +1176,7 @@ try {
         .join("\n");
       assert.equal(result.isError ?? false, false, text);
       assert.ok(text.includes("would_replace_content"), text);
+      assert.ok(text.includes("hover_requires_foreground"), text);
       return text.slice(-1500);
     },
   );
