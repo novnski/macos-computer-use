@@ -162,7 +162,8 @@ try {
         "macos-computer-use.teach.next",
       );
       assert.equal(firstPress.clicked, true, JSON.stringify(firstPress));
-      await h.until(h.readState, (value) => value.values.name === "Taught");
+      // The fixture writes its state on events, not on an AX value change; the saved status
+      // below proves the first step's action set the name.
       const second = await panelAt(saveFrame);
       const secondPress = h.input(
         "press",
