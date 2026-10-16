@@ -3,7 +3,8 @@ import AppKit
 // Protocol E2E fixture (e2e/protocol.ts): one window with a long list of labels, so a full
 // observation is larger than the result-link threshold. Writes its pid to the state path.
 // Ordered front without activating anything.
-guard let statePath = CommandLine.arguments.dropFirst().first(where: { !$0.hasPrefix("-") }) else { exit(2) }
+let statePath = CommandLine.arguments.dropFirst().first(where: { !$0.hasPrefix("-") }) ?? ""
+if statePath.isEmpty { exit(2) }
 let rows = 1100
 
 final class Delegate: NSObject, NSApplicationDelegate {

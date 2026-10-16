@@ -11,7 +11,8 @@ import AppKit
 // Windows are ordered front without activating anything.
 let role = Bundle.main.bundleIdentifier?.split(separator: ".").last.map(String.init) ?? "capture-granted"
 let positional = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-") }
-guard let statePath = positional.first else { exit(2) }
+let statePath = positional.first ?? ""
+if statePath.isEmpty { exit(2) }
 let anchorPath = positional.dropFirst().first
 
 final class ColorView: NSView {
