@@ -23,6 +23,13 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
     var desiredFrame: NSRect?
     var flagged: NSWindow?
     var activations = 0
+    /// Fixture windows go on a display without the pointer, away from where the user works.
+    lazy var screen: NSScreen = NSScreen.screens.first { !NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main ?? NSScreen.screens[0]
+    var avoidsPointer: Bool { !NSMouseInRect(NSEvent.mouseLocation, screen.frame, false) }
+    /// A rect offset from the bottom-left of the chosen display's visible area.
+    func onScreen(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat) -> NSRect {
+        NSRect(x: screen.visibleFrame.minX + x, y: screen.visibleFrame.minY + y, width: width, height: height)
+    }
     var main: NSWindow!
     var second: NSWindow!
     var mainClicks = 0
@@ -48,7 +55,7 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
         appItem.submenu = appMenu
         menu.addItem(appItem)
         NSApp.mainMenu = menu
-        main = NSWindow(contentRect: NSRect(x: 160, y: 200, width: 560, height: 360), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        main = NSWindow(contentRect: onScreen(80, 120, 560, 360), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         main.title = "Blockers Main Window"
         main.isReleasedWhenClosed = false
         let button = NSButton(title: "Main Action", target: self, action: #selector(mainAction))
@@ -57,7 +64,7 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
         let label = NSTextField(labelWithString: "Blockers fixture main window")
         label.frame = NSRect(x: 200, y: 294, width: 320, height: 24)
         main.contentView?.addSubview(label)
-        second = NSWindow(contentRect: NSRect(x: 760, y: 200, width: 360, height: 200), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        second = NSWindow(contentRect: onScreen(680, 120, 360, 200), styleMask: [.titled, .closable], backing: .buffered, defer: false)
         second.title = "Blockers Second Window"
         second.isReleasedWhenClosed = false
         let other = NSButton(title: "Second Action", target: self, action: #selector(secondAction))
@@ -70,7 +77,7 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
         record()
     }
     func startGuard() {
-        let window = NSWindow(contentRect: NSRect(x: 900, y: 500, width: 240, height: 150), styleMask: [.titled], backing: .buffered, defer: false)
+        let window = NSWindow(contentRect: onScreen(700, 400, 240, 150), styleMask: [.titled], backing: .buffered, defer: false)
         window.title = "Guard Dialog"
         window.isReleasedWhenClosed = false
         window.level = .floating
@@ -211,7 +218,7 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
             }
         case "modalflag":
             presenting.append("modalflag")
-            let window = NSWindow(contentRect: NSRect(x: 320, y: 260, width: 360, height: 150), styleMask: [.titled], backing: .buffered, defer: false)
+            let window = NSWindow(contentRect: onScreen(240, 280, 360, 150), styleMask: [.titled], backing: .buffered, defer: false)
             window.title = "Fixture Flagged Modal"
             window.isReleasedWhenClosed = false
             window.setAccessibilitySubrole(.dialog)
@@ -247,7 +254,8 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
         if guardMode {
             let frame = guardWindow.map { [$0.frame.minX, $0.frame.minY, $0.frame.width, $0.frame.height] } ?? []
             let state: [String: Any] = ["pid": Int(getpid()), "guard": true, "placed": placed, "allowClicks": allowClicks, "denyClicks": denyClicks,
-                "frame": frame, "windowNumber": guardWindow?.windowNumber ?? 0, "active": NSApp.isActive, "activations": activations]
+                "frame": frame, "windowNumber": guardWindow?.windowNumber ?? 0, "active": NSApp.isActive, "activations": activations,
+                "screen": NSStringFromRect(screen.frame), "avoidsPointer": avoidsPointer]
             if let bytes = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]),
                let text = String(data: bytes, encoding: .utf8), text != previous {
                 try? bytes.write(to: URL(fileURLWithPath: statePath), options: .atomic)
@@ -260,7 +268,7 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
             "responses": responses, "presenting": presenting,
             "modalWindow": NSApp.modalWindow?.title ?? "", "attachedSheet": main.attachedSheet?.title ?? "",
             "mainWindowNumber": main.windowNumber, "secondWindowNumber": second.windowNumber, "active": NSApp.isActive,
-            "activations": activations,
+            "activations": activations, "screen": NSStringFromRect(screen.frame), "avoidsPointer": avoidsPointer,
         ]
         if let bytes = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]),
            let text = String(data: bytes, encoding: .utf8), text != previous {

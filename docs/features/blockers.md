@@ -130,10 +130,12 @@ unchanged frontmost app and on-screen window order around enumeration. Screensho
 opt-in (`DESKTOP_USE_E2E_BLOCKER_SCREENSHOTS=1`) so the suite never starts
 ScreenCaptureKit while a capture-consent prompt is pending.
 
-The default run never activates an app: fixtures start with `open -g -n`, blockers are
-sheets or windows ordered front with `orderFrontRegardless` (an AX-modal stand-in covers
-app-scope refusal), and nothing is activated to restore focus. It fails if the frontmost
-app changed across the suite or either fixture became active. AppKit modal sessions
+The default run never activates an app: fixtures start through `launchInBackground`
+(`open -g -n`) on a display without the pointer, blockers are sheets or windows ordered
+front with `orderFrontRegardless` (an AX-modal stand-in covers app-scope refusal), and
+nothing is activated to restore focus. It fails if `assertUserFocusKept` sees a test app
+take the foreground or either fixture became active; the user's own app switches are
+recorded, not failed. AppKit modal sessions
 (`NSAlert.runModal`, `NSOpenPanel.runModal`, `NSApp.runModal(for:)`) and the
 `desktop_activate_app` refusal checks can activate an app, so they run only with
 `DESKTOP_USE_E2E_FOREGROUND=1` and are otherwise listed under `skipped` in result.json.

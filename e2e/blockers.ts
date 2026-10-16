@@ -10,6 +10,15 @@ import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import {
+  assertUserFocusKept,
+  type BackgroundApp,
+  type FrontmostApp,
+  foregroundSkipReason,
+  foregroundTests,
+  frontmostApp,
+  launchInBackground,
+} from "./focus-guard.js";
 import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -272,26 +281,42 @@ async function scenario(name: string, body: () => Promise<void>) {
     await settle(name).catch((error) =>
       check(`${name}: cleanup`, false, String(error)),
     );
+    focusKept(name);
+  }
+}
+let userFront: FrontmostApp | undefined;
+const userSwitches: unknown[] = [];
+let focusTaken = false;
+/** Fails only when a test app took the foreground; a user's own app switch is recorded. */
+function focusKept(label: string) {
+  if (!userFront) return;
+  try {
+    const kept = assertUserFocusKept(userFront, label);
+    if (kept.userSwitched) {
+      userSwitches.push({ label, after: kept.after });
+      userFront = kept.after;
+    }
+  } catch (error) {
+    focusTaken = true;
+    check(`${label}: no test app took the foreground`, false, String(error));
   }
 }
 
 // AppKit modal sessions (NSAlert.runModal, NSOpenPanel.runModal, NSApp.runModal(for:)) can
 // activate the fixture, and activation requests must never run while the user works. Those steps
 // run only with DESKTOP_USE_E2E_FOREGROUND=1 and are otherwise recorded as skipped.
-const foreground = process.env.DESKTOP_USE_E2E_FOREGROUND === "1";
+const foreground = foregroundTests;
 const skipped: { name: string; reason: string }[] = [];
 async function foregroundOnly(name: string, body: () => Promise<void>) {
   if (foreground) return scenario(name, body);
-  skipped.push({
-    name,
-    reason: "foreground-only; set DESKTOP_USE_E2E_FOREGROUND=1",
-  });
+  skipped.push({ name, reason: foregroundSkipReason });
 }
 let outcome = "failed";
 let failure: string | undefined;
 let guardPid = 0;
-let frontBefore: number | undefined;
-let frontAfter: number | undefined;
+let fixture: BackgroundApp | undefined;
+let guardRun: BackgroundApp | undefined;
+let frontBefore: FrontmostApp | undefined;
 const opportunistic: Record<string, unknown> = {};
 try {
   const tools = await client.listTools();
@@ -314,10 +339,24 @@ try {
     throw new Error(
       "Accessibility permission required; UI verification blocked",
     );
-  frontBefore = windowOrder().frontmostPid;
-  execFileSync("open", ["-g", "-n", fixtureApp, "--args", statePath, dir]);
-  fixturePid = (await until(state, (value) => value.pid > 0, "fixture started"))
-    .pid;
+  frontBefore = frontmostApp();
+  userFront = frontBefore;
+  fixture = await launchInBackground(
+    fixtureApp,
+    [statePath, dir],
+    async () => (await state()).pid,
+  );
+  fixturePid = fixture.pid;
+  const placement = (await state()) as unknown as {
+    screen?: string;
+    avoidsPointer?: boolean;
+  };
+  opportunistic.fixtureScreen = placement;
+  check(
+    "placement: fixture windows are on a display without the pointer",
+    placement.avoidsPointer === true,
+    placement,
+  );
   await until(
     () => observe().catch(() => ({ elements: [] }) as unknown as Observation),
     (value) => value.elements.some((item) => item.title === "Main Action"),
@@ -827,18 +866,12 @@ nodeRepl.write(JSON.stringify({ kinds: found.map((item) => item.kind), error }))
   }
 
   // Stand-in protected dialog above the target.
-  execFileSync("open", [
-    "-g",
-    "-n",
+  guardRun = await launchInBackground(
     guardApp,
-    "--args",
-    guardPath,
-    dir,
-    "guard",
-  ]);
-  guardPid =
-    (await until(guardState, (value) => (value.pid ?? 0) > 0, "guard started"))
-      .pid ?? 0;
+    [guardPath, dir, "guard"],
+    async () => (await guardState()).pid,
+  );
+  guardPid = guardRun.pid;
   const ready = await observe();
   const mainNumber = (await state()).mainWindowNumber;
   const main = ready.windows.find((item) => item.windowId === mainNumber);
@@ -967,25 +1000,18 @@ nodeRepl.write(JSON.stringify({ kinds: found.map((item) => item.kind), error }))
       foreground || finalGuard?.activations === 0,
       { activations: finalGuard?.activations },
     );
-  for (const [pid, app] of [
-    [fixturePid, fixtureApp],
-    [guardPid, guardApp],
-  ] as const) {
-    if (!pid) continue;
-    const running = execFileSync("ps", ["-p", String(pid), "-o", "command="], {
-      encoding: "utf8",
-    }).trim();
-    if (running.includes(app)) process.kill(pid, "SIGTERM");
+  for (const app of [fixture, guardRun]) {
+    app?.kill();
+    if (app) await Promise.race([app.exited, sleep(3000)]);
   }
-  // Never activate anything to "restore" focus: the suite must not have changed it.
-  await sleep(300);
-  frontAfter = windowOrder().frontmostPid;
-  if (frontBefore !== undefined)
-    check(
-      "no activation: frontmost app unchanged by the whole suite",
-      frontAfter === frontBefore,
-      { before: frontBefore, after: frontAfter },
-    );
+  // Never activate anything to "restore" focus: no test app may have taken it.
+  focusKept("blockers E2E");
+  if (frontBefore)
+    check("no activation: no test app took the foreground", !focusTaken, {
+      before: frontBefore,
+      after: frontmostApp(),
+      userSwitches,
+    });
   await client.callTool({ name: "turn_ended", arguments: {} }).catch(() => {});
   await plain.callTool({ name: "turn_ended", arguments: {} }).catch(() => {});
   await client.close();
@@ -1009,7 +1035,7 @@ nodeRepl.write(JSON.stringify({ kinds: found.map((item) => item.kind), error }))
           arch: process.arch,
         },
         foreground,
-        frontmost: { before: frontBefore, after: frontAfter },
+        frontmost: { before: frontBefore, userSwitches },
         skipped,
         checks,
         opportunistic,
