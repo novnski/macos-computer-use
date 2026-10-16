@@ -1,6 +1,12 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
 import { NativeError, type NativeWorker } from "./native.js";
+import {
+  dragArgs,
+  dragPoints,
+  focusedTarget,
+  typeTextOptions,
+} from "./native-actions.js";
 import { waitCondition } from "./waits.js";
 
 /** macos_batch, action effects and expectations: see docs/features/batch.md. */
@@ -91,6 +97,7 @@ const step = z.discriminatedUnion("type", [
     count: z.number().int().min(1).max(3).optional(),
     key: z.string().min(1).max(100).optional(),
     durationMs: z.number().int().min(0).max(120000).optional(),
+    target: focusedTarget,
     pointerRoute,
     backgroundModifier,
     ...action,
@@ -104,12 +111,14 @@ const step = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("type_text"),
     text: z.string().min(1).max(100000),
+    ...typeTextOptions,
     ...action,
   }),
   z.strictObject({
     type: z.literal("press_key"),
     key: z.string().min(1).max(100),
     durationMs: z.number().int().min(0).max(120000).optional(),
+    target: focusedTarget,
     ...action,
   }),
   z.strictObject({
@@ -124,12 +133,22 @@ const step = z.discriminatedUnion("type", [
   }),
   z.strictObject({
     type: z.literal("drag"),
-    x: point,
-    y: point,
-    to_x: point,
-    to_y: point,
+    x: point.optional(),
+    y: point.optional(),
+    to_x: point.optional(),
+    to_y: point.optional(),
+    points: dragPoints,
     pointerRoute,
     backgroundModifier,
+    ...action,
+  }),
+  z.strictObject({
+    type: z.literal("move"),
+    elementId: elementId.optional(),
+    x: point.optional(),
+    y: point.optional(),
+    durationMs: z.number().int().min(0).max(10000).optional(),
+    pointerRoute,
     ...action,
   }),
   z.strictObject({
@@ -239,7 +258,7 @@ export function registerBatchTool(server: McpServer, worker: NativeWorker) {
     "macos_batch",
     {
       title: "Run several actions in one call",
-      description: `Run up to 50 steps against one app in order, under one action lock, authorized by one observation: click, set_value, type_text, press_key, scroll, drag (same arguments as the single tools, plus expect), wait {ms} and capture (paired observation and image at that point). Stops at the first error, refusal or unmet expectation; later steps are reported not_executed and nothing is replayed. ${effectDescription} Element IDs and coordinates come from the authorizing observation.`,
+      description: `Run up to 50 steps against one app in order, under one action lock, authorized by one observation: click, set_value, type_text, press_key, scroll, drag, move (hover) (same arguments and checks as the single tools, including target "focused", plus expect; no foreground leases), wait {ms} and capture (paired observation and image at that point). Stops at the first error, refusal or unmet expectation; later steps are reported not_executed and nothing is replayed. ${effectDescription} Element IDs and coordinates come from the authorizing observation.`,
       inputSchema: batchInput,
       // No outputSchema or structuredContent (docs/features/batch.md, result shape): Codex shows
       // the model only structuredContent when it is present, which would hide capture images.
@@ -252,9 +271,13 @@ export function registerBatchTool(server: McpServer, worker: NativeWorker) {
     },
     async (args, ctx: { mcpReq?: { signal?: AbortSignal } }) => {
       try {
+        // Drag paths go to the worker as [x, y] pairs, as from macos_drag.
+        const steps = args.steps.map((step) =>
+          step.type === "drag" ? dragArgs(step) : step,
+        );
         const raw = await worker.request(
           "batch",
-          { ...args, timeoutMs: batchBudget(args) },
+          { ...args, steps, timeoutMs: batchBudget(args) },
           ctx?.mcpReq?.signal,
         );
         const { data, images } = splitImages(raw);
