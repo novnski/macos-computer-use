@@ -705,7 +705,9 @@ try {
   );
   check(
     "region crop coordinates agree with the full read",
-    shifts.length > 0 && Math.max(...shifts) <= 2,
+    // Vision's boxes vary by a few points between reads, more on a 1x display (fixtures open on
+    // the display without the pointer); a mapping error would be off by tens of points.
+    shifts.length > 0 && Math.max(...shifts) <= 4,
     shifts,
   );
   const german = await call("desktop_read_text", {

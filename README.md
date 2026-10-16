@@ -162,6 +162,52 @@ activity and pauses until Resume. Separate sessions can work in different browse
 tabs alongside native tasks; simultaneous conflicting native input is refused
 with `action_busy`. See the [ownership and Stop contract](docs/research-map/FOLLOWUPS.md).
 
+## Never disturbing the user
+
+Computer use runs behind the app the user is working in and must not take their
+focus, Space, pointer or view:
+
+- **Foreground policy.** Activating an app, formatted paste in front, foreground
+  leases and status-item menus (which capture input) are refused with
+  `foreground_blocked_by_policy` unless the user allows them from the menu-bar
+  item (`never` by default, `when_idle`, `always`). Callers can read the policy
+  but cannot change it. See [lease-video](docs/features/lease-video.md).
+- **Focus guard.** While a session is active, an agent target that brings itself
+  to the front, or a Space switch caused by agent work, is reverted at once and
+  reported in the next result. The user's own switches (clicks, ⌘-Tab, launchers)
+  are never undone. See [focus guard](docs/features/focus-guard.md).
+- **Placement.** `desktop_start_app` opens new windows on the display the user is
+  not focused on (or on the Agent Desk) without activating anything. See
+  [topology](docs/features/topology.md).
+- **Agent Desk.** An optional private virtual display where agent windows render
+  and are captured without appearing on the user's screens. See
+  [agent desk](docs/features/agent-desk.md).
+- **Cursor and indicator.** The agent cursor is drawn only above a target window
+  the user can see, and every operation runs under the menu-bar indicator. See
+  [permissions](docs/features/permissions.md).
+- **Clicks keep their meaning.** Background clicks no longer add ⌘, and Chromium
+  apps receive them through the SkyLight route. See
+  [chromium input](docs/features/chromium-input.md).
+
+## Native capabilities
+
+| Tool | What it adds | Details |
+| --- | --- | --- |
+| `desktop_layout`, `desktop_window` | Displays, Spaces, every window and where the user works; move, resize, minimize, full screen, move to a display, all in the background | [topology](docs/features/topology.md) |
+| `desktop_wait` | Wait for elements, windows, sheets, apps, visual settle or files instead of polling screenshots | [waits](docs/features/waits.md) |
+| `desktop_blockers` | Which modal or system dialog blocks the target; security dialogs are refused | [blockers](docs/features/blockers.md) |
+| `desktop_read_text` | On-device OCR with clickable text ids for canvas, remote and image content | [ocr](docs/features/ocr.md) |
+| `desktop_menu_extras`, `desktop_notifications`, `desktop_dock` | Status items, notification banners and Dock items; background apps in `desktop_list_apps` | [system UI](docs/features/system-ui.md) |
+| `desktop_scroll_to`, `desktop_menu` | Exact scroll positions and background menu commands (also used for shortcuts) | [AX actions](docs/features/ax-actions.md) |
+| `desktop_record` | Window video recording as a verifiable artifact | [lease-video](docs/features/lease-video.md) |
+| `desktop_agent_desk` | The private agent display | [agent desk](docs/features/agent-desk.md) |
+
+`desktop_permissions` also reports Paste from Other Apps, passive Screen Recording
+evidence (including the Remote Desktop pane), the foreground policy and a
+capability list for this Mac, so agents know what is available before acting.
+Browser clipboard access runs inside the signed worker. `DESKTOP_USE_UNIVERSAL=1`
+builds arm64 and x86_64 slices.
+
 ## Verify
 
 ```sh

@@ -398,11 +398,20 @@ try {
   await fixtureCommand("unhide");
   await eventually(observe, onScreen, "fixture shown again");
   const afterBackground = (await call("desktop_permissions")).data;
-  assert.equal(
-    afterBackground.frontmostPid,
-    beforeBackground.frontmostPid,
-    "background input must preserve global focus",
-  );
+  if (afterBackground.frontmostPid !== beforeBackground.frontmostPid) {
+    // The user may switch apps while the suite runs; only a test app taking the foreground fails.
+    assert.notEqual(
+      afterBackground.frontmostPid,
+      fixture?.pid,
+      "background input must preserve global focus",
+    );
+    steps.push({
+      backgroundFocusVerification: assertUserFocusKept(
+        { bundleId: "", pid: Number(beforeBackground.frontmostPid) },
+        "background input",
+      ),
+    });
+  }
   // Hardware idle time (no permission needed): a real user move during the steps is not ours.
   if (
     Number(afterBackground.secondsSinceUserPointerMove) <
