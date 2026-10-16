@@ -161,6 +161,14 @@ method switch.
 - When `likelyHidden` is true and the target has an on-screen window, the agent cursor is
   moved onto that window as the visible cue.
 
+**Finding (2026-10-16, this Mac):**
+
+- The worker's item sat 680 pt from the right edge. The built-in display had 771.5 pt to the
+  right of its camera housing, so it was visible (`likelyHidden: false`).
+- Only about 90 pt of margin remained. A few more menu extras would push the item behind the
+  housing, where macOS hides it silently.
+- The external display showed it.
+
 ### Clipboard requests (`tab.clipboard.*`)
 
 `src/clipboard.ts` sends the existing request object to the worker's `clipboard` method

@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 /**
  * macOS records the Screen Recording "bypass the system private window picker" approval per
@@ -62,6 +63,32 @@ export async function waitForConsentSettled(
     const pending = status.consentKeepAlive?.pending === true;
     if (!pending || Date.now() - started >= timeoutMs)
       return { waitedMs: Date.now() - started, pending };
-    await Bun.sleep(2000);
+    await sleep(2000);
   }
+}
+
+/**
+ * Removes a private daemon socket and its lock file once the worker behind it has exited. A
+ * worker that is still answering (for example, deferring its exit for a pending capture
+ * confirmation) keeps its files. Waits at most `timeoutMs` for the exit.
+ */
+export async function removeStoppedSocket(
+  path: string,
+  answers: () => Promise<unknown>,
+  timeoutMs = 3000,
+): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const alive = await answers().then(
+      () => true,
+      () => false,
+    );
+    if (!alive) {
+      await rm(path, { force: true });
+      await rm(`${path}.lock`, { force: true });
+      return true;
+    }
+    await sleep(200);
+  }
+  return false;
 }

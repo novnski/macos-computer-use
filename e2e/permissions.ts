@@ -18,7 +18,7 @@ import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { assertUserFocusKept, frontmostApp } from "./focus-guard.js";
-import { stageTestWorker } from "./test-worker.js";
+import { removeStoppedSocket, stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
 const directory = resolve(
@@ -829,6 +829,7 @@ try {
       : "failed";
   await client.close().catch(() => {});
   await workerRequest("shutdown_if_idle").catch(() => {});
+  await removeStoppedSocket(socket, () => workerRequest("permissions"));
   const failed = checks.filter((item) => !item.passed);
   await writeFile(
     resolve(directory, "result.json"),

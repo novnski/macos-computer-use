@@ -11,7 +11,7 @@ import { chromium } from "playwright-core";
 import { BrowserAPI } from "../src/browser";
 import { queryWorker } from "../src/native";
 import { foregroundTests } from "./focus-guard.js";
-import { stageTestWorker } from "./test-worker.js";
+import { removeStoppedSocket, stageTestWorker } from "./test-worker.js";
 
 // Failure contracts: research/feature-audit-20261015/IMPLEMENTATION-PLAN.md.
 // This runs through MCP, its evaluator, the separate service, native host, extension and Chrome.
@@ -407,6 +407,7 @@ try {
   await client.close().catch(() => {});
   await context.close();
   await queryWorker("shutdown_if_idle", socket).catch(() => {});
+  await removeStoppedSocket(socket, () => queryWorker("permissions", socket));
   await new Promise<void>((done) => server.close(() => done()));
   await writeFile(
     resolve(directory, "result.json"),
