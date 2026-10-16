@@ -134,3 +134,15 @@ in `e2e/waits.ts`, `e2e/batch.ts` and `e2e/gateway.ts`; links and annotations in
 - OCR through `macos_observe {text: "ocr"}` took 1.27 s and sent one heartbeat
   (`macos_observe: running, 1 s`); the worker's "recognizing text" phase began after it, so the
   phase text itself is not verified. Batch step lines are (waits and batch suites).
+
+Progress checks in the other suites, same build:
+
+- `bun e2e/waits.ts` (`artifacts/waits-1792191613409`): 27 passed, 2 foreground skips; a 3.5 s wait sends 2–5 notifications, the
+  first after ≥ 0.9 s, ≥ 0.8 s apart, increasing, `total` 10; a wait under a second sends none.
+- `bun e2e/batch.ts` (`artifacts/batch-1792191659555`, 12 passed, 2 failed, 1 skipped): the new case passes (`total` 4, `step n of 4 (wait)` messages, increasing,
+  ≥ 0.8 s apart). Two cancellation cases fail on this branch's base (834cf17): its
+  `ConsentAwareWorker.request` drops the abort signal, so MCP cancellation never reaches the
+  worker. integration/build-out fixed that after this branch started (bb7242a).
+- `bun e2e/gateway.ts --native` (`artifacts/gateway-1792191715174`): passed; the outer client received 31 relayed notifications
+  during the 42 s native wait (first at 1.2 s, `total` 55, increasing, ≤ 1/s then ≤ 1/5 s).
+
