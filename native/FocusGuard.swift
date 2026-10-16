@@ -42,7 +42,7 @@ final class FocusGuard {
     /// or AX action to the target (or while one is in flight) can be the agent's doing.
     static let agentCausalSeconds: TimeInterval = 3
     /// Operations that only read an app; they cannot make it activate itself.
-    static let readOperations: Set<String> = ["observing", "capturing"]
+    static let readOperations: Set<String> = ["observing", "capturing", "capturing state", "reading menus", "checking blockers", "reading text"]
     /// Return, keypad Enter and Space: confirming a launcher (Spotlight, Raycast, Alfred,
     /// Terminal `open -a`) or a dialog.
     static let confirmKeys: [CGKeyCode] = [36, 76, 49]
