@@ -1,6 +1,7 @@
 import { mkdir, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { type BackgroundApp, launchInBackground } from "./focus-guard.js";
+import { signForTests } from "./sign.js";
 
 /**
  * The native fixture app (e2e/Fixture.swift) for suites outside e2e/run.ts: the benchmark and
@@ -40,7 +41,7 @@ async function run(cmd: string[], cwd: string) {
   if (code !== 0) throw new Error(`${cmd.join(" ")} failed: ${stderr}`);
 }
 
-/** Compiles the fixture bundle into build/ and returns its .app path. */
+/** Compiles and signs the fixture bundle into build/ and returns its .app path. */
 export async function buildFixture(root: string): Promise<string> {
   const app = resolve(root, "build/macOS Computer Use Fixture.app");
   const contents = resolve(app, "Contents");
@@ -68,6 +69,9 @@ export async function buildFixture(root: string): Promise<string> {
     ],
     root,
   );
+  // The build's identity, never ad-hoc: syspolicyd can reject ad-hoc helpers and show the user a
+  // malware warning (e2e/sign.ts).
+  signForTests(app);
   return app;
 }
 
