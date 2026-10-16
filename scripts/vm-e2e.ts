@@ -188,10 +188,13 @@ const allSuites: Record<string, string> = {
   "chromium-input": "bun e2e/chromium-input.ts",
   "setup-ui-preview": "bun e2e/setup-ui.ts preview",
   runtime: "bun run e2e:runtime",
-  gateway: "bun e2e/gateway.ts",
+  cancellation: "bun run e2e:cancellation --native",
+  "browser-host": "bun run e2e:browser-host",
+  gateway: "bun e2e/gateway.ts --native",
   surfaces: "bun run e2e:surfaces",
   transfers: "bun run e2e:transfers",
   browser: "bun run e2e:browser",
+  "target-stop": "bun run e2e:target-stop",
 };
 
 /**
@@ -339,6 +342,11 @@ async function run(selected: string[]) {
       "defaults write dev.novnski.macos-computer-use.worker ForegroundPolicy always",
       `cd ${guestRepo}`,
       "export MACOS_COMPUTER_USE_E2E_FOREGROUND=1",
+      ...(process.env.MACOS_COMPUTER_USE_E2E_FILTER
+        ? [
+            `export MACOS_COMPUTER_USE_E2E_FILTER='${process.env.MACOS_COMPUTER_USE_E2E_FILTER.replaceAll("'", "'\\''")}'`,
+          ]
+        : []),
       // The browser suites read the native-messaging manifest a local install writes.
       `bun run install:browser > ${logs}/install-browser.log 2>&1`,
       `xcrun swiftc -O ${logs}/approve.swift -o ${logs}/approve && { ${logs}/approve watch > ${logs}/approvals.log 2>&1 & }`,
@@ -354,25 +362,96 @@ async function run(selected: string[]) {
     ],
     4 * 3600_000,
   );
-  const results = (await Bun.file(resolve(dir, "exits.txt")).text())
+  const rows = (
+    await Bun.file(resolve(dir, "exits.txt"))
+      .text()
+      .catch(() => "")
+  )
     .trim()
     .split("\n")
+    .filter(Boolean)
     .map((line) => {
       const [name, exit, seconds] = line.split(" ");
+      const valid = /^\S+ \d+ \d+$/.test(line);
       return {
         name,
         suite: allSuites[name],
+        valid,
         exit: Number(exit),
         seconds: Number(seconds),
       };
     });
+  const results = await Promise.all(
+    rows.map(async (row) => {
+      // Exit 0 alone is insufficient: older suites reported a blocked outcome and still exited 0.
+      const log = await Bun.file(resolve(dir, `${row.name}.log`))
+        .text()
+        .catch(() => "");
+      const tail = log.slice(-65536);
+      const lastObject = tail.lastIndexOf("\n{");
+      const candidates = [
+        lastObject >= 0 ? tail.slice(lastObject + 1).trim() : tail.trim(),
+        ...tail.split("\n").reverse(),
+      ];
+      let reportedOutcome: string | undefined;
+      for (const candidate of candidates) {
+        try {
+          const summary = JSON.parse(candidate);
+          const value =
+            summary?.outcome ??
+            summary?.status ??
+            (typeof summary?.passed === "boolean"
+              ? summary.passed
+                ? "passed"
+                : "failed"
+              : undefined);
+          if (["passed", "failed", "blocked", "skipped"].includes(value)) {
+            reportedOutcome = value;
+            break;
+          }
+        } catch {
+          /* Build/tool output is not a suite summary. */
+        }
+      }
+      return { ...row, reportedOutcome };
+    }),
+  );
+  const complete =
+    results.length === names.length &&
+    results.every(
+      (row, index) =>
+        row.valid &&
+        row.name === names[index] &&
+        Number.isInteger(row.exit) &&
+        row.exit >= 0 &&
+        Number.isFinite(row.seconds) &&
+        row.seconds >= 0,
+    );
+  const passed =
+    complete &&
+    results.every(
+      (row) =>
+        row.exit === 0 &&
+        (row.reportedOutcome === undefined || row.reportedOutcome === "passed"),
+    );
   await writeFile(
     resolve(dir, "summary.json"),
-    JSON.stringify({ vm, results }, null, 2),
+    JSON.stringify(
+      {
+        vm,
+        outcome: passed ? "passed" : "failed",
+        complete,
+        expectedSuites: names,
+        results,
+      },
+      null,
+      2,
+    ),
   );
   for (const row of results)
     console.log(`${row.name}: exit ${row.exit} (${row.seconds}s)`);
   console.log(resolve(dir, "summary.json"));
+  if (!passed) process.exitCode = 1;
 }
 
 /**
