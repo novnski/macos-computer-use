@@ -43,6 +43,9 @@ Each item lists the failure and the required behaviour. Codes follow
 8. **User displays move** when the arrangement is changed. Only the desk's origin is
    configured, with `kCGConfigureForAppOnly`, so it reverts when the worker exits.
    `enable` reads the user's display bounds back and reports `userDisplaysMoved`.
+   A new display can also make macOS switch a user display to another mode (a macOS VM's
+   display jumped from 1024x768 to 1920x1080): `enable` re-applies each user display's
+   previous mode, app-only, and reports `userModesRestored`.
 9. **Cursor wanders onto the desk.** Place the desk at the far bottom-right corner
    of the user's display union. macOS snaps it to touch a user display only at a
    corner point, so the pointer can cross only through that exact corner. `status`

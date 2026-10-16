@@ -173,6 +173,9 @@ the decision and whether a watcher started. cua: `cua.getLayout()`, `app.getWind
 - Entering full screen on a background window switches its display to the new Space;
   about a second after the frame settles macOS makes that app frontmost. The tool waits
   for it and reports `frontmost.targetActivated`.
+- Exiting full screen can bring the window back at an older frame (macOS 26 and 27 VMs
+  restored the launch frame). `exit_full_screen` then sets the frame the worker recorded when
+  it entered full screen and reports `frameRestored` with AppKit's frame and the result.
 - AXRaise on a background app makes the window the app's main window but leaves the
   on-screen order unchanged (reported as `frontWithinApp: false`, `matched: false`).
 - During a full-screen Space transition CGWindowList reports the departing Space's
