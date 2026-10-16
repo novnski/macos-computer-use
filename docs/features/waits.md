@@ -100,20 +100,122 @@ never a silent success.
 28. No condition held by the deadline: `wait_timeout`, with each condition's
     last status in the message. Waits never mutate the app and never replay input.
 
+29. (Found by E2E) ScreenCaptureKit on macOS 27 marked every frame of a static
+    background window `complete` with dirty rects. Settle therefore compares an
+    in-memory hash of each quarter-resolution frame (never stored or returned);
+    dirty rects decide only when a frame carries no image. A caret blinking in a
+    key window is a real change, so such a window does not settle.
+
+## API
+
+MCP tool `desktop_wait` (read-only):
+
+```json
+{
+  "app": "dev.example.App",
+  "mode": "any",
+  "timeoutMs": 10000,
+  "recheckMs": 1000,
+  "observe": true,
+  "conditions": [
+    { "kind": "element", "state": "appears", "match": { "role": "AXButton", "title": "Done" } },
+    { "kind": "window", "event": "created", "type": "sheet" },
+    { "kind": "file", "path": "/Users/me/Downloads/report.pdf", "state": "stable", "stableMs": 1000 }
+  ]
+}
+```
+
+| kind | fields | semantics |
+| --- | --- | --- |
+| `element` | `state`: `appears` `disappears` `enabled` `focused` `valueChanged`; `match` {`role`, `subrole`, `title`, `identifier`, `value`, `description`, `exact`}; `fromValue` | level states hold while true (also at the start); `valueChanged` latches when the first match differs from its starting value or `fromValue`. Role/subrole compare exactly, other fields by substring unless `exact`. |
+| `window` | `event`: `created` `closed`; `type`: `any` `window` `sheet` `dialog`; `title`, `exact` | relative to the start; latches. `dialog` = subrole `AXDialog`/`AXSystemDialog`, `sheet` = role `AXSheet`. |
+| `focusChanged` | optional `match` | the app's focused element differs from the start (and matches); latches. |
+| `app` | `event`: `launched` (needs `bundleId`), `terminated` (`bundleId` or the target), `notResponding` (target; `thresholdMs` 250–10000, default 2000) | `launched`/`notResponding` latch; `terminated` holds while no process remains. |
+| `visualSettle` | `quietMs` 100–10000 (default 500), `windowId` | no changed frame for `quietMs`; needs Screen Recording. |
+| `file` | `path` (absolute), `state`: `exists` `stable`, `stableMs` 100–60000 (default 1000) | `stable`: exists and size/mtime/inode unchanged for `stableMs`, observed by the wait. |
+
+`mode: "all"` needs every condition at one evaluation; edge (latched) conditions
+stay satisfied once seen. A match returns `matchedConditions`, `elapsedMs`,
+`matchedAtEpochMs`, `trigger`, per-condition `detail`, event counters, the
+resources it used, and (with `app` and `observe`) a fresh `observation`.
+`desktop_feedback` reports live counts under `waits` (`active`,
+`axObservers`, `axRegistrations`, `workspaceObservers`, `screenStreams`,
+`fileSources`, `socketSources`) plus lifetime `totals`.
+
+JavaScript: `await app.waitFor(conditionOrList, {mode, timeoutMs, recheckMs, observe,
+emit})` adopts the returned observation for the next action;
+`await cua.waitFor(conditions, {app?, ...})` covers app-less waits. A `js` cell
+defaults to a 30 s timeout: pass a larger `timeout_ms` for long waits.
+
 ## Design
 
-- Native: `native/Waits.swift`. The daemon hands `wait`/`wait_cancel` lines to
-  `Waits.response` on the client's own serve thread instead of the main run loop.
-  Setup and teardown hop to the main run loop; evaluation and blocking happen on
-  the serve thread with an `NSCondition`.
+- Native: `native/Waits.swift`. The daemon (and the stdio development transport)
+  hands `wait`/`wait_cancel` lines to `Waits.response` on the client's own serve
+  thread instead of the main run loop, so two waits never nest and other clients
+  are answered. Setup and teardown hop to the main run loop; evaluation and
+  blocking happen on the serve thread with an `NSCondition`.
 - Event sources: one `AXObserver` per wait on the app element (focus, window,
   sheet, created/destroyed, value, title, layout, row count, selected children)
+  plus destruction notifications on windows a `closed` condition watches,
   delivered on the main run loop in common modes; `NSWorkspace` launch/terminate
-  notifications; an `SCStream` for `visualSettle` (frame status `.idle` versus
-  `.complete` with non-empty dirty rects); `DispatchSource` vnode watchers on the
-  file and its parent directory; a read source on the client socket for EOF.
+  notifications; one `SCStream` for `visualSettle`; `DispatchSource` vnode
+  watchers on the file and its parent directory; a read source on the client
+  socket for EOF. Frames wake the waiter only on start and rendering transitions:
+  the settle deadline is computed.
 - Safety net: re-evaluation every `recheckMs`; the unresponsive probe runs every
   500 ms (or `recheckMs` if lower) on the wait thread.
+- Accessibility traversal on the wait thread is breadth-first (windows and sheets
+  first), bounded to 4000 nodes, depth 40 and 1.5 s, one
+  `AXUIElementCopyMultipleAttributeValues` call per element plus a value read
+  only when a condition needs values and the field is not secure.
+- Stop integration: the Worker's existing Feedback stop handlers call
+  `Waits.cancel` (Pause/Stop all → `operator_paused`, per-app Stop →
+  `app_stopped_by_user`). The wait calls `feedback.begin/finish` once at start
+  so its target appears in the menu and stopped/paused targets are refused.
 - TypeScript: `src/waits.ts` registers `desktop_wait`, adds `waitFor` to the
-  `cua` API, tracks in-flight wait IDs and cancels them on MCP request
-  cancellation and `turn_ended`.
+  `cua` API, and `WaitAwareWorker` tracks in-flight wait IDs; MCP request
+  cancellation and `turn_ended` send `wait_cancel` on a side connection (an ID
+  that has not arrived yet is refused when it does). The native request timer
+  includes `timeoutMs`.
+
+## Verification
+
+Repeat (under the shared suite lock): `bun run build && bun e2e/waits.ts`.
+Flags: `--skip-visual`, `--only=<case text>`; `DESKTOP_USE_E2E_FOREGROUND=1`
+adds the companion-frontmost case and the status-menu Stop/Pause cases, which
+otherwise are recorded as skipped. The suite stages the worker with
+`stageTestWorker`, runs a private daemon on its own socket, never activates an
+app by default, and fails if the frontmost app changed.
+
+First run (`artifacts/waits-1792154663544/result.json`, macOS 27.0.1, Apple M3
+Max, two displays; before the foreground rules and the fixes below): 23 passed,
+3 failed, 1 blocked. Measured latency from the fixture's change to the native
+match (client-side adds about 70 ms of MCP/server overhead):
+
+| condition | trigger | native ms |
+| --- | --- | --- |
+| element valueChanged / disappears | `AXValueChanged` / `AXUIElementDestroyed` | 5 / 5 |
+| focusChanged / element focused | `AXFocusedUIElementChanged` | 23 / 25 |
+| window created / closed | AX notifications | 34 / 26 |
+| sheet created / closed | AX notifications | 20 / 23 |
+| element appears / enabled | recheck (AppKit posts no notification) | 288 / 311 |
+| app launched (from launch request) / terminated | workspace | 411 / 40 |
+| file exists / stable (after last write + stableMs) | vnode / timer | 0 / 2 |
+| notResponding (threshold 800 ms) | probe | 1212 |
+
+The same run verified the returned observation drives a click and is then
+consumed, request cancellation, client disconnect and per-app Stop through the
+real status menu, each followed by zero live wait resources. Its failures were
+fixed afterwards: `turn_ended` waited for browser cleanup before cancelling;
+visual settle trusted dirty rects (item 29); the Pause case used an app-less
+wait, so the status item was hidden. The rerun is pending (see the branch report).
+
+## Limits
+
+- AppKit posts no notification for an added subview or a changed enabled state;
+  such conditions match on the next recheck (`recheckMs`, 250–5000 ms).
+- `notResponding` needs one probe to exceed `thresholdMs`; detection takes up to
+  threshold + 500 ms. No private hang API is used.
+- A wait without a target app does not register a menu row, so the status item
+  can be hidden while it runs; Pause/Stop all still cancel it.
+- `shutdown_if_idle` does not consider app-less waits active tasks.
