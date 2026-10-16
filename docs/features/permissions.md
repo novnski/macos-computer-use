@@ -83,7 +83,83 @@ capability registry so an agent knows what this Mac supports before it starts a 
 32. **Old worker in `getState()`.** An older worker without the method adds an error to
     `getState().errors`. Apps and browsers are still returned.
 
+### Screen Recording confirmation must stick
+
+33. **The asker exits before the answer.** replayd keys capture approvals by canonical
+    bundle ID and logs `user acknowledgement refused` when the process that raised the
+    monthly "bypass the system private window picker" confirmation exits first. The user's
+    Allow is then lost. Causes include test teardown (`shutdown_if_idle`, SIGKILL), workers
+    on private sockets, stdio workers killed on server close, and build-replacement
+    restarts.
+34. **Endless lingering.** Keeping the worker alive is bounded: 5 minutes after the last
+    refused capture. New work cancels a deferred idle exit, because the worker is needed
+    again.
+35. **Probing to learn the answer.** The worker must not run repeated captures to learn the
+    answer, because each capture could raise the alert again. It reads only recorded
+    outcomes, and the next real capture records the answer.
+36. **Mid-request kills.** A timed-out or mid-request worker is still stopped at once, as
+    before. Only idle and graceful exits wait.
+
+### Mandatory feedback
+
+37. **Acting without the menu-bar indicator.** Any non-passive method, including methods
+    other branches add later and calls to test workers on private sockets, must run
+    inside `feedback.begin` and `finish`.
+38. **Duplicate or misleading rows.** The outer frame uses the exact target app when it is
+    known up front, so it shares the inner frame's row. Methods whose target is unknown
+    before dispatch and that open their own frame (for example `start_app` for an app that
+    is not running yet) are not double-wrapped.
+39. **Stop sticks to a long-lived connection.** The browser host's clipboard connection
+    ends its turn after each request. A per-app Stop is enforced per task by the host and
+    must not block later tasks.
+40. **Hidden status item.** On a display with a camera housing, status items that do not
+    fit to its right are hidden without any API signal. On macOS 26+, the user can also
+    turn an app's menu-bar item off. The worker infers this from geometry and window
+    occlusion and shows the agent cursor on the target window as a fallback cue.
+41. **Pause.** While paused, every non-passive method is refused (`operator_paused`),
+    including the clipboard.
+
 ## Behavior
+
+### Screen Recording confirmation keep-alive
+
+`native/ConsentKeepAlive.swift` treats a confirmation as pending while the last
+ScreenCaptureKit outcome was a refusal and it happened less than 5 minutes ago.
+
+While pending:
+
+- `shutdown_if_idle` replies `{stopping: true, deferred: "screen_recording_consent_pending",
+  exitBy}` and exits once the window passes. A new non-passive request cancels that exit.
+- A stdio worker whose stdin closes waits the same way.
+- `NativeWorker.close()` on an idle stdio connection now closes stdin instead of sending
+  SIGKILL, with an unref'd 330-second fallback kill. Timeouts and mid-request closes still
+  stop the worker at once.
+- `desktop_permissions.consentKeepAlive` reports `pending`, `settlesAt` and `exitDeferred`.
+- `e2e/test-worker.ts` provides `waitForConsentSettled()`. `e2e/paste.ts` uses it before its
+  deliberate worker SIGKILL.
+
+### Mandatory feedback
+
+`Worker.handle()` (`native/MandatoryFeedback.swift`) wraps `dispatch()`, the existing
+method switch.
+
+- **Passive methods (no wrapper):** `permissions`, `capabilities`, `feedback`,
+  `shutdown_if_idle`, `turn_ended`, `list_apps`, `request_permissions`.
+- **Every other method** runs inside a feedback frame. The frame names the resolved `app`,
+  the app of the observation an action uses, or the `requester` app (the browser, for
+  clipboard requests). Otherwise it uses "Desktop Use".
+- **Methods that open their own frame** (`observe`, `observe_with_screenshot`, `act`,
+  `screenshot`, `browser_activity`, `activate_app`, `start_app`) get the outer frame only
+  when their target is known up front.
+- **Known gap:** `start_app` for an app that is not running launches it a few milliseconds
+  before its own frame begins.
+- `feedback.statusItem` reports where the status item is:
+  - `requestedVisible`, `windowOnScreen` and `occlusionVisible`
+  - for each notched display, `hiddenBehindCameraHousing` (the item's distance from the
+    right edge compared with the space right of the camera housing)
+  - `likelyHidden`
+- When `likelyHidden` is true and the target has an on-screen window, the agent cursor is
+  moved onto that window as the visible cue.
 
 ### Clipboard requests (`tab.clipboard.*`)
 

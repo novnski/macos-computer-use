@@ -30,8 +30,9 @@ export async function systemClipboard(
     }, backstopMs);
   });
   try {
+    // requester: the browser (this native host's parent), named by the menu-bar indicator.
     const result = await Promise.race([
-      connection.request("clipboard", input),
+      connection.request("clipboard", { ...input, requester: process.ppid }),
       timeout,
     ]);
     const { identity: _identity, ...rest } = result;
@@ -42,5 +43,9 @@ export async function systemClipboard(
     throw error;
   } finally {
     clearTimeout(timer);
+    // End this connection's feedback turn, so the indicator clears and a per-app Stop never
+    // sticks to this long-lived connection for later tasks (the host checks Stop per task).
+    if (worker === connection)
+      void connection.request("turn_ended").catch(() => {});
   }
 }

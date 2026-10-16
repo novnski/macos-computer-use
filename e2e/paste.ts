@@ -5,7 +5,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { foregroundSkipReason, foregroundTests } from "./focus-guard.js";
-import { stageTestWorker } from "./test-worker.js";
+import { stageTestWorker, waitForConsentSettled } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
 const dir = resolve(root, `artifacts/paste-${Date.now()}`);
@@ -309,6 +309,13 @@ try {
   );
   assert.ok(command.includes(process.env.DESKTOP_USE_SOCKET_PATH));
   assert.ok(command.includes(process.env.DESKTOP_USE_APP_PATH));
+  // A pending Screen Recording confirmation would lose the user's answer if its asker died.
+  const consent = await waitForConsentSettled(() => queryWorker("permissions"));
+  assert.equal(
+    consent.pending,
+    false,
+    "Screen Recording confirmation still pending",
+  );
   process.kill(daemonPid, "SIGKILL");
   await crashed;
   await until(

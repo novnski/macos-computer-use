@@ -1,0 +1,74 @@
+import AppKit
+
+/// Every worker method acts on the user's Mac under a visible menu-bar indicator, except a small
+/// passive allowlist. Enforced here, around the dispatch switch, so methods added later (and test
+/// workers on private sockets) are covered without remembering to call feedback.begin.
+enum MandatoryFeedback {
+    /// Reads and lifecycle calls that touch no app: status, inventory, the setup window itself.
+    static let passive: Set<String> = ["permissions", "capabilities", "feedback", "shutdown_if_idle", "turn_ended", "list_apps", "request_permissions"]
+    /// Methods that open their own precise feedback frame before acting. They get an outer frame
+    /// only when their target is known up front, so the menu never gains a duplicate row.
+    static let selfReporting: Set<String> = ["observe", "observe_with_screenshot", "act", "screenshot", "browser_activity", "activate_app", "start_app"]
+}
+
+/// Whether the menu-bar item can actually be seen. On a display with a camera housing, status
+/// items that do not fit to the right of it are hidden by macOS without any API signal, and on
+/// macOS 26+ the user can turn an app's menu-bar item off. Both are inferred from geometry and
+/// window occlusion; nothing here changes the menu bar.
+enum StatusItemProbe {
+    static func report(_ item: NSStatusItem) -> [String: Any] {
+        var row: [String: Any] = ["requestedVisible": item.isVisible]
+        guard item.isVisible, let window = item.button?.window else {
+            row["windowOnScreen"] = false
+            row["likelyHidden"] = item.isVisible
+            return row
+        }
+        let frame = window.frame
+        let home = window.screen ?? NSScreen.screens.first { $0.frame.intersects(frame) }
+        let occlusionVisible = window.occlusionState.contains(.visible)
+        row["windowOnScreen"] = window.isVisible && home != nil
+        row["occlusionVisible"] = occlusionVisible
+        row["frame"] = ["x": frame.minX, "y": frame.minY, "width": frame.width, "height": frame.height]
+        // Status items keep the same distance from the right edge on every display's menu bar.
+        let fromRight = (home?.frame.maxX ?? frame.maxX) - frame.minX
+        var notched: [[String: Any]] = []
+        for screen in NSScreen.screens {
+            guard #available(macOS 12.0, *), let right = screen.auxiliaryTopRightArea, screen.auxiliaryTopLeftArea != nil else { continue }
+            let left = screen.frame.maxX - fromRight
+            notched.append(["display": screen.localizedName, "hiddenBehindCameraHousing": left < right.minX, "spaceRightOfHousing": right.width, "itemDistanceFromRight": fromRight])
+        }
+        row["notchedDisplays"] = notched
+        let hiddenOnNotch = notched.contains { $0["hiddenBehindCameraHousing"] as? Bool == true }
+        row["likelyHidden"] = !window.isVisible || home == nil || !occlusionVisible || hiddenOnNotch
+        return row
+    }
+    static func likelyHidden(_ item: NSStatusItem) -> Bool { report(item)["likelyHidden"] as? Bool ?? true }
+}
+
+extension Worker {
+    /// The worker's request entry point: mandatory feedback around the method dispatch.
+    func handle(_ input: [String: Any]) throws -> [String: Any] {
+        let method = try string(input, "method")
+        if MandatoryFeedback.passive.contains(method) { return try dispatch(input) }
+        ConsentKeepAlive.cancelExit()
+        let target = feedbackTarget(input)
+        if MandatoryFeedback.selfReporting.contains(method) && target.pid == nil { return try dispatch(input) }
+        try feedback.begin(app: target.name, operation: method, session: sessionID, pid: target.pid, taskId: input["taskId"] as? String)
+        defer { feedback.finish() }
+        // Fallback cue when the menu-bar item cannot be seen: the agent cursor on the target window.
+        if StatusItemProbe.likelyHidden(feedback.item), let pid = target.pid,
+           let window = windowInfo(pid, cached: true).first(where: { $0["onScreen"] as? Bool == true }), let windowId = window["windowId"] as? Int,
+           let bounds = window["bounds"] as? [String: Any], let x = bounds["X"] as? Double, let y = bounds["Y"] as? Double {
+            try feedback.move(to: CGPoint(x: x + 24, y: y + 14), above: windowId)
+        }
+        return try dispatch(input)
+    }
+    /// The app a call acts on when it is known before dispatch: an explicit app, the app of the
+    /// observation an action uses, or the browser that sent a clipboard request.
+    func feedbackTarget(_ input: [String: Any]) -> (name: String, pid: pid_t?) {
+        if let identity = input["app"] as? String, let app = try? resolve(identity) { return (app.localizedName ?? identity, app.processIdentifier) }
+        if let id = input["observationId"] as? String, let pid = snapshots[id]?.pid { return (runningApplication(pid)?.localizedName ?? "App", pid) }
+        if let requester = input["requester"] as? Int, requester > 0, let app = runningApplication(pid_t(requester)) { return (app.localizedName ?? "App", pid_t(requester)) }
+        return ("Desktop Use", nil)
+    }
+}

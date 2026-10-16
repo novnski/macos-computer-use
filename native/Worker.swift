@@ -858,10 +858,13 @@ final class Worker {
         guard data.count <= 16 * 1024 * 1024 else { try fail("image_too_large", "Screenshot exceeds 16 MiB") }
         return ["mimeType": "image/png", "data": data.base64EncodedString(), "windowId": selected]
     }
-    func handle(_ input: [String: Any]) throws -> [String: Any] {
+    /// Method dispatch; requests enter through handle() (MandatoryFeedback.swift), which keeps the
+    /// menu-bar indicator visible around every non-passive method.
+    func dispatch(_ input: [String: Any]) throws -> [String: Any] {
         switch try string(input, "method") {
         case "shutdown_if_idle":
             guard !feedback.hasActiveTasks else { try fail("active_sessions", "Finish active computer-use sessions before restarting the worker") }
+            if let deferred = ConsentKeepAlive.deferExit() { return deferred }
             DispatchQueue.main.asyncAfter(deadline:.now()+0.15) { NSApp.terminate(nil) }
             return ["stopping":true]
         case "permissions":
@@ -875,7 +878,7 @@ final class Worker {
                 while !done, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
             }
             let consent = ScreenCaptureConsent.shared
-            let privacy = PrivacyStatus.report().merging(["capabilities": Capabilities.report(), "clipboardIdentity": ClipboardService.json()]) { current, _ in current }
+            let privacy = PrivacyStatus.report().merging(["capabilities": Capabilities.report(), "clipboardIdentity": ClipboardService.json(), "consentKeepAlive": ConsentKeepAlive.json()]) { current, _ in current }
             return privacy.merging(["accessibility": AXIsProcessTrusted(), "screenRecording": CGPreflightScreenCaptureAccess(), "screenCapture": consent.json, "screenRecordingUsable": CGPreflightScreenCaptureAccess() && consent.state == .ok && !consent.checking, "platform": "macOS", "runtime": "independent-swift", "bundlePath":Bundle.main.bundlePath,"buildId":WorkerMain.buildID, "pid": Int(getpid()), "hardwarePointer": ["x": cursor.x, "y": cursor.y], "frontmostPid": Int(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0), "modifierFlags": Int(CGEventSource.flagsState(.combinedSessionState).rawValue & 0x1e0000), "secondsSinceUserPointerMove": CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .mouseMoved)]) { _, base in base }
         case "capabilities": return Capabilities.report()
         case "clipboard": return try ClipboardService.handle(input)
@@ -892,7 +895,7 @@ final class Worker {
         case "observe_with_screenshot": return try observeWithScreenshot(input)
         case "act": return try act(input)
         case "screenshot": return try screenshot(input)
-        case "feedback": return feedback.state().merging(["capturedWindows": captures.count, "interventionMonitors": interventions.status(owner: sessionID)]) { _, new in new }
+        case "feedback": return feedback.state().merging(["capturedWindows": captures.count, "interventionMonitors": interventions.status(owner: sessionID), "statusItem": StatusItemProbe.report(feedback.item)]) { _, new in new }
         case "browser_activity":
             let name = input["name"] as? String ?? "Browser"
             try feedback.begin(app:name,operation:"browser",session:sessionID,pid:Int32(input["app"] as? String ?? ""),taskId:input["taskId"] as? String)
@@ -981,7 +984,7 @@ enum WorkerMain {
                 let data = DispatchQueue.main.sync { response(line, worker: worker) }
                 FileHandle.standardOutput.write(data); FileHandle.standardOutput.write(Data([10]))
             }
-            DispatchQueue.main.async { app.terminate(nil) }
+            DispatchQueue.main.async { ConsentKeepAlive.exitWhenSettled() }
         }
         app.run()
     }

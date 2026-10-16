@@ -16,7 +16,7 @@ enum ClipboardService {
         guard let operation = input["operation"] as? String, operations.contains(operation) else { try fail("clipboard_invalid", "Unknown clipboard operation") }
         let writes = operation.hasPrefix("write")
         var request = input
-        request["id"] = nil; request["method"] = nil
+        request["id"] = nil; request["method"] = nil; request["requester"] = nil
         let payload = try JSONSerialization.data(withJSONObject: request)
         guard payload.count <= ClipboardCore.requestLimit else { try fail("clipboard_request_too_large", "Clipboard request exceeds 24 MiB") }
         guard let executable = Bundle.main.executableURL else { try fail("clipboard_unavailable", "The worker executable is unavailable; nothing was changed") }

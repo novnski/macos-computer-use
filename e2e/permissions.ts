@@ -6,7 +6,7 @@
 // - an ungranted fixture app (dev.novnski.desktop-use.fixture.permissions) provides an
 //   independent symbol probe and the passive status for a second identity
 // Background only: nothing is activated, the fixture launches with `open -g`, and the suite fails
-// if the frontmost app changed. Clipboard contents never reach the artifacts; the original is
+// if a test app took the foreground. Clipboard contents never reach the artifacts; the original is
 // restored unless someone else replaced the clipboard meanwhile.
 // Writes artifacts/permissions-<time>/result.json.
 import assert from "node:assert/strict";
@@ -17,6 +17,7 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { assertUserFocusKept, frontmostApp } from "./focus-guard.js";
 import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -34,6 +35,7 @@ const socket = resolve(
 );
 assert.ok(existsSync(app), "Run bun run build");
 
+const focusAtStart = frontmostApp();
 const checks: { check: string; passed: boolean; detail?: unknown }[] = [];
 const blocked: { check: string; reason: string }[] = [];
 function check(name: string, passed: boolean, detail?: unknown) {
@@ -62,6 +64,49 @@ const atLeast = (wanted: string) => {
   const [x = 0, y = 0, z = 0] = version.split(".").map(Number);
   return x !== a ? x > a : y !== b ? y > b : z >= c;
 };
+
+type WorkerReply = {
+  ok: boolean;
+  result?: Record<string, unknown>;
+  error?: { code: string; message: string };
+};
+/** A persistent daemon connection (one worker session); requests answer in order. */
+function workerSession(): Promise<{
+  request(method: string, args?: Record<string, unknown>): Promise<WorkerReply>;
+  close(): void;
+}> {
+  return new Promise((resolvePromise, reject) => {
+    const connection = createConnection(socket);
+    let buffer = "";
+    const waiting: ((reply: WorkerReply) => void)[] = [];
+    let next = 0;
+    connection.on("data", (chunk: Buffer) => {
+      buffer += chunk.toString();
+      for (
+        let end = buffer.indexOf("\n");
+        end >= 0;
+        end = buffer.indexOf("\n")
+      ) {
+        const line = buffer.slice(0, end);
+        buffer = buffer.slice(end + 1);
+        waiting.shift()?.(JSON.parse(line) as WorkerReply);
+      }
+    });
+    connection.once("error", reject);
+    connection.once("connect", () =>
+      resolvePromise({
+        request: (method, args = {}) =>
+          new Promise<WorkerReply>((done) => {
+            waiting.push(done);
+            connection.write(
+              `${JSON.stringify({ ...args, id: ++next, method })}\n`,
+            );
+          }),
+        close: () => connection.destroy(),
+      }),
+    );
+  });
+}
 
 /** One daemon connection; the worker treats it as one session. Lines can be large. */
 function workerRequest(
@@ -160,8 +205,6 @@ let original: unknown;
 let originalSaved = false;
 /** The last text this suite put on the clipboard; restore only while it is still there. */
 let ours: string | undefined;
-let frontmostBefore: number | undefined;
-let callPermissions: (() => Promise<Record<string, unknown>>) | undefined;
 try {
   await buildFixture();
   await client.connect(
@@ -187,9 +230,7 @@ try {
     assert.notEqual(result.isError, true, JSON.stringify(result.content));
     return (result.structuredContent as { data: Record<string, unknown> }).data;
   };
-  callPermissions = call;
   const first = await call();
-  frontmostBefore = first.frontmostPid as number;
   const second = await call();
   const workerPid = first.pid as number;
   evidence.workerPid = workerPid;
@@ -421,6 +462,23 @@ try {
         consentAfter.checkedAt === consentBefore.checkedAt),
     { consentBefore, consentAfter },
   );
+  const keepAlive = second.consentKeepAlive as
+    | { pending: boolean; windowSeconds: number; exitDeferred: boolean }
+    | undefined;
+  check(
+    "consent keep-alive is reported and idle without a refused capture",
+    keepAlive?.windowSeconds === 300 &&
+      keepAlive.pending ===
+        ((consentAfter as { lastOutcome?: string }).lastOutcome ===
+          "declined") &&
+      keepAlive.exitDeferred === false,
+    keepAlive,
+  );
+  blocked.push({
+    check: "worker outlives a pending Screen Recording confirmation",
+    reason:
+      "Needs a real pending macOS confirmation; tests never raise one deliberately.",
+  });
   const fixtureScreen = launched.screenAccess as {
     screenRecordingGrant: boolean;
     windowTitles: string;
@@ -482,6 +540,71 @@ try {
         JSON.stringify(capabilities.unavailable),
     summary,
   );
+
+  // Mandatory feedback: passive calls leave the menu-bar item hidden; a non-passive call runs
+  // inside a feedback frame, so its session shows the item until the turn ends.
+  const session = await workerSession();
+  try {
+    const before = (await session.request("feedback")).result ?? {};
+    check(
+      "passive calls leave the menu-bar item hidden",
+      before.statusItemVisible === false,
+      {
+        statusItemVisible: before.statusItemVisible,
+        activeSessions: before.activeSessions,
+      },
+    );
+    const used = await session.request("clipboard", { operation: "readText" });
+    const during = (await session.request("feedback")).result ?? {};
+    const targets = (during.targets ?? []) as {
+      name: string;
+      operation: string;
+      sessions: string[];
+    }[];
+    evidence.statusItem = during.statusItem;
+    check(
+      "a clipboard call shows the menu-bar item with its row",
+      used.ok === true &&
+        during.statusItemVisible === true &&
+        targets.some((target) => target.operation === "clipboard"),
+      {
+        statusItemVisible: during.statusItemVisible,
+        targets,
+        error: used.error,
+      },
+    );
+    const placement = during.statusItem as
+      | {
+          likelyHidden?: boolean;
+          notchedDisplays?: {
+            display: string;
+            hiddenBehindCameraHousing: boolean;
+          }[];
+        }
+      | undefined;
+    check(
+      "status item placement is reported",
+      typeof placement?.likelyHidden === "boolean",
+      placement,
+    );
+    if (placement?.likelyHidden)
+      blocked.push({
+        check: "status item can be seen",
+        reason: `Finding: the menu-bar item is likely hidden (${JSON.stringify(placement)}); the agent cursor on the target window is the fallback cue.`,
+      });
+    await session.request("turn_ended");
+    const after = (await session.request("feedback")).result ?? {};
+    check(
+      "ending the turn hides the menu-bar item again",
+      after.statusItemVisible === false,
+      {
+        statusItemVisible: after.statusItemVisible,
+        activeSessions: after.activeSessions,
+      },
+    );
+  } finally {
+    session.close();
+  }
 
   // Clipboard through the worker: identity, typed round trip, large line, limits, restore.
   const saved = await workerRequest("clipboard", { operation: "read" });
@@ -570,9 +693,37 @@ try {
       text: large,
     });
     if (largeWrite.ok) ours = large;
+    // Another session watches the menu-bar state while the large read is in flight.
+    const observer = await workerSession();
+    let polling = true;
+    let observedDuringCall = false;
+    const watching = (async () => {
+      while (polling) {
+        const state = (await observer.request("feedback")).result ?? {};
+        const rows = (state.targets ?? []) as {
+          operation: string;
+          busy: boolean;
+        }[];
+        if (
+          state.statusItemVisible === true &&
+          rows.some((row) => row.operation === "clipboard" && row.busy)
+        )
+          observedDuringCall = true;
+      }
+    })();
     const largeRead = await workerRequest("clipboard", {
       operation: "readText",
     });
+    polling = false;
+    await watching;
+    observer.close();
+    if (observedDuringCall)
+      check("menu-bar item visible and busy while a call is in flight", true);
+    else
+      blocked.push({
+        check: "menu-bar item visible and busy while a call is in flight",
+        reason: "Inconclusive: the call finished between two state reads.",
+      });
     check(
       "a 2 MiB clipboard line crosses the worker socket",
       largeWrite.ok &&
@@ -664,23 +815,13 @@ try {
       );
     }
   }
-  // Background-only suite: the frontmost app must be the same as when it started.
-  if (frontmostBefore !== undefined && callPermissions) {
-    const after = await callPermissions().catch(() => undefined);
-    const frontmostAfter = after?.frontmostPid as number | undefined;
-    const name = async (pid?: number) =>
-      pid
-        ? await run(["ps", "-o", "comm=", "-p", String(pid)]).catch(() => "?")
-        : "?";
-    evidence.frontmost = {
-      before: { pid: frontmostBefore, app: await name(frontmostBefore) },
-      after: { pid: frontmostAfter, app: await name(frontmostAfter) },
-    };
-    check(
-      "frontmost app unchanged by the suite",
-      frontmostAfter === frontmostBefore,
-      evidence.frontmost,
-    );
+  // Background-only suite: no test app may take the foreground (the user may switch apps).
+  try {
+    const focus = assertUserFocusKept(focusAtStart, "permissions");
+    evidence.frontmost = { before: focusAtStart, ...focus };
+    check("no test app took the foreground", true, evidence.frontmost);
+  } catch (error) {
+    check("no test app took the foreground", false, String(error));
   }
   outcome =
     !failure && checks.length > 0 && checks.every((item) => item.passed)

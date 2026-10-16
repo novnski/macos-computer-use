@@ -44,3 +44,24 @@ export async function stageTestWorker(root: string): Promise<string> {
   process.env.DESKTOP_USE_APP_PATH = destination;
   return destination;
 }
+
+/**
+ * Never kill a worker while a Screen Recording confirmation it raised may still be on screen:
+ * macOS drops the user's answer when the asking process exits. Polls the worker's passive
+ * `consentKeepAlive` status (no capture) until nothing is pending, bounded by `timeoutMs`.
+ */
+export async function waitForConsentSettled(
+  read: () => Promise<Record<string, unknown>>,
+  timeoutMs = 330000,
+): Promise<{ waitedMs: number; pending: boolean }> {
+  const started = Date.now();
+  for (;;) {
+    const status = (await read().catch(() => ({}))) as {
+      consentKeepAlive?: { pending?: boolean };
+    };
+    const pending = status.consentKeepAlive?.pending === true;
+    if (!pending || Date.now() - started >= timeoutMs)
+      return { waitedMs: Date.now() - started, pending };
+    await Bun.sleep(2000);
+  }
+}
