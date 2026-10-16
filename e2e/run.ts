@@ -329,6 +329,10 @@ async function wrongWayScroll(measured: Record<string, unknown>) {
     return result;
   } finally {
     await forced.close();
+    // The other worker's wheel is external input to this session's intervention monitor, which
+    // requires a fresh read after 750 ms without target input before the next action.
+    await Bun.sleep(1000);
+    await observe();
   }
 }
 let outcome = "failed";
