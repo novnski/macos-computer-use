@@ -1,0 +1,233 @@
+// Failure contract: artifacts/executor-persistence-20261016/FAILURES.md.
+// Real MCP end-to-end checks: every call opens and closes a fresh stdio client.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdir, stat, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+
+const root = resolve(import.meta.dir, "..");
+const directory = resolve(root, `artifacts/gateway-${Date.now()}`);
+// macOS Unix socket paths must fit in sockaddr_un.
+const gatewayDir = resolve(root, `build/gw-${process.pid}`);
+await mkdir(directory, { recursive: true });
+const env = { ...process.env, DESKTOP_USE_GATEWAY_DIR: gatewayDir } as Record<
+  string,
+  string
+>;
+const records: unknown[] = [];
+let outcome = "failed";
+const call = async (name: string, args: Record<string, unknown> = {}) => {
+  const client = new Client({ name: "gateway-e2e", version: "1" });
+  const transport = new StdioClientTransport({
+    command: "node",
+    args: [resolve(root, "dist/gateway.js")],
+    env,
+    stderr: "pipe",
+  });
+  let stderr = "";
+  transport.stderr?.on("data", (data) => {
+    stderr += data;
+  });
+  try {
+    await client.connect(transport);
+    const result = await client.callTool({ name, arguments: args });
+    const text = result.content
+      .filter((item) => item.type === "text")
+      .map((item) => (item as { text: string }).text)
+      .join("\n");
+    records.push({ name, args, proxyPid: transport.pid, result });
+    return { result, text };
+  } catch (error) {
+    records.push({ name, error: String(error), stderr });
+    throw error;
+  } finally {
+    await client.close();
+  }
+};
+const openSession = async () => {
+  const result = await call("session_open");
+  assert.ok(!result.result.isError, result.text);
+  return JSON.parse(result.text) as {
+    session_id: string;
+    serverPid: number;
+    daemonPid: number;
+  };
+};
+try {
+  const [a, b] = await Promise.all([openSession(), openSession()]);
+  assert.equal(a.daemonPid, b.daemonPid, "concurrent startup uses one daemon");
+  assert.notEqual(
+    a.serverPid,
+    b.serverPid,
+    "sessions have independent servers",
+  );
+  assert.equal((await stat(gatewayDir)).mode & 0o777, 0o700);
+  assert.equal(
+    (await stat(resolve(gatewayDir, "ipc.sock"))).mode & 0o777,
+    0o600,
+  );
+  const js = async (session_id: string, code: string, timeout_ms = 5000) =>
+    call("js", { session_id, code, timeout_ms });
+  await js(a.session_id, 'var browser = await cua.getBrowser({id:"chrome"});');
+  await js(b.session_id, 'var browser = await cua.getBrowser({id:"chrome"});');
+  const first = await js(
+    a.session_id,
+    "var retained = {value: 41}; nodeRepl.write(JSON.stringify({pid:process.pid, value:retained.value}));",
+  );
+  assert.ok(!first.result.isError, first.text);
+  const firstData = JSON.parse(first.text);
+  const second = await js(
+    a.session_id,
+    "retained.value++; nodeRepl.write(JSON.stringify({pid:process.pid, value:retained.value}));",
+  );
+  assert.deepEqual(JSON.parse(second.text), { pid: firstData.pid, value: 42 });
+  assert.equal(
+    (await js(b.session_id, "nodeRepl.write(typeof retained)")).text,
+    "undefined",
+  );
+  await Promise.all([
+    js(
+      a.session_id,
+      "await new Promise(r=>setTimeout(r,150)); retained.value++;",
+    ),
+    js(a.session_id, "retained.value++;"),
+  ]);
+  assert.equal(
+    (await js(a.session_id, "nodeRepl.write(retained.value)")).text,
+    "44",
+  );
+  // A caller that cancels while waiting in the session queue must not mutate later.
+  const held = js(a.session_id, "await new Promise(r=>setTimeout(r,2000));");
+  await new Promise((done) => setTimeout(done, 200));
+  const cancelled = new Client({ name: "gateway-cancel-e2e", version: "1" });
+  await cancelled.connect(
+    new StdioClientTransport({
+      command: "node",
+      args: [resolve(root, "dist/gateway.js")],
+      env,
+      stderr: "pipe",
+    }),
+  );
+  try {
+    await assert.rejects(
+      cancelled.callTool(
+        {
+          name: "js",
+          arguments: { session_id: a.session_id, code: "retained.value=999" },
+        },
+        { timeout: 80 },
+      ),
+      /timed out/i,
+    );
+  } finally {
+    await cancelled.close();
+  }
+  await held;
+  assert.equal(
+    (await js(a.session_id, "nodeRepl.write(retained.value)")).text,
+    "44",
+    "cancelled queued action was never dispatched",
+  );
+  records.push({ cancelledQueuedActionRefused: true });
+  await call("turn_ended", { session_id: a.session_id });
+  assert.equal(
+    (await js(a.session_id, "nodeRepl.write(retained.value)")).text,
+    "44",
+    "turn end preserves state",
+  );
+  await call("js_reset", { session_id: a.session_id });
+  await js(a.session_id, 'var browser = await cua.getBrowser({id:"chrome"});');
+  const reset = JSON.parse(
+    (
+      await js(
+        a.session_id,
+        "nodeRepl.write(JSON.stringify({pid:process.pid,value:typeof retained}));",
+      )
+    ).text,
+  );
+  assert.equal(reset.value, "undefined");
+  assert.notEqual(reset.pid, firstData.pid);
+  assert.throws(() => process.kill(firstData.pid, 0), "old evaluator exited");
+  const unknown = await js(randomUUID(), 'throw new Error("must not execute")');
+  assert.equal(unknown.result.isError, true);
+  assert.match(unknown.text, /session_not_found/);
+  const missing = await call("js", {
+    code: 'nodeRepl.write("no implicit session")',
+  });
+  assert.equal(missing.result.isError, true);
+  await call("session_close", { session_id: a.session_id });
+  assert.throws(() => process.kill(a.serverPid, 0), "closed server exited");
+  assert.equal((await js(a.session_id, "1")).result.isError, true);
+  assert.equal(
+    (await js(b.session_id, 'nodeRepl.write("second session alive")')).text,
+    "second session alive",
+  );
+  const extras = [];
+  for (let i = 0; i < 7; i++) extras.push(await openSession());
+  const full = await call("session_open");
+  assert.equal(full.result.isError, true);
+  assert.match(full.text, /session limit/);
+  const crashed = extras.pop();
+  assert.ok(crashed);
+  process.kill(crashed.serverPid, "SIGKILL");
+  await new Promise((done) => setTimeout(done, 100));
+  const dead = await js(
+    crashed.session_id,
+    'nodeRepl.write("must not execute")',
+  );
+  assert.equal(dead.result.isError, true);
+  assert.match(dead.text, /session_lost/);
+  for (const extra of [...extras, crashed])
+    await call("session_close", { session_id: extra.session_id });
+  // Reconnect after daemon restart must reject the old ID, not create an empty runtime.
+  execFileSync("node", [resolve(root, "dist/gateway.js"), "--stop"], { env });
+  for (let i = 0; i < 60; i++) {
+    try {
+      process.kill(b.daemonPid, 0);
+    } catch {
+      break;
+    }
+    await new Promise((done) => setTimeout(done, 50));
+  }
+  assert.throws(() => process.kill(b.daemonPid, 0));
+  assert.throws(() => process.kill(b.serverPid, 0));
+  const lost = await js(b.session_id, 'nodeRepl.write("must not execute")');
+  assert.equal(lost.result.isError, true);
+  assert.match(lost.text, /session_not_found/);
+  execFileSync("node", [resolve(root, "dist/gateway.js"), "--stop"], { env });
+  await new Promise((done) => setTimeout(done, 250));
+  env.DESKTOP_USE_GATEWAY_IDLE_MS = "1000";
+  const expiring = await openSession();
+  await new Promise((done) => setTimeout(done, 2300));
+  const expired = await js(
+    expiring.session_id,
+    'nodeRepl.write("must not execute")',
+  );
+  assert.equal(expired.result.isError, true);
+  assert.match(expired.text, /session_not_found/);
+  for (let attempt = 0; attempt < 50; attempt++) {
+    try {
+      process.kill(expiring.serverPid, 0);
+    } catch {
+      break;
+    }
+    await new Promise((done) => setTimeout(done, 100));
+  }
+  assert.throws(
+    () => process.kill(expiring.serverPid, 0),
+    "expired process exited",
+  );
+  outcome = "passed";
+} finally {
+  try {
+    execFileSync("node", [resolve(root, "dist/gateway.js"), "--stop"], { env });
+  } catch {}
+  await writeFile(
+    resolve(directory, "result.json"),
+    JSON.stringify({ outcome, gatewayDir, records }, null, 2),
+  );
+  console.log(JSON.stringify({ outcome, records: records.length, directory }));
+}

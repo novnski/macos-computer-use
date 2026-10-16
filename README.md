@@ -60,6 +60,39 @@ returned API documentation. Native and browser tools also expose direct calls.
 Images are returned as MCP image content; `nodeRepl.emitImage` accepts bytes,
 byte objects, data URLs, and local file URLs.
 
+### Executor and other clients that reconnect for every call
+
+Use `node /absolute/path/to/desktop-use-mcp/dist/gateway.js` for the existing
+Executor integration. Keep `dist/server.js` for persistent direct clients such
+as Claude Code. Executor closes each stdio process after a call, so the gateway
+keeps the actual MCP runtimes in a separate local process.
+
+1. Call `session_open` once per chat and retain its returned `session_id`.
+2. Pass that ID to every `js`, `js_reset`, native-tool and `turn_ended` call.
+   Initialize `cua` normally on the first `js` call.
+3. Call `turn_ended` to release task feedback and temporary tabs while retaining
+   bindings; call `session_close` when the session is no longer needed.
+
+Different IDs have separate evaluator/service processes, bindings, observations
+and browser ownership. Work on separate targets can overlap. Calls within one
+gateway session are serialized, including reset/close. Cancelled queued calls
+are discarded; an already-dispatched action can still have an uncertain outcome.
+Never replay it automatically.
+
+The gateway uses an owned private Unix socket in `build/gateway` (no TCP listener),
+starts on demand, and permits up to eight live sessions. Sessions expire after
+eight idle hours; `DESKTOP_USE_GATEWAY_IDLE_MS` changes that limit. Expired,
+closed, crashed or daemon-restarted session IDs fail explicitly. Bindings are
+in memory and do not survive a daemon restart. `DESKTOP_USE_GATEWAY_DIR` selects
+a different private directory for an independent gateway instance.
+
+Use `node dist/gateway.js --status` to inspect the daemon and
+`node dist/gateway.js --stop` to stop it and all its sessions deliberately.
+After updating gateway code, close active sessions and restart its daemon.
+Do not share a session ID between unrelated chats. The local session IDs are
+isolation handles for trusted clients, not a sandbox or a remote authorization
+mechanism.
+
 Browser objects also expose tabs/user collections, history, session naming,
 clipboard, DOM and coordinate APIs, dialogs, logs, and capability discovery.
 See [browser and execution APIs](docs/BROWSER-API.md) for the contracts and
@@ -99,6 +132,8 @@ bun run build
 bun run check
 bun run e2e:runtime
 bun run e2e:native
+bun e2e/gateway.ts
+bun e2e/executor.ts
 bun run e2e:browser
 bun run e2e:surfaces
 bun e2e/lifecycle.ts

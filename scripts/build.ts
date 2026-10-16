@@ -124,6 +124,7 @@ await rm(staging, { recursive: true, force: true });
 const result = await Bun.build({
   entrypoints: [
     resolve(root, "src/server.ts"),
+    resolve(root, "src/gateway.ts"),
     resolve(root, "src/repl-worker.ts"),
     resolve(root, "src/service-worker.ts"),
     resolve(root, "src/browser-host.ts"),
@@ -133,6 +134,8 @@ const result = await Bun.build({
   external: [
     "@modelcontextprotocol/server",
     "@modelcontextprotocol/server/stdio",
+    "@modelcontextprotocol/client",
+    "@modelcontextprotocol/client/stdio",
     "zod/v4",
     "playwright-core",
     "ws",
