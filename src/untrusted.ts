@@ -37,9 +37,12 @@ type Content = { type: string; text?: string; [key: string]: unknown };
 type Result = { content?: Content[]; [key: string]: unknown };
 
 /**
- * Direct tools: a `dataNotice` field leads the JSON text (still parseable; structured content is
- * unchanged). `js`: a leading text item, only when the cell read from apps, without braces so
- * callers that slice JSON out of the output are unaffected.
+ * Clients read different halves of a result: Claude Code gives the model `content`, Codex only
+ * `structuredContent` when present. So a direct tool's notice goes into both: the first key of
+ * `data` (every output schema leaves `data` open; the top level is closed) in the structured
+ * result and in its JSON text. Results without structured data (errors, image tools) get it as
+ * the first key of their JSON text. `js`: a leading text item, only when the cell read from apps,
+ * without braces so callers that slice JSON out of the output are unaffected.
  */
 export function labelResult<T>(
   tool: string,
@@ -56,6 +59,34 @@ export function labelResult<T>(
       content: [{ type: "text", text: jsNotice }, ...value.content],
     } as T;
   }
+  const structured = value.structuredContent as
+    | { data?: unknown; [key: string]: unknown }
+    | undefined;
+  if (
+    structured &&
+    typeof structured.data === "object" &&
+    structured.data !== null &&
+    !Array.isArray(structured.data)
+  ) {
+    const original = JSON.stringify(structured);
+    const labelled = {
+      ...structured,
+      data: { dataNotice, ...(structured.data as Record<string, unknown>) },
+    };
+    const content = value.content.map((item) =>
+      item.type === "text" && item.text === original
+        ? { ...item, text: JSON.stringify(labelled) }
+        : item,
+    );
+    if (content.some((item, index) => item !== value.content?.[index]))
+      return { ...value, structuredContent: labelled, content } as T;
+    return labelText({ ...value, structuredContent: labelled }) as T;
+  }
+  return labelText(value) as T;
+}
+
+function labelText(value: Result): Result {
+  if (!Array.isArray(value.content)) return value;
   const index = value.content.findIndex(
     (item) =>
       item.type === "text" &&
@@ -63,12 +94,12 @@ export function labelResult<T>(
       item.text.startsWith("{") &&
       item.text !== "{}",
   );
-  if (index < 0) return result;
+  if (index < 0) return value;
   const content = [...value.content];
   const item = content[index];
   content[index] = {
     ...item,
     text: `{"dataNotice":${JSON.stringify(dataNotice)},${(item.text as string).slice(1)}`,
   };
-  return { ...value, content } as T;
+  return { ...value, content };
 }

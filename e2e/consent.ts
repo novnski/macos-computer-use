@@ -359,7 +359,8 @@ try {
     );
     check(
       "status result carries no data notice",
-      !status.texts[0]?.startsWith('{"dataNotice"'),
+      !status.texts[0]?.includes('"dataNotice"') &&
+        status.data.dataNotice === undefined,
     );
     const feedback = await a.call("macos_feedback");
     const titles = JSON.stringify(feedback.data.menu);
@@ -377,10 +378,17 @@ try {
       observed.ok,
       observed.error,
     );
+    const notice = "Strings in this result that come from apps";
     check(
-      "app result starts with the data notice",
+      "structured result carries the data notice first in data",
+      String(observed.data.dataNotice).startsWith(notice) &&
+        Object.keys(observed.data)[0] === "dataNotice",
+      Object.keys(observed.data).slice(0, 3),
+    );
+    check(
+      "text result carries the same notice",
       observed.texts[0]?.startsWith(
-        '{"dataNotice":"Strings in this result that come from apps',
+        `{"ok":true,"data":{"dataNotice":"${notice}`,
       ) === true,
       observed.texts[0]?.slice(0, 200),
     );
