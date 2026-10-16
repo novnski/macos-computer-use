@@ -583,7 +583,7 @@ export class NativeApp {
   ): Promise<Record<string, unknown>> {
     const result = await this.actionResult("context_menu", {
       ...this.target(target),
-      method: options.method,
+      menuMethod: options.method,
       path: options.path === undefined ? undefined : menuPath(options.path),
     });
     return result.contextMenu as Record<string, unknown>;

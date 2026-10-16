@@ -205,3 +205,27 @@ scale/zoom, batching and whole-display capture are other pages.
 4. If the worker dies, the owner sees EOF and restores at once. If the owner dies too, its
    journal stays; the next worker launch, or the next suspension, restores it. A journal whose
    owner is alive with the same start time is never touched.
+
+## Not verified
+
+- **Chromium and Electron.** Substitutions, hover and context menus were not measured in
+  Chromium: Chrome for Testing takes the foreground when it shows a window (measured in
+  `e2e/chromium-input.ts`), and foreground steps do not run on the shared development Mac.
+  Accessibility insertion reaches Chromium inputs through the existing confirmed fallback, and
+  the readback applies there too, but its substitution behaviour is unmeasured.
+- **Foreground-only steps.** Hover through a foreground lease and the `app_is_frontmost`
+  refusal need the fixture in front; they are skipped on this Mac and listed in the artifact's
+  `unverified`.
+- **Pages and Keynote.** `target: "focused"` was measured on the fixture's canvas (an
+  `AXLayoutArea` without text APIs), not on Pages or Keynote, which are not installed here.
+- **Sandboxed apps.** TextEdit, Pages, Notes and most App Store apps are sandboxed, so the
+  suspension reports `unavailable_sandboxed` there (decided from the signature, not
+  exercised end to end: a sandboxed fixture would create a container whose removal can raise
+  the "access data from other apps" prompt).
+- **Quitting through a quit request.** Every fixture quit used the app's ⌘Q menu item. The
+  `terminate_request` fallback for apps without a Quit item, and whether macOS asks for
+  Automation consent for it, were not exercised.
+- **The user's own input during an open context menu.** Whether the user's clicks or keys
+  reach the menu while it is open (for the few hundred milliseconds the tool keeps it open)
+  was not tested: it would need hardware input.
+- macOS releases other than this Mac's; the VMs belong to another session.

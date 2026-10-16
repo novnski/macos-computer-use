@@ -58,10 +58,10 @@ export const typeTextOptions = {
     ),
   target: focusedTarget,
   textRoute: z
-    .enum(["auto", "accessibility", "keys"])
+    .enum(["auto", "accessibility", "keys", "value"])
     .default("auto")
     .describe(
-      "Diagnostic override: auto picks Accessibility insertion in the background, keys in front; accessibility or keys forces one route.",
+      "auto picks Accessibility insertion in the background, keys in front. accessibility or keys forces one route; value sets the whole field value with the text at the caret (no typing, so no substitutions; rich editors lose formatting).",
     ),
 };
 
@@ -193,9 +193,10 @@ export function registerNativeActionTools(
       outputSchema,
       annotations: mutation,
     },
-    (args) =>
+    ({ method, ...args }) =>
       invoke("act", {
         ...args,
+        menuMethod: method,
         delivery: "background",
         operation: "context_menu",
       }),
@@ -224,7 +225,7 @@ export type TypeTextOptions = {
   overwrite?: boolean;
   disableSubstitutions?: boolean;
   target?: "focused";
-  textRoute?: "auto" | "accessibility" | "keys";
+  textRoute?: "auto" | "accessibility" | "keys" | "value";
 };
 export const nativeActionsDocumentation = `Typing safeguards: typeText(text, {disableSubstitutions:true}) keeps autocorrect, Text Replacement and smart quotes/dashes out (Accessibility insertion, the app's substitution settings suspended and restored, read back; a changed field throws substitutions_applied). typeText(text, {mode:"replace"}) replaces a field's whole content and throws would_replace_content when it is not empty unless {overwrite:true}; it returns {replaced:{previousText}} (up to 500 characters). Secure fields are never written.
 Focused target: click({focused:true}), typeText(text, {target:"focused"}), pressKey(key, {target:"focused"}) act on the app's focused element (canvas editors such as Pages and Keynote).

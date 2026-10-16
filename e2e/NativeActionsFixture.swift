@@ -26,8 +26,23 @@ func screenPoint(_ view: NSView, _ event: NSEvent) -> [String: Double] {
     return ["x": Double(point.x), "y": Double(height - point.y)]
 }
 
+/// Records every pointer event the window receives, so a test can tell undelivered events from
+/// events AppKit delivered but did not dispatch to a view (tracking areas).
+final class RecordingWindow: NSWindow {
+    override func sendEvent(_ event: NSEvent) {
+        let kinds: [NSEvent.EventType: String] = [.mouseMoved: "moved", .leftMouseDown: "down", .leftMouseUp: "up", .leftMouseDragged: "dragged",
+                                                  .rightMouseDown: "right_down", .rightMouseUp: "right_up", .mouseEntered: "entered", .mouseExited: "exited"]
+        if let kind = kinds[event.type] {
+            let point = convertPoint(toScreen: event.locationInWindow)
+            record("window_event", ["type": kind, "x": Double(point.x), "y": Double((NSScreen.screens.first?.frame.height ?? 0) - point.y)])
+        }
+        super.sendEvent(event)
+    }
+}
+
 /// Records tracking-area enter/move/exit for one activation option.
 final class HoverView: NSView {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     let name: String
     let options: NSTrackingArea.Options
     init(frame: NSRect, name: String, options: NSTrackingArea.Options) {
@@ -52,6 +67,7 @@ final class HoverView: NSView {
 
 /// Records the drag path in screen coordinates (top-left origin, like the worker's points).
 final class DragPad: NSView {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) { record("drag_down", screenPoint(self, event)) }
     override func mouseDragged(with event: NSEvent) { record("drag_move", screenPoint(self, event)) }
     override func mouseUp(with event: NSEvent) { record("drag_up", screenPoint(self, event)) }
@@ -64,6 +80,7 @@ final class DragPad: NSView {
 
 /// A view with a context menu (and AppKit's default AXShowMenu for views with a menu).
 final class MenuTarget: NSView, NSMenuDelegate {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override init(frame: NSRect) {
         super.init(frame: frame)
         let menu = NSMenu(title: "Context")
@@ -93,6 +110,7 @@ final class MenuTarget: NSView, NSMenuDelegate {
 
 /// A focusable canvas without text APIs (like a slide or page canvas): keys and presses only.
 final class Canvas: NSView {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     var keys = ""
     override var acceptsFirstResponder: Bool { true }
     override func keyDown(with event: NSEvent) { keys += event.characters ?? ""; record("canvas_key", ["characters": event.characters ?? ""]) }
@@ -146,10 +164,10 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
             window.title = role == "quit-dirty" ? "Unsaved Document" : "Quit Fixture"
             window.isReleasedWhenClosed = false
             window.makeKeyAndOrderFront(nil)
-            Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in self?.write() }
+            startTimer()
             return
         }
-        window = NSWindow(contentRect: NSRect(x: area.minX + 40, y: max(area.minY, area.maxY - 720 - 40), width: 1000, height: 720), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window = RecordingWindow(contentRect: NSRect(x: area.minX + 40, y: max(area.minY, area.maxY - 720 - 40), width: 1000, height: 720), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.title = "Native Actions Fixture"
         window.isReleasedWhenClosed = false
         let content = window.contentView!
@@ -207,7 +225,12 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
 
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(followView)
-        Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in self?.write() }
+        startTimer()
+    }
+    /// Common modes: the state keeps updating during sheets, menu tracking and terminateLater.
+    func startTimer() {
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in self?.write() }
+        RunLoop.main.add(timer, forMode: .common)
     }
     func textView(name: String, frame: NSRect, content: NSView) -> NSTextView {
         let scroll = NSScrollView(frame: frame)

@@ -164,11 +164,19 @@ enum SubstitutionGuard {
     }
     static func run() {
         signal(SIGPIPE, SIG_IGN)
-        signal(SIGTERM, SIG_IGN)
-        let terminate = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        // When the worker dies, the owner's process group becomes orphaned and a stopped owner gets
+        // SIGHUP then SIGCONT (measured): ignore it and restore on the pipe's EOF instead.
+        signal(SIGHUP, SIG_IGN)
         var terminated = false
-        terminate.setEventHandler { terminated = true }
-        terminate.resume()
+        var sources: [DispatchSourceSignal] = []
+        for number in [SIGTERM, SIGINT] {
+            signal(number, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
+            source.setEventHandler { terminated = true }
+            source.resume()
+            sources.append(source)
+        }
+        defer { sources.forEach { $0.cancel() } }
         guard let line = readLine(), line.utf8.count <= 4096, let data = line.data(using: .utf8),
               let request = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let domain = request["domain"] as? String, !domain.isEmpty, domain.utf8.count <= 300 else {

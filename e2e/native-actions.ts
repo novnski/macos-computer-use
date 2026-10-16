@@ -372,13 +372,19 @@ try {
 
   // ---- 1. Substitution matrix: field × route × disableSubstitutions ----
   for (const field of ["follow", "explicit", "field", "web-ta", "web-ce"])
-    for (const route of ["accessibility", "keys"])
+    for (const route of ["accessibility", "keys", "value"])
       for (const protect of [false, true])
         await check(
           `substitutions ${field} ${route} disableSubstitutions=${protect}`,
           async () => {
             await fixtureCommand("clear");
             await fixtureCommand(`focus ${field}`);
+            if (field.startsWith("web-"))
+              await until(
+                state,
+                (s) => s.web.focused === (field === "web-ta" ? "ta" : "ce"),
+                "web focus",
+              );
             const o = await observe();
             const reply = await call("macos_type_text", {
               observationId: o.observationId,
@@ -402,6 +408,7 @@ try {
               ok: reply.ok,
               error: reply.error?.code,
               value,
+              ...(field.startsWith("web-") ? { web: s.web } : {}),
               ...found,
               typing: reply.data?.typing ?? reply.error?.details?.typing,
               appSawDuringInsert: context && {
@@ -568,10 +575,10 @@ try {
         },
       );
       assert.ok(ownerCommand.includes("--substitution-guard"), ownerCommand);
-      process.kill(owner, "SIGSTOP");
-      killWorker(pid);
-      await Bun.sleep(300);
+      // The owner first (it cannot restore after SIGKILL), then the worker, still blocked in
+      // the stalled insert, before it can react.
       process.kill(owner, "SIGKILL");
+      killWorker(pid);
       await Bun.sleep(500);
       const stranded = domainState();
       assert.equal(stranded.NSAutomaticQuoteSubstitutionEnabled, false);
@@ -779,7 +786,8 @@ try {
       points,
     });
     const events = await until(
-      () => eventsSince(t, ["drag_down", "drag_move", "drag_up"]),
+      () =>
+        eventsSince(t, ["drag_down", "drag_move", "drag_up", "window_event"]),
       (e) => e.some((event) => event.kind === "drag_up"),
       "drag up",
     );
@@ -858,6 +866,9 @@ try {
         "hover_move",
         "hover_exit",
       ]);
+      const delivered = (await eventsSince(t, ["window_event"])).map(
+        (event) => event.type,
+      );
       const mine = events.filter((event) => event.view === label);
       const hover = data.hover as Record<string, unknown>;
       const row = {
@@ -866,6 +877,7 @@ try {
         moved: mine.some((event) => event.kind === "hover_move"),
         appeared: hover.appeared,
         help: hover.help,
+        windowEvents: delivered,
         activeDuringHover: mine.some((event) => event.active),
       };
       hoverTable.push(row);

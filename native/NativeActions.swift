@@ -104,7 +104,7 @@ extension Worker {
         let mode = input["mode"] as? String ?? "insert"
         let route = input["textRoute"] as? String ?? "auto"
         guard ["insert", "replace"].contains(mode) else { try fail("invalid_input", "mode must be insert or replace") }
-        guard ["auto", "accessibility", "keys"].contains(route) else { try fail("invalid_input", "textRoute must be auto, accessibility or keys") }
+        guard ["auto", "accessibility", "keys", "value"].contains(route) else { try fail("invalid_input", "textRoute must be auto, accessibility, keys or value") }
         let protect = input["disableSubstitutions"] as? Bool == true
         let focusedOnly = input["target"] as? String == "focused"
         if mode == "insert", route == "auto", !protect, !focusedOnly {
@@ -144,6 +144,11 @@ extension Worker {
         switch route {
         case "keys":
             try sendText(text, pid: state.pid); used = "keys"
+        case "value":
+            guard try setValueAtSelection(text, element) else {
+                try fail("value_route_unavailable", "The focused element has no settable string value. Nothing was typed; use textRoute auto.")
+            }
+            used = "value"
         case "accessibility":
             guard try insertText(text, into: element) else {
                 try fail("ax_insert_unavailable", "The focused element does not accept Accessibility text insertion. Nothing was typed; use textRoute auto or keys.")
@@ -175,7 +180,18 @@ extension Worker {
                 let now = stringValue(element)
                 if now != last { last = now; stableSince = Date() }
             }
-            if let expected = expected, let actual = last {
+            if let expected = expected, var actual = last {
+                // A single-line field holds plain text, so the exact requested value can be set
+                // back once (measured: WebKit applies Text Replacement to AX insertion).
+                if protect, actual != expected, used == "accessibility", [kAXTextFieldRole, kAXComboBoxRole].contains(textAttribute(element, kAXRoleAttribute)),
+                   AXActionSupport.settable(element, kAXValueAttribute) {
+                    typing["substituted"] = Worker.difference(expected: expected, actual: actual)
+                    try checkAction()
+                    try axCheck(AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, expected as CFString), "restore requested text")
+                    try hold(100)
+                    actual = stringValue(element) ?? actual
+                    typing["corrected"] = actual == expected
+                }
                 typing["verified"] = actual == expected
                 if actual != expected { mismatch = Worker.difference(expected: expected, actual: actual) }
             } else {
@@ -195,6 +211,20 @@ extension Worker {
             throw Failure(code: "replace_not_confirmed", message: "The field does not equal the requested text after the replacement (details.difference). Observe before deciding what to do; do not replay.", details: details)
         }
         return result
+    }
+    /// The whole-value route: the field's value with the selection replaced, set through AXValue,
+    /// then the caret after the inserted text. No typing, so no typing substitutions; rich
+    /// editors lose formatting.
+    func setValueAtSelection(_ text: String, _ element: AXUIElement) throws -> Bool {
+        guard let value = stringValue(element), AXActionSupport.settable(element, kAXValueAttribute) else { return false }
+        let range = selectedRange(element) ?? CFRange(location: (value as NSString).length, length: 0)
+        guard range.location >= 0, range.length >= 0, range.location + range.length <= (value as NSString).length else { return false }
+        let replacement = (value as NSString).replacingCharacters(in: NSRange(location: range.location, length: range.length), with: text)
+        try checkAction()
+        try axCheck(AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, replacement as CFString), "set field value")
+        var cursor = CFRange(location: range.location + (text as NSString).length, length: 0)
+        if let selection = AXValueCreate(.cfRange, &cursor) { _ = AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, selection) }
+        return true
     }
     /// `target: "focused"` on press_key: keys still go to the app (which routes them to its focus);
     /// the target only requires and reports an app-level focused element.
@@ -423,7 +453,8 @@ extension Worker {
         return rows
     }
     func contextMenuAction(_ input: [String: Any], _ state: Snapshot) throws -> [String: Any] {
-        let method = input["method"] as? String ?? "auto"
+        // "method" names the native request itself; the menu route arrives as menuMethod.
+        let method = input["menuMethod"] as? String ?? "auto"
         guard ["auto", "show_menu", "right_click"].contains(method) else { try fail("invalid_input", "method must be auto, show_menu or right_click") }
         let path = (input["path"] as? [Any])?.compactMap { $0 as? String }
         let element = input["elementId"] != nil ? try target(input, state) : nil
