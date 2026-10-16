@@ -109,7 +109,8 @@ const containers = new Set([
   "contentinfo",
   "main",
 ]);
-const textRoles = new Set(["StaticText", "LabelText", "paragraph"]);
+// Only text leaves carry their text as a name; paragraphs and labels are read through their children.
+const textRoles = new Set(["StaticText"]);
 const maxNodes = 5000;
 const maxElements = 1500;
 const clip = (value: string, length = 120) =>
