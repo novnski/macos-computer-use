@@ -1521,7 +1521,7 @@ try {
   )
     status = "failed";
   summary.windowOrder = {
-    rule: "no fixture window in front of the user's frontmost app's front window (on-screen list, normal level)",
+    rule: "no fixture window overlaps a window of the user's frontmost app that sits behind it, and no fixture is frontmost (on-screen list, normal level)",
     checks: windowOrderChecks.length,
     violations: windowOrderChecks.filter((item) => (item.ahead as number) > 0)
       .length,

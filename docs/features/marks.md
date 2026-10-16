@@ -316,3 +316,87 @@ their element index. A later screenshot or text read replaces the marks.
   action. Foreign windows are read with the blockers' bounded AX summary (static text and button
   titles, no field values). In-app windows are checked only when dialog-like (borderless,
   dialog or floating subrole), web overlays only under `AXWebArea`.
+
+## Verification
+
+`bun run e2e:marks` (`bun e2e/marks.ts`, through the shared E2E lock) builds
+`e2e/MarksFixture.swift` as `dev.novnski.macos-computer-use.fixture.marks` (the canvas board) and
+`….fixture.marks-popup` (the foreign pop-up and the cover window), the AppKit fixture and the
+Electron fixture, signs them with the build identity (`e2e/sign.ts`; the Electron copy inside out),
+stages the signed worker and drives the real MCP server over stdio with a private daemon socket. It
+writes `artifacts/marks-<timestamp>/result.json`, `summary.md`, the annotated images
+(`marks-board.png`, `marks-board-800.png`, `marks-board-fake-alert.png`, `marks-electron.png`,
+`marks-electron-occluded.png`), the mark lists, `zoom-after-marks.png` and `prompt-watch.json`.
+
+It checks:
+
+- the canvas board: no drawn control in the AX tree; `axQuality` empty → marks in both forms;
+- the marks capture: annotated image and metadata, ids in reading order, the text form;
+  detection accuracy (each of the 25 drawn controls has exactly one mark centred on it) and false
+  marks (centre on no control, label or drawing-area content); the route refined by marks;
+  `annotate: false`; image options; zoom of the clean capture;
+- clicking every drawn control through a fresh marks observation (one with the bare badge
+  number), the fixture registering the hit on that control, background delivery without
+  activation; `markId` in a batch step; `cua` `getMarks()` + `click("m<n>")`;
+- refusals that send nothing: no marks in the observation, unknown id, `markId` with x/y, a
+  consumed observation, the window moved after the capture;
+- distractions: a labelled foreign pop-up after the last action is flagged by `macos_blockers` and
+  observations (both forms) as a system lookalike without blocking, stays flagged after the next
+  action and receives no input; the board's own borderless lookalike is flagged; a normal sheet is a
+  blocker and not a distraction; a fake alert drawn in pixels is flagged by the marks capture;
+- `axQuality` rich → ax on the AppKit fixture;
+- Electron: background launch without focus; `AXManualAccessibility` accepted and the web tree on
+  the first observation; `axQuality` rich; marks with AX buttons and the three controls drawn in a
+  `<canvas>`; the in-page fake dialog flagged with its button element ids; a cover window over it;
+- no internet socket on the worker; the user's frontmost app unchanged; every fixture process quit;
+  the on-screen window order after every fixture window appears (no fixture window overlapping a
+  window of the user's frontmost app that sits behind it); the prompt watcher saw no permission,
+  security or Gatekeeper window and no worker setup window.
+
+### Results on the verification Mac (macOS 27.0.1, M3 Max, one display during the run)
+
+`artifacts/marks-2026-10-16T23-12-05-609Z/result.json`: passed, 45 checks passed, 0 failed.
+
+- **Mark accuracy: 25/25 = 1.0** (detection 25/25 marked exactly once, clicks 25/25 registered on
+  the right control, 0 false marks); 40 marks in the window (25 controls, 3 window buttons from AX,
+  labels, drawing-area content). Run 7 (`marks-2026-10-16T23-05-44-946Z`) gave the same 25/25/0.
+- **Payload** for the 860 × 568 pt window at the default image size (1314 × 874 px): plain
+  screenshot 624,813 B PNG and ~1,664 estimated tokens; marks capture 651,554 B (+4 %) PNG, 3,207 B
+  of text (49 B per mark line), 5,252 B of mark JSON in `structuredContent`, ~2,333 estimated tokens
+  (+40 % over the plain screenshot, all of it the mark list). `annotate: false`: 3,096 B of text and
+  no image.
+- **Time**: first capture 446 ms in the worker (paired capture 189 ms, Vision text and shapes
+  220 ms concurrently, annotation 30 ms), 496 ms round trip; warm capture without annotation 264 ms
+  in the worker, 304 ms round trip. Text level was accurate (the test worker's model was warm).
+- **Window order**: 9 checks, 0 violations (board, pop-up, in-app lookalike, sheet, AppKit fixture,
+  Electron before and after it became visible, cover, end of run).
+- **Electron 43.4.0**: switch accepted, web tree present on the first observation, `axQuality`
+  rich (3/3 labeled controls, 3 text, coverage 22 %), 11 marks including the three canvas
+  controls, the in-page fake dialog flagged. The user's frontmost app covered the only display, so
+  the fixture (which may never be shown in front of it) was 100 % covered. With the window covered
+  Chromium kept the accessibility tree and ran AXPress (the canvas element and, in the cover step,
+  the Increment button), but background coordinate clicks and typed text were not delivered and
+  captures kept the last painted frame (`Count: 0` after the counter reached 1). These are recorded
+  as findings (`electron.coveredFindings`, `electron.occluded.findings`), and observations now report
+  `webAccessibility.covered` with a note.
+
+Detector development, before the E2E (offscreen 2× renders of the board through a scratch harness
+that calls `MarkDetection.swift`; not committed): 25/25 at accurate level, 24/25 at fast level, and
+24/25 on a colour-inverted (dark) board, no false marks.
+
+### Not verified or blocked
+
+- **Electron with its window visible** (click, type, current pixels): the user's frontmost app
+  covered every display during the runs, and fixtures may not be shown in front of it.
+- **Electron on the Agent Desk**: attaching the virtual display can rearrange the user's windows
+  (it moved a Finder window in an earlier run); not run on this shared Mac.
+- **Real deceptive pop-ups from other apps, non-English lookalikes, and apps other than the
+  fixtures** (only fixture bundle IDs have test consent grants).
+- **Missing Screen Recording**: source inspection only (`observeMarks` checks
+  `CGPreflightScreenCaptureAccess` before the paired read); no permission was revoked.
+- **The cold accurate-model path** (`textLevel: "fast"` with `textLevelReason`): the test worker's
+  model was already compiled; the fallback is covered by source inspection only.
+
+The first runs of this suite on 2026-10-16 (runs 1–2, 22:35Z) showed the fake pop-up and the in-app
+lookalike as floating panels above the user's apps, without a test label. That is fixed (failure
+mode 54) and every later run recorded the window order; runs 6–8 had no violation.
