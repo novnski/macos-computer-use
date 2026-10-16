@@ -43,7 +43,7 @@ enum ChromeStatus: Equatable {
 struct SetupEnvironment {
     var accessibility: () -> Bool = { AXIsProcessTrusted() }
     var screenRecording: () -> Bool = { CGPreflightScreenCaptureAccess() }
-    var chrome: () async -> ChromeStatus = { await PermissionSetup.probeChrome() }
+    var chrome: () async -> ChromeStatus = { await ChromiumBrowser.probe() }
     /// What ScreenCaptureKit last answered; reading it never calls ScreenCaptureKit.
     var screenCapture: () -> ScreenCaptureConsent.Snapshot = { ScreenCaptureConsent.shared.snapshot }
     /// One bounded ScreenCaptureKit query, run only when the window opens (and no refusal is known)
@@ -54,6 +54,8 @@ struct SetupEnvironment {
     var pasteboard: () -> PasteboardPrivacy.Behavior = { PasteboardPrivacy.current }
     /// Passive evidence of screen access granted outside Screen Recording (Remote Desktop).
     var windowTitles: () -> ScreenAccessStatus.Titles = { ScreenAccessStatus.otherAppWindowTitles() }
+    /// Installed Chromium browsers (native/Browsers.swift); fixed in the preview.
+    var browsers: () -> [ChromiumBrowser] = { ChromiumBrowser.installed }
 }
 
 private final class StatusRow: NSView {
@@ -379,7 +381,7 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
         dragHelp = helpLine
         var permissionRows: [NSView] = rows
         if environment.pasteboard() != .notApplicable {
-            let paste = StatusRow(icon: NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: nil), tint: .systemTeal, title: "Paste from Other Apps", badge: "OPTIONAL", detail: "Lets formatted paste keep your clipboard and Chrome tabs read it without asking each time.")
+            let paste = StatusRow(icon: NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: nil), tint: .systemTeal, title: "Paste from Other Apps", badge: "OPTIONAL", detail: "Lets formatted paste keep your clipboard and browser tabs read it without asking each time.")
             paste.action.target = self; paste.action.action = #selector(openPasteSettings)
             pasteRow = paste
             permissionRows.append(paste)
@@ -387,10 +389,11 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
         return vertical([card(permissionRows), helpLine], spacing: 14)
     }
     private func buildChrome() -> NSView {
-        let chromeIcon = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome").map { NSWorkspace.shared.icon(forFile: $0.path) }
-        chromeRow = StatusRow(icon: chromeIcon ?? NSImage(systemSymbolName: "globe", accessibilityDescription: nil), tint: chromeIcon == nil ? .systemTeal : nil, title: "Google Chrome", badge: "OPTIONAL", detail: "Let your agent work in background tabs while you keep browsing.")
+        let browsers = environment.browsers()
+        let chromeIcon = preview ? nil : browsers.first?.icon
+        chromeRow = StatusRow(icon: chromeIcon ?? NSImage(systemSymbolName: "globe", accessibilityDescription: nil), tint: chromeIcon == nil ? .systemTeal : nil, title: ChromiumBrowser.listName(browsers), badge: "OPTIONAL", detail: "Let your agent work in background tabs while you keep browsing.")
         chromeRow.action.target = self; chromeRow.action.action = #selector(chromeAction)
-        let steps = [("1", "Open Chrome’s Extensions page and turn on Developer mode."), ("2", "Click Load unpacked and choose the macOS Computer Use extension folder."), ("3", "Keep the extension on. Setup confirms the live connection here.")].map { number, text -> NSView in
+        let steps = [("1", "Open the browser’s Extensions page and turn on Developer mode."), ("2", "Click Load unpacked and choose the macOS Computer Use extension folder."), ("3", "Repeat in each browser your agent should use. Setup confirms the live connection here.")].map { number, text -> NSView in
             let digit = NSTextField(labelWithString: number); digit.font = .monospacedDigitSystemFont(ofSize: 11, weight: .bold); digit.alignment = .center; digit.textColor = .secondaryLabelColor
             let badge = SetupCard(); badge.layer?.cornerRadius = 10; badge.fill = .quaternaryLabelColor; badge.border = false
             badge.translatesAutoresizingMaskIntoConstraints = false; digit.translatesAutoresizingMaskIntoConstraints = false
@@ -413,7 +416,7 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
         summary = [
             StatusRow(icon: NSImage(systemSymbolName: "accessibility", accessibilityDescription: nil), tint: .systemBlue, title: "Accessibility", badge: nil, detail: "Use apps and read their controls."),
             StatusRow(icon: NSImage(systemSymbolName: "rectangle.dashed.badge.record", accessibilityDescription: nil), tint: .systemPurple, title: "Screen Recording", badge: nil, detail: "See app windows."),
-            StatusRow(icon: NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome").map { NSWorkspace.shared.icon(forFile: $0.path) } ?? NSImage(systemSymbolName: "globe", accessibilityDescription: nil), tint: nil, title: "Google Chrome", badge: "OPTIONAL", detail: "Background tabs."),
+            StatusRow(icon: (preview ? nil : environment.browsers().first?.icon) ?? NSImage(systemSymbolName: "globe", accessibilityDescription: nil), tint: nil, title: ChromiumBrowser.listName(environment.browsers()), badge: "OPTIONAL", detail: "Background tabs."),
         ]
         summary[2].action.target = self; summary[2].action.action = #selector(goToChrome)
         var summaryRows: [NSView] = summary
@@ -453,12 +456,12 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
             subtitleLabel.stringValue = "Your agent needs both permissions to see and use apps. You can pause or stop it from the menu bar at any time."
         case .chrome:
             stepLabel.stringValue = "STEP 2 OF 2 · OPTIONAL"
-            titleLabel.stringValue = "Connect Google Chrome"
-            subtitleLabel.stringValue = "Chrome control is optional. Skip it if your agent only needs Mac apps."
+            titleLabel.stringValue = "Connect your browser"
+            subtitleLabel.stringValue = "Browser control is optional. Skip it if your agent only needs Mac apps."
         case .ready:
             stepLabel.stringValue = "SETUP COMPLETE"
             titleLabel.stringValue = chromeConnected ? "macOS Computer Use is ready" : "Your Mac is ready"
-            subtitleLabel.stringValue = chromeConnected ? "Your agent can use Mac apps and work in Chrome tabs." : "Your agent can use Mac apps. Chrome is not connected."
+            subtitleLabel.stringValue = chromeConnected ? "Your agent can use Mac apps and work in browser tabs." : "Your agent can use Mac apps. No browser is connected."
         }
         renderRows()
         renderChrome()
@@ -553,9 +556,11 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
     private func chromeText() -> (StatusRow.Tone, String, String?) {
         switch chrome {
         case .checking: return (.waiting, "Checking the connection…", nil)
-        case .chromeMissing: return (.neutral, "Google Chrome is not installed.", "Get Chrome")
-        case .bridgeMissing: return (.warning, "The Chrome bridge is not installed. Run bun run install:browser in the project, then check again.", nil)
-        case .chromeNotRunning: return (.neutral, wasConnected ? "Disconnected. Chrome quit." : "Chrome is not open.", "Open Chrome")
+        case .chromeMissing: return (.neutral, "No supported browser is installed (Chrome, Edge, Brave, Arc, Vivaldi, Opera or Helium).", "Get Chrome")
+        case .bridgeMissing: return (.warning, "The browser bridge is not installed for \(ChromiumBrowser.listName(environment.browsers())). Run mcu install-browser (or bun run install:browser in the project), then check again.", nil)
+        case .chromeNotRunning:
+            let name = (preview ? environment.browsers().first : ChromiumBrowser.preferred(installed: environment.browsers()))?.shortName ?? "Chrome"
+            return (.neutral, wasConnected ? "Disconnected. \(name) quit." : "\(name) is not open.", "Open \(name)")
         case .notConnected: return (wasConnected ? .warning : .neutral, wasConnected ? "Disconnected. The extension was turned off, removed or reloaded." : "Not connected yet", nil)
         case .connected(let browser): return (.ok, browser == "Google Chrome" ? "Connected" : "Connected to \(browser)", nil)
         }
@@ -572,7 +577,7 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
         chromeCheck.title = checking ? "Checking…" : "Check Again"
         let (summaryTone, summaryText, _) = chromeText()
         summary[2].set(summaryTone == .waiting ? .waiting : summaryTone == .ok ? .ok : .neutral, chromeConnected ? summaryText : chromeSkipped ? "Skipped. Not connected." : "Not connected")
-        summary[2].button(chromeConnected ? nil : "Set Up Chrome…")
+        summary[2].button(chromeConnected ? nil : "Set Up Browser…")
     }
     private func renderSummary() {
         for index in 0..<2 {
@@ -585,7 +590,7 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
     private func pasteText(_ behavior: PasteboardPrivacy.Behavior) -> (tone: StatusRow.Tone, text: String, summary: String, action: String?) {
         switch behavior {
         case .alwaysAllow: return (.ok, "Allowed", "Allowed", nil)
-        case .alwaysDeny: return (.warning, "Denied. Formatted paste and Chrome clipboard reads are refused until you allow it.", "Denied", "Open Settings")
+        case .alwaysDeny: return (.warning, "Denied. Formatted paste and browser clipboard reads are refused until you allow it.", "Denied", "Open Settings")
         case .ask: return (.warning, "macOS asks each time macOS Computer Use reads the clipboard. Choose Always Allow in Settings to stop the prompts.", "Asks each time", "Open Settings")
         case .systemDefault: return (.neutral, "Not set. macOS may ask the first time macOS Computer Use reads the clipboard; macOS Computer Use Worker then appears in Settings.", "Not set", "Open Settings")
         case .unknown, .notApplicable: return (.neutral, "macOS reported a setting this version does not recognize.", "Unknown", "Open Settings")
@@ -630,10 +635,10 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
                 primary.title = "Continue"
             } else {
                 // Skipping is explicit and never bound to Return.
-                primary.title = "Skip Chrome Setup"
+                primary.title = "Skip Browser Setup"
                 primary.keyEquivalent = ""
                 footerHint.isHidden = false
-                footerHint.stringValue = "Chrome stays disconnected"
+                footerHint.stringValue = "Browsers stay disconnected"
             }
         case .ready:
             leading.title = "Back"
@@ -718,22 +723,24 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
     }
     private func openChrome(_ url: URL?) {
         guard !preview else { return }
-        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome") else { chrome = .chromeMissing; render(animated: true); return }
+        guard let browser = ChromiumBrowser.preferred(installed: environment.browsers()), let app = browser.appURL else { chrome = .chromeMissing; render(animated: true); return }
+        // Each browser has its own scheme for its extensions page (edge://, brave://, arc://…).
+        let target = url.flatMap { URL(string: $0.absoluteString == "chrome://extensions" ? browser.extensionsURL : $0.absoluteString) }
         let done: (NSRunningApplication?, Error?) -> Void = { [weak self] _, error in
             DispatchQueue.main.async {
                 guard let self = self else { return }
-                if let error = error { self.notice = ("Could not open Chrome: \(error.localizedDescription)", .error) }
+                if let error = error { self.notice = ("Could not open \(browser.shortName): \(error.localizedDescription)", .error) }
                 self.checkBrowser(); self.render(animated: true)
             }
         }
-        if let url = url { NSWorkspace.shared.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration(), completionHandler: done) }
+        if let url = target { NSWorkspace.shared.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration(), completionHandler: done) }
         else { NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration(), completionHandler: done) }
     }
     @objc private func openExtensions() { openChrome(URL(string: "chrome://extensions")) }
     @objc private func revealExtension() {
         guard !preview else { return }
         guard let path = browserConfig["extensionPath"], FileManager.default.fileExists(atPath: path) else {
-            notice = ("The extension folder is missing. Run bun run build and bun run install:browser in the project.", .warning); render(animated: true); return
+            notice = ("The extension folder is missing. Run mcu install-browser (or bun run build and bun run install:browser in the project).", .warning); render(animated: true); return
         }
         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
     }
@@ -821,36 +828,10 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
             self.browserTask = nil
             self.chromeCheckedAt = Date()
             if case .connected = status { self.wasConnected = true; self.chromeSkipped = false }
-            else if self.chromeConnected { self.notice = ("Chrome disconnected.", .warning) }
+            else if self.chromeConnected { self.notice = ("Browser disconnected.", .warning) }
             self.chrome = status
             if self.window?.isVisible == true { self.render(animated: true) }
         }
-    }
-    static func probeChrome() async -> ChromeStatus {
-        let directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/macos-computer-use/browsers")
-        let files = ((try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
-            .filter { $0.pathExtension == "json" }
-            .sorted { (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast > (try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast }
-        var checked = 0
-        for file in files where checked < 8 {
-            if Task.isCancelled { return .checking }
-            // Registry files from crashed helpers stay behind; skip those whose process is gone.
-            guard let data = try? Data(contentsOf: file), let row = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let pid = row["pid"] as? Int, kill(pid_t(pid), 0) == 0 || errno == EPERM,
-                  let port = row["port"] as? Int, (1...65535).contains(port), let token = row["token"] as? String, token.count == 64, let url = URL(string: "http://127.0.0.1:\(port)/status") else { continue }
-            checked += 1
-            var request = URLRequest(url: url); request.timeoutInterval = 1; request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-            if let (body, response) = try? await URLSession.shared.data(for: request), (response as? HTTPURLResponse)?.statusCode == 200,
-               let result = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any], result["connected"] as? Bool == true {
-                let browser = (row["browserPid"] as? Int).flatMap { NSRunningApplication(processIdentifier: pid_t($0))?.localizedName } ?? "Chrome"
-                return .connected(browser: browser)
-            }
-        }
-        guard NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome") != nil else { return .chromeMissing }
-        let config = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/macOS Computer Use MCP/browser-setup.json")
-        guard let data = try? Data(contentsOf: config), let setup = (try? JSONSerialization.jsonObject(with: data)) as? [String: String],
-              let host = setup["nativeHost"], FileManager.default.fileExists(atPath: host), let path = setup["extensionPath"], FileManager.default.fileExists(atPath: path) else { return .bridgeMissing }
-        guard !NSRunningApplication.runningApplications(withBundleIdentifier: "com.google.Chrome").isEmpty else { return .chromeNotRunning }
-        return .notConnected
     }
 
     // MARK: Settings helper
