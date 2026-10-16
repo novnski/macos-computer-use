@@ -17,6 +17,7 @@ import { WaitAwareWorker, type WaitCondition } from "./waits.js";
 import {
   type Cache,
   describeTarget,
+  type Expectation,
   errorCode,
   type NativeCall,
   type PathLevel,
@@ -273,10 +274,23 @@ export function renderWorkflow(workflow: Workflow): string {
   lines.push("//", "// Steps:");
   for (const step of workflow.steps) {
     lines.push(`//   ${step.id}. ${oneLine(step.summary ?? step.do)}`);
-    if (step.expect?.conditions?.length)
+    if (step.expect && (step.expect.conditions.length || step.expect.target))
       lines.push(
-        `//      expect: ${oneLine(step.expect.conditions.map(describeCondition).join("; "))}`,
+        `//      expect: ${oneLine(
+          [
+            ...(step.expect.target
+              ? [
+                  `the target ${Object.entries(step.expect.target)
+                    .map(([key, value]) => `has ${key} "${value}"`)
+                    .join(" and ")}`,
+                ]
+              : []),
+            ...step.expect.conditions.map(describeCondition),
+          ].join("; "),
+        )}`,
       );
+    else if (step.do === "wait")
+      lines.push("//      (the wait is its own check)");
     else if (step.expect === null)
       lines.push("//      expect: nothing observed (unverified at replay)");
   }
@@ -359,6 +373,8 @@ export function validateWorkflow(workflow: Workflow): string[] {
         problems.push(`${at}.${key} needs a role, text or a fragile point`);
     }
     if (step.do === "drag" && !step.to) problems.push(`${at}.to is required`);
+    if (step.expect && !Array.isArray(step.expect.conditions))
+      problems.push(`${at}.expect.conditions must be an array`);
     if (step.do === "menu" && !step.menuPath?.length)
       problems.push(`${at}.menuPath is required`);
     if (step.do === "press_key" && !step.key)
@@ -439,6 +455,15 @@ const noisyRoles = new Set([
   "AXMenu",
   "AXMenuItem",
 ]);
+
+type Box = { x: number; y: number; width: number; height: number };
+/** Whether the element under a point is itself a control rather than the container around it. */
+function hasMeaning(described?: Described) {
+  const element = described?.element;
+  return Boolean(
+    described?.found && element && !structuralRoles.has(element.role),
+  );
+}
 
 /** A recorded target: semantic whenever anything semantic is there. */
 export function targetFrom(described?: Described): Target | undefined {
@@ -638,7 +663,12 @@ class Recording {
   private readonly observations = new Map<string, Observation>();
   private readonly texts = new Map<
     string,
-    Map<string, { text: string; x: number; y: number }>
+    Map<string, { text: string; x: number; y: number; box: Box }>
+  >();
+  /** The latest OCR read per app pid, to recognize a cua click on a text line (sent as a point). */
+  private readonly latestText = new Map<
+    number,
+    { text: string; box: Box; line: boolean }[]
   >();
   private browserNoted = false;
   constructor(
@@ -682,6 +712,19 @@ class Recording {
   textTarget(observationId: unknown, textId: unknown) {
     return this.texts.get(String(observationId))?.get(String(textId));
   }
+  /** The OCR line under a point from the app's latest text read (a cua click on a text id). */
+  textAt(pid: number | undefined, x: number, y: number) {
+    if (pid === undefined) return undefined;
+    const inside = (this.latestText.get(pid) ?? []).filter(
+      ({ box, line }) =>
+        line &&
+        x >= box.x &&
+        y >= box.y &&
+        x <= box.x + box.width &&
+        y <= box.y + box.height,
+    );
+    return inside.length === 1 ? inside[0].text : undefined;
+  }
 
   /** Every observation the session receives: remembers it and completes pending expectations. */
   async observed(value: Record<string, unknown> | null | undefined) {
@@ -710,15 +753,27 @@ class Recording {
         }
       | undefined;
     if (ocr?.lines) {
-      const map = new Map<string, { text: string; x: number; y: number }>();
+      const map = new Map<
+        string,
+        { text: string; x: number; y: number; box: Box }
+      >();
+      const boxes: { text: string; box: Box; line: boolean }[] = [];
       for (const line of ocr.lines)
-        for (const item of [line, ...(line.words ?? [])])
+        for (const item of [line, ...(line.words ?? [])]) {
           map.set(item.id, {
             text: item.text,
             x: item.bounds.x + item.bounds.width / 2,
             y: item.bounds.y + item.bounds.height / 2,
+            box: item.bounds,
           });
+          boxes.push({
+            text: item.text,
+            box: item.bounds,
+            line: item === line,
+          });
+        }
       this.texts.set(observation.observationId, map);
+      this.latestText.set(observation.app.pid, boxes);
       if (this.texts.size > 8)
         this.texts.delete(this.texts.keys().next().value as string);
     }
@@ -726,18 +781,23 @@ class Recording {
       if (draft.postSeen || !draft.pre) continue;
       if (draft.pre.app.pid !== observation.app.pid) continue;
       draft.postSeen = true;
-      const conditions = await this.expectation(draft, observation);
-      draft.expect = conditions.length ? { conditions } : null;
+      draft.expect = await this.expectation(draft, observation);
     }
   }
 
-  /** What changed between the observation an action used and the next one of the same app. */
+  /**
+   * What changed between the observation an action used and the next one of the same app. A
+   * change of the acted element is kept relative to the step's target (checked on the freshly
+   * resolved element at replay, so it survives relabeling); other elements match by role and
+   * their text, with the identifier only when they have no text.
+   */
   private async expectation(
     draft: Draft,
     post: Observation,
-  ): Promise<WaitCondition[]> {
+  ): Promise<Expectation | null> {
     const pre = draft.pre as Observation;
     const conditions: WaitCondition[] = [];
+    let target: Expectation["target"];
     const before = new Map(pre.elements.map((row) => [row.elementId, row]));
     const preWindows = new Set(pre.windows.map((window) => window.windowId));
     for (const window of post.windows)
@@ -759,17 +819,34 @@ class Recording {
       if (!old) return Boolean(row.value || row.title);
       return old.value !== row.value || old.title !== row.title;
     });
-    const rank = (row: Row) =>
-      (row.elementId === draft.targetId ? 0 : 10) +
-      (row.role === "AXStaticText" ? 1 : 3) +
-      (before.has(row.elementId) ? 0 : 1);
-    changed.sort((a, b) => rank(a) - rank(b));
-    for (const row of changed.slice(0, 2)) {
-      const described = await this.describe({
-        observationId: post.observationId,
-        elementId: row.elementId,
-      });
-      const identifier = described?.element?.identifier;
+    const own = changed.find((row) => row.elementId === draft.targetId);
+    if (own && draft.target?.role) {
+      const old = before.get(own.elementId);
+      target = {
+        ...(old?.value !== own.value ? { value: own.value } : {}),
+        ...(old && old.title !== own.title ? { title: own.title } : {}),
+      };
+    }
+    const others = changed
+      .filter((row) => row !== own)
+      .sort(
+        (a, b) =>
+          (a.role === "AXStaticText" ? 0 : 2) +
+          (before.has(a.elementId) ? 0 : 1) -
+          ((b.role === "AXStaticText" ? 0 : 2) +
+            (before.has(b.elementId) ? 0 : 1)),
+      );
+    for (const row of others.slice(0, own ? 1 : 2)) {
+      const text = row.value || row.title;
+      const short = text.length < 3;
+      const identifier = short
+        ? (
+            await this.describe({
+              observationId: post.observationId,
+              elementId: row.elementId,
+            })
+          )?.element?.identifier
+        : undefined;
       conditions.push({
         kind: "element",
         state: "appears",
@@ -784,7 +861,7 @@ class Recording {
         },
       });
     }
-    if (!conditions.length) {
+    if (!conditions.length && !target) {
       const present = new Set(post.elements.map((row) => row.elementId));
       const gone = pre.elements.find(
         (row) =>
@@ -800,7 +877,11 @@ class Recording {
           match: { role: gone.role, title: gone.title, exact: true },
         });
     }
-    return conditions.slice(0, 3);
+    if (!conditions.length && !target) return null;
+    return {
+      conditions: conditions.slice(0, 3),
+      ...(target ? { target } : {}),
+    };
   }
 
   add(draft: Draft) {
@@ -913,8 +994,16 @@ export class WorkflowWorker extends WaitAwareWorker {
       ocrText = text?.text;
       if (text)
         target = await this.describe({ observationId, x: text.x, y: text.y });
-    } else if (typeof args.x === "number" && typeof args.y === "number")
+    } else if (typeof args.x === "number" && typeof args.y === "number") {
       target = await this.describe({ observationId, x: args.x, y: args.y });
+      // A point click on what the app has no element for: the OCR line there, if one was read.
+      if (operation === "click" && !hasMeaning(target))
+        ocrText = recording.textAt(
+          pre?.app.pid ?? target?.app?.pid,
+          args.x,
+          args.y,
+        );
+    }
     if (operation === "drag" && typeof args.to_x === "number")
       to = await this.describe({ observationId, x: args.to_x, y: args.to_y });
     const focus = ["type_text", "paste"].includes(operation)
@@ -943,11 +1032,25 @@ export class WorkflowWorker extends WaitAwareWorker {
       focus?.app?.bundleId ||
       pre?.app.bundleId ||
       recording.appOf(args.app);
-    let semantic = targetFrom(target);
-    if (ocrText && semantic && !semantic.name)
+    // A point or text click on a container (not a control) is recorded by its text, else as a point.
+    let semantic =
+      (typeof args.x === "number" || args.textId !== undefined) &&
+      !hasMeaning(target)
+        ? target?.relativePoint
+          ? {
+              window: target.window,
+              point: target.relativePoint,
+              fragile: true,
+            }
+          : undefined
+        : targetFrom(target);
+    if (ocrText && semantic?.role && !semantic.name)
       semantic = { ...semantic, text: ocrText };
     if (ocrText && !semantic?.role)
-      semantic = { window: target?.window, text: ocrText };
+      semantic = {
+        ...(target?.window ? { window: target.window } : {}),
+        text: ocrText,
+      };
     const secure =
       target?.element?.secure === true || focus?.element?.secure === true;
     const draft: Draft = {
@@ -1132,7 +1235,10 @@ export class WorkflowWorker extends WaitAwareWorker {
           params: workflow.params,
           notes: workflow.notes ?? [],
           unverifiedSteps: workflow.steps
-            .filter((step) => !step.expect?.conditions?.length)
+            .filter(
+              (step) =>
+                !step.expect?.conditions?.length && !step.expect?.target,
+            )
             .map((step) => step.id),
           source: saved.source,
         };
@@ -1320,7 +1426,10 @@ export function compileDemonstration(
     if (!last) return false;
     const conditions = last.draft.expect?.conditions ?? [];
     if (conditions.length >= 3) return true;
-    last.draft.expect = { conditions: [...conditions, condition] };
+    last.draft.expect = {
+      ...(last.draft.expect ?? {}),
+      conditions: [...conditions, condition],
+    };
     return true;
   };
   for (const [index, event] of events.entries()) {
@@ -1376,6 +1485,20 @@ export function compileDemonstration(
       case "input": {
         const target = targetFrom(event.target);
         if (!target) break;
+        // The same value reported twice (a notification and a later comparison) is one step.
+        const previous = events
+          .slice(0, index)
+          .reverse()
+          .find(
+            (item) =>
+              item.kind === "input" && sameElement(item.target, event.target),
+          );
+        if (
+          previous &&
+          previous.value === event.value &&
+          previous.secret === event.secret
+        )
+          break;
         const draft: Draft = {
           do: "set_value",
           app,
@@ -1385,22 +1508,7 @@ export function compileDemonstration(
             : { rawValue: event.value ?? "", value: event.value ?? "" }),
           expect: event.secret
             ? null
-            : {
-                conditions: [
-                  {
-                    kind: "element",
-                    state: "appears",
-                    match: {
-                      role: target.role,
-                      ...(target.identifier
-                        ? { identifier: target.identifier }
-                        : {}),
-                      value: event.value ?? "",
-                      exact: true,
-                    },
-                  },
-                ],
-              },
+            : { conditions: [], target: { value: event.value ?? "" } },
         };
         drafts.push(draft);
         last = { draft, t: event.t, event };
@@ -1420,12 +1528,21 @@ export function compileDemonstration(
             );
           break;
         }
+        if (last && sameElement(event.target, last.event.target)) {
+          last.draft.expect = {
+            conditions: last.draft.expect?.conditions ?? [],
+            target: { value: event.value },
+          };
+          break;
+        }
         expect({
           kind: "element",
           state: "appears",
           match: {
             role: element.role,
-            ...(element.identifier ? { identifier: element.identifier } : {}),
+            ...(event.value.length < 3 && element.identifier
+              ? { identifier: element.identifier }
+              : {}),
             value: event.value,
             exact: true,
           },

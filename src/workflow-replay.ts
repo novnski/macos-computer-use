@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import type { WaitCondition } from "./waits.js";
+import type { WaitCondition, WaitMatch } from "./waits.js";
 
 /**
  * Model-free replay of compiled workflow steps (docs/features/workflows.md). Shared by
@@ -52,6 +52,8 @@ export type Cache = {
 };
 export type Expectation = {
   conditions: WaitCondition[];
+  /** What the acted element itself shows afterwards; checked on the freshly resolved element. */
+  target?: { value?: string; title?: string };
   timeoutMs?: number;
 };
 export const stepKinds = [
@@ -226,6 +228,8 @@ export function expand<T>(value: T, params: Record<string, string>): T {
 
 export function describeTarget(target?: Target): string {
   if (!target) return "";
+  if (!target.role && target.text)
+    return `text "${target.text}"${target.window?.title ? ` in "${target.window.title}"` : ""}`;
   const role = (target.role ?? "element")
     .replace(/^AX/, "")
     .replace(/([a-z])([A-Z])/g, "$1 $2")
@@ -320,9 +324,17 @@ export class Replayer {
     }
     if (target.fragile && target.point && !target.role)
       return this.resolvePoint(target, observation);
+    const cached = this.options.useCache !== false ? step.cache : undefined;
     if (!target.role && target.text && step.do === "click") {
+      if (cached?.strategy === "ocr_text") {
+        const hit = await this.resolveText(step, target, cached).catch(
+          () => undefined,
+        );
+        if (hit) return { ...hit, strategy: "cache", cache: "hit" };
+      }
       const hit = await this.resolveText(step, target);
-      if (hit) return { ...hit, strategy: "ocr", cache: "none" };
+      if (hit)
+        return { ...hit, strategy: "ocr", cache: cached ? "stale" : "none" };
       throw new Divergence(
         "diverged",
         "target_not_found",
@@ -336,12 +348,14 @@ export class Replayer {
         "workflow_invalid",
         `Step ${step.id} has a target without a role`,
       );
-    const useCache = this.options.useCache !== false && step.cache;
+    const useCache = cached;
     if (useCache && step.cache?.strategy === "ocr_text") {
       const hit = await this.resolveText(step, target, step.cache).catch(
         () => undefined,
       );
       if (hit) return { ...hit, cache: "hit", strategy: "cache" };
+      // The text read replaced the app's observation; resolve against a fresh one.
+      observation = await this.observe(app);
     }
     const ask = async (current: Observation) =>
       (await this.native("workflow_resolve", {
@@ -690,6 +704,7 @@ export class Replayer {
     const value =
       step.value !== undefined ? expand(step.value, params) : undefined;
     let resolved: Resolved | undefined;
+    let waited = false;
     switch (step.do) {
       case "click":
         resolved = await this.targeted(step, "click", () => ({
@@ -800,6 +815,8 @@ export class Replayer {
       }
       case "wait":
         try {
+          // The wait is its own check.
+          waited = true;
           await this.native("wait", {
             app: step.app,
             conditions: expand(step.conditions ?? [], params),
@@ -832,15 +849,21 @@ export class Replayer {
         });
         break;
     }
-    let verified: boolean | null = null;
-    if (step.expect?.conditions?.length) {
-      const conditions = expand(step.expect.conditions, params);
+    let verified: boolean | null = waited ? true : null;
+    const own = step.expect?.target
+      ? this.targetCondition(resolved, expand(step.expect.target, params))
+      : undefined;
+    if (step.expect?.conditions?.length || own) {
+      const conditions = [
+        ...(own ? [own] : []),
+        ...expand(step.expect?.conditions ?? [], params),
+      ];
       try {
         await this.native("wait", {
           app: step.app,
           conditions,
           mode: "all",
-          timeoutMs: step.expect.timeoutMs ?? this.timeout(step),
+          timeoutMs: step.expect?.timeoutMs ?? this.timeout(step),
           observe: false,
         });
         verified = true;
@@ -858,6 +881,26 @@ export class Replayer {
     if (resolved?.newCache)
       this.cacheUpdates.push({ id: step.id, cache: resolved.newCache });
     return { resolved, verified };
+  }
+
+  /** The acted element as it is now (live identifier or name), with the expected value or title. */
+  private targetCondition(
+    resolved: Resolved | undefined,
+    expected: { value?: string; title?: string },
+  ): WaitCondition | undefined {
+    const element = resolved?.description?.element as
+      | Record<string, string | undefined>
+      | undefined;
+    if (!element?.role) return undefined;
+    const match: WaitMatch = { role: element.role, exact: true };
+    if (element.identifier) match.identifier = element.identifier;
+    else if (element.nameSource === "description" && element.description)
+      match.description = element.description;
+    else if (element.title && expected.title === undefined)
+      match.title = element.title;
+    if (expected.value !== undefined) match.value = expected.value;
+    if (expected.title !== undefined) match.title = expected.title;
+    return { kind: "element", state: "appears", match };
   }
 
   /** Runs steps in order; never throws for a step failure, it reports. */

@@ -28,8 +28,15 @@ final class Demonstration {
     /// The text element being edited and when it last changed; flushed when focus or clicks move on.
     var editing: (element: AXUIElement, last: Date)?
     var lastNotification: (hash: CFHashCode, name: String, at: Date)?
+    /// Last known values of the fields and labels registered in registerTree. Not every app posts
+    /// AXValueChanged, so clicks, menu choices, pauses and Done also compare these values.
+    var known: [(element: AXUIElement, value: String)] = []
+    /// When each element last received focus, to order typed values found by comparison.
+    var focusedAt: [CFHashCode: Int] = [:]
+    static let editableRoles: Set<String> = [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole, "AXSearchField"]
     var state = "recording"
     var abandonedAt: Date?
+    var finishing = false
     static let eventLimit = 500
 
     init(session: String, app: NSRunningApplication, worker: Worker) {
@@ -98,6 +105,7 @@ final class Demonstration {
             if [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole, kAXCheckBoxRole, kAXRadioButtonRole, kAXPopUpButtonRole,
                 kAXSliderRole, kAXStaticTextRole, "AXSearchField"].contains(role), registered.insert(CFHash(element)).inserted {
                 if AXObserverAddNotification(observer, element, kAXValueChangedNotification as CFString, context) == .success { registrations += 1 }
+                if !secure(element) { known.append((element, textAttribute(element, kAXValueAttribute))) }
             }
             if secure(element) { return }
             for child in WorkflowAX.children(element) { visit(child, depth + 1) }
@@ -108,8 +116,18 @@ final class Demonstration {
 
     func note(_ text: String) { if notes.count < 50, !notes.contains(text) { notes.append(text) } }
 
+    /// The last reads after the user pressed Done (or the app went away), then stop observing.
+    func finish() {
+        guard observer != nil else { return }
+        finishing = true
+        flushEditing()
+        sweep(fieldsOnly: false)
+        finishing = false
+        stop()
+    }
+
     func append(_ event: [String: Any]) {
-        guard state == "recording" else { return }
+        guard state == "recording" || finishing else { return }
         guard events.count < Self.eventLimit else { note("too_many_events"); return }
         var row = event
         row["t"] = elapsedMs
@@ -128,8 +146,34 @@ final class Demonstration {
         guard let (element, _) = editing else { return }
         editing = nil
         var row: [String: Any] = ["kind": "input", "target": describe(element)]
-        if secure(element) { row["secret"] = true } else { row["value"] = textAttribute(element, kAXValueAttribute) }
+        if secure(element) { row["secret"] = true } else {
+            let value = textAttribute(element, kAXValueAttribute)
+            row["value"] = value
+            remember(element, value)
+        }
         append(row)
+    }
+    func remember(_ element: AXUIElement, _ value: String) {
+        if let index = known.firstIndex(where: { CFEqual($0.element, element) }) { known[index].value = value }
+    }
+
+    /// Values that changed without a notification: typed fields become inputs (in the order the
+    /// user focused them), other elements become changes. Never reads secure fields.
+    func sweep(fieldsOnly: Bool) {
+        var inputs: [(order: Int, element: AXUIElement, value: String)] = []
+        for (index, entry) in known.enumerated() {
+            if let current = editing?.element, CFEqual(current, entry.element) { continue }
+            let editable = Self.editableRoles.contains(WorkflowAX.role(entry.element))
+            if fieldsOnly && !editable { continue }
+            let value = textAttribute(entry.element, kAXValueAttribute)
+            guard value != entry.value else { continue }
+            known[index].value = value
+            if editable { inputs.append((focusedAt[CFHash(entry.element)] ?? Int.max, entry.element, value)) }
+            else { append(["kind": "change", "target": describe(entry.element), "value": String(value.prefix(500))]) }
+        }
+        for input in inputs.sorted(by: { $0.order < $1.order }) {
+            append(["kind": "input", "target": describe(input.element), "value": input.value])
+        }
     }
 
     func click(at point: CGPoint, button: String, count: Int) {
@@ -143,12 +187,18 @@ final class Demonstration {
             // Menu selections are recorded from AXMenuItemSelected with their full path.
             if [kAXMenuItemRole, kAXMenuBarItemRole, kAXMenuRole].contains(role) { return }
             if let current = editing?.element, !CFEqual(current, element) { flushEditing() }
+            sweep(fieldsOnly: true)
             row["target"] = describe(element)
             if let window = WorkflowAX.window(of: element), let windowFrame = frame(window) {
                 row["relativePoint"] = ["x": point.x - windowFrame.minX, "y": point.y - windowFrame.minY]
             }
-        } else { flushEditing() }
+        } else { flushEditing(); sweep(fieldsOnly: true) }
         append(row)
+        // What the click changed elsewhere (labels, check boxes) once the app has reacted.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            guard let self = self, self.state == "recording" else { return }
+            self.sweep(fieldsOnly: false)
+        }
     }
 
     func notification(_ element: AXUIElement, _ name: String) {
@@ -159,6 +209,7 @@ final class Demonstration {
         switch name {
         case kAXFocusedUIElementChangedNotification:
             if let current = editing?.element, !CFEqual(current, element) { flushEditing() }
+            focusedAt[CFHash(element)] = elapsedMs
             append(["kind": "focus", "target": describe(element)])
         case kAXValueChangedNotification:
             let role = WorkflowAX.role(element)
@@ -167,7 +218,13 @@ final class Demonstration {
                 editing = (element, Date())
             } else {
                 var row: [String: Any] = ["kind": "change", "target": describe(element)]
-                if !secure(element) { row["value"] = String(textAttribute(element, kAXValueAttribute).prefix(500)) }
+                if !secure(element) {
+                    let value = textAttribute(element, kAXValueAttribute)
+                    // Already reported by a comparison sweep, or unchanged.
+                    if let entry = known.first(where: { CFEqual($0.element, element) }), entry.value == value { break }
+                    remember(element, value)
+                    row["value"] = String(value.prefix(500))
+                }
                 append(row)
             }
         case kAXSelectedChildrenChangedNotification, kAXSelectedRowsChangedNotification:
@@ -186,6 +243,7 @@ final class Demonstration {
                 current = AXActionSupport.element(attribute(item, kAXParentAttribute))
             }
             flushEditing()
+            sweep(fieldsOnly: true)
             if !path.isEmpty { append(["kind": "menu", "path": path]) }
         case kAXWindowCreatedNotification, kAXSheetCreatedNotification:
             append(["kind": "window", "window": WorkflowAX.windowJSON(element)])
@@ -225,14 +283,18 @@ enum Demonstrations {
                     recorder.state = answer == "next" ? "done" : answer == "exit" ? "cancelled" : answer
                 }
             }
-            if method == "demonstration_poll" && recorder.state == "recording" {
+            if method == "demonstration_poll" {
                 // The user's typing pauses: an idle field is final for now (later edits update it).
-                if let editing = recorder.editing, Date().timeIntervalSince(editing.last) > 1.5 { recorder.flushEditing() }
+                if recorder.state == "recording", let editing = recorder.editing, Date().timeIntervalSince(editing.last) > 1.5 { recorder.flushEditing() }
+                // An ended demonstration stops observing at once but keeps its events for stop.
+                if recorder.state != "recording" {
+                    if recorder.state == "cancelled" { recorder.stop() } else { recorder.finish() }
+                    if let teachId = recorder.teachId { Teach.close(teachId) }
+                }
                 return ["demonstrationId": id, "state": recorder.state, "events": recorder.events.count, "elapsedMs": recorder.elapsedMs]
             }
             if recorder.state == "recording" { recorder.state = input["cancel"] as? Bool == true ? "cancelled" : "done" }
-            if recorder.state != "cancelled" { recorder.flushEditing() }
-            recorder.stop()
+            if recorder.state == "cancelled" { recorder.stop() } else { recorder.finish() }
             if let teachId = recorder.teachId { Teach.close(teachId) }
             active.removeValue(forKey: id)
             var result: [String: Any] = ["demonstrationId": id, "state": recorder.state, "app": recorder.app, "elapsedMs": recorder.elapsedMs,
