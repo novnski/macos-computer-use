@@ -293,6 +293,8 @@ See [consent](docs/features/consent.md) for every failure mode and the test-only
 | `macos_move`, `macos_context_menu`, `macos_quit_app` | Hover without clicking, background context menus, graceful quit with save prompts reported; `disableSubstitutions`, `mode: "replace"` with an overwrite guard, `target: "focused"` and drag `points` on the existing tools | [native actions](docs/features/native-actions.md) |
 | `macos_consent` | Read-only app consent: always-allowed and denied apps, tiers, session grants, open prompts | [consent](docs/features/consent.md) |
 | `macos_activity` | This session's own entries in the local activity timeline (read-only, metadata only) | [activity](docs/features/activity.md) |
+| `macos_workflow`, `cua.workflows` | Record a session or the user's own demonstration, compile it into a reviewable workflow file, replay it without a model with self-healing targets and a hand-off report at the first divergence | [workflows](docs/features/workflows.md) |
+| `macos_teach`, `cua.teach` | Step-by-step tooltips anchored to real controls in a panel that never takes focus; the user presses Next | [teach](docs/features/teach.md) |
 
 `macos_permissions` also reports Paste from Other Apps, passive Screen Recording
 evidence (including the Remote Desktop pane), the foreground policy and a
@@ -318,6 +320,8 @@ bun e2e/native-actions.ts    # typing safeguards, focused target, hover, drag pa
 bun e2e/consent.ts     # consent prompts, elicitation, tiers, dangerous input, abort key (docs/features/consent.md)
 bun e2e/chromium-input.ts
 bun e2e/batch.ts       # macos_batch, action effects, expectations (docs/features/batch.md)
+bun e2e/workflows.ts    # record, compile, self-healing replay, divergence, demonstration (docs/features/workflows.md)
+bun e2e/teach.ts        # teach overlays, anchors, Next/Exit by external click, focus kept (docs/features/teach.md)
 bun e2e/gateway.ts
 bun e2e/executor.ts
 bun run e2e:browser
