@@ -32,6 +32,100 @@ const nested = new Map<string, number>();
 const clients = new Set<string>();
 const scopes = new Map<string, Set<number>>();
 const tasks = new Map<string, string>();
+const stoppedTasks = new Set<string>();
+type HeldInput = {
+  debuggee: chrome.debugger.Debuggee & { sessionId?: string };
+  method: string;
+  params: Record<string, unknown>;
+};
+const heldInputs = new Map<string, Map<string, HeldInput>>();
+
+function assertClientActive(clientId: string) {
+  const taskId = tasks.get(clientId);
+  if (!taskId)
+    throw new Error("client_disconnected: Browser client is no longer active");
+  if (stoppedTasks.has(taskId))
+    throw new Error(
+      "app_stopped_by_user: The user stopped this browser task; no command was sent.",
+    );
+}
+
+async function sendTrackedCommand(
+  clientId: string,
+  debuggee: HeldInput["debuggee"],
+  method: string,
+  params: Record<string, unknown>,
+) {
+  assertClientActive(clientId);
+  const releasing = params.type === "keyUp" || params.type === "mouseReleased";
+  if (!releasing) rememberInput(clientId, debuggee, method, params);
+  const result = await chrome.debugger.sendCommand(debuggee, method, params);
+  if (releasing) rememberInput(clientId, debuggee, method, params);
+  return result;
+}
+
+async function releaseHeldInput(clientId: string) {
+  const held = heldInputs.get(clientId);
+  heldInputs.delete(clientId);
+  if (!held) return;
+  for (const entry of [...held.values()].reverse()) {
+    if (entry.method === "Input.dispatchMouseEvent")
+      await chrome.debugger
+        .sendCommand(entry.debuggee, "Input.cancelDragging")
+        .catch(() => {});
+    await chrome.debugger
+      .sendCommand(entry.debuggee, entry.method, entry.params)
+      .catch(() => {});
+  }
+}
+
+function rememberInput(
+  clientId: string,
+  debuggee: HeldInput["debuggee"],
+  method: string | undefined,
+  params: Record<string, unknown>,
+) {
+  if (
+    method !== "Input.dispatchKeyEvent" &&
+    method !== "Input.dispatchMouseEvent"
+  )
+    return;
+  const held = heldInputs.get(clientId) ?? new Map<string, HeldInput>();
+  heldInputs.set(clientId, held);
+  const prefix = `${debuggee.tabId}:${debuggee.sessionId ?? ""}:`;
+  if (method === "Input.dispatchMouseEvent" && params.type === "mouseMoved") {
+    for (const [key, input] of held)
+      if (key.startsWith(`${prefix}mouse:`))
+        Object.assign(input.params, { x: params.x, y: params.y });
+    return;
+  }
+  const keyboard = method === "Input.dispatchKeyEvent";
+  const key =
+    prefix +
+    (keyboard
+      ? `key:${params.code ?? params.key ?? params.windowsVirtualKeyCode}`
+      : `mouse:${params.button}`);
+  if (params.type === "keyUp" || params.type === "mouseReleased") {
+    held.delete(key);
+    return;
+  }
+  if (!["rawKeyDown", "keyDown", "mousePressed"].includes(String(params.type)))
+    return;
+  held.set(key, {
+    debuggee,
+    method,
+    params: keyboard
+      ? {
+          ...params,
+          type: "keyUp",
+          modifiers: 0,
+          text: undefined,
+          unmodifiedText: undefined,
+          autoRepeat: false,
+        }
+      : { ...params, type: "mouseReleased", buttons: 0, modifiers: 0 },
+  });
+}
 const targetInfo = new Map<number, Record<string, unknown>>();
 const deliveredContexts = new Map<string, Map<number, string>>();
 let instanceId = "";
@@ -84,6 +178,7 @@ function eligible(tab: chrome.tabs.Tab): boolean {
   );
 }
 async function attach(tab: chrome.tabs.Tab, clientId: string) {
+  assertClientActive(clientId);
   if (tab.id === undefined) throw new Error("Tab has no ID");
   if (!scopes.get(clientId)?.has(tab.id))
     throw new Error("Tab is outside this connection's selected scope");
@@ -91,6 +186,7 @@ async function attach(tab: chrome.tabs.Tab, clientId: string) {
   if (!owners) {
     await chrome.debugger.attach({ tabId: tab.id }, "1.3");
     try {
+      assertClientActive(clientId);
       // connectOverCDP(noDefaults) skips this override. Real background Chrome tabs
       // need it for focus and animation-frame-based actionability checks to progress.
       await chrome.debugger.sendCommand(
@@ -110,10 +206,21 @@ async function attach(tab: chrome.tabs.Tab, clientId: string) {
     )) as { targetInfo: Record<string, unknown> };
     targetInfo.set(tab.id, info.targetInfo);
   }
+  try {
+    assertClientActive(clientId);
+  } catch (error) {
+    if (!owners.size) {
+      attached.delete(tab.id);
+      await chrome.debugger.detach({ tabId: tab.id }).catch(() => {});
+    }
+    throw error;
+  }
   if (!owners.has(clientId)) {
     owners.add(clientId);
     await leaseTab(tab.id, tasks.get(clientId) ?? clientId);
+    assertClientActive(clientId);
     await applyViewport(tab.id, tasks.get(clientId) ?? clientId);
+    assertClientActive(clientId);
     emit(clientId, {
       method: "Target.attachedToTarget",
       params: {
@@ -126,10 +233,11 @@ async function attach(tab: chrome.tabs.Tab, clientId: string) {
   return `tab-${tab.id}`;
 }
 async function detachClient(clientId: string) {
-  for (const key of deliveredContexts.keys())
-    if (key.startsWith(`${clientId}:`)) deliveredContexts.delete(key);
   const taskId = tasks.get(clientId);
   tasks.delete(clientId);
+  await releaseHeldInput(clientId);
+  for (const key of deliveredContexts.keys())
+    if (key.startsWith(`${clientId}:`)) deliveredContexts.delete(key);
   clients.delete(clientId);
   scopes.delete(clientId);
   if (taskId)
@@ -148,6 +256,21 @@ async function detachClient(clientId: string) {
   }
 }
 async function command(clientId: string, message: Packet): Promise<unknown> {
+  if (!tasks.has(clientId))
+    throw new Error(
+      "client_disconnected: This browser client is no longer active",
+    );
+  const taskId = tasks.get(clientId);
+  if (
+    taskId &&
+    stoppedTasks.has(taskId) &&
+    !["DesktopUse.endTask", "DesktopUse.listTabs", "Browser.close"].includes(
+      message.method ?? "",
+    )
+  )
+    throw new Error(
+      "app_stopped_by_user: The user stopped this browser task; no command was sent.",
+    );
   const params = message.params ?? {};
   if (message.sessionId) {
     const top = message.sessionId.startsWith("tab-");
@@ -169,11 +292,14 @@ async function command(clientId: string, message: Packet): Promise<unknown> {
           params.type === "mousePressed",
         );
     }
+    if (taskId && stoppedTasks.has(taskId))
+      throw new Error("app_stopped_by_user: Input canceled before dispatch");
     // Chrome exposes one debugger session per tab. Enabling Runtime for a second client
     // does not emit the existing contexts again, so replay its current context inventory.
     const replay =
       top && message.method === "Runtime.enable" ? runtimeContexts(tabId) : [];
-    const result = await chrome.debugger.sendCommand(
+    const result = await sendTrackedCommand(
+      clientId,
       debuggee,
       message.method ?? "",
       params,
@@ -281,8 +407,15 @@ async function command(clientId: string, message: Packet): Promise<unknown> {
         url: typeof params.url === "string" ? params.url : "about:blank",
         active: false,
       });
-      if (tab.id !== undefined) scopes.get(clientId)?.add(tab.id);
-      await attach(tab, clientId);
+      try {
+        assertClientActive(clientId);
+        if (tab.id !== undefined) scopes.get(clientId)?.add(tab.id);
+        await attach(tab, clientId);
+      } catch (error) {
+        if (tab.id !== undefined)
+          await chrome.tabs.remove(tab.id).catch(() => {});
+        throw error;
+      }
       return { targetId: target(tab).targetId };
     }
     case "Target.closeTarget":
@@ -312,14 +445,20 @@ async function command(clientId: string, message: Packet): Promise<unknown> {
       if (!scopes.get(clientId)?.has(tabId))
         throw new Error("Tab outside selected scope");
       await leaseTab(tabId, tasks.get(clientId) ?? clientId);
-      return chrome.debugger.sendCommand(
+      if (taskId && stoppedTasks.has(taskId))
+        throw new Error(
+          "app_stopped_by_user: Command canceled before dispatch",
+        );
+      return sendTrackedCommand(
+        clientId,
         { tabId },
         String(params.method),
-        params.params as Record<string, unknown>,
+        (params.params ?? {}) as Record<string, unknown>,
       );
     }
     case "DesktopUse.endTask":
       await endTask(tasks.get(clientId) ?? clientId);
+      if (taskId) stoppedTasks.delete(taskId);
       return {};
     case "DesktopUse.markTab": {
       const tabId = Number(params.tabId);
@@ -335,6 +474,13 @@ async function command(clientId: string, message: Packet): Promise<unknown> {
         url: typeof params.url === "string" ? params.url : "about:blank",
         active: params.visible === true,
       });
+      try {
+        assertClientActive(clientId);
+      } catch (error) {
+        if (tab.id !== undefined)
+          await chrome.tabs.remove(tab.id).catch(() => {});
+        throw error;
+      }
       if (tab.id !== undefined)
         await leaseTab(
           tab.id,
@@ -366,18 +512,16 @@ async function connect() {
         ? stored.instanceId
         : crypto.randomUUID();
     await chrome.storage.local.set({ instanceId });
-    const connection = chrome.runtime.connectNative("dev.novnski.desktop_use");
-    port = connection;
-    connection.postMessage({
-      type: "hello",
-      instanceId,
-      name: "Chrome",
-      userAgent: navigator.userAgent,
-    });
     await chrome.storage.session.set({
       connected: false,
       error: "Connecting to the desktop helper…",
     });
+    await chrome.action.setBadgeText({ text: "…" });
+    await chrome.action.setBadgeBackgroundColor({ color: "#2463eb" });
+    const connection = chrome.runtime.connectNative("dev.novnski.desktop_use");
+    port = connection;
+    // A missing host can disconnect immediately. Install both listeners before
+    // yielding or sending hello, otherwise Retry can retain a dead port forever.
     connection.onMessage.addListener(
       (packet: {
         type: string;
@@ -385,15 +529,34 @@ async function connect() {
         message?: Packet;
         tabId?: number;
         taskId?: string;
+        taskIds?: string[];
       }) => {
         if (packet.type === "operator_stop") {
-          void Promise.all(
-            [...new Set(tasks.values())].map((task) => endTask(task)),
-          ).finally(() => {
-            for (const id of attached.keys())
-              void chrome.debugger.detach({ tabId: id }).catch(() => {});
-            attached.clear();
-          });
+          if (packet.taskIds) {
+            const affected = new Set(packet.taskIds);
+            for (const task of affected) stoppedTasks.add(task);
+            // Drop only these clients. A tab shared with another task keeps its
+            // debugger attachment, and newly started tasks are not blacklisted.
+            void (async () => {
+              const ids = [...tasks]
+                .filter(([, task]) => affected.has(task))
+                .map(([id]) => id);
+              await Promise.all(ids.map((id) => detachClient(id)));
+              await Promise.all([...affected].map((task) => endTask(task)));
+            })();
+            return;
+          }
+          const pausedClients = [...tasks.keys()];
+          const pausedTasks = [...new Set(tasks.values())];
+          // Refuse commands already awaiting preparation, before async release.
+          tasks.clear();
+          void Promise.all(pausedClients.map(releaseHeldInput))
+            .then(() => Promise.all(pausedTasks.map((task) => endTask(task))))
+            .finally(() => {
+              for (const id of attached.keys())
+                void chrome.debugger.detach({ tabId: id }).catch(() => {});
+              attached.clear();
+            });
           return;
         }
         if (packet.type === "ready") {
@@ -440,10 +603,19 @@ async function connect() {
         error: error ?? "Desktop helper disconnected",
       });
       if (port === connection) port = undefined;
-      for (const id of attached.keys())
-        void chrome.debugger.detach({ tabId: id }).catch(() => {});
-      for (const task of new Set(tasks.values())) void endTask(task);
+      const oldClients = [...tasks.keys()];
+      const oldTasks = [...new Set(tasks.values())];
+      const oldTabs = [...attached.keys()];
       tasks.clear();
+      void Promise.all(oldClients.map(releaseHeldInput)).then(async () => {
+        await Promise.all(oldTasks.map(endTask));
+        await Promise.all(
+          oldTabs.map((tabId) =>
+            chrome.debugger.detach({ tabId }).catch(() => {}),
+          ),
+        );
+      });
+      stoppedTasks.clear();
       attached.clear();
       clients.clear();
       nested.clear();
@@ -454,8 +626,12 @@ async function connect() {
       retryTimer = setTimeout(() => void connect(), retryDelay);
       retryDelay = Math.min(retryDelay * 2, 60000);
     });
-    await chrome.action.setBadgeText({ text: "…" });
-    await chrome.action.setBadgeBackgroundColor({ color: "#2463eb" });
+    connection.postMessage({
+      type: "hello",
+      instanceId,
+      name: "Chrome",
+      userAgent: navigator.userAgent,
+    });
   } finally {
     connecting = false;
   }

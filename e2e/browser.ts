@@ -54,9 +54,6 @@ assert.ok(address && typeof address !== "string");
 const fixture = { port: address.port, stop: () => fixtureServer.close() };
 const logs: Output[] = [];
 const api = new BrowserAPI((item) => logs.push(item));
-const before = new Set(
-  (await api.listBrowsers({ emit: false })).map((item) => item.id),
-);
 const cache = resolve(homedir(), "Library/Caches/ms-playwright");
 const candidates = (await readdir(cache))
   .filter((name) => /^chromium-\d+$/.test(name))
@@ -103,9 +100,12 @@ try {
   await foreground.goto(`http://127.0.0.1:${fixture.port}/foreground`);
   await foreground.bringToFront();
   let browserId: string | undefined;
+  const ownInstance = await worker.evaluate(async () =>
+    String((await chrome.storage.local.get("instanceId")).instanceId),
+  );
   for (let i = 0; i < 40; i++) {
     browserId = (await api.listBrowsers({ emit: false })).find(
-      (item) => !before.has(item.id),
+      (item) => item.id === ownInstance,
     )?.id;
     if (browserId) break;
     await sleep(250);
@@ -289,15 +289,22 @@ try {
     new StdioClientTransport({
       command: process.execPath,
       args: [resolve(root, "dist/server.js")],
+      env: Object.fromEntries(
+        Object.entries(process.env).filter(
+          (entry): entry is [string, string] => entry[1] !== undefined,
+        ),
+      ),
       stderr: "pipe",
     }),
   );
-  await client.callTool({
+  const initialCall = await client.callTool({
     name: "js",
     arguments: {
       code: `var t = await cua.getTab({url: ${JSON.stringify(targetUrl)}}, {browser: ${JSON.stringify(browserId)}}); await t.click([400, 300]); nodeRepl.write("ok")`,
     },
   });
+  guardChecks.initialCall = initialCall;
+  assert.ok(!initialCall.isError, JSON.stringify(initialCall));
   await sleep(400);
   assert.equal((await domFeedback()).cursor, true, "control: cursor shown");
 
@@ -436,16 +443,17 @@ try {
     "-o",
     helper,
   ]);
+  const native = new NativeWorker();
+  const menuPID = String((await native.request("permissions")).pid);
   const menu = (title: string): { trusted?: boolean; pressed?: boolean } => {
     try {
-      return JSON.parse(execFileSync(helper, [title]).toString());
+      return JSON.parse(execFileSync(helper, [title, menuPID]).toString());
     } catch (error) {
       return JSON.parse(
         String((error as { stdout?: Buffer }).stdout ?? "") || "{}",
       );
     }
   };
-  const native = new NativeWorker();
   let leftPaused = false;
   try {
     // An active task shows the menu-bar item the user would click.

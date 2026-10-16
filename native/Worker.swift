@@ -74,6 +74,11 @@ final class Worker {
     init(feedback: Feedback = Feedback()) {
         self.feedback = feedback; sessionID = UUID().uuidString
         feedback.registerStop(sessionID) { [weak self] in self?.captures.stopAll() }
+        feedback.registerTargetStop(sessionID) { [weak self] pid in
+            guard let self = self, let pid = pid else { return }
+            self.captures.stop(windowIds: Set(self.windowInfo(pid, cached: true).compactMap { $0["windowId"] as? Int }))
+            self.snapshots = self.snapshots.filter { $0.value.pid != pid }
+        }
     }
     func endSession() { captures.stopAll(); feedback.endTurn(session: sessionID) }
     func dispose() { endSession(); feedback.unregisterStop(sessionID) }
@@ -168,7 +173,7 @@ final class Worker {
     func observe(_ input: [String: Any]) throws -> [String: Any] {
         try requireAX()
         let app = try resolve(string(input, "app"))
-        try feedback.begin(app: app.localizedName ?? "App", operation: "observing", session: sessionID)
+        try feedback.begin(app: app.localizedName ?? "App", operation: "observing", session: sessionID, pid: app.processIdentifier)
         defer { feedback.finish() }
         let root = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(root, 1)
@@ -664,7 +669,7 @@ final class Worker {
             guard duration.isFinite, duration >= 0, duration <= 120000 else { try fail("invalid_duration", "durationMs must be between 0 and 120000") }
             let specialClick = (input["button"] as? String ?? "left") != "left" || (input["count"] as? Int ?? 1) != 1 || input["key"] != nil || duration > 0
             let axClick = try operation == "click" && input["elementId"] != nil && !specialClick && actions(target(input,state)).contains(kAXPressAction)
-            try feedback.begin(app: runningApplication(state.pid)?.localizedName ?? state.bundle, operation: operation, session: sessionID)
+            try feedback.begin(app: runningApplication(state.pid)?.localizedName ?? state.bundle, operation: operation, session: sessionID, pid: state.pid)
             defer { feedback.finish() }
             let location: CGPoint?
             if input["elementId"] != nil, let rect = frame(try target(input, state)) { location = CGPoint(x: rect.midX, y: rect.midY) }
@@ -777,6 +782,8 @@ final class Worker {
     func screenshot(_ input: [String: Any]) throws -> [String: Any] {
         guard CGPreflightScreenCaptureAccess() else { try fail("screen_recording_permission_required", "Enable Screen & System Audio Recording permission for the launching app or Desktop Use Worker, then restart this MCP server.") }
         let app = try resolve(string(input, "app"))
+        try feedback.begin(app: app.localizedName ?? "App", operation: "capturing", session: sessionID, pid: app.processIdentifier)
+        defer { feedback.finish() }
         let windows = windowInfo(app.processIdentifier)
         let selected: Int
         if let requested = input["windowId"] as? Int {
@@ -814,9 +821,9 @@ final class Worker {
         case "feedback": return feedback.state().merging(["capturedWindows": captures.count]) { _, new in new }
         case "browser_activity":
             let name = input["name"] as? String ?? "Browser"
-            try feedback.begin(app:name,operation:"browser",session:sessionID)
+            try feedback.begin(app:name,operation:"browser",session:sessionID,pid:Int32(input["app"] as? String ?? ""),taskId:input["taskId"] as? String)
+            defer { feedback.finish() }
             if CGPreflightScreenCaptureAccess(), let identity=input["app"] as? String, let app=try? resolve(identity), let windowId=windowInfo(app.processIdentifier).first?["windowId"] as? Int { try captures.ensure(windowId) }
-            feedback.finish()
             return ["active":true,"capturedWindows":captures.count]
         case "turn_ended": endSession(); return ["ok": true]
         case "request_permissions":
@@ -824,13 +831,24 @@ final class Worker {
             return ["accessibility": AXIsProcessTrusted(), "screenRecording": CGPreflightScreenCaptureAccess(), "setupWindowShown": true]
         case "activate_app":
             let app = try resolve(string(input, "app"))
+            try feedback.begin(app: app.localizedName ?? "App", operation: "activating", session: sessionID, pid: app.processIdentifier)
+            defer { feedback.finish() }
             snapshots = snapshots.filter { $0.value.pid != app.processIdentifier }
             guard app.activate(options: []) else { try fail("activation_failed", "macOS refused activation") }
             return ["status": "dispatched", "app": appJSON(app)]
         case "start_app":
             let identity = try string(input, "app")
             let url = try installedApp(identity)
+            let status = feedback.state()
+            if status["paused"] as? Bool == true { try fail("operator_paused", "Computer use is paused; no app was launched") }
+            if let bundleId = Bundle(url: url)?.bundleIdentifier,
+               let stopped = status["stoppedTargets"] as? [[String: Any]],
+               stopped.contains(where: { ($0["bundleId"] as? String) == bundleId && (($0["sessions"] as? [String]) ?? []).contains(sessionID) }) {
+                try fail("app_stopped_by_user", "The user stopped this app in the current task; no app was launched")
+            }
             let app = try NSWorkspace.shared.launchApplication(at: url, options: [.withoutActivation], configuration: [:])
+            try feedback.begin(app: app.localizedName ?? identity, operation: "starting", session: sessionID, pid: app.processIdentifier)
+            defer { feedback.finish() }
             return ["status": "dispatched", "app": appJSON(app)]
         default: try fail("unknown_method", "Unknown native method")
         }

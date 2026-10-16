@@ -96,8 +96,10 @@ final class CaptureManager {
         return try completed.get()
     }
     func stopAll() {
-        let current = Array(sessions.values)
-        sessions.removeAll()
+        stop(windowIds: Set(sessions.keys))
+    }
+    func stop(windowIds: Set<Int>) {
+        let current = windowIds.compactMap { sessions.removeValue(forKey: $0) }
         for session in current {
             session.intentionalStop = true
             Task { try? await session.stream?.stopCapture() }

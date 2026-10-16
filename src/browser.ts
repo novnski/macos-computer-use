@@ -943,6 +943,7 @@ export class BrowserAPI {
     private readonly activity?: (input: {
       app?: string;
       name: string;
+      taskId?: string;
     }) => Promise<unknown>,
     private readonly scope?: CellScope,
   ) {}
@@ -1128,6 +1129,7 @@ export class BrowserAPI {
     await this.activity?.({
       app: endpoint.browserPid ? String(endpoint.browserPid) : undefined,
       name: endpoint.name,
+      taskId,
     });
     const key = `${endpoint.id}:${info.id}`;
     let tab = this.tabs.get(key);

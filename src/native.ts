@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createConnection, type Socket } from "node:net";
 import { homedir } from "node:os";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -18,8 +18,8 @@ type Reply = {
 };
 type Transport = { input: Writable; close(): void };
 export const workerSocket = resolve(
-  homedir(),
-  "Library/Caches/desktop-use-mcp/control.sock",
+  process.env.DESKTOP_USE_SOCKET_PATH ??
+    resolve(homedir(), "Library/Caches/desktop-use-mcp/control.sock"),
 );
 /** The build ID recorded in a worker bundle, or undefined for a bundle without one. */
 export async function bundleBuildId(app: string): Promise<string | undefined> {
@@ -191,7 +191,7 @@ export class NativeWorker {
       });
       return transport;
     }
-    const directory = resolve(homedir(), "Library/Caches/desktop-use-mcp");
+    const directory = dirname(workerSocket);
     const path = workerSocket;
     await this.replaceOutdatedWorker(app, path);
     try {

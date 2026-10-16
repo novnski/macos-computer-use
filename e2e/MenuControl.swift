@@ -9,8 +9,10 @@ func finish(_ trusted: Bool, _ pressed: Bool) -> Never {
     print("{\"trusted\":\(trusted),\"pressed\":\(pressed)}"); exit(pressed ? 0 : 1)
 }
 guard AXIsProcessTrusted() else { finish(false, false) }
+let requestedPID = CommandLine.arguments.count > 2 ? pid_t(CommandLine.arguments[2]) : nil
+let running = NSRunningApplication.runningApplications(withBundleIdentifier: "dev.novnski.desktop-use.worker")
 guard CommandLine.arguments.count > 1,
-      let app = NSRunningApplication.runningApplications(withBundleIdentifier: "dev.novnski.desktop-use.worker").first,
+      let app = running.first(where: { requestedPID == nil || $0.processIdentifier == requestedPID }),
       let bar = attribute(AXUIElementCreateApplication(app.processIdentifier), "AXExtrasMenuBar"),
       let item = (attribute(bar as! AXUIElement, kAXChildrenAttribute) as? [AXUIElement])?.first else { finish(true, false) }
 AXUIElementPerformAction(item, kAXPressAction as CFString)

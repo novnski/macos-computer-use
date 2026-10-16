@@ -12,6 +12,8 @@ await mkdir(directory, { recursive: true, mode: 0o700 });
 const token = randomBytes(32).toString("hex");
 const registry = join(directory, `${process.pid}.json`);
 const clients = new Map<string, WebSocket>();
+const clientTasks = new Map<string, string>();
+let stoppedTasks = new Set<string>();
 const clipboardRequests = new Map<
   string,
   { id: number; input: Record<string, unknown> }
@@ -21,9 +23,45 @@ let registered = false;
 const native = new NativeWorker();
 let checkingPause = false;
 let wasPaused = false;
+let browserIdentity: Promise<string | undefined> | undefined;
 async function operatorPaused() {
+  browserIdentity ??= native
+    .request("list_apps")
+    .then(
+      (result) =>
+        (result.apps as { pid: number; bundleId?: string }[]).find(
+          (app) => app.pid === process.ppid,
+        )?.bundleId,
+    );
+  const bundleId = await browserIdentity;
   const feedback = await native.request("feedback");
   const paused = feedback.paused === true;
+  const stopped = new Set<string>();
+  for (const target of (feedback.stoppedTargets ?? []) as {
+    kind?: string;
+    bundleId?: string;
+    pid?: number;
+    pids?: number[];
+    taskIds?: unknown;
+  }[]) {
+    if (
+      target.kind !== "browser" ||
+      (!(target.pids ?? [target.pid]).includes(process.ppid) &&
+        !(bundleId && target.bundleId === bundleId)) ||
+      !Array.isArray(target.taskIds)
+    )
+      continue;
+    for (const task of target.taskIds)
+      if (typeof task === "string") stopped.add(task);
+  }
+  const newlyStopped = [...stopped].filter((task) => !stoppedTasks.has(task));
+  stoppedTasks = stopped;
+  if (newlyStopped.length) {
+    send({ type: "operator_stop", taskIds: newlyStopped });
+    for (const [id, socket] of clients)
+      if (stoppedTasks.has(clientTasks.get(id) ?? ""))
+        socket.close(4002, "app_stopped_by_user");
+  }
   if (paused && !wasPaused) {
     send({ type: "operator_stop" });
     // Queued input on an existing connection must not run after the user paused: every client
@@ -106,6 +144,7 @@ sockets.on("connection", (socket, request) => {
     typeof request.headers["x-desktop-use-task"] === "string"
       ? request.headers["x-desktop-use-task"]
       : id;
+  clientTasks.set(id, taskId);
   send({ type: "scope", clientId: id, tabId, taskId });
   socket.on("message", (data) => {
     try {
@@ -117,15 +156,16 @@ sockets.on("connection", (socket, request) => {
       ].includes(message.method);
       void (cleanup ? Promise.resolve(false) : operatorPaused())
         .then((paused) => {
-          if (paused) {
+          if (paused || (!cleanup && stoppedTasks.has(taskId))) {
             socket.send(
               JSON.stringify({
                 id: message.id,
                 sessionId: message.sessionId,
                 error: {
                   code: -32000,
-                  message:
-                    "operator_paused: Resume computer use from the Desktop Use menu bar before continuing.",
+                  message: paused
+                    ? "operator_paused: Resume computer use from the Desktop Use menu bar before continuing."
+                    : "app_stopped_by_user: The user stopped this browser task. Do not retry it in this task.",
                 },
               }),
             );
@@ -158,6 +198,7 @@ sockets.on("connection", (socket, request) => {
   });
   socket.on("close", () => {
     clients.delete(id);
+    clientTasks.delete(id);
     for (const key of clipboardRequests.keys())
       if (key.startsWith(`${id}:`)) clipboardRequests.delete(key);
     send({ type: "disconnect", clientId: id });
@@ -219,9 +260,12 @@ process.stdin.on("data", (chunk: Buffer) => {
         } else
           void operatorPaused()
             .then((paused) => {
-              if (paused)
+              if (
+                paused ||
+                stoppedTasks.has(clientTasks.get(packet.clientId ?? "") ?? "")
+              )
                 throw new Error(
-                  "operator_paused: Clipboard access was canceled before dispatch",
+                  "operator_stopped: Clipboard access was canceled before dispatch",
                 );
               if (client?.readyState !== WebSocket.OPEN)
                 throw new Error(
