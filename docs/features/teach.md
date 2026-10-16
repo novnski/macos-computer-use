@@ -48,3 +48,44 @@ real control, wait for the user's Next, then run that step's actions and return 
     screenshot when requested); stale element ids are never returned as current.
 
 ## Contract
+
+`macos_teach {app, steps: [...], capture?}` and `cua.teach(app, steps, {capture?})` run 1–20
+steps. Each step:
+
+```js
+{ explanation: "Press Save to store the form.",      // required, ≤ 2000 characters
+  title: "Save", nextPreview: "Check the result",     // optional
+  anchor: { target: { role: "AXButton", name: "Save", identifier?, window? } }
+       // or { elementId: "12" } (stable id from a current observation)
+       // or { region: { x, y, width, height }, window?: title | windowId } (window points)
+       // omitted: the whole window, without a highlight
+  actions: [ { do: "click", target: { role: "AXButton", identifier: "workflow.save" },
+               expect?: { conditions: [...], target?: { value } } } ],
+  timeoutMs: 600000 }                                 // per step, for the user's answer
+```
+
+Per step the worker shows a click-through highlight (the anchor frame plus 4 pt) and a tooltip
+12 pt beside it (below, above, right or left, the first that fits the display). The panel class
+cannot become key or main and is ordered front without activating the worker. The driver polls
+the answer every 120 ms; each poll renews a 5 s lease. Next runs the step's actions through the
+workflow replayer (fresh resolution, waits, expectations, no retries) and moves on; the last
+step's button reads Done. Exit closes the overlay and ends teach mode.
+
+The result: `status` (`completed`, `exited`, `timeout`, `abandoned`, `operator_paused`,
+`action_failed`, `cancelled`), `completed`, `exitedAtStep`, per-step `pressed`, `answeredAfterMs`,
+what was shown (`anchor`, `panel`, `highlight` and `buttons` frames in global top-left points,
+`placement`, `windowOnScreen`) and the actions' replay report, then the app's fresh state
+(`observationId` and a compact element list) and, with `capture`, a screenshot. `focus` reports
+whether the frontmost app changed, the worker became active or the panel became key during any
+poll; all three stay false.
+
+## Verification
+
+`bun e2e/teach.ts` (`bun run e2e:teach`) against the workflows fixture. Next and Exit are clicks
+posted to the worker's panel by a separate helper process that finds the buttons through AX
+(OS-delivered external input, as in `e2e/intervention.ts`, not physical hardware). The suite
+checks every anchor and highlight frame against the fixture's AX frames, the tooltip's 12 pt gap,
+that the step actions ran, that the frontmost app never changed, the cua variant's fresh state,
+`teach_busy`, invalid anchors, the per-step timeout, a lapsed lease after a `js` cell timeout and
+`foreground_blocked_by_policy` (skipped unless the stored policy is `never`). Results:
+`artifacts/teach-<time>/result.json` with the observed geometry.

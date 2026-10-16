@@ -152,3 +152,108 @@ the agent at the first divergence.
     relative point marked `fragile`, as in item 5.
 
 ## Contract
+
+### API
+
+| Call | What it does |
+| --- | --- |
+| `cua.workflows.record(name, {description?, keepValues?, overwrite?})` | Starts recording this MCP session's native actions: `js` cells and direct tools alike |
+| `cua.workflows.stop({save?, overwrite?})` | Compiles and saves the recording; returns the path, steps, parameters, notes, unverified steps and the file text |
+| `cua.workflows.cancel()` | Discards the recording |
+| `cua.workflows.run(name, params?, {useCache?, stepTimeoutMs?, fromStep?, saveCache?})` | Replays without a model and returns the report |
+| `cua.workflows.demonstrate(app, name, {timeoutMs?, keepValues?, overwrite?, save?})` | Records the user's own steps in one app until they press Done |
+| `cua.workflows.list()`, `get(name)`, `remove(name)`, `status()` | Inventory |
+| `macos_workflow {action: record \| stop \| cancel \| status \| list \| get \| run \| delete, …}` | The same for direct-tool clients |
+
+The recorder lives in the MCP server process (`WorkflowWorker` in `src/workflows.ts`), around
+the worker connection that both the `js` runtime and the direct tools use, so one recording sees
+both. Replay runs where it was called: in the `js` service process (a cell timeout or reset ends
+it at the next native call) or in the server for `macos_workflow` (request cancellation ends it
+between steps). Neither ever executes the workflow file.
+
+### Storage and format
+
+`~/Library/Application Support/macos-computer-use/workflows/<name>.workflow.js`
+(`MACOS_COMPUTER_USE_WORKFLOW_DIR` overrides the directory). Directory 0700, files 0600, written
+atomically, never through a link. A file is a comment block a person reads (parameters, numbered
+steps, each with its expectation, recording notes) followed by `export default {…}`, a JSON object
+with `format: "macos-computer-use/workflow@1"`:
+
+```js
+// 4. Click button "Save" (#workflow.save) in "Workflow Fixture"
+//    expect: static text has value "Saved: {{name}} from {{city}}"
+export default {
+  "params": { "name": { "description": "Text set in text field \"Name\" …", "default": "Ada Lovelace" } },
+  "steps": [ { "id": 4, "do": "click", "app": "dev.novnski.…", "target": {
+      "window": { "title": "Workflow Fixture" }, "role": "AXButton", "identifier": "workflow.save",
+      "name": "Save", "nameSource": "title", "index": 0,
+      "path": [ { "role": "AXGroup", "identifier": "workflow.root", "index": 0 }, … ], "text": "Save" },
+    "expect": { "conditions": [ { "kind": "element", "state": "appears",
+      "match": { "role": "AXStaticText", "value": "Saved: {{name}} from {{city}}", "exact": true } } ] },
+    "cache": { "strategy": "identifier", "indexPath": [0, 1, 0], … } } ]
+};
+```
+
+Step kinds: `click`, `set_value`, `type_text`, `paste`, `press_key`, `secondary_action`,
+`select_text`, `scroll`, `scroll_to`, `menu`, `drag`, `wait`, `launch`, `activate`, `window`.
+Strings may contain `{{param}}` templates. `expect.conditions` are the existing wait conditions;
+`expect.target` (`{value?, title?}`) is checked on the element the step acted on, as it is found
+at replay, so a relabeled control still verifies.
+
+### Resolution order
+
+1. **Cache** (unless `useCache: false`): the element at the cached index path in a window with the
+   cached title, accepted only with the same role, subrole, identifier, accessible name and size
+   (±2 pt). An OCR cache must find the same text within 8 pt of the cached position.
+2. **Identifier** with the recorded role.
+3. **Role and accessible name** (title, then AX description, labelling element, placeholder, and
+   for static text its value).
+4. **Ancestor path**: from the window, one same-role child per level, chosen by a unique
+   identifier, else a unique name, else the recorded ordinal.
+5. **OCR text** (clicks only): exactly one line, or one run of words, with the visible text.
+
+Each strategy must yield exactly one element of the recorded role in the recorded window; a
+strategy with several matches never chooses. If none resolves, the replay waits for the element
+to appear (identifier or role and name, `stepTimeoutMs`, default 5 s) with the event-driven waits
+and tries again before OCR. After acting it waits for every expectation (`mode: all`, exact
+matches, the same timeout). The cache is rewritten after a run only if the file is unchanged.
+
+### Report
+
+```json
+{ "ok": false, "workflow": "form", "status": "diverged", "completedSteps": 3, "totalSteps": 6,
+  "steps": [ { "id": 1, "summary": "Set text field …", "resolution": { "strategy": "identifier", "cache": "hit" }, "verified": true, "ms": 180 } ],
+  "stoppedAt": { "id": 4, "index": 3, "summary": "Click button \"Save\" …", "do": "click", "target": { … } },
+  "code": "expectation_failed", "message": "…", "expected": [ … ],
+  "observed": { "windows": ["Workflow Fixture"], "elements": [ { "role": "AXStaticText", "value": "Error: disk full" } ] },
+  "handoff": "Replay stopped at step 4 (…). Observe the app and continue from this step yourself.",
+  "unverifiedSteps": [], "cacheUpdates": [ … ], "durationMs": 7400 }
+```
+
+Statuses: `completed`, `diverged` (`target_not_found`, `target_ambiguous`, `window_not_found`,
+`focus_mismatch`, `expectation_failed`, `wait_timeout`, `action_failed` codes and worker refusals
+such as `blocked_by_modal` or `foreground_blocked_by_policy`), `uncertain` (the step's outcome is
+unknown: never repeat it), `interrupted` (the user acted on the app or paused computer use),
+`needs_user` (a secret step), `cancelled`.
+
+### Demonstrations
+
+`demonstrate()` shows a non-activating panel next to the app's window ("Show me in …", Done and
+Cancel) and records, until Done: clicks (element under the pointer, read after the event passes),
+field values (one step per field, read through AX when the user moves on or pauses 1.5 s),
+selection changes, menu choices (`AXMenuItemSelected` with the full path) and windows. Changes
+within 1.5 s after a click become its expectations; a change of the clicked element itself becomes
+`expect.target`. It needs no permission beyond Accessibility. AppKit posts no notification for a
+plain button press, which is why the mouse-button tap exists; apps that post fewer notifications
+record fewer value steps, and a click on a custom-drawn control is kept as a fragile window point.
+
+## Verification
+
+`bun e2e/workflows.ts` (`bun run e2e:workflows`) against `e2e/WorkflowsFixture.swift`, a form
+whose layout, labels and identifiers change on command (`relabel`, `reid`, `path`, `ocr`,
+`fail`, `missing`, `duplicate`). The suite records through `cua` and through direct tools, checks
+the file (0600/0700, no ids, no secret, parameters, templated expectations), replays with new
+parameters, with cache hits, after each layout change by the expected strategy, and stops at an
+injected expectation failure, a missing target and an ambiguous target. A separate process acts as
+the user for the demonstration (AX values and posted clicks, not physical hardware). Results:
+`artifacts/workflows-<time>/result.json`, `reports.json` and copies of each compiled workflow.
