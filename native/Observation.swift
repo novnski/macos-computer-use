@@ -123,20 +123,33 @@ extension Worker {
             var args = input
             args["app"] = String(app.processIdentifier)
             args["acknowledgeIntervention"] = false
-            let before = try observe(args, changes: changes, deadline: deadline, captureIndicator: false)
-            let captured = try captures.capture(selected, timeout: deadline.timeIntervalSinceNow)
-            let after = try observe(args, changes: changes, deadline: deadline, captureIndicator: false)
-            interventions.drain()
-            try feedback.check()
-            if isCancelled() { try fail("cancelled", "The client disconnected during capture; no paired observation was returned.") }
-            guard Date() < deadline, changes.readFailures == 0, before["truncated"] as? Bool == false, after["truncated"] as? Bool == false else {
-                try fail("observation_incomplete", "The complete app state could not be validated within the capture budget (AX errors: \(changes.readFailureKinds)). No paired observation was returned; reduce the app's open UI and read again.")
-            }
             func fingerprint(_ state: [String: Any]) throws -> Data {
                 try JSONSerialization.data(withJSONObject: ["app": state["app"] ?? [:], "elements": state["elements"] ?? [], "windows": state["windows"] ?? []], options: [.sortedKeys])
             }
-            let beforeBytes = try fingerprint(before)
-            let afterBytes = try fingerprint(after)
+            var attempts = 0
+            var before: [String: Any], after: [String: Any], captured: CapturedFrame, beforeBytes: Data, afterBytes: Data
+            repeat {
+                attempts += 1
+                before = try observe(args, changes: changes, deadline: deadline, captureIndicator: false)
+                captured = try captures.capture(selected, timeout: deadline.timeIntervalSinceNow)
+                after = try observe(args, changes: changes, deadline: deadline, captureIndicator: false)
+                interventions.drain()
+                try feedback.check()
+                if isCancelled() { try fail("cancelled", "The client disconnected during capture; no paired observation was returned.") }
+                guard Date() < deadline, changes.readFailures == 0, before["truncated"] as? Bool == false, after["truncated"] as? Bool == false else {
+                    try fail("observation_incomplete", "The complete app state could not be validated within the capture budget (AX errors: \(changes.readFailureKinds)). No paired observation was returned; reduce the app's open UI and read again.")
+                }
+                beforeBytes = try fingerprint(before)
+                afterBytes = try fingerprint(after)
+                // One complete re-read when only the element tree differs, with no input, no
+                // accessibility notification and unchanged app and windows: AppKit builds some
+                // subtrees lazily on the first read and posts nothing (macOS 26+: the full-screen
+                // button's tiling group). The re-read passes every check below; nothing from the
+                // first attempt is returned.
+                let token = (after["observationId"] as? String).flatMap { snapshots[$0]?.interventionToken }
+                guard attempts == 1, beforeBytes != afterBytes, changes.generation == 0, token == inputRead.token, Date() < deadline,
+                      Array(Worker.stateDifference(before, after).keys) == ["elements"] else { break }
+            } while true
             guard changes.generation == 0, beforeBytes == afterBytes,
                   let id = after["observationId"] as? String, let snapshot = snapshots[id],
                   snapshot.interventionToken == inputRead.token,
@@ -164,6 +177,7 @@ extension Worker {
             }
             var result = after
             result["intervention"] = intervention
+            if attempts > 1 { result["captureAttempts"] = attempts }
             if let deliver = deliver {
                 deliver(captured)
                 result["screenshot"] = ["windowId": selected, "pixelWidth": captured.pixelWidth, "pixelHeight": captured.pixelHeight,
