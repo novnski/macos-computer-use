@@ -171,6 +171,11 @@ final class SessionRecording: NSObject, SCStreamOutput, SCStreamDelegate {
         completeFrames += 1
         guard engine == .assetWriter, accepting, let writer = writer, let input = writerInput, writer.status == .writing else { return }
         let pts = CMSampleBufferGetPresentationTimeStamp(buffer)
+        // One frame the encoder cannot take fails the whole writer: a timestamp that does not move
+        // forward, or a frame of another size than the input was configured for. Skip those.
+        if let last = lastPTS, CMTimeCompare(pts, last) <= 0 { droppedFrames += 1; return }
+        if let image = CMSampleBufferGetImageBuffer(buffer),
+           CVPixelBufferGetWidth(image) != pixelWidth || CVPixelBufferGetHeight(image) != pixelHeight { droppedFrames += 1; return }
         if firstPTS == nil { writer.startSession(atSourceTime: pts); firstPTS = pts }
         guard input.isReadyForMoreMediaData else { droppedFrames += 1; return }
         if input.append(buffer) { lastPTS = pts; lastAppendUptime = ProcessInfo.processInfo.systemUptime; appendedFrames += 1 }
