@@ -16,6 +16,12 @@ for (const file of (await readdir(resolve(root, "native")))
   .sort())
   digest.update(await readFile(resolve(root, "native", file)));
 const buildId = digest.digest("hex").slice(0, 16);
+// Every native source except standalone helpers with their own entry point is part of the worker.
+const standaloneHelpers = new Set(["Clipboard.swift"]);
+const workerSources = (await readdir(resolve(root, "native")))
+  .filter((name) => name.endsWith(".swift") && !standaloneHelpers.has(name))
+  .sort()
+  .map((name) => `native/${name}`);
 const staging = resolve(root, `build/staging-${process.pid}`);
 const bundle = resolve(staging, "Desktop Use Worker.app/Contents");
 await mkdir(`${bundle}/MacOS`, { recursive: true });
@@ -45,14 +51,7 @@ await run([
   "AppKit",
   "-framework",
   "ApplicationServices",
-  "native/Worker.swift",
-  "native/Intervention.swift",
-  "native/Observation.swift",
-  "native/PasteboardLease.swift",
-  "native/Feedback.swift",
-  "native/Capture.swift",
-  "native/Daemon.swift",
-  "native/Permissions.swift",
+  ...workerSources,
   "-o",
   `${bundle}/MacOS/desktop-use-worker`,
 ]);
