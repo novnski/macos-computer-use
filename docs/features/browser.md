@@ -98,9 +98,10 @@ page. Nothing is replayed after an uncertain result.
     paths match on segment boundaries; userinfo and ports cannot hide the host.
 30. **Consent.** The check goes through a `SensitiveSiteConsent` interface. Until the
     worker-owned consent prompt (consent-safety branch) is wired in, the default provider
-    answers `unavailable` and the action is refused. A provider answer of `allow_once`
-    permits that action only; `allow_session` permits that host until the task's turn ends;
-    `deny`, a timeout or a provider error refuse.
+    answers `unavailable` and the action is refused. The guard asks for every action and
+    caches nothing: `allow_once` and `allow_session` permit the action (remembering a
+    session answer is the provider's job, since only the worker sees turn and session
+    boundaries); `deny`, a timeout or a provider error refuse.
 31. **Navigation during the check.** The URL is read at dispatch. A navigation that lands
     during an action's flight is not re-checked; the next action is.
 
@@ -149,3 +150,90 @@ page. Nothing is replayed after an uncertain result.
 46. **Raw CDP client.** Traces, network capture and recordings use one extra extension client
     on the tab, closed when none of them runs. If it disconnects, every feature on it fails
     closed as above.
+
+## What was built
+
+| Item | API | Files |
+| --- | --- | --- |
+| Ref snapshots and diffs | `tab.snapshot({diff?,maxBytes?,headings?,emit?})`; refs in `click`, `setValue`, `selectText`, `typeText`, `pressKey`, `paste`, `scroll`, `drag`, `performSecondaryAction` | `src/browser-snapshot.ts` |
+| Find | `tab.find(query,{limit?,emit?})` → `{query,total,matches:[{ref,role,name,score,reasons,…}],hint?}` | `src/browser-snapshot.ts` |
+| Isolated profile | `cua.getBrowser({isolated:true})` → the usual browser object plus `isolated: true` and `close()` | `src/browser-isolated.ts`, `src/browser-host.ts` |
+| Sensitive sites | refusal code `sensitive_site_requires_user`; `tab.sensitiveSite()`; `setSensitiveSiteConsent(provider)` | `src/browser-guard.ts` |
+| Traces and network | `tab.dev.trace.start/stop/status`, `tab.dev.network.start/summary/stop` | `src/browser-dev.ts`, `src/browser-cdp.ts` |
+| Recordings | `tab.recording.start/stop/status` | `src/browser-recording.ts`, `src/gif.ts` |
+
+### Snapshots and refs
+
+One `Page.getFrameTree` plus `Accessibility.getFullAXTree` per same-process frame. Only
+interactive roles are kept (button, link, textbox, searchbox, combobox, checkbox, radio,
+switch, slider, tab, menu items, options, focusable named elements and rich-text editors),
+plus `#` heading lines for structure. Each line is `@e<N> role "name" value=… placeholder=…
+[states]`. The ref registry maps a ref to `(frame id, loader id, backend node id, role,
+name)`; the same node keeps its ref across snapshots and `find`, numbers only grow. Resolving
+a ref re-reads the frame tree (document unchanged?) and `Accessibility.getPartialAXTree` for
+the node (still present, same role and name?) before `DOM.resolveNode`. Chrome masks secure
+text as bullets in the AX tree, which leaks the length; such values are reported as
+`[REDACTED]`. The first snapshot of a document is full, later ones are diffs (`+` added, `-`
+removed, `~` changed); a new document says so and is full again. Text over `maxBytes` is
+written to `snapshots/` under the artifact directory and the inline text names the file.
+
+### Find
+
+Tokenizes the query, drops filler words (`the`, `to`, `click`, `please`, …) and scores each
+element: best match per word across name (weight 1.0), placeholder (0.9), role
+words (0.8, so "box", "field", "dropdown" and "checkbox" match roles), description (0.6),
+value (0.5, never for secure fields), nearby text of the enclosing card/row/list item/form
+(0.4), the preceding heading (0.3) and the link path (0.3). Matches are exact, stem, prefix or
+a small synonym table (cart/basket/bag, sign in/log in, …). A query that names the whole label
+gets a bonus, so "add to cart" prefers "Add to cart" over "Add to cart and checkout". Up to
+`limit` (default and maximum 20) results with reasons; more than `limit` elements in the top
+score tier refuse with `find_ambiguous` and example nearby text.
+
+### Isolated profile
+
+Spawns Chrome for Testing (the newest Playwright-installed build, or
+`MACOS_COMPUTER_USE_CHROME_FOR_TESTING`) headless with a new `--user-data-dir` under
+`~/Library/Caches/macos-computer-use/isolated-profiles/<uuid>`, `--use-mock-keychain`,
+`--password-store=basic`, `--disable-field-trial-config`, no first run, no sync, and this
+checkout's extension. The profile holds a native-host manifest whose launcher sets
+`MACOS_COMPUTER_USE_ISOLATED_PROFILE`/`_TASK`; the host then registers as
+`Chrome for Testing (isolated)` with its owner task. Only that task lists or selects it, and
+only by exact id. A marker file records the owner PID and Chrome's PID. `turn_ended` (via
+`endBrowserTask`, in the server process) terminates the task's isolated browsers after
+checking `ps` shows `--user-data-dir=<that profile>`, then deletes the profile; profiles whose
+owner process died are swept the same way at the next launch or turn end.
+
+### Sensitive sites
+
+The built-in list (about 90 entries: payments, banks and brokers, crypto exchanges, password
+managers, account-security and sign-in pages) plus the user's file. One entry per line,
+`host[:port][/path]`; `-entry` removes a default; `#` starts a comment. Checked before every
+tab input, coordinate/DOM-node action, Playwright input or `evaluate`, and raw CDP command
+outside a read-only allowlist. When a page embeds a sensitive frame, the target's own frame
+(element, point or focused element) is checked too; DOM-node actions, whose frame cannot be
+resolved, are then refused. `SensitiveSiteConsent.request()` receives URL, host, rule, source,
+action and task id; the default answers `unavailable`. The consent-safety branch's worker
+prompt can implement it (a native `consent_site` request answering allow once / for session /
+deny), installed with `setSensitiveSiteConsent()` where the runtime starts.
+
+### Traces and network
+
+`tab.dev.trace.start()` opens the tab's extra CDP client, enables Network and calls
+`Tracing.start` (`ReturnAsStream`, `recordUntilFull`, buffer = `maxBytes`, categories
+`devtools.timeline`, `disabled-by-default-devtools.timeline(.frame)`, `loading`,
+`blink.user_timing`, `toplevel`, `v8.execute`, `latencyInfo`). `stop()` ends tracing, reads the
+stream with `IO.read` into `traces/<id>/trace.json` (byte-capped, SHA-256), and summarizes it
+line by line: long main-thread tasks (≥ 50 ms on the tab's `CrRendererMain`), blocking time,
+FCP/LCP per navigation, CLS as the largest session window of unexpected layout shifts, plus
+the network summary (slowest and failed requests, bytes, query strings stripped).
+
+### Recordings
+
+`Page.startScreencast` (PNG, `maxWidth`) plus `Page.captureScreenshot` fill-in frames when no
+screencast frame arrived for one interval (background tabs paint none) and 200 ms after each
+action. Tab actions and Playwright input record overlay events (position from the element's
+box). At `stop()` frames are decoded (`src/gif.ts`: PNG decoder, compositing, 5×7 bitmap
+font, popularity palette per frame, changed-rectangle frames with transparency, LZW), written
+to `recordings/<id>/recording.gif.partial`, re-read and parsed, hashed and renamed, with
+`recording.json` next to it. The extension's activity cursor is hidden with a constructed
+stylesheet registered for the current and new documents, and restored at stop.
