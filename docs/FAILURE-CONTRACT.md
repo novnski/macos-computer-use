@@ -15,6 +15,8 @@
 - Keyboard entry and held keys refuse a focused secure field, using the same focus resolution as text entry, before sending input. Native E2E checks the field's own length in both foreground and background delivery.
 - Synthetic scrolling follows the requested direction rather than reapplying the physical-device natural-scrolling preference. Verify down/up/right/left against actual Chromium scroll offsets and reverse scrolling in AppKit, with the pointer and foreground unchanged during each action.
 - Successful native dispatch: report dispatched, not that the user's intended result was achieved.
+  The result's `effect` and `expectation` are bounded observations after a settle, not proof
+  of intent ([batch, effects and expectations](features/batch.md)).
 - After every mutation: invalidate old element references. The caller must observe the result.
 - AX traversal stalls/large trees: bound depth, node count, and AX call time; report truncation.
 - App screenshots may contain user data: capture only the exact requested app window.

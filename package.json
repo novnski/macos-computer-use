@@ -24,6 +24,7 @@
     "e2e:lifecycle": "bun e2e/lifecycle.ts",
     "e2e:agent-desk": "bun e2e/agent-desk.ts",
     "e2e:waits": "bun e2e/waits.ts",
+    "e2e:batch": "bun e2e/batch.ts",
     "e2e:system-ui": "bun e2e/system-ui.ts",
     "e2e:ocr": "bun e2e/ocr.ts",
     "e2e:surfaces": "bun build e2e/surfaces.ts --target node --outfile build/surfaces-e2e.mjs --external playwright-core --external ws && node build/surfaces-e2e.mjs",
