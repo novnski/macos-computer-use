@@ -288,6 +288,19 @@ this launcher). `scripts/install-browser.ts` (`bun run install:browser`) is the 
 
 ## Verification (2026-10-16, macOS 27.0.1, Apple M3 Max, final universal build)
 
+Latest, on integration/build-out ac728f0 (merge ef407e0, then e09c81a), after the Gatekeeper fix
+(item 54): doctor 19/19 (`artifacts/doctor-2026-10-16T23-04-50-270Z`), CLI 35/35
+(`artifacts/cli-2026-10-16T23-04-59-434Z`), installers 59/59
+(`artifacts/installers-2026-10-16T23-05-22-532Z`), run window 02:04:50–02:05:36 local. Both
+screen watches recorded no window from any permission, security or Gatekeeper agent (including
+CoreServicesUIAgent), no worker setup window and no worker activation. syspolicyd's log for the
+window has no entry for `prompt-watch` (nothing is compiled for it any more). It does log
+`GatekeeperPolicyScanError -67018` three times, all for Apple Development-signed code: twice for
+the staged test worker (launched through LaunchServices; the same entry appears on every worker
+launch by every suite, 148 times in the preceding 44 minutes) and once for the CLI fixture, now
+signed with the same identity. Only Developer ID signing plus notarization would clear that log
+entry; what the user saw was the separate alert for the ad-hoc helper, which no longer exists.
+
 Latest, on integration/build-out d928952 (merge 8aab8a7) with the simulated missing grants and the
 screen watch (items 50–53): doctor 19/19 (`artifacts/doctor-2026-10-16T22-36-44-697Z`), CLI 34/34
 (`artifacts/cli-2026-10-16T22-36-53-758Z`), installers 59/59
