@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import CoreMedia
 import ScreenCaptureKit
+import VideoToolbox
 
 /// A one-shot result filled on ScreenCaptureKit/AVFoundation queues and read on the main thread.
 final class RecordingSignal: @unchecked Sendable {
@@ -64,10 +65,13 @@ final class SessionRecording: NSObject, SCStreamOutput, SCStreamDelegate {
     private var writer: AVAssetWriter?
     private var writerInput: AVAssetWriterInput?
     private var firstPTS: CMTime?
-    private var lastPTS: CMTime?
     private var lastAppendUptime: TimeInterval = 0
     private var accepting = true
     private var completeFrames = 0, idleFrames = 0, appendedFrames = 0, droppedFrames = 0
+    /// The newest complete frame and when any frame (complete or idle) last arrived, so screenshots
+    /// of a recorded window come from this stream instead of a second one.
+    private var latestFrame: CVPixelBuffer?
+    private var lastFrameEvent = Date.distantPast
     // macOS 15+: SCRecordingOutput and its observer, untyped for the 14.2 deployment target.
     private var recordingOutput: AnyObject?
     private var recordingObserver: AnyObject?
@@ -166,20 +170,84 @@ final class SessionRecording: NSObject, SCStreamOutput, SCStreamDelegate {
         guard type == .screen, CMSampleBufferIsValid(buffer),
               let attachments = CMSampleBufferGetSampleAttachmentsArray(buffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
               let raw = attachments.first?[.status] as? Int, let status = SCFrameStatus(rawValue: raw) else { return }
-        // An unchanged window yields idle frames without an image.
-        guard status == .complete else { idleFrames += 1; return }
-        completeFrames += 1
-        guard engine == .assetWriter, accepting, let writer = writer, let input = writerInput, writer.status == .writing else { return }
+        lastFrameEvent = Date()
         let pts = CMSampleBufferGetPresentationTimeStamp(buffer)
-        // One frame the encoder cannot take fails the whole writer: a timestamp that does not move
-        // forward, or a frame of another size than the input was configured for. Skip those.
-        if let last = lastPTS, CMTimeCompare(pts, last) <= 0 { droppedFrames += 1; return }
-        if let image = CMSampleBufferGetImageBuffer(buffer),
-           CVPixelBufferGetWidth(image) != pixelWidth || CVPixelBufferGetHeight(image) != pixelHeight { droppedFrames += 1; return }
-        if firstPTS == nil { writer.startSession(atSourceTime: pts); firstPTS = pts }
-        guard input.isReadyForMoreMediaData else { droppedFrames += 1; return }
-        if input.append(buffer) { lastPTS = pts; lastAppendUptime = ProcessInfo.processInfo.systemUptime; appendedFrames += 1 }
+        // An unchanged window yields idle frames without an image; they still advance the clock.
+        guard status == .complete else { idleFrames += 1; fillSlots(through: slot(pts)); return }
+        completeFrames += 1
+        guard let image = CMSampleBufferGetImageBuffer(buffer) else { return }
+        latestFrame = image
+        guard engine == .assetWriter, accepting, let writer = writer, writer.status == .writing else { return }
+        // A frame of another size than the input was configured for fails the whole writer.
+        guard CVPixelBufferGetWidth(image) == pixelWidth, CVPixelBufferGetHeight(image) == pixelHeight else { droppedFrames += 1; return }
+        if firstPTS == nil { writer.startSession(atSourceTime: .zero); firstPTS = pts }
+        let target = slot(pts)
+        if let last = lastSlot, target <= last { droppedFrames += 1; return }
+        guard let copy = copyFrame(image) else { droppedFrames += 1; return }
+        fillSlots(through: target - 1)
+        if appendFrame(copy, slot: target) { previousFrame = copy; lastAppendUptime = ProcessInfo.processInfo.systemUptime; appendedFrames += 1 }
         else { droppedFrames += 1 }
+    }
+    // Constant frame rate. The software H.264 encoder of a macOS VM failed the whole session (-11800 /
+    // -16341, 14 and 15) on ScreenCaptureKit's irregular frame times, also once snapped to 1/fps slots
+    // with gaps; with every slot filled it never failed. Frames are copied because the stream reuses
+    // its buffers and a repeated frame must keep its pixels. Confined to `queue`.
+    private var lastSlot: Int64?
+    private var previousFrame: CVPixelBuffer?
+    private var repeatedFrames = 0
+    private func slot(_ pts: CMTime) -> Int64 {
+        guard let first = firstPTS, pts.isNumeric else { return lastSlot ?? 0 }
+        let seconds = CMTimeGetSeconds(CMTimeSubtract(pts, first))
+        guard seconds.isFinite, seconds >= 0, seconds < 86_400 else { return lastSlot ?? 0 }
+        return Int64((seconds * Double(fps)).rounded())
+    }
+    private func appendFrame(_ frame: CVPixelBuffer, slot: Int64) -> Bool {
+        guard let input = writerInput, writer?.status == .writing else { return false }
+        var format: CMVideoFormatDescription?
+        guard CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: frame, formatDescriptionOut: &format) == noErr, let format = format else { return false }
+        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: CMTimeScale(fps)), presentationTimeStamp: CMTime(value: slot, timescale: CMTimeScale(fps)), decodeTimeStamp: .invalid)
+        var sample: CMSampleBuffer?
+        guard CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: frame, formatDescription: format, sampleTiming: &timing, sampleBufferOut: &sample) == noErr, let sample = sample else { return false }
+        // Waits briefly rather than skipping: a skipped slot would make the timing irregular again.
+        let deadline = Date().addingTimeInterval(0.5)
+        while !input.isReadyForMoreMediaData, Date() < deadline { usleep(2000) }
+        guard input.isReadyForMoreMediaData, input.append(sample) else { return false }
+        lastSlot = slot
+        return true
+    }
+    /// Repeats the previous frame in every slot up to `through`, at most ten seconds' worth at once.
+    private func fillSlots(through target: Int64) {
+        guard accepting, let previous = previousFrame, let last = lastSlot, target > last else { return }
+        for fill in (last + 1)...min(target, last + Int64(fps * 10)) {
+            guard appendFrame(previous, slot: fill) else { return }
+            repeatedFrames += 1
+        }
+    }
+    private func copyFrame(_ image: CVPixelBuffer) -> CVPixelBuffer? {
+        var copy: CVPixelBuffer?
+        guard CVPixelBufferCreate(nil, CVPixelBufferGetWidth(image), CVPixelBufferGetHeight(image), CVPixelBufferGetPixelFormatType(image),
+                                  [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &copy) == kCVReturnSuccess, let copy = copy else { return nil }
+        CVPixelBufferLockBaseAddress(image, .readOnly); CVPixelBufferLockBaseAddress(copy, [])
+        defer { CVPixelBufferUnlockBaseAddress(copy, []); CVPixelBufferUnlockBaseAddress(image, .readOnly) }
+        guard let source = CVPixelBufferGetBaseAddress(image), let destination = CVPixelBufferGetBaseAddress(copy) else { return nil }
+        let rows = CVPixelBufferGetHeight(image), sourceRow = CVPixelBufferGetBytesPerRow(image), destinationRow = CVPixelBufferGetBytesPerRow(copy)
+        for row in 0..<rows { memcpy(destination + row * destinationRow, source + row * sourceRow, min(sourceRow, destinationRow)) }
+        return copy
+    }
+    /// A frame no older than `requested`: the first complete frame after it, or the latest complete
+    /// frame once an idle frame after it shows the window has not changed since.
+    func frame(after requested: Date, timeout: TimeInterval) -> CGImage? {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            let (event, buffer) = queue.sync { (lastFrameEvent, latestFrame) }
+            if event > requested, let buffer = buffer {
+                var image: CGImage?
+                VTCreateCGImageFromCVPixelBuffer(buffer, options: nil, imageOut: &image)
+                return image
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+        return nil
     }
     func stream(_ stream: SCStream, didStopWithError error: Error) {
         let nsError = error as NSError
@@ -210,7 +278,7 @@ final class SessionRecording: NSObject, SCStreamOutput, SCStreamDelegate {
             let done = RecordingSignal()
             queue.async { [self] in
                 accepting = false
-                guard let writer = writer, let input = writerInput, writer.status == .writing, let first = firstPTS, let last = lastPTS else {
+                guard let writer = writer, let input = writerInput, writer.status == .writing, firstPTS != nil, let last = lastSlot else {
                     // A writer that failed after frames were appended is an encoder failure, not a missing frame.
                     if let failed = self.writer, failed.status == .failed {
                         let error = failed.error as NSError?
@@ -224,12 +292,16 @@ final class SessionRecording: NSObject, SCStreamOutput, SCStreamDelegate {
                     done.set(.failure(Failure(code: "recording_no_frames", message: detail)))
                     return
                 }
-                input.markAsFinished()
-                // Hold the last frame until the stop time, so an unchanged window keeps its duration.
+                // Hold the last frame until the stop time (in whole slots), so an unchanged window keeps
+                // its duration.
                 let held = max(0, ProcessInfo.processInfo.systemUptime - lastAppendUptime)
-                let end = CMTimeAdd(last, CMTime(seconds: held, preferredTimescale: 600))
+                accepting = true
+                fillSlots(through: last + Int64((held * Double(fps)).rounded()))
+                accepting = false
+                input.markAsFinished()
+                let end = CMTime(value: (lastSlot ?? last) + 1, timescale: CMTimeScale(fps))
                 writer.endSession(atSourceTime: end)
-                recordedSeconds = CMTimeGetSeconds(CMTimeSubtract(end, first))
+                recordedSeconds = CMTimeGetSeconds(end)
                 writer.finishWriting {
                     done.set(writer.status == .completed ? .success(()) : .failure(writer.error ?? Failure(code: "recording_writer_failed", message: "AVAssetWriter did not complete")))
                 }
@@ -272,7 +344,9 @@ final class SessionRecording: NSObject, SCStreamOutput, SCStreamDelegate {
 
     var json: [String: Any] {
         let format = ISO8601DateFormatter()
-        let frames = queue.sync { ["complete": completeFrames, "idle": idleFrames, "appended": appendedFrames, "dropped": droppedFrames] }
+        let frames: [String: Any] = queue.sync {
+            ["complete": completeFrames, "idle": idleFrames, "appended": appendedFrames, "repeated": repeatedFrames, "dropped": droppedFrames]
+        }
         var row: [String: Any] = ["recordingId": id, "state": state, "engine": engine.rawValue, "pid": Int(pid), "bundleId": bundleId,
             "windowId": windowId, "path": state == "finished" ? finalURL.path : partialURL.path, "finalPath": finalURL.path,
             "startedAt": format.string(from: startedAt), "maxDurationMs": Int(maxDuration * 1000), "maxBytes": maxBytes, "fps": fps,
@@ -386,6 +460,10 @@ final class SessionRecordings {
         return ["recording": recording.json, "capabilities": Self.capabilities]
     }
 
+    /// Starting or stopping another ScreenCaptureKit stream on a window being recorded failed the
+    /// recording's writer (AVFoundation -11800 / -16341, reproduced on a macOS 14 VM), so window
+    /// captures use the recording's own frames while it runs.
+    func recording(windowId: Int) -> SessionRecording? { active.first { $0.windowId == windowId && $0.state == "recording" } }
     func stop(session: String, pid: pid_t? = nil, reason: String) {
         for recording in active where recording.session == session && (pid == nil || recording.pid == pid) {
             recording.finish(reason: reason)

@@ -88,18 +88,20 @@ final class Worker {
         self.feedback = feedback; sessionID = UUID().uuidString
         feedback.registerStop(sessionID) { [weak self] in
             guard let self = self else { return }
+            // Recordings finish before the screenshot streams stop: on macOS 14 stopping another
+            // stream of the same window broke frames the recording's encoder still held.
+            SessionRecordings.shared.stop(session: self.sessionID, reason: "operator_stop")
             self.captures.stopAll(); self.snapshots.removeAll()
             self.interventions.release(owner: self.sessionID)
-            SessionRecordings.shared.stop(session: self.sessionID, reason: "operator_stop")
             SystemUI.forget(session: self.sessionID)
             Waits.cancel(session: self.sessionID, failure: Failure(code: "operator_paused", message: Waits.pausedMessage))
         }
         feedback.registerTargetStop(sessionID) { [weak self] pid in
             guard let self = self, let pid = pid else { return }
+            SessionRecordings.shared.stop(session: self.sessionID, pid: pid, reason: "app_stopped_by_user")
             self.captures.stop(windowIds: Set(self.windowInfo(pid, cached: true).compactMap { $0["windowId"] as? Int }))
             self.snapshots = self.snapshots.filter { $0.value.pid != pid }
             self.interventions.release(owner: self.sessionID, pid: pid)
-            SessionRecordings.shared.stop(session: self.sessionID, pid: pid, reason: "app_stopped_by_user")
             AgentDesk.shared.targetStopped(pid)
             FocusGuard.shared.targetStopped(pid)
             SystemUI.forget(session: self.sessionID, pid: pid)
@@ -107,10 +109,11 @@ final class Worker {
         }
     }
     func endSession() {
+        // Recordings first, as in the Stop handlers above.
+        SessionRecordings.shared.stop(session: sessionID, reason: "turn_ended")
         captures.stopAll(); feedback.endTurn(session: sessionID)
         snapshots.removeAll(); stableIDs.removeAll(); interventions.release(owner: sessionID)
         Placement.stop(session: sessionID)
-        SessionRecordings.shared.stop(session: sessionID, reason: "turn_ended")
         ForegroundPolicy.shared.restoreActivation(session: sessionID)
         AgentDesk.shared.sessionEnded(sessionID)
         FocusGuard.shared.sessionEnded(sessionID)

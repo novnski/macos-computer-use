@@ -127,6 +127,9 @@ final class CaptureManager {
     var count: Int { sessions.count }
     func ensure(_ windowId: Int) throws {
         if sessions[windowId] != nil { return }
+        // A recording of this window already keeps the sharing indicator up; a second stream on
+        // the window would break the recording (see SessionRecordings.recording(windowId:)).
+        if SessionRecordings.shared.recording(windowId: windowId) != nil { return }
         guard CGPreflightScreenCaptureAccess() else { try fail("screen_recording_permission_required", "Screen Recording permission is required for window capture and its macOS sharing indicator") }
         let result = CaptureResult()
         let stopped: (Bool) -> Void = { [weak self] user in self?.sessions.removeValue(forKey: windowId); if user { self?.onUserStop?() } }
@@ -167,6 +170,17 @@ final class CaptureManager {
     }
     func capture(_ windowId: Int, timeout: TimeInterval = 8) throws -> CapturedFrame {
         guard timeout > 0 else { try fail("capture_timeout", "The capture budget was exhausted before a screenshot could start") }
+        if let recording = SessionRecordings.shared.recording(windowId: windowId) {
+            let requested = Date()
+            guard let image = recording.frame(after: requested, timeout: min(timeout, 2)),
+                  let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+                try fail("capture_timeout", "The window's running recording delivered no current frame within the capture budget")
+            }
+            let row = (CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(windowId)) as? [[String: Any]])?.first
+            let bounds = (row?[kCGWindowBounds as String] as? [String: Any]).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) } ?? .zero
+            return CapturedFrame(data: png, windowId: windowId, pid: recording.pid, bounds: bounds,
+                                 pixelWidth: image.width, pixelHeight: image.height, capturedAt: Date())
+        }
         try? ensure(windowId)
         let result = ImageResult()
         let task = Task.detached {
