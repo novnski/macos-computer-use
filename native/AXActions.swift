@@ -71,6 +71,18 @@ struct AXScrollAxis {
     }
 }
 
+/// The user's scroll-bar style. AppKit reports overlay until it has learned the attached pointing
+/// devices, about a second after launch (seen in macOS 26 and 27 VMs with a mouse: overlay, then
+/// legacy), so a worker that just started waits for that before trusting the value.
+enum ScrollerStyle {
+    static let launched = Date()
+    static var preferred: NSScroller.Style {
+        let settled = launched.addingTimeInterval(1.5)
+        while Date() < settled { RunLoop.current.run(until: min(settled, Date().addingTimeInterval(0.05))) }
+        return NSScroller.preferredScrollerStyle
+    }
+}
+
 struct AXScrollGeometry {
     let frame: CGRect
     /// The frame minus always-visible scroll bars: what the scroll area actually shows.
@@ -120,7 +132,7 @@ extension Worker {
         // Always-visible (legacy) scroll bars take their thickness from the visible area; overlay bars
         // float above the content. Legacy bars appear with a mouse attached or "Show scroll bars: Always".
         var visible = bounds
-        if NSScroller.preferredScrollerStyle == .legacy {
+        if ScrollerStyle.preferred == .legacy {
             if let bar = verticalBar.flatMap({ frame($0) }), bar.width > 0, bar.width < 40 {
                 visible.size.width -= bar.width
                 if bar.midX < bounds.midX { visible.origin.x += bar.width }

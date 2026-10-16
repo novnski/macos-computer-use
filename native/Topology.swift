@@ -416,6 +416,13 @@ extension Worker {
 
     // MARK: Operation
 
+    /// Frames of windows this worker took into full screen, by window number, restored on exit.
+    static var fullScreenFrames: [Int: CGRect] = [:]
+    var topologyFullScreenFrames: [Int: CGRect] {
+        get { Self.fullScreenFrames }
+        set { Self.fullScreenFrames = newValue }
+    }
+
     func windowOperation(_ input: [String: Any]) throws -> [String: Any] {
         try requireAX()
         let operation = try string(input, "operation")
@@ -544,6 +551,7 @@ extension Worker {
                     }
                     try check()
                     wrote = true
+                    if wanted, let id = window.windowId, let current = frame(element) { topologyFullScreenFrames[id] = current }
                     // The user consented to this activation; the focus guard must not revert it.
                     FocusGuard.shared.allowActivation(pid, seconds: 10)
                     try axCheck(AXUIElementSetAttributeValue(element, "AXFullScreen" as CFString, wanted ? kCFBooleanTrue : kCFBooleanFalse), operation)
@@ -552,6 +560,16 @@ extension Worker {
                     if settled { settled = topologySettledFrame(element, timeout: 3).1 }
                     // Activation follows the Space switch shortly after the frame settles.
                     _ = topologyWait(timeout: 1.5) { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
+                    // AppKit can bring a window out of full screen at an older frame (seen in macOS 26
+                    // and 27 VMs: the launch frame instead of the frame it entered with). Put it back
+                    // where it was when this worker took it into full screen.
+                    if !wanted, settled, let id = window.windowId, let saved = topologyFullScreenFrames.removeValue(forKey: id),
+                       let now = frame(element), abs(now.minX - saved.minX) > 2 || abs(now.minY - saved.minY) > 2 || abs(now.width - saved.width) > 2 || abs(now.height - saved.height) > 2 {
+                        try topologyApply(element, saved, size: topologySettable(element, kAXSizeAttribute), move: topologySettable(element, kAXPositionAttribute), check: check, wrote: &wrote)
+                        let (restored, _) = topologySettledFrame(element, timeout: 1.5)
+                        result["frameRestored"] = ["appKitFrame": rectJSON(now), "target": rectJSON(saved), "after": restored.map(rectJSON) ?? NSNull(),
+                                                   "matched": restored.map { abs($0.minX - saved.minX) <= 2 && abs($0.minY - saved.minY) <= 2 && abs($0.width - saved.width) <= 2 && abs($0.height - saved.height) <= 2 } ?? false]
+                    }
                     result["settled"] = settled
                     result["matched"] = attribute(element, "AXFullScreen") as? Bool == wanted
                     result["spaceSwitched"] = true

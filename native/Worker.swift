@@ -551,6 +551,7 @@ final class Worker {
         // Delivery must be confirmed within 2 s; once it is, a slow app (HTML import on a loaded or
         // virtual Mac) gets up to 5 s in all for its UI to go quiet.
         let started = Date()
+        var busyReads = 0
         var previous = before
         var generation = changes.generation
         var lastChange = Date()
@@ -560,7 +561,12 @@ final class Worker {
             RunLoop.current.run(until: Date().addingTimeInterval(0.02))
             try checkAction(); try lease.checkActive()
             let front = NSWorkspace.shared.frontmostApplication
-            let focusedNow = attribute(root, kAXFocusedUIElementAttribute)
+            var focusedValue: CFTypeRef?
+            let focusRead = AXUIElementCopyAttributeValue(root, kAXFocusedUIElementAttribute as CFString, &focusedValue)
+            // An app busy applying the paste (an HTML import runs WebKit on its main thread) cannot
+            // answer Accessibility for a while; that is not a focus change. Keep waiting.
+            if front?.processIdentifier == pid, focusRead == .cannotComplete { busyReads += 1; lastChange = Date(); continue }
+            let focusedNow = focusRead == .success ? focusedValue : nil
             guard front?.processIdentifier == pid, let current = focusedNow, CFEqual(current, focused) else {
                 // Which check failed, so the caller (and E2E evidence) can tell an app switch from a focus move.
                 let now = focusedNow.flatMap { CFGetTypeID($0) == AXUIElementGetTypeID() ? unsafeBitCast($0, to: AXUIElement.self) : nil }
@@ -568,9 +574,10 @@ final class Worker {
                               details: ["frontmostPid": Int(front?.processIdentifier ?? 0), "frontmostBundleId": front?.bundleIdentifier ?? "", "targetPid": Int(pid),
                                         "focusedRole": now.flatMap { textAttribute($0, kAXRoleAttribute) } ?? "none",
                                         "expectedRole": textAttribute(focused, kAXRoleAttribute) ?? "unknown",
-                                        "elapsedMs": Int(Date().timeIntervalSince(started) * 1000)])
+                                        "elapsedMs": Int(Date().timeIntervalSince(started) * 1000), "axError": Int(focusRead.rawValue)])
             }
-            guard let state = focusedTextState(pid) else { try fail("paste_not_confirmed", "The focused editor became unreadable during paste; do not replay automatically") }
+            // Unreadable for now (busy): the deadline below still ends an editor that never answers.
+            guard let state = focusedTextState(pid) else { busyReads += 1; lastChange = Date(); continue }
             if state != previous || changes.generation != generation {
                 lastChange = Date(); previous = state; generation = changes.generation
             }
@@ -586,7 +593,8 @@ final class Worker {
             }
         }
         let timing: [String: Any] = ["elapsedMs": Int(Date().timeIntervalSince(started) * 1000), "notifications": changes.generation,
-            "msSinceLastChange": Int(Date().timeIntervalSince(lastChange) * 1000), "editorChanged": changed, "providedTypes": lease.providedTypes.sorted()]
+            "msSinceLastChange": Int(Date().timeIntervalSince(lastChange) * 1000), "editorChanged": changed, "providedTypes": lease.providedTypes.sorted(),
+            "busyReads": busyReads]
         if confirmed { throw Failure(code: "paste_ui_not_settled", message: "Paste changed the editor, but its UI did not settle within 5 seconds. Observe the result; do not replay automatically.", details: timing) }
         throw Failure(code: "paste_not_confirmed", message: "A clipboard read and editor change were not both confirmed within 2 seconds. Observe the result; do not replay automatically.", details: timing)
     }
@@ -1068,6 +1076,7 @@ enum WorkerMain {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         if CommandLine.arguments.contains("--clipboard-lease") { PasteboardOwner().run(); return }
+        _ = ScrollerStyle.launched
         if CommandLine.arguments.contains("--clipboard-child") { ClipboardCore.serve(); return }
         app.delegate = PermissionSetup.shared
         AgentDesk.recoverAtLaunch()

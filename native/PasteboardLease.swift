@@ -78,7 +78,10 @@ final class PasteboardOwner: NSObject, NSPasteboardItemDataProvider {
                   board.changeCount == writtenCount {
                 RunLoop.current.run(until: Date().addingTimeInterval(0.01))
             }
-            emit(["event": "finished", "restoration": restore()])
+            // Why the owner stopped: the worker closed the lease, another writer replaced the
+            // clipboard, or the bounded deadline passed.
+            let reason = parentClosed() ? "lease_closed" : board.changeCount != writtenCount ? "clipboard_replaced" : "deadline"
+            emit(["event": "finished", "restoration": restore(), "reason": reason, "changeCount": board.changeCount, "writtenCount": writtenCount ?? -1])
         } catch let error as Failure {
             emit(["event": "error", "code": error.code, "message": error.message])
             emit(["event": "finished", "restoration": restore()])
@@ -98,6 +101,7 @@ final class PasteboardLease {
     private var ready = false
     private var eof = false
     private var failure: Failure?
+    private var finishReason: String?
     private(set) var providedTypes = Set<String>()
     private(set) var restoration: String?
 
@@ -141,7 +145,7 @@ final class PasteboardLease {
             case "read":
                 if event["ok"] as? Bool == true, let type = event["type"] as? String { providedTypes.insert(type) }
                 else { failure = Failure(code: "paste_provider_failed", message: "The requested clipboard representation could not be supplied") }
-            case "finished": restoration = event["restoration"] as? String
+            case "finished": restoration = event["restoration"] as? String; finishReason = event["reason"] as? String
             case "error": failure = Failure(code: event["code"] as? String ?? "clipboard_lease_failed", message: event["message"] as? String ?? "Clipboard owner failed")
             default: break
             }
@@ -150,7 +154,10 @@ final class PasteboardLease {
     }
     func checkActive() throws {
         try poll()
-        guard restoration == nil, !eof else { try fail("paste_clipboard_lost", "Clipboard ownership changed or the owner exited during paste. Observe before another action; do not replay automatically.") }
+        guard restoration == nil, !eof else {
+            throw Failure(code: "paste_clipboard_lost", message: "Clipboard ownership changed or the owner exited during paste. Observe before another action; do not replay automatically.",
+                          details: ["ownerExited": eof, "reason": finishReason ?? "unknown", "restoration": restoration ?? "unknown", "providedTypes": providedTypes.sorted()])
+        }
     }
     @discardableResult func finish() throws -> String {
         if !closed { closed = true; try? input.fileHandleForWriting.close() }
