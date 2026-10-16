@@ -21,6 +21,7 @@ import {
   foregroundTests,
   frontmostApp,
 } from "./focus-guard.js";
+import { signForTests } from "./sign.js";
 import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -109,7 +110,7 @@ for (const role of roles) {
     [fixtureBinary, resolve(contents, "MacOS/lease-video-fixture")],
     "copy",
   );
-  run("codesign", ["--force", "--sign", "-", apps[role]], "sign fixture");
+  signForTests(apps[role]);
 }
 
 type FixtureState = {
