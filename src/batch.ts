@@ -85,6 +85,9 @@ const step = z.discriminatedUnion("type", [
     type: z.literal("click"),
     elementId: elementId.optional(),
     textId: z.string().min(1).max(64).optional(),
+    markId: z
+      .union([z.string().regex(/^m?[1-9][0-9]{0,3}$/), z.number().int().min(1)])
+      .optional(),
     x: point.optional(),
     y: point.optional(),
     button: z.enum(["left", "right", "middle"]).optional(),
@@ -116,6 +119,9 @@ const step = z.discriminatedUnion("type", [
     type: z.literal("scroll"),
     elementId: elementId.optional(),
     textId: z.string().min(1).max(64).optional(),
+    markId: z
+      .union([z.string().regex(/^m?[1-9][0-9]{0,3}$/), z.number().int().min(1)])
+      .optional(),
     x: point.optional(),
     y: point.optional(),
     direction: z.enum(["up", "down", "left", "right"]),

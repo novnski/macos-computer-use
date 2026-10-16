@@ -290,6 +290,7 @@ See [consent](docs/features/consent.md) for every failure mode and the test-only
 | `macos_wait` | Wait for elements, windows, sheets, apps, visual settle or files instead of polling screenshots | [waits](docs/features/waits.md) |
 | `macos_blockers` | Which modal or system dialog blocks the target; security dialogs are refused | [blockers](docs/features/blockers.md) |
 | `macos_read_text` | On-device OCR with clickable text ids for canvas, remote and image content | [ocr](docs/features/ocr.md) |
+| `macos_observe` `marks`, `axQuality`, `distractions` | Set-of-marks for apps with little accessibility (numbered image from AX, OCR and on-device shape detection; `macos_click` `markId`, `cua` `getMarks()`), a rich/sparse/empty accessibility report with a suggested route, and windows or overlays that may be distractions | [marks](docs/features/marks.md) |
 | `macos_menu_extras`, `macos_notifications`, `macos_dock` | Status items, notification banners and Dock items; background apps in `macos_list_apps` | [system UI](docs/features/system-ui.md) |
 | `macos_scroll_to`, `macos_menu` | Exact scroll positions and background menu commands (also used for shortcuts) | [AX actions](docs/features/ax-actions.md) |
 | `macos_record` | Window video recording as a verifiable artifact | [lease-video](docs/features/lease-video.md) |
@@ -327,6 +328,7 @@ bun e2e/consent.ts     # consent prompts, elicitation, tiers, dangerous input, a
 bun e2e/structured-actions.ts   # shortcuts (fixture CLI), scripts in the Scripts helper, App Intents (docs/features/structured-actions.md)
 bun e2e/chromium-input.ts
 bun e2e/batch.ts       # macos_batch, action effects, expectations (docs/features/batch.md)
+bun run e2e:marks      # set-of-marks accuracy and size, axQuality, distractions, Electron (docs/features/marks.md)
 bun e2e/workflows.ts    # record, compile, self-healing replay, divergence, demonstration (docs/features/workflows.md)
 bun e2e/teach.ts        # teach overlays, anchors, Next/Exit by external click, focus kept (docs/features/teach.md)
 bun e2e/gateway.ts

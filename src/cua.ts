@@ -15,6 +15,7 @@ import {
   type RecordOptions,
   recordArgs,
 } from "./lease-video.js";
+import { cuaMarks } from "./marks.js";
 import {
   ancestorPids,
   nativeActionsDocumentation,
@@ -170,6 +171,7 @@ Native screenshot reads validate the app state and exact window around a fresh c
 Image options (...image): {maxLongEdge?, maxPixels?, scale?, format?:"png"|"jpeg", quality?}; defaults 1568 px long edge, 1.15 MP, PNG, which every Claude model accepts unchanged. zoom([x,y,w,h]) returns that region of the last screenshot (in its pixels) at up to full density without capturing again; it does not change the coordinate space.
 Input defaults to background delivery: it does not raise the app or warp the real mouse. app.activate() explicitly requests foreground mode. app.background() returns to background delivery without raising or hiding windows.
 readText() runs on-device Vision OCR on a validated full-density window capture (no image is emitted) and returns lines with ids and bounds in the pixels of the app's screenshots (same size options); click(line.id) clicks its centre. OCR can misread, so verify with a fresh read.
+getMarks({emit?, windowId?, maxMarks?, minSize?, sources?, annotate?, level?, ...image}) is for apps with little accessibility (state's axQuality sparse or empty): it emits the window image with numbered boxes from AX, OCR and on-device shape detection and returns marks with ids, bounds and centres in that image's pixels; click("m3") clicks badge 3.
 Native coordinate inputs use the latest window screenshot's pixels (window-relative points before the first screenshot); use numeric AX indices when available. Refresh the screenshot after resizing a window. Verify with getAXState after acting. App-specific unsupported operations throw; never assume a dispatch completed the user's task.
 The menu-bar item shows active/paused state and lets the user pause or stop. A separate visual cursor is click-through and never captures the hardware pointer.
 ${topologyDocumentation}
@@ -203,6 +205,8 @@ export class NativeApp {
   private textSpace?: {
     space: NativeApp["imageSpace"];
     points: Map<string, Vec2>;
+    /** Marks that came from AX click through their element (getMarks). */
+    elements?: Map<string, string>;
   };
 
   constructor(
@@ -443,6 +447,61 @@ export class NativeApp {
     }
     return result;
   }
+  /** Set-of-marks capture: numbered image plus marks in its pixels (docs/features/marks.md). */
+  async getMarks(
+    options: CaptureOptions & {
+      maxMarks?: number;
+      minSize?: number;
+      sources?: ("ax" | "text" | "shapes")[];
+      annotate?: boolean;
+      level?: "auto" | "fast" | "accurate";
+    } = {},
+  ) {
+    const { emit, windowId, maxMarks, minSize, sources, annotate, level } =
+      options;
+    const requested = imageOptions(options);
+    let state: Parameters<typeof cuaMarks>[0] & PairedObservation;
+    try {
+      state = (await this.native("observe_with_screenshot", {
+        app: this.identity,
+        windowId,
+        marks: { maxMarks, minSize, sources, annotate, level },
+        ...(requested ? { image: requested } : {}),
+      })) as unknown as typeof state;
+    } catch (error) {
+      this.requiresFreshState = true;
+      this.requiresFreshScreenshot = this.imageSpace !== undefined;
+      throw error;
+    }
+    const capture = state.marks.capture;
+    this.observed = state;
+    this.imageOptions = requested;
+    this.imageSpace = {
+      windowId: capture.windowId,
+      width: capture.imageWidth,
+      height: capture.imageHeight,
+      windowWidth: capture.bounds.width,
+      windowHeight: capture.bounds.height,
+      stateSignature: this.stateSignature(state),
+    };
+    this.requiresFreshState = false;
+    this.requiresFreshScreenshot = false;
+    const { result, points, elements, text } = cuaMarks(state);
+    this.textSpace = { space: this.imageSpace, points, elements };
+    if (emit !== false) {
+      const image = state.screenshot as
+        | { data?: string; mimeType?: string }
+        | undefined;
+      if (typeof image?.data === "string" && image.mimeType)
+        this.emit({
+          type: "image",
+          data: image.data,
+          mimeType: image.mimeType,
+        });
+      this.emit({ type: "text", text });
+    }
+    return result;
+  }
   /** A region of the last screenshot (in its pixels) at up to full density; never captures. */
   async zoom(
     region: [number, number, number, number],
@@ -502,6 +561,13 @@ export class NativeApp {
         "A newer screenshot replaced that text read. Call readText() again before clicking text.",
       );
     return point;
+  }
+  /** A text id or mark id: AX-backed marks click their element, others their centre. */
+  private stringTarget(id: string): Record<string, unknown> {
+    const element = this.textSpace?.elements?.get(id);
+    if (element !== undefined && this.textSpace?.space === this.imageSpace)
+      return { elementId: element };
+    return this.target(this.textPoint(id));
   }
   private async action(
     operation: string,
@@ -635,9 +701,9 @@ export class NativeApp {
     return this.action("click", {
       ...(typeof target === "object" && !Array.isArray(target)
         ? { target: "focused" }
-        : this.target(
-            typeof target === "string" ? this.textPoint(target) : target,
-          )),
+        : typeof target === "string"
+          ? this.stringTarget(target)
+          : this.target(target)),
       button:
         aliases[options.mouseButton ?? ""] ?? options.mouseButton ?? "left",
       count: options.clickCount ?? 1,
