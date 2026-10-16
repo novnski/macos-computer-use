@@ -474,11 +474,11 @@ extension Worker {
             } else if let point = coordinate("") { points.append(point); pointer.append(point) }
         case "secondary_action", "set_value", "select_text":
             if let element = element { elements.append(element) }
-        case "scroll":
+        case "scroll", "move", "context_menu":
             if let element = element { elements.append(element); if let point = center(element) { pointer.append(point) } }
             else if let point = coordinate("") { points.append(point); pointer.append(point) }
         case "drag":
-            for point in [coordinate(""), coordinate("to_")].compactMap({ $0 }) { points.append(point); pointer.append(point) }
+            for point in [coordinate(""), coordinate("to_")].compactMap({ $0 }) + rawDragPoints(input) { points.append(point); pointer.append(point) }
         case "scroll_to":
             // Accessibility scrolling (no pointer events); its element arrives as targetElementId.
             var lookup = input

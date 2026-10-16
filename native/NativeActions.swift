@@ -1,0 +1,482 @@
+import AppKit
+import ApplicationServices
+import Darwin
+
+/// Typing safeguards (`disableSubstitutions`, `mode: "replace"` with an overwrite guard),
+/// `target: "focused"`, hover, drag paths, quitting apps and background context menus.
+/// See docs/features/native-actions.md for the failure modes and the measurements.
+extension Worker {
+    // MARK: Focused target
+
+    /// The app's own AXFocusedUIElement, never a search of its windows (`target: "focused"`).
+    func strictFocusedElement(_ pid: pid_t) throws -> AXUIElement {
+        let root = AXUIElementCreateApplication(pid)
+        guard let element = AXActionSupport.element(attribute(root, kAXFocusedUIElementAttribute)),
+              ![kAXWindowRole, kAXApplicationRole].contains(textAttribute(element, kAXRoleAttribute)) else {
+            try fail("no_focused_element", "The app reports no focused element (AXFocusedUIElement), so there is nothing to target. Nothing was sent; focus a control first or target an element or point.")
+        }
+        return element
+    }
+    func describeElement(_ element: AXUIElement, _ state: Snapshot?) -> [String: Any] {
+        var info: [String: Any] = ["role": textAttribute(element, kAXRoleAttribute), "subrole": textAttribute(element, kAXSubroleAttribute),
+                                   "title": String(textAttribute(element, kAXTitleAttribute).prefix(200)),
+                                   "description": String(textAttribute(element, kAXDescriptionAttribute).prefix(200))]
+        if let rect = frame(element) { info["bounds"] = rectJSON(rect) }
+        if let state = state, let id = state.targets.first(where: { CFEqual($0.value.element, element) })?.key { info["elementId"] = id }
+        if secure(element) { info["secure"] = true }
+        return info
+    }
+    /// `target: "focused"` on a click becomes an element click on whatever is focused now (AXPress
+    /// when it has one, else its centre). The element joins the observation under its own ID, or
+    /// "focused" when the observation did not include it, so act() validates it like any element.
+    func resolveFocusedTarget(_ input: [String: Any]) throws -> [String: Any] {
+        guard let target = input["target"], !(target is NSNull) else { return input }
+        guard target as? String == "focused" else { try fail("invalid_input", "target accepts only \"focused\"") }
+        let operation = input["operation"] as? String ?? ""
+        guard ["click", "type_text", "press_key"].contains(operation) else { try fail("invalid_input", "target \"focused\" applies to click, type_text and press_key") }
+        guard input["elementId"] == nil, input["x"] == nil, input["y"] == nil, input["textId"] == nil else {
+            try fail("invalid_input", "Supply target \"focused\" or an element, text or point, not both")
+        }
+        guard operation == "click" else { return input }
+        let state = try validSnapshot(input)
+        let element = try strictFocusedElement(state.pid)
+        var output = input
+        output["resolvedFocus"] = describeElement(element, state)
+        if let id = state.targets.first(where: { CFEqual($0.value.element, element) })?.key { output["elementId"] = id; return output }
+        guard frame(element).map({ $0.width > 0 && $0.height > 0 }) == true || actions(element).contains(kAXPressAction) else {
+            try fail("focused_frame_unavailable", "The focused element has no frame and no AXPress action, so it cannot be clicked. Nothing was sent.")
+        }
+        var targets = state.targets
+        targets["focused"] = Target(element: element, role: textAttribute(element, kAXRoleAttribute), title: textAttribute(element, kAXTitleAttribute),
+                                    value: secure(element) ? "[REDACTED]" : textAttribute(element, kAXValueAttribute))
+        snapshots[state.id] = Snapshot(id: state.id, pid: state.pid, bundle: state.bundle, created: state.created, targets: targets,
+                                       windows: state.windows, interventionToken: state.interventionToken)
+        output["elementId"] = "focused"
+        return output
+    }
+
+    // MARK: Typing
+
+    /// Text value of an element when it is a string (numbers and other values do not count).
+    func stringValue(_ element: AXUIElement) -> String? { attribute(element, kAXValueAttribute) as? String }
+    func selectedRange(_ element: AXUIElement) -> CFRange? {
+        guard let value = attribute(element, kAXSelectedTextRangeAttribute), CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        var range = CFRange()
+        return AXValueGetValue(unsafeBitCast(value, to: AXValue.self), .cfRange, &range) ? range : nil
+    }
+    static func preview(_ text: String, limit: Int = 500) -> (text: String, truncated: Bool) {
+        (String(text.prefix(limit)), text.count > limit)
+    }
+    /// The differing middle of two strings, bounded, for error details.
+    static func difference(expected: String, actual: String) -> [String: Any] {
+        let e = Array(expected), a = Array(actual)
+        var prefix = 0
+        while prefix < min(e.count, a.count), e[prefix] == a[prefix] { prefix += 1 }
+        var suffix = 0
+        while suffix < min(e.count, a.count) - prefix, e[e.count - 1 - suffix] == a[a.count - 1 - suffix] { suffix += 1 }
+        return ["offset": prefix, "expected": String(String(e[prefix..<(e.count - suffix)]).prefix(200)),
+                "actual": String(String(a[prefix..<(a.count - suffix)]).prefix(200)), "expectedLength": e.count, "actualLength": a.count]
+    }
+    /// The overwrite guard: refuses a non-empty field unless `overwrite`, then selects all of it.
+    func prepareReplace(_ element: AXUIElement, overwrite: Bool) throws -> [String: Any] {
+        guard let value = stringValue(element), AXActionSupport.settable(element, kAXSelectedTextRangeAttribute) else {
+            try fail("replace_unsupported", "The focused element exposes no readable text value or settable selection, so its content can neither be checked nor selected. Nothing was typed; use insert mode or another element.")
+        }
+        let shown = Worker.preview(value)
+        let info: [String: Any] = ["previousText": shown.text, "previousLength": value.count, "previousTruncated": shown.truncated]
+        if !value.isEmpty, !overwrite {
+            throw Failure(code: "would_replace_content", message: "The field already contains \(value.count) characters. Nothing was typed. details.previousText has up to 500 of them; pass overwrite: true to replace the content, or use insert mode.", details: info)
+        }
+        var all = CFRange(location: 0, length: (value as NSString).length)
+        guard let selection = AXValueCreate(.cfRange, &all) else { try fail("range_failed", "Cannot construct the selection") }
+        try checkAction()
+        guard stringValue(element) == value else { try fail("content_changed", "The field changed while the replacement was prepared. Nothing was typed; observe again.") }
+        try axCheck(AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, selection), "select field content")
+        guard let now = selectedRange(element), now.location == 0, now.length == all.length else {
+            try fail("replace_selection_failed", "The field did not select its whole content. Nothing was typed; observe again.")
+        }
+        return info
+    }
+    /// macos_type_text / cua typeText with the new options. Returns nil when none is used, so the
+    /// existing route runs unchanged.
+    func typeTextAction(_ input: [String: Any], _ state: Snapshot, foreground: Bool) throws -> [String: Any]? {
+        let text = try string(input, "text")
+        let mode = input["mode"] as? String ?? "insert"
+        let route = input["textRoute"] as? String ?? "auto"
+        guard ["insert", "replace"].contains(mode) else { try fail("invalid_input", "mode must be insert or replace") }
+        guard ["auto", "accessibility", "keys"].contains(route) else { try fail("invalid_input", "textRoute must be auto, accessibility or keys") }
+        let protect = input["disableSubstitutions"] as? Bool == true
+        let focusedOnly = input["target"] as? String == "focused"
+        if mode == "insert", route == "auto", !protect, !focusedOnly {
+            try typeText(text, pid: state.pid, foreground: foreground)
+            return nil
+        }
+        let element: AXUIElement
+        if focusedOnly { element = try strictFocusedElement(state.pid) }
+        else {
+            guard let found = focusedElement(state.pid) else { try fail("no_text_focus", "Nothing in the app has keyboard focus, so typing would only play the alert sound. Nothing was typed; click or focus a text field first.") }
+            element = found
+        }
+        // Secure fields: refused before anything is read.
+        guard !secure(element) else { try fail("secure_field", "Text input into secure fields is not supported") }
+        var result: [String: Any] = [:]
+        if focusedOnly { result["focusedTarget"] = describeElement(element, state) }
+        if mode == "replace" { result["replaced"] = try prepareReplace(element, overwrite: input["overwrite"] as? Bool == true) }
+        let beforeValue = stringValue(element)
+        let beforeRange = selectedRange(element)
+        var substitutions: [String: Any] = [:]
+        var owner: SubstitutionSuspension?
+        if protect {
+            let (suspension, report) = try SubstitutionSuspension.begin(runningApplication(state.pid), check: checkAction)
+            owner = suspension
+            substitutions = report
+            if let pid = suspension?.pid { substitutions["ownerPid"] = Int(pid) }
+        }
+        // Every exit path restores (errors included); a crash is covered by the owner process.
+        var restored = false
+        func restore() {
+            guard let owner = owner, !restored else { return }
+            restored = true
+            substitutions["restoration"] = owner.finish()
+        }
+        defer { restore() }
+        let used: String
+        switch route {
+        case "keys":
+            try sendText(text, pid: state.pid); used = "keys"
+        case "accessibility":
+            guard try insertText(text, into: element) else {
+                try fail("ax_insert_unavailable", "The focused element does not accept Accessibility text insertion. Nothing was typed; use textRoute auto or keys.")
+            }
+            used = "accessibility"
+        default:
+            // Accessibility insertion is not subject to typing substitutions (measured), so it is
+            // also preferred in front when substitutions must not apply or content is replaced.
+            if !foreground || protect || mode == "replace", try insertText(text, into: element) { used = "accessibility" }
+            else { try sendText(text, pid: state.pid); used = "keys" }
+        }
+        var typing: [String: Any] = ["route": used, "mode": mode]
+        var mismatch: [String: Any]?
+        if protect || mode == "replace" {
+            // Keyboard substitutions run while the app handles the keys; give them time to land.
+            try hold(used == "keys" ? 500 : 80)
+            var expected: String?
+            if mode == "replace" { expected = text }
+            else if let value = beforeValue, let range = beforeRange, range.location >= 0, range.length >= 0, range.location + range.length <= (value as NSString).length {
+                expected = (value as NSString).replacingCharacters(in: NSRange(location: range.location, length: range.length), with: text)
+            }
+            if let expected = expected, let actual = stringValue(element) {
+                typing["verified"] = actual == expected
+                if actual != expected { mismatch = Worker.difference(expected: expected, actual: actual) }
+            } else {
+                typing["verified"] = false
+                typing["verification"] = "value_unreadable"
+            }
+        }
+        restore()
+        result["typing"] = typing
+        if protect { result["substitutions"] = substitutions }
+        if let mismatch = mismatch {
+            var details = result
+            details["difference"] = mismatch
+            if protect {
+                throw Failure(code: "substitutions_applied", message: "The text was typed, but the field now differs from the requested text (details.difference), so the app changed it while typing. Observe and correct it explicitly; do not replay.", details: details)
+            }
+            throw Failure(code: "replace_not_confirmed", message: "The field does not equal the requested text after the replacement (details.difference). Observe before deciding what to do; do not replay.", details: details)
+        }
+        return result
+    }
+    /// `target: "focused"` on press_key: keys still go to the app (which routes them to its focus);
+    /// the target only requires and reports an app-level focused element.
+    func pressKeyTarget(_ input: [String: Any], _ state: Snapshot) throws -> [String: Any]? {
+        guard input["target"] as? String == "focused" else { return nil }
+        return ["focusedTarget": describeElement(try strictFocusedElement(state.pid), state)]
+    }
+
+    // MARK: Drag paths
+
+    /// Raw `points` ([[x, y], ...]) without validation, for the blocker checks.
+    func rawDragPoints(_ input: [String: Any]) -> [CGPoint] {
+        (input["points"] as? [Any] ?? []).compactMap { item in
+            guard let pair = item as? [Any], pair.count == 2, let x = (pair[0] as? NSNumber)?.doubleValue, let y = (pair[1] as? NSNumber)?.doubleValue else { return nil }
+            return CGPoint(x: x, y: y)
+        }
+    }
+    /// The validated drag path: `points` (2-20) or x/y to to_x/to_y. Every point must lie inside an
+    /// observed window.
+    func dragPath(_ input: [String: Any], _ state: Snapshot) throws -> [CGPoint] {
+        guard let raw = input["points"], !(raw is NSNull) else { return [try point(input, state), try point(input, state, prefix: "to_")] }
+        guard input["x"] == nil, input["to_x"] == nil else { try fail("invalid_drag_path", "Supply points or x/y/to_x/to_y, not both") }
+        guard let items = raw as? [Any], (2...20).contains(items.count) else { try fail("invalid_drag_path", "points needs 2 to 20 [x, y] pairs") }
+        let path = rawDragPoints(input)
+        guard path.count == items.count, path.allSatisfy({ $0.x.isFinite && $0.y.isFinite }) else { try fail("invalid_drag_path", "Every point must be a pair of finite numbers") }
+        for (index, point) in path.enumerated() where !state.windows.contains(where: { $0.contains(point) }) {
+            throw Failure(code: "outside_app_window", message: "Drag point \(index) (\(Int(point.x)), \(Int(point.y))) lies outside the observed app windows. Nothing was sent.", details: ["index": index])
+        }
+        return path
+    }
+    /// Intermediate positions: 20 steps for a straight drag (unchanged), 10 per segment for a path.
+    func dragSteps(_ path: [CGPoint]) -> [CGPoint] {
+        let per = path.count == 2 ? 20 : 10
+        var steps: [CGPoint] = []
+        for (a, b) in zip(path, path.dropFirst()) where a != b {
+            for step in 1...per {
+                let t = CGFloat(step) / CGFloat(per)
+                steps.append(CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t))
+            }
+        }
+        return steps
+    }
+
+    // MARK: Hover
+
+    /// On-screen windows of the app at every layer (help tags and menus are not layer 0).
+    func screenWindows(_ pid: pid_t) -> [[String: Any]] {
+        (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []).filter {
+            ($0[kCGWindowOwnerPID as String] as? Int) == Int(pid)
+        }
+    }
+    func windowJSON(_ row: [String: Any]) -> [String: Any] {
+        ["windowId": row[kCGWindowNumber as String] ?? 0, "layer": row[kCGWindowLayer as String] ?? 0, "bounds": row[kCGWindowBounds as String] ?? [:]]
+    }
+    /// Text of an app window that appeared during hover (a help tag), from AX of the app only.
+    func appearedText(_ pid: pid_t, bounds: CGRect) -> [String: Any]? {
+        let root = AXUIElementCreateApplication(pid)
+        for element in AXActionSupport.children(root) {
+            guard let rect = frame(element), abs(rect.minX - bounds.minX) < 3, abs(rect.minY - bounds.minY) < 3 else { continue }
+            var texts: [String] = []
+            var budget = 50
+            func visit(_ item: AXUIElement, _ depth: Int) {
+                budget -= 1
+                guard budget > 0, depth < 6 else { return }
+                for name in [kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute] {
+                    let text = textAttribute(item, name)
+                    if !text.isEmpty, !secure(item), texts.count < 10 { texts.append(String(text.prefix(500))) }
+                }
+                for child in AXActionSupport.children(item) { visit(child, depth + 1) }
+            }
+            visit(element, 0)
+            return ["role": textAttribute(element, kAXRoleAttribute), "subrole": textAttribute(element, kAXSubroleAttribute), "text": texts]
+        }
+        return nil
+    }
+    func hoverAction(_ input: [String: Any], _ state: Snapshot) throws -> [String: Any] {
+        let point: CGPoint
+        if input["elementId"] != nil {
+            guard let rect = frame(try target(input, state)), rect.width > 0, rect.height > 0 else { try fail("element_frame_unavailable", "The element has no frame to hover. Nothing was sent.") }
+            point = CGPoint(x: rect.midX, y: rect.midY)
+            guard state.windows.contains(where: { $0.contains(point) }) else { try fail("outside_app_window", "The element's centre lies outside the observed app windows. Nothing was sent.") }
+        } else { point = try self.point(input, state) }
+        let windows = windowInfo(state.pid)
+        guard let window = modalAwareWindow(containing: point, in: windows), window["onScreen"] as? Bool == true else {
+            try fail("hover_window_not_visible", "The window at that point is not on screen (another Space, minimized or hidden), so nothing can be hovered there. Nothing was sent.")
+        }
+        let hold = min(max(input["durationMs"] as? Double ?? 1000, 0), 10000)
+        let before = Set(screenWindows(state.pid).compactMap { $0[kCGWindowNumber as String] as? Int })
+        // A short approach inside the window, so enter and move handlers both run; never the
+        // hardware pointer (per-process, window-routed events only).
+        let approach = (0...4).map { CGPoint(x: point.x - 8 + CGFloat($0) * 2, y: point.y) }.filter { windowContains(window, $0) }
+        for step in approach.isEmpty ? [point] : approach {
+            try mouse(step, type: .mouseMoved, button: .left, count: 0, pid: state.pid)
+            usleep(16_000)
+        }
+        try self.hold(hold)
+        let appeared = screenWindows(state.pid).filter { !before.contains($0[kCGWindowNumber as String] as? Int ?? -1) }.map { row -> [String: Any] in
+            var item = windowJSON(row)
+            if let bounds = (row[kCGWindowBounds as String] as? [String: Any]).flatMap({ CGRect(dictionaryRepresentation: $0 as CFDictionary) }),
+               let text = appearedText(state.pid, bounds: bounds) { item.merge(text) { a, _ in a } }
+            return item
+        }
+        return ["hover": ["point": ["x": point.x, "y": point.y], "windowId": window["windowId"] ?? 0, "heldMs": Int(hold), "appeared": appeared,
+                          "lingers": "The app keeps this hover state until another move; hover a neutral point to clear it."]]
+    }
+    func windowContains(_ window: [String: Any], _ point: CGPoint) -> Bool {
+        (window["bounds"] as? [String: Any]).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) }?.contains(point) ?? false
+    }
+
+    // MARK: Quit
+
+    static let unquittable: Set<String> = ["com.apple.finder", "com.apple.dock", "com.apple.systemuiserver", "com.apple.loginwindow",
+        "com.apple.WindowManager", "com.apple.controlcenter", "com.apple.notificationcenterui", "com.apple.Spotlight", "com.apple.TextInputMenuAgent"]
+    /// Native method `quit_app`: the app's own Quit command (⌘Q through its menu, in the background),
+    /// else a quit request; waits for termination and reports save prompts as blockers. Never
+    /// force-quits unless `force` is true.
+    func quitApp(_ input: [String: Any]) throws -> [String: Any] {
+        try requireAX()
+        let app = try resolve(string(input, "app"))
+        let pid = app.processIdentifier
+        let bundle = app.bundleIdentifier ?? ""
+        guard pid != getpid(), bundle != Bundle.main.bundleIdentifier else { try fail("cannot_quit_self", "macOS Computer Use cannot quit its own worker. Nothing was sent.") }
+        if (input["protectedPids"] as? [Any] ?? []).compactMap({ ($0 as? NSNumber)?.intValue }).contains(Int(pid)) {
+            try fail("cannot_quit_self", "\(app.localizedName ?? bundle) runs the agent that is calling this tool; quitting it would end the session. Nothing was sent.")
+        }
+        guard !Worker.unquittable.contains(bundle) else { try fail("app_protected", "\(app.localizedName ?? bundle) is part of the system UI and is not quit by computer use. Nothing was sent.") }
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier != pid else {
+            try fail("app_is_frontmost", "\(app.localizedName ?? bundle) is the app in front, which the user may be working in. Nothing was sent; ask the user before quitting it.")
+        }
+        let force = input["force"] as? Bool == true
+        let timeout = min(max((input["timeoutMs"] as? Double ?? 5000) / 1000, 0.5), 30)
+        try feedback.begin(app: app.localizedName ?? bundle, operation: "quitting", session: sessionID, pid: pid)
+        defer { feedback.finish() }
+        let frontBefore = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        snapshots = snapshots.filter { $0.value.pid != pid }
+        var report: [String: Any] = ["app": appJSON(app), "forced": force]
+        if force {
+            guard app.forceTerminate() else { try fail("quit_refused", "macOS refused to force-quit the app") }
+            report["method"] = "force_terminate"
+        } else {
+            switch try menuShortcut(["cmd", "q"], pid: pid) {
+            case .pressed(let path): report["method"] = "menu"; report["menuPath"] = path
+            default:
+                guard app.terminate() else { try fail("quit_refused", "The app has no enabled Quit command and macOS did not deliver a quit request. Nothing else was tried.") }
+                report["method"] = "terminate_request"
+            }
+            _ = takeMenuRoute()
+        }
+        let started = Date()
+        var blockedSince: Date?
+        while !app.isTerminated, Date().timeIntervalSince(started) < timeout {
+            try feedback.check()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+            // A save prompt that stays up means the app waits for the user: stop waiting early.
+            if !force, Date().timeIntervalSince(started) > 0.5, !app.isTerminated {
+                if appModalBlockers(pid, detailed: false, deadline: Date().addingTimeInterval(0.5)).contains(where: { $0.scope != "none" }) {
+                    blockedSince = blockedSince ?? Date()
+                    if Date().timeIntervalSince(blockedSince!) > 0.4 { break }
+                } else { blockedSince = nil }
+            }
+        }
+        report["elapsedMs"] = Int(Date().timeIntervalSince(started) * 1000)
+        report["frontmostChanged"] = NSWorkspace.shared.frontmostApplication?.processIdentifier != frontBefore
+        if app.isTerminated {
+            captures.stop(windowIds: Set(windowInfo(pid, cached: true).compactMap { $0["windowId"] as? Int }))
+            interventions.release(owner: sessionID, pid: pid)
+            let again = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).filter { !$0.isTerminated && $0.processIdentifier != pid }
+            report["status"] = "terminated"
+            if !bundle.isEmpty, let relaunched = again.first { report["relaunched"] = appJSON(relaunched) }
+            return report
+        }
+        let blockers = blockerList(target: app)
+        report["blockers"] = blockers
+        if !blockers.isEmpty {
+            throw Failure(code: "quit_blocked", message: "\(app.localizedName ?? bundle) is still running and shows \(blockers.count) dialog(s), such as a save prompt (details.blockers). Nothing was answered or forced. Answer the dialog through macos_observe includeBlockers, or ask the user; force: true discards unsaved work.", details: report)
+        }
+        throw Failure(code: "quit_timeout", message: "\(app.localizedName ?? bundle) did not quit within \(Int(timeout * 1000)) ms and shows no dialog. Observe it before deciding; force: true discards unsaved work.", details: report)
+    }
+
+    // MARK: Context menus
+
+    /// An open context menu of the app: an AXMenu child of the application element.
+    func openContextMenu(_ pid: pid_t) -> AXUIElement? {
+        AXActionSupport.children(AXUIElementCreateApplication(pid)).first { textAttribute($0, kAXRoleAttribute) == kAXMenuRole }
+    }
+    func menuItems(_ menu: AXUIElement, depth: Int = 0, budget: inout Int) -> [[String: Any]] {
+        var rows: [[String: Any]] = []
+        for item in AXActionSupport.children(menu) {
+            budget -= 1
+            guard budget > 0 else { break }
+            let title = textAttribute(item, kAXTitleAttribute)
+            var row: [String: Any] = ["title": String(title.prefix(300))]
+            if title.isEmpty { row["separator"] = true }
+            if let enabled = attribute(item, kAXEnabledAttribute) as? Bool { row["enabled"] = enabled }
+            if let submenu = AXActionSupport.children(item).first(where: { textAttribute($0, kAXRoleAttribute) == kAXMenuRole }), depth < 3 {
+                row["items"] = menuItems(submenu, depth: depth + 1, budget: &budget)
+            }
+            rows.append(row)
+        }
+        return rows
+    }
+    func contextMenuAction(_ input: [String: Any], _ state: Snapshot) throws -> [String: Any] {
+        let method = input["method"] as? String ?? "auto"
+        guard ["auto", "show_menu", "right_click"].contains(method) else { try fail("invalid_input", "method must be auto, show_menu or right_click") }
+        let path = (input["path"] as? [Any])?.compactMap { $0 as? String }
+        let element = input["elementId"] != nil ? try target(input, state) : nil
+        let showMenu = element.map { actions($0).contains("AXShowMenu") } ?? false
+        let useShowMenu = method == "show_menu" || (method == "auto" && showMenu)
+        if method == "show_menu", !showMenu { try fail("unsupported_action", "The element does not list AXShowMenu. Nothing was sent; use method right_click with a point inside it.") }
+        guard openContextMenu(state.pid) == nil else { try fail("context_menu_already_open", "The app already shows a menu. Nothing was sent; close it first (press_key escape) and observe again.") }
+        let frontBefore = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let pointerBefore = CGEvent(source: nil)?.location ?? .zero
+        let before = Set(screenWindows(state.pid).compactMap { $0[kCGWindowNumber as String] as? Int })
+        let opened = Date()
+        if useShowMenu, let element = element {
+            // The app may run the menu inside its AX handler; do not wait for that to return.
+            AXUIElementSetMessagingTimeout(element, 0.3)
+            try checkAction()
+            let code = AXUIElementPerformAction(element, "AXShowMenu" as CFString)
+            AXUIElementSetMessagingTimeout(element, 0)
+            if ![.success, .cannotComplete].contains(code) { try axCheck(code, "AXShowMenu") }
+        } else {
+            let point: CGPoint
+            if let element = element, let rect = frame(element) { point = CGPoint(x: rect.midX, y: rect.midY) } else { point = try self.point(input, state) }
+            try mouse(point, type: .rightMouseDown, button: .right, count: 1, pid: state.pid)
+            try? mouse(point, type: .rightMouseUp, button: .right, count: 1, pid: state.pid)
+        }
+        var menu: AXUIElement?
+        while menu == nil, Date().timeIntervalSince(opened) < 1.5 {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.03))
+            menu = openContextMenu(state.pid)
+        }
+        guard let open = menu else {
+            throw Failure(code: "context_menu_not_shown", message: "No context menu appeared within 1.5 s; the app ignores this request in the background or has no menu there. Observe before another action.",
+                          details: ["method": useShowMenu ? "show_menu" : "right_click", "frontmostChanged": NSWorkspace.shared.frontmostApplication?.processIdentifier != frontBefore])
+        }
+        let shownMs = Int(Date().timeIntervalSince(opened) * 1000)
+        let menuWindows = screenWindows(state.pid).filter { !before.contains($0[kCGWindowNumber as String] as? Int ?? -1) }.map(windowJSON)
+        var budget = 400
+        let items = menuItems(open, budget: &budget)
+        var chosen: [String]?
+        var closeError: String?
+        // Close in every path: choose the item, or cancel the menu.
+        do {
+            if let path = path, !path.isEmpty {
+                var level = open
+                var item: AXUIElement?
+                for (index, title) in path.enumerated() {
+                    let matches = AXActionSupport.children(level).filter { AXActionSupport.normalized(textAttribute($0, kAXTitleAttribute)) == AXActionSupport.normalized(title) }
+                    guard matches.count == 1, let found = matches.first else {
+                        throw Failure(code: matches.isEmpty ? "menu_item_not_found" : "ambiguous_menu_item", message: "Context menu item \"\(title)\" was \(matches.isEmpty ? "not found" : "ambiguous"); the menu was closed and nothing was chosen.", details: ["items": items])
+                    }
+                    if index < path.count - 1 {
+                        guard let submenu = AXActionSupport.children(found).first(where: { textAttribute($0, kAXRoleAttribute) == kAXMenuRole }) else {
+                            throw Failure(code: "menu_item_not_found", message: "\"\(title)\" has no submenu; the menu was closed and nothing was chosen.", details: ["items": items])
+                        }
+                        level = submenu
+                    } else { item = found }
+                }
+                guard let target = item, attribute(target, kAXEnabledAttribute) as? Bool != false else {
+                    throw Failure(code: "menu_item_disabled", message: "That context menu item is disabled; the menu was closed and nothing was chosen.", details: ["items": items])
+                }
+                try checkAction()
+                try axCheck(AXUIElementPerformAction(target, kAXPressAction as CFString), "choose context menu item")
+                chosen = path
+            }
+        } catch {
+            if openContextMenu(state.pid) != nil { _ = AXUIElementPerformAction(open, kAXCancelAction as CFString) }
+            throw error
+        }
+        let closeStart = Date()
+        while openContextMenu(state.pid) != nil, Date().timeIntervalSince(closeStart) < 1 {
+            if chosen == nil || Date().timeIntervalSince(closeStart) > 0.3 {
+                let code = AXUIElementPerformAction(open, kAXCancelAction as CFString)
+                if code != .success { closeError = "AXCancel error \(code.rawValue)" }
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        }
+        if openContextMenu(state.pid) != nil {
+            // Escape to the app ends menu tracking when AXCancel did not.
+            try? keyEvent(53, true, [], state.pid); try? keyEvent(53, false, [], state.pid)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        let closed = openContextMenu(state.pid) == nil
+        let pointerAfter = CGEvent(source: nil)?.location ?? .zero
+        let report: [String: Any] = ["method": useShowMenu ? "show_menu" : "right_click", "items": items, "chosen": chosen ?? NSNull(), "closed": closed,
+                                     "openMs": Int(Date().timeIntervalSince(opened) * 1000), "shownAfterMs": shownMs, "menuWindows": menuWindows,
+                                     "frontmostChanged": NSWorkspace.shared.frontmostApplication?.processIdentifier != frontBefore,
+                                     "pointerMoved": pointerAfter != pointerBefore, "closeError": closeError ?? NSNull()]
+        guard closed else {
+            throw Failure(code: "context_menu_stuck", message: "The context menu did not close; the app may stay in menu tracking. Observe it; ask the user if it stays open.", details: report)
+        }
+        return ["contextMenu": report]
+    }
+}
