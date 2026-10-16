@@ -6,6 +6,11 @@ import { registerAxActionTools } from "./ax-actions.js";
 import { actionOptions, registerBatchTool } from "./batch.js";
 import { registerBlockersTool } from "./blockers.js";
 import { endBrowserTask } from "./browser.js";
+import {
+  ConsentAwareWorker,
+  installConsent,
+  registerConsentTool,
+} from "./consent.js";
 import { leaseInput, registerLeaseVideoTools } from "./lease-video.js";
 import { NativeError } from "./native.js";
 import {
@@ -35,15 +40,18 @@ import { CuaRepl } from "./repl.js";
 import { trackResultShape } from "./result-shape.js";
 import { registerSystemUITools } from "./system-ui.js";
 import { registerTopologyTools } from "./topology-tools.js";
-import { registerWaitTool, WaitAwareWorker } from "./waits.js";
+import { registerWaitTool } from "./waits.js";
 
-const worker = new WaitAwareWorker();
+const worker = new ConsentAwareWorker();
 const runtime = new CuaRepl(worker);
 const server = new McpServer({ name: "macos-computer-use", version: "0.1.0" });
 // Before any registration: results take the shape the client can use (structuredContent and
 // inline images per client), and tools outside MACOS_COMPUTER_USE_TOOL_PROFILE are removed.
 trackResultShape(server);
 const applyToolProfile = trackToolProfile(server);
+// Installed last, so its wrapper is outermost at registration and runs inside the shaping:
+// consent context and data labels apply to the raw result before it is shaped per client.
+installConsent(server, worker, runtime);
 const outputSchema = z.object({
   ok: z.boolean(),
   data: z.record(z.string(), z.unknown()).optional(),
@@ -203,6 +211,7 @@ server.registerTool(
   (args) => invoke("list_apps", args),
 );
 registerSystemUITools(server, invoke);
+registerConsentTool(server, invoke);
 
 server.registerTool(
   "macos_observe",

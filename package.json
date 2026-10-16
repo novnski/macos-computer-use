@@ -39,7 +39,8 @@
     "e2e:doctor": "bun e2e/doctor.ts",
     "release": "bun scripts/release.ts",
     "e2e:perception": "bun e2e/perception.ts",
-    "e2e:native-actions": "bun e2e/native-actions.ts"
+    "e2e:native-actions": "bun e2e/native-actions.ts",
+    "e2e:consent": "bun e2e/consent.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/client": "^2.3.1",

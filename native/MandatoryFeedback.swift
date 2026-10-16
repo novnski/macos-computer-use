@@ -61,6 +61,7 @@ extension Worker {
     func handle(_ input: [String: Any]) throws -> [String: Any] {
         let method = try string(input, "method")
         if MandatoryFeedback.passive.contains(method) { return try dispatch(input) }
+        try Consent.shared.authorize(self, input)
         ConsentKeepAlive.cancelExit()
         if MandatoryFeedback.selfReporting.contains(method) { return try dispatch(input) }
         let target = feedbackTarget(method, input)

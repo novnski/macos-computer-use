@@ -191,6 +191,7 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
         setup.image = symbol("checklist")
         menu.addItem(setup)
         menu.addItem(ForegroundPolicy.shared.makeMenuItem())
+        menu.addItem(ConsentApps.shared.makeMenuItem())
         item.menu = menu
         item.button?.setAccessibilityTitle("macOS Computer Use")
         item.isVisible = false
