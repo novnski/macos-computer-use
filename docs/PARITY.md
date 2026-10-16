@@ -217,6 +217,11 @@ services are not advertised as portable implementations.
   key window, so commands that act on its focused content (Copy, Paste, Undo) stay
   disabled; no tested public route enables them without activation. These requests
   fail explicitly.
+- Typing safeguards, `target: "focused"`, drag paths, hover, background context menus and
+  quitting are covered by [native actions](features/native-actions.md). Substitution
+  suspension writes only the target app's own preference domain (never the global one), so it
+  cannot reach sandboxed apps or text views that already exist; Accessibility insertion and
+  read-back verification are the guarantee there.
 - `AXManualAccessibility` is set so Electron apps expose their accessibility tree; this
   follows Electron's documented switch and is not yet verified against a real Electron app.
 - Pixel-identical proprietary artwork and original transition timings are not

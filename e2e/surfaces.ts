@@ -101,6 +101,9 @@ const context = await chromium.launchPersistentContext(
     headless: !foregroundTests,
     viewport: null,
     args: [
+      // Keep Chrome off the user's login keychain (no Safe Storage password prompt).
+      "--use-mock-keychain",
+      "--password-store=basic",
       `--disable-extensions-except=${resolve(root, "dist/extension")}`,
       `--load-extension=${resolve(root, "dist/extension")}`,
     ],

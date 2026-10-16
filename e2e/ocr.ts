@@ -965,9 +965,10 @@ try {
     (await readState(fixtureStatePath)).clicks.length === clicksBeforeMove,
   );
 
-  // 9. cua binding: readText() returns screenshot pixels; click(textId) hits the drawn button.
+  // 9. cua binding: readText() returns screenshot pixels (the scaled size getScreenshot returns,
+  // docs/features/perception-budget.md); click(textId) hits the drawn button.
   const js = await call("js", {
-    code: `var ocrApp = await cua.getApp(${JSON.stringify(app)}); var read; for (let i = 0; i < 4 && !read; i++) { try { read = await ocrApp.readText({emit:false}); } catch (e) { if (i === 3 || !/observation_changed|observation_incomplete/.test(String(e))) throw e; await new Promise((r) => setTimeout(r, 400)); } } var line = read.lines.find((l) => l.text === "Reject Order"); await ocrApp.click(line.id); nodeRepl.write(JSON.stringify({id: line.id, center: line.center, bounds: line.bounds, space: read.coordinateSpace, lines: read.lines.length}));`,
+    code: `var ocrApp = await cua.getApp(${JSON.stringify(app)}); var read; for (let i = 0; i < 4 && !read; i++) { try { read = await ocrApp.readText({emit:false}); } catch (e) { if (i === 3 || !/observation_changed|observation_incomplete/.test(String(e))) throw e; await new Promise((r) => setTimeout(r, 400)); } } var line = read.lines.find((l) => l.text === "Reject Order"); await ocrApp.click(line.id); var shot = Buffer.from(await ocrApp.getScreenshot({emit:false})); nodeRepl.write(JSON.stringify({id: line.id, center: line.center, bounds: line.bounds, space: read.coordinateSpace, lines: read.lines.length, imageWidth: shot.readUInt32BE(16)}));`,
   });
   const jsText = js.result.content
     .filter((entry) => entry.type === "text")
@@ -976,6 +977,7 @@ try {
   const jsLine = JSON.parse(jsText.match(/\{"id".*\}/)?.[0] ?? "{}") as {
     center?: [number, number];
     space?: string;
+    imageWidth?: number;
   };
   fixture = await until(
     () => readState(fixtureStatePath),
@@ -986,13 +988,14 @@ try {
   const movedReject = rejectRect
     ? { ...rejectRect, x: rejectRect.x + 30, y: rejectRect.y + 24 }
     : undefined;
-  const scale = fixture.windowScale;
-  const cuaExpected = jsLine.center
-    ? {
-        x: fixture.window.x + jsLine.center[0] / scale,
-        y: fixture.window.y + jsLine.center[1] / scale,
-      }
-    : undefined;
+  const scale = (jsLine.imageWidth ?? 0) / fixture.window.width;
+  const cuaExpected =
+    jsLine.center && scale > 0
+      ? {
+          x: fixture.window.x + jsLine.center[0] / scale,
+          y: fixture.window.y + jsLine.center[1] / scale,
+        }
+      : undefined;
   summary.cuaClick = {
     line: jsLine,
     received: cuaHit,

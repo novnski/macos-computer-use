@@ -14,6 +14,7 @@ import {
 } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod/v4";
+import { batchBudget } from "./batch.js";
 import { nativeRequestTimeout } from "./native.js";
 
 // Executor's short-lived stdio clients use this bridge. Each opaque session ID
@@ -35,6 +36,22 @@ type Packet = {
   session_id?: string;
   name?: string;
   args?: Record<string, unknown>;
+  /** open: the outer MCP client's name, shown in consent prompts. */
+  client?: string;
+};
+/**
+ * Lines the daemon may send before its reply while a call runs, and the proxy's answers: a consent
+ * elicitation from the session's server, relayed to the outer client, and progress that keeps
+ * every timeout alive while the user answers a consent prompt (docs/features/consent.md, item 25).
+ */
+type Interim =
+  | { elicit: { id: number; params: Record<string, unknown> } }
+  | { progress: { progress: number; message?: string } };
+type CallChannel = {
+  elicit(params: Record<string, unknown>): Promise<Record<string, unknown>>;
+  progress(value: { progress: number; message?: string }): void;
+  /** Aborted when the requesting client disconnects: cancels a running call (MCP cancellation). */
+  signal?: AbortSignal;
 };
 type Reply = { ok: true; data: unknown } | { ok: false; error: string };
 const message = (error: unknown) =>
@@ -43,6 +60,8 @@ const textResult = (value: unknown): CallToolResult => ({
   content: [{ type: "text", text: JSON.stringify(value) }],
 });
 function toolTimeout(name: string, args: Record<string, unknown> = {}) {
+  if (name === "macos_batch")
+    return nativeRequestTimeout({ timeoutMs: batchBudget(args) });
   return name === "js"
     ? typeof args.timeout_ms === "number" &&
       Number.isFinite(args.timeout_ms) &&
@@ -73,24 +92,25 @@ async function privateDirectory() {
     );
 }
 
-function receive(socket: Socket, onPacket: (value: unknown) => void) {
+/** Every newline-terminated JSON value on the socket, each bounded like a packet. */
+function lines(socket: Socket, onValue: (value: unknown) => void) {
   let buffer = "";
-  let received = false;
   socket.setEncoding("utf8");
   socket.on("data", (chunk: string) => {
-    if (received) return;
     buffer += chunk;
     if (Buffer.byteLength(buffer) > maxBytes) {
       socket.destroy(new Error("Gateway message exceeds 32 MiB"));
       return;
     }
-    const end = buffer.indexOf("\n");
-    if (end < 0) return;
-    received = true;
-    try {
-      onPacket(JSON.parse(buffer.slice(0, end)));
-    } catch (error) {
-      socket.destroy(new Error(message(error)));
+    for (let end = buffer.indexOf("\n"); end >= 0; end = buffer.indexOf("\n")) {
+      const line = buffer.slice(0, end);
+      buffer = buffer.slice(end + 1);
+      try {
+        onValue(JSON.parse(line));
+      } catch (error) {
+        socket.destroy(new Error(message(error)));
+        return;
+      }
     }
   });
 }
@@ -99,6 +119,7 @@ function rpc(
   packet: Packet,
   timeout = 40000,
   signal?: AbortSignal,
+  channel?: CallChannel,
 ): Promise<unknown> {
   return new Promise((accept, reject) => {
     const socket = createConnection(socketPath);
@@ -111,18 +132,47 @@ function rpc(
       );
     signal?.addEventListener("abort", abort, { once: true });
     let answered = false;
-    const timer = setTimeout(
-      () => {
-        socket.destroy(
-          new Error(
-            "Gateway timed out; action outcome unknown. Do not replay.",
-          ),
-        );
-      },
-      Math.min(timeout, 2 ** 31 - 1),
-    );
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // Progress (a consent prompt waiting for the user) restarts the timeout.
+    const arm = () => {
+      clearTimeout(timer);
+      timer = setTimeout(
+        () => {
+          socket.destroy(
+            new Error(
+              "Gateway timed out; action outcome unknown. Do not replay.",
+            ),
+          );
+        },
+        Math.min(timeout, 2 ** 31 - 1),
+      );
+    };
+    arm();
     socket.once("connect", () => socket.write(`${JSON.stringify(packet)}\n`));
-    receive(socket, (value) => {
+    lines(socket, (value) => {
+      if (answered) return;
+      const interim = value as Partial<{
+        elicit: { id: number; params: Record<string, unknown> };
+        progress: { progress: number; message?: string };
+      }>;
+      if (interim.progress) {
+        arm();
+        channel?.progress(interim.progress);
+        return;
+      }
+      if (interim.elicit) {
+        arm();
+        const { id, params } = interim.elicit;
+        void (channel?.elicit(params) ?? Promise.resolve({ action: "cancel" }))
+          .catch(() => ({ action: "cancel" }))
+          .then((result) => {
+            if (!socket.destroyed)
+              socket.write(
+                `${JSON.stringify({ elicitResult: { id, result } })}\n`,
+              );
+          });
+        return;
+      }
       const reply = value as Reply;
       answered = true;
       socket.destroy();
@@ -244,12 +294,28 @@ async function daemon() {
     active: number;
     lastUsed: number;
     dead: boolean;
+    /** The proxy serving this session's current call: consent elicitation and progress go there. */
+    channel?: CallChannel;
   };
   const sessions = new Map<string, Session>();
-  const createClient = async () => {
-    const client = new Client({
-      name: "macos-computer-use-gateway",
-      version: "1",
+  const createClient = async (outer?: string, session?: Session) => {
+    const client = new Client(
+      {
+        name: outer
+          ? `${outer.slice(0, 60)} via macos-computer-use-gateway`
+          : "macos-computer-use-gateway",
+        version: "1",
+      },
+      { capabilities: { elicitation: { form: {} } } },
+    );
+    // The session's server asks for consent through elicitation; the current call's proxy asks
+    // the outer client, or the relay declines to answer and the worker's own prompt decides.
+    client.setRequestHandler("elicitation/create", async (request) => {
+      const channel = session?.channel;
+      if (!channel) return { action: "cancel" as const };
+      return (await channel.elicit(
+        request.params as Record<string, unknown>,
+      )) as { action: "cancel" };
     });
     const transport = new StdioClientTransport({
       command: node,
@@ -280,6 +346,7 @@ async function daemon() {
   const dispatch = async (
     packet: Packet,
     connected: () => boolean,
+    channel?: CallChannel,
   ): Promise<unknown> => {
     if (stopping) throw new Error("Gateway is stopping; no action dispatched");
     if (packet.op === "status")
@@ -304,7 +371,7 @@ async function daemon() {
       } as Session;
       sessions.set(id, session);
       try {
-        Object.assign(session, await createClient());
+        Object.assign(session, await createClient(packet.client, session));
         session.client.onclose = () => {
           session.dead = true;
         };
@@ -351,10 +418,22 @@ async function daemon() {
           "session_lost: runtime exited; do not replay. Close this session and open a new one.",
         );
       const timeout = toolTimeout(packet.name as string, packet.args) + 5000;
-      return session.client.callTool(
-        { name: packet.name as string, arguments: packet.args ?? {} },
-        { timeout: Math.min(timeout, 2 ** 31 - 1) },
-      );
+      session.channel = channel;
+      try {
+        return await session.client.callTool(
+          { name: packet.name as string, arguments: packet.args ?? {} },
+          {
+            timeout: Math.min(timeout, 2 ** 31 - 1),
+            // A client that went away cancels the running call; it is never replayed.
+            signal: channel?.signal,
+            // A consent prompt sends progress while it waits for the user.
+            resetTimeoutOnProgress: true,
+            onprogress: (progress) => channel?.progress(progress),
+          },
+        );
+      } finally {
+        if (session.channel === channel) session.channel = undefined;
+      }
     });
     session.queue = action.catch(() => {});
     try {
@@ -367,11 +446,47 @@ async function daemon() {
   const server = createServer((socket) => {
     socket.on("error", () => {});
     socket.setTimeout(10000, () => socket.destroy());
-    receive(socket, (raw) => {
+    let packet: Packet | undefined;
+    let nextElicit = 0;
+    const answers = new Map<number, (value: Record<string, unknown>) => void>();
+    // Closing after the answer was sent aborts a call that already finished, which is a no-op.
+    const disconnected = new AbortController();
+    socket.once("close", () => disconnected.abort());
+    const send = (value: Interim) => {
+      if (!socket.destroyed) socket.write(`${JSON.stringify(value)}\n`);
+    };
+    const channel: CallChannel = {
+      elicit: (params) =>
+        new Promise((resolve) => {
+          if (socket.destroyed) return resolve({ action: "cancel" });
+          const id = ++nextElicit;
+          answers.set(id, resolve);
+          socket.once("close", () => resolve({ action: "cancel" }));
+          send({ elicit: { id, params } });
+        }),
+      progress: (value) =>
+        send({
+          progress: { progress: value.progress, message: value.message },
+        }),
+      signal: disconnected.signal,
+    };
+    lines(socket, (raw) => {
+      if (packet) {
+        const answer = (
+          raw as { elicitResult?: { id: number; result: unknown } }
+        ).elicitResult;
+        const resolve = answer && answers.get(answer.id);
+        if (answer && resolve) {
+          answers.delete(answer.id);
+          resolve(answer.result as Record<string, unknown>);
+        }
+        return;
+      }
       socket.setTimeout(0);
-      const packet = raw as Packet;
+      packet = raw as Packet;
+      const request = packet;
       void Promise.resolve()
-        .then(() => dispatch(packet, () => !socket.destroyed))
+        .then(() => dispatch(request, () => !socket.destroyed, channel))
         .then(
           (data) => socket.end(`${JSON.stringify({ ok: true, data })}\n`),
           (error) =>
@@ -449,7 +564,13 @@ async function proxy() {
       },
     },
     async (_args, context) =>
-      textResult(await rpc({ op: "open" }, 40000, context.mcpReq.signal)),
+      textResult(
+        await rpc(
+          { op: "open", client: server.server.getClientVersion()?.name },
+          40000,
+          context.mcpReq.signal,
+        ),
+      ),
   );
   server.registerTool(
     "session_close",
@@ -495,6 +616,7 @@ async function proxy() {
       async (args, context) => {
         const { session_id, ...input } = args;
         const timeout = toolTimeout(tool.name, input) + 10000;
+        const progressToken = context.mcpReq._meta?.progressToken;
         return (await rpc(
           {
             op: "call",
@@ -504,6 +626,28 @@ async function proxy() {
           },
           timeout,
           context.mcpReq.signal,
+          {
+            // Consent: ask the outer client when it supports elicitation; otherwise decline to
+            // answer, and the worker's own prompt decides.
+            elicit: async (params) =>
+              server.server.getClientCapabilities()?.elicitation
+                ? ((await context.mcpReq.elicitInput(
+                    params as unknown as Parameters<
+                      typeof context.mcpReq.elicitInput
+                    >[0],
+                    { signal: context.mcpReq.signal, timeout: 10 * 60 * 1000 },
+                  )) as unknown as Record<string, unknown>)
+                : { action: "cancel" },
+            progress: (value) => {
+              if (progressToken !== undefined)
+                void context.mcpReq
+                  .notify({
+                    method: "notifications/progress",
+                    params: { progressToken, ...value },
+                  })
+                  .catch(() => {});
+            },
+          },
         )) as CallToolResult;
       },
     );

@@ -18,29 +18,21 @@ export const textOptions = {
     .array(z.string().min(1).max(32))
     .max(16)
     .optional()
-    .describe(
-      'Language hints such as "en-US" or "de"; omitted detects automatically (accurate). Unsupported hints are refused with the supported list.',
-    ),
+    .describe('Hints such as "en-US"; omitted detects automatically.'),
   languageCorrection: z
     .boolean()
     .default(true)
     .describe("Disable for codes, IDs and other non-dictionary text."),
   minConfidence: z.number().min(0).max(1).default(0),
-  region: rect
-    .optional()
-    .describe(
-      "Crop to this rectangle in screen points (the macos_click space) inside the window.",
-    ),
+  region: rect.optional().describe("Crop to this screen-point rectangle."),
   includeWords: z
     .boolean()
     .default(false)
-    .describe("Also return word boxes with clickable ids <lineId>.<n>."),
+    .describe("Also return word boxes with ids <lineId>.<n>."),
   structure: z
     .boolean()
     .default(false)
-    .describe(
-      "macOS 26+: paragraphs, lists and tables via RecognizeDocumentsRequest; otherwise reported unavailable with flat lines.",
-    ),
+    .describe("macOS 26+: paragraphs, lists and tables."),
   maxLines: z.number().int().min(1).max(2000).default(300),
   maxChars: z.number().int().min(1).max(200000).default(20000),
   minTextHeight: z
@@ -55,7 +47,7 @@ export const textOptions = {
 export const textOptionsSchema = z.object(textOptions);
 
 export const textIdDescription =
-  "Text id (t…, or t….n for a word) from macos_read_text or macos_observe text:'ocr' with the same observationId; clicks the centre of that recognized text after checking the window geometry is unchanged.";
+  "Line or word id from macos_read_text or macos_observe text 'ocr' with the same observationId; clicks its centre if the window geometry is unchanged.";
 
 type Invoke = (
   method: string,
@@ -84,7 +76,7 @@ export function registerTextTools(
     {
       title: "Read text in an app window (on-device OCR)",
       description:
-        "Recognize text in one app window with on-device Vision OCR, for canvas apps, remote desktops, PDFs and images that expose no accessibility text. Uses the same validated window capture as macos_observe includeScreenshot (Screen Recording and Accessibility required) and returns lines with confidence and bounds in screen points (the macos_click x/y space), plus an observationId. Pass that observationId with a line's textId to macos_click. No pixels are returned and nothing leaves the Mac. OCR can misread: verify effects with a fresh read.",
+        "On-device Vision OCR of one app window, for canvas apps, remote desktops, PDFs and images without accessibility text. Uses the validated capture of macos_observe includeScreenshot and returns lines with confidence and screen-point bounds plus an observationId; pass it with a line's textId to macos_click. No pixels are returned; nothing leaves the Mac. OCR can misread: verify with a fresh read.",
       inputSchema: z.object({
         app: shared.app,
         windowId: z.number().int().positive().optional(),

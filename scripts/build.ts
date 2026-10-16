@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+  chmod,
   copyFile,
   mkdir,
   readdir,
@@ -166,6 +167,7 @@ const result = await Bun.build({
     resolve(root, "src/repl-worker.ts"),
     resolve(root, "src/service-worker.ts"),
     resolve(root, "src/browser-host.ts"),
+    resolve(root, "src/cli.ts"),
   ],
   outdir: resolve(root, "dist"),
   target: "node",
@@ -181,6 +183,7 @@ const result = await Bun.build({
   sourcemap: "external",
 });
 if (!result.success) throw new Error(result.logs.join("\n"));
+await chmod(resolve(root, "dist/cli.js"), 0o755);
 const extension = await Bun.build({
   entrypoints: [
     resolve(root, "extension/background.ts"),

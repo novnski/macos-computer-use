@@ -1,0 +1,360 @@
+// Fixture for e2e/native-actions.ts (docs/features/native-actions.md): AppKit text views and
+// fields, a WKWebView with a textarea and an editable div, a secure field, hover targets with each
+// AppKit tracking-area activation and a tool tip, a drag pad, a context-menu view, a focusable
+// canvas without text APIs, and a quit role with an unsaved-changes prompt.
+// Usage: native-actions-fixture <state.json> [main|quit-clean|quit-dirty]; commands in <state.json>.cmd.
+// It never activates itself; the test launches it with `open -g -n`.
+import AppKit
+import WebKit
+
+let statePath = CommandLine.arguments.dropFirst().first ?? ""
+let role = CommandLine.arguments.dropFirst(2).first ?? "main"
+let started = Date()
+func now() -> Double { (Date().timeIntervalSince(started) * 1000).rounded() }
+var events: [[String: Any]] = []
+func record(_ kind: String, _ extra: [String: Any] = [:]) {
+    var event = extra
+    event["kind"] = kind; event["t"] = now(); event["active"] = NSApp.isActive
+    event["keyWindow"] = NSApp.keyWindow != nil
+    events.append(event)
+    events = Array(events.suffix(400))
+}
+func screenPoint(_ view: NSView, _ event: NSEvent) -> [String: Double] {
+    guard let window = view.window else { return [:] }
+    let point = window.convertPoint(toScreen: event.locationInWindow)
+    let height = NSScreen.screens.first?.frame.height ?? 0
+    return ["x": Double(point.x), "y": Double(height - point.y)]
+}
+
+/// Records every pointer event the window receives, so a test can tell undelivered events from
+/// events AppKit delivered but did not dispatch to a view (tracking areas).
+final class RecordingWindow: NSWindow {
+    override func sendEvent(_ event: NSEvent) {
+        let kinds: [NSEvent.EventType: String] = [.mouseMoved: "moved", .leftMouseDown: "down", .leftMouseUp: "up", .leftMouseDragged: "dragged",
+                                                  .rightMouseDown: "right_down", .rightMouseUp: "right_up", .mouseEntered: "entered", .mouseExited: "exited"]
+        if let kind = kinds[event.type] {
+            let point = convertPoint(toScreen: event.locationInWindow)
+            record("window_event", ["type": kind, "x": Double(point.x), "y": Double((NSScreen.screens.first?.frame.height ?? 0) - point.y)])
+        }
+        super.sendEvent(event)
+    }
+}
+
+/// Records tracking-area enter/move/exit for one activation option.
+final class HoverView: NSView {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    let name: String
+    let options: NSTrackingArea.Options
+    init(frame: NSRect, name: String, options: NSTrackingArea.Options) {
+        self.name = name; self.options = options
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.systemTeal.withAlphaComponent(0.25).cgColor
+    }
+    required init?(coder: NSCoder) { nil }
+    override func updateTrackingAreas() {
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .mouseMoved, options], owner: self, userInfo: nil))
+        super.updateTrackingAreas()
+    }
+    override func mouseEntered(with event: NSEvent) { record("hover_enter", ["view": name]) }
+    override func mouseMoved(with event: NSEvent) { record("hover_move", ["view": name]) }
+    override func mouseExited(with event: NSEvent) { record("hover_exit", ["view": name]) }
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .group }
+    override func accessibilityLabel() -> String? { name }
+}
+
+/// Records the drag path in screen coordinates (top-left origin, like the worker's points).
+final class DragPad: NSView {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { record("drag_down", screenPoint(self, event)) }
+    override func mouseDragged(with event: NSEvent) { record("drag_move", screenPoint(self, event)) }
+    override func mouseUp(with event: NSEvent) { record("drag_up", screenPoint(self, event)) }
+    override func rightMouseDown(with event: NSEvent) { record("right_down"); super.rightMouseDown(with: event) }
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .group }
+    override func accessibilityLabel() -> String? { "Drag pad" }
+    override func draw(_ dirtyRect: NSRect) { NSColor.systemYellow.withAlphaComponent(0.3).setFill(); bounds.fill() }
+}
+
+/// A view with a context menu (and AppKit's default AXShowMenu for views with a menu).
+final class MenuTarget: NSView, NSMenuDelegate {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        let menu = NSMenu(title: "Context")
+        menu.delegate = self
+        for title in ["Alpha", "Beta"] { menu.addItem(withTitle: title, action: #selector(choose(_:)), keyEquivalent: "").target = self }
+        let more = NSMenuItem(title: "More", action: nil, keyEquivalent: "")
+        let submenu = NSMenu(title: "More")
+        submenu.addItem(withTitle: "Gamma", action: #selector(choose(_:)), keyEquivalent: "").target = self
+        more.submenu = submenu
+        menu.addItem(more)
+        let disabled = NSMenuItem(title: "Disabled", action: nil, keyEquivalent: "")
+        disabled.isEnabled = false
+        menu.autoenablesItems = false
+        menu.addItem(disabled)
+        self.menu = menu
+    }
+    required init?(coder: NSCoder) { nil }
+    @objc func choose(_ sender: NSMenuItem) { record("menu_choose", ["item": sender.title]) }
+    func menuWillOpen(_ menu: NSMenu) { record("menu_open") }
+    func menuDidClose(_ menu: NSMenu) { record("menu_close") }
+    override func rightMouseDown(with event: NSEvent) { record("menu_right_down"); super.rightMouseDown(with: event) }
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .group }
+    override func accessibilityLabel() -> String? { "Context target" }
+    override func draw(_ dirtyRect: NSRect) { NSColor.systemPink.withAlphaComponent(0.3).setFill(); bounds.fill() }
+}
+
+/// A focusable canvas without text APIs (like a slide or page canvas): keys and presses only.
+final class Canvas: NSView {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    var keys = ""
+    override var acceptsFirstResponder: Bool { true }
+    override func keyDown(with event: NSEvent) { keys += event.characters ?? ""; record("canvas_key", ["characters": event.characters ?? ""]) }
+    override func mouseDown(with event: NSEvent) { record("canvas_click", screenPoint(self, event)) }
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { NSAccessibility.Role(rawValue: "AXLayoutArea") }
+    override func accessibilityLabel() -> String? { "Canvas" }
+    override func accessibilityPerformPress() -> Bool { record("canvas_press"); return true }
+    override func draw(_ dirtyRect: NSRect) { NSColor.systemGray.withAlphaComponent(0.2).setFill(); bounds.fill() }
+}
+
+/// Stalls the main thread once on the next insertion, by whichever path it arrives, so a test can
+/// kill the worker while an Accessibility insert is in flight.
+var stallNextInsertMs = 0
+func stallIfRequested(_ path: String) {
+    guard stallNextInsertMs > 0 else { return }
+    let ms = stallNextInsertMs
+    stallNextInsertMs = 0
+    record("stall", ["ms": ms, "path": path])
+    usleep(useconds_t(ms * 1000))
+}
+final class FixtureTextView: NSTextView {
+    override func setAccessibilitySelectedText(_ text: String?) { stallIfRequested("ax_selected_text"); super.setAccessibilitySelectedText(text) }
+    override func setAccessibilityValue(_ value: Any?) { stallIfRequested("ax_value"); super.setAccessibilityValue(value) }
+    override func insertText(_ string: Any, replacementRange: NSRange) { stallIfRequested("insert_text"); super.insertText(string, replacementRange: replacementRange) }
+}
+
+final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScriptMessageHandler, WKNavigationDelegate {
+    var window: NSWindow!
+    var followView: NSTextView!
+    var explicitView: NSTextView!
+    let field = NSTextField(string: "")
+    let prefilled = NSTextField(string: "Keep this text")
+    let secureField = NSSecureTextField(string: "hunter2")
+    let canvas = Canvas(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
+    var web: WKWebView!
+    var webState: [String: Any] = [:]
+    var dirty = role == "quit-dirty"
+    var alertShown = false
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        buildMenu()
+        // Fixture-only text replacement entry, so Text Replacement can be measured without
+        // touching the user's own replacements (NSSpellChecker SPI found in AppKit; test only).
+        let checker = NSSpellChecker.shared
+        let selector = NSSelectorFromString("setAdditionalTextReplacementsDictionary:")
+        if checker.responds(to: selector) { checker.perform(selector, with: ["zqx": "zebra quartz"]) }
+        let area = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1400, height: 900)
+        if role != "main" {
+            window = NSWindow(contentRect: NSRect(x: area.minX + 120, y: area.minY + 120, width: 360, height: 160), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            window.title = role == "quit-dirty" ? "Unsaved Document" : "Quit Fixture"
+            window.isReleasedWhenClosed = false
+            window.makeKeyAndOrderFront(nil)
+            startTimer()
+            return
+        }
+        window = RecordingWindow(contentRect: NSRect(x: area.minX + 40, y: max(area.minY, area.maxY - 720 - 40), width: 1000, height: 720), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window.title = "Native Actions Fixture"
+        window.isReleasedWhenClosed = false
+        let content = window.contentView!
+
+        // Text views: one following the app's defaults at creation, one with flags set in code.
+        followView = textView(name: "AppKit text view", frame: NSRect(x: 20, y: 600, width: 300, height: 90), content: content)
+        explicitView = textView(name: "AppKit explicit view", frame: NSRect(x: 340, y: 600, width: 300, height: 90), content: content)
+        explicitView.isAutomaticQuoteSubstitutionEnabled = true
+        explicitView.isAutomaticDashSubstitutionEnabled = true
+        explicitView.isAutomaticTextReplacementEnabled = true
+        explicitView.isAutomaticSpellingCorrectionEnabled = true
+        explicitView.isContinuousSpellCheckingEnabled = true
+        for (item, name, y) in [(field, "AppKit text field", 560.0), (prefilled, "Prefilled field", 525.0)] {
+            item.frame = NSRect(x: 20, y: y, width: 300, height: 26)
+            item.setAccessibilityLabel(name)
+            content.addSubview(item)
+        }
+        secureField.frame = NSRect(x: 340, y: 560, width: 300, height: 26)
+        secureField.setAccessibilityLabel("Secret field")
+        content.addSubview(secureField)
+        canvas.frame = NSRect(x: 340, y: 470, width: 300, height: 80)
+        content.addSubview(canvas)
+
+        // Hover targets: each AppKit tracking-area activation, and a tool tip.
+        for (index, item) in [("Hover always", NSTrackingArea.Options.activeAlways), ("Hover active app", .activeInActiveApp), ("Hover key window", .activeInKeyWindow)].enumerated() {
+            content.addSubview(HoverView(frame: NSRect(x: 20 + CGFloat(index) * 105, y: 400, width: 95, height: 50), name: item.0, options: item.1))
+        }
+        let tip = NSButton(title: "Tool tip button", target: nil, action: nil)
+        tip.frame = NSRect(x: 340, y: 410, width: 160, height: 30)
+        tip.toolTip = "Fixture tool tip text"
+        content.addSubview(tip)
+
+        let pad = DragPad(frame: NSRect(x: 20, y: 200, width: 300, height: 180))
+        content.addSubview(pad)
+        content.addSubview(MenuTarget(frame: NSRect(x: 340, y: 300, width: 300, height: 80)))
+
+        // WebKit fields and a hover target.
+        let configuration = WKWebViewConfiguration()
+        configuration.userContentController.add(self, name: "fixture")
+        web = WKWebView(frame: NSRect(x: 660, y: 200, width: 320, height: 490), configuration: configuration)
+        web.navigationDelegate = self
+        web.loadHTMLString("""
+        <html><body style="font: 14px -apple-system">
+        <textarea id="ta" aria-label="WebKit textarea" rows="4" cols="30"></textarea>
+        <div id="ce" contenteditable="true" aria-label="WebKit editable" style="border:1px solid #888; min-height:60px; margin-top:8px"></div>
+        <div id="hv" aria-label="Web hover" style="margin-top:8px; height:60px; background:#cde">Web hover</div>
+        <style>#hv:hover { background: #f80 }</style>
+        <script>
+        const post = (kind, extra) => window.webkit.messageHandlers.fixture.postMessage(Object.assign({kind}, extra || {}));
+        for (const name of ['mouseover', 'mouseenter', 'mousemove', 'mouseleave']) document.getElementById('hv').addEventListener(name, () => post('web_' + name, {hover: document.getElementById('hv').matches(':hover')}));
+        </script></body></html>
+        """, baseURL: nil)
+        content.addSubview(web)
+
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(followView)
+        startTimer()
+    }
+    /// Common modes: the state keeps updating during sheets, menu tracking and terminateLater.
+    func startTimer() {
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in self?.write() }
+        RunLoop.main.add(timer, forMode: .common)
+    }
+    func textView(name: String, frame: NSRect, content: NSView) -> NSTextView {
+        let scroll = NSScrollView(frame: frame)
+        let view = FixtureTextView(frame: NSRect(origin: .zero, size: frame.size))
+        view.delegate = self
+        view.setAccessibilityLabel(name)
+        scroll.documentView = view
+        scroll.hasVerticalScroller = true
+        content.addSubview(scroll)
+        return view
+    }
+    func buildMenu() {
+        let bar = NSMenu()
+        let appItem = NSMenuItem()
+        bar.addItem(appItem)
+        let appMenu = NSMenu(title: "Fixture")
+        appMenu.addItem(withTitle: "Quit Native Actions Fixture", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = appMenu
+        NSApp.mainMenu = bar
+    }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        record("should_terminate")
+        guard dirty, let window = window else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = "Do you want to save the changes made to the document?"
+        alert.informativeText = "Your changes will be lost if you don't save them."
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Don't Save")
+        alert.addButton(withTitle: "Cancel")
+        alertShown = true
+        alert.beginSheetModal(for: window) { response in
+            self.alertShown = false
+            record("save_prompt_answer", ["response": response.rawValue])
+            NSApp.reply(toApplicationShouldTerminate: response == .alertSecondButtonReturn)
+        }
+        return .terminateLater
+    }
+    func textView(_ textView: NSTextView, shouldChangeTextIn affectedCharRange: NSRange, replacementString: String?) -> Bool {
+        // What the app sees while the insert runs (a suspension is held only during it).
+        record("insert_context", ["view": textView === followView ? "follow" : "explicit", "viewFlags": flags(textView),
+                                  "freshViewFlags": flags(NSTextView(frame: NSRect(x: 0, y: 0, width: 10, height: 10))),
+                                  "spellChecker": ["quote": NSSpellChecker.isAutomaticQuoteSubstitutionEnabled, "dash": NSSpellChecker.isAutomaticDashSubstitutionEnabled,
+                                                   "replacement": NSSpellChecker.isAutomaticTextReplacementEnabled, "spelling": NSSpellChecker.isAutomaticSpellingCorrectionEnabled]])
+        stallIfRequested("should_change")
+        return true
+    }
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let body = message.body as? [String: Any], let kind = body["kind"] as? String else { return }
+        if kind == "web_state" { webState = body } else { record(kind, body) }
+    }
+    func flags(_ view: NSTextView) -> [String: Bool] {
+        ["quote": view.isAutomaticQuoteSubstitutionEnabled, "dash": view.isAutomaticDashSubstitutionEnabled, "replacement": view.isAutomaticTextReplacementEnabled,
+         "spelling": view.isAutomaticSpellingCorrectionEnabled]
+    }
+    func command(_ text: String) {
+        let parts = text.split(separator: " ", maxSplits: 1).map(String.init)
+        let argument = parts.count > 1 ? parts[1] : ""
+        switch parts.first ?? "" {
+        case "focus":
+            switch argument {
+            case "follow": window.makeFirstResponder(followView)
+            case "explicit": window.makeFirstResponder(explicitView)
+            case "field": window.makeFirstResponder(field)
+            case "prefilled": window.makeFirstResponder(prefilled)
+            case "secure": window.makeFirstResponder(secureField)
+            case "canvas": window.makeFirstResponder(canvas)
+            case "none": window.makeFirstResponder(nil)
+            case "web-ta", "web-ce":
+                window.makeFirstResponder(web)
+                web.evaluateJavaScript("document.getElementById('\(argument == "web-ta" ? "ta" : "ce")').focus()")
+            default: break
+            }
+        case "clear":
+            followView.string = ""; explicitView.string = ""; field.stringValue = ""; prefilled.stringValue = "Keep this text"
+            web.evaluateJavaScript("document.getElementById('ta').value=''; document.getElementById('ce').innerText=''")
+            canvas.keys = ""
+            events.removeAll()
+        case "stall": stallNextInsertMs = Int(argument) ?? 0
+        case "fill":
+            // fill <follow|web-ta> <count>: that many characters of known content.
+            let words = argument.split(separator: " ").map(String.init)
+            let text = String(repeating: "abcdefghij", count: ((Int(words.last ?? "") ?? 0) + 9) / 10).prefix(Int(words.last ?? "") ?? 0)
+            if words.first == "web-ta" { web.evaluateJavaScript("document.getElementById('ta').value='\(text)'") } else { followView.string = String(text) }
+        case "dirty": dirty = true
+        default: break
+        }
+    }
+    func write() {
+        if let text = try? String(contentsOfFile: statePath + ".cmd", encoding: .utf8), !text.isEmpty {
+            try? FileManager.default.removeItem(atPath: statePath + ".cmd")
+            for line in text.split(separator: "\n") { command(String(line)) }
+        }
+        // Page timers are throttled in a background window; ask the page from this timer instead.
+        if role == "main", web != nil {
+            web.evaluateJavaScript("({ta: document.getElementById('ta').value, ce: document.getElementById('ce').innerText, hovered: document.getElementById('hv').matches(':hover'), focused: document.activeElement && document.activeElement.id})") { [weak self] value, _ in
+                if let value = value as? [String: Any] { self?.webState = value }
+            }
+        }
+        let fresh = NSTextView(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
+        var state: [String: Any] = ["pid": Int(getpid()), "role": role, "active": NSApp.isActive, "events": events, "alertShown": alertShown, "dirty": dirty,
+            "spellChecker": ["quote": NSSpellChecker.isAutomaticQuoteSubstitutionEnabled, "dash": NSSpellChecker.isAutomaticDashSubstitutionEnabled,
+                             "replacement": NSSpellChecker.isAutomaticTextReplacementEnabled, "spelling": NSSpellChecker.isAutomaticSpellingCorrectionEnabled],
+            "freshViewFlags": flags(fresh)]
+        if role == "main" {
+            state["follow"] = followView.string
+            state["explicit"] = explicitView.string
+            state["field"] = field.stringValue
+            state["prefilled"] = prefilled.stringValue
+            state["canvasKeys"] = canvas.keys
+            state["secureUnchanged"] = secureField.stringValue == "hunter2"
+            state["followFlags"] = flags(followView)
+            state["explicitFlags"] = flags(explicitView)
+            state["web"] = webState
+            state["firstResponder"] = String(describing: type(of: window.firstResponder as Any))
+            state["windowFrame"] = ["x": window.frame.minX, "y": window.frame.minY, "width": window.frame.width, "height": window.frame.height]
+        }
+        if let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]) {
+            try? data.write(to: URL(fileURLWithPath: statePath + ".tmp"))
+            rename(statePath + ".tmp", statePath)
+        }
+    }
+}
+
+let app = NSApplication.shared
+app.setActivationPolicy(.regular)
+let fixture = Fixture()
+app.delegate = fixture
+app.run()

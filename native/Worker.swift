@@ -57,6 +57,8 @@ struct Target {
     let role: String
     let title: String
     let value: String
+    /// Observed frame; a batch step refuses a target that moved since (Batch.swift).
+    var frame: CGRect? = nil
 }
 struct Snapshot {
     let id: String
@@ -84,6 +86,10 @@ final class Worker {
     /// window on a Space that is not shown, so one moved there stays reachable.
     var topologyElements: [Int: AXUIElement] = [:]
     var pointer = PointerPlan()
+    /// The last image this session returned, at full density, for macos_zoom (ImageOutput.swift).
+    var lastCapture: RetainedCapture?
+    /// Counts input and window actions so a zoom can report that the app may have changed since.
+    var actionGeneration = 0
     init(feedback: Feedback = Feedback()) {
         self.feedback = feedback; sessionID = UUID().uuidString
         feedback.registerStop(sessionID) { [weak self] in
@@ -91,7 +97,7 @@ final class Worker {
             // Recordings finish before the screenshot streams stop: on macOS 14 stopping another
             // stream of the same window broke frames the recording's encoder still held.
             SessionRecordings.shared.stop(session: self.sessionID, reason: "operator_stop")
-            self.captures.stopAll(); self.snapshots.removeAll()
+            self.captures.stopAll(); self.snapshots.removeAll(); self.lastCapture = nil
             self.interventions.release(owner: self.sessionID)
             SystemUI.forget(session: self.sessionID)
             Waits.cancel(session: self.sessionID, failure: Failure(code: "operator_paused", message: Waits.pausedMessage))
@@ -112,14 +118,15 @@ final class Worker {
         // Recordings first, as in the Stop handlers above.
         SessionRecordings.shared.stop(session: sessionID, reason: "turn_ended")
         captures.stopAll(); feedback.endTurn(session: sessionID)
-        snapshots.removeAll(); stableIDs.removeAll(); interventions.release(owner: sessionID)
+        snapshots.removeAll(); stableIDs.removeAll(); lastCapture = nil; interventions.release(owner: sessionID)
         Placement.stop(session: sessionID)
         ForegroundPolicy.shared.restoreActivation(session: sessionID)
         AgentDesk.shared.sessionEnded(sessionID)
         FocusGuard.shared.sessionEnded(sessionID)
         SystemUI.forget(session: sessionID)
+        Teach.sessionEnded(sessionID); Demonstrations.sessionEnded(sessionID)
     }
-    func dispose() { endSession(); feedback.unregisterStop(sessionID) }
+    func dispose() { endSession(); feedback.unregisterStop(sessionID); Consent.shared.sessionEnded(sessionID) }
     let maxAge: TimeInterval = 60
 
     func requireAX() throws {
@@ -139,6 +146,8 @@ final class Worker {
         guard found.count == 1, let app = found.first, !app.isTerminated else {
             try fail(found.isEmpty ? "app_not_running" : "ambiguous_app", "Expected one running app matching \(identity); found \(found.count). Use an exact bundle ID or PID from macos_list_apps.")
         }
+        // Its Timeline window lists every session's history (docs/features/activity.md).
+        guard app.processIdentifier != getpid() else { try fail("invalid_target", "macOS Computer Use Worker's own windows (setup, Activity Timeline, notices) are not a computer-use target.") }
         if !allowProtected { try refuseProtectedTarget(app.processIdentifier, bundleId: app.bundleIdentifier) }
         return app
     }
@@ -277,10 +286,11 @@ final class Worker {
             let title = textAttribute(element, kAXTitleAttribute)
             let isSecure = secure(element)
             let value = isSecure ? "[REDACTED]" : textAttribute(element, kAXValueAttribute)
-            targets[key] = Target(element: element, role: role, title: title, value: value)
+            let bounds = frame(element)
+            targets[key] = Target(element: element, role: role, title: title, value: value, frame: bounds)
             var row: [String: Any] = ["elementId": key, "role": role, "title": String(title.prefix(1000)), "value": String(value.prefix(4000)), "description": String(textAttribute(element, kAXDescriptionAttribute).prefix(1000)), "actions": actions(element), "depth": depth, "secure": isSecure]
             if let parent = parent { row["parent"] = parent }
-            if let bounds = frame(element) { row["bounds"] = rectJSON(bounds) }
+            if let bounds = bounds { row["bounds"] = rectJSON(bounds) }
             if let enabled = attribute(element, kAXEnabledAttribute) as? Bool { row["enabled"] = enabled }
             if let focused = attribute(element, kAXFocusedAttribute) as? Bool { row["focused"] = focused }
             if !isSecure, let selection = attribute(element, kAXSelectedTextRangeAttribute), CFGetTypeID(selection) == AXValueGetTypeID() {
@@ -828,7 +838,7 @@ final class Worker {
                 if operation == "click" { try feedback.press() }
             }
             try checkAction()
-            let needsEvents = ["type_text", "press_key", "paste", "scroll", "drag"].contains(operation) || (operation == "click" && !axClick)
+            let needsEvents = ["type_text", "press_key", "paste", "scroll", "drag", "move", "context_menu"].contains(operation) || (operation == "click" && !axClick)
             let wasBackground = NSWorkspace.shared.frontmostApplication?.processIdentifier != state.pid
             let background = input["delivery"] as? String == "background"
             if needsEvents && wasBackground {
@@ -899,24 +909,27 @@ final class Worker {
                 try checkAction()
                 try axCheck(AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, value), "select text")
             case "type_text":
-                try typeText(string(input, "text"), pid: state.pid, foreground: !wasBackground)
+                extraResult = try typeTextAction(input, state, foreground: !wasBackground)
             case "paste": pasteResult = try paste(input, pid: state.pid, foreground: !wasBackground)
             case "press_key":
+                let focus = try pressKeyTarget(input, state)
                 try pressKey(string(input, "key"), state.pid, durationMs: duration, foreground: !wasBackground)
                 extraResult = takeMenuRoute()
+                if let focus = focus { extraResult = (extraResult ?? [:]).merging(focus) { current, _ in current } }
             case "scroll_to": extraResult = try axScrollTo(input, state)
             case "menu_invoke": extraResult = try axInvokeMenu(input, state)
             case "scroll":
                 let direction = try string(input, "direction")
+                guard ["up", "down", "left", "right"].contains(direction) else { try fail("invalid_direction", "direction must be up, down, left or right") }
                 let amount = Int32(min(max(input["amount"] as? Int ?? 300, 1), 3000))
-                // Synthetic CG wheel deltas already express direction: positive is up/left.
-                // Applying the physical-device natural-scroll preference inverted Chromium's
-                // DOM wheel delta (a requested down produced deltaY=-300 and stayed at the top).
-                // Native E2E verifies all four directions in background/foreground/occluded UI.
-                let towardEnd: Int32 = -amount
-                let vertical = direction == "down" ? towardEnd : direction == "up" ? -towardEnd : 0
-                let horizontal = direction == "right" ? towardEnd : direction == "left" ? -towardEnd : 0
-                guard let source = CGEventSource(stateID: .hidSystemState), let event = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: horizontal == 0 ? 1 : 2, wheel1: vertical, wheel2: horizontal, wheel3: 0) else { try fail("event_creation_failed", "Could not create scroll event") }
+                let vertical = direction == "up" || direction == "down"
+                let towardEnd = direction == "down" || direction == "right"
+                // A negative delta scrolls toward the end once delivered. Where this session inverts
+                // posted wheels (natural scrolling on a Mac, not in a VM), post the opposite sign so
+                // the target still receives it (WheelDirection.swift).
+                let session = WheelDirection.session()
+                let delta = (towardEnd == session.inverted ? amount : -amount)
+                guard let source = CGEventSource(stateID: .hidSystemState), let event = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: vertical ? 1 : 2, wheel1: vertical ? delta : 0, wheel2: vertical ? 0 : delta, wheel3: 0) else { try fail("event_creation_failed", "Could not create scroll event") }
                 event.flags = []
                 // AppKit smooths and accelerates wheel events, so the distance is approximate (300 px
                 // requested scrolls about 700 px in the fixture). Continuous/phased events posted to a
@@ -931,26 +944,35 @@ final class Worker {
                 let area = hit.flatMap(enclosingScrollArea)
                 let before = area.flatMap(scrollGeometry)
                 try routeScroll(event, point: event.location, pid: state.pid)
-                extraResult = ["scroll": ["route": "wheel_event"]]
-                // Some sessions ignore wheel events posted to a process (a macOS virtual machine does;
-                // clicks still arrive). When the area did not move, set its scroll bar through
-                // Accessibility instead: still background, still no pointer or focus change.
+                let wheelInversion: [String: Any] = ["inverted": session.inverted, "source": session.source, "naturalScrolling": session.natural]
+                var scroll: [String: Any] = ["route": "wheel_event", "direction": "unverified", "wheelInversion": wheelInversion]
+                // Check the direction, not only movement: a wheel that moved the area away from the
+                // requested end is as wrong as one that was ignored. Some sessions ignore wheel events
+                // posted to a process (a macOS virtual machine does; clicks still arrive). In both
+                // cases set the area's scroll bar from the starting position through Accessibility
+                // instead: still background, still no pointer or focus change.
                 if let area = area, let before = before {
                     let after = settledScroll(area, from: before, timeout: 0.5)
-                    if after.signature == before.signature {
-                        let axis = vertical != 0 ? before.vertical : before.horizontal
-                        let distance = Double(vertical != 0 ? (direction == "down" ? amount : -amount) : (direction == "right" ? amount : -amount))
+                    let wheel = scrollDirection(before, after, vertical: vertical, towardEnd: towardEnd)
+                    scroll["direction"] = wheel
+                    if wheel == "none" || wheel == "opposite" {
+                        // Let a wrong-way wheel's smoothed tail finish before setting the bar.
+                        let rest = wheel == "opposite" ? settledScroll(area, from: after, timeout: 0.6) : after
+                        let axis = vertical ? before.vertical : before.horizontal
                         if let value = axis.value, let range = axis.range, range > 0, axis.settable {
-                            let code = try setScrollValue(axis, value + distance / range)
-                            let moved = settledScroll(area, from: before, timeout: 0.6)
-                            extraResult = ["scroll": ["route": "scroll_bar", "wheelEventIgnored": true, "axError": Int(code.rawValue),
-                                                      "moved": moved.signature != before.signature, "after": moved.json]]
-                        } else { extraResult = ["scroll": ["route": "wheel_event", "moved": false, "scrollBarSettable": axis.settable]] }
-                    } else { extraResult = ["scroll": ["route": "wheel_event", "moved": true]] }
+                            let code = try setScrollValue(axis, value + Double(towardEnd ? amount : -amount) / range)
+                            let moved = settledScroll(area, from: rest, timeout: 0.6)
+                            scroll = ["route": "scroll_bar", "wheel": wheel == "none" ? "ignored" : "opposite", "axError": Int(code.rawValue),
+                                      "direction": scrollDirection(before, moved, vertical: vertical, towardEnd: towardEnd), "after": moved.json, "wheelInversion": wheelInversion]
+                        } else { scroll["scrollBarSettable"] = axis.settable }
+                    }
                 }
+                extraResult = ["scroll": scroll]
+            case "move": extraResult = try hoverAction(input, state)
+            case "context_menu": extraResult = try contextMenuAction(input, state)
             case "drag":
-                let from = try point(input, state)
-                let to = try point(input, state, prefix: "to_")
+                let path = try dragPath(input, state)
+                let from = path[0], to = path[path.count - 1]
                 var hit: AXUIElement?
                 _ = AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(state.pid), Float(from.x), Float(from.y), &hit)
                 // The hit test can return the slider's knob (AXValueIndicator); look a few parents up.
@@ -969,14 +991,13 @@ final class Worker {
                 var last = from
                 do {
                     defer { try? mouse(last,type:.leftMouseUp,button:.left,count:1,pid:state.pid) }
-                    for step in 1...20 {
-                        let t = Double(step) / 20
-                        last = CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t)
+                    for step in dragSteps(path) {
+                        last = step
                         try mouse(last, type: .leftMouseDragged, button: .left, count: 0, pid: state.pid)
                         try hold(10)
                     }
                 }
-                extraResult = ["drag": ["route": "mouse_events"]]
+                extraResult = ["drag": ["route": "mouse_events", "points": path.count]]
                 // macOS 15 and earlier: AppKit's slider tracking follows the real mouse button, so a drag
                 // posted to the process never moves a slider (clicks still work). When the slider under
                 // the start point did not move, set its value at the end point through Accessibility.
@@ -998,6 +1019,7 @@ final class Worker {
             }
             var result: [String: Any] = ["status": "dispatched", "operation": operation, "requiresObservation": true, "message": "Input was dispatched. Observe the app to verify its effect; do not replay automatically."]
             if let pasteResult = pasteResult { result["paste"] = pasteResult }
+            if let focus = input["resolvedFocus"] { result["focusedTarget"] = focus }
             if let extraResult = extraResult { result.merge(extraResult) { current, _ in current } }
             if pointer.used { result["pointer"] = pointer.json }
             if let warning = pointerAdvisory(operation, pid: state.pid) { result["warning"] = warning }
@@ -1005,6 +1027,7 @@ final class Worker {
         }
     }
     func screenshot(_ input: [String: Any]) throws -> [String: Any] {
+        let options = try ImageOutputOptions(input["image"])
         guard CGPreflightScreenCaptureAccess() else { try fail("screen_recording_permission_required", "Enable Screen & System Audio Recording permission for the launching app or macOS Computer Use Worker, then restart this MCP server.") }
         let app = try resolve(string(input, "app"))
         try feedback.begin(app: app.localizedName ?? "App", operation: "capturing", session: sessionID, pid: app.processIdentifier)
@@ -1018,14 +1041,14 @@ final class Worker {
             guard windows.count == 1, let only = windows.first?["windowId"] as? Int else { try fail("window_required", "Select one exact windowId from macos_observe") }
             selected = only
         }
-        let data = try captures.screenshot(selected)
-        guard data.count <= 16 * 1024 * 1024 else { try fail("image_too_large", "Screenshot exceeds 16 MiB") }
-        return ["mimeType": "image/png", "data": data.base64EncodedString(), "windowId": selected]
+        return try returnImage(captures.capture(selected), options: options)
     }
     /// Method dispatch; requests enter through handle() (MandatoryFeedback.swift), which keeps the
     /// menu-bar indicator visible around every non-passive method.
     func dispatch(_ input: [String: Any]) throws -> [String: Any] {
-        switch try string(input, "method") {
+        let method = try string(input, "method")
+        if ["act", "window", "start_app", "activate_app", "agent_desk"].contains(method) { actionGeneration += 1 }
+        switch method {
         case "shutdown_if_idle":
             guard !feedback.hasActiveTasks, Waits.activeCount == 0 else { try fail("active_sessions", "Finish active computer-use sessions and waits before restarting the worker") }
             if let deferred = ConsentKeepAlive.deferExit() { return deferred }
@@ -1066,16 +1089,19 @@ final class Worker {
         case "observe_with_screenshot": return try withBlockers(input, observeWithScreenshot(input))
         case "blockers": return try blockers(input)
         // Text targets resolve to coordinates first; an explicit lease then wraps the unchanged act.
-        case "act": return try ForegroundLease.run(self, resolveTextTarget(input)) { try self.act($0) }
+        case "act": return try ForegroundLease.run(self, resolveTextTarget(prepareNativeAction(input))) { try self.actWithEffect($0) }
+        case "batch": return try batch(input)
+        case "quit_app": return try quitApp(input)
         case "record": return try SessionRecordings.shared.handle(input, worker: self)
         case "read_text": return try readText(input)
         case "screenshot": return try screenshot(input)
+        case "zoom": return try zoom(input)
         case "macos_layout": return try desktopLayout(input)
         case "window": return try windowOperation(input)
         case "menu_extras": return try menuExtras(input)
         case "notifications": return try notifications(input)
         case "dock_items": return try dockItems(input)
-        case "feedback": return feedback.state().merging(["capturedWindows": captures.count, "interventionMonitors": interventions.status(owner: sessionID), "focusGuard": FocusGuard.shared.status(), "waits": Waits.status(session: sessionID), "statusItem": StatusItemProbe.report(feedback.item)]) { _, new in new }
+        case "feedback": return feedback.state(session: sessionID).merging(["capturedWindows": captures.count, "interventionMonitors": interventions.status(owner: sessionID), "focusGuard": FocusGuard.shared.status(), "waits": Waits.status(session: sessionID), "statusItem": StatusItemProbe.report(feedback.item)]) { _, new in new }
         case "browser_activity":
             let name = input["name"] as? String ?? "Browser"
             try feedback.begin(app:name,operation:"browser",session:sessionID,pid:Int32(input["app"] as? String ?? ""),taskId:input["taskId"] as? String)
@@ -1126,6 +1152,10 @@ final class Worker {
             return started
         case "agent_desk": return try AgentDesk.shared.handle(input, worker: self)
         case "focus_guard": return try FocusGuard.shared.handle(input, worker: self)
+        case "workflow_describe": return try workflowDescribe(input)
+        case "workflow_resolve": return try workflowResolve(input)
+        case let method where method.hasPrefix("teach_"): return try Teach.handle(method, input, worker: self)
+        case let method where method.hasPrefix("demonstration_"): return try Demonstrations.handle(method, input, worker: self)
         default: try fail("unknown_method", "Unknown native method")
         }
     }
@@ -1143,7 +1173,7 @@ enum WorkerMain {
             guard line.utf8.count <= ClipboardService.lineLimit, let data = line.data(using: .utf8), let input = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   line.utf8.count <= 1_000_000 || input["method"] as? String == "clipboard" else { try fail("invalid_request", "Expected one JSON object under 1 MB") }
             id = input["id"] ?? NSNull()
-            result = ["id": id, "ok": true, "result": FocusGuard.shared.annotate(AgentDesk.shared.annotate(try worker.handle(input), method: input["method"] as? String, session: worker.sessionID), method: input["method"] as? String, session: worker.sessionID)]
+            result = ["id": id, "ok": true, "result": FocusGuard.shared.annotate(AgentDesk.shared.annotate(try ActivityRecorder.run(worker, input) { try worker.handle(input) }, method: input["method"] as? String, session: worker.sessionID), method: input["method"] as? String, session: worker.sessionID)]
         } catch let error as Failure {
             var failure: [String: Any] = ["code": error.code, "message": error.message]
             if let details = error.details, JSONSerialization.isValidJSONObject(details) { failure["details"] = details }
@@ -1159,10 +1189,15 @@ enum WorkerMain {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         if CommandLine.arguments.contains("--clipboard-lease") { PasteboardOwner().run(); return }
+        if CommandLine.arguments.contains("--substitution-guard") { SubstitutionGuard.run(); return }
         ScrollerStyle.prime()
         if CommandLine.arguments.contains("--clipboard-child") { ClipboardCore.serve(); return }
+        Substitutions.recoverAbandoned()
         app.delegate = PermissionSetup.shared
         AgentDesk.recoverAtLaunch()
+        AbortHotkey.shared.register()
+        // The presence notice names the abort key once it is actually registered.
+        Presence.stopShortcut = { AbortHotkey.shared.status == noErr ? AbortHotkey.shared.symbol : nil }
         if let index = CommandLine.arguments.firstIndex(of: "--daemon"), CommandLine.arguments.count > index + 1 {
             let daemon = NativeDaemon(path: CommandLine.arguments[index + 1])
             do { try daemon.start() } catch { fputs("\(error)\n", stderr); return }
@@ -1182,8 +1217,9 @@ enum WorkerMain {
         }
         let worker = Worker()
         DispatchQueue.global(qos: .userInitiated).async {
-            while let line = readLine() {
-                let data = Waits.response(line, worker: worker, client: nil) ?? DispatchQueue.main.sync { response(line, worker: worker) }
+            while let received = readLine() {
+                let (refused, line) = Consent.gate(received, worker: worker, client: nil)
+                let data = refused ?? Waits.response(line, worker: worker, client: nil) ?? DispatchQueue.main.sync { response(line, worker: worker) }
                 FileHandle.standardOutput.write(data); FileHandle.standardOutput.write(Data([10]))
             }
             DispatchQueue.main.async { ConsentKeepAlive.exitWhenSettled() }

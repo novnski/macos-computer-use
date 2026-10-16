@@ -3,6 +3,7 @@
 // modes are listed in docs/features/system-ui.md.
 import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
+import { summaryInput } from "./activity.js";
 import type { NativeCall, Output } from "./cua.js";
 
 type Invoke = (
@@ -57,6 +58,7 @@ export function registerSystemUITools(server: McpServer, invoke: Invoke) {
           action: z.enum(["AXPress", "AXShowMenu"]).default("AXPress"),
           route: z.enum(["open_menu", "attached_menu"]).default("open_menu"),
           path: path.optional(),
+          ...summaryInput,
         })
         .refine(
           (value) =>

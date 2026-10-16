@@ -9,8 +9,9 @@ final class CaptureResult: @unchecked Sendable {
     func get() -> Result<WindowCapture, Error>? { lock.lock(); defer { lock.unlock() }; return stored }
 }
 
+/// One window capture at full pixel density. Callers encode (and scale) only what they return.
 struct CapturedFrame {
-    let data: Data
+    let image: CGImage
     let windowId: Int
     let pid: pid_t
     let bounds: CGRect
@@ -165,20 +166,16 @@ final class CaptureManager {
     /// Captures the window's current pixels at its current size. The long-lived stream only keeps the
     /// macOS sharing indicator up for the task; its cached frame can predate the last action and keeps
     /// the size the window had when the stream started.
-    func screenshot(_ windowId: Int) throws -> Data {
-        try capture(windowId).data
-    }
     func capture(_ windowId: Int, timeout: TimeInterval = 8) throws -> CapturedFrame {
         guard timeout > 0 else { try fail("capture_timeout", "The capture budget was exhausted before a screenshot could start") }
         if let recording = SessionRecordings.shared.recording(windowId: windowId) {
             let requested = Date()
-            guard let image = recording.frame(after: requested, timeout: min(timeout, 2)),
-                  let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+            guard let image = recording.frame(after: requested, timeout: min(timeout, 2)) else {
                 try fail("capture_timeout", "The window's running recording delivered no current frame within the capture budget")
             }
             let row = (CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(windowId)) as? [[String: Any]])?.first
             let bounds = (row?[kCGWindowBounds as String] as? [String: Any]).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) } ?? .zero
-            return CapturedFrame(data: png, windowId: windowId, pid: recording.pid, bounds: bounds,
+            return CapturedFrame(image: image, windowId: windowId, pid: recording.pid, bounds: bounds,
                                  pixelWidth: image.width, pixelHeight: image.height, capturedAt: Date())
         }
         try? ensure(windowId)
@@ -195,8 +192,7 @@ final class CaptureManager {
                 configuration.capturesAudio = false
                 configuration.ignoreShadowsSingleWindow = true
                 let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
-                guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { try fail("capture_encode_failed", "Could not encode the window image") }
-                result.set(.success(CapturedFrame(data: png, windowId: windowId,
+                result.set(.success(CapturedFrame(image: image, windowId: windowId,
                     pid: window.owningApplication?.processID ?? 0, bounds: window.frame,
                     pixelWidth: image.width, pixelHeight: image.height, capturedAt: Date())))
             } catch { result.set(.failure(error)) }
@@ -204,7 +200,7 @@ final class CaptureManager {
         let deadline = Date().addingTimeInterval(min(8, timeout))
         while result.get() == nil, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
         guard let completed = result.get() else { task.cancel(); try fail("capture_timeout", "ScreenCaptureKit did not return the window image within the capture budget") }
-        do { let png = try completed.get(); ScreenCaptureConsent.shared.record(nil); return png }
+        do { let frame = try completed.get(); ScreenCaptureConsent.shared.record(nil); return frame }
         catch { ScreenCaptureConsent.shared.record(error); if ScreenCaptureConsent.isDeclined(error) { throw ScreenCaptureConsent.failure }; throw error }
     }
     func stopAll() {
