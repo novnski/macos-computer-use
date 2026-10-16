@@ -20,6 +20,7 @@ import { gatewayDirectory, InstallError, layout } from "./layout.js";
 import {
   bundleBuildId,
   NativeError,
+  nativeRequestTimeout,
   workerAppPath,
   workerSocket,
 } from "./native.js";
@@ -373,7 +374,8 @@ async function mutate(
   target: WorkerConnection,
   method: string,
   args: Record<string, unknown>,
-  timeoutMs = 60000,
+  // The same deadline the MCP server gives the worker for this request.
+  timeoutMs = nativeRequestTimeout(args),
 ) {
   try {
     return await target.request(method, args, timeoutMs);
@@ -865,7 +867,7 @@ async function runWorkerCommand(parsed: Parsed): Promise<Output> {
             timeoutMs,
             observe: false,
           },
-          timeoutMs + 30000,
+          nativeRequestTimeout({ timeoutMs }),
         )
         .catch((error) => {
           throw asFailure(error, false);
