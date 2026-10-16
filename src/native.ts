@@ -52,6 +52,26 @@ export function workerSocket(): string {
       resolve(homedir(), "Library/Caches/macos-computer-use/control.sock"),
   );
 }
+/**
+ * The worker bundle a client launches: an explicit override, the bundle this runtime is embedded
+ * in (a release keeps the MCP runtime in Contents/Resources/mcp), ~/Applications, /Applications,
+ * then this checkout's build.
+ */
+export function workerAppPath(): string {
+  if (process.env.MACOS_COMPUTER_USE_APP_PATH)
+    return process.env.MACOS_COMPUTER_USE_APP_PATH;
+  const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
+  const enclosing = root.match(/^(.*\.app)\/Contents\/Resources\/mcp$/)?.[1];
+  const name = "macOS Computer Use Worker.app";
+  return (
+    [
+      enclosing,
+      resolve(homedir(), "Applications", name),
+      resolve("/Applications", name),
+    ].find((path): path is string => !!path && existsSync(path)) ??
+    resolve(root, "build", name)
+  );
+}
 /** The build ID recorded in a worker bundle, or undefined for a bundle without one. */
 export async function bundleBuildId(app: string): Promise<string | undefined> {
   const plist = await readFile(
@@ -197,16 +217,7 @@ export class NativeWorker {
   }
   private async start(): Promise<Transport> {
     if (this.transport) return this.transport;
-    const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
-    const installedApp = resolve(
-      homedir(),
-      "Applications/macOS Computer Use Worker.app",
-    );
-    const app =
-      process.env.MACOS_COMPUTER_USE_APP_PATH ??
-      (existsSync(installedApp)
-        ? installedApp
-        : resolve(root, "build/macOS Computer Use Worker.app"));
+    const app = workerAppPath();
     const binary = resolve(app, "Contents/MacOS/macos-computer-use-worker");
     if (!existsSync(binary))
       throw new NativeError(

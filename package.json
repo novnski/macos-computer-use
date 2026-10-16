@@ -4,6 +4,9 @@
   "private": true,
   "type": "module",
   "description": "Standalone macOS computer use over MCP",
+  "bin": {
+    "mcu": "dist/cli.js"
+  },
   "scripts": {
     "build": "bun scripts/build.ts",
     "check": "tsc --noEmit && biome check src scripts e2e extension package.json tsconfig.json biome.json",
@@ -29,7 +32,11 @@
     "e2e:permissions": "bun e2e/permissions.ts",
     "e2e:topology": "bun e2e/topology.ts",
     "e2e:lease-video": "bun e2e/lease-video.ts",
-    "e2e:universal": "bun e2e/universal.ts"
+    "e2e:universal": "bun e2e/universal.ts",
+    "e2e:cli": "bun e2e/cli.ts",
+    "e2e:installers": "bun e2e/installers.ts",
+    "e2e:doctor": "bun e2e/doctor.ts",
+    "release": "bun scripts/release.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/client": "^2.3.1",
