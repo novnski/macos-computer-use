@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { chromium } from "playwright-core";
+import { nativeHostManifest } from "./browser-harness.js";
 import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -33,9 +34,10 @@ for (const path of [
 ])
   await mkdir(path, { recursive: true });
 process.env.MACOS_COMPUTER_USE_APP_PATH = await stageTestWorker(root);
+// Short enough for sun_path (104 bytes) from any checkout or worktree.
 process.env.MACOS_COMPUTER_USE_SOCKET_PATH = resolve(
-  root,
-  `build/t-${process.pid}.sock`,
+  homedir(),
+  `Library/Caches/macos-computer-use/t-${process.pid}.sock`,
 );
 process.env.MACOS_COMPUTER_USE_WORKER_MODE = "daemon";
 process.env.MACOS_COMPUTER_USE_ARTIFACT_DIR = downloads;
@@ -191,15 +193,7 @@ await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
 const address = server.address();
 assert.ok(address && typeof address !== "string");
 const origin = `http://127.0.0.1:${address.port}`;
-const manifest = JSON.parse(
-  await readFile(
-    resolve(
-      homedir(),
-      "Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.novnski.macos_computer_use.json",
-    ),
-    "utf8",
-  ),
-);
+const manifest = await nativeHostManifest(root);
 const extensionId = new URL(manifest.allowed_origins[0]).host;
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 const launcher = resolve(dir, "host");

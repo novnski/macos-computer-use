@@ -10,6 +10,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { chromium } from "playwright-core";
 import { BrowserAPI } from "../src/browser";
 import { queryWorker } from "../src/native";
+import { nativeHostManifest } from "./browser-harness.js";
 import { foregroundTests } from "./focus-guard.js";
 import { removeStoppedSocket, stageTestWorker } from "./test-worker.js";
 
@@ -43,15 +44,7 @@ await writeFile(
     "profile/NativeMessagingHosts/dev.novnski.macos_computer_use.json",
   ),
   JSON.stringify({
-    ...JSON.parse(
-      await readFile(
-        resolve(
-          homedir(),
-          "Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.novnski.macos_computer_use.json",
-        ),
-        "utf8",
-      ),
-    ),
+    ...(await nativeHostManifest(root)),
     path: launcher,
   }),
 );

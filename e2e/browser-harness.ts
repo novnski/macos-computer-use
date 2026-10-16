@@ -34,6 +34,31 @@ export async function chromeForTesting() {
 }
 
 /**
+ * Native-host manifest fields for this checkout's extension (its ID derives from the manifest
+ * key), so suites never read the user's Chrome NativeMessagingHosts directory.
+ */
+export async function nativeHostManifest(root: string) {
+  const manifest = JSON.parse(
+    await readFile(resolve(root, "extension/manifest.json"), "utf8"),
+  ) as { key: string };
+  const { createHash } = await import("node:crypto");
+  const extensionId = [
+    ...createHash("sha256")
+      .update(Buffer.from(manifest.key, "base64"))
+      .digest()
+      .subarray(0, 16),
+  ]
+    .map((value) => String.fromCharCode(97 + (value >> 4), 97 + (value & 15)))
+    .join("");
+  return {
+    name: "dev.novnski.macos_computer_use",
+    description: "E2E browser bridge",
+    type: "stdio",
+    allowed_origins: [`chrome-extension://${extensionId}/`],
+  };
+}
+
+/**
  * The isolated-profile browser setup every browser suite uses: this checkout's worker on a private
  * daemon socket, this checkout's native host and extension, a fresh profile with mock keychain and
  * basic password store, headless (a visible window would take the user's focus).
@@ -57,31 +82,16 @@ export async function launchBrowserHarness(options: {
     `#!/bin/sh\nexport MACOS_COMPUTER_USE_SOCKET_PATH=${quote(socket)}\nexport MACOS_COMPUTER_USE_APP_PATH=${quote(process.env.MACOS_COMPUTER_USE_APP_PATH)}\nexec ${quote(process.execPath)} ${quote(resolve(root, "dist/browser-host.js"))} "$@"\n`,
   );
   await chmod(launcher, 0o700);
-  const manifest = JSON.parse(
-    await readFile(resolve(root, "extension/manifest.json"), "utf8"),
-  ) as { key: string };
-  const { createHash } = await import("node:crypto");
-  const extensionId = [
-    ...createHash("sha256")
-      .update(Buffer.from(manifest.key, "base64"))
-      .digest()
-      .subarray(0, 16),
-  ]
-    .map((value) => String.fromCharCode(97 + (value >> 4), 97 + (value & 15)))
-    .join("");
   await writeFile(
     resolve(
       profile,
       "NativeMessagingHosts/dev.novnski.macos_computer_use.json",
     ),
-    JSON.stringify({
-      name: "dev.novnski.macos_computer_use",
-      description: "E2E browser bridge",
-      path: launcher,
-      type: "stdio",
-      allowed_origins: [`chrome-extension://${extensionId}/`],
-    }),
+    JSON.stringify({ ...(await nativeHostManifest(root)), path: launcher }),
   );
+  const extensionId = new URL(
+    (await nativeHostManifest(root)).allowed_origins[0],
+  ).host;
   const context: BrowserContext = await chromium.launchPersistentContext(
     profile,
     {

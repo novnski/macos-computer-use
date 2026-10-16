@@ -2,7 +2,7 @@
 // Repeat: bun build e2e/target-stop.ts --target node --outfile build/target-stop.mjs --external playwright-core && node build/target-stop.mjs
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { chromium } from "playwright-core";
+import { nativeHostManifest } from "./browser-harness.js";
 import { foregroundSkipReason, foregroundTests } from "./focus-guard.js";
 import { stageTestWorker } from "./test-worker.js";
 
@@ -47,15 +48,7 @@ await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
 const address = server.address();
 assert.ok(address && typeof address !== "string");
 const url = `http://127.0.0.1:${address.port}`;
-const hostManifest = JSON.parse(
-  await readFile(
-    resolve(
-      homedir(),
-      "Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.novnski.macos_computer_use.json",
-    ),
-    "utf8",
-  ),
-);
+const hostManifest = await nativeHostManifest(root);
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 const launcher = resolve(dir, "host");
 await writeFile(
