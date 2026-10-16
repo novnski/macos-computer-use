@@ -34,6 +34,10 @@ export function activityArgs(): string[] {
   if (directory) args.push("--activity-dir", directory);
   if (process.env.MACOS_COMPUTER_USE_E2E_REDUCE_MOTION === "1")
     args.push("--e2e-reduce-motion");
+  // Measurement only (e2e/bench.ts --env MACOS_COMPUTER_USE_ACTIVITY=off): no timeline, notices,
+  // keep-awake or cursor motion, to compare action timings with and without them.
+  if (process.env.MACOS_COMPUTER_USE_ACTIVITY === "off")
+    args.push("--activity-off");
   const idle = Number(process.env.MACOS_COMPUTER_USE_E2E_KEEP_AWAKE_IDLE_S);
   if (Number.isFinite(idle) && idle > 0)
     args.push("--e2e-keep-awake-idle", String(idle));

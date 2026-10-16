@@ -126,6 +126,7 @@ final class Worker {
         AgentDesk.shared.sessionEnded(sessionID)
         FocusGuard.shared.sessionEnded(sessionID)
         SystemUI.forget(session: sessionID)
+        DistractionTracker.shared.forget(session: sessionID)
         Teach.sessionEnded(sessionID); Demonstrations.sessionEnded(sessionID)
     }
     func dispose() { endSession(); feedback.unregisterStop(sessionID); Consent.shared.sessionEnded(sessionID) }
@@ -314,7 +315,11 @@ final class Worker {
         snapshots[id] = Snapshot(id: id, pid: app.processIdentifier, bundle: app.bundleIdentifier ?? "", created: Date(), targets: targets, windows: appWindows.compactMap(frame), interventionToken: inputRead.token)
         let currentElements = Set(targets.keys)
         stableIDs[app.processIdentifier] = stableIDs[app.processIdentifier]?.filter { currentElements.contains($0.1) }
-        return ["observationId": id, "observedAt": ISO8601DateFormatter().string(from: Date()), "app": appJSON(app), "elements": rows, "windows": observedWindows, "truncated": truncated, "expiresInSeconds": Int(maxAge), "intervention": intervention]
+        var result: [String: Any] = ["observationId": id, "observedAt": ISO8601DateFormatter().string(from: Date()), "app": appJSON(app), "elements": rows, "windows": observedWindows, "truncated": truncated, "expiresInSeconds": Int(maxAge), "intervention": intervention]
+        // How much of the window the tree describes, and the suggested route (docs/features/marks.md).
+        result["axQuality"] = AXQuality.report(rows, truncated: truncated)
+        if let web = webAccessibilityStatus(app.processIdentifier) { result["webAccessibility"] = web }
+        return result
     }
     func validSnapshot(_ input: [String: Any]) throws -> Snapshot {
         try requireAX()
@@ -814,6 +819,8 @@ final class Worker {
             let state = try validSnapshot(input)
             actingSnapshot = state
             defer { actingSnapshot = nil }
+            // Windows on screen when this action starts: later ones are possible distractions.
+            DistractionTracker.shared.noteAction(session: sessionID, pid: state.pid)
             try checkAction()
             let operation = try string(input, "operation")
             try enforceBlockers(state, input, operation: operation)
@@ -1055,7 +1062,7 @@ final class Worker {
         if ["act", "window", "start_app", "activate_app", "agent_desk"].contains(method) { actionGeneration += 1 }
         switch method {
         case "shutdown_if_idle":
-            guard !feedback.hasActiveTasks, Waits.activeCount == 0 else { try fail("active_sessions", "Finish active computer-use sessions and waits before restarting the worker") }
+            guard !feedback.hasActiveTasks, Waits.activeCount == 0, StructuredActions.activeCount == 0 else { try fail("active_sessions", "Finish active computer-use sessions, waits and shortcut or script runs before restarting the worker") }
             if let deferred = ConsentKeepAlive.deferExit() { return deferred }
             DispatchQueue.main.asyncAfter(deadline:.now()+0.15) { NSApp.terminate(nil) }
             return ["stopping":true]
@@ -1090,15 +1097,15 @@ final class Worker {
             }
             return ["apps": result]
         case "menu": return try axListMenus(input)
-        case "observe": return try withBlockers(input, observe(input))
-        case "observe_with_screenshot": return try withBlockers(input, observeWithScreenshot(input))
+        case "observe": return try withBlockers(input, withDistractions(observe(input)))
+        case "observe_with_screenshot": return try withBlockers(input, withDistractions(wantsMarks(input) ? observeMarks(input) : observeWithScreenshot(input)))
         case "blockers": return try blockers(input)
         // Text targets resolve to coordinates first; an explicit lease then wraps the unchanged act.
-        case "act": return try ForegroundLease.run(self, resolveTextTarget(prepareNativeAction(input))) { try self.actWithEffect($0) }
+        case "act": return try ForegroundLease.run(self, resolveTextTarget(prepareNativeAction(resolveMarkTarget(input)))) { try self.actWithEffect($0) }
         case "batch": return try batch(input)
         case "quit_app": return try quitApp(input)
         case "record": return try SessionRecordings.shared.handle(input, worker: self)
-        case "read_text": return try readText(input)
+        case "read_text": return try withDistractions(readText(input))
         case "screenshot": return try screenshot(input)
         case "zoom": return try zoom(input)
         case "macos_layout": return try desktopLayout(input)
@@ -1227,7 +1234,7 @@ enum WorkerMain {
         DispatchQueue.global(qos: .userInitiated).async {
             while let received = readLine() {
                 let (refused, line) = Consent.gate(received, worker: worker, client: nil)
-                let data = refused ?? Waits.response(line, worker: worker, client: nil) ?? DispatchQueue.main.sync { response(line, worker: worker) }
+                let data = refused ?? Waits.response(line, worker: worker, client: nil) ?? StructuredActions.response(line, worker: worker, client: nil) ?? DispatchQueue.main.sync { response(line, worker: worker) }
                 FileHandle.standardOutput.write(data); FileHandle.standardOutput.write(Data([10]))
             }
             DispatchQueue.main.async { ConsentKeepAlive.exitWhenSettled() }

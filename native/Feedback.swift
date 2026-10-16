@@ -187,7 +187,7 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
     private func updateVisibility() {
         item.isVisible = paused || !frames.isEmpty || !activeSessions.isEmpty
         KeepAwake.shared.update(active: !paused && !activeSessions.isEmpty, inFlight: !frames.isEmpty)
-        cursors.refresh(busy: Set(frames.map(\.session)), active: Set(activeSessions.keys))
+        if !cursors.cursors.isEmpty { cursors.refresh(busy: Set(frames.map(\.session)), active: Set(activeSessions.keys)) }
         let image = NSImage(systemSymbolName: paused ? "pause.circle" : "cursorarrow.rays", accessibilityDescription: paused ? "macOS Computer Use paused" : "macOS Computer Use active")
         image?.isTemplate = true
         item.button?.image = image

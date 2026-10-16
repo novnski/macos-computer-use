@@ -14,11 +14,11 @@ struct BatchStep {
 extension Worker {
     static let batchActions: Set<String> = ["click", "set_value", "type_text", "press_key", "scroll", "drag"]
     static let batchKeys: [String: Set<String>] = [
-        "click": ["elementId", "textId", "x", "y", "button", "count", "key", "durationMs", "pointerRoute", "backgroundModifier"],
+        "click": ["elementId", "textId", "markId", "x", "y", "button", "count", "key", "durationMs", "pointerRoute", "backgroundModifier"],
         "set_value": ["elementId", "text"],
         "type_text": ["text"],
         "press_key": ["key", "durationMs"],
-        "scroll": ["elementId", "textId", "x", "y", "direction", "amount"],
+        "scroll": ["elementId", "textId", "markId", "x", "y", "direction", "amount"],
         "drag": ["x", "y", "to_x", "to_y", "pointerRoute", "backgroundModifier"],
         "wait": ["ms"],
         "capture": ["windowId", "limit", "depth"],
@@ -221,10 +221,10 @@ extension Worker {
         if step["settleMs"] == nil, let settle = defaults["settleMs"] { step["settleMs"] = settle }
         _ = try number("settleMs", 0...5000)
         _ = try number("durationMs", 0...120000)
-        let targets = ["elementId", "textId"].filter { step[$0] != nil }.count + (step["x"] != nil || step["y"] != nil ? 1 : 0)
+        let targets = ["elementId", "textId", "markId"].filter { step[$0] != nil }.count + (step["x"] != nil || step["y"] != nil ? 1 : 0)
         switch type {
         case "click":
-            guard targets == 1 else { try invalid("click needs exactly one target: elementId, textId, or x and y") }
+            guard targets == 1 else { try invalid("click needs exactly one target: elementId, textId, markId, or x and y") }
             if let button = step["button"], !["left", "right", "middle"].contains(button as? String ?? "") { try invalid("button must be left, right or middle") }
             _ = try number("count", 1...3)
             if step["key"] != nil { _ = try text("key", max: 100) }
@@ -235,7 +235,7 @@ extension Worker {
         case "type_text": _ = try text("text", max: 100000)
         case "press_key": _ = try text("key", max: 100)
         case "scroll":
-            guard targets == 1 else { try invalid("scroll needs exactly one target: elementId, textId, or x and y") }
+            guard targets == 1 else { try invalid("scroll needs exactly one target: elementId, textId, markId, or x and y") }
             guard ["up", "down", "left", "right"].contains(step["direction"] as? String ?? "") else { try invalid("direction must be up, down, left or right") }
             _ = try number("amount", 1...3000)
         case "drag":
@@ -243,10 +243,10 @@ extension Worker {
         default: break
         }
         step["operation"] = type
-        if step["textId"] != nil {
+        if step["textId"] != nil || step["markId"] != nil {
             var resolved = step
             resolved["observationId"] = authority.id
-            do { resolved = try resolveTextTarget(resolved) } catch let failure as Failure { throw Failure(code: failure.code, message: "steps[\(index)]: \(failure.message)", details: ["index": index]) }
+            do { resolved = try resolveTextTarget(resolveMarkTarget(resolved)) } catch let failure as Failure { throw Failure(code: failure.code, message: "steps[\(index)]: \(failure.message)", details: ["index": index]) }
             resolved.removeValue(forKey: "observationId")
             step = resolved
         }

@@ -139,9 +139,14 @@ export function queryWorker(
  * flag only on a private transport and only for fixture bundle IDs (docs/features/consent.md).
  */
 function testGrantFlag(): string[] {
-  return process.env.MACOS_COMPUTER_USE_E2E_TEST_GRANTS === "1"
-    ? ["--e2e-test-grants"]
-    : [];
+  if (process.env.MACOS_COMPUTER_USE_E2E_TEST_GRANTS !== "1") return [];
+  // A fixture `shortcuts` CLI for the structured actions suite (docs/features/structured-actions.md),
+  // honored only by a test worker on a private transport.
+  const shortcuts = process.env.MACOS_COMPUTER_USE_E2E_SHORTCUTS_CLI;
+  return [
+    "--e2e-test-grants",
+    ...(shortcuts ? ["--e2e-shortcuts-cli", shortcuts] : []),
+  ];
 }
 export class NativeError extends Error {
   constructor(

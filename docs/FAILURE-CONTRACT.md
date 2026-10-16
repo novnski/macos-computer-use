@@ -28,6 +28,8 @@
   ([protocol](features/protocol.md)).
 - MCP shutdown: dispose the owned session and close its connection; do not terminate a shared native daemon or other agents' processes.
 - Activity timeline: record metadata only (never typed text, values, key names, clipboard contents, error messages or screenshots unless the user turned thumbnails on); a store failure never fails or delays the action; agents read only their own session's entries and cannot clear or export history (docs/features/activity.md).
+- Structured actions (shortcuts, AppleScript/JXA, App Intents discovery): runs are bounded in time and output and cancellable; scripts run in a helper without the worker's privacy grants, reach only the app they name and never raise an Automation prompt unasked; timeouts and cancellations after anything reached the target report an unknown outcome and are never replayed (docs/features/structured-actions.md).
+- Set-of-marks, AX quality and distractions: marks need Screen Recording and the validated paired read; mark ids are bound to that observation (fresh, single use, unchanged window); detection is on-device Vision only; distractions are notes that never block input (docs/features/marks.md).
 - Native E2E permission refusal: save a blocked result, never label it a passing UI test.
 - Compiled workflows and teach mode: replay resolves every target freshly, never chooses between ambiguous matches, never repeats a step whose outcome is uncertain, and stops with a hand-off report; secure-field input is never stored. Full lists: [workflows](features/workflows.md), [teach](features/teach.md).
 - VM E2E failure: a failing, missing, duplicate, out-of-order or malformed selected-suite result produces a failed summary and nonzero runner exit. HTTP/upgrade authentication failures must leave the browser host alive for the next valid request.
@@ -57,6 +59,12 @@ The initial plan and failure inventory are retained in
   input generation and supported AX change notifications around a fresh capture.
 - Reject changed, truncated, failed or timed-out reads. Discard their snapshots;
   do not emit a partial text/image pair or reuse the prior image's coordinates.
+- AppKit builds some accessibility subtrees lazily on the first read and posts no
+  notification (macOS 26+: the full-screen button's tiling group), so a first paired
+  read can see the tree grow. When only elements differ (no input, no notification,
+  same app and windows), read the whole pair once more; that attempt passes every
+  check, nothing from the first is returned, and `captureAttempts` reports it. A
+  rejection names the check that tripped and the changed parts (keys and roles only).
 - Return the captured window's pixel dimensions and point bounds together, so
   resizing cannot silently change the coordinate conversion.
 - Prove the image and AX text agree with native OCR, plus real changing UI,

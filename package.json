@@ -46,7 +46,9 @@
     "e2e:workflows": "bun e2e/workflows.ts",
     "e2e:teach": "bun e2e/teach.ts",
     "e2e:capture-privacy": "bun e2e/capture-privacy.ts",
-    "e2e:protocol": "bun e2e/protocol.ts"
+    "e2e:protocol": "bun e2e/protocol.ts",
+    "e2e:structured-actions": "bun e2e/structured-actions.ts",
+    "e2e:marks": "bun e2e/marks.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/client": "^2.3.1",
@@ -60,6 +62,7 @@
     "@types/bun": "^1.4.3",
     "@types/chrome": "^0.3.5",
     "@types/ws": "^8.18.2",
+    "electron": "43.4.0",
     "typescript": "^7.0.2"
   },
   "engines": {

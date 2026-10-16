@@ -31,6 +31,7 @@ const plainMethods = new Set([
   "consent_wait",
   "consent_answer",
   "wait_cancel",
+  "structured_cancel",
 ]);
 export const readsAppContent = (method: string) => !plainMethods.has(method);
 
