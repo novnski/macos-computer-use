@@ -4,6 +4,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
 import { NativeError, NativeWorker, workerSocket } from "./native.js";
+import { waitText } from "./perception.js";
 
 /** Event-driven waits: see docs/features/waits.md for the contract and failure modes. */
 export type WaitMatch = {
@@ -163,6 +164,10 @@ export const waitInput = z.object({
     .describe("Return a fresh observation after a match."),
   limit: z.number().int().min(1).max(2000).optional(),
   depth: z.number().int().min(1).max(30).optional(),
+  format: z
+    .enum(["text", "json"])
+    .default("text")
+    .describe("Form of the returned observation, as in macos_observe."),
 });
 const outputSchema = z.object({
   ok: z.boolean(),
@@ -343,10 +348,11 @@ export function registerWaitTool(server: McpServer, worker: WaitAwareWorker) {
       };
       signal?.addEventListener("abort", abort, { once: true });
       try {
-        const data = await worker.request("wait", { ...args, waitId });
+        const { format, ...wait } = args;
+        const data = await worker.request("wait", { ...wait, waitId });
         const output = { ok: true, data };
         return {
-          content: [{ type: "text" as const, text: JSON.stringify(output) }],
+          content: [{ type: "text" as const, text: waitText(data, format) }],
           structuredContent: output,
         };
       } catch (error) {

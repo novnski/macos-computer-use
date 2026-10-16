@@ -383,6 +383,32 @@ export function presentObservation(
   };
 }
 
+/**
+ * macos_wait's text block: the wait's own fields as JSON, then its fresh observation in the
+ * compact form (text, or JSON without default-valued fields). structuredContent is unchanged.
+ */
+export function waitText(
+  data: Record<string, unknown>,
+  format: "text" | "json",
+): string {
+  const { observation, ...wait } = data as Record<string, unknown> & {
+    observation?: (ObservationData & Record<string, unknown>) | null;
+  };
+  if (!observation?.elements) return JSON.stringify({ ok: true, data });
+  if (format === "json")
+    return JSON.stringify({
+      ok: true,
+      data: {
+        ...wait,
+        observation: {
+          ...observation,
+          elements: observation.elements.map(compactElement),
+        },
+      },
+    });
+  return `${JSON.stringify({ ok: true, data: wait })}\nobservation:\n${observationText(observation)}`;
+}
+
 /** An image result: the image block plus its metadata (without the bytes) as text. */
 export function presentImage(result: ToolResult) {
   if (result.isError || !result.structuredContent.data) return result;

@@ -163,7 +163,9 @@ The size is `floor(source × min(1, maxLongEdge / longEdge, √(maxPixels / area
 per side, at least 1 px and never larger than the capture. The defaults are what every
 current Claude model accepts without resizing; 2026 models accept `maxLongEdge: 2576` with
 `maxPixels: 3750000`. Scaled images and JPEGs are opaque (window corners on white); PNG is
-lossless and stays the default because small UI text survives it.
+lossless and stays the default because small UI text survives it. PNGs are written without
+per-row filters: on fixture captures that encoded about three times faster than ImageIO's
+adaptive default (8 ms against 25 ms for 1078×1066 px) and came out ~7 % smaller.
 
 Every image reports `pixelWidth`/`pixelHeight` (what was returned), `sourcePixelWidth` /
 `sourcePixelHeight` (the capture), `bounds` (the window in screen points), `pixelsPerPoint`,
@@ -222,6 +224,10 @@ reads changes. `structuredContent` keeps the full JSON for programmatic clients.
   with a press-like action or focus, plus windows and sheets as anchors. Applies to
   `structuredContent` too; ids stay valid because the worker's observation is unchanged.
 
+`macos_wait` returns its fresh observation the same way (`format: "text" | "json"`): the
+wait's own fields as one JSON line, then the observation as a text tree. Its
+`structuredContent` is unchanged.
+
 `macos_find` makes a fresh observation (up to 2000 elements, depth 30) and returns only
 matches: `role` (exact, `AX` prefix and case optional), `title`, `value` and `text` (title,
 value or description) as case-insensitive substrings, optionally `interactive`. It returns
@@ -266,31 +272,49 @@ images Claude Code already sees. Leave it `on` (the default) for programmatic cl
 `bun run e2e:perception` runs the same steps against a baseline build and this one, three
 times each (median wall time from MCP request to reply, Apple silicon, Retina display), and
 writes `results.json`, `summary.md`, the images and the text samples to
-`artifacts/perception-<time>/`. Run of 2026-10-16 (`perception-2026-10-16T19-50-01-490Z`,
-baseline 7f4529b):
+`artifacts/perception-<time>/`. Run of 2026-10-16 (`perception-2026-10-16T20-41-56-582Z`,
+baseline 7f4529b, this branch merged with main 4acd59c):
 
 | Call | Before | After |
 | --- | --- | --- |
-| `macos_observe`, 28-element fixture | 10,845 B JSON, 64 ms | 2,802 B text (−74 %), 79 ms |
+| `macos_observe`, 28-element fixture | 10,845 B JSON, 61 ms | 2,802 B text (−74 %), 64 ms |
 | same, `filter: "interactive"` | — | 2,062 B (−81 %) |
 | same, `format: "json"` | — | 8,734 B (−19 %) |
-| `macos_find` for one button | (whole tree) | 280 B (−97 %), 85 ms |
-| `macos_screenshot`, 680×640 pt window | 1360×1344 px, 196 KB, ~2,440 image tokens, 164 ms | 1078×1066 px, 188 KB, ~1,530 tokens (−37 %), 176 ms |
-| `macos_screenshot`, 1280×800 pt window | 2560×1664 px, 250 KB, ~5,680 tokens, 164 ms | 1330×864 px, 117 KB (−53 %), ~1,530 tokens (−73 %), 165 ms |
-| same, `format: "jpeg"` | — | 107 KB, 147 ms |
-| `macos_observe` + screenshot, 680×640 pt | 207 KB, ~5,260 tokens, 316 ms | 191 KB, ~2,260 tokens (−57 %), 336 ms |
-| `macos_zoom` of one label | — | 160×54 px at 2 px/pt, 5.5 KB, 10 ms |
-| `tools/list`, model-facing (`full`) | 30 tools, 41,545 B (~10.4k tokens) | 32 tools, 41,199 B |
-| `tools/list`, `core` / `js-only` | — | 24,803 B (−40 %) / 1,419 B (−97 %) |
-| `tools/list`, whole JSON on the wire | 58,446 B | `full` 58,888 B, `core` 32,924 B |
+| `macos_find` for one button | (whole tree) | 280 B (−97 %), 76 ms |
+| `macos_wait` returning its observation | 11,771 B | 3,746 B (−68 %) |
+| `macos_screenshot`, 680×640 pt window | 1360×1344 px, 196 KB, ~2,440 image tokens, 150 ms | 1078×1066 px, 175 KB, ~1,530 tokens (−37 %), 134 ms |
+| `macos_screenshot`, 1280×800 pt window | 2560×1664 px, 250 KB, ~5,680 tokens, 151 ms | 1330×864 px, 110 KB (−56 %), ~1,530 tokens (−73 %), 142 ms |
+| same, `format: "jpeg"` | — | 107 KB, 130 ms |
+| `macos_observe` + screenshot, 680×640 pt | 207 KB, ~5,260 tokens, 287 ms | 178 KB, ~2,260 tokens (−57 %), 297 ms |
+| `macos_zoom` of one label | — | 160×54 px at 2 px/pt, 5.2 KB, 10 ms |
+| `tools/list`, model-facing (`full`) | 30 tools, 41,545 B (~10.4k tokens) | 32 tools, 41,488 B |
+| `tools/list`, `core` / `js-only` | — | 25,092 B (−40 %) / 1,419 B (−97 %) |
+| `tools/list`, whole JSON on the wire | 58,446 B | `full` 59,177 B; `core` 33,213 B; `full` with structuredContent off 45,975 B (−21 %) |
+
+Estimated tokens each client hands its model per call, from the same run (Claude Code /
+Codex / an Executor script that returns the whole result):
+
+| Call | Before | After, default | After, structuredContent off |
+| --- | --- | --- | --- |
+| `macos_observe` | 2,712 / 2,712 / 5,423 | 701 / 2,712 / 3,412 | 701 / 701 / 701 |
+| `macos_observe` + screenshot | 5,263 / 2,825 (no image) / 8,088 | 2,262 / 2,856 (no image) / 5,118 | 2,262 for all, with the image |
+| `macos_wait` with observation | 2,943 / 2,943 / 5,886 | 937 / 2,943 / 3,880 | — |
+| `macos_find` | — | 70 / 269 / 339 | 70 for all |
+| `macos_permissions` (plain JSON tool) | 847 / 847 / 1,693 | same | 847 for all |
 
 "Model-facing" counts what a client turns into tool definitions (name, description, input
 schema); the rest of the wire JSON is output schemas and annotations. Tokens are estimates:
-text at four characters per token, images at width × height / 750. The
-API downsizes images above its limits, so the "before" image costs are upper bounds; the
-default size also keeps the pixels the model reasons about identical to the pixels the
-coordinates refer to. Scaling adds ~10–20 ms to small captures and saves encoding time on
-large ones. The observation wall time rose by ~15 ms in this run; it was not investigated.
+text at four characters per token, images at width × height / 750. The API downsizes images
+above its limits, so the "before" image costs are upper bounds; the default size also keeps
+the pixels the model reasons about identical to the pixels the coordinates refer to.
+
+eval-bench's `e2e/bench.ts` (10 repetitions, `artifacts/bench-token-cost-2026-10-16T20-33-25Z`,
+compared with its `bench-main-7f4529b-2026-10-16T19-59-07-983Z` and
+`bench-main-4acd59c-2026-10-16T20-13-57-018Z` baselines) agrees: observe −74 %, observe with
+screenshot −57 % tokens, `macos_wait` with observation −68 %, screenshot −34 % tokens at the
+same wall time (102.5 → 102.8 ms), schema +1 % (two more tools), `js` initialization +5 % (longer
+`cua` documentation). Its `scroll` scenario and half of its task runs fail on this branch and
+identically on main 4acd59c; 7f4529b passed them, so they come with main's scroll changes.
 
 The suite also showed why zoom exists: at the default size Vision read the label
 "Clicks: 0" as "Clicks: O", while the full-density zoom of the same capture read it
@@ -313,5 +337,8 @@ build/macOS Computer Use Worker.app>`) checks, against the AppKit fixture:
   the interactive filter drops static text, the JSON form drops default-valued fields, and
   OCR lines appear in text form;
 - `macos_find` matches substrings and roles, honours `limit`, and reports no match as a result;
+- `macos_wait` returns its observation as text with the full JSON in `structuredContent`;
 - each profile publishes exactly its tools, an unknown profile stops the server, and the
-  shortened action descriptions keep the dispatched-not-verified and lease-policy text.
+  shortened action descriptions keep the dispatched-not-verified and lease-policy text;
+- with `MACOS_COMPUTER_USE_STRUCTURED_CONTENT=off` no tool declares an output schema, results
+  carry one form (text and images), errors keep their JSON code, and a bad value stops the server.

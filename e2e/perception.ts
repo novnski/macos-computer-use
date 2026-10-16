@@ -376,8 +376,20 @@ async function observe(session: Session, args: Record<string, unknown> = {}) {
 
 /** The steps both builds support, with the arguments the baseline accepts. */
 async function common(session: Session, build: Row["build"], size: string) {
-  if (size === "default")
+  if (size === "default") {
     await measure(session, build, "permissions", "macos_permissions", {});
+    await measure(session, build, "wait with observation", "macos_wait", {
+      app,
+      conditions: [
+        {
+          kind: "element",
+          state: "appears",
+          match: { role: "AXButton", title: "Increment" },
+        },
+      ],
+      timeoutMs: 3000,
+    });
+  }
   const { state } = await observe(session);
   const windowId = state.windows[0].windowId;
   await measure(session, build, `observe ${size}`, "macos_observe", { app });
@@ -991,6 +1003,32 @@ try {
     textOf(ocrObserve).slice(-600),
   );
 
+  const waited = rows.find(
+    (row) => row.build === "after" && row.step === "wait with observation",
+  );
+  const waitReply = await ok(after, "macos_wait", {
+    app,
+    conditions: [
+      {
+        kind: "element",
+        state: "appears",
+        match: { role: "AXButton", title: "Increment" },
+      },
+    ],
+    timeoutMs: 3000,
+  });
+  const waitData = waitReply.structured?.data as {
+    observation?: { elements?: unknown[] };
+  };
+  check(
+    "macos_wait returns its observation in text form, full JSON in structuredContent",
+    textOf(waitReply).includes("\nobservation:\n") &&
+      textOf(waitReply).includes('AXButton "Increment"') &&
+      (waitData.observation?.elements?.length ?? 0) > 0 &&
+      (waited?.contentTextBytes ?? Infinity) < (waited?.structuredBytes ?? 0),
+    { text: textOf(waitReply).slice(0, 300), waited },
+  );
+
   // Find: substring, limits, no match, no criteria.
   const statusFind = await ok(after, "macos_find", { app, text: "clicks:" });
   const manyButtons = await ok(after, "macos_find", {
@@ -1127,6 +1165,7 @@ const pairs: [string, Row | undefined, Row | undefined][] = [
 ];
 const clientSteps = [
   "permissions",
+  "wait with observation",
   "observe default",
   "observe+screenshot default",
   "find Increment",
