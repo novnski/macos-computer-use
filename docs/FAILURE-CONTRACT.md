@@ -10,12 +10,17 @@
 - Coordinates outside the observed app windows: refuse before emitting input.
 - Concurrent actions: serialize per MCP server and use a host process lock during native actions.
 - Worker crash/timeout: report an unknown outcome for mutations, close the affected connection, release held input, and never replay. A stuck JavaScript process is terminated.
+- Queued work belongs to the runtime/connection that accepted it. Reset, timeout or close discards that generation's queued calls before dispatch, including calls queued during worker startup. A cancelled MCP JavaScript request cannot start later. New requests may establish a new runtime/connection.
+- Gateway deadlines include native wait timeouts, held-input duration/count and foreground-lease waits. A valid long native operation must not be cut off by the gateway's former fixed deadline.
+- Keyboard entry and held keys refuse a focused secure field, using the same focus resolution as text entry, before sending input. Native E2E checks the field's own length in both foreground and background delivery.
+- Synthetic scrolling follows the requested direction rather than reapplying the physical-device natural-scrolling preference. Verify down/up/right/left against actual Chromium scroll offsets and reverse scrolling in AppKit, with the pointer and foreground unchanged during each action.
 - Successful native dispatch: report dispatched, not that the user's intended result was achieved.
 - After every mutation: invalidate old element references. The caller must observe the result.
 - AX traversal stalls/large trees: bound depth, node count, and AX call time; report truncation.
 - App screenshots may contain user data: capture only the exact requested app window.
 - MCP shutdown: dispose the owned session and close its connection; do not terminate a shared native daemon or other agents' processes.
 - Native E2E permission refusal: save a blocked result, never label it a passing UI test.
+- VM E2E failure: a failing, missing, duplicate, out-of-order or malformed selected-suite result produces a failed summary and nonzero runner exit. HTTP/upgrade authentication failures must leave the browser host alive for the next valid request.
 
 ## Native intervention cases (planned before implementation)
 

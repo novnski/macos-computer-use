@@ -173,6 +173,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
                 case "hide": NSApp.hide(nil)
                 case "unhide": NSApp.unhideWithoutActivation()
                 case "focusnone": window.makeFirstResponder(nil)
+                case "focussecret": window.makeFirstResponder(secure)
                 case "focusrich": window.makeFirstResponder(rich)
                 case "pastemode": rich.pasteMode = parts.dropFirst().first ?? "normal"
                 case "animate":

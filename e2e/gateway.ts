@@ -7,8 +7,13 @@ import { mkdir, stat, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
+if (process.argv.includes("--native")) {
+  await stageTestWorker(root);
+  process.env.MACOS_COMPUTER_USE_WORKER_MODE = "stdio";
+}
 const directory = resolve(root, `artifacts/gateway-${Date.now()}`);
 // macOS Unix socket paths must fit in sockaddr_un.
 const gatewayDir = resolve(root, `build/gw-${process.pid}`);
@@ -33,7 +38,10 @@ const call = async (name: string, args: Record<string, unknown> = {}) => {
   });
   try {
     await client.connect(transport);
-    const result = await client.callTool({ name, arguments: args });
+    const result = await client.callTool(
+      { name, arguments: args },
+      { timeout: 120000 },
+    );
     const text = result.content
       .filter((item) => item.type === "text")
       .map((item) => (item as { text: string }).text)
@@ -158,6 +166,30 @@ try {
     code: 'nodeRepl.write("no implicit session")',
   });
   assert.equal(missing.result.isError, true);
+  if (process.argv.includes("--native")) {
+    // Failure: gateway budgets only timeout_ms and cuts off native timeoutMs at 35 seconds.
+    // A real native wait must survive both the daemon and proxy deadlines and return its match.
+    const marker = resolve(directory, "delayed-file");
+    const writer = new Promise<void>((resolveWrite, rejectWrite) => {
+      setTimeout(
+        () => void writeFile(marker, "ready").then(resolveWrite, rejectWrite),
+        42000,
+      );
+    });
+    try {
+      const waited = await call("macos_wait", {
+        session_id: a.session_id,
+        conditions: [{ kind: "file", path: marker, state: "exists" }],
+        timeoutMs: 55000,
+        observe: false,
+      });
+      assert.ok(!waited.result.isError, waited.text);
+      assert.equal(JSON.parse(waited.text).data.matched, true);
+      records.push({ nativeWaitBeyondGatewayDefault: true });
+    } finally {
+      await writer;
+    }
+  }
   await call("session_close", { session_id: a.session_id });
   assert.throws(() => process.kill(a.serverPid, 0), "closed server exited");
   assert.equal((await js(a.session_id, "1")).result.isError, true);

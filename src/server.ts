@@ -115,7 +115,8 @@ server.registerTool(
     }),
     annotations: mutation,
   },
-  ({ code, timeout_ms }) => runtime.evaluate(code, timeout_ms),
+  ({ code, timeout_ms }, ctx) =>
+    runtime.evaluate(code, timeout_ms, ctx.mcpReq.signal),
 );
 server.registerTool(
   "js_reset",
@@ -203,6 +204,12 @@ server.registerTool(
       depth: z.number().int().min(1).max(30).default(14),
       format: z.enum(["text", "json"]).default("text"),
       filter: z.enum(["all", "interactive"]).default("all"),
+      includeMenuBar: z
+        .boolean()
+        .default(false)
+        .describe(
+          "Include the app's menu bar; omitted by default to keep unrelated menu content out.",
+        ),
       includeScreenshot: z.boolean().default(false),
       image: imageOptionsSchema.optional(),
       includeBlockers: z.boolean().default(false),

@@ -203,6 +203,15 @@ try {
     !state.elements.some((item) => item.role.startsWith("AXMenu")),
     "observation covers app windows, not the menu bar (Recent Items are unrelated user data)",
   );
+  // The documented option must survive the MCP schema and reach the native observation.
+  const menus = await call("macos_observe", { app, includeMenuBar: true });
+  assert.ok(
+    (menus.data.elements as Element[]).some(
+      (item) => item.role === "AXMenuBar",
+    ),
+    "explicit menu-bar observation includes the native menu bar",
+  );
+  state = await observe();
   const button = element(
     state,
     (item) => item.role === "AXButton" && item.title === "Increment",
@@ -322,6 +331,31 @@ try {
     },
     "secure_field",
   );
+  // Failure cases: pressKey bypasses typeText's secure-field guard, including held keys and
+  // the foreground session-tap route. Read the fixture's own length after each refusal.
+  const verifySecureKeys = async () => {
+    await fixtureCommand("focussecret");
+    await Bun.sleep(300);
+    for (const durationMs of [0, 100]) {
+      const secureState = await observe();
+      await call(
+        "macos_press_key",
+        {
+          observationId: secureState.observationId,
+          key: "a",
+          durationMs,
+          delivery: "background",
+        },
+        "secure_field",
+      );
+      assert.equal(
+        (await fixtureState()).secureLength,
+        0,
+        "secure field unchanged by key input",
+      );
+    }
+  };
+  await verifySecureKeys();
   await fixtureCommand("focusnone");
   await Bun.sleep(300);
   state = await observe();
@@ -447,6 +481,7 @@ try {
       (value) => value.frontmost === true,
       "fixture foreground",
     );
+    await verifySecureKeys();
     state = await observe();
     const edit = element(
       state,
@@ -644,6 +679,34 @@ try {
       scrollDistance: {
         requested: 300,
         scrolled: (await fixtureState()).scrollY,
+      },
+    });
+    // A wheel-direction correction must preserve AppKit's reverse direction from a nonzero
+    // position, not merely make a down request at the top pass through an AX fallback.
+    const beforeUp = Number((await fixtureState()).scrollY);
+    state = await observe();
+    await call("macos_scroll", {
+      observationId: state.observationId,
+      elementId: element(
+        state,
+        (item) =>
+          item.role === "AXScrollArea" &&
+          item.description !== "Fixture rich text area",
+        "scroll area",
+      ).elementId,
+      direction: "up",
+      amount: 150,
+      delivery: "background",
+    });
+    await eventually(
+      fixtureState,
+      (value) => Number(value.scrollY) < beforeUp,
+      "reverse scroll readback",
+    );
+    steps.push({
+      reverseScroll: {
+        before: beforeUp,
+        after: (await fixtureState()).scrollY,
       },
     });
     state = await observe();
