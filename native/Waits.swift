@@ -77,7 +77,9 @@ enum Waits {
                 let value = method == "wait" ? try Waiter(input, worker: worker, client: client).run() : try cancelRequest(input)
                 result = ["id": id, "ok": true, "result": value]
             } catch let error as Failure {
-                result = ["id": id, "ok": false, "error": ["code": error.code, "message": error.message]]
+                var failure: [String: Any] = ["code": error.code, "message": error.message]
+                if let details = error.details, JSONSerialization.isValidJSONObject(details) { failure["details"] = details }
+                result = ["id": id, "ok": false, "error": failure]
             } catch {
                 result = ["id": id, "ok": false, "error": ["code": "native_error", "message": String(describing: error)]]
             }
@@ -719,7 +721,7 @@ final class Waiter {
             let probing = conditions.contains { $0.kind == "app" && $0.state == "notResponding" }
             while !matched {
                 let now = Date()
-                if now >= deadline { throw timeoutFailure() }
+                if now >= deadline { throw timeoutFailure(started: started) }
                 var wake = min(deadline, nextRecheck)
                 if probing { wake = min(wake, nextProbe) }
                 if let timer = nextTimer() { wake = min(wake, max(timer, now.addingTimeInterval(0.005))) }
@@ -776,7 +778,7 @@ final class Waiter {
     private var needsAX: Bool { conditions.contains { $0.usesAXTree || ($0.kind == "app" && $0.state == "notResponding") } }
     private var needsValues: Bool { conditions.contains { $0.kind != "file" && (($0.match?.needsValue ?? false) || $0.state == "valueChanged") } }
 
-    private func timeoutFailure() -> Failure {
+    private func timeoutFailure(started: Date) -> Failure {
         let summary = conditions.map { condition -> String in
             var text = "[\(condition.index)] \(condition.kind)\(condition.state.isEmpty ? "" : " \(condition.state)"): \(condition.holds ? "held" : "not met")"
             let keys = ["note", "matches", "frames", "changeFrames", "idleFrames", "unchangedCompleteFrames", "otherFrames", "lastStatus", "quietForMs", "exists", "stableForMs", "axError", "probeMs"]
@@ -784,7 +786,9 @@ final class Waiter {
             if !facts.isEmpty { text += " (\(facts.joined(separator: ", ")))" }
             return text
         }.joined(separator: "; ")
-        return Failure(code: "wait_timeout", message: "No \(mode == "all" ? "complete set of conditions" : "condition") held within \(Int(timeout * 1000)) ms. \(summary). Nothing was changed; observe before deciding what to do.")
+        return Failure(code: "wait_timeout", message: "No \(mode == "all" ? "complete set of conditions" : "condition") held within \(Int(timeout * 1000)) ms. \(summary). Nothing was changed; observe before deciding what to do.",
+            details: ["waitId": id, "mode": mode, "elapsedMs": Int(Date().timeIntervalSince(started) * 1000),
+                "conditions": conditions.map { $0.json(started: started) }, "events": eventSummary()])
     }
 
     private func setupOnMain() throws {

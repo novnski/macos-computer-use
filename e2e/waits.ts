@@ -47,7 +47,7 @@ type Json = any;
 type Result = {
   ok: boolean;
   data: Record<string, Json>;
-  error?: { code: string; message: string };
+  error?: { code: string; message: string; details?: Record<string, Json> };
   ms: number;
   text?: string;
 };
@@ -778,6 +778,8 @@ try {
       }),
     });
     assert.equal(result.error?.code, "wait_timeout");
+    assert.equal(result.error?.details?.conditions?.[0]?.holds, false);
+    assert.equal(result.error?.details?.conditions?.[0]?.detail?.matches, 0);
     assert.ok(result.ms >= 780 && result.ms < 3000, String(result.ms));
     return { clientMs: result.ms, message: result.error?.message };
   });

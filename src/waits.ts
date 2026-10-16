@@ -173,7 +173,13 @@ export const waitInput = z.object({
 const outputSchema = z.object({
   ok: z.boolean(),
   data: z.record(z.string(), z.unknown()).optional(),
-  error: z.object({ code: z.string(), message: z.string() }).optional(),
+  error: z
+    .object({
+      code: z.string(),
+      message: z.string(),
+      details: z.record(z.string(), z.unknown()).optional(),
+    })
+    .optional(),
 });
 
 /** One request on a separate connection; the waiting connection is busy until its wait ends. */
@@ -355,6 +361,9 @@ export function registerWaitTool(server: McpServer, worker: WaitAwareWorker) {
           error: {
             code: error instanceof NativeError ? error.code : "server_error",
             message: error instanceof Error ? error.message : String(error),
+            ...(error instanceof NativeError && error.details
+              ? { details: error.details }
+              : {}),
           },
         };
         return {

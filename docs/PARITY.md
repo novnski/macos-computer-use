@@ -205,12 +205,18 @@ services are not advertised as portable implementations.
   `CGEventSetWindowLocation`. It is isolated and tested on this Mac, not promised
   across all OS releases or apps. Protected windows and secure inputs remain
   subject to macOS restrictions.
-- Scroll distance is approximate: AppKit smooths and accelerates synthetic wheel events
-  (300 px requested scrolled about 700 px), and precise/phased events posted to a process
-  were not delivered.
+- Wheel scroll distance is approximate: AppKit smooths and accelerates synthetic wheel
+  events (300 px requested scrolled about 700 px), and precise/phased events posted to a
+  process were not delivered. `desktop_scroll_to` scrolls accessible scroll areas exactly
+  through their scroll bars, reveals elements and pages, with readback
+  ([precise AX scrolling and menus](features/ax-actions.md)).
 - Formatted paste and app-specific shortcuts without a menu command need the app in
-  front: macOS does not run a background app's key equivalents for synthetic input,
-  and its menu items stay disabled until validated. These requests fail explicitly.
+  front: macOS does not run a background app's key equivalents for synthetic input.
+  Enabled menu commands run in the background through `AXPress` (`desktop_menu`, and
+  `press_key` for matching shortcuts). A background app validates its menus without a
+  key window, so commands that act on its focused content (Copy, Paste, Undo) stay
+  disabled; no tested public route enables them without activation. These requests
+  fail explicitly.
 - `AXManualAccessibility` is set so Electron apps expose their accessibility tree; this
   follows Electron's documented switch and is not yet verified against a real Electron app.
 - Pixel-identical proprietary artwork and original transition timings are not

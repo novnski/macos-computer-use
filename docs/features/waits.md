@@ -187,7 +187,9 @@ otherwise are recorded as skipped. The suite stages the worker with
 `stageTestWorker`, runs a private daemon on its own socket, never activates an
 app by default, and fails if the frontmost app changed.
 
-Passing run: `artifacts/waits-1792156344168/result.json` (signed build staged by
+Passing run: `artifacts/waits-1792156344168/result.json`, repeated after merging main
+(system UI, AX actions, OCR, blockers) in `artifacts/waits-1792156743737/result.json` with the same
+counts; timeouts now also return structured `error.details` (signed build staged by
 `stageTestWorker`, background-only, macOS 27.0.1, Apple M3 Max, two displays):
 26 passed, 0 failed, 2 skipped (status-menu Stop/Pause, foreground-gated). The
 user's frontmost app was unchanged and every case ended with zero live wait
