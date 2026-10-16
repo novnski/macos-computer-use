@@ -480,7 +480,11 @@ extension Worker {
         if app.isTerminated {
             captures.stop(windowIds: Set(windowInfo(pid, cached: true).compactMap { $0["windowId"] as? Int }))
             interventions.release(owner: sessionID, pid: pid)
-            let again = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).filter { !$0.isTerminated && $0.processIdentifier != pid }
+            // Only an instance launched after the quit request counts as a relaunch.
+            let again = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).filter {
+                !$0.isTerminated && $0.processIdentifier != pid && ($0.launchDate ?? .distantPast) >= started.addingTimeInterval(-0.05)
+            }
+            report["app"] = appJSON(app)
             report["status"] = "terminated"
             if !bundle.isEmpty, let relaunched = again.first { report["relaunched"] = appJSON(relaunched) }
             return report
