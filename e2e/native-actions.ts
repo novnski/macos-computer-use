@@ -1173,6 +1173,18 @@ try {
       text,
     });
     const replyMs = Date.now() - sent;
+    // Refused before the insert reached the fixture (the user's own input in its quiet period):
+    // nothing was typed, so the case may run once more.
+    if (
+      interruptions.includes(String(reply.error?.code)) &&
+      !(await state()).events.some((event) => event.kind === "stall")
+    ) {
+      hardwareInterruptions.push({
+        label: `typing ${text}`,
+        error: reply.error?.code,
+      });
+      throw new UserInterrupted(String(reply.error?.message));
+    }
     // Let the stall end and anything still queued (a late insert, fallback keys) arrive.
     await Bun.sleep(Math.max(0, stallMs - replyMs) + 1500);
     const settled = await state();
@@ -1194,11 +1206,11 @@ try {
   };
   await check(
     "default type_text after a context menu types a stalled insert once",
-    () => typedOnce("short", 2500, true),
+    onceMoreIfUser(() => typedOnce("short", 2500, true)),
   );
   await check(
     "default type_text types an insert stalled past two AX timeouts once",
-    () => typedOnce("late", 13000, false),
+    onceMoreIfUser(() => typedOnce("late", 13000, false)),
   );
   await focusKept("default typing");
 

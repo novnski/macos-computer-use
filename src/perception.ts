@@ -2,7 +2,11 @@
 // compact observations, element search and tool profiles.
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
-import { type BlockerReport, formatBlockers } from "./blockers.js";
+import {
+  type Blocker,
+  type BlockerReport,
+  formatBlockers,
+} from "./blockers.js";
 
 /** Returned-image options. The worker scales and encodes; captures stay at full density. */
 export const imageFields = {
@@ -114,7 +118,8 @@ export type ObservationData = {
     requiresRequery?: boolean;
     quietRemainingMs?: number;
   };
-  blockers?: BlockerReport;
+  /** An observation with includeBlockers carries the blocker list itself (native/Blockers.swift). */
+  blockers?: Blocker[] | BlockerReport;
   screenshot?: Record<string, unknown>;
   ocr?: {
     level?: string;
@@ -245,7 +250,17 @@ function headerLines(data: ObservationData): string[] {
       `screenshot window ${shot.windowId}: ${shot.pixelWidth}x${shot.pixelHeight} ${shot.mimeType ?? ""} from ${shot.sourcePixelWidth ?? shot.pixelWidth}x${shot.sourcePixelHeight ?? shot.pixelHeight}; screen x = ${bounds ? round(bounds.x) : "?"} + px / ${shot.pixelsPerPoint}, y = ${bounds ? round(bounds.y) : "?"} + py / ${shot.pixelsPerPoint}`,
     );
   }
-  if (data.blockers) lines.push(formatBlockers(data.blockers));
+  if (Array.isArray(data.blockers))
+    lines.push(
+      formatBlockers({
+        target: data.app ?? null,
+        blockers: data.blockers,
+        blocked: data.blockers.some((item) => item.blocksTarget),
+        checkedAt: "",
+        windowNamesReadable: true,
+      }),
+    );
+  else if (data.blockers) lines.push(formatBlockers(data.blockers));
   return lines;
 }
 function statusLines(data: ObservationData): string[] {
