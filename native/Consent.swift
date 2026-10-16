@@ -33,6 +33,10 @@ final class Consent: NSObject {
     static let appsKey = "ConsentApps"
     static let promptSecondsKey = "ConsentPromptSeconds"
     static let elicitationKey = "ConsentAcceptElicitation"
+    /// Off by default: the MCP client already asks the user before it calls this server, so the
+    /// server adds no second permission layer. On, every rule below applies (prompts, tiers,
+    /// default denials, the dangerous-input guard). Only the user changes it, in Apps.
+    static let enforcedKey = "ConsentEnforced"
 
     private func stored(_ key: String) -> Any? { UserDefaults.standard.persistentDomain(forName: domain)?[key] }
     /// Only the Apps view and the prompt's Always/Deny buttons call this.
@@ -59,6 +63,7 @@ final class Consent: NSObject {
         return value
     }
     var acceptsElicitation: Bool { (stored(Consent.elicitationKey) as? Bool) ?? true }
+    var enforced: Bool { (stored(Consent.enforcedKey) as? Bool) ?? false }
 
     func policy(_ target: ConsentTarget) -> ConsentPolicy {
         let (category, source) = ConsentCategories.category(target, testMode: Consent.testMode)
@@ -226,6 +231,8 @@ final class Consent: NSObject {
         if target.pid == getpid() || target.bundleId == Consent.workerBundle {
             return .deny(refusal("consent_denied", "worker_ui", "macOS Computer Use never operates its own windows (consent prompts, setup). Nothing was sent.", policy, operation: operation))
         }
+        // The client approved this call; with app rules off there is nothing more to check.
+        if !enforced { return .allow("client_approved") }
         if policy.decision == .deny {
             let byDefault = storedApps[target.key]?["decision"] == nil
             let message = byDefault
@@ -373,7 +380,7 @@ final class Consent: NSObject {
             "alwaysAllowed": always, "denied": denied, "changed": restricted,
             "session": ["id": session, "client": clientName(session), "grants": rows(sessionGrants[session]), "denials": rows(sessionDenials[session])],
             "pending": pending.map { $0.json(includeSession: $0.session == session) },
-            "settings": ["promptSeconds": Int(promptSeconds), "acceptElicitation": acceptsElicitation, "domain": domain],
+            "settings": ["enforced": enforced, "promptSeconds": Int(promptSeconds), "acceptElicitation": acceptsElicitation, "domain": domain],
             "abortHotkey": AbortHotkey.shared.json,
             "testMode": Consent.testMode,
             "changeableBy": "the user, in Apps in the macOS Computer Use menu-bar item; callers can only read",
