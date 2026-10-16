@@ -98,7 +98,20 @@ extension Worker {
                 configuration.capturesAudio = false
                 configuration.backgroundColor = CapturePrivacy.background
                 configuration.ignoreShadowsDisplay = true
-                let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+                // Nothing to draw (item 6): the fill alone, without asking ScreenCaptureKit for an empty filter.
+                let image: CGImage
+                if windows.isEmpty {
+                    guard let context = CGContext(data: nil, width: configuration.width, height: configuration.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
+                        try fail("capture_encode_failed", "Could not prepare an empty display image")
+                    }
+                    context.setFillColor(CapturePrivacy.background)
+                    context.fill(CGRect(x: 0, y: 0, width: configuration.width, height: configuration.height))
+                    guard let filled = context.makeImage() else { try fail("capture_encode_failed", "Could not prepare an empty display image") }
+                    image = filled
+                } else {
+                    image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+                }
                 var frames: [Int: CGRect] = [:]
                 for window in windows { frames[Int(window.windowID)] = window.frame }
                 result.set(.success((image, frames)))
