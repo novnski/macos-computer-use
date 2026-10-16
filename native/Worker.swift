@@ -717,7 +717,11 @@ final class Worker {
             else if input["x"] != nil { location = try point(input, state) }
             else { location = nil }
             if let location = location {
-                try feedback.move(to: location, above: windowInfo(state.pid, cached: true).first?["windowId"] as? Int)
+                let windows = windowInfo(state.pid, cached: true)
+                let under = windows.first { row in
+                    (row["bounds"] as? [String: Any]).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) }?.contains(location) == true
+                } ?? windows.first
+                try feedback.move(to: location, above: under?["windowId"] as? Int)
                 if operation == "click" { try feedback.press() }
             }
             try checkAction()

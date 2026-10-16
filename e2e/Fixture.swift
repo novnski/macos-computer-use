@@ -169,6 +169,8 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
                 case "resize": window.setContentSize(NSSize(width: Double(parts[1]) ?? 680, height: Double(parts[2]) ?? 640))
                 case "fullscreen": window.collectionBehavior.insert(.fullScreenPrimary); window.toggleFullScreen(nil)
                 case "activate": NSApp.activate(ignoringOtherApps: true)
+                case "hide": NSApp.hide(nil)
+                case "unhide": NSApp.unhideWithoutActivation()
                 case "focusnone": window.makeFirstResponder(nil)
                 case "focusrich": window.makeFirstResponder(rich)
                 case "pastemode": rich.pasteMode = parts.dropFirst().first ?? "normal"

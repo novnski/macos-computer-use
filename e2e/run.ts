@@ -354,6 +354,41 @@ try {
     true,
     "menu-bar item is visible while a task is active",
   );
+  // The agent cursor is drawn only above a target window the user can see: never over another
+  // Space such as the user's full-screen video, and not for a hidden app.
+  const onScreen = (s: Observation) =>
+    (s.windows as { onScreen?: boolean }[]).some((item) => item.onScreen);
+  for (const visible of [true, false]) {
+    if (!visible) {
+      await fixtureCommand("hide");
+      await eventually(observe, (s) => !onScreen(s), "fixture hidden");
+    }
+    state = await observe();
+    const target = element(
+      state,
+      (item) => item.role === "AXButton" && item.title === "Increment",
+      "increment button",
+    );
+    const before = Number((await fixtureState()).clicks);
+    await call("desktop_click", {
+      observationId: state.observationId,
+      elementId: target.elementId,
+    });
+    await eventually(
+      fixtureState,
+      (value) => Number(value.clicks) === before + 1,
+      visible ? "click on visible window" : "click on hidden app",
+    );
+    assert.equal(
+      (await call("desktop_feedback")).data.cursorVisible,
+      visible,
+      visible
+        ? "cursor is drawn above a visible target window"
+        : "no cursor is drawn for a target the user cannot see",
+    );
+  }
+  await fixtureCommand("unhide");
+  await eventually(observe, onScreen, "fixture shown again");
   const afterBackground = (await call("desktop_permissions")).data;
   assert.equal(
     afterBackground.frontmostPid,
