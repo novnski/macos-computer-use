@@ -16,6 +16,7 @@
     "e2e:runtime": "bun e2e/runtime.ts",
     "e2e:native": "DESKTOP_USE_WORKER_MODE=daemon bun e2e/run.ts",
     "e2e:lifecycle": "bun e2e/lifecycle.ts",
+    "e2e:agent-desk": "bun e2e/agent-desk.ts",
     "e2e:surfaces": "bun build e2e/surfaces.ts --target node --outfile build/surfaces-e2e.mjs --external playwright-core --external ws && node build/surfaces-e2e.mjs",
     "e2e:transfers": "bun build e2e/transfers.ts --target node --outfile build/transfers-e2e.mjs --external playwright-core --external ws && node build/transfers-e2e.mjs"
   },

@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod/v4";
+import { onAgentDesk, registerAgentDeskTools } from "./agent-desk.js";
 import { endBrowserTask } from "./browser.js";
 import { NativeError, NativeWorker } from "./native.js";
 import { CuaRepl } from "./repl.js";
@@ -214,13 +215,17 @@ for (const [name, method, description] of [
     {
       title: name,
       description,
-      inputSchema: z.object({ app }),
+      inputSchema:
+        method === "start_app"
+          ? z.object({ app, onAgentDesk })
+          : z.object({ app }),
       outputSchema,
       annotations: mutation,
     },
     (args) => invoke(method, args),
   );
 }
+registerAgentDeskTools(server, invoke, outputSchema);
 
 const actionDescription =
   "Dispatch one native action. This consumes the observation; success means dispatched, not verified. Call desktop_observe to verify. Never blindly replay after errors or timeout.";
