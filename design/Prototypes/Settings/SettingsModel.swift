@@ -69,24 +69,14 @@ enum LabelContent: String, CaseIterable, Identifiable { case client, clientAndAp
     }
 }
 
-enum NoticePosition: String, CaseIterable, Identifiable { case topCenter, topRight, bottomCenter, nearWindow; var id: String { rawValue }
+/// The positions the worker already supports (ActivitySettings.noticePositions).
+enum NoticePosition: String, CaseIterable, Identifiable { case topCenter = "top-center", topRight = "top-right", bottomCenter = "bottom-center", bottomRight = "bottom-right"; var id: String { rawValue }
     var title: String {
         switch self {
         case .topCenter: return "Top center"
         case .topRight: return "Top right"
         case .bottomCenter: return "Bottom center"
-        case .nearWindow: return "On the window"
-        }
-    }
-}
-
-enum NoticeEvent: String, CaseIterable, Identifiable { case started, finished, blocked, stopped; var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .started: return "Starts using an app"
-        case .finished: return "Finishes"
-        case .blocked: return "Is refused a blocked app or website"
-        case .stopped: return "Is stopped by you"
+        case .bottomRight: return "Bottom right"
         }
     }
 }
@@ -135,13 +125,9 @@ final class ProductSettings: ObservableObject {
     @Published var labels = LabelContent.client                 // cursor.label
     @Published var clickRipples = true                          // cursor.clickRipples
     @Published var trail = false                                // cursor.trail
-    // Notices
-    @Published var noticesEnabled = true                        // notices.enabled
+    // Notifications: off by default, the menu-bar icon already shows activity (existing keys)
+    @Published var noticesEnabled = false                       // notices.enabled
     @Published var noticePosition = NoticePosition.topCenter    // notices.position
-    @Published var noticeDuration = 4.0                         // notices.seconds (2…10)
-    @Published var noticeEvents: Set<NoticeEvent> = [.started, .finished, .blocked]  // notices.events
-    @Published var announce = true                              // notices.voiceOver
-    @Published var hideWhileSharing = true                      // notices.hideWhileSharing
     // Blocked
     @Published var blockedApps: [BlockedApp] = [
         BlockedApp(name: "Passwords", bundleId: "com.apple.Passwords", path: Sample.path("Passwords"), reason: "Added by you"),
@@ -168,13 +154,12 @@ final class ProductSettings: ObservableObject {
 }
 
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, cursor, notices, blockedApps, blockedSites, activity, permissions, clients, advanced
+    case general, cursor, blockedApps, blockedSites, activity, permissions, clients, advanced
     var id: String { rawValue }
     var title: String {
         switch self {
         case .general: return "General"
         case .cursor: return "Agent Cursor"
-        case .notices: return "Notices"
         case .blockedApps: return "Blocked Apps"
         case .blockedSites: return "Blocked Websites"
         case .activity: return "Activity & Privacy"
@@ -187,7 +172,6 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         switch self {
         case .general: return "gearshape.fill"
         case .cursor: return "cursorarrow"
-        case .notices: return "bell.badge.fill"
         case .blockedApps: return "hand.raised.fill"
         case .blockedSites: return "globe"
         case .activity: return "clock.arrow.circlepath"
@@ -200,7 +184,6 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         switch self {
         case .general: return Color(white: 0.55)
         case .cursor: return Color(red: 0.16, green: 0.47, blue: 1.0)
-        case .notices: return Color(red: 1.0, green: 0.27, blue: 0.27)
         case .blockedApps: return Color(red: 1.0, green: 0.42, blue: 0.20)
         case .blockedSites: return Color(red: 0.95, green: 0.33, blue: 0.40)
         case .activity: return Color(red: 0.42, green: 0.36, blue: 0.95)
@@ -210,5 +193,5 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         }
     }
     /// Sidebar groups, System Settings style.
-    static let groups: [[SettingsPane]] = [[.general, .cursor, .notices], [.blockedApps, .blockedSites, .activity], [.permissions, .clients, .advanced]]
+    static let groups: [[SettingsPane]] = [[.general, .cursor], [.blockedApps, .blockedSites, .activity], [.permissions, .clients, .advanced]]
 }

@@ -9,12 +9,11 @@ import SwiftUI
 // NSHostingController with the pane below; the system animates the resize between tabs.
 
 enum Settings3BTab: String, CaseIterable {
-    case general, cursor, notices, blocked, activity, advanced
+    case general, cursor, blocked, activity, advanced
     var label: String {
         switch self {
         case .general: return "General"
         case .cursor: return "Cursor"
-        case .notices: return "Notices"
         case .blocked: return "Blocked"
         case .activity: return "Activity"
         case .advanced: return "Advanced"
@@ -24,7 +23,6 @@ enum Settings3BTab: String, CaseIterable {
         switch self {
         case .general: return "gearshape"
         case .cursor: return "cursorarrow"
-        case .notices: return "bell.badge"
         case .blocked: return "hand.raised"
         case .activity: return "clock.arrow.circlepath"
         case .advanced: return "wrench.and.screwdriver"
@@ -32,9 +30,8 @@ enum Settings3BTab: String, CaseIterable {
     }
     var size: CGSize {
         switch self {
-        case .general: return CGSize(width: 620, height: 430)
+        case .general: return CGSize(width: 620, height: 480)
         case .cursor: return CGSize(width: 620, height: 400)
-        case .notices: return CGSize(width: 620, height: 430)
         case .blocked: return CGSize(width: 620, height: 500)
         case .activity: return CGSize(width: 620, height: 290)
         case .advanced: return CGSize(width: 620, height: 300)
@@ -50,7 +47,6 @@ struct Settings3BPane: View {
             switch tab {
             case .general: ClassicGeneral(settings: settings)
             case .cursor: ClassicCursor(settings: settings)
-            case .notices: ClassicNotices(settings: settings)
             case .blocked: Blocked3BPane(settings: settings)
             case .activity: ClassicActivity(settings: settings)
             case .advanced: AdvancedPane(settings: settings)
@@ -162,6 +158,13 @@ struct ClassicGeneral: View {
                 }
             }
             Divider().padding(.vertical, 4)
+            LabeledContent("Notifications:") {
+                VStack(alignment: .leading, spacing: 6) {
+                    Toggle("Show a notice when an agent starts", isOn: $settings.noticesEnabled)
+                    Picker("Position:", selection: $settings.noticePosition) { ForEach(NoticePosition.allCases) { Text($0.title).tag($0) } }.fixedSize().disabled(!settings.noticesEnabled)
+                }
+            }
+            Divider().padding(.vertical, 4)
             LabeledContent("Stop all computer use:") {
                 HStack(spacing: 8) { KeyCaps(keys: ["⌃", "⌥", "⌘", "."]); Button("Change…") {}.controlSize(.small) }
             }
@@ -197,39 +200,6 @@ struct ClassicCursor: View {
                     Toggle("Thinking animation between actions", isOn: $settings.thinking)
                     Toggle("Click ripples", isOn: $settings.clickRipples)
                     Toggle("Show the path while moving", isOn: $settings.trail)
-                }
-            }
-        }
-    }
-}
-
-struct ClassicNotices: View {
-    @ObservedObject var settings: ProductSettings
-    var body: some View {
-        Form {
-            LabeledContent("Notices:") { Toggle("Show a notice when agents start and finish", isOn: $settings.noticesEnabled) }
-            LabeledContent("Position:") {
-                HStack(alignment: .top, spacing: 12) {
-                    NoticePositionPicker(selection: $settings.noticePosition, width: 180)
-                    Picker("", selection: $settings.noticePosition) { ForEach(NoticePosition.allCases) { Text($0.title).tag($0) } }.pickerStyle(.radioGroup).labelsHidden()
-                }
-            }
-            LabeledContent("Stays for:") {
-                HStack(spacing: 8) {
-                    Slider(value: $settings.noticeDuration, in: 2...10, step: 1).frame(width: 160)
-                    Text("\(Int(settings.noticeDuration)) seconds").monospacedDigit().foregroundStyle(.secondary)
-                }
-            }
-            Divider().padding(.vertical, 4)
-            LabeledContent("Show when an agent:") {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(NoticeEvent.allCases) { event in Toggle(event.title, isOn: .member($settings.noticeEvents, event)) }
-                }
-            }
-            LabeledContent("Accessibility:") {
-                VStack(alignment: .leading, spacing: 6) {
-                    Toggle("Announce with VoiceOver", isOn: $settings.announce)
-                    Toggle("Hide while sharing the screen", isOn: $settings.hideWhileSharing)
                 }
             }
         }

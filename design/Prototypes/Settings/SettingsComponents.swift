@@ -86,51 +86,6 @@ struct ColorSwatches: View {
     }
 }
 
-/// A miniature screen with the four notice positions; the selected one shows the notice.
-struct NoticePositionPicker: View {
-    @Binding var selection: NoticePosition
-    var width: CGFloat = 260
-    @Environment(\.colorScheme) private var scheme
-    var body: some View {
-        let height = width * 0.62
-        ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(LinearGradient(colors: scheme == .dark ? [Color(red: 0.12, green: 0.14, blue: 0.32), Color(red: 0.30, green: 0.14, blue: 0.36)] : [Color(red: 0.62, green: 0.76, blue: 0.98), Color(red: 0.95, green: 0.80, blue: 0.84)], startPoint: .topLeading, endPoint: .bottomTrailing))
-            Rectangle().fill(.white.opacity(scheme == .dark ? 0.08 : 0.35)).frame(height: 7)
-            // A target window.
-            RoundedRectangle(cornerRadius: 5, style: .continuous).fill(scheme == .dark ? Color(white: 0.22) : .white)
-                .frame(width: width * 0.46, height: height * 0.46)
-                .shadow(color: .black.opacity(0.2), radius: 4, y: 2)
-                .offset(x: width * 0.12, y: height * 0.34)
-            ForEach(NoticePosition.allCases) { position in
-                let spot = frame(position, width: width, height: height)
-                let selected = position == selection
-                Capsule()
-                    .fill(selected ? Color.black.opacity(0.78) : Color.white.opacity(0.0001))
-                    .overlay(Capsule().strokeBorder(selected ? Color.white.opacity(0.4) : Color.white.opacity(0.85), style: StrokeStyle(lineWidth: 1.2, dash: selected ? [] : [3, 2])))
-                    .overlay(alignment: .leading) {
-                        if selected { Circle().fill(SessionPalette.wallpaperSample).frame(width: 5, height: 5).padding(.leading, 5) }
-                    }
-                    .frame(width: spot.width, height: spot.height)
-                    .offset(x: spot.minX, y: spot.minY)
-            }
-        }
-        .frame(width: width, height: height)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.15), lineWidth: 0.5))
-    }
-
-    func frame(_ position: NoticePosition, width: CGFloat, height: CGFloat) -> CGRect {
-        let w = width * 0.30, h: CGFloat = 11
-        switch position {
-        case .topCenter: return CGRect(x: (width - w) / 2, y: 12, width: w, height: h)
-        case .topRight: return CGRect(x: width - w - 8, y: 12, width: w, height: h)
-        case .bottomCenter: return CGRect(x: (width - w) / 2, y: height - h - 10, width: w, height: h)
-        case .nearWindow: return CGRect(x: width * 0.12 + (width * 0.46 - w * 0.8) / 2, y: height * 0.34 + 6, width: w * 0.8, height: h)
-        }
-    }
-}
-
 /// The section symbol tile used by the sidebar and headers.
 struct PaneGlyph: View {
     let pane: SettingsPane

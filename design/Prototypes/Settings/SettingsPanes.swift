@@ -23,7 +23,6 @@ struct PaneView: View {
             switch pane {
             case .general: GeneralPane(settings: settings)
             case .cursor: CursorPane(settings: settings)
-            case .notices: NoticesPane(settings: settings)
             case .blockedApps: BlockedAppsPane(settings: settings)
             case .blockedSites: BlockedSitesPane(settings: settings)
             case .activity: ActivityPane(settings: settings)
@@ -71,6 +70,16 @@ struct GeneralPane: View {
                 Picker("Show in menu bar", selection: $settings.menuBarItem) {
                     ForEach(MenuBarVisibility.allCases) { Text($0.title).tag($0) }
                 }
+            }
+            Section {
+                Toggle("Show a notice when an agent starts", isOn: $settings.noticesEnabled)
+                Picker("Position", selection: $settings.noticePosition) {
+                    ForEach(NoticePosition.allCases) { Text($0.title).tag($0) }
+                }
+                .disabled(!settings.noticesEnabled)
+            } header: { Text("Notifications") } footer: {
+                Text("Off by default: the menu-bar icon already shows when agents are working.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
             }
             Section {
                 Toggle("Play sounds", isOn: $settings.soundsEnabled)
@@ -138,43 +147,6 @@ struct CursorPane: View {
             } header: { Text("Motion") } footer: {
                 Text("With Reduce Motion on, cursors jump instead of gliding and the thinking ring holds still.")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
-            }
-        }
-    }
-}
-
-struct NoticesPane: View {
-    @ObservedObject var settings: ProductSettings
-    var body: some View {
-        Form {
-            GroupedHeader(pane: .notices, text: "A short notice names the agent and the app when work starts, and when it finishes. It never takes focus or asks for anything.")
-            Section {
-                Toggle("Show notices", isOn: $settings.noticesEnabled)
-                LabeledContent("Position") {
-                    VStack(alignment: .trailing, spacing: 6) {
-                        NoticePositionPicker(selection: $settings.noticePosition, width: 220)
-                        Picker("", selection: $settings.noticePosition) {
-                            ForEach(NoticePosition.allCases) { Text($0.title).tag($0) }
-                        }
-                        .labelsHidden()
-                        .frame(width: 160)
-                    }
-                }
-                LabeledContent("Stays for") {
-                    HStack(spacing: 8) {
-                        Slider(value: $settings.noticeDuration, in: 2...10, step: 1).frame(width: 160)
-                        Text("\(Int(settings.noticeDuration)) s").monospacedDigit().foregroundStyle(.secondary).frame(width: 30, alignment: .trailing)
-                    }
-                }
-            }
-            Section {
-                ForEach(NoticeEvent.allCases) { event in
-                    Toggle(event.title, isOn: .member($settings.noticeEvents, event))
-                }
-            } header: { Text("Show a notice when an agent…") }
-            Section {
-                Toggle("Announce notices with VoiceOver", isOn: $settings.announce)
-                Toggle("Hide while sharing your screen or presenting", isOn: $settings.hideWhileSharing)
             }
         }
     }

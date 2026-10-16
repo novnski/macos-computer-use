@@ -2,8 +2,9 @@ import AppKit
 import SwiftUI
 
 // 3C · Live preview. Five pages under a segmented control in the toolbar. Appearance opens on a
-// preview stage: a small desktop where the agent cursors and the notice redraw as you change style,
-// size, colour, labels and notice position, so every choice is seen rather than read. Blocked uses
+// preview stage: a small desktop where the agent cursors redraw as you change style, size, colour
+// and labels, so every choice is seen rather than read. The stage is static: it redraws only when a
+// setting changes, and its thinking ring is a Core Animation layer that runs only while visible. Blocked uses
 // drop zones and suggestion chips; Activity leads with this week's numbers.
 //
 // Window: 860 × 640, resizable; toolbar holds the page picker (glass segmented control on 26+).
@@ -108,27 +109,13 @@ struct Appearance3C: View {
                     Row3C(title: "Label") {
                         Picker("", selection: $settings.labels) { ForEach(LabelContent.allCases) { Text($0.title).tag($0) } }.labelsHidden().frame(width: 150)
                     }
-                    Divider()
-                    Toggle("Thinking animation", isOn: $settings.thinking)
-                    Toggle("Click ripples", isOn: $settings.clickRipples)
-                    Toggle("Path while moving", isOn: $settings.trail)
                 }
-                Card(title: "Notices", symbol: "bell.badge") {
-                    Toggle("Show notices", isOn: $settings.noticesEnabled)
-                    Row3C(title: "Position") { PositionButtons(selection: $settings.noticePosition) }
-                    Row3C(title: "Stays for") {
-                        HStack(spacing: 6) {
-                            Slider(value: $settings.noticeDuration, in: 2...10, step: 1).frame(width: 120)
-                            Text("\(Int(settings.noticeDuration)) s").monospacedDigit().foregroundStyle(.secondary)
-                        }
-                    }
-                    Divider()
-                    Text("Show a notice when an agent…").font(.system(size: 11.5)).foregroundStyle(.secondary)
-                    ForEach(NoticeEvent.allCases) { event in
-                        Toggle(event.title, isOn: .member($settings.noticeEvents, event)).toggleStyle(.checkbox)
-                    }
-                    Divider()
-                    Toggle("Announce with VoiceOver", isOn: $settings.announce)
+                Card(title: "Motion", symbol: "wand.and.rays") {
+                    Toggle("Thinking animation between actions", isOn: $settings.thinking)
+                    Toggle("Click ripples", isOn: $settings.clickRipples)
+                    Toggle("Show the path while moving", isOn: $settings.trail)
+                    Text("Motion runs on the GPU only while a cursor is visible, and stops when the agent is idle. With Reduce Motion on, cursors jump and the thinking ring holds still.")
+                        .font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -147,7 +134,6 @@ struct PositionButtons: View {
                 let selected = selection == position
                 ZStack(alignment: .topLeading) {
                     RoundedRectangle(cornerRadius: 4).fill(Color.primary.opacity(0.08))
-                    if position == .nearWindow { RoundedRectangle(cornerRadius: 2).fill(Color.primary.opacity(0.18)).frame(width: 18, height: 12).offset(x: 6, y: 8) }
                     Capsule().fill(selected ? Color.accentColor : Color.primary.opacity(0.45)).frame(width: 12, height: 4).offset(spot(position))
                 }
                 .frame(width: 34, height: 24)
@@ -160,7 +146,7 @@ struct PositionButtons: View {
         case .topCenter: return CGSize(width: 11, height: 3)
         case .topRight: return CGSize(width: 19, height: 3)
         case .bottomCenter: return CGSize(width: 11, height: 17)
-        case .nearWindow: return CGSize(width: 9, height: 10)
+        case .bottomRight: return CGSize(width: 19, height: 17)
         }
     }
 }
@@ -213,7 +199,7 @@ struct PreviewStage: View {
         case .topCenter: return CGPoint(x: w / 2, y: 26)
         case .topRight: return CGPoint(x: w - 110, y: 26)
         case .bottomCenter: return CGPoint(x: w / 2, y: h - 26)
-        case .nearWindow: return CGPoint(x: w * 0.22 + 165, y: h * 0.26 + 40)
+        case .bottomRight: return CGPoint(x: w - 110, y: h - 26)
         }
     }
 }
@@ -431,6 +417,9 @@ struct General3C: View {
                         Picker("", selection: $settings.menuBarItem) { ForEach(MenuBarVisibility.allCases) { Text($0.title).tag($0) } }.labelsHidden().frame(width: 200)
                     }
                     Row3C(title: "Stop everything") { KeyCaps(keys: ["⌃", "⌥", "⌘", "."]) }
+                    Divider()
+                    Toggle("Notice when an agent starts", isOn: $settings.noticesEnabled)
+                    Row3C(title: "Position") { PositionButtons(selection: $settings.noticePosition) }.opacity(settings.noticesEnabled ? 1 : 0.45)
                 }
                 Card(title: "Sounds", symbol: "speaker.wave.2.fill") {
                     Toggle("Play sounds", isOn: $settings.soundsEnabled)
