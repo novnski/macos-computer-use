@@ -148,4 +148,38 @@ The worker's `capabilities` method returns:
 `desktop_permissions` includes the full report. `cua.getState()` includes a summary:
 `os`, `arch`, `translated`, `available` and `unavailable`.
 
+## Verification
+
+Run `bun e2e/permissions.ts` (or `bun run e2e:permissions`) under the shared E2E lock after
+`bun run build`. The suite is background only and runs through real processes:
+
+- an MCP client and this checkout's server
+- the staged test worker on a private daemon socket, launched by LaunchServices
+- the worker's `clipboard` method, called directly
+- an ungranted fixture app (`dev.novnski.desktop-use.fixture.permissions`), launched both
+  with `open -g` and by direct spawn
+
+It checks:
+
+- the shape of `desktop_permissions` and the `cua.getState()` summary
+- capability presence against an independent probe
+- that status reads run no capture check
+- the clipboard identity (`responsiblePid` equals the worker's pid)
+- typed, 2 MiB, invalid and over-limit clipboard requests, and the 1 MB limit for other methods
+- that the frontmost app is unchanged
+
+It restores the clipboard only while its own content is still there. Results go to
+`artifacts/permissions-<time>/result.json`.
+
+`bun run e2e:surfaces` checks the browser `tab.clipboard` round trip through this checkout's
+native host and worker. It asserts that the worker served those requests under its own
+responsibility.
+
+Not verified:
+
+- the Deny path, which would need a change in System Settings
+- macOS 14.2 to 15.3, where the row is omitted and status is `not_applicable`
+- a real Remote Desktop-only grant
+- Intel
+
 Verified only on this Mac: macOS 27.0.1, Apple M3 Max, arm64.
