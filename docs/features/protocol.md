@@ -143,6 +143,10 @@ Progress checks in the other suites, same build:
   ≥ 0.8 s apart). Two cancellation cases fail on this branch's base (834cf17): its
   `ConsentAwareWorker.request` drops the abort signal, so MCP cancellation never reaches the
   worker. integration/build-out fixed that after this branch started (bb7242a).
+  After merging the newer trunk the same three cancellation cases (direct, queued, through the
+  gateway) still fail, and they fail identically on a clean build of integration/build-out
+  47b5765 (`bun e2e/batch.ts --only=cancel` from a detached trunk worktree, same lock slot), so
+  they are a trunk regression, not this branch.
 - `bun e2e/gateway.ts --native` (`artifacts/gateway-1792191715174`): passed; the outer client received 31 relayed notifications
   during the 42 s native wait (first at 1.2 s, `total` 55, increasing, ≤ 1/s then ≤ 1/5 s).
 

@@ -246,6 +246,20 @@ The first run (`artifacts/capture-privacy-2026-10-16T22-38-20-985Z`) caught a re
 macOS, so the fill was at the field's true position while the field's bullets showed elsewhere.
 Display captures are now composited from per-window captures (How it works).
 
+After merging integration/build-out (app rules off by default; 47b5765), the suite runs both
+modes and always narrows display captures with `apps` to fixture bundle IDs (plus the worker's,
+to show it stays out): 70 passed, 0 failed (`artifacts/capture-privacy-2026-10-16T23-38-38-781Z`).
+With rules on only the granted fixture is drawn; with rules off the finance fixture is drawn too,
+while the never-capture fixture and the worker are not, the secure field is still filled, and
+no image ever contains a window outside the fixture list.
+
+`bun run e2e:browser-features` adds "recording and tab screenshots fill the password input":
+GIF frames and a masked tab screenshot show the field as `#787878` (100 % of its pixels), while
+an unmasked Playwright screenshot of the same page shows the field (0.1 % fill). One run
+(`artifacts/browser-features-2026-10-16T23-39-16-241Z`) found the first GIF frame unfilled: the
+screencast's first frame was composited before the sheet was painted. Recordings now wait two
+animation frames (at most 300 ms) before starting the screencast.
+
 Not verified here: secure fields inside web content (WebKit/Chromium password inputs report the
 same subrole, but no browser fixture ran), very large trees hitting the scan bounds, the Apps
 view checkbox pressed through Accessibility (the suite writes the same store key in the test
