@@ -585,8 +585,10 @@ try {
     state = await observe();
     const stepper = element(
       state,
+      // macOS 14 does not expose NSStepper's accessibility label; it is the only incrementor.
       (item) =>
-        item.description === "Fixture stepper" &&
+        (item.description === "Fixture stepper" ||
+          item.role === "AXIncrementor") &&
         item.actions.includes("AXIncrement"),
       "stepper",
     );

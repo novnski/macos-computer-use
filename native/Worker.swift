@@ -916,7 +916,17 @@ final class Worker {
                 let to = try point(input, state, prefix: "to_")
                 var hit: AXUIElement?
                 _ = AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(state.pid), Float(from.x), Float(from.y), &hit)
-                let slider = hit.flatMap { textAttribute($0, kAXRoleAttribute) == kAXSliderRole && AXActionSupport.settable($0, kAXValueAttribute) ? $0 : nil }
+                // The hit test can return the slider's knob (AXValueIndicator); look a few parents up.
+                var slider: AXUIElement?
+                var candidate = hit
+                for _ in 0..<3 {
+                    guard let element = candidate else { break }
+                    if textAttribute(element, kAXRoleAttribute) == kAXSliderRole {
+                        if AXActionSupport.settable(element, kAXValueAttribute) { slider = element }
+                        break
+                    }
+                    candidate = AXActionSupport.element(attribute(element, kAXParentAttribute))
+                }
                 let sliderBefore = slider.flatMap { (attribute($0, kAXValueAttribute) as? NSNumber)?.doubleValue }
                 try mouse(from, type: .leftMouseDown, button: .left, count: 1, pid: state.pid)
                 var last = from

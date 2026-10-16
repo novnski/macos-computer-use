@@ -205,7 +205,10 @@ final class Runner {
         titles = .visible; setup.refresh(); pump(0.2)
         shot("27-screen-remote-desktop-hint")
         let hint = results["27-screen-remote-desktop-hint"] as? [String: Any]
-        check("remote desktop evidence explained, not a grant", text("27-screen-remote-desktop-hint", contains: "A Remote Desktop grant may apply") && hint?["screenRecording"] as? Bool == false && button("27-screen-remote-desktop-hint", "Continue")?["enabled"] as? Bool == false, hint ?? [:])
+        // The Remote Desktop pane exists from macOS 15; before that the hint is not offered.
+        let expectsHint = ScreenAccessStatus.remoteDesktopPane
+        check(expectsHint ? "remote desktop evidence explained, not a grant" : "no remote desktop hint before macOS 15",
+              text("27-screen-remote-desktop-hint", contains: "A Remote Desktop grant may apply") == expectsHint && hint?["screenRecording"] as? Bool == false && button("27-screen-remote-desktop-hint", "Continue")?["enabled"] as? Bool == false, hint ?? [:])
         titles = .hidden; setup.refresh(); pump(0.2)
         check("no remote desktop hint without evidence", !(setup.readback()["items"] as? [[String: Any]] ?? []).contains { ($0["text"] as? String)?.contains("Remote Desktop") == true })
         paste = .alwaysDeny; set(ax: true, sr: true)

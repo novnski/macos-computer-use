@@ -613,7 +613,8 @@ try {
     const pointerAfterC = await pointer();
     pointerCheck(
       "lease warped the pointer back to where it was",
-      samePoint(pointerAfterC, pointerC) &&
+      // A warped cursor lands on whole points; the worker allows 1.5 pt the same way.
+      samePoint(pointerAfterC, pointerC, 1.5) &&
         reportC?.restored?.pointer === "restored",
       startedC,
       { report: reportC, before: pointerC, after: pointerAfterC },
@@ -811,7 +812,29 @@ try {
       );
       return media;
     };
-    for (const engine of ["recording_output", "asset_writer"]) {
+    // SCRecordingOutput exists from macOS 15; before that the worker refuses it by design.
+    const osMajor = Number(
+      execFileSync("sw_vers", ["-productVersion"], { encoding: "utf8" }).split(
+        ".",
+      )[0],
+    );
+    if (osMajor < 15) {
+      const refused = await record({
+        action: "start",
+        app: String(pids.target),
+        windowId: targetWindow,
+        engine: "recording_output",
+        directory: recordings,
+      });
+      check(
+        "recording_output is refused before macOS 15",
+        refused.error?.code === "recording_engine_unavailable",
+        refused.error,
+      );
+    }
+    for (const engine of osMajor < 15
+      ? ["asset_writer"]
+      : ["recording_output", "asset_writer"]) {
       const started = await record({
         action: "start",
         app: String(pids.target),

@@ -40,7 +40,11 @@ if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "--probe" {
             process.waitUntilExit()
             return String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
         }
-        let asn = run(["front"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        // macOS 14 prints ASN:0x0-2d02d:, which `lsappinfo info` only accepts as ASN:0x0-0x2d02d:.
+        var asn = run(["front"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        if let match = asn.range(of: #"^ASN:0x[0-9a-f]+-(?!0x)"#, options: [.regularExpression, .caseInsensitive]) {
+            asn = String(asn[..<match.upperBound]) + "0x" + asn[match.upperBound...]
+        }
         return run(["info", "-only", "pid", asn]).split(separator: "=").last.flatMap { pid_t($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
     }
     let front = NSWorkspace.shared.frontmostApplication ?? lsFrontPid().flatMap { NSRunningApplication(processIdentifier: $0) }

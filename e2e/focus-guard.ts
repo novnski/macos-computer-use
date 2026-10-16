@@ -14,7 +14,11 @@ export type FrontmostApp = { bundleId: string; pid: number };
 
 /** Reads the frontmost app from LaunchServices without touching any app. */
 export function frontmostApp(): FrontmostApp {
-  const asn = execFileSync("lsappinfo", ["front"], { encoding: "utf8" }).trim();
+  // macOS 14 prints the front ASN as ASN:0x0-2d02d: but `lsappinfo info` only accepts the
+  // ASN:0x0-0x2d02d: form (it prints nothing for the short one).
+  const asn = execFileSync("lsappinfo", ["front"], { encoding: "utf8" })
+    .trim()
+    .replace(/^ASN:0x([0-9a-f]+)-([0-9a-f]+):$/i, "ASN:0x$1-0x$2:");
   const bundle = execFileSync("lsappinfo", ["info", "-only", "bundleid", asn], {
     encoding: "utf8",
   });

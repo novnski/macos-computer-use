@@ -9,6 +9,9 @@ import AppKit
 @main enum PermissionsFixture {
     static func main() {
         let out = CommandLine.arguments.last ?? "/dev/stdout"
+        // An AppKit-only process on macOS 14 has not loaded HIServices yet, so _AXUIElementGetWindow
+        // would look absent; load it as the worker (which links ApplicationServices) has it.
+        _ = dlopen("/System/Library/Frameworks/ApplicationServices.framework/Frameworks/HIServices.framework/HIServices", RTLD_LAZY)
         let handle = dlopen(nil, RTLD_LAZY)
         var symbols: [String: Bool] = [:]
         for name in ["CGEventSetWindowLocation", "SLEventPostToPid", "SLSCopyManagedDisplaySpaces", "_AXUIElementGetWindow", "responsibility_get_pid_responsible_for_pid", "AudioHardwareCreateProcessTap"] {
