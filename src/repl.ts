@@ -11,6 +11,7 @@ export class CuaRepl {
   private afterReset = false;
   private lastError = "";
   private queue: Promise<unknown> = Promise.resolve();
+  private generation = 0;
   private pending?: {
     id: number;
     resolve: (result: { content: Output[]; isError?: boolean }) => void;
@@ -194,12 +195,35 @@ export class CuaRepl {
   evaluate(
     code: string,
     timeout = 30000,
+    signal?: AbortSignal,
   ): Promise<{ content: Output[]; isError?: boolean }> {
+    const generation = this.generation;
+    let runningId: number | undefined;
+    const abort = () => {
+      if (runningId !== undefined && this.pending?.id === runningId)
+        this.stop(
+          "JavaScript execution cancelled. In-flight action outcome may be unknown; observe before issuing new actions.",
+        );
+    };
+    signal?.addEventListener("abort", abort, { once: true });
     const task = this.queue.then(
       () =>
         new Promise<{ content: Output[]; isError?: boolean }>((resolve) => {
+          if (signal?.aborted || generation !== this.generation) {
+            resolve({
+              isError: true,
+              content: [
+                {
+                  type: "text",
+                  text: "JavaScript cell cancelled before execution because its request was cancelled or its runtime ended.",
+                },
+              ],
+            });
+            return;
+          }
           const child = this.start();
           const id = ++this.nextId;
+          runningId = id;
           const timer = this.cellTimer(timeout);
           this.pending = { id, resolve, timer, deadline: Date.now() + timeout };
           this.service?.send({ type: "begin", id });
@@ -207,7 +231,7 @@ export class CuaRepl {
         }),
     );
     this.queue = task.catch(() => {});
-    return task;
+    return task.finally(() => signal?.removeEventListener("abort", abort));
   }
   private cellTimer(ms: number) {
     return setTimeout(
@@ -251,6 +275,7 @@ export class CuaRepl {
     };
   }
   stop(message = "JavaScript runtime reset"): void {
+    this.generation++;
     const child = this.child;
     this.child = undefined;
     child?.kill("SIGKILL");

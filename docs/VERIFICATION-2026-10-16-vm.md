@@ -1,5 +1,10 @@
 # Foreground verification in macOS VMs — 2026-10-16
 
+> Audit correction (16 October 2026): the post-rename macOS 27 and 14 runs cited below
+> recorded Chromium input as `outcome: "blocked"`, with zero executed cases, despite exit
+> code 0. Their “23/23” counts therefore describe command exits, not 23 passing suites.
+> See [the project audit](AUDIT-2026-10-16.md) for the corrected runner and fresh verification.
+
 > Recorded before the project was renamed from Desktop Use to macOS Computer Use. The names below
 > (`desktop_*` tools, Desktop Use Worker, `dev.novnski.desktop-use.*`, `DESKTOP_USE_*`) are the names that were tested.
 

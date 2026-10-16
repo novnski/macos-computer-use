@@ -14,6 +14,7 @@ import {
 } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod/v4";
+import { nativeRequestTimeout } from "./native.js";
 
 // Executor's short-lived stdio clients use this bridge. Each opaque session ID
 // owns a regular, persistent server.js process; direct MCP clients are unchanged.
@@ -55,6 +56,15 @@ const message = (error: unknown) =>
 const textResult = (value: unknown): CallToolResult => ({
   content: [{ type: "text", text: JSON.stringify(value) }],
 });
+function toolTimeout(name: string, args: Record<string, unknown> = {}) {
+  return name === "js"
+    ? typeof args.timeout_ms === "number" &&
+      Number.isFinite(args.timeout_ms) &&
+      args.timeout_ms > 0
+      ? args.timeout_ms
+      : 30000
+    : nativeRequestTimeout(args);
+}
 
 async function privateDirectory() {
   if (Buffer.byteLength(socketPath) > 100)
@@ -402,10 +412,7 @@ async function daemon() {
         throw new Error(
           "session_lost: runtime exited; do not replay. Close this session and open a new one.",
         );
-      const timeout =
-        typeof packet.args?.timeout_ms === "number"
-          ? packet.args.timeout_ms + 5000
-          : 35000;
+      const timeout = toolTimeout(packet.name as string, packet.args) + 5000;
       session.channel = channel;
       try {
         return await session.client.callTool(
@@ -597,10 +604,7 @@ async function proxy() {
       },
       async (args, context) => {
         const { session_id, ...input } = args;
-        const timeout =
-          typeof input.timeout_ms === "number"
-            ? input.timeout_ms + 10000
-            : 40000;
+        const timeout = toolTimeout(tool.name, input) + 10000;
         const progressToken = context.mcpReq._meta?.progressToken;
         return (await rpc(
           {
