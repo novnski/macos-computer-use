@@ -167,7 +167,7 @@ server.registerTool(
     annotations: { ...readOnly, readOnlyHint: false },
   },
   async () => {
-    // First: a wait blocks the native connection that turn_ended itself needs.
+    // The turn's waits end with it, before its feedback and temporary tabs are released.
     await worker.cancelWaits("turn_ended");
     await endBrowserTask();
     return invoke("turn_ended");

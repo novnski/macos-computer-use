@@ -245,7 +245,6 @@ const resourceKeys = [
   "workspaceObservers",
   "screenStreams",
   "fileSources",
-  "socketSources",
 ];
 const clearChecks: Record<string, unknown>[] = [];
 async function resourcesClear(label: string) {
@@ -946,8 +945,135 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
     };
   });
 
-  // Reads during a wait use a separate client: one client's native connection is serialized,
-  // so its own macos_feedback would queue behind the wait.
+  /** The Ready button (added if needed) in a fresh observation from `main`. */
+  async function observeReady(client = main) {
+    const observed = await call(client, "macos_observe", { app: target() });
+    assert.equal(observed.ok, true, JSON.stringify(observed.error));
+    const ready = (
+      observed.data.elements as { elementId: string; title: string }[]
+    ).find((item) => item.title === "Ready");
+    assert.ok(ready, "Ready button observed");
+    return {
+      observationId: String(observed.data.observationId),
+      elementId: ready.elementId,
+    };
+  }
+
+  // docs/features/waits.md items 30-39: other requests of the same session during its wait.
+  await run(
+    "a click from the same client is answered during its wait",
+    async () => {
+      const added = Date.now();
+      await command(state, "add_button", 0);
+      await event(state, "add_button", added);
+      const probes: Record<string, unknown>[] = [];
+      try {
+        for (let iteration = 0; iteration < 3; iteration++) {
+          const ready = await observeReady();
+          const started = Date.now();
+          const waiting = call(main, "macos_wait", {
+            app: target(),
+            timeoutMs: 3000,
+            observe: false,
+            conditions: condition({
+              kind: "element",
+              state: "valueChanged",
+              match: { identifier: "waits.presses" },
+            }),
+          });
+          await Bun.sleep(200);
+          const clickSent = Date.now();
+          const click = await call(main, "macos_click", ready);
+          const clickReplyMs = Date.now() - clickSent;
+          const wait = await waiting;
+          const waitMs = Date.now() - started;
+          const pressed = await event(state, "ready_pressed", clickSent);
+          probes.push({
+            clickSentMs: clickSent - started,
+            clickReplyMs,
+            clickOk: click.ok,
+            waitMs,
+            waitOk: wait.ok,
+            waitError: wait.error?.code,
+            trigger: wait.data.trigger,
+            matchAfterPressMs: wait.ok
+              ? Number(wait.data.matchedAtEpochMs) - pressed.at
+              : undefined,
+          });
+        }
+        latencies.push({ label: "click during a wait", probes });
+        for (const probe of probes) {
+          assert.equal(probe.clickOk, true, JSON.stringify(probe));
+          // A click alone takes ~0.3 s here; before the fix it was answered after the 3 s wait.
+          assert.ok(Number(probe.clickReplyMs) < 2000, JSON.stringify(probe));
+          assert.equal(probe.waitOk, true, JSON.stringify(probe));
+          assert.ok(Number(probe.waitMs) < 2500, JSON.stringify(probe));
+        }
+        return { probes };
+      } finally {
+        await command(state, "remove_button", 0);
+      }
+    },
+  );
+
+  await run("actions stay serialized and exclusive during a wait", async () => {
+    const added = Date.now();
+    await command(state, "add_button", 0);
+    await event(state, "add_button", added);
+    try {
+      const forBatch = await observeReady();
+      const forOther = await observeReady(watcher);
+      const waiting = call(main, "macos_wait", {
+        app: target(),
+        timeoutMs: 4000,
+        observe: false,
+        conditions: condition({
+          kind: "element",
+          state: "appears",
+          match: { title: "Never shown" },
+        }),
+      });
+      await Bun.sleep(200);
+      // A batch holds the cross-process action lock for its whole wait step.
+      const batchStarted = Date.now();
+      const batch = call(main, "macos_batch", {
+        app: target(),
+        observationId: forBatch.observationId,
+        steps: [{ type: "wait", ms: 1500 }],
+      });
+      await Bun.sleep(400);
+      // Another client's action is refused while it runs, as before.
+      const other = await call(watcher, "macos_click", forOther);
+      // The same client's next request queues behind its batch, not behind its wait.
+      const queuedSent = Date.now();
+      const queued = await call(main, "macos_feedback");
+      const queuedReplyMs = Date.now() - queuedSent;
+      const batchResult = await batch;
+      const batchMs = Date.now() - batchStarted;
+      const wait = await waiting;
+      assert.equal(other.error?.code, "action_busy", JSON.stringify(other));
+      assert.equal(queued.ok, true, JSON.stringify(queued.error));
+      assert.ok(queuedReplyMs >= 700, `queued reply after ${queuedReplyMs} ms`);
+      assert.equal(batchResult.ok, true, JSON.stringify(batchResult.error));
+      assert.ok(batchMs < 3000, `batch took ${batchMs} ms`);
+      assert.equal(
+        wait.error?.code,
+        "wait_timeout",
+        JSON.stringify(wait.error),
+      );
+      return {
+        otherClient: other.error?.code,
+        queuedReplyMs,
+        batchMs,
+        waitMs: wait.ms,
+        waitsDuringQueued: queued.data.waits,
+      };
+    } finally {
+      await command(state, "remove_button", 0);
+    }
+  });
+
+  // Reads during a wait use a separate client, so they stay independent of the waiting session.
   const cancelledTotal = async () =>
     Number(
       (await call(watcher, "macos_feedback")).data.waits.totals.cancelled ?? 0,
@@ -1045,11 +1171,11 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
     await Bun.sleep(800);
     const during = (await call(watcher, "macos_feedback")).data.waits;
     assert.equal(during.active, 1, JSON.stringify(during));
+    // The connection's reader, not a watcher per wait, notices the disconnect (item 34).
     assert.ok(
       during.axObservers >= 1 &&
         during.fileSources >= 1 &&
-        during.workspaceObservers >= 2 &&
-        during.socketSources >= 1,
+        during.workspaceObservers >= 2,
       JSON.stringify(during),
     );
     const closedAt = Date.now();

@@ -80,7 +80,26 @@ final class NativeDaemon {
             var byte: UInt8 = 0
             return recv(client, &byte, 1, MSG_PEEK | MSG_DONTWAIT) == 0
         }
-        defer { close(client); DispatchQueue.main.async { worker.dispose() } }
+        let writer = ReplyWriter { data in
+            data.withUnsafeBytes { pointer -> Bool in
+                guard let base = pointer.baseAddress else { return false }
+                var offset = 0
+                while offset < data.count {
+                    let count = Darwin.write(client, base.advanced(by: offset), data.count - offset)
+                    if count <= 0 { return false }
+                    offset += count
+                }
+                return true
+            }
+        }
+        // Waits run on their own threads while this one keeps reading the client's requests
+        // (docs/features/waits.md items 30-39). Only this reader detects end of file: it ends the
+        // connection's waits and closes the socket after their threads have finished with it.
+        let waits = DispatchGroup()
+        defer {
+            Waits.endConnection(worker, waits)
+            close(client); DispatchQueue.main.async { worker.dispose() }
+        }
         var pending = Data()
         var bytes = [UInt8](repeating: 0, count: 65536)
         // Bytes already searched for a newline; a large clipboard line is scanned once.
@@ -94,24 +113,35 @@ final class NativeDaemon {
                 scanned = 0
                 let received = String(decoding: pending[..<newline], as: UTF8.self)
                 pending.removeSubrange(...newline)
-                // Consent prompts and waits block this client's thread, not the main run loop
-                // (native/ConsentGate.swift, native/Waits.swift).
+                // Consent prompts block this client's thread, not the main run loop (native/ConsentGate.swift).
                 let (refused, line) = Consent.gate(received, worker: worker, client: client)
-                let output = (refused ?? Waits.response(line, worker: worker, client: client) ?? onMain { WorkerMain.response(line, worker: worker) }) + Data([10])
-                let written = output.withUnsafeBytes { pointer -> Bool in
-                    guard let base = pointer.baseAddress else { return false }
-                    var offset = 0
-                    while offset < output.count {
-                        let count = Darwin.write(client, base.advanced(by: offset), output.count - offset)
-                        if count <= 0 { return false }
-                        offset += count
+                if refused == nil, Waits.isWait(line) {
+                    waits.enter()
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        defer { waits.leave() }
+                        if let output = Waits.response(line, worker: worker) { _ = writer.write(output) }
                     }
-                    return true
+                    continue
                 }
-                if !written { return }
+                let output = refused ?? Waits.response(line, worker: worker) ?? onMain { WorkerMain.response(line, worker: worker) }
+                if !writer.write(output) { return }
             }
             scanned = pending.count
         }
     }
     deinit { if listener >= 0 { close(listener) }; if ownsSocket { unlink(path) }; if processLock >= 0 { close(processLock) } }
+}
+
+/// Writes whole reply lines for one connection; a wait's reply never interleaves with another's.
+final class ReplyWriter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var failed = false
+    private let send: (Data) -> Bool
+    init(_ send: @escaping (Data) -> Bool) { self.send = send }
+    func write(_ reply: Data) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard !failed else { return false }
+        if !send(reply + Data([10])) { failed = true }
+        return !failed
+    }
 }

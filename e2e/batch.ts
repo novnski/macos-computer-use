@@ -1072,7 +1072,6 @@ try {
       "workspaceObservers",
       "screenStreams",
       "fileSources",
-      "socketSources",
     ])
       assert.equal(waits[key], 0, `${key}: ${JSON.stringify(waits)}`);
     results.waits = waits;
@@ -1180,16 +1179,15 @@ try {
   await run("a batch cancelled while queued never starts", async () => {
     await reset();
     const start = await readState();
+    const holder = await observe();
     const observation = await observe();
     const increment = element(observation, "AXButton", "Increment");
-    // A wait occupies this server's native connection; the batch queues behind it.
-    const blocking = call("macos_wait", {
+    // A running batch occupies this server's native connection; the next batch queues behind it.
+    // (A wait no longer does: it runs beside the session's other requests.)
+    const blocking = call("macos_batch", {
       app: app(),
-      timeoutMs: 1500,
-      observe: false,
-      conditions: [
-        { kind: "element", state: "appears", match: { title: "Never shown" } },
-      ],
+      observationId: holder.observationId,
+      steps: [{ type: "wait", ms: 1500 }],
     });
     await Bun.sleep(200);
     const controller = new AbortController();
@@ -1204,8 +1202,8 @@ try {
     );
     await Bun.sleep(200);
     controller.abort();
-    const [wait, batch] = await Promise.all([blocking, queued]);
-    assert.equal(wait.error?.code, "wait_timeout", JSON.stringify(wait.error));
+    const [first, batch] = await Promise.all([blocking, queued]);
+    ok(first, "the holding batch");
     assert.equal(batch.ok, false);
     await Bun.sleep(800);
     assert.equal((await readState()).count, start.count, "the batch never ran");
@@ -1215,7 +1213,7 @@ try {
       elementId: increment.elementId,
     });
     ok(single, "observation still valid");
-    return { wait: wait.error?.code, batch: batch.error };
+    return { holder: first.data?.status, batch: batch.error };
   });
 
   await run("Stop from the menu during a batch", async () => {

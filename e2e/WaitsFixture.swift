@@ -22,6 +22,9 @@ final class WaitsFixture: NSObject, NSApplicationDelegate {
     let field = NSTextField(string: "first field")
     let focusTarget = NSTextField(string: "second field")
     let proceed = NSButton(title: "Proceed", target: nil, action: nil)
+    /// Counts Ready presses, so a click has an accessibility-visible effect a wait can match.
+    let presses = NSTextField(labelWithString: "Presses: 0")
+    var pressCount = 0
     let canvas = Canvas(frame: NSRect(x: 0, y: 0, width: 240, height: 90))
     var ready: NSButton?
     var sheet: NSWindow?
@@ -53,12 +56,13 @@ final class WaitsFixture: NSObject, NSApplicationDelegate {
         field.setAccessibilityIdentifier("waits.field")
         focusTarget.setAccessibilityIdentifier("waits.focus-target")
         proceed.setAccessibilityIdentifier("waits.proceed")
+        presses.setAccessibilityIdentifier("waits.presses")
         proceed.isEnabled = false
         canvas.setAccessibilityElement(false)
         canvas.translatesAutoresizingMaskIntoConstraints = false
         canvas.widthAnchor.constraint(equalToConstant: 240).isActive = true
         canvas.heightAnchor.constraint(equalToConstant: 90).isActive = true
-        for view in [status, field, focusTarget, proceed, canvas] as [NSView] { stack.addArrangedSubview(view) }
+        for view in [status, field, focusTarget, proceed, canvas, presses] as [NSView] { stack.addArrangedSubview(view) }
         field.widthAnchor.constraint(equalToConstant: 260).isActive = true
         focusTarget.widthAnchor.constraint(equalToConstant: 260).isActive = true
         window.contentView = stack
@@ -112,7 +116,11 @@ final class WaitsFixture: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay / 1000) { [weak self] in self?.perform(name, args) }
     }
 
-    @objc func readyPressed(_ sender: Any?) { record("ready_pressed") }
+    @objc func readyPressed(_ sender: Any?) {
+        pressCount += 1
+        presses.stringValue = "Presses: \(pressCount)"
+        record("ready_pressed", ["presses": pressCount])
+    }
 
     func perform(_ name: String, _ args: [String]) {
         switch name {

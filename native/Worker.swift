@@ -1203,12 +1203,23 @@ enum WorkerMain {
             return
         }
         let worker = Worker()
+        let writer = ReplyWriter { data in FileHandle.standardOutput.write(data); return true }
+        // As in the daemon: waits run on their own threads; end of stdin ends them (no reply).
+        let waits = DispatchGroup()
         DispatchQueue.global(qos: .userInitiated).async {
             while let received = readLine() {
                 let (refused, line) = Consent.gate(received, worker: worker, client: nil)
-                let data = refused ?? Waits.response(line, worker: worker, client: nil) ?? DispatchQueue.main.sync { response(line, worker: worker) }
-                FileHandle.standardOutput.write(data); FileHandle.standardOutput.write(Data([10]))
+                if refused == nil, Waits.isWait(line) {
+                    waits.enter()
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        defer { waits.leave() }
+                        if let output = Waits.response(line, worker: worker) { _ = writer.write(output) }
+                    }
+                    continue
+                }
+                _ = writer.write(refused ?? Waits.response(line, worker: worker) ?? DispatchQueue.main.sync { response(line, worker: worker) })
             }
+            Waits.endConnection(worker, waits)
             DispatchQueue.main.async { ConsentKeepAlive.exitWhenSettled() }
         }
         app.run()
