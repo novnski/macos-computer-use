@@ -53,9 +53,11 @@ extension Worker {
         guard input["elementId"] == nil, input["x"] == nil, input["y"] == nil, input["textId"] == nil else {
             try fail("invalid_input", "Supply target \"focused\" or an element, text or point, not both")
         }
-        guard operation == "click" else { return input }
         let state = try validSnapshot(input)
         let element = try strictFocusedElement(state.pid)
+        // type_text and press_key resolve the focus again when they run; nothing focused is refused
+        // here, before the action starts.
+        guard operation == "click" else { return input }
         var output = input
         output["resolvedFocus"] = describeElement(element, state)
         if let id = state.targets.first(where: { CFEqual($0.value.element, element) })?.key { output["elementId"] = id; return output }
@@ -427,7 +429,13 @@ extension Worker {
     /// force-quits unless `force` is true.
     func quitApp(_ input: [String: Any]) throws -> [String: Any] {
         try requireAX()
-        let app = try resolve(string(input, "app"))
+        let identity = try string(input, "app")
+        // resolve() refuses the worker's own process as a target; quitting it gets its own code.
+        let own = NSRunningApplication.current
+        if [String(own.processIdentifier), own.bundleIdentifier, own.localizedName, own.bundleURL?.path].contains(identity) {
+            try fail("cannot_quit_self", "macOS Computer Use cannot quit its own worker. Nothing was sent.")
+        }
+        let app = try resolve(identity)
         let pid = app.processIdentifier
         let bundle = app.bundleIdentifier ?? ""
         guard pid != getpid(), bundle != Bundle.main.bundleIdentifier else { try fail("cannot_quit_self", "macOS Computer Use cannot quit its own worker. Nothing was sent.") }
@@ -623,9 +631,15 @@ extension Worker {
             let seen = found != nil || !popups().isEmpty
             let result = closeMenu(found, grace: 0)
             var details = failure.details ?? [:]
-            details["contextMenu"] = ["menuSeen": seen, "closed": result.closed, "chosen": chosen ?? NSNull(), "closeError": result.error ?? NSNull(),
-                                      "elapsedMs": Int(Date().timeIntervalSince(opened) * 1000),
-                                      "frontmostChanged": NSWorkspace.shared.frontmostApplication?.processIdentifier != frontBefore]
+            var report: [String: Any] = ["menuSeen": seen, "closed": result.closed, "chosen": chosen ?? NSNull(), "closeError": result.error ?? NSNull(),
+                                         "elapsedMs": Int(Date().timeIntervalSince(opened) * 1000),
+                                         "frontmostChanged": NSWorkspace.shared.frontmostApplication?.processIdentifier != frontBefore]
+            // What interrupted: hardware_or_system or external_process, and the event type (no content).
+            if let monitor = interventions.status(owner: sessionID).first(where: { ($0["pid"] as? Int) == Int(state.pid) }) {
+                report["inputSource"] = monitor["lastSource"] ?? NSNull()
+                report["inputEventType"] = monitor["lastEventType"] ?? NSNull()
+            }
+            details["contextMenu"] = report
             guard Worker.menuInterruptions.contains(failure.code) else { return Failure(code: failure.code, message: failure.message, details: details) }
             let outcome = chosen.map { "\($0.joined(separator: " > ")) was chosen before the interruption" } ?? "nothing was chosen"
             return Failure(code: failure.code, message: "\(failure.message) The context menu \(result.closed ? "was closed" : "may still be open"); \(outcome).", details: details)

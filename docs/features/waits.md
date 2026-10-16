@@ -140,9 +140,11 @@ server queued every request behind it and the worker read the next line only aft
     connection's replies, and a connection is not closed gracefully while a wait is pending.
 36. Two first requests at once (a wait and a click) share one worker startup and one
     connection.
-37. The returned observation is the session's. An action that ran during the wait and
-    finished after the wait's final read invalidates it like any other observation of the
-    app, so acting on it is refused (`stale_observation`); the caller observes again.
+37. The returned observation is the session's. Like any `macos_observe`, it replaces the
+    session's earlier observation of that app (a session holds one per app), so an action that
+    had not yet started with the older one is refused (`stale_observation`). An action that ran
+    during the wait and finished after the wait's final read invalidates the returned one like
+    any other observation of the app; the caller observes again.
 38. MCP cancellation and `turn_ended` (`wait_cancel` on a side connection), Stop, Pause,
     per-app Stop, gateway deadlines and `shutdown_if_idle` refusing during a wait keep working
     unchanged. The development stdio transport gets the same concurrency (waits on their own

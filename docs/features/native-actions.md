@@ -205,9 +205,12 @@ scale/zoom, batching and whole-display capture are other pages.
    app's menu tracking: keys move the highlight or choose (Return), Escape closes, a click
    dismisses or chooses. Measure each with input from another process (the intervention
    suite's method), never with a private test path.
-2. After external input reached the target during the call, the tool never chooses its
-   `path` item and never returns items as a success: it closes the menu if it is still open
-   and fails with `user_interaction_active` or `user_intervention_requires_observation`.
+2. After the input monitor saw external input reach the target during the call, the tool
+   never chooses its `path` item and never returns items as a success: it closes the menu if
+   it is still open and fails with `user_interaction_active` or
+   `user_intervention_requires_observation`. (Found by E2E) The monitor sees input sent to a
+   busy app only when the app takes it, so a choice sent just before can precede it; the call
+   still fails with the intervention code and names that choice in `details.contextMenu.chosen`.
 3. Input that arrives while the tool waits for the menu to appear: the menu can still appear
    afterwards (the request was delivered), so the tool closes it and fails the same way.
 4. The user's input may itself choose an item or close the menu. That is the user's action:
@@ -362,8 +365,7 @@ Decisions:
   had moved on) followed by the key fallback typed the text twice ("shortshort"). The new
   paths wait up to 0.5 s for an accepted insert to show, and an unanswered request waits up
   to 3 s and then fails with `insert_uncertain` instead of trying another route. The default
-  `type_text` path (no new options) still uses the shared `insertText` helper, which has the
-  same fallback; it is listed as a follow-up below.
+  `type_text` path now does the same (section 8 and "The default typing path" below).
 
 ### `target: "focused"`
 
@@ -453,9 +455,6 @@ domain was deleted at the end. Two foreground-only steps are listed under `unver
 - **Foreground-only steps.** Hover through a foreground lease (the warped cursor, tool tips in
   front) and the `app_is_frontmost` refusal need the fixture in front; they are skipped on this
   Mac and listed in the artifact's `unverified`.
-- **The shared `insertText` helper.** The default `type_text` path can still fall back to keys
-  after an Accessibility insert the app answers late, typing the text twice; the new options
-  avoid it. Fixing the shared helper is left to a separate change.
 - **Pages and Keynote.** `target: "focused"` was measured on the fixture's canvas (an
   `AXLayoutArea` without text APIs), not on Pages or Keynote, which are not installed here.
 - **Sandboxed apps.** TextEdit, Pages, Notes and most App Store apps are sandboxed, so the

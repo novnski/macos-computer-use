@@ -177,8 +177,9 @@ arguments.
     (after earlier steps), with the step's one-use authorization.
 37. `target: "focused"` (click, type_text, press_key) acts on the element focused when the
     step runs and names it in the step result (`focusedTarget`, `resolvedFocus`); no focused
-    element stops the batch with `no_focused_element`, a focused secure field with
-    `secure_field`, before anything is sent for that step. The focused element is not checked
+    element stops the batch with `no_focused_element` before the step starts (`failed`); a
+    focused secure field is refused by the action itself (`secure_field`), before anything is
+    sent. The focused element is not checked
     against the observation (as in the single tools); an internal "focused" target lives only
     in the step's authorization.
 38. `target` counts as the step's one target: combined with `elementId`, `textId` or
