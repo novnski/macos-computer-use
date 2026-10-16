@@ -20,6 +20,7 @@
 - App screenshots may contain user data: capture only the exact requested app window.
 - MCP shutdown: dispose the owned session and close its connection; do not terminate a shared native daemon or other agents' processes.
 - Native E2E permission refusal: save a blocked result, never label it a passing UI test.
+- Compiled workflows and teach mode: replay resolves every target freshly, never chooses between ambiguous matches, never repeats a step whose outcome is uncertain, and stops with a hand-off report; secure-field input is never stored. Full lists: [workflows](features/workflows.md), [teach](features/teach.md).
 - VM E2E failure: a failing, missing, duplicate, out-of-order or malformed selected-suite result produces a failed summary and nonzero runner exit. HTTP/upgrade authentication failures must leave the browser host alive for the next valid request.
 
 ## Native intervention cases (planned before implementation)

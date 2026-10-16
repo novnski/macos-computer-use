@@ -209,6 +209,8 @@ focus, Space, pointer or view:
 | `macos_scroll_to`, `macos_menu` | Exact scroll positions and background menu commands (also used for shortcuts) | [AX actions](docs/features/ax-actions.md) |
 | `macos_record` | Window video recording as a verifiable artifact | [lease-video](docs/features/lease-video.md) |
 | `macos_agent_desk` | The private agent display | [agent desk](docs/features/agent-desk.md) |
+| `macos_workflow`, `cua.workflows` | Record a session or the user's own demonstration, compile it into a reviewable workflow file, replay it without a model with self-healing targets and a hand-off report at the first divergence | [workflows](docs/features/workflows.md) |
+| `macos_teach`, `cua.teach` | Step-by-step tooltips anchored to real controls in a panel that never takes focus; the user presses Next | [teach](docs/features/teach.md) |
 
 `macos_permissions` also reports Paste from Other Apps, passive Screen Recording
 evidence (including the Remote Desktop pane), the foreground policy and a
@@ -230,6 +232,8 @@ bun e2e/intervention.ts
 bun e2e/coherence.ts
 bun e2e/topology.ts    # displays, Spaces, window operations, smart placement (docs/features/topology.md)
 bun e2e/chromium-input.ts
+bun e2e/workflows.ts    # record, compile, self-healing replay, divergence, demonstration (docs/features/workflows.md)
+bun e2e/teach.ts        # teach overlays, anchors, Next/Exit by external click, focus kept (docs/features/teach.md)
 bun e2e/gateway.ts
 bun e2e/executor.ts
 bun run e2e:browser
