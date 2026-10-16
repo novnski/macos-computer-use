@@ -5,8 +5,8 @@
 // - runs, inputs, outputs, timeouts and cancellation use a fixture CLI that a test worker on a
 //   private socket accepts (worker B, `--e2e-shortcuts-cli`);
 // - scripts target fixture apps built and signed here. Apple Events to them need an Automation
-//   approval the Scripts helper never got, so they must be refused without a prompt; the suite
-//   also watches the screen's window owners for any system prompt.
+//   approval the Scripts helper never got, so they must be refused without a prompt; a screen
+//   watcher (e2e/prompt-watch.ts) proves no permission, security or Gatekeeper window appeared.
 // App rules are off by default (docs/features/consent.md): runs need no consent answer. The last
 // step turns the rules on through the test worker's invisible Apps view and checks that scripts
 // then follow their target app's rules, without any visible prompt.
@@ -25,6 +25,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { startPromptWatch } from "./prompt-watch.js";
 import { signForTests } from "./sign.js";
 import { removeStoppedSocket, stageTestWorker } from "./test-worker.js";
 
@@ -81,9 +82,6 @@ swiftc(["-framework", "AppKit", "e2e/ConsentFixture.swift", "-o", binary]);
 const ax = resolve(fixtureDir, "ConsentAX");
 swiftc(["e2e/ConsentAX.swift", "-o", ax]);
 signForTests(ax);
-const owners = resolve(fixtureDir, "WindowOwners");
-swiftc(["e2e/WindowOwners.swift", "-o", owners]);
-signForTests(owners);
 
 // A static dictionary: AppleScript reads its terms from the file and never asks the running app.
 const sdef = `<?xml version="1.0" encoding="UTF-8"?>
@@ -320,24 +318,10 @@ const consentPrompts = (pid: number) =>
   );
 
 // ---------------------------------------------------------------- system prompt watch
-type Owner = { owner: string; pid: number; layer: number; number: number };
-const promptOwners = [
-  "UserNotificationCenter",
-  "CoreServicesUIAgent",
-  "SecurityAgent",
-  "universalAccessAuthWarn",
-  "tccd",
-  "System Settings",
-  "Shortcuts",
-];
-const windowOwners = () =>
-  JSON.parse(execFileSync(owners, { encoding: "utf8" })) as Owner[];
-const baseline = new Set(windowOwners().map((row) => row.number));
-function newSystemPrompts() {
-  return windowOwners().filter(
-    (row) => !baseline.has(row.number) && promptOwners.includes(row.owner),
-  );
-}
+const watch = await startPromptWatch(root, [
+  "dev.novnski.macos-computer-use.worker",
+  "dev.novnski.macos-computer-use.scripts",
+]);
 const helperProcesses = () => {
   try {
     return execFileSync(
@@ -1027,9 +1011,6 @@ try {
         (jxa.error?.details?.events as { addressTypes?: string[] })
           ?.addressTypes,
       ];
-      await sleep(800);
-      const prompts = newSystemPrompts();
-      check("no system prompt window appeared", prompts.length === 0, prompts);
     },
   );
 
@@ -1377,12 +1358,6 @@ try {
     },
   );
 
-  const prompts = newSystemPrompts();
-  check(
-    "no system prompt window appeared during the suite",
-    prompts.length === 0,
-    prompts,
-  );
   check("no Scripts helper is left running", await noHelpers());
   const focus = assertUserFocusKept(userFront, "structured actions suite");
   records.focus = focus;
@@ -1405,6 +1380,24 @@ try {
   for (const app of Object.values(apps)) app.kill();
   deleteDomain();
   await rm(sockets, { recursive: true, force: true });
+  const seen = await watch.stop();
+  records.promptWatch = seen;
+  check("the screen watcher ran for the whole suite", seen.started);
+  check(
+    "no permission, security or Gatekeeper window appeared (system agents from ProtectedSystemUI)",
+    seen.prompts.length === 0,
+    seen.prompts,
+  );
+  check(
+    "no worker setup window and no Scripts helper window appeared",
+    seen.setupWindows.length === 0 &&
+      !seen.otherWindows.some(
+        (window) =>
+          window.bundleId === "dev.novnski.macos-computer-use.scripts",
+      ),
+    { setup: seen.setupWindows, other: seen.otherWindows },
+  );
+  if (checks.some((entry) => !entry.ok)) outcome = "failed";
   const passed = checks.filter((entry) => entry.ok).length;
   const failed = checks.length - passed;
   await writeFile(
