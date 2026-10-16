@@ -172,6 +172,7 @@ await run([
   "AppKit",
   "-framework",
   "UniformTypeIdentifiers",
+  "native/ClipboardCore.swift",
   "native/Clipboard.swift",
   "-o",
   resolve(root, "dist/clipboard-bridge"),

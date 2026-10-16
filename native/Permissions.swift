@@ -50,6 +50,10 @@ struct SetupEnvironment {
     /// or when the user asks.
     var recheckScreenCapture: (@escaping (ScreenCaptureConsent.Snapshot) -> Void) -> Void = { ScreenCaptureConsent.shared.recheck(completion: $0) }
     var previewLabel: String?
+    /// Paste from Other Apps as AppKit reports it (macOS 15.4+). Never reads clipboard content.
+    var pasteboard: () -> PasteboardPrivacy.Behavior = { PasteboardPrivacy.current }
+    /// Passive evidence of screen access granted outside Screen Recording (Remote Desktop).
+    var windowTitles: () -> ScreenAccessStatus.Titles = { ScreenAccessStatus.otherAppWindowTitles() }
 }
 
 private final class StatusRow: NSView {
@@ -182,6 +186,11 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
     private var pages: [Page: NSView] = [:]
     private var rows: [StatusRow] = []
     private var chromeRow: StatusRow!
+    /// Optional Paste from Other Apps rows; nil where macOS has no such setting (before 15.4).
+    private var pasteRow: StatusRow?
+    private var pasteSummary: StatusRow?
+    private var pasteError: String?
+    private(set) var pasteSettingsRequests = 0
     private var chromeSteps: NSStackView!
     private var chromeCheck: NSButton!
     private var dragHelp: NSView!
@@ -368,7 +377,14 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
         let helpLine = NSStackView(views: [appIcon(32), help, reveal]); helpLine.spacing = 10; helpLine.alignment = .centerY
         helpLine.edgeInsets = NSEdgeInsets(top: 0, left: 4, bottom: 0, right: 0)
         dragHelp = helpLine
-        return vertical([card(rows), helpLine], spacing: 14)
+        var permissionRows: [NSView] = rows
+        if environment.pasteboard() != .notApplicable {
+            let paste = StatusRow(icon: NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: nil), tint: .systemTeal, title: "Paste from Other Apps", badge: "OPTIONAL", detail: "Lets formatted paste keep your clipboard and Chrome tabs read it without asking each time.")
+            paste.action.target = self; paste.action.action = #selector(openPasteSettings)
+            pasteRow = paste
+            permissionRows.append(paste)
+        }
+        return vertical([card(permissionRows), helpLine], spacing: 14)
     }
     private func buildChrome() -> NSView {
         let chromeIcon = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome").map { NSWorkspace.shared.icon(forFile: $0.path) }
@@ -400,12 +416,19 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
             StatusRow(icon: NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome").map { NSWorkspace.shared.icon(forFile: $0.path) } ?? NSImage(systemSymbolName: "globe", accessibilityDescription: nil), tint: nil, title: "Google Chrome", badge: "OPTIONAL", detail: "Background tabs."),
         ]
         summary[2].action.target = self; summary[2].action.action = #selector(goToChrome)
+        var summaryRows: [NSView] = summary
+        if environment.pasteboard() != .notApplicable {
+            let paste = StatusRow(icon: NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: nil), tint: .systemTeal, title: "Paste from Other Apps", badge: "OPTIONAL", detail: "Read the clipboard without asking.")
+            paste.action.target = self; paste.action.action = #selector(openPasteSettings)
+            pasteSummary = paste
+            summaryRows.append(paste)
+        }
         let tipIcon = NSImageView(image: NSImage(systemSymbolName: "menubar.arrow.up.rectangle", accessibilityDescription: nil) ?? NSImage()); tipIcon.contentTintColor = .secondaryLabelColor
         let tip = label("While your agent works, Desktop Use appears in the menu bar. Use it to pause, stop everything, or stop using a single app.", size: 12, color: .secondaryLabelColor)
         tip.preferredMaxLayoutWidth = 470
         let tipLine = NSStackView(views: [tipIcon, tip]); tipLine.spacing = 8; tipLine.alignment = .firstBaseline
         tipLine.edgeInsets = NSEdgeInsets(top: 0, left: 4, bottom: 0, right: 0)
-        return vertical([card(summary), tipLine], spacing: 14)
+        return vertical([card(summaryRows), tipLine], spacing: 14)
     }
 
     // MARK: Rendering
@@ -440,6 +463,7 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
         renderRows()
         renderChrome()
         renderSummary()
+        renderPaste()
         renderFooter()
         if let notice = notice {
             noticeView.isHidden = false
@@ -512,6 +536,11 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
             } else if unanswered {
                 row.set(.warning, "Not turned on yet. Turn on Desktop Use Worker in the list.")
                 row.button("Open Settings", primary: true)
+            } else if index == 1 && ScreenAccessStatus.remoteDesktopPane && environment.windowTitles() == .visible {
+                // CGPreflight can read false when only Remote Desktop allows this app; window titles
+                // are passive evidence of that. Capture still requires this switch.
+                row.set(.warning, "Off in Screen & System Audio Recording, yet other apps' window titles are visible. A Remote Desktop grant may apply; Desktop Use still needs this switch.")
+                row.button("Turn On…", primary: granted[0])
             } else {
                 row.set(.neutral, "Not allowed")
                 row.button("Turn On…", primary: !granted[0] && index == 0 || granted[0] && index == 1)
@@ -551,6 +580,29 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
             else if index == 1 && confirmationPending { summary[index].set(.warning, "Waiting for your confirmation") }
             else { summary[index].set(granted[index] ? .ok : .warning, granted[index] ? "Allowed" : "Turned off") }
             summary[index].button(nil)
+        }
+    }
+    private func pasteText(_ behavior: PasteboardPrivacy.Behavior) -> (tone: StatusRow.Tone, text: String, summary: String, action: String?) {
+        switch behavior {
+        case .alwaysAllow: return (.ok, "Allowed", "Allowed", nil)
+        case .alwaysDeny: return (.warning, "Denied. Formatted paste and Chrome clipboard reads are refused until you allow it.", "Denied", "Open Settings")
+        case .ask: return (.warning, "macOS asks each time Desktop Use reads the clipboard. Choose Always Allow in Settings to stop the prompts.", "Asks each time", "Open Settings")
+        case .systemDefault: return (.neutral, "Not set. macOS may ask the first time Desktop Use reads the clipboard; Desktop Use Worker then appears in Settings.", "Not set", "Open Settings")
+        case .unknown, .notApplicable: return (.neutral, "macOS reported a setting this version does not recognize.", "Unknown", "Open Settings")
+        }
+    }
+    /// Live status every render; reading the setting never reads clipboard content.
+    private func renderPaste() {
+        guard pasteRow != nil || pasteSummary != nil else { return }
+        let state = pasteText(environment.pasteboard())
+        if let row = pasteRow {
+            if let error = pasteError { row.set(.error, error); row.button("Try Again") }
+            else { row.set(state.tone, state.text); row.button(state.action) }
+            row.action.setAccessibilityLabel("Paste from Other Apps: \(row.action.title)")
+        }
+        if let row = pasteSummary {
+            row.set(state.tone == .ok ? .ok : state.tone == .warning ? .warning : .neutral, state.summary)
+            row.button(state.tone == .ok ? nil : "Open Settings")
         }
     }
     private func renderFooter() {
@@ -610,6 +662,16 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
         }
     }
     @objc private func goToChrome() { show(page: .chrome) }
+    /// Opens Privacy & Security › Paste from Other Apps. The row changes only when AppKit reports
+    /// a different setting.
+    @objc private func openPasteSettings() {
+        pasteError = nil; notice = nil
+        pasteSettingsRequests += 1
+        if !preview, !(PasteboardPrivacy.settingsURL.map { NSWorkspace.shared.open($0) } ?? false) {
+            pasteError = "Could not open System Settings. Open Privacy & Security › Paste from Other Apps yourself."
+        }
+        render(animated: true)
+    }
     @objc private func rowAction(_ sender: NSButton) {
         if sender.tag == 1 && granted[1] && confirmationPending { recheckScreenCapture(requested: true) } else { request(sender.tag, source: sender) }
     }
@@ -873,7 +935,7 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
         }
         var items: [[String: Any]] = []
         if let root = window?.contentView { walk(root, &items) }
-        return ["page": page.rawValue, "accessibility": granted[0], "screenRecording": granted[1], "screenCapture": consent.state.rawValue, "screenState": screen.rawValue, "chrome": String(describing: chrome), "windowVisible": window?.isVisible == true, "helperVisible": accessory?.isVisible == true, "items": items]
+        return ["page": page.rawValue, "accessibility": granted[0], "screenRecording": granted[1], "screenCapture": consent.state.rawValue, "screenState": screen.rawValue, "chrome": String(describing: chrome), "windowVisible": window?.isVisible == true, "helperVisible": accessory?.isVisible == true, "pasteboard": environment.pasteboard().rawValue, "pasteRow": pasteRow != nil, "pasteSettingsRequests": pasteSettingsRequests, "items": items]
     }
     /// Preview-only: the user came back from Settings without a grant.
     func previewMarkReturned(_ index: Int) { pending[index] = nil; returnedWithoutGrant.insert(index); render(animated: false) }

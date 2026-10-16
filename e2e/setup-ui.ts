@@ -7,7 +7,14 @@
 // Results land in artifacts/setup-ui-<time>/. A preview never claims a macOS permission changed.
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { createConnection, type Socket } from "node:net";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
@@ -70,6 +77,7 @@ async function preview() {
     "native/Permissions.swift",
     "native/Feedback.swift",
     "native/Capture.swift",
+    "native/PrivacyStatus.swift",
     "e2e/SetupPreview.swift",
     "-o",
     `${bundle}/MacOS/setup-preview`,
@@ -249,14 +257,11 @@ async function buildLive() {
     "AppKit",
     "-framework",
     "ApplicationServices",
-    "native/Worker.swift",
-    "native/Intervention.swift",
-    "native/Observation.swift",
-    "native/PasteboardLease.swift",
-    "native/Feedback.swift",
-    "native/Capture.swift",
-    "native/Daemon.swift",
-    "native/Permissions.swift",
+    // Same worker sources as scripts/build.ts: every native file except standalone helpers.
+    ...(await readdir(resolve(root, "native")))
+      .filter((name) => name.endsWith(".swift") && name !== "Clipboard.swift")
+      .sort()
+      .map((name) => `native/${name}`),
     "-o",
     resolve(contents, "MacOS/desktop-use-worker"),
   ]);

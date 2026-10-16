@@ -875,7 +875,10 @@ final class Worker {
                 while !done, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
             }
             let consent = ScreenCaptureConsent.shared
-            return ["accessibility": AXIsProcessTrusted(), "screenRecording": CGPreflightScreenCaptureAccess(), "screenCapture": consent.json, "screenRecordingUsable": CGPreflightScreenCaptureAccess() && consent.state == .ok && !consent.checking, "platform": "macOS", "runtime": "independent-swift", "bundlePath":Bundle.main.bundlePath,"buildId":WorkerMain.buildID, "pid": Int(getpid()), "hardwarePointer": ["x": cursor.x, "y": cursor.y], "frontmostPid": Int(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0), "modifierFlags": Int(CGEventSource.flagsState(.combinedSessionState).rawValue & 0x1e0000), "secondsSinceUserPointerMove": CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .mouseMoved)]
+            let privacy = PrivacyStatus.report().merging(["capabilities": Capabilities.report(), "clipboardIdentity": ClipboardService.json()]) { current, _ in current }
+            return privacy.merging(["accessibility": AXIsProcessTrusted(), "screenRecording": CGPreflightScreenCaptureAccess(), "screenCapture": consent.json, "screenRecordingUsable": CGPreflightScreenCaptureAccess() && consent.state == .ok && !consent.checking, "platform": "macOS", "runtime": "independent-swift", "bundlePath":Bundle.main.bundlePath,"buildId":WorkerMain.buildID, "pid": Int(getpid()), "hardwarePointer": ["x": cursor.x, "y": cursor.y], "frontmostPid": Int(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0), "modifierFlags": Int(CGEventSource.flagsState(.combinedSessionState).rawValue & 0x1e0000), "secondsSinceUserPointerMove": CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .mouseMoved)]) { _, base in base }
+        case "capabilities": return Capabilities.report()
+        case "clipboard": return try ClipboardService.handle(input)
         case "list_apps":
             let running = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
             var result = running.map(appJSON)
@@ -937,7 +940,8 @@ enum WorkerMain {
         var result: [String: Any]
         var id: Any = NSNull()
         do {
-            guard line.utf8.count <= 1_000_000, let data = line.data(using: .utf8), let input = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { try fail("invalid_request", "Expected one JSON object under 1 MB") }
+            guard line.utf8.count <= ClipboardService.lineLimit, let data = line.data(using: .utf8), let input = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  line.utf8.count <= 1_000_000 || input["method"] as? String == "clipboard" else { try fail("invalid_request", "Expected one JSON object under 1 MB") }
             id = input["id"] ?? NSNull()
             result = ["id": id, "ok": true, "result": try worker.handle(input)]
         } catch let error as Failure {
@@ -952,6 +956,7 @@ enum WorkerMain {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         if CommandLine.arguments.contains("--clipboard-lease") { PasteboardOwner().run(); return }
+        if CommandLine.arguments.contains("--clipboard-child") { ClipboardCore.serve(); return }
         app.delegate = PermissionSetup.shared
         if let index = CommandLine.arguments.firstIndex(of: "--daemon"), CommandLine.arguments.count > index + 1 {
             let daemon = NativeDaemon(path: CommandLine.arguments[index + 1])

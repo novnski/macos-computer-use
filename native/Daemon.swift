@@ -82,13 +82,16 @@ final class NativeDaemon {
         }
         defer { close(client); DispatchQueue.main.async { worker.dispose() } }
         var pending = Data()
-        var bytes = [UInt8](repeating: 0, count: 8192)
+        var bytes = [UInt8](repeating: 0, count: 65536)
+        // Bytes already searched for a newline; a large clipboard line is scanned once.
+        var scanned = 0
         while true {
             let count = Darwin.read(client, &bytes, bytes.count)
             if count <= 0 { break }
             pending.append(contentsOf: bytes.prefix(count))
-            if pending.count > 1_000_000 { break }
-            while let newline = pending.firstIndex(of: 10) {
+            if pending.count > ClipboardService.lineLimit { break }
+            while let newline = pending[pending.index(pending.startIndex, offsetBy: scanned)...].firstIndex(of: 10) {
+                scanned = 0
                 let line = String(decoding: pending[..<newline], as: UTF8.self)
                 pending.removeSubrange(...newline)
                 let output = onMain { WorkerMain.response(line, worker: worker) } + Data([10])
@@ -104,6 +107,7 @@ final class NativeDaemon {
                 }
                 if !written { return }
             }
+            scanned = pending.count
         }
     }
     deinit { if listener >= 0 { close(listener) }; if ownsSocket { unlink(path) }; if processLock >= 0 { close(processLock) } }

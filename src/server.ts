@@ -132,7 +132,7 @@ server.registerTool(
   {
     title: "Inspect macOS permissions",
     description:
-      "Read Accessibility and Screen Recording permission status. Does not prompt or change permissions.",
+      "Read Accessibility, Screen Recording (passive screenAccess), Paste from Other Apps and capability status. Does not prompt, capture or change permissions.",
     inputSchema: z.object({}),
     outputSchema,
     annotations: readOnly,
