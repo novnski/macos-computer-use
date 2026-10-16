@@ -6,9 +6,12 @@ import Foundation
 // The polling timer runs in common modes so it keeps working inside modal sessions, and every
 // presentation starts from a separate perform so the polling timer is never blocked by runModal.
 // `--window-order` prints the on-screen window stack and frontmost PID, then exits (no UI).
-// `<state> <dir> guard` runs a stand-in "security dialog": a floating modal window that the E2E
-// places over the target and declares protected through DESKTOP_USE_EXTRA_PROTECTED_BUNDLE_IDS,
-// so protection is exercised without triggering any real security or permission prompt.
+// `<state> <dir> guard` runs a stand-in "security dialog": a floating window that the E2E places
+// over the target and declares protected through DESKTOP_USE_EXTRA_PROTECTED_BUNDLE_IDS, so
+// protection is exercised without triggering any real security or permission prompt.
+// Background-safe commands never activate the app: sheets, and windows ordered front with
+// orderFrontRegardless whose AX shape is declared modal. `alert`, `open` and `modalwindow` run
+// AppKit modal sessions, which can activate the app; the E2E sends them only in foreground mode.
 final class BlockersFixture: NSObject, NSApplicationDelegate {
     let statePath = CommandLine.arguments.dropFirst().first
     let directory = CommandLine.arguments.dropFirst(2).first ?? NSTemporaryDirectory()
@@ -18,6 +21,8 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
     var denyClicks = 0
     var placed = false
     var desiredFrame: NSRect?
+    var flagged: NSWindow?
+    var activations = 0
     var main: NSWindow!
     var second: NSWindow!
     var mainClicks = 0
@@ -32,6 +37,9 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
     var previous = ""
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.activations += 1; self?.record()
+        }
         if guardMode { startGuard(); return }
         let menu = NSMenu()
         let appItem = NSMenuItem()
@@ -66,6 +74,9 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
         window.title = "Guard Dialog"
         window.isReleasedWhenClosed = false
         window.level = .floating
+        // Shaped like a system prompt for AX (dialog, modal) without running a modal session.
+        window.setAccessibilitySubrole(.dialog)
+        window.setAccessibilityModal(true)
         let label = NSTextField(labelWithString: "Guard dialog protecting the target")
         label.frame = NSRect(x: 16, y: 80, width: 210, height: 40)
         window.contentView?.addSubview(label)
@@ -103,9 +114,9 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
         content.addSubview(item)
     }
     func poll() {
-        if let window = guardWindow, let desired = desiredFrame, NSApp.modalWindow == window {
+        if let window = guardWindow, let desired = desiredFrame {
             if window.frame != desired { window.setFrame(desired, display: true) }
-            placed = window.frame == desired
+            placed = window.frame == desired && window.isVisible
         }
         guard let statePath = statePath, let text = try? String(contentsOfFile: statePath + ".cmd", encoding: .utf8), !text.isEmpty else { record(); return }
         try? FileManager.default.removeItem(atPath: statePath + ".cmd")
@@ -119,9 +130,8 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
             let values = parts.dropFirst().compactMap { Double($0) }
             guard values.count == 4 else { return }
             desiredFrame = NSRect(x: values[0], y: primary.frame.height - values[1] - values[3], width: values[2], height: values[3])
-            // Modal like a real system prompt (AXModal / AXDialog), started outside the poll callout.
-            // runModal(for:) centers the window, so poll() re-applies the requested frame.
-            if NSApp.modalWindow == nil { later { _ = NSApp.runModal(for: window) } }
+            window.setFrame(desiredFrame!, display: true)
+            window.orderFrontRegardless()
             return
         }
         switch command {
@@ -199,7 +209,21 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
                 self.modalWindow = nil
                 self.finish("modalwindow", response == .OK ? "done" : "aborted")
             }
+        case "modalflag":
+            presenting.append("modalflag")
+            let window = NSWindow(contentRect: NSRect(x: 320, y: 260, width: 360, height: 150), styleMask: [.titled], backing: .buffered, defer: false)
+            window.title = "Fixture Flagged Modal"
+            window.isReleasedWhenClosed = false
+            window.setAccessibilitySubrole(.dialog)
+            window.setAccessibilityModal(true)
+            let label = NSTextField(labelWithString: "Fixture flagged modal text")
+            label.frame = NSRect(x: 20, y: 90, width: 320, height: 24)
+            window.contentView?.addSubview(label)
+            button("Flagged Done", in: window.contentView!, x: 210, action: #selector(flaggedDone))
+            flagged = window
+            window.orderFrontRegardless()
         case "dismiss":
+            if flagged != nil { flaggedClose("aborted") }
             if let sheet = customSheet { main.endSheet(sheet) }
             if let panel = savePanel { panel.cancel(nil) }
             if let panel = openPanel { panel.cancel(nil) }
@@ -211,6 +235,11 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
         default: break
         }
     }
+    @objc func flaggedDone() { flaggedClose("done") }
+    func flaggedClose(_ response: String) {
+        flagged?.orderOut(nil); flagged = nil
+        finish("modalflag", response)
+    }
     @objc func closeSheet() { if let sheet = customSheet { main.endSheet(sheet) } }
     @objc func modalDone() { NSApp.stopModal(withCode: .OK) }
     func record() {
@@ -218,7 +247,7 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
         if guardMode {
             let frame = guardWindow.map { [$0.frame.minX, $0.frame.minY, $0.frame.width, $0.frame.height] } ?? []
             let state: [String: Any] = ["pid": Int(getpid()), "guard": true, "placed": placed, "allowClicks": allowClicks, "denyClicks": denyClicks,
-                "frame": frame, "windowNumber": guardWindow?.windowNumber ?? 0, "modal": NSApp.modalWindow != nil, "active": NSApp.isActive]
+                "frame": frame, "windowNumber": guardWindow?.windowNumber ?? 0, "active": NSApp.isActive, "activations": activations]
             if let bytes = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]),
                let text = String(data: bytes, encoding: .utf8), text != previous {
                 try? bytes.write(to: URL(fileURLWithPath: statePath), options: .atomic)
@@ -231,6 +260,7 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
             "responses": responses, "presenting": presenting,
             "modalWindow": NSApp.modalWindow?.title ?? "", "attachedSheet": main.attachedSheet?.title ?? "",
             "mainWindowNumber": main.windowNumber, "secondWindowNumber": second.windowNumber, "active": NSApp.isActive,
+            "activations": activations,
         ]
         if let bytes = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]),
            let text = String(data: bytes, encoding: .utf8), text != previous {

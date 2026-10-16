@@ -1,7 +1,7 @@
 // Repeat: bun run build && lockf -t 5400 -k ~/Library/Caches/desktop-use-mcp/e2e-suite.lock bun e2e/blockers.ts
-// Drives dist/server.js and the built worker (stdio transport) against an included fixture app
-// that presents an app-modal alert, an alert sheet, a document sheet, an open panel (remote
-// view), a save sheet and a custom modal window. Protection is exercised with a stand-in guard
+// Drives dist/server.js and this checkout's worker (copied by stageTestWorker; stdio transport)
+// against an included fixture app that presents an app-modal alert, an alert sheet, a document
+// sheet, an open panel (remote view), a save sheet and a custom modal window. Protection is exercised with a stand-in guard
 // app declared protected through DESKTOP_USE_EXTRA_PROTECTED_BUNDLE_IDS, and by refusals for real
 // system agents that only resolve the process: no real security or permission prompt is raised,
 // clicked or answered. Writes artifacts/blockers-<timestamp>/result.json.
@@ -10,6 +10,7 @@ import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
@@ -88,7 +89,8 @@ type Observation = {
 const env = {
   ...process.env,
   DESKTOP_USE_WORKER_MODE: "stdio",
-  DESKTOP_USE_APP_PATH: resolve(root, "build/Desktop Use Worker.app"),
+  // One stable per-user worker path keeps a single Screen Recording approval for all suites.
+  DESKTOP_USE_APP_PATH: await stageTestWorker(root),
 } as Record<string, string>;
 async function connect(name: string, extra: Record<string, string>) {
   const client = new Client({ name, version: "1" });
@@ -163,6 +165,7 @@ type FixtureState = {
   presenting: string[];
   mainWindowNumber: number;
   active: boolean;
+  activations?: number;
 };
 const state = async (): Promise<FixtureState> =>
   JSON.parse(await readFile(statePath, "utf8").catch(() => "{}"));
@@ -170,7 +173,7 @@ const guardState = async () =>
   JSON.parse(await readFile(guardPath, "utf8").catch(() => "{}")) as {
     pid?: number;
     placed?: boolean;
-    modal?: boolean;
+    activations?: number;
     allowClicks?: number;
     denyClicks?: number;
     active?: boolean;
@@ -272,10 +275,23 @@ async function scenario(name: string, body: () => Promise<void>) {
   }
 }
 
+// AppKit modal sessions (NSAlert.runModal, NSOpenPanel.runModal, NSApp.runModal(for:)) can
+// activate the fixture, and activation requests must never run while the user works. Those steps
+// run only with DESKTOP_USE_E2E_FOREGROUND=1 and are otherwise recorded as skipped.
+const foreground = process.env.DESKTOP_USE_E2E_FOREGROUND === "1";
+const skipped: { name: string; reason: string }[] = [];
+async function foregroundOnly(name: string, body: () => Promise<void>) {
+  if (foreground) return scenario(name, body);
+  skipped.push({
+    name,
+    reason: "foreground-only; set DESKTOP_USE_E2E_FOREGROUND=1",
+  });
+}
 let outcome = "failed";
 let failure: string | undefined;
-let restore: string | undefined;
 let guardPid = 0;
+let frontBefore: number | undefined;
+let frontAfter: number | undefined;
 const opportunistic: Record<string, unknown> = {};
 try {
   const tools = await client.listTools();
@@ -298,12 +314,7 @@ try {
     throw new Error(
       "Accessibility permission required; UI verification blocked",
     );
-  const apps = ((await call("desktop_list_apps")).data?.apps ?? []) as {
-    bundleId: string;
-    pid: number;
-    isFrontmost: boolean;
-  }[];
-  restore = apps.find((item) => item.isFrontmost)?.bundleId;
+  frontBefore = windowOrder().frontmostPid;
   execFileSync("open", ["-g", "-n", fixtureApp, "--args", statePath, dir]);
   fixturePid = (await until(state, (value) => value.pid > 0, "fixture started"))
     .pid;
@@ -356,7 +367,7 @@ try {
     })),
   );
 
-  await scenario("app-modal alert", async () => {
+  await foregroundOnly("app-modal alert (NSAlert.runModal)", async () => {
     const { blocker } = await present("alert", "app_alert");
     check(
       "alert: classified",
@@ -603,7 +614,7 @@ nodeRepl.write(JSON.stringify({ kinds: found.map((item) => item.kind), error }))
     );
   });
 
-  await scenario("open panel", async () => {
+  await foregroundOnly("open panel (NSOpenPanel.runModal)", async () => {
     const { blocker } = await present("open", "app_dialog");
     check(
       "open panel: app-modal panel",
@@ -668,7 +679,92 @@ nodeRepl.write(JSON.stringify({ kinds: found.map((item) => item.kind), error }))
     );
   });
 
-  await scenario("custom modal window", async () => {
+  await scenario("AX-modal stand-in window", async () => {
+    // Background-safe: a window ordered front without activation whose AX shape is modal.
+    const { blocker } = await present("modalflag", "app_modal_window");
+    check(
+      "AX-modal window: classified app-scope with title, message and button",
+      blocker.scope === "app" &&
+        blocker.blocksTarget &&
+        blocker.agentMayDismiss &&
+        blocker.title === "Fixture Flagged Modal" &&
+        blocker.message.includes("Fixture flagged modal text") &&
+        blocker.buttons.includes("Flagged Done"),
+      blocker,
+    );
+    const observed = await observe(true);
+    const listed = own(observed.blockers ?? []).find(
+      (item) => item.kind === "app_modal_window",
+    );
+    check(
+      "AX-modal window: observe includeBlockers maps button element IDs",
+      (listed?.buttonElementIds ?? []).length >= 1,
+      listed,
+    );
+    const clicks = await state();
+    const blocked = await clickElement("Second Action", "blocked_by_modal");
+    check(
+      "AX-modal window: element click on another window refused with blocked_by_modal",
+      blocked.ok &&
+        (blocked.result.error?.details?.blockers as Blocker[])?.[0]?.kind ===
+          "app_modal_window" &&
+        (blocked.result.error?.message ?? "").includes("Fixture Flagged Modal"),
+      blocked.result.error,
+    );
+    const main = observed.windows.find(
+      (item) => item.windowId === clicks.mainWindowNumber,
+    );
+    const b = blocker.bounds;
+    const point =
+      main && b
+        ? [
+            [main.bounds.X + 30, main.bounds.Y + main.bounds.Height - 30],
+            [
+              main.bounds.X + main.bounds.Width - 30,
+              main.bounds.Y + main.bounds.Height - 30,
+            ],
+            [main.bounds.X + 30, main.bounds.Y + 60],
+          ].find(
+            ([x, y]) =>
+              !(
+                (x as number) >= b.x &&
+                (x as number) <= b.x + b.width &&
+                (y as number) >= b.y &&
+                (y as number) <= b.y + b.height
+              ),
+          )
+        : undefined;
+    if (point) {
+      const refused = await clickPoint(point[0] as number, point[1] as number);
+      check(
+        "AX-modal window: coordinate click on the blocked main window refused",
+        refused.error?.code === "blocked_by_modal",
+        refused.error,
+      );
+    } else
+      check(
+        "AX-modal window: coordinate click on the blocked main window refused",
+        false,
+        "no uncovered point",
+      );
+    await sleep(400);
+    const unchanged = await state();
+    check(
+      "AX-modal window: blocked windows received nothing",
+      unchanged.mainClicks === clicks.mainClicks &&
+        unchanged.secondClicks === clicks.secondClicks,
+      unchanged,
+    );
+    const done = await clickElement("Flagged Done");
+    check("AX-modal window: its own button works", done.ok, done.result.error);
+    await until(
+      state,
+      (value) => value.responses.includes("modalflag:done"),
+      "flagged modal done",
+    );
+  });
+
+  await foregroundOnly("custom modal window (NSApp.runModal)", async () => {
     const { blocker } = await present("modalwindow", "app_modal_window");
     check(
       "modal window: title, message and button",
@@ -709,12 +805,19 @@ nodeRepl.write(JSON.stringify({ kinds: found.map((item) => item.kind), error }))
       observed.error?.code === "security_dialog_protected",
       observed.error,
     );
-    const activated = await call("desktop_activate_app", { app: agent });
-    check(
-      `system agent ${agent}: activation refused`,
-      activated.error?.code === "security_dialog_protected",
-      activated.error,
-    );
+    // Same resolve() guard as observe; only sent when activation requests are allowed.
+    if (foreground) {
+      const activated = await call("desktop_activate_app", { app: agent });
+      check(
+        `system agent ${agent}: activation refused`,
+        activated.error?.code === "security_dialog_protected",
+        activated.error,
+      );
+    } else
+      skipped.push({
+        name: `system agent ${agent}: activation refused`,
+        reason: "sends an activation request; foreground-only",
+      });
     const report = await call("desktop_blockers", { app: agent });
     check(
       `system agent ${agent}: read-only report allowed`,
@@ -750,11 +853,7 @@ nodeRepl.write(JSON.stringify({ kinds: found.map((item) => item.kind), error }))
     `${guardPath}.cmd`,
     `place ${rect.x} ${rect.y} ${rect.width} ${rect.height}`,
   );
-  await until(
-    guardState,
-    (value) => value.placed === true && value.modal === true,
-    "guard placed",
-  );
+  await until(guardState, (value) => value.placed === true, "guard placed");
   const guarded = await until(
     () => blockers(fixtureId),
     (value) => value.blockers.some((item) => item.ownerBundleId === guardId),
@@ -822,12 +921,20 @@ nodeRepl.write(JSON.stringify({ kinds: found.map((item) => item.kind), error }))
     direct.error?.code === "security_dialog_protected",
     direct.error,
   );
-  const directActivate = await call("desktop_activate_app", { app: guardId });
-  check(
-    "protected stand-in: activating it refused",
-    directActivate.error?.code === "security_dialog_protected",
-    directActivate.error,
-  );
+  if (foreground) {
+    const directActivate = await call("desktop_activate_app", {
+      app: guardId,
+    });
+    check(
+      "protected stand-in: activating it refused",
+      directActivate.error?.code === "security_dialog_protected",
+      directActivate.error,
+    );
+  } else
+    skipped.push({
+      name: "protected stand-in: activating it refused",
+      reason: "sends an activation request; foreground-only",
+    });
   const ordinary = await blockers(fixtureId, plain);
   const other = ordinary.blockers.find(
     (item) => item.ownerBundleId === guardId,
@@ -846,8 +953,20 @@ nodeRepl.write(JSON.stringify({ kinds: found.map((item) => item.kind), error }))
   console.error(failure);
 } finally {
   await command("dismiss").catch(() => {});
-  const front = (await call("desktop_permissions").catch(() => undefined))?.data
-    ?.frontmostPid;
+  const finalFixture = await state().catch(() => undefined);
+  const finalGuard = await guardState().catch(() => undefined);
+  if (fixturePid)
+    check(
+      "no activation: the fixture never became active",
+      foreground || finalFixture?.activations === 0,
+      { activations: finalFixture?.activations },
+    );
+  if (guardPid)
+    check(
+      "no activation: the guard never became active",
+      foreground || finalGuard?.activations === 0,
+      { activations: finalGuard?.activations },
+    );
   for (const [pid, app] of [
     [fixturePid, fixtureApp],
     [guardPid, guardApp],
@@ -858,8 +977,15 @@ nodeRepl.write(JSON.stringify({ kinds: found.map((item) => item.kind), error }))
     }).trim();
     if (running.includes(app)) process.kill(pid, "SIGTERM");
   }
-  if (restore && (front === fixturePid || front === guardPid))
-    await call("desktop_activate_app", { app: restore }).catch(() => {});
+  // Never activate anything to "restore" focus: the suite must not have changed it.
+  await sleep(300);
+  frontAfter = windowOrder().frontmostPid;
+  if (frontBefore !== undefined)
+    check(
+      "no activation: frontmost app unchanged by the whole suite",
+      frontAfter === frontBefore,
+      { before: frontBefore, after: frontAfter },
+    );
   await client.callTool({ name: "turn_ended", arguments: {} }).catch(() => {});
   await plain.callTool({ name: "turn_ended", arguments: {} }).catch(() => {});
   await client.close();
@@ -882,6 +1008,9 @@ nodeRepl.write(JSON.stringify({ kinds: found.map((item) => item.kind), error }))
           }).trim(),
           arch: process.arch,
         },
+        foreground,
+        frontmost: { before: frontBefore, after: frontAfter },
+        skipped,
         checks,
         opportunistic,
         steps,
@@ -890,6 +1019,14 @@ nodeRepl.write(JSON.stringify({ kinds: found.map((item) => item.kind), error }))
       2,
     ),
   );
-  console.log(JSON.stringify({ outcome, passed, failed, artifact: dir }));
+  console.log(
+    JSON.stringify({
+      outcome,
+      passed,
+      failed,
+      skipped: skipped.length,
+      artifact: dir,
+    }),
+  );
   process.exitCode = outcome === "passed" ? 0 : 1;
 }

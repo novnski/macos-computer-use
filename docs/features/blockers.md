@@ -116,8 +116,8 @@ it to protect a stand-in dialog app instead of raising a real security prompt.
 ## Verification
 
 `lockf -t 5400 -k ~/Library/Caches/desktop-use-mcp/e2e-suite.lock bun e2e/blockers.ts`
-(`bun run e2e:blockers`) drives `dist/server.js` and the built worker over the stdio
-transport against `e2e/BlockersFixture.swift` (`dev.novnski.desktop-use.fixture.blockers`)
+(`bun run e2e:blockers`) drives `dist/server.js` and this checkout's worker (staged at one
+stable path by `e2e/test-worker.ts`) over the stdio transport against `e2e/BlockersFixture.swift` (`dev.novnski.desktop-use.fixture.blockers`)
 and a guard instance (`….guard`). It checks classification, text/button bounds and
 privacy (no file names, no text field values), `includeBlockers` element IDs, refusals with
 `blocked_by_modal` (element and coordinate), unchanged click counters in blocked windows,
@@ -129,6 +129,14 @@ same window reported as `other_process_modal` by an unconfigured worker, and an
 unchanged frontmost app and on-screen window order around enumeration. Screenshots are
 opt-in (`DESKTOP_USE_E2E_BLOCKER_SCREENSHOTS=1`) so the suite never starts
 ScreenCaptureKit while a capture-consent prompt is pending.
+
+The default run never activates an app: fixtures start with `open -g -n`, blockers are
+sheets or windows ordered front with `orderFrontRegardless` (an AX-modal stand-in covers
+app-scope refusal), and nothing is activated to restore focus. It fails if the frontmost
+app changed across the suite or either fixture became active. AppKit modal sessions
+(`NSAlert.runModal`, `NSOpenPanel.runModal`, `NSApp.runModal(for:)`) and the
+`desktop_activate_app` refusal checks can activate an app, so they run only with
+`DESKTOP_USE_E2E_FOREGROUND=1` and are otherwise listed under `skipped` in result.json.
 
 Not verified: real SecurityAgent, coreautha, CoreServicesUIAgent (Gatekeeper),
 AuthorizationPromptService, XProtect and screencaptureui windows (never triggered on
