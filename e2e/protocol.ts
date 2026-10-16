@@ -23,6 +23,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { signForTests } from "./sign.js";
 import { removeStoppedSocket, stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -82,7 +83,7 @@ await writeFile(
   resolve(bundle, "Contents/Info.plist"),
   `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${bundleId}</string><key>CFBundleName</key><string>Protocol Fixture</string><key>CFBundleExecutable</key><string>protocol-fixture</string><key>CFBundlePackageType</key><string>APPL</string><key>NSHighResolutionCapable</key><true/></dict></plist>`,
 );
-execFileSync("codesign", ["--force", "--sign", "-", bundle]);
+signForTests(bundle);
 const state = resolve(dir, "fixture.json");
 let fixture: BackgroundApp | undefined;
 

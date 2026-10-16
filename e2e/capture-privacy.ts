@@ -20,6 +20,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { signForTests } from "./sign.js";
 import { removeStoppedSocket, stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -100,6 +101,7 @@ execFileSync(
   ["swiftc", "-swift-version", "5", "e2e/PixelProbe.swift", "-o", probeBinary],
   { cwd: root, stdio: "inherit" },
 );
+signForTests(probeBinary);
 const roles = {
   granted: { id: `${fixturePrefix}.capture-granted`, name: "Capture Granted" },
   sensitive: {
@@ -134,7 +136,7 @@ for (const [role, spec] of Object.entries(roles)) {
     binary,
     resolve(app, "Contents/MacOS/capture-privacy-fixture"),
   ]);
-  execFileSync("codesign", ["--force", "--sign", "-", app]);
+  signForTests(app);
   bundles[role] = app;
 }
 
