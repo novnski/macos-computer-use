@@ -237,3 +237,71 @@ font, popularity palette per frame, changed-rectangle frames with transparency, 
 to `recordings/<id>/recording.gif.partial`, re-read and parsed, hashed and renamed, with
 `recording.json` next to it. The extension's activity cursor is hidden with a constructed
 stylesheet registered for the current and new documents, and restored at stop.
+
+## Measurements
+
+Same pages, same moment, from `artifacts/browser-features-2026-10-16T22-02-19-320Z/result.json`
+(`data.measurements`). Tokens are estimated as bytes / 4, the convention the eval bench uses.
+
+| Page (interactive elements) | `getAXState` | `playwright.domSnapshot()` (ARIA) | `dom_cua.get_visible_dom()` | `snapshot()` | Saving vs AX / ARIA |
+| --- | --- | --- | --- | --- | --- |
+| Shop: nav, search, filters, 24 product cards, footer (81) | 15,518 B ≈ 3,880 tok | 6,462 B ≈ 1,616 tok | 4,608 B ≈ 1,152 tok | 2,412 B ≈ 603 tok | 84 % / 63 % |
+| Sign-up form with iframe (12) | 1,861 B ≈ 466 tok | 1,233 B ≈ 309 tok | 2,812 B ≈ 703 tok | 579 B ≈ 145 tok | 69 % / 53 % |
+| Docs article, 60-link sidebar (120) | 40,955 B ≈ 10,239 tok | 17,882 B ≈ 4,471 tok | 3,120 B ≈ 780 tok | 4,262 B ≈ 1,066 tok | 90 % / 76 % |
+
+- `get_visible_dom()` only lists nodes inside the viewport, which is why it is smaller than the
+  snapshot on the long article (most of its 120 links are off-screen); the snapshot covers the
+  whole page and carries refs.
+- A diff after renaming one button and adding another: 221 B (≈ 56 tokens).
+- Budget: the article with `maxBytes: 2000` returned 1,989 B inline and a 4,262 B file.
+- Trace summary (summary plus network) for a 4.85 MB trace: 1,553 B (≈ 389 tokens).
+- Recording of six actions over 4.6 s: 24 frames (10 screencast, 14 captured), 756×469, 50 KB GIF.
+
+## Result shape
+
+All of this is reached through `js` cells: methods return plain JavaScript values (strings for
+`snapshot`, objects for `find`, traces and recordings) and, unless `emit: false`, `snapshot`
+and `find` also write their text to the cell output. No new MCP tool, `structuredContent` or
+image content is added, so clients that read only `content` (Claude Code) or only
+`structuredContent` (Codex) see the same cell text.
+
+## Verification (2026-10-17)
+
+| Suite | Result | Artifact |
+| --- | --- | --- |
+| `bun run e2e:browser-features` | 32 passed, 0 failed, 0 skipped (includes Pause from the menu); also 32/32 in the batch run at 21:58Z | `artifacts/browser-features-2026-10-16T22-02-19-320Z/` |
+| `bun run e2e:browser` | passed | `artifacts/browser-2026-10-16T21-59-35-856Z/` |
+| `bun run e2e:surfaces` | passed | `artifacts/surfaces-1792188005665/` |
+| `bun run e2e:transfers` | passed, 39 steps | `artifacts/transfers-1792188012127/` |
+| `bun run e2e:browser-host` | passed | `artifacts/browser-host-1792188032490/` |
+| `bun run e2e:target-stop` | skipped by design (takes the user's focus) | — |
+
+The browser-features suite checks, among others: refs and diffs, stale/unknown refs after
+in-place change, removal and reload, the byte budget file, an iframe ref click, `find` on
+eleven queries including ambiguity and nearby text, every input path refused on a sensitive
+page with reads still working, consent allow/deny/crash, an embedded payment frame, the
+built-in list through host-mapped domains (no network) and the user's file being re-read,
+traces with LCP, CLS, long tasks and slow/failed requests, auto-stop and byte caps, GIF frames
+decoded by Chrome's `ImageDecoder` with overlay, label and progress-bar pixels and no activity
+cursor, the isolated profile's flags, logged-out state, invisibility to another task, turn-end
+cleanup and the crashed-owner sweep, and interruption by a helper restart and by Pause.
+
+### Not verified, and why
+
+- **Headed Chrome background tabs.** Suites run headless so they never take focus. The
+  capture fill-in path is exercised (14 of 24 recording frames came from captures), but not in
+  a visible, occluded tab of a real Chrome window.
+- **The user's own Chrome.** Not touched. The attach/detach fix in `extension/background.ts`
+  reaches a loaded extension only after the user reloads it; until then the tab client retries
+  the transient refusal for up to 1.5 s.
+- **Out-of-process iframes** (cross-site) are reported as `iframe (not expanded)`; the fixtures
+  only use same-origin frames.
+- **Real sensitive domains.** The built-in list was exercised through Chrome host mapping for
+  two of its hosts (several others, such as paypal.com, are HSTS-preloaded and cannot be served
+  over plain HTTP locally). No request reached the real sites.
+- **The four-browser limit** for isolated profiles (would launch four Chromes in a run).
+- **Per-app "Stop using Chrome"** interrupts traces through the same socket close (4002) as
+  Pause (4001); only Pause and a helper restart were exercised.
+- **Consent prompt.** Only the interface, with a test provider; the worker prompt lives on the
+  consent-safety branch.
+- **MP4.** Recordings are GIF only; MP4 would need AVFoundation in the worker or ffmpeg.
