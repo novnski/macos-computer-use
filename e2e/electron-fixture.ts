@@ -5,10 +5,18 @@
 // check-chrome-launches: no launch (this file copies and signs Electron.app; e2e/marks.ts launches it
 // with --use-mock-keychain --password-store=basic).
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+} from "node:fs";
 import { cp, mkdir, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
+import { signForTests } from "./sign.js";
 
 export const electronBundleId =
   "dev.novnski.macos-computer-use.fixture.electron";
@@ -71,8 +79,42 @@ export async function buildElectronFixture(
       recursive: true,
     },
   );
-  execFileSync("codesign", ["--force", "--deep", "--sign", "-", app], {
+  // The build's identity, never ad hoc. Electron's release zip carries no CodeResources seals, so
+  // its nested bundles do not verify as shipped: sign every nested Mach-O file and bundle inside
+  // out, then the app, so the whole copy passes a strict deep verification.
+  const files: string[] = [];
+  const bundles: string[] = [];
+  const walk = (directory: string) => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const path = resolve(directory, entry.name);
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) {
+        walk(path);
+        if (/\.(app|framework)$/.test(entry.name)) bundles.push(path);
+      } else if (entry.isFile() && machO(path)) files.push(path);
+    }
+  };
+  walk(resolve(app, "Contents/Frameworks"));
+  const deepestFirst = (a: string, b: string) =>
+    b.split("/").length - a.split("/").length;
+  for (const path of files.sort(deepestFirst)) signForTests(path);
+  for (const path of bundles.sort(deepestFirst)) signForTests(path);
+  signForTests(app);
+  execFileSync("codesign", ["--verify", "--strict", "--deep", app], {
     stdio: "pipe",
   });
   return { app, version, source };
+}
+
+function machO(path: string): boolean {
+  const header = Buffer.alloc(4);
+  const descriptor = openSync(path, "r");
+  try {
+    if (readSync(descriptor, header, 0, 4, 0) < 4) return false;
+  } finally {
+    closeSync(descriptor);
+  }
+  return [0xfeedfacf, 0xcffaedfe, 0xcafebabe, 0xbebafeca].includes(
+    header.readUInt32BE(0),
+  );
 }

@@ -20,6 +20,7 @@ import {
   launchInBackground,
 } from "./focus-guard.js";
 import { buildFixture, startFixture } from "./native-fixture.js";
+import { signForTests } from "./sign.js";
 import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -160,7 +161,10 @@ await copyFile(
   resolve(boardApp, "Contents/MacOS/marks-fixture"),
   resolve(popupApp, "Contents/MacOS/marks-fixture"),
 );
+signForTests(boardApp);
+signForTests(popupApp);
 const appKitFixture = await buildFixture(root);
+signForTests(appKitFixture);
 const electron = await buildElectronFixture(root);
 
 const workerApp = await stageTestWorker(root);
