@@ -51,7 +51,7 @@ final class ScreenCaptureConsent {
         let error = error as NSError
         return error.domain == SCStreamErrorDomain && error.code == SCStreamError.Code.userDeclined.rawValue
     }
-    static let failure = Failure(code: "screen_recording_consent_required", message: "macOS is asking the user to confirm Screen Recording for Desktop Use Worker (\"bypass the system private window picker\"). Ask the user to answer that prompt or check System Settings > Privacy & Security > Screen & System Audio Recording; do not retry capture until they have.")
+    static let failure = Failure(code: "screen_recording_consent_required", message: "macOS is asking the user to confirm Screen Recording for macOS Computer Use Worker (\"bypass the system private window picker\"). Ask the user to answer that prompt or check System Settings > Privacy & Security > Screen & System Audio Recording; do not retry capture until they have.")
     /// Records a ScreenCaptureKit outcome (nil = success) on the main thread. Other errors (window
     /// gone, encoding) say nothing about consent and do not change the state.
     func record(_ error: Error?) {
@@ -150,7 +150,7 @@ final class CaptureManager {
                 let stream = SCStream(filter: filter, configuration: configuration, delegate: session)
                 session.stream = stream
                 session.onStop = stopped
-                try stream.addStreamOutput(session, type: .screen, sampleHandlerQueue: DispatchQueue(label: "desktop-use.capture.\(windowId)"))
+                try stream.addStreamOutput(session, type: .screen, sampleHandlerQueue: DispatchQueue(label: "macos-computer-use.capture.\(windowId)"))
                 try await stream.startCapture()
                 if Task.isCancelled { session.intentionalStop = true; try? await stream.stopCapture(); return }
                 result.set(.success(session))

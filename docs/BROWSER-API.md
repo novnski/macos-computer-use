@@ -31,7 +31,7 @@ The existing shared AX/input methods remain. Additional methods include
 | `capabilities` | `list()` and `get(id)`. Only implemented capabilities are advertised. Each returned capability supplies `documentation()`. |
 | `content` | `exportGsuite(type)` validates a selected Google document and requests its export through the page; availability depends on account access and browser CORS. `exportYouTubeTranscript()` exports an already loaded visible transcript. These provider-specific success paths have not been certified against live accounts. |
 
-Media helpers save bounded resource bytes below `DESKTOP_USE_ARTIFACT_DIR`, or
+Media helpers save bounded resource bytes below `MACOS_COMPUTER_USE_ARTIFACT_DIR`, or
 `artifacts/downloads` in the server's working directory. They emit the saved
 path. They fetch a selected resource; download waits below capture the original
 browser response, including POST bodies and browser authentication.
@@ -69,7 +69,7 @@ SHA-256 verified. `url()`, `suggestedFilename()`, `path()`, `saveAs()`,
 `createReadStream()`, `failure()`, `delete()` and `page()` are available.
 `failure()` is `null` for a completed result; `cancel()` then has no work to do.
 Files persist after the browser connection closes. Each gets its own private
-directory below `DESKTOP_USE_ARTIFACT_DIR` or `artifacts/downloads`, alongside
+directory below `MACOS_COMPUTER_USE_ARTIFACT_DIR` or `artifacts/downloads`, alongside
 `.download.json` provenance. Filenames cannot escape that directory.
 
 The collector handles HTTP(S) attachment/octet-stream/ZIP responses, links with

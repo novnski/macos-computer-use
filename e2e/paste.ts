@@ -9,7 +9,7 @@ import { stageTestWorker, waitForConsentSettled } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
 const dir = resolve(root, `artifacts/paste-${Date.now()}`);
-const fixtureApp = resolve(root, "build/Desktop Use Fixture.app");
+const fixtureApp = resolve(root, "build/macOS Computer Use Fixture.app");
 await mkdir(dir, { recursive: true });
 if (!foregroundTests) {
   // Every step pastes into the frontmost fixture, which would take the user's focus.
@@ -36,7 +36,7 @@ for (const [name, args] of [
       "e2e/Fixture.swift",
       resolve(dir, "AlertProbe.o"),
       "-o",
-      resolve(fixtureApp, "Contents/MacOS/desktop-use-fixture"),
+      resolve(fixtureApp, "Contents/MacOS/macos-computer-use-fixture"),
     ],
   ],
 ] as const) {
@@ -47,12 +47,12 @@ for (const [name, args] of [
   );
   assert.equal(result.status, 0, `Compile ${name}; see ${dir}`);
 }
-process.env.DESKTOP_USE_APP_PATH = await stageTestWorker(root);
-process.env.DESKTOP_USE_SOCKET_PATH = resolve(
+process.env.MACOS_COMPUTER_USE_APP_PATH = await stageTestWorker(root);
+process.env.MACOS_COMPUTER_USE_SOCKET_PATH = resolve(
   root,
   `build/p-${process.pid}.sock`,
 );
-process.env.DESKTOP_USE_WORKER_MODE = "daemon";
+process.env.MACOS_COMPUTER_USE_WORKER_MODE = "daemon";
 const { NativeWorker, NativeError, queryWorker, bundleBuildId } = await import(
   "../src/native.js"
 );
@@ -111,8 +111,14 @@ const owned = {
   items: [
     {
       entries: [
-        { mimeType: "text/plain", text: "Desktop Use paste E2E original" },
-        { mimeType: "application/x-desktop-use-e2e", base64: "AAEC/4A=" },
+        {
+          mimeType: "text/plain",
+          text: "macOS Computer Use paste E2E original",
+        },
+        {
+          mimeType: "application/x-macos-computer-use-e2e",
+          base64: "AAEC/4A=",
+        },
       ],
     },
     { entries: [{ mimeType: "text/plain", text: "second clipboard item" }] },
@@ -169,7 +175,7 @@ try {
   frontmost = Number(permissions.frontmostPid);
   record("signed worker", {
     pid: permissions.pid,
-    build: await bundleBuildId(process.env.DESKTOP_USE_APP_PATH),
+    build: await bundleBuildId(process.env.MACOS_COMPUTER_USE_APP_PATH),
   });
   execFileSync("open", ["-g", "-n", fixtureApp, "--args", statePath]);
   pid = (
@@ -307,8 +313,8 @@ try {
     ["-p", String(daemonPid), "-o", "command="],
     { encoding: "utf8" },
   );
-  assert.ok(command.includes(process.env.DESKTOP_USE_SOCKET_PATH));
-  assert.ok(command.includes(process.env.DESKTOP_USE_APP_PATH));
+  assert.ok(command.includes(process.env.MACOS_COMPUTER_USE_SOCKET_PATH));
+  assert.ok(command.includes(process.env.MACOS_COMPUTER_USE_APP_PATH));
   // A pending Screen Recording confirmation would lose the user's answer if its asker died.
   const consent = await waitForConsentSettled(() => queryWorker("permissions"));
   assert.equal(

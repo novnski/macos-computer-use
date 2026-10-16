@@ -32,12 +32,16 @@ try {
     ),
   );
   const launched = Bun.spawn(
-    ["open", "-n", resolve(homedir(), "Applications/Desktop Use Worker.app")],
+    [
+      "open",
+      "-n",
+      resolve(homedir(), "Applications/macOS Computer Use Worker.app"),
+    ],
     { stdout: "ignore", stderr: "pipe" },
   );
   const results = await Promise.all(
     clients.map((client) =>
-      client.callTool({ name: "desktop_permissions", arguments: {} }),
+      client.callTool({ name: "macos_permissions", arguments: {} }),
     ),
   );
   assert.equal(await launched.exited, 0);
@@ -52,7 +56,7 @@ try {
     assert.equal(item.screenRecording, true);
   }
   const again = await clients[0].callTool({
-    name: "desktop_permissions",
+    name: "macos_permissions",
     arguments: {},
   });
   const after = (again.structuredContent as { data: Record<string, unknown> })
@@ -62,7 +66,7 @@ try {
   assert.equal(
     after.buildId,
     await bundleBuildId(
-      resolve(homedir(), "Applications/Desktop Use Worker.app"),
+      resolve(homedir(), "Applications/macOS Computer Use Worker.app"),
     ),
     "clients use the installed worker build",
   );
@@ -73,7 +77,7 @@ try {
     [
       resolve(
         root,
-        "build/Desktop Use Fixture.app/Contents/MacOS/desktop-use-fixture",
+        "build/macOS Computer Use Fixture.app/Contents/MacOS/macos-computer-use-fixture",
       ),
       fixtureState,
     ],
@@ -87,13 +91,13 @@ try {
     const observeA = (
       (
         await clients[0].callTool({
-          name: "desktop_observe",
+          name: "macos_observe",
           arguments: { app: target },
         })
       ).structuredContent as { data: { observationId: string } }
     ).data;
     const hold = clients[0].callTool({
-      name: "desktop_press_key",
+      name: "macos_press_key",
       arguments: {
         observationId: observeA.observationId,
         key: "shift",
@@ -102,18 +106,18 @@ try {
     });
     await new Promise((r) => setTimeout(r, 500));
     const started = Date.now();
-    await clients[1].callTool({ name: "desktop_permissions", arguments: {} });
+    await clients[1].callTool({ name: "macos_permissions", arguments: {} });
     const readMs = Date.now() - started;
     const observeB = (
       (
         await clients[1].callTool({
-          name: "desktop_observe",
+          name: "macos_observe",
           arguments: { app: target },
         })
       ).structuredContent as { data: { observationId: string } }
     ).data;
     const conflicting = await clients[1].callTool({
-      name: "desktop_press_key",
+      name: "macos_press_key",
       arguments: { observationId: observeB.observationId, key: "shift" },
     });
     const busyMs = Date.now() - started;

@@ -1,8 +1,8 @@
-// Repeat: bun run build && lockf -t 5400 -k ~/Library/Caches/desktop-use-mcp/e2e-suite.lock bun e2e/lease-video.ts
+// Repeat: bun run build && lockf -t 5400 -k ~/Library/Caches/macos-computer-use/e2e-suite.lock bun e2e/lease-video.ts
 // Drives the real MCP server and an isolated worker daemon against two own fixture apps.
 // Always (background only): the foreground policy refuses leases and activation without
 // activating anything, and session video (both engines, duration bound, turn end, SIGTERM).
-// Only with DESKTOP_USE_E2E_FOREGROUND=1 (takes the user's focus): the policy is set to
+// Only with MACOS_COMPUTER_USE_E2E_FOREGROUND=1 (takes the user's focus): the policy is set to
 // "always" from the menu-bar item and restored afterwards, then foreground leases (formatted
 // paste, key equivalent + pointer restore, two abort paths, busy user) and the menu-bar
 // per-app/operator Stop of a recording. Keep the keyboard and pointer still in that mode.
@@ -33,7 +33,7 @@ const workerApp = await stageTestWorker(root);
 // An isolated daemon; a worktree path would exceed the 104-byte Unix socket limit.
 const socket = resolve(
   homedir(),
-  `Library/Caches/desktop-use-mcp/lv-${process.pid}.sock`,
+  `Library/Caches/macos-computer-use/lv-${process.pid}.sock`,
 );
 
 type Check = {
@@ -102,7 +102,7 @@ for (const role of roles) {
   const name = role === "user" ? "Lease Video User" : "Lease Video Target";
   await writeFile(
     resolve(contents, "Info.plist"),
-    `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.novnski.desktop-use.fixture.leasevideo.${role}</string><key>CFBundleName</key><string>${name}</string><key>CFBundleExecutable</key><string>lease-video-fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
+    `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.novnski.macos-computer-use.fixture.leasevideo.${role}</string><key>CFBundleName</key><string>${name}</string><key>CFBundleExecutable</key><string>lease-video-fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
   );
   run(
     "cp",
@@ -182,9 +182,9 @@ await client.connect(
     stderr: "pipe",
     env: {
       ...process.env,
-      DESKTOP_USE_APP_PATH: workerApp,
-      DESKTOP_USE_SOCKET_PATH: socket,
-      DESKTOP_USE_WORKER_MODE: "daemon",
+      MACOS_COMPUTER_USE_APP_PATH: workerApp,
+      MACOS_COMPUTER_USE_SOCKET_PATH: socket,
+      MACOS_COMPUTER_USE_WORKER_MODE: "daemon",
     } as Record<string, string>,
   }),
 );
@@ -219,7 +219,7 @@ async function js(code: string): Promise<string> {
   steps.push({ at: new Date().toISOString(), name: "js", code, text });
   return text;
 }
-const permissions = async () => (await call("desktop_permissions")).data;
+const permissions = async () => (await call("macos_permissions")).data;
 const pointer = async () =>
   (await permissions()).hardwarePointer as { x: number; y: number };
 const samePoint = (
@@ -231,7 +231,7 @@ const samePoint = (
 async function observeTarget() {
   let data: Record<string, unknown> = {};
   for (let attempt = 0; attempt < 12; attempt++) {
-    data = (await call("desktop_observe", { app: String(pids.target) })).data;
+    data = (await call("macos_observe", { app: String(pids.target) })).data;
     const intervention = data.intervention as
       | { requiresRequery?: boolean }
       | undefined;
@@ -402,7 +402,7 @@ try {
   ).pid;
   await until(
     async () =>
-      (await call("desktop_observe", { app: String(pids.target) })).data as {
+      (await call("macos_observe", { app: String(pids.target) })).data as {
         elements?: { role: string }[];
       },
     (row) => Boolean(row.elements?.some((item) => item.role === "AXTextArea")),
@@ -410,7 +410,7 @@ try {
   );
   targetWindow = Number(
     (
-      (await call("desktop_observe", { app: String(pids.target) })).data
+      (await call("macos_observe", { app: String(pids.target) })).data
         .windows as { windowId: number }[]
     )[0]?.windowId,
   );
@@ -422,7 +422,7 @@ try {
 
   // P. The user's foreground policy, readable but never settable by callers.
   check(
-    "desktop_permissions reports the foreground policy",
+    "macos_permissions reports the foreground policy",
     ["never", "when_idle", "always"].includes(originalPolicy?.mode ?? ""),
     originalPolicy,
   );
@@ -433,7 +433,7 @@ try {
     );
   else {
     const targetP = await state("target");
-    const leaseRefused = await call("desktop_press_key", {
+    const leaseRefused = await call("macos_press_key", {
       observationId: (await observeTarget()).observationId,
       key: "cmd+k",
       foreground: "lease",
@@ -443,11 +443,11 @@ try {
       leaseRefused.error?.code === "foreground_blocked_by_policy",
       leaseRefused.error,
     );
-    const activateRefused = await call("desktop_activate_app", {
+    const activateRefused = await call("macos_activate_app", {
       app: String(pids.target),
     });
     check(
-      "policy never refuses desktop_activate_app",
+      "policy never refuses macos_activate_app",
       activateRefused.error?.code === "foreground_blocked_by_policy",
       activateRefused.error,
     );
@@ -490,7 +490,7 @@ try {
         "user",
       )
     ).pid;
-    await call("desktop_activate_app", { app: String(pids.user) });
+    await call("macos_activate_app", { app: String(pids.user) });
     const userBefore = await until(
       () => state("user"),
       (row) => row.active && row.firstResponder === "lease-user-field",
@@ -503,7 +503,7 @@ try {
       "background formatted paste is refused without a lease",
       refusal.includes("rich_paste_requires_foreground"),
     );
-    const shortcut = await call("desktop_press_key", {
+    const shortcut = await call("macos_press_key", {
       observationId: (await observeTarget()).observationId,
       key: "cmd+k",
     });
@@ -530,7 +530,7 @@ try {
     const lease = leaseText ? JSON.parse(leaseText) : {};
     // Diagnostics: input monitor sources and the user's idle time when the lease failed.
     if (!leaseText)
-      steps.push({ idle: hidIdle(), ...(await call("desktop_feedback")).data });
+      steps.push({ idle: hidIdle(), ...(await call("macos_feedback")).data });
     const targetAfterB = await until(
       () => state("target"),
       (row) => row.richText.includes("plain tail"),
@@ -586,7 +586,7 @@ try {
     const observationC = await observeTarget();
     const startedC = Date.now();
     const pointerC = await pointer();
-    const keyLease = await call("desktop_press_key", {
+    const keyLease = await call("macos_press_key", {
       observationId: observationC.observationId,
       key: "cmd+k",
       foreground: "lease",
@@ -625,7 +625,7 @@ try {
     await quietUser("D");
     const observationD = await observeTarget();
     const eventsBeforeD = (await state("target")).events.length;
-    const pendingD = call("desktop_press_key", {
+    const pendingD = call("macos_press_key", {
       observationId: observationD.observationId,
       key: "shift",
       durationMs: 5000,
@@ -678,7 +678,7 @@ try {
     await quietUser("E");
     const observationE = await observeTarget();
     const eventsBeforeE = (await state("target")).events.length;
-    const pendingE = call("desktop_press_key", {
+    const pendingE = call("macos_press_key", {
       observationId: observationE.observationId,
       key: "shift",
       durationMs: 5000,
@@ -736,7 +736,7 @@ try {
       stdio: "ignore",
     });
     await Bun.sleep(150);
-    const busy = await call("desktop_press_key", {
+    const busy = await call("macos_press_key", {
       observationId: observationF.observationId,
       key: "cmd+k",
       foreground: "lease",
@@ -760,7 +760,7 @@ try {
       Number((await permissions()).frontmostPid) === pids.user,
     );
     if (originalFrontmost)
-      await call("desktop_activate_app", { app: String(originalFrontmost) });
+      await call("macos_activate_app", { app: String(originalFrontmost) });
     await setPolicy(originalPolicy?.mode ?? "never");
   }
   // G. Session video.
@@ -773,7 +773,7 @@ try {
     );
   } else {
     const record = (args: Record<string, unknown>) =>
-      call("desktop_record", args);
+      call("macos_record", args);
     type Recording = {
       recordingId: string;
       state: string;
@@ -846,7 +846,7 @@ try {
       if (!started.ok)
         steps.push({
           windowsAtFailure: (
-            await call("desktop_observe", { app: String(pids.target) })
+            await call("macos_observe", { app: String(pids.target) })
           ).data.windows,
         });
       const recording = started.data.recording as Recording | undefined;
@@ -873,7 +873,7 @@ try {
       // macOS 27 adds an untitled "Siri Waveform Orb" dialog window to AppKit apps some time after
       // launch; it must not count as an app window, or calls without windowId fail.
       const windowsAfterStop = (
-        await call("desktop_observe", { app: String(pids.target) })
+        await call("macos_observe", { app: String(pids.target) })
       ).data.windows as { windowId: number }[];
       check(
         `${engine}: the single-window target still resolves to one window`,
@@ -1115,9 +1115,9 @@ try {
 } finally {
   if (policyChanged) {
     // Fallback after a failure: the status item is visible while a task is active.
-    await call("desktop_observe", { app: String(pids.target) }).catch(() => {});
+    await call("macos_observe", { app: String(pids.target) }).catch(() => {});
     if (foregroundTests && originalFrontmost)
-      await call("desktop_activate_app", {
+      await call("macos_activate_app", {
         app: String(originalFrontmost),
       }).catch(() => {});
     await setPolicy(originalPolicy?.mode ?? "never").catch((error) =>

@@ -1,4 +1,4 @@
-# Desktop Use MCP
+# macOS Computer Use MCP
 
 A standalone macOS computer-use MCP server with a Swift app, persistent JavaScript
 runtime, and Chrome extension. It does not use Codex, ChatGPT, or LUNA at runtime.
@@ -14,11 +14,11 @@ and the Paste from Other Apps status the macOS 15.4 SDK, and are reported unavai
 bun install
 bun run build
 bun run install:local
-open "$HOME/Applications/Desktop Use Worker.app"
+open "$HOME/Applications/macOS Computer Use Worker.app"
 ```
 
 The build selects the signing identity automatically when exactly one suitable
-identity exists. Otherwise set `DESKTOP_USE_SIGNING_IDENTITY` to a value from
+identity exists. Otherwise set `MACOS_COMPUTER_USE_SIGNING_IDENTITY` to a value from
 `security find-identity -v -p codesigning`. An explicitly ad-hoc build (`-`) can be
 built for development, but the installer refuses it because its permission
 identity changes with the binary.
@@ -29,7 +29,7 @@ automatically returns from the permission helper, and reads existing grants agai
 after macOS's Quit & Reopen. It does not infer permission from a completed drag.
 
 If migrating from an old ad-hoc build, an enabled switch can still point to the
-old binary's hash. Remove only that old Desktop Use Worker entry in each privacy
+old binary's hash. Remove only that old macOS Computer Use Worker entry in each privacy
 list and add the signed app from `~/Applications`. Subsequent builds retain the
 same designated requirement; installation rejects a changed signing identity.
 
@@ -44,17 +44,17 @@ Use this stdio command in the client's MCP configuration:
 ```json
 {
   "mcpServers": {
-    "desktop-use": {
+    "macos-computer-use": {
       "command": "node",
-      "args": ["/absolute/path/to/desktop-use-mcp/dist/server.js"]
+      "args": ["/absolute/path/to/macos-computer-use/dist/server.js"]
     }
   }
 }
 ```
 
 The native app launches independently at its installed path, so its permissions
-are not inherited from the agent. `DESKTOP_USE_APP_PATH` can select another bundle
-for development. `DESKTOP_USE_WORKER_MODE=stdio` is a development-only transport.
+are not inherited from the agent. `MACOS_COMPUTER_USE_APP_PATH` can select another bundle
+for development. `MACOS_COMPUTER_USE_WORKER_MODE=stdio` is a development-only transport.
 
 The `js` and `js_reset` tools expose persistent `cua` bindings. Start with
 `await cua.getState()` or `var app = await cua.getApp("TextEdit")` and read the
@@ -64,7 +64,7 @@ byte objects, data URLs, and local file URLs.
 
 ### Executor and other clients that reconnect for every call
 
-Use `node /absolute/path/to/desktop-use-mcp/dist/gateway.js` for the existing
+Use `node /absolute/path/to/macos-computer-use/dist/gateway.js` for the existing
 Executor integration. Keep `dist/server.js` for persistent direct clients such
 as Claude Code. Executor closes each stdio process after a call, so the gateway
 keeps the actual MCP runtimes in a separate local process.
@@ -83,9 +83,9 @@ Never replay it automatically.
 
 The gateway uses an owned private Unix socket in `build/gateway` (no TCP listener),
 starts on demand, and permits up to eight live sessions. Sessions expire after
-eight idle hours; `DESKTOP_USE_GATEWAY_IDLE_MS` changes that limit. Expired,
+eight idle hours; `MACOS_COMPUTER_USE_GATEWAY_IDLE_MS` changes that limit. Expired,
 closed, crashed or daemon-restarted session IDs fail explicitly. Bindings are
-in memory and do not survive a daemon restart. `DESKTOP_USE_GATEWAY_DIR` selects
+in memory and do not survive a daemon restart. `MACOS_COMPUTER_USE_GATEWAY_DIR` selects
 a different private directory for an independent gateway instance.
 
 Use `node dist/gateway.js --status` to inspect the daemon and
@@ -110,7 +110,7 @@ cell reports completion, including its error path.
 Background control works while you keep using other apps, including a full-screen
 app on its own Space: windows on other Spaces are observed, captured and clicked
 without raising them. Observations cover the app's windows; pass `includeMenuBar`
-to `desktop_observe` when menus are needed. Background typing and plain paste
+to `macos_observe` when menus are needed. Background typing and plain paste
 insert at the focused field through Accessibility, which also reaches Chromium and
 Electron inputs. Keys that nothing can handle in a background app are refused with
 `no_text_focus`, `no_key_focus` or `shortcut_requires_foreground` instead of
@@ -129,7 +129,7 @@ deciding what to do and never replay automatically.
 
 Using a controlled native app interrupts its current input and invalidates that
 session's observations. Wait for 750 ms without further input in that app, then
-explicitly call `getAXState`, `getScreenshot`, or `desktop_observe` before deciding
+explicitly call `getAXState`, `getScreenshot`, or `macos_observe` before deciding
 on the next action. Automatic action refreshes and another session's read cannot
 clear your session's interruption. Held keys/buttons are released; other apps stay
 usable. The app-scoped monitor uses the existing Accessibility grant, passes every
@@ -139,7 +139,7 @@ run, native input fails closed with `intervention_monitor_unavailable`.
 `getScreenshot` and `getAXStateAndScreenshot` use one native request that validates
 the accessibility tree, window geometry and input generation around a fresh capture.
 Pass `windowId` to select a particular app window. Direct MCP callers can use
-`desktop_observe` with `includeScreenshot: true`; its image and observation share
+`macos_observe` with `includeScreenshot: true`; its image and observation share
 the same capture metadata. A changing or incomplete tree fails explicitly, and a
 failed capture invalidates previous image coordinates. This checks the observable
 state before and after capture; it does not suspend the app or claim an atomic
@@ -180,7 +180,7 @@ focus, Space, pointer or view:
   to the front, or a Space switch caused by agent work, is reverted at once and
   reported in the next result. The user's own switches (clicks, ⌘-Tab, launchers)
   are never undone. See [focus guard](docs/features/focus-guard.md).
-- **Placement.** `desktop_start_app` opens new windows on the display the user is
+- **Placement.** `macos_start_app` opens new windows on the display the user is
   not focused on (or on the Agent Desk) without activating anything. See
   [topology](docs/features/topology.md).
 - **Agent Desk.** An optional private virtual display where agent windows render
@@ -197,19 +197,19 @@ focus, Space, pointer or view:
 
 | Tool | What it adds | Details |
 | --- | --- | --- |
-| `desktop_layout`, `desktop_window` | Displays, Spaces, every window and where the user works; move, resize, minimize, full screen, move to a display, all in the background | [topology](docs/features/topology.md) |
-| `desktop_wait` | Wait for elements, windows, sheets, apps, visual settle or files instead of polling screenshots | [waits](docs/features/waits.md) |
-| `desktop_blockers` | Which modal or system dialog blocks the target; security dialogs are refused | [blockers](docs/features/blockers.md) |
-| `desktop_read_text` | On-device OCR with clickable text ids for canvas, remote and image content | [ocr](docs/features/ocr.md) |
-| `desktop_menu_extras`, `desktop_notifications`, `desktop_dock` | Status items, notification banners and Dock items; background apps in `desktop_list_apps` | [system UI](docs/features/system-ui.md) |
-| `desktop_scroll_to`, `desktop_menu` | Exact scroll positions and background menu commands (also used for shortcuts) | [AX actions](docs/features/ax-actions.md) |
-| `desktop_record` | Window video recording as a verifiable artifact | [lease-video](docs/features/lease-video.md) |
-| `desktop_agent_desk` | The private agent display | [agent desk](docs/features/agent-desk.md) |
+| `macos_layout`, `macos_window` | Displays, Spaces, every window and where the user works; move, resize, minimize, full screen, move to a display, all in the background | [topology](docs/features/topology.md) |
+| `macos_wait` | Wait for elements, windows, sheets, apps, visual settle or files instead of polling screenshots | [waits](docs/features/waits.md) |
+| `macos_blockers` | Which modal or system dialog blocks the target; security dialogs are refused | [blockers](docs/features/blockers.md) |
+| `macos_read_text` | On-device OCR with clickable text ids for canvas, remote and image content | [ocr](docs/features/ocr.md) |
+| `macos_menu_extras`, `macos_notifications`, `macos_dock` | Status items, notification banners and Dock items; background apps in `macos_list_apps` | [system UI](docs/features/system-ui.md) |
+| `macos_scroll_to`, `macos_menu` | Exact scroll positions and background menu commands (also used for shortcuts) | [AX actions](docs/features/ax-actions.md) |
+| `macos_record` | Window video recording as a verifiable artifact | [lease-video](docs/features/lease-video.md) |
+| `macos_agent_desk` | The private agent display | [agent desk](docs/features/agent-desk.md) |
 
-`desktop_permissions` also reports Paste from Other Apps, passive Screen Recording
+`macos_permissions` also reports Paste from Other Apps, passive Screen Recording
 evidence (including the Remote Desktop pane), the foreground policy and a
 capability list for this Mac, so agents know what is available before acting.
-Browser clipboard access runs inside the signed worker. `DESKTOP_USE_UNIVERSAL=1`
+Browser clipboard access runs inside the signed worker. `MACOS_COMPUTER_USE_UNIVERSAL=1`
 builds arm64 and x86_64 slices.
 
 ## Verify
@@ -246,16 +246,16 @@ Testing profile; install that browser through Playwright before running it.
 Lifecycle E2E restarts an idle worker and races GUI startup with two MCP clients;
 it refuses to stop a worker with active tasks.
 Suites that start the worker copy this checkout's signed build to
-`~/Library/Application Support/desktop-use-mcp/test-worker/` and launch it from
+`~/Library/Application Support/macos-computer-use/test-worker/` and launch it from
 there, so every checkout and worktree shares one identity for the Screen Recording
 confirmation ("bypass the system private window picker"). macOS drops the user's
 answer when the asking process has already exited, so suites also wait for a
-pending confirmation before stopping a worker. Set `DESKTOP_USE_APP_PATH` to test another
+pending confirmation before stopping a worker. Set `MACOS_COMPUTER_USE_APP_PATH` to test another
 bundle, such as the installed app.
 Suites never take the user's focus by default: fixtures launch through
 LaunchServices without activation, and steps that activate apps, enter full
 screen (which switches Spaces), paste in front, open visible browsers or setup
-windows are reported as skipped. Set `DESKTOP_USE_E2E_FOREGROUND=1` to run them,
+windows are reported as skipped. Set `MACOS_COMPUTER_USE_E2E_FOREGROUND=1` to run them,
 for example in a VM or while nobody is using the Mac. A test app that takes the
 foreground fails the suite; the user switching apps is only recorded.
 
@@ -264,10 +264,10 @@ macOS guest (Cirrus Labs base images: SIP off, passwordless sudo, guest agent). 
 host first; nothing is signed or downloaded in the guest:
 
 ```bash
-tart clone ghcr.io/cirruslabs/macos-tahoe-base:latest du-macos-26
-tart set du-macos-26 --cpu 6 --memory 12288 --display 1920x1080
-bun scripts/vm-e2e.ts prepare du-macos-26   # copy checkout and tools, grant worker and Terminal
-bun scripts/vm-e2e.ts run du-macos-26       # every suite; or name suites after the VM
+tart clone ghcr.io/cirruslabs/macos-tahoe-base:latest mcu-macos-26
+tart set mcu-macos-26 --cpu 6 --memory 12288 --display 1920x1080
+bun scripts/vm-e2e.ts prepare mcu-macos-26   # copy checkout and tools, grant worker and Terminal
+bun scripts/vm-e2e.ts run mcu-macos-26       # every suite; or name suites after the VM
 ```
 
 `prepare` grants the staged worker and Terminal in the guest's own TCC database and approves
@@ -284,14 +284,14 @@ process arguments and keeps downloads inside its artifact directory. Its Stop
 check uses the isolated worker's existing status menu; it never requests new OS
 permissions or Keychain access.
 The browser regression suite also defaults to headless mode and an isolated
-worker; use `DESKTOP_USE_E2E_HEADED=1 bun run e2e:browser` for a visible run.
+worker; use `MACOS_COMPUTER_USE_E2E_HEADED=1 bun run e2e:browser` for a visible run.
 
 `bun e2e/paste.ts` exercises rich paste, lazy data requests, delayed handling,
 clipboard ownership, timeouts, disconnect and isolated worker crash recovery.
 Keep input and clipboard quiet while this foreground fixture suite runs.
 
 `bun e2e/chromium-input.ts` measures background pointer routes and the old ⌘-click
-behavior against an AppKit list fixture and, with `DESKTOP_USE_E2E_FOREGROUND=1`,
+behavior against an AppKit list fixture and, with `MACOS_COMPUTER_USE_E2E_FOREGROUND=1`,
 Chrome for Testing. See [Chromium-safe pointer input](docs/features/chromium-input.md).
 
 See [parity and verified limits](docs/PARITY.md), [onboarding audit](docs/ONBOARDING-AUDIT.md),

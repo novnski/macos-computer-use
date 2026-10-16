@@ -102,7 +102,7 @@ final class Runner {
         // Screen Recording was turned on but the running process still reads false.
         setup.request(1, source: nil); setup.previewMarkReturned(1)
         shot("04-screen-recording-needs-reopen\(suffix)")
-        check("reopen guidance\(suffix)", text("04-screen-recording-needs-reopen\(suffix)", contains: "reopen Desktop Use Worker") && button("04-screen-recording-needs-reopen\(suffix)", "Reopen App") != nil)
+        check("reopen guidance\(suffix)", text("04-screen-recording-needs-reopen\(suffix)", contains: "reopen macOS Computer Use Worker") && button("04-screen-recording-needs-reopen\(suffix)", "Reopen App") != nil)
         set(ax: true, sr: true)
         shot("05-permissions-allowed\(suffix)")
         check("both allowed: Continue default\(suffix)", button("05-permissions-allowed\(suffix)", "Continue")?["enabled"] as? Bool == true && button("05-permissions-allowed\(suffix)", "Continue")?["default"] as? Bool == true)
@@ -136,7 +136,7 @@ final class Runner {
         chrome = .connected(browser: "Google Chrome"); setup.previewSet(chrome: chrome, wasConnected: true)
         press("Continue")
         shot("15-ready-connected\(suffix)")
-        check("ready: Done default\(suffix)", button("15-ready-connected\(suffix)", "Done")?["default"] as? Bool == true && text("15-ready-connected\(suffix)", contains: "Desktop Use is ready"))
+        check("ready: Done default\(suffix)", button("15-ready-connected\(suffix)", "Done")?["default"] as? Bool == true && text("15-ready-connected\(suffix)", contains: "macOS Computer Use is ready"))
         press("Back")
         check("back returns to chrome\(suffix)", setup.page == .chrome)
         press("Continue")

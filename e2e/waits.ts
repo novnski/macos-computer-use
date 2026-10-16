@@ -1,6 +1,6 @@
 // Event-driven waits E2E: drives the real MCP server and a private signed worker daemon against
 // an own fixture (e2e/WaitsFixture.swift) that changes UI on command and records change times.
-// Repeat: bun run build && lockf -t 5400 -k ~/Library/Caches/desktop-use-mcp/e2e-suite.lock bun e2e/waits.ts
+// Repeat: bun run build && lockf -t 5400 -k ~/Library/Caches/macos-computer-use/e2e-suite.lock bun e2e/waits.ts
 // Flags: --skip-visual skips ScreenCaptureKit cases (recorded as skipped, never as passed).
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -37,9 +37,9 @@ const socketDir = await mkdtemp(resolve(tmpdir(), "dw-"));
 const env = {
   ...process.env,
   // One stable staged path keeps a single Screen Recording approval (e2e/test-worker.ts).
-  DESKTOP_USE_APP_PATH: await stageTestWorker(root),
-  DESKTOP_USE_SOCKET_PATH: resolve(socketDir, "w.sock"),
-  DESKTOP_USE_WORKER_MODE: "daemon",
+  MACOS_COMPUTER_USE_APP_PATH: await stageTestWorker(root),
+  MACOS_COMPUTER_USE_SOCKET_PATH: resolve(socketDir, "w.sock"),
+  MACOS_COMPUTER_USE_WORKER_MODE: "daemon",
 } as Record<string, string>;
 
 // biome-ignore lint/suspicious/noExplicitAny: wait results are dynamic JSON read by assertions.
@@ -81,10 +81,14 @@ execFileSync(
 );
 const bundles: Record<string, string> = {};
 for (const [file, bundleId, name] of [
-  ["WaitsFixture", "dev.novnski.desktop-use.fixture.waits", "Waits Fixture"],
+  [
+    "WaitsFixture",
+    "dev.novnski.macos-computer-use.fixture.waits",
+    "Waits Fixture",
+  ],
   [
     "WaitsHelper",
-    "dev.novnski.desktop-use.fixture.waits.helper",
+    "dev.novnski.macos-computer-use.fixture.waits.helper",
     "Waits Helper",
   ],
 ] as const) {
@@ -97,7 +101,7 @@ for (const [file, bundleId, name] of [
   execFileSync("cp", [binary, resolve(contents, "MacOS/waits-fixture")]);
   bundles[file] = resolve(fixtureRoot, `${file}.app`);
 }
-const helperBundle = "dev.novnski.desktop-use.fixture.waits.helper";
+const helperBundle = "dev.novnski.macos-computer-use.fixture.waits.helper";
 const menuTool = resolve(dir, "menu");
 execFileSync("xcrun", ["swiftc", "e2e/SetupAX.swift", "-o", menuTool], {
   cwd: root,
@@ -256,7 +260,7 @@ async function resourcesClear(label: string) {
   const started = Date.now();
   let waits: Record<string, number> = {};
   for (let i = 0; i < 100; i++) {
-    const feedback = await call(watcher ?? main, "desktop_feedback");
+    const feedback = await call(watcher ?? main, "macos_feedback");
     waits = feedback.data.waits as Record<string, number>;
     if (waits.active === 0 && resourceKeys.every((key) => waits[key] === 0)) {
       clearChecks.push({ label, afterMs: Date.now() - started, waits });
@@ -285,7 +289,7 @@ async function timed(
 ) {
   const before = Date.now();
   await command(state, ...change);
-  const result = await call(client, "desktop_wait", args);
+  const result = await call(client, "macos_wait", args);
   const returned = Date.now();
   assert.equal(result.ok, true, JSON.stringify(result.error ?? result.data));
   const changed = await event(state, eventName, before);
@@ -316,7 +320,7 @@ try {
   main = await connect("waits-e2e");
   watcher = await connect("waits-e2e-watch");
   const tools = await main.listTools();
-  const permissions = await call(main, "desktop_permissions");
+  const permissions = await call(main, "macos_permissions");
   workerPid = Number(permissions.data.pid);
   cases.push({
     name: "worker and permissions",
@@ -340,8 +344,8 @@ try {
   await Bun.sleep(400);
 
   await run("tool discovery", async () => {
-    const tool = tools.tools.find((item) => item.name === "desktop_wait");
-    assert.ok(tool, "desktop_wait missing");
+    const tool = tools.tools.find((item) => item.name === "macos_wait");
+    assert.ok(tool, "macos_wait missing");
     assert.equal(tool.annotations?.readOnlyHint, true);
     return { toolCount: tools.tools.length };
   });
@@ -353,7 +357,7 @@ try {
       args: Record<string, unknown>,
       code: string,
     ) => {
-      const result = await call(main, "desktop_wait", args);
+      const result = await call(main, "macos_wait", args);
       assert.equal(result.ok, false, label);
       assert.equal(
         result.error?.code,
@@ -416,7 +420,7 @@ try {
     await expect(
       "missing app",
       {
-        app: "dev.novnski.desktop-use.fixture.waits.absent",
+        app: "dev.novnski.macos-computer-use.fixture.waits.absent",
         conditions: condition({
           kind: "element",
           state: "appears",
@@ -425,7 +429,7 @@ try {
       },
       "app_not_running",
     );
-    const zod = await call(main, "desktop_wait", { conditions: [] });
+    const zod = await call(main, "macos_wait", { conditions: [] });
     assert.equal(zod.ok, false);
     refusals["empty conditions (schema)"] =
       zod.error?.message.slice(0, 200) ?? "";
@@ -433,7 +437,7 @@ try {
   });
 
   await run("condition already true returns immediately", async () => {
-    const result = await call(main, "desktop_wait", {
+    const result = await call(main, "macos_wait", {
       app: target(),
       conditions: condition({
         kind: "element",
@@ -480,13 +484,13 @@ try {
 
   await run("returned observation is valid for the next action", async () => {
     const before = Date.now();
-    const click = await call(main, "desktop_click", {
+    const click = await call(main, "macos_click", {
       observationId: readyObservation,
       elementId: readyElement,
     });
     assert.equal(click.ok, true, JSON.stringify(click.error));
     const pressed = await event(state, "ready_pressed", before);
-    const reuse = await call(main, "desktop_click", {
+    const reuse = await call(main, "macos_click", {
       observationId: readyObservation,
       elementId: readyElement,
     });
@@ -700,7 +704,7 @@ try {
     const growing = resolve(dir, "growing.bin");
     const before = Date.now();
     await command(state, "write_file", growing, 6, 250, 300);
-    const result = await call(main, "desktop_wait", {
+    const result = await call(main, "macos_wait", {
       conditions: condition({
         kind: "file",
         path: growing,
@@ -731,7 +735,7 @@ try {
     const before = Date.now();
     await command(state, "add_button", 400);
     await command(state, "create_file", path, 1300);
-    const all = await call(main, "desktop_wait", {
+    const all = await call(main, "macos_wait", {
       app: target(),
       mode: "all",
       conditions: [
@@ -746,7 +750,7 @@ try {
     assert.ok(Number(all.data.matchedAtEpochMs) >= fileAt - 2);
     const anyPath = resolve(dir, "any.txt");
     await command(state, "create_file", anyPath, 600);
-    const any = await call(main, "desktop_wait", {
+    const any = await call(main, "macos_wait", {
       app: target(),
       mode: "any",
       observe: false,
@@ -768,7 +772,7 @@ try {
   });
 
   await run("timeout is explicit and bounded", async () => {
-    const result = await call(main, "desktop_wait", {
+    const result = await call(main, "macos_wait", {
       app: target(),
       timeoutMs: 800,
       conditions: condition({
@@ -809,7 +813,7 @@ try {
     if (skipVisual) return { blocked: "skipped by --skip-visual" };
     const before = Date.now();
     await command(state, "animate", 2000, 300);
-    const result = await call(main, "desktop_wait", {
+    const result = await call(main, "macos_wait", {
       app: target(),
       timeoutMs: 12000,
       conditions: condition({ kind: "visualSettle", quietMs: 400 }),
@@ -842,7 +846,7 @@ try {
     };
     latencies.push(row);
     await command(state, "animate", 3000, 100);
-    const busy = await call(main, "desktop_wait", {
+    const busy = await call(main, "macos_wait", {
       app: target(),
       timeoutMs: 1500,
       conditions: condition({ kind: "visualSettle", quietMs: 500 }),
@@ -889,19 +893,19 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
 
   await run("background target while another app is frontmost", async () => {
     // Activation is foreground-only: by default the frontmost app is whatever the user has in
-    // front, untouched; DESKTOP_USE_E2E_FOREGROUND=1 puts a companion fixture in front instead.
+    // front, untouched; MACOS_COMPUTER_USE_E2E_FOREGROUND=1 puts a companion fixture in front instead.
     let companion = 0;
     if (foreground) {
       companion = await launchFixture(companionState);
       pids.push(companion);
-      const activated = await call(main, "desktop_activate_app", {
+      const activated = await call(main, "macos_activate_app", {
         app: String(companion),
       });
       assert.equal(activated.ok, true, JSON.stringify(activated.error));
       await Bun.sleep(300);
     }
     const frontmost = Number(
-      (await call(main, "desktop_permissions")).data.frontmostPid,
+      (await call(main, "macos_permissions")).data.frontmostPid,
     );
     assert.notEqual(frontmost, pid, "the target must be in the background");
     if (foreground) assert.equal(frontmost, companion);
@@ -932,7 +936,7 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
       },
     );
     const after = Number(
-      (await call(main, "desktop_permissions")).data.frontmostPid,
+      (await call(main, "macos_permissions")).data.frontmostPid,
     );
     const targetState = await readState(state);
     assert.notEqual(after, pid, "the wait must not raise the target");
@@ -951,16 +955,15 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
   });
 
   // Reads during a wait use a separate client: one client's native connection is serialized,
-  // so its own desktop_feedback would queue behind the wait.
+  // so its own macos_feedback would queue behind the wait.
   const cancelledTotal = async () =>
     Number(
-      (await call(watcher, "desktop_feedback")).data.waits.totals.cancelled ??
-        0,
+      (await call(watcher, "macos_feedback")).data.waits.totals.cancelled ?? 0,
     );
 
   await run("turn_ended cancels an in-flight wait", async () => {
     const before = await cancelledTotal();
-    const pending = call(main, "desktop_wait", {
+    const pending = call(main, "macos_wait", {
       app: target(),
       timeoutMs: 20000,
       conditions: condition({
@@ -970,7 +973,7 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
       }),
     });
     await Bun.sleep(700);
-    const during = (await call(watcher, "desktop_feedback")).data.waits;
+    const during = (await call(watcher, "macos_feedback")).data.waits;
     assert.equal(during.sessionActive, 0, "watcher session has no wait");
     assert.equal(during.active, 1, JSON.stringify(during));
     const endedAt = Date.now();
@@ -1001,7 +1004,7 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
     const controller = new AbortController();
     const pending = call(
       main,
-      "desktop_wait",
+      "macos_wait",
       {
         app: target(),
         timeoutMs: 20000,
@@ -1017,7 +1020,7 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
       (error) => ({ rejected: String(error) }),
     );
     await Bun.sleep(700);
-    const during = (await call(watcher, "desktop_feedback")).data.waits;
+    const during = (await call(watcher, "macos_feedback")).data.waits;
     assert.equal(during.active, 1, JSON.stringify(during));
     const abortedAt = Date.now();
     controller.abort();
@@ -1025,7 +1028,7 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
     assert.ok("rejected" in outcome, JSON.stringify(outcome).slice(0, 300));
     let waits: Record<string, Json> = {};
     while (Date.now() - abortedAt < 4000) {
-      waits = (await call(watcher, "desktop_feedback")).data.waits;
+      waits = (await call(watcher, "macos_feedback")).data.waits;
       if (waits.active === 0) break;
       await Bun.sleep(50);
     }
@@ -1038,7 +1041,7 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
 
   await run("client disconnect mid-wait releases everything", async () => {
     const other = await connect("waits-e2e-disconnect");
-    const pending = call(other, "desktop_wait", {
+    const pending = call(other, "macos_wait", {
       app: target(),
       timeoutMs: 30000,
       conditions: [
@@ -1048,7 +1051,7 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
       ],
     }).catch((error) => ({ error: String(error) }));
     await Bun.sleep(800);
-    const during = (await call(watcher, "desktop_feedback")).data.waits;
+    const during = (await call(watcher, "macos_feedback")).data.waits;
     assert.equal(during.active, 1, JSON.stringify(during));
     assert.ok(
       during.axObservers >= 1 &&
@@ -1071,13 +1074,14 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
   await run("operator per-app Stop cancels the wait", async () => {
     if (!foreground)
       return {
-        skipped: "opens the status menu; set DESKTOP_USE_E2E_FOREGROUND=1",
+        skipped:
+          "opens the status menu; set MACOS_COMPUTER_USE_E2E_FOREGROUND=1",
       };
     // End the main session's task first so the Stop applies to the separate client only.
     await call(main, "turn_ended");
     const other = await connect("waits-e2e-stop");
     try {
-      const pending = call(other, "desktop_wait", {
+      const pending = call(other, "macos_wait", {
         app: target(),
         timeoutMs: 20000,
         conditions: condition({
@@ -1111,12 +1115,13 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
   await run("operator Pause cancels the wait", async () => {
     if (!foreground)
       return {
-        skipped: "opens the status menu; set DESKTOP_USE_E2E_FOREGROUND=1",
+        skipped:
+          "opens the status menu; set MACOS_COMPUTER_USE_E2E_FOREGROUND=1",
       };
     const other = await connect("waits-e2e-pause");
     try {
       // A target app makes the session active, so the status item (and Pause) is shown.
-      const pending = call(other, "desktop_wait", {
+      const pending = call(other, "macos_wait", {
         app: target(),
         timeoutMs: 20000,
         conditions: [
@@ -1140,10 +1145,10 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
       const result = await pending;
       const resumed = pressMenu("Resume computer use");
       // The menu press returns before the worker's main thread applies it.
-      let feedback = (await call(main, "desktop_feedback")).data;
+      let feedback = (await call(main, "macos_feedback")).data;
       for (let i = 0; i < 30 && feedback.paused !== false; i++) {
         await Bun.sleep(100);
-        feedback = (await call(main, "desktop_feedback")).data;
+        feedback = (await call(main, "macos_feedback")).data;
       }
       assert.equal(
         result.error?.code,
@@ -1214,7 +1219,7 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
   // Stop the private daemon (it refuses when tasks are active).
   try {
     const { queryWorker } = await import("../src/native.js");
-    await queryWorker("shutdown_if_idle", env.DESKTOP_USE_SOCKET_PATH);
+    await queryWorker("shutdown_if_idle", env.MACOS_COMPUTER_USE_SOCKET_PATH);
   } catch (error) {
     cases.push({
       name: "daemon shutdown",

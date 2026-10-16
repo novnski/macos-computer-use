@@ -19,7 +19,7 @@ import { registerWaitTool, WaitAwareWorker } from "./waits.js";
 
 const worker = new WaitAwareWorker();
 const runtime = new CuaRepl(worker);
-const server = new McpServer({ name: "desktop-use-mcp", version: "0.1.0" });
+const server = new McpServer({ name: "macos-computer-use", version: "0.1.0" });
 const outputSchema = z.object({
   ok: z.boolean(),
   data: z.record(z.string(), z.unknown()).optional(),
@@ -69,9 +69,7 @@ const app = z
 const observationId = z
   .string()
   .uuid()
-  .describe(
-    "Fresh desktop_observe ID from this server. Any action consumes it.",
-  );
+  .describe("Fresh macos_observe ID from this server. Any action consumes it.");
 const elementId = z
   .string()
   .min(1)
@@ -139,7 +137,7 @@ server.registerTool(
   },
 );
 server.registerTool(
-  "desktop_feedback",
+  "macos_feedback",
   {
     title: "Read control feedback",
     description: "Read cursor visibility and menu-bar pause/activity state.",
@@ -151,7 +149,7 @@ server.registerTool(
 );
 
 server.registerTool(
-  "desktop_permissions",
+  "macos_permissions",
   {
     title: "Inspect macOS permissions",
     description:
@@ -164,7 +162,7 @@ server.registerTool(
 );
 
 server.registerTool(
-  "desktop_list_apps",
+  "macos_list_apps",
   {
     title: "List running desktop apps",
     description:
@@ -180,11 +178,11 @@ server.registerTool(
 registerSystemUITools(server, invoke);
 
 server.registerTool(
-  "desktop_observe",
+  "macos_observe",
   {
     title: "Observe app accessibility",
     description:
-      "Read a bounded accessibility tree, element actions, frames, and window IDs. includeBlockers adds desktop_blockers' report with this observation's button element IDs. includeScreenshot validates the state around one fresh window capture and returns a PNG with matching observation and geometry; changes or truncation fail explicitly. text: 'ocr' adds on-device OCR lines from that capture (options in ocr, see desktop_read_text) whose ids desktop_click accepts as textId. Returns an observation valid for one mutation within 60 seconds. Secure values are redacted. Read again after every action.",
+      "Read a bounded accessibility tree, element actions, frames, and window IDs. includeBlockers adds macos_blockers' report with this observation's button element IDs. includeScreenshot validates the state around one fresh window capture and returns a PNG with matching observation and geometry; changes or truncation fail explicitly. text: 'ocr' adds on-device OCR lines from that capture (options in ocr, see macos_read_text) whose ids macos_click accepts as textId. Returns an observation valid for one mutation within 60 seconds. Secure values are redacted. Read again after every action.",
     inputSchema: z.object({
       app,
       limit: z.number().int().min(1).max(2000).default(500),
@@ -253,12 +251,12 @@ registerWaitTool(server, worker);
 
 for (const [name, method, description] of [
   [
-    "desktop_start_app",
+    "macos_start_app",
     "start_app",
-    "Launch an installed app by bundle ID or absolute path without requesting foreground activation. With several displays, the app's new windows move to the agent display (not the user's focus display; see desktop_layout); placement 'none' keeps them where they open.",
+    "Launch an installed app by bundle ID or absolute path without requesting foreground activation. With several displays, the app's new windows move to the agent display (not the user's focus display; see macos_layout); placement 'none' keeps them where they open.",
   ],
   [
-    "desktop_activate_app",
+    "macos_activate_app",
     "activate_app",
     "Explicitly bring one running app to the foreground. Changes focus. Observe again before acting. Refused with foreground_blocked_by_policy unless the user's foreground policy allows it (default never).",
   ],
@@ -281,7 +279,7 @@ for (const [name, method, description] of [
 registerAgentDeskTools(server, invoke, outputSchema);
 
 const actionDescription =
-  "Dispatch one native action. This consumes the observation; success means dispatched, not verified. Call desktop_observe to verify. Never blindly replay after errors or timeout.";
+  "Dispatch one native action. This consumes the observation; success means dispatched, not verified. Call macos_observe to verify. Never blindly replay after errors or timeout.";
 const delivery = z
   .enum(["background", "foreground"])
   .default("background")
@@ -302,7 +300,7 @@ const backgroundModifier = z
     "Whether a background coordinate click carries ⌘. auto selects per app type; ⌘ changes click meaning in many apps.",
   );
 server.registerTool(
-  "desktop_click",
+  "macos_click",
   {
     title: "Click observed control",
     description: `${actionDescription} Element clicks use AXPress; coordinate clicks support targeted background delivery.`,
@@ -341,7 +339,7 @@ server.registerTool(
 );
 
 server.registerTool(
-  "desktop_set_value",
+  "macos_set_value",
   {
     title: "Set observed field value",
     description: `${actionDescription} Replace an accessible field's value through AX.`,
@@ -357,7 +355,7 @@ server.registerTool(
 );
 
 server.registerTool(
-  "desktop_type_text",
+  "macos_type_text",
   {
     title: "Type into focused app",
     description: `${actionDescription} Insert Unicode text into the target app's focused field. Supports targeted background delivery and does not use the clipboard.`,
@@ -374,7 +372,7 @@ server.registerTool(
 );
 
 server.registerTool(
-  "desktop_press_key",
+  "macos_press_key",
   {
     title: "Press key or shortcut",
     description: `${actionDescription} Supports targeted background delivery. Keys include letters, digits, enter, tab, escape, arrows, home/end, pageup/pagedown; modifiers use cmd+shift+a syntax.`,
@@ -392,7 +390,7 @@ server.registerTool(
 );
 
 server.registerTool(
-  "desktop_secondary_action",
+  "macos_secondary_action",
   {
     title: "Perform observed AX action",
     description: `${actionDescription} Use an exact action listed for the element, such as AXShowMenu or AXIncrement.`,
@@ -408,7 +406,7 @@ server.registerTool(
 );
 
 server.registerTool(
-  "desktop_select_text",
+  "macos_select_text",
   {
     title: "Select text in a field",
     description: `${actionDescription} Select an exact unique substring, optionally disambiguated by adjacent prefix/suffix, or place the cursor before/after it.`,
@@ -429,7 +427,7 @@ server.registerTool(
 );
 
 server.registerTool(
-  "desktop_scroll",
+  "macos_scroll",
   {
     title: "Scroll inside an app",
     description: `${actionDescription} Scroll by pixels at an observed element or coordinates, in background or foreground mode. If wheel events do not move an accessible scroll area, its scroll bar is set instead (result scroll.route).`,
@@ -465,7 +463,7 @@ registerAxActionTools(server, {
 });
 
 server.registerTool(
-  "desktop_drag",
+  "macos_drag",
   {
     title: "Drag inside an app",
     description: `${actionDescription} Drag between two screen coordinates inside observed app windows, in background or foreground mode.`,
@@ -487,11 +485,11 @@ server.registerTool(
 );
 
 server.registerTool(
-  "desktop_screenshot",
+  "macos_screenshot",
   {
     title: "Capture one app window",
     description:
-      "Capture a PNG of one exact app window. Choose windowId from desktop_observe if multiple windows exist. Requires Screen Recording permission. Returns native MCP image content.",
+      "Capture a PNG of one exact app window. Choose windowId from macos_observe if multiple windows exist. Requires Screen Recording permission. Returns native MCP image content.",
     inputSchema: z.object({
       app,
       windowId: z.number().int().positive().optional(),

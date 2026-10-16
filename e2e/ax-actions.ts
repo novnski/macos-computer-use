@@ -1,4 +1,4 @@
-// Repeat: bun run build && lockf -t 5400 -k ~/Library/Caches/desktop-use-mcp/e2e-suite.lock bun e2e/ax-actions.ts
+// Repeat: bun run build && lockf -t 5400 -k ~/Library/Caches/macos-computer-use/e2e-suite.lock bun e2e/ax-actions.ts
 // Precise AX scrolling and background menu commands through the real MCP server and an isolated
 // worker daemon, against e2e/AXActionsFixture.swift. Needs the signed worker's Accessibility grant;
 // uses no screenshots. Writes artifacts/ax-actions-<timestamp>/result.json.
@@ -38,7 +38,7 @@ const probe = resolve(dir, "ax-menu-probe");
 await mkdir(`${fixtureApp}/Contents/MacOS`, { recursive: true });
 await writeFile(
   `${fixtureApp}/Contents/Info.plist`,
-  `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.novnski.desktop-use.fixture.ax-actions</string><key>CFBundleName</key><string>AX Actions Fixture</string><key>CFBundleExecutable</key><string>ax-actions-fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
+  `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.novnski.macos-computer-use.fixture.ax-actions</string><key>CFBundleName</key><string>AX Actions Fixture</string><key>CFBundleExecutable</key><string>ax-actions-fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
 );
 for (const [source, output] of [
   [
@@ -160,9 +160,9 @@ const transport = new StdioClientTransport({
   stderr: "pipe",
   env: {
     ...process.env,
-    DESKTOP_USE_APP_PATH: workerApp,
-    DESKTOP_USE_SOCKET_PATH: socket,
-    DESKTOP_USE_WORKER_MODE: "daemon",
+    MACOS_COMPUTER_USE_APP_PATH: workerApp,
+    MACOS_COMPUTER_USE_SOCKET_PATH: socket,
+    MACOS_COMPUTER_USE_WORKER_MODE: "daemon",
   } as Record<string, string>,
 });
 async function call(name: string, args: Record<string, unknown> = {}) {
@@ -196,7 +196,7 @@ let blocked: string | undefined;
 let baseline: Record<string, unknown> = {};
 let suiteStart: Record<string, unknown> = {};
 // Foreground-class steps (anything that opens menu tracking or changes the target's windows) run
-// only with DESKTOP_USE_E2E_FOREGROUND=1, and are reported as skipped otherwise.
+// only with MACOS_COMPUTER_USE_E2E_FOREGROUND=1, and are reported as skipped otherwise.
 const foregroundAllowed = foregroundTests;
 const skipped: string[] = [];
 // The user's frontmost app before the suite; a test app taking it fails the run.
@@ -212,7 +212,7 @@ async function focusKept(section: string) {
 const started = Date.now();
 const app = () => String(fixturePid);
 const observe = async () =>
-  (await ok("desktop_observe", { app: app() })) as unknown as Observation;
+  (await ok("macos_observe", { app: app() })) as unknown as Observation;
 function find(
   observation: Observation,
   predicate: (item: Element) => boolean,
@@ -255,7 +255,7 @@ async function resetScroll(which: "rows" | "plain", x = 0, y = 0) {
 
 try {
   await client.connect(transport);
-  const permissions = await ok("desktop_permissions");
+  const permissions = await ok("macos_permissions");
   suiteStart = permissions;
   if (permissions.accessibility !== true) {
     blocked =
@@ -270,7 +270,7 @@ try {
   ).pid;
   await Bun.sleep(800);
   await focusKept("fixture launch");
-  baseline = await ok("desktop_permissions");
+  baseline = await ok("macos_permissions");
   checks.push({
     name: "fixture launched in the background",
     ok:
@@ -308,7 +308,7 @@ try {
           o,
           which === "rows" ? "Rows scroll area" : "Plain scroll area",
         );
-        const data = await ok("desktop_scroll_to", {
+        const data = await ok("macos_scroll_to", {
           observationId: o.observationId,
           elementId: target.elementId,
           mode: "position",
@@ -440,7 +440,7 @@ try {
         strategy: item.strategy ?? "auto",
       };
       if (item.error) {
-        const error = await refused("desktop_scroll_to", args, item.error);
+        const error = await refused("macos_scroll_to", args, item.error);
         scrollTable.push({
           kind: "reveal",
           case: item.name,
@@ -449,7 +449,7 @@ try {
         });
         return error;
       }
-      const data = await ok("desktop_scroll_to", args);
+      const data = await ok("macos_scroll_to", args);
       const scroll = data.scroll as ScrollReport;
       assert.equal(scroll.strategy, item.expect, JSON.stringify(scroll));
       assert.equal(scroll.revealed, true);
@@ -550,7 +550,7 @@ try {
           o,
           item.which === "rows" ? "Rows scroll area" : "Plain scroll area",
         );
-        const reply = await call("desktop_scroll_to", {
+        const reply = await call("macos_scroll_to", {
           observationId: o.observationId,
           elementId: target.elementId,
           mode: "page",
@@ -619,7 +619,7 @@ try {
     await resetScroll("rows");
     const o = await observe();
     const target = area(o, "Rows scroll area");
-    await ok("desktop_scroll", {
+    await ok("macos_scroll", {
       observationId: o.observationId,
       elementId: target.elementId,
       direction: "down",
@@ -651,7 +651,7 @@ try {
       const o = await observe();
       const field = find(o, (item) => item.role === "AXTextField", "field");
       return refused(
-        "desktop_scroll_to",
+        "macos_scroll_to",
         {
           observationId: o.observationId,
           elementId: field.elementId,
@@ -667,7 +667,7 @@ try {
     async () => {
       const o = await observe();
       return refused(
-        "desktop_scroll_to",
+        "macos_scroll_to",
         {
           observationId: o.observationId,
           elementId: area(o, "Rows scroll area").elementId,
@@ -683,7 +683,7 @@ try {
   await check(
     "menu listing with shortcuts and background enabled state",
     async () => {
-      listing = await ok("desktop_menu", { action: "list", app: app() });
+      listing = await ok("macos_menu", { action: "list", app: app() });
       await writeFile(
         resolve(dir, "menu-list.json"),
         JSON.stringify(listing, null, 2),
@@ -762,8 +762,8 @@ try {
         path: item.path,
       };
       let report: unknown;
-      if (item.error) report = await refused("desktop_menu", args, item.error);
-      else report = (await ok("desktop_menu", args)).menu;
+      if (item.error) report = await refused("macos_menu", args, item.error);
+      else report = (await ok("macos_menu", args)).menu;
       await Bun.sleep(400);
       const ran = await invocationsSince(count);
       if (item.before) await fixtureCommand("context off");
@@ -817,8 +817,8 @@ try {
       };
       let report: unknown;
       if (item.error)
-        report = await refused("desktop_press_key", args, item.error);
-      else report = await ok("desktop_press_key", args);
+        report = await refused("macos_press_key", args, item.error);
+      else report = await ok("macos_press_key", args);
       await Bun.sleep(400);
       const after = await state();
       const ran = after.invocations.slice(count).map((entry) => entry.name);
@@ -957,7 +957,7 @@ nodeRepl.write("AXA" + JSON.stringify({ position, reveal, page, menu, invoked })
   await check(
     "the fixture never became active and the user's state was kept",
     async () => {
-      const final = await ok("desktop_permissions");
+      const final = await ok("macos_permissions");
       const fixture = await state();
       const elapsed = (Date.now() - started) / 1000;
       const pointerSame =

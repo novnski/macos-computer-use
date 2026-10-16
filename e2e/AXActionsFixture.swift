@@ -1,6 +1,6 @@
 // Fixture for e2e/ax-actions.ts: a scroll view with a known document size and row markers, and
 // menus whose commands and validations record the context they ran in (active app, key window).
-// Usage: desktop-use-fixture-ax-actions <state.json>; commands arrive in <state.json>.cmd.
+// Usage: macos-computer-use-fixture-ax-actions <state.json>; commands arrive in <state.json>.cmd.
 import AppKit
 import Foundation
 

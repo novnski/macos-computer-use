@@ -1,4 +1,4 @@
-// E2E helper: press an item of Desktop Use Worker's menu-bar menu through Accessibility, as a user
+// E2E helper: press an item of macOS Computer Use Worker's menu-bar menu through Accessibility, as a user
 // would. Prints {"trusted":Bool,"pressed":Bool}. Requires the test process to have Accessibility.
 import AppKit
 func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
@@ -10,7 +10,7 @@ func finish(_ trusted: Bool, _ pressed: Bool) -> Never {
 }
 guard AXIsProcessTrusted() else { finish(false, false) }
 let requestedPID = CommandLine.arguments.count > 2 ? pid_t(CommandLine.arguments[2]) : nil
-let running = NSRunningApplication.runningApplications(withBundleIdentifier: "dev.novnski.desktop-use.worker")
+let running = NSRunningApplication.runningApplications(withBundleIdentifier: "dev.novnski.macos-computer-use.worker")
 guard CommandLine.arguments.count > 1,
       let app = running.first(where: { requestedPID == nil || $0.processIdentifier == requestedPID }),
       let bar = attribute(AXUIElementCreateApplication(app.processIdentifier), "AXExtrasMenuBar"),

@@ -3,7 +3,7 @@ import Darwin
 
 /// Browser clipboard requests (tab.clipboard.*) arrive here over the worker socket. Each one runs
 /// in a short-lived child of this signed binary (`--clipboard-child`), so macOS attributes the
-/// pasteboard access to Desktop Use Worker, and a hung data provider or a paste alert cannot
+/// pasteboard access to macOS Computer Use Worker, and a hung data provider or a paste alert cannot
 /// block the worker's main thread for other clients. Contents never touch disk or logs.
 enum ClipboardService {
     /// One request line may carry a 24 MiB clipboard payload plus its JSON envelope. Every other
@@ -69,7 +69,7 @@ enum ClipboardService {
             if eof { break }
             guard Date() < end else {
                 kill(child, SIGKILL)
-                let prompt = [PasteboardPrivacy.Behavior.ask, .systemDefault].contains(PasteboardPrivacy.current) ? " macOS may be asking whether Desktop Use Worker can paste from other apps." : ""
+                let prompt = [PasteboardPrivacy.Behavior.ask, .systemDefault].contains(PasteboardPrivacy.current) ? " macOS may be asking whether macOS Computer Use Worker can paste from other apps." : ""
                 try fail("clipboard_timeout", "Clipboard request timed out.\(uncertain)\(prompt)")
             }
             RunLoop.current.run(until: Date().addingTimeInterval(0.005))

@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "desktop-use-mcp",
+      "name": "macos-computer-use",
       "dependencies": {
         "@modelcontextprotocol/client": "^2.3.1",
         "@modelcontextprotocol/server": "^2.3.1",

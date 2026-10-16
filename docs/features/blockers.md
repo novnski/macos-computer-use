@@ -1,7 +1,7 @@
 # Blocking modal UI (`blockers`)
 
 Agents get stuck when a sheet, alert or another process's dialog blocks the window
-they are driving. Desktop Use reports those blockers structurally, refuses input that
+they are driving. macOS Computer Use reports those blockers structurally, refuses input that
 would land in a blocked window, and never acts on security or permission UI.
 
 ## Failure modes (written before implementation)
@@ -47,14 +47,14 @@ Read-only guarantee
 
 Protection
 
-11. Input is sent to a security/permission process: `desktop_observe`,
-    `desktop_screenshot`, `desktop_activate_app` and every action whose target PID
+11. Input is sent to a security/permission process: `macos_observe`,
+    `macos_screenshot`, `macos_activate_app` and every action whose target PID
     belongs to protected system UI must fail with `security_dialog_protected`
     before any monitor, capture, cursor feedback or event is created.
 12. Pointer coordinates land in a protected window that sits above the target
     window (front-to-back on-screen order, or the target window is not on screen
     at that point): refuse with `security_dialog_protected`; never post the event.
-13. A configured extra protected bundle ID (`DESKTOP_USE_EXTRA_PROTECTED_BUNDLE_IDS`)
+13. A configured extra protected bundle ID (`MACOS_COMPUTER_USE_EXTRA_PROTECTED_BUNDLE_IDS`)
     is ignored. It can only add protection, never remove built-in protection.
 14. An action on a window blocked by an app-modal alert/panel/window, or on the
     parent window of a sheet, is silently dispatched (AX actions bypass AppKit
@@ -74,7 +74,7 @@ Protection
 
 ## Contract
 
-- `desktop_blockers({ app? })` and `app.getBlockers()`; `desktop_observe` with
+- `macos_blockers({ app? })` and `app.getBlockers()`; `macos_observe` with
   `includeBlockers: true` adds the same list plus `buttonElementIds` from that
   observation. Without `app`, only on-screen system security/permission UI is listed.
 - Each blocker: `kind` (`app_sheet`, `app_alert`, `app_dialog`, `app_modal_window`,
@@ -109,15 +109,15 @@ Pointer input inside an app now goes to the frontmost of the app's windows that 
 the point (a sheet or alert above its parent). Before, the first AX window won, so a
 coordinate click on a sheet's button was delivered to the blocked parent window.
 
-`DESKTOP_USE_EXTRA_PROTECTED_BUNDLE_IDS` (comma separated, read by the worker process)
+`MACOS_COMPUTER_USE_EXTRA_PROTECTED_BUNDLE_IDS` (comma separated, read by the worker process)
 adds bundle IDs to the protected set; it cannot remove built-in entries. The E2E uses
 it to protect a stand-in dialog app instead of raising a real security prompt.
 
 ## Verification
 
-`lockf -t 5400 -k ~/Library/Caches/desktop-use-mcp/e2e-suite.lock bun e2e/blockers.ts`
+`lockf -t 5400 -k ~/Library/Caches/macos-computer-use/e2e-suite.lock bun e2e/blockers.ts`
 (`bun run e2e:blockers`) drives `dist/server.js` and this checkout's worker (staged at one
-stable path by `e2e/test-worker.ts`) over the stdio transport against `e2e/BlockersFixture.swift` (`dev.novnski.desktop-use.fixture.blockers`)
+stable path by `e2e/test-worker.ts`) over the stdio transport against `e2e/BlockersFixture.swift` (`dev.novnski.macos-computer-use.fixture.blockers`)
 and a guard instance (`….guard`). It checks classification, text/button bounds and
 privacy (no file names, no text field values), `includeBlockers` element IDs, refusals with
 `blocked_by_modal` (element and coordinate), unchanged click counters in blocked windows,
@@ -127,7 +127,7 @@ sheet blocking only its own window, the JavaScript `getBlockers()` and string er
 for coordinates over the protected stand-in, an uncovered click still delivered, the
 same window reported as `other_process_modal` by an unconfigured worker, and an
 unchanged frontmost app and on-screen window order around enumeration. Screenshots are
-opt-in (`DESKTOP_USE_E2E_BLOCKER_SCREENSHOTS=1`) so the suite never starts
+opt-in (`MACOS_COMPUTER_USE_E2E_BLOCKER_SCREENSHOTS=1`) so the suite never starts
 ScreenCaptureKit while a capture-consent prompt is pending.
 
 The default run never activates an app: fixtures start through `launchInBackground`
@@ -137,8 +137,8 @@ nothing is activated to restore focus. It fails if `assertUserFocusKept` sees a 
 take the foreground or either fixture became active; the user's own app switches are
 recorded, not failed. AppKit modal sessions
 (`NSAlert.runModal`, `NSOpenPanel.runModal`, `NSApp.runModal(for:)`) and the
-`desktop_activate_app` refusal checks can activate an app, so they run only with
-`DESKTOP_USE_E2E_FOREGROUND=1` and are otherwise listed under `skipped` in result.json.
+`macos_activate_app` refusal checks can activate an app, so they run only with
+`MACOS_COMPUTER_USE_E2E_FOREGROUND=1` and are otherwise listed under `skipped` in result.json.
 
 Not verified: real SecurityAgent, coreautha, CoreServicesUIAgent (Gatekeeper),
 AuthorizationPromptService, XProtect and screencaptureui windows (never triggered on

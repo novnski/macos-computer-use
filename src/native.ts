@@ -22,13 +22,13 @@ type Reply = {
 };
 type Transport = { input: Writable; close(graceful?: boolean): void };
 /**
- * Read at call time: modules that import this one before a caller sets DESKTOP_USE_SOCKET_PATH
+ * Read at call time: modules that import this one before a caller sets MACOS_COMPUTER_USE_SOCKET_PATH
  * (for example a test choosing a private socket) must not fall back to the user's shared worker.
  */
 export function workerSocket(): string {
   return resolve(
-    process.env.DESKTOP_USE_SOCKET_PATH ??
-      resolve(homedir(), "Library/Caches/desktop-use-mcp/control.sock"),
+    process.env.MACOS_COMPUTER_USE_SOCKET_PATH ??
+      resolve(homedir(), "Library/Caches/macos-computer-use/control.sock"),
   );
 }
 /** The build ID recorded in a worker bundle, or undefined for a bundle without one. */
@@ -38,7 +38,7 @@ export async function bundleBuildId(app: string): Promise<string | undefined> {
     "utf8",
   ).catch(() => "");
   return plist.match(
-    /<key>DesktopUseBuildID<\/key>\s*<string>([^<]+)<\/string>/,
+    /<key>MacOSComputerUseBuildID<\/key>\s*<string>([^<]+)<\/string>/,
   )?.[1];
 }
 /**
@@ -178,20 +178,20 @@ export class NativeWorker {
     const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
     const installedApp = resolve(
       homedir(),
-      "Applications/Desktop Use Worker.app",
+      "Applications/macOS Computer Use Worker.app",
     );
     const app =
-      process.env.DESKTOP_USE_APP_PATH ??
+      process.env.MACOS_COMPUTER_USE_APP_PATH ??
       (existsSync(installedApp)
         ? installedApp
-        : resolve(root, "build/Desktop Use Worker.app"));
-    const binary = resolve(app, "Contents/MacOS/desktop-use-worker");
+        : resolve(root, "build/macOS Computer Use Worker.app"));
+    const binary = resolve(app, "Contents/MacOS/macos-computer-use-worker");
     if (!existsSync(binary))
       throw new NativeError(
         "worker_missing",
         `Run bun run build first. Missing ${binary}`,
       );
-    if (process.env.DESKTOP_USE_WORKER_MODE === "stdio") {
+    if (process.env.MACOS_COMPUTER_USE_WORKER_MODE === "stdio") {
       const child = spawn(binary, ["--stdio"], {
         stdio: ["pipe", "pipe", "pipe"],
       });
@@ -300,7 +300,7 @@ export class NativeWorker {
       }
       throw new NativeError(
         "worker_start_failed",
-        "The independent Desktop Use Worker app did not start. Launch it from the build folder and check macOS permissions.",
+        "The independent macOS Computer Use Worker app did not start. Launch it from the build folder and check macOS permissions.",
       );
     } finally {
       if (owner) await rm(lock, { recursive: true, force: true });
@@ -323,7 +323,7 @@ export class NativeWorker {
       await queryWorker("shutdown_if_idle", path);
     } catch (error) {
       process.stderr.write(
-        `desktop-use: running worker build ${running.buildId} differs from ${expected} at ${app} and is busy (${error instanceof Error ? error.message : error}); using it until it is idle.\n`,
+        `macos-computer-use: running worker build ${running.buildId} differs from ${expected} at ${app} and is busy (${error instanceof Error ? error.message : error}); using it until it is idle.\n`,
       );
       return;
     }

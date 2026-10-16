@@ -1,4 +1,4 @@
-# Event-driven waits (`desktop_wait`, `app.waitFor`, `cua.waitFor`)
+# Event-driven waits (`macos_wait`, `app.waitFor`, `cua.waitFor`)
 
 ## Failure modes (written before implementation)
 
@@ -76,7 +76,7 @@ never a silent success.
     must end the wait promptly. A disconnected wait has no reply to send.
 22. Every exit path (match, timeout, error, cancel, disconnect, Stop) removes
     AX observers, workspace observers, ScreenCaptureKit streams, file and socket
-    dispatch sources. `desktop_feedback` reports live counts under `waits`;
+    dispatch sources. `macos_feedback` reports live counts under `waits`;
     E2E asserts they return to zero.
 23. AX observer and workspace observer removal happens on the main run loop, so
     no callback can run concurrently with teardown.
@@ -87,13 +87,13 @@ never a silent success.
 
 25. A match returns which conditions held, elapsed time and the trigger. With a
     target app and `observe` (default true), it returns a fresh observation
-    produced by the same native observe as `desktop_observe`, valid for one
+    produced by the same native observe as `macos_observe`, valid for one
     action under the normal 60 s rule.
 26. If external input interrupted the target during the wait, the result waits
     (within the deadline) for the 750 ms quiet period before reading, so the
     returned observation can acknowledge the interruption. If the deadline does
     not allow it, the observation reports `requiresRequery` and actions stay
-    refused, exactly like `desktop_observe`.
+    refused, exactly like `macos_observe`.
 27. If the condition matched but the observation fails, the wait still reports
     the match with `observation: null` and `observationError`; the caller must
     observe before acting. A terminated or unresponsive target is not observed.
@@ -108,7 +108,7 @@ never a silent success.
 
 ## API
 
-MCP tool `desktop_wait` (read-only):
+MCP tool `macos_wait` (read-only):
 
 ```json
 {
@@ -138,7 +138,7 @@ MCP tool `desktop_wait` (read-only):
 stay satisfied once seen. A match returns `matchedConditions`, `elapsedMs`,
 `matchedAtEpochMs`, `trigger`, per-condition `detail`, event counters, the
 resources it used, and (with `app` and `observe`) a fresh `observation`.
-`desktop_feedback` reports live counts under `waits` (`active`,
+`macos_feedback` reports live counts under `waits` (`active`,
 `axObservers`, `axRegistrations`, `workspaceObservers`, `screenStreams`,
 `fileSources`, `socketSources`) plus lifetime `totals`.
 
@@ -172,7 +172,7 @@ defaults to a 30 s timeout: pass a larger `timeout_ms` for long waits.
   `Waits.cancel` (Pause/Stop all → `operator_paused`, per-app Stop →
   `app_stopped_by_user`). The wait calls `feedback.begin/finish` once at start
   so its target appears in the menu and stopped/paused targets are refused.
-- TypeScript: `src/waits.ts` registers `desktop_wait`, adds `waitFor` to the
+- TypeScript: `src/waits.ts` registers `macos_wait`, adds `waitFor` to the
   `cua` API, and `WaitAwareWorker` tracks in-flight wait IDs; MCP request
   cancellation and `turn_ended` send `wait_cancel` on a side connection (an ID
   that has not arrived yet is refused when it does). The native request timer
@@ -181,7 +181,7 @@ defaults to a 30 s timeout: pass a larger `timeout_ms` for long waits.
 ## Verification
 
 Repeat (under the shared suite lock): `bun run build && bun e2e/waits.ts`.
-Flags: `--skip-visual`, `--only=<case text>`; `DESKTOP_USE_E2E_FOREGROUND=1`
+Flags: `--skip-visual`, `--only=<case text>`; `MACOS_COMPUTER_USE_E2E_FOREGROUND=1`
 adds the companion-frontmost case and the status-menu Stop/Pause cases, which
 otherwise are recorded as skipped. The suite stages the worker with
 `stageTestWorker`, runs a private daemon on its own socket, never activates an

@@ -207,12 +207,12 @@ services are not advertised as portable implementations.
   subject to macOS restrictions.
 - Wheel scroll distance is approximate: AppKit smooths and accelerates synthetic wheel
   events (300 px requested scrolled about 700 px), and precise/phased events posted to a
-  process were not delivered. `desktop_scroll_to` scrolls accessible scroll areas exactly
+  process were not delivered. `macos_scroll_to` scrolls accessible scroll areas exactly
   through their scroll bars, reveals elements and pages, with readback
   ([precise AX scrolling and menus](features/ax-actions.md)).
 - Formatted paste and app-specific shortcuts without a menu command need the app in
   front: macOS does not run a background app's key equivalents for synthetic input.
-  Enabled menu commands run in the background through `AXPress` (`desktop_menu`, and
+  Enabled menu commands run in the background through `AXPress` (`macos_menu`, and
   `press_key` for matching shortcuts). A background app validates its menus without a
   key window, so commands that act on its focused content (Copy, Paste, Undo) stay
   disabled; no tested public route enables them without activation. These requests
@@ -234,7 +234,7 @@ services are not advertised as portable implementations.
 
 ## Live activation follow-up (2026-10-16)
 
-The restarted Claude session reports Desktop Use connected with 18 tools, and the
+The restarted Claude session reports macOS Computer Use connected with 18 tools, and the
 installed Chrome extension was reloaded. The normal-profile live run passed 41
 recorded steps with clipboard restoration and all pre-existing tabs preserved
 (`artifacts/live-activation-20261016/result.json`). The run found one additional

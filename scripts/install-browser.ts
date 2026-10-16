@@ -30,18 +30,18 @@ const directory = resolve(
   "Library/Application Support/Google/Chrome/NativeMessagingHosts",
 );
 await mkdir(directory, { recursive: true });
-const destination = resolve(directory, "dev.novnski.desktop_use.json");
+const destination = resolve(directory, "dev.novnski.macos_computer_use.json");
 const old = await readFile(destination, "utf8").catch(() => null);
 if (old && JSON.parse(old).path !== launcher)
   throw new Error(
-    "A different Desktop Use native host already exists; refusing to overwrite it.",
+    "A different macOS Computer Use native host already exists; refusing to overwrite it.",
   );
 await writeFile(
   destination,
   `${JSON.stringify(
     {
-      name: "dev.novnski.desktop_use",
-      description: "Independent Desktop Use MCP browser bridge",
+      name: "dev.novnski.macos_computer_use",
+      description: "Independent macOS Computer Use MCP browser bridge",
       path: launcher,
       type: "stdio",
       allowed_origins: [`chrome-extension://${extensionId}/`],
@@ -53,7 +53,7 @@ await writeFile(
 );
 const setupDirectory = resolve(
   homedir(),
-  "Library/Application Support/Desktop Use MCP",
+  "Library/Application Support/macOS Computer Use MCP",
 );
 await mkdir(setupDirectory, { recursive: true, mode: 0o700 });
 await writeFile(

@@ -87,19 +87,19 @@ export class TabSurfaces {
     this.clipboard = {
       read: async () =>
         (
-          (await this.control("DesktopUse.clipboard", {
+          (await this.control("MacOSComputerUse.clipboard", {
             operation: "read",
           })) as { items: ClipboardItem[] }
         ).items,
       readText: async () =>
         (
-          (await this.control("DesktopUse.clipboard", {
+          (await this.control("MacOSComputerUse.clipboard", {
             operation: "readText",
           })) as { text: string }
         ).text,
       write: async (items: ClipboardItem[]) => {
         validateClipboard(items);
-        await this.control("DesktopUse.clipboard", {
+        await this.control("MacOSComputerUse.clipboard", {
           operation: "write",
           items,
         });
@@ -108,7 +108,7 @@ export class TabSurfaces {
         if (typeof text !== "string")
           throw new TypeError("Clipboard text must be a string");
         validateClipboard([{ entries: [{ mimeType: "text/plain", text }] }]);
-        await this.control("DesktopUse.clipboard", {
+        await this.control("MacOSComputerUse.clipboard", {
           operation: "writeText",
           text,
         });
@@ -122,7 +122,10 @@ export class TabSurfaces {
         if (!Number.isInteger(limit) || limit < 0 || limit > 1000)
           throw new TypeError("Log limit must be an integer from 0 to 1000");
         return (
-          (await this.control("DesktopUse.logs", { ...options, limit })) as {
+          (await this.control("MacOSComputerUse.logs", {
+            ...options,
+            limit,
+          })) as {
             logs: unknown[];
           }
         ).logs;
@@ -314,7 +317,7 @@ export class TabSurfaces {
                 this.checkOrigin(page, binding);
                 if (options.target)
                   throw new Error("Child-target CDP events are unavailable");
-                return this.control("DesktopUse.events", options);
+                return this.control("MacOSComputerUse.events", options);
               }),
           };
         },
@@ -378,7 +381,7 @@ export class TabSurfaces {
       page.evaluate(({ x, y, includeNonInteractable }) => {
         const result = [];
         for (const element of document.elementsFromPoint(x, y)) {
-          if (element.hasAttribute("data-desktop-use-probe")) continue;
+          if (element.hasAttribute("data-macos-computer-use-probe")) continue;
           if (
             !includeNonInteractable &&
             !element.matches(
@@ -453,7 +456,7 @@ export class TabSurfaces {
       await page.evaluate(
         ({ targets, point, token }) => {
           const layer = document.createElement("div");
-          layer.setAttribute("data-desktop-use-probe", token);
+          layer.setAttribute("data-macos-computer-use-probe", token);
           Object.assign(layer.style, {
             position: "fixed",
             inset: "0",
@@ -496,7 +499,7 @@ export class TabSurfaces {
           .evaluate(
             (token) =>
               document
-                .querySelector(`[data-desktop-use-probe="${token}"]`)
+                .querySelector(`[data-macos-computer-use-probe="${token}"]`)
                 ?.remove(),
             token,
           )
@@ -525,7 +528,10 @@ export class TabSurfaces {
   }
   async getJsDialog() {
     return this.run(async () => {
-      const { dialog } = (await this.control("DesktopUse.dialog", {})) as {
+      const { dialog } = (await this.control(
+        "MacOSComputerUse.dialog",
+        {},
+      )) as {
         dialog?: {
           id: string;
           type: string;
@@ -535,7 +541,7 @@ export class TabSurfaces {
       };
       if (!dialog) return undefined;
       const resolveDialog = (accept: boolean, text?: string) =>
-        this.control("DesktopUse.resolveDialog", {
+        this.control("MacOSComputerUse.resolveDialog", {
           id: dialog.id,
           accept,
           text,
@@ -707,7 +713,8 @@ export class TabSurfaces {
     if (!data.length || data.length > 16 * 1024 * 1024)
       throw new Error("Export must contain 1 byte to 16 MiB");
     const directory = resolve(
-      process.env.DESKTOP_USE_ARTIFACT_DIR ?? resolve("artifacts", "downloads"),
+      process.env.MACOS_COMPUTER_USE_ARTIFACT_DIR ??
+        resolve("artifacts", "downloads"),
     );
     await mkdir(directory, { recursive: true });
     const path = resolve(

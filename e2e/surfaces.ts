@@ -24,30 +24,30 @@ await mkdir(resolve(directory, "profile/NativeMessagingHosts"), {
 // so the run never exercises another checkout's host or the shared worker.
 const socket = resolve(
   homedir(),
-  `Library/Caches/desktop-use-mcp/s-${process.pid}.sock`,
+  `Library/Caches/macos-computer-use/s-${process.pid}.sock`,
 );
 // The worker launches from the shared stable test path (one capture approval for all checkouts).
-process.env.DESKTOP_USE_APP_PATH = await stageTestWorker(root);
-process.env.DESKTOP_USE_SOCKET_PATH = socket;
-process.env.DESKTOP_USE_WORKER_MODE = "daemon";
+process.env.MACOS_COMPUTER_USE_APP_PATH = await stageTestWorker(root);
+process.env.MACOS_COMPUTER_USE_SOCKET_PATH = socket;
+process.env.MACOS_COMPUTER_USE_WORKER_MODE = "daemon";
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 const launcher = resolve(directory, "host");
 await writeFile(
   launcher,
-  `#!/bin/sh\nexport DESKTOP_USE_SOCKET_PATH=${quote(socket)}\nexport DESKTOP_USE_APP_PATH=${quote(process.env.DESKTOP_USE_APP_PATH)}\nexec ${quote(process.execPath)} ${quote(resolve(root, "dist/browser-host.js"))} "$@"\n`,
+  `#!/bin/sh\nexport MACOS_COMPUTER_USE_SOCKET_PATH=${quote(socket)}\nexport MACOS_COMPUTER_USE_APP_PATH=${quote(process.env.MACOS_COMPUTER_USE_APP_PATH)}\nexec ${quote(process.execPath)} ${quote(resolve(root, "dist/browser-host.js"))} "$@"\n`,
 );
 await chmod(launcher, 0o700);
 await writeFile(
   resolve(
     directory,
-    "profile/NativeMessagingHosts/dev.novnski.desktop_use.json",
+    "profile/NativeMessagingHosts/dev.novnski.macos_computer_use.json",
   ),
   JSON.stringify({
     ...JSON.parse(
       await readFile(
         resolve(
           homedir(),
-          "Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.novnski.desktop_use.json",
+          "Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.novnski.macos_computer_use.json",
         ),
         "utf8",
       ),
@@ -171,7 +171,7 @@ try {
       stderr: "pipe",
       env: {
         ...(process.env as Record<string, string>),
-        DESKTOP_USE_ARTIFACT_DIR: resolve(directory, "exports"),
+        MACOS_COMPUTER_USE_ARTIFACT_DIR: resolve(directory, "exports"),
       },
     }),
   );
@@ -363,7 +363,7 @@ try {
     );
   }
   // Every clipboard request ran in a child of this checkout's LaunchServices-launched worker, so
-  // macOS charges the pasteboard access to Desktop Use Worker, not to Chrome or the MCP host.
+  // macOS charges the pasteboard access to macOS Computer Use Worker, not to Chrome or the MCP host.
   const workerState = await queryWorker("permissions", socket);
   const clipboardIdentity = workerState.clipboardIdentity as {
     served: number;
@@ -379,7 +379,7 @@ try {
   assert.equal(clipboardIdentity.last.workerPid, workerState.pid);
   assert.equal(
     clipboardIdentity.last.bundleId,
-    "dev.novnski.desktop-use.worker",
+    "dev.novnski.macos-computer-use.worker",
   );
   assert.equal(clipboardIdentity.last.responsiblePid, workerState.pid);
   await run(

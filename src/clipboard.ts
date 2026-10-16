@@ -1,7 +1,7 @@
 import { NativeError, NativeWorker } from "./native.js";
 
 /**
- * Browser clipboard requests run inside the signed Desktop Use Worker (its `clipboard` method),
+ * Browser clipboard requests run inside the signed macOS Computer Use Worker (its `clipboard` method),
  * so macOS attributes pasteboard access to the worker instead of whichever host spawned this
  * process. A dedicated connection keeps a timed-out request from disturbing other requests.
  */

@@ -10,12 +10,12 @@ import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
 const dir = resolve(root, `artifacts/coherence-${Date.now()}`);
-const fixtureApp = resolve(root, "build/Desktop Use Fixture.app");
+const fixtureApp = resolve(root, "build/macOS Computer Use Fixture.app");
 await mkdir(resolve(fixtureApp, "Contents/MacOS"), { recursive: true });
 await mkdir(dir, { recursive: true });
 await writeFile(
   resolve(fixtureApp, "Contents/Info.plist"),
-  `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.novnski.desktop-use.fixture</string><key>CFBundleName</key><string>Desktop Use Fixture</string><key>CFBundleExecutable</key><string>desktop-use-fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
+  `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.novnski.macos-computer-use.fixture</string><key>CFBundleName</key><string>macOS Computer Use Fixture</string><key>CFBundleExecutable</key><string>macos-computer-use-fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
 );
 for (const [name, args] of [
   [
@@ -33,7 +33,7 @@ for (const [name, args] of [
       "e2e/Fixture.swift",
       resolve(dir, "AlertProbe.o"),
       "-o",
-      resolve(fixtureApp, "Contents/MacOS/desktop-use-fixture"),
+      resolve(fixtureApp, "Contents/MacOS/macos-computer-use-fixture"),
     ],
   ],
   ["ocr", ["swiftc", "e2e/ImageText.swift", "-o", resolve(dir, "image-text")]],
@@ -45,12 +45,12 @@ for (const [name, args] of [
   );
   assert.equal(result.status, 0, `Compile ${name}; see ${dir}`);
 }
-process.env.DESKTOP_USE_APP_PATH = await stageTestWorker(root);
-process.env.DESKTOP_USE_SOCKET_PATH = resolve(
+process.env.MACOS_COMPUTER_USE_APP_PATH = await stageTestWorker(root);
+process.env.MACOS_COMPUTER_USE_SOCKET_PATH = resolve(
   root,
   `build/c-${process.pid}.sock`,
 );
-process.env.DESKTOP_USE_WORKER_MODE = "daemon";
+process.env.MACOS_COMPUTER_USE_WORKER_MODE = "daemon";
 const { NativeWorker } = await import("../src/native.js");
 const control = new NativeWorker();
 const client = new Client({ name: "coherence-e2e", version: "1" });
@@ -171,7 +171,7 @@ try {
     let consecutive = 0;
     return until(
       async () =>
-        (await call("desktop_observe", { app })).data as unknown as State,
+        (await call("macos_observe", { app })).data as unknown as State,
       (value) => {
         const signature = JSON.stringify(value.windows);
         consecutive =
@@ -181,15 +181,15 @@ try {
       },
     );
   }
-  const permission = (await call("desktop_permissions", {})).data;
+  const permission = (await call("macos_permissions", {})).data;
   assert.equal(permission.accessibility, true);
   assert.equal(permission.screenRecording, true);
-  let state = (await call("desktop_observe", { app })).data as unknown as State;
+  let state = (await call("macos_observe", { app })).data as unknown as State;
   const field = state.elements.find(
     (element) => element.description === "Fixture text",
   );
   assert.ok(field);
-  await call("desktop_set_value", {
+  await call("macos_set_value", {
     observationId: state.observationId,
     elementId: field.elementId,
     text: "Coherence ready 42",
@@ -200,7 +200,7 @@ try {
     windowId?: number,
     expectedText = "Coherence ready 42",
   ) {
-    const reply = await call("desktop_observe", {
+    const reply = await call("macos_observe", {
       app,
       includeScreenshot: true,
       windowId,
@@ -251,19 +251,19 @@ try {
     (element) => element.title === "Increment",
   );
   assert.ok(button);
-  await call("desktop_click", {
+  await call("macos_click", {
     observationId: state.observationId,
     elementId: button.elementId,
     delivery: "background",
   });
   await until(fixtureState, (value) => value.clicks === 1);
   await call(
-    "desktop_observe",
+    "macos_observe",
     { app, includeScreenshot: true, windowId: 2147483647 },
     "wrong_window",
   );
   await call(
-    "desktop_observe",
+    "macos_observe",
     { app, includeScreenshot: true, limit: 1 },
     "observation_incomplete",
   );
@@ -302,13 +302,13 @@ try {
         item.type === "text" && item.text.includes("Coherence ready 42"),
     ),
   );
-  state = (await call("desktop_observe", { app })).data as unknown as State;
+  state = (await call("macos_observe", { app })).data as unknown as State;
   await command("animate on");
   await until(fixtureState, (value) => value.animating);
   const oldObservation = state.observationId;
   const started = Date.now();
   await call(
-    "desktop_observe",
+    "macos_observe",
     { app, includeScreenshot: true },
     "observation_changed",
   );
@@ -317,7 +317,7 @@ try {
     "busy UI must fail within a bounded capture budget",
   );
   await call(
-    "desktop_click",
+    "macos_click",
     { observationId: oldObservation, elementId: button.elementId },
     "stale_observation",
   );

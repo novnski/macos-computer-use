@@ -14,7 +14,7 @@ activates the app that was in front before.
 Activating that app also returns the user to its Space, including a full-screen one.
 The next successful native result of each affected session reports
 `target_self_activated` or `space_switch_reverted` under `focusGuardEvents`.
-`desktop_feedback` includes the guard's state under `focusGuard`.
+`macos_feedback` includes the guard's state under `focusGuard`.
 
 ## Failure modes (written before implementation)
 
@@ -38,7 +38,7 @@ The next successful native result of each affected session reports
      (Command-Tab, Control-arrows, Spotlight), a trackpad gesture, or Return, Enter or
      Space in the last second means the user caused it (`target_activated_by_user`
      with the `input` kind).
-4. **The agent asked for it.** `desktop_activate_app`, or native `focus_guard`
+4. **The agent asked for it.** `macos_activate_app`, or native `focus_guard`
    `{action: "allow", app, seconds?}` before an intended foreground operation, allows
    that app for 3 seconds (`target_activated` with `by: agent`).
 5. **Typing.** Letters are not counted as a switch, so focus taken right after an agent
@@ -71,13 +71,13 @@ The next successful native result of each affected session reports
     clear the guard. The guard ignores the worker's own windows.
 
 The causal window starts with the action and ends `agentCausalSeconds` after the
-request that dispatched it returned. `desktop_feedback` shows `inFlight` and
+request that dispatched it returned. `macos_feedback` shows `inFlight` and
 `agentCausal` per target.
 
 ## Verification
 
 ```sh
-lockf -t 5400 -k ~/Library/Caches/desktop-use-mcp/e2e-suite.lock bun e2e/agent-desk.ts guard
+lockf -t 5400 -k ~/Library/Caches/macos-computer-use/e2e-suite.lock bun e2e/agent-desk.ts guard
 ```
 
 Guard mode creates no virtual display and launches both fixtures with `open -g -n`.
@@ -91,11 +91,11 @@ It checks that:
 - the user's app stays in front, no event fires without an activation, and no test
   app took the user's focus.
 
-With `DESKTOP_USE_E2E_FOREGROUND=1` it also checks that:
+With `MACOS_COMPUTER_USE_E2E_FOREGROUND=1` it also checks that:
 
 - the fixture taking focus right after the agent pressed its "Activate Later" button
   is reverted;
 - a self-activation with no agent action for more than 3 s is left alone and recorded
   as the user's;
-- an activation requested through `desktop_activate_app` is not reverted. The Space-switch path is not
+- an activation requested through `macos_activate_app` is not reverted. The Space-switch path is not
 automated yet; it needs a full-screen Space owned by a stand-in for the user's app.

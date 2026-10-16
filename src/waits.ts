@@ -272,7 +272,7 @@ export class WaitAwareWorker extends NativeWorker {
     if (!targets.length) return 0;
     for (const id of targets) this.cancelled.set(id, reason);
     // The development stdio transport has no side channel; dropping it ends the wait.
-    if (process.env.DESKTOP_USE_WORKER_MODE === "stdio") {
+    if (process.env.MACOS_COMPUTER_USE_WORKER_MODE === "stdio") {
       this.close();
       return targets.length;
     }
@@ -327,7 +327,7 @@ export const waitDocumentation =
 
 export function registerWaitTool(server: McpServer, worker: WaitAwareWorker) {
   server.registerTool(
-    "desktop_wait",
+    "macos_wait",
     {
       title: "Wait for a UI, app, visual or file condition",
       description:

@@ -82,7 +82,7 @@ final class SessionRecording: NSObject, SCStreamOutput, SCStreamDelegate {
         self.finalURL = directory.appendingPathComponent("\(baseName).mp4")
         self.partialURL = directory.appendingPathComponent("\(baseName).partial.mp4")
         self.maxDuration = maxDuration; self.maxBytes = maxBytes; self.fps = fps
-        self.queue = DispatchQueue(label: "desktop-use.recording.\(windowId)")
+        self.queue = DispatchQueue(label: "macos-computer-use.recording.\(windowId)")
     }
     var isActive: Bool { state == "starting" || state == "recording" }
 
@@ -362,7 +362,7 @@ final class SessionRecording: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 }
 
-/// Session video for `desktop_record` / `app.record`: per-session recordings with bounded duration
+/// Session video for `macos_record` / `app.record`: per-session recordings with bounded duration
 /// and size, stopped on stop requests, turn end, client disconnect, operator Stop/Pause, per-app
 /// Stop, the stream ending, application termination and SIGTERM.
 final class SessionRecordings {
@@ -405,7 +405,7 @@ final class SessionRecordings {
     }
 
     private func start(_ input: [String: Any], worker: Worker) throws -> [String: Any] {
-        guard CGPreflightScreenCaptureAccess() else { try fail("screen_recording_permission_required", "Enable Screen & System Audio Recording permission for the launching app or Desktop Use Worker, then restart this MCP server.") }
+        guard CGPreflightScreenCaptureAccess() else { try fail("screen_recording_permission_required", "Enable Screen & System Audio Recording permission for the launching app or macOS Computer Use Worker, then restart this MCP server.") }
         let app = try worker.resolve(string(input, "app"))
         let engine: SessionRecording.Engine
         switch input["engine"] as? String ?? "auto" {
@@ -434,7 +434,7 @@ final class SessionRecordings {
             guard windows.contains(where: { $0["windowId"] as? Int == requested }) else { try fail("wrong_window", "Requested window does not belong to the app") }
             windowId = requested
         } else {
-            guard windows.count == 1, let only = windows.first?["windowId"] as? Int else { try fail("window_required", "Select one exact windowId from desktop_observe") }
+            guard windows.count == 1, let only = windows.first?["windowId"] as? Int else { try fail("window_required", "Select one exact windowId from macos_observe") }
             windowId = only
         }
         try worker.feedback.begin(app: app.localizedName ?? "App", operation: "recording", session: worker.sessionID, pid: app.processIdentifier)

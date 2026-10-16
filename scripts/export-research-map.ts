@@ -71,7 +71,7 @@ const coverage = JSON.parse(
 ) as Coverage[];
 function portable(path: string) {
   // Original snapshot records an absolute checkout; match its stable directory suffix.
-  const marker = "/desktop-use-mcp/";
+  const marker = "/macos-computer-use/";
   return path.includes(marker)
     ? path.slice(path.indexOf(marker) + marker.length)
     : path;

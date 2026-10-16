@@ -34,11 +34,13 @@ type TabInfo = {
 };
 type Options = { emit?: boolean; disableDiffing?: boolean };
 type Vec2 = [number, number];
-const directory = join(homedir(), "Library/Caches/desktop-use-mcp/browsers");
-export const taskId = process.env.DESKTOP_USE_TASK_ID ?? randomUUID();
+const directory = join(homedir(), "Library/Caches/macos-computer-use/browsers");
+export const taskId = process.env.MACOS_COMPUTER_USE_TASK_ID ?? randomUUID();
 export async function endBrowserTask() {
   await Promise.allSettled(
-    (await endpoints()).map((endpoint) => rpc(endpoint, "DesktopUse.endTask")),
+    (await endpoints()).map((endpoint) =>
+      rpc(endpoint, "MacOSComputerUse.endTask"),
+    ),
   );
 }
 const doc =
@@ -82,7 +84,7 @@ function rpc(
       {
         headers: {
           Authorization: `Bearer ${endpoint.token}`,
-          "x-desktop-use-task": taskId,
+          "x-macos-computer-use-task": taskId,
         },
       },
     );
@@ -675,7 +677,7 @@ class BrowserTab {
         page
           .evaluate((hidden) => {
             const cursor = document.querySelector<HTMLElement>(
-              "[data-desktop-use-cursor]",
+              "[data-macos-computer-use-cursor]",
             );
             if (cursor) cursor.style.visibility = hidden ? "hidden" : "";
           }, hidden)
@@ -716,7 +718,7 @@ class BrowserTab {
     });
     if (!object.objectId)
       throw new Error("AX element no longer resolves; observe again.");
-    const key = `__desktop_use_${randomUUID().replaceAll("-", "")}`;
+    const key = `__macos_computer_use_${randomUUID().replaceAll("-", "")}`;
     await cdp.send("Runtime.callFunctionOn", {
       objectId: object.objectId,
       functionDeclaration: "function(key){globalThis[key]=this;}",
@@ -985,7 +987,7 @@ class BrowserTab {
   }
   async markDeliverable() {
     this.permit();
-    await this.control("DesktopUse.markTab", {
+    await this.control("MacOSComputerUse.markTab", {
       tabId: Number(this.id),
       mode: "deliverable",
     });
@@ -996,7 +998,7 @@ class BrowserTab {
   }
   async markHandoff() {
     this.permit();
-    await this.control("DesktopUse.markTab", {
+    await this.control("MacOSComputerUse.markTab", {
       tabId: Number(this.id),
       mode: "handoff",
     });
@@ -1084,7 +1086,7 @@ export class BrowserAPI {
       : await endpoints();
     const result: TabInfo[] = [];
     for (const entry of entries) {
-      const data = await rpc(entry, "DesktopUse.listTabs");
+      const data = await rpc(entry, "MacOSComputerUse.listTabs");
       for (const tab of data.tabs as {
         id: number;
         title?: string;
@@ -1134,14 +1136,14 @@ export class BrowserAPI {
         get: (id: string) => this.getTab(id, { browser: endpoint.id }),
         new: () => this.createBrowserTab(endpoint.id),
         selected: async () => {
-          const result = await control("DesktopUse.selectedTab");
+          const result = await control("MacOSComputerUse.selectedTab");
           return result.id === undefined
             ? undefined
             : this.getTab(String(result.id), { browser: endpoint.id });
         },
       },
       user: {
-        openTabs: async () => (await control("DesktopUse.userTabs")).tabs,
+        openTabs: async () => (await control("MacOSComputerUse.userTabs")).tabs,
         claimTab: (tab: string | { id: string }) =>
           this.getTab(typeof tab === "string" ? tab : tab.id, {
             browser: endpoint.id,
@@ -1167,13 +1169,14 @@ export class BrowserAPI {
           (from !== undefined && to !== undefined && from > to)
         )
           throw new TypeError("Invalid history date range");
-        return (await control("DesktopUse.history", { ...options, from, to }))
-          .entries;
+        return (
+          await control("MacOSComputerUse.history", { ...options, from, to })
+        ).entries;
       },
       nameSession: async (name: string) => {
         if (typeof name !== "string" || !name.trim() || name.length > 100)
           throw new TypeError("Session name must contain 1 to 100 characters");
-        await control("DesktopUse.nameSession", { name });
+        await control("MacOSComputerUse.nameSession", { name });
       },
       capabilities: capabilities({
         viewport: {
@@ -1182,8 +1185,8 @@ export class BrowserAPI {
             documentation: async () =>
               "set({width,height}) applies to this task's claimed tabs; reset() clears the override. New claims inherit the override.",
             set: (size: { width: number; height: number }) =>
-              control("DesktopUse.viewport", { ...size }),
-            reset: () => control("DesktopUse.viewport", { reset: true }),
+              control("MacOSComputerUse.viewport", { ...size }),
+            reset: () => control("MacOSComputerUse.viewport", { reset: true }),
           },
         },
         visibility: {
@@ -1193,9 +1196,9 @@ export class BrowserAPI {
             documentation: async () =>
               "get() returns whether any normal window is visible; set(boolean) minimizes or restores the browser's windows.",
             get: async () =>
-              (await control("DesktopUse.visibility", {})).visible,
+              (await control("MacOSComputerUse.visibility", {})).visible,
             set: (visible: boolean) =>
-              control("DesktopUse.visibility", { visible }),
+              control("MacOSComputerUse.visibility", { visible }),
           },
         },
       }),
@@ -1257,7 +1260,7 @@ export class BrowserAPI {
       {
         headers: {
           Authorization: `Bearer ${endpoint.token}`,
-          "x-desktop-use-task": taskId,
+          "x-macos-computer-use-task": taskId,
         },
         noDefaults: true,
         timeout: 15000,
@@ -1271,7 +1274,7 @@ export class BrowserAPI {
       send: (method: string, params: Record<string, unknown> = {}) =>
         rpc(
           endpoint,
-          "DesktopUse.command",
+          "MacOSComputerUse.command",
           { tabId: Number(info.id), method, params },
           info.id,
         ),
@@ -1286,7 +1289,7 @@ export class BrowserAPI {
     const endpoint = await this.endpoint(id);
     // Checked before the tab exists: a refusal after opening it would leave a side effect.
     this.permit();
-    const result = await rpc(endpoint, "DesktopUse.openTab", {
+    const result = await rpc(endpoint, "MacOSComputerUse.openTab", {
       url,
       ...options,
     });

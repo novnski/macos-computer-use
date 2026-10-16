@@ -1,6 +1,6 @@
 # Agent Desk and escape guard
 
-The Agent Desk is a private virtual display, "Desktop Use Agent Desk", that holds the
+The Agent Desk is a private virtual display, "macOS Computer Use Agent Desk", that holds the
 agent's target windows. The user never looks at it, so the agent's windows do not
 appear on the user's screens, and the system still treats them as visible: Chromium
 does not throttle them as occluded and ScreenCaptureKit still captures them. The
@@ -120,7 +120,7 @@ Each item lists the failure and the required behaviour. Codes follow
 
 ## Contract
 
-`desktop_agent_desk { action }`:
+`macos_agent_desk { action }`:
 
 - `status` reports capability (classes and selectors present, last creation result),
   the display (ID, bounds, pixels, scale, contact), managed windows, journal and the
@@ -133,7 +133,7 @@ Each item lists the failure and the required behaviour. Codes follow
 - `disable { force? }` releases this session's windows and destroys the desk when no
   session still uses it.
 
-`desktop_start_app { app, onAgentDesk: true }` requires an enabled desk. It launches
+`macos_start_app { app, onAgentDesk: true }` requires an enabled desk. It launches
 without activation, moves the app's windows to the desk as they appear and guards
 the app. Guard events are delivered in the next successful native result of each
 session that uses the target, under `agentDeskEvents`.
@@ -156,13 +156,13 @@ Run under the shared suite lock, one display cycle per run:
 
 ```sh
 bun run build
-lockf -t 5400 -k ~/Library/Caches/desktop-use-mcp/e2e-suite.lock bun e2e/agent-desk.ts
-lockf -t 5400 -k ~/Library/Caches/desktop-use-mcp/e2e-suite.lock bun e2e/agent-desk.ts crash
+lockf -t 5400 -k ~/Library/Caches/macos-computer-use/e2e-suite.lock bun e2e/agent-desk.ts
+lockf -t 5400 -k ~/Library/Caches/macos-computer-use/e2e-suite.lock bun e2e/agent-desk.ts crash
 ```
 
 The self-activation step steals the user's focus by design, so it runs only with
-`DESKTOP_USE_E2E_FOREGROUND=1` and is recorded as skipped otherwise. Fixtures launch
-in the background (`open -g -n`, or `desktop_start_app` without activation), and the
+`MACOS_COMPUTER_USE_E2E_FOREGROUND=1` and is recorded as skipped otherwise. Fixtures launch
+in the background (`open -g -n`, or `macos_start_app` without activation), and the
 suite fails if the frontmost app differs before and after it.
 
 The E2E launches the signed build from the stable `stageTestWorker` path (one Screen

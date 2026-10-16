@@ -22,7 +22,7 @@ enum Waits {
     /// Waits in progress on any client; an app-less wait registers no Feedback task.
     static var activeCount: Int { lock.lock(); defer { lock.unlock() }; return waiters.count }
 
-    /// Live wait resources across every client of this worker, for leak checks in desktop_feedback.
+    /// Live wait resources across every client of this worker, for leak checks in macos_feedback.
     static func status(session: String) -> [String: Any] {
         lock.lock(); defer { lock.unlock() }
         var result: [String: Any] = ["active": waiters.count, "sessionActive": waiters.values.filter { $0.session == session }.count, "totals": totals]
@@ -650,7 +650,7 @@ final class Waiter {
             guard let text = given as? String, !text.isEmpty, text.count <= 100 else { try fail("invalid_condition", "waitId must be a short string") }
             id = text
         } else { id = UUID().uuidString }
-        queue = DispatchQueue(label: "desktop-use.wait.\(id)")
+        queue = DispatchQueue(label: "macos-computer-use.wait.\(id)")
         mode = input["mode"] as? String ?? "any"
         guard ["any", "all"].contains(mode) else { try fail("invalid_condition", "mode must be any or all") }
         let timeoutMs = input["timeoutMs"] as? Double ?? 10000
@@ -799,7 +799,7 @@ final class Waiter {
             if worker.feedback.paused { throw Failure(code: "operator_paused", message: Waits.pausedMessage) }
             if needsAX { try worker.requireAX() }
             if needsScreen && !CGPreflightScreenCaptureAccess() {
-                throw Failure(code: "screen_recording_permission_required", message: "visualSettle needs Screen Recording permission for Desktop Use Worker.")
+                throw Failure(code: "screen_recording_permission_required", message: "visualSettle needs Screen Recording permission for macOS Computer Use Worker.")
             }
             if let identity = identity {
                 let app = try worker.resolve(identity)
@@ -1228,13 +1228,13 @@ final class Waiter {
         }
         guard let row = rows.first(where: { ($0[kCGWindowIsOnscreen as String] as? Bool) == true && (bounds($0).map { $0.width >= 50 && $0.height >= 50 } ?? false) }),
               let id = row[kCGWindowNumber as String] as? Int else {
-            try fail("visual_settle_unavailable", "The target app has no on-screen window to watch; pass windowId from desktop_observe")
+            try fail("visual_settle_unavailable", "The target app has no on-screen window to watch; pass windowId from macos_observe")
         }
         return id
     }
 
     /// Waits (within the deadline) for the intervention quiet period, then reads state through the
-    /// same native observe as desktop_observe, so the token follows the normal fresh-state rules.
+    /// same native observe as macos_observe, so the token follows the normal fresh-state rules.
     private func finalObservation(pid: pid_t, deadline: Date) throws -> [String: Any] {
         let owner = session
         for _ in 0..<3 {

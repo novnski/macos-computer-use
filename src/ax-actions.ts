@@ -41,10 +41,10 @@ export function registerAxActionTools(
   const { invoke, outputSchema, app, observationId, elementId, mutation } =
     context;
   server.registerTool(
-    "desktop_scroll_to",
+    "macos_scroll_to",
     {
       title: "Scroll precisely through Accessibility",
-      description: `${context.actionDescription} Accessibility scrolling without wheel events, activation or pointer movement. mode "reveal" scrolls the minimum needed to show elementId; "position" sets the enclosing scroll area's scroll bars to exact fractions (0 = top/left, 1 = bottom/right); "page" moves by one visible extent per page. Returns the scroll bar values and visible rectangle before and after. Use desktop_scroll for apps without accessible scroll areas (approximate).`,
+      description: `${context.actionDescription} Accessibility scrolling without wheel events, activation or pointer movement. mode "reveal" scrolls the minimum needed to show elementId; "position" sets the enclosing scroll area's scroll bars to exact fractions (0 = top/left, 1 = bottom/right); "page" moves by one visible extent per page. Returns the scroll bar values and visible rectangle before and after. Use macos_scroll for apps without accessible scroll areas (approximate).`,
       inputSchema: z
         .object({
           observationId,
@@ -82,7 +82,7 @@ export function registerAxActionTools(
       }),
   );
   server.registerTool(
-    "desktop_menu",
+    "macos_menu",
     {
       title: "List or invoke app menu commands",
       description:
@@ -101,7 +101,7 @@ export function registerAxActionTools(
           limit: z.number().int().min(1).max(2000).optional(),
           observationId: observationId
             .optional()
-            .describe("invoke: fresh desktop_observe ID for the app."),
+            .describe("invoke: fresh macos_observe ID for the app."),
           path: z
             .array(z.string().min(1).max(300))
             .min(1)

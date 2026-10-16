@@ -2,7 +2,7 @@
 
 ## Setup window
 
-Opening Desktop Use Worker directly, choosing **Permissions and setup…** in the menu bar, or a client's
+Opening macOS Computer Use Worker directly, choosing **Permissions and setup…** in the menu bar, or a client's
 `request_permissions` shows one window with three pages. Accessibility and the stored Screen Recording
 grant are read live. Capture readiness also uses the last real ScreenCaptureKit outcome, with a bounded
 check when appropriate; opening Settings or dragging the app never counts as a grant.
@@ -28,7 +28,7 @@ Per-permission states:
 - **Not turned on yet** — you came back without a grant. **Open Settings** tries again; the drag icon and
   **Show in Finder** remain for an app missing from the list.
 - Screen Recording **Not active yet** — macOS applies a new Screen Recording grant after the app
-  reopens, and no public API reads the switch itself. **Reopen App** quits and reopens Desktop Use
+  reopens, and no public API reads the switch itself. **Reopen App** quits and reopens macOS Computer Use
   Worker; it is disabled while computer use has active tasks.
 
 ### Screen Recording confirmation
@@ -59,7 +59,7 @@ from exited helpers are skipped by process ID.
 
 The menu-bar item appears while computer use is active or paused.
 
-- Header: Desktop Use with the current state (working in an app, number of active tasks, paused, or
+- Header: macOS Computer Use with the current state (working in an app, number of active tasks, paused, or
   stopped).
 - **In use**: one row per app or browser with its real icon and live activity ("Typing… · 2 tasks").
   Each row's submenu has **Stop using <App>**. Rows are drawn as views because macOS 27 does not draw
@@ -74,10 +74,10 @@ The menu-bar item appears while computer use is active or paused.
 - **Stop all computer use** ends every task and stays paused until **Resume computer use**.
 - An app that quits leaves the list.
 
-`desktop_feedback` (`feedback` on the native socket) returns `targets`, `stoppedTargets` and the live
+`macos_feedback` (`feedback` on the native socket) returns `targets`, `stoppedTargets` and the live
 `menu` for verification.
 
-`desktop_permissions` (`permissions`) keeps `screenRecording` as the raw stored grant and adds
+`macos_permissions` (`permissions`) keeps `screenRecording` as the raw stored grant and adds
 `screenCapture` (`state`: `unknown`, `ok` or `declined`; `lastOutcome`: `ok`, `declined`, `timeout` or
 `error`; `checking`, `checkedAt`, `declinedSince`, `detail`) and `screenRecordingUsable`, which is true
 only when the grant is present and the last recorded capture or check succeeded. A plain read never calls
@@ -86,7 +86,7 @@ ScreenCaptureKit; `{"recheckScreenCapture": true}` on the native socket runs the
 ## Chrome page
 
 The extension popup and options page show one specific state from the background connection: checking,
-connecting, **Connected to your Mac**, Desktop Use isn't installed (native host missing, with install
+connecting, **Connected to your Mac**, macOS Computer Use isn't installed (native host missing, with install
 steps), this copy isn't allowed (extension ID not accepted by the host), disconnected (reconnects
 automatically), and extension restarting. **Retry connection** shows progress, cannot be pressed twice,
 and reports "No answer yet" if no result arrives within 10 seconds; any connecting state is bounded the

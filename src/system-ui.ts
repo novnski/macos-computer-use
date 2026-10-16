@@ -36,7 +36,7 @@ const path = z
 
 export function registerSystemUITools(server: McpServer, invoke: Invoke) {
   server.registerTool(
-    "desktop_menu_extras",
+    "macos_menu_extras",
     {
       title: "Menu-bar status items",
       description:
@@ -74,7 +74,7 @@ export function registerSystemUITools(server: McpServer, invoke: Invoke) {
     (args) => invoke("menu_extras", args),
   );
   server.registerTool(
-    "desktop_notifications",
+    "macos_notifications",
     {
       title: "Read notification banners",
       description:
@@ -88,7 +88,7 @@ export function registerSystemUITools(server: McpServer, invoke: Invoke) {
     (args) => invoke("notifications", args),
   );
   server.registerTool(
-    "desktop_dock",
+    "macos_dock",
     {
       title: "Read Dock items",
       description:

@@ -344,7 +344,7 @@ extension Worker {
             // Opening the menu starts menu tracking, which takes the user's keyboard and pointer input:
             // the user's foreground policy decides. The attached_menu route presses without opening.
             var input = input
-            // Desktop Use's own item is refused by actOnMenuExtra with a precise error; no policy check.
+            // macOS Computer Use's own item is refused by actOnMenuExtra with a precise error; no policy check.
             let listed = (input["listId"] as? String).flatMap { SystemUI.lists[$0] }.flatMap { list in (input["itemId"] as? String).flatMap { list.items[$0] } }
             if listed?.isSelf == true { return try actOnMenuExtra(input, operation: operation) }
             if operation == "select", input["route"] == nil {
@@ -367,10 +367,10 @@ extension Worker {
         let top = NSScreen.screens.first?.frame.maxY ?? 0
         let frame = CGRect(x: cocoa.minX, y: top - cocoa.maxY, width: cocoa.width, height: cocoa.height)
         let app = NSRunningApplication.current
-        let owner: [String: Any] = ["pid": Int(getpid()), "bundleId": app.bundleIdentifier ?? "", "name": app.localizedName ?? "Desktop Use Worker", "kind": "accessory"]
+        let owner: [String: Any] = ["pid": Int(getpid()), "bundleId": app.bundleIdentifier ?? "", "name": app.localizedName ?? "macOS Computer Use Worker", "kind": "accessory"]
         let title = button.title
         let description = button.accessibilityLabel() ?? ""
-        let row: [String: Any] = ["owner": owner, "role": kAXMenuBarItemRole, "subrole": "AXMenuExtra", "title": title, "description": description, "help": button.toolTip ?? "", "identifier": "", "value": "", "enabled": true, "actions": [], "hasAttachedMenu": feedback.item.menu != nil, "visible": SystemUI.onScreen(frame), "display": SystemUI.displayValue(frame), "frame": rectJSON(frame), "isDesktopUse": true]
+        let row: [String: Any] = ["owner": owner, "role": kAXMenuBarItemRole, "subrole": "AXMenuExtra", "title": title, "description": description, "help": button.toolTip ?? "", "identifier": "", "value": "", "enabled": true, "actions": [], "hasAttachedMenu": feedback.item.menu != nil, "visible": SystemUI.onScreen(frame), "display": SystemUI.displayValue(frame), "frame": rectJSON(frame), "isMacOSComputerUse": true]
         let ref = SystemUI.ExtraRef(element: AXUIElementCreateApplication(getpid()), pid: getpid(), bundle: app.bundleIdentifier ?? "", launchDate: app.launchDate, role: kAXMenuBarItemRole, title: title, description: description, identifier: "", actions: [], isSelf: true)
         return SystemUI.Scanned(element: ref.element, json: row, ref: ref)
     }
@@ -440,12 +440,12 @@ extension Worker {
             let listId = try string(input, "listId")
             let itemId = try string(input, "itemId")
             guard let list = SystemUI.lists[listId], list.session == sessionID, Date().timeIntervalSince(list.created) <= SystemUI.listLifetime else {
-                try fail("stale_observation", "Menu-extra list expired, consumed, or belongs to another session. Call desktop_menu_extras with operation list again.")
+                try fail("stale_observation", "Menu-extra list expired, consumed, or belongs to another session. Call macos_menu_extras with operation list again.")
             }
             // Any attempted action consumes the list, including an uncertain one.
             SystemUI.lists.removeValue(forKey: listId)
             guard let ref = list.items[itemId] else { try fail("unknown_element", "Item is not in this menu-extra list") }
-            guard !ref.isSelf else { try fail("self_target_refused", "Desktop Use's own status item is controlled by the user, not through this tool") }
+            guard !ref.isSelf else { try fail("self_target_refused", "macOS Computer Use's own status item is controlled by the user, not through this tool") }
             guard let app = runningApplication(ref.pid), !app.isTerminated else { try fail("app_terminated", "The status item's owner process no longer exists") }
             guard (app.bundleIdentifier ?? "") == ref.bundle, app.launchDate == ref.launchDate else { try fail("app_changed", "Process \(ref.pid) is no longer the listed owner \(ref.bundle). List again.") }
             AXUIElementSetMessagingTimeout(ref.element, 0.5)

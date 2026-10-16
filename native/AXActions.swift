@@ -209,7 +209,7 @@ extension Worker {
         return ["scroll": result.merging(["mode": mode]) { current, _ in current }]
     }
     func requireScrollArea(_ element: AXUIElement) throws -> (AXUIElement, AXScrollGeometry) {
-        guard let area = enclosingScrollArea(element) else { try fail("not_scrollable", "The element is not a scroll area and is not inside one. Wheel scrolling (desktop_scroll) remains available but is approximate.") }
+        guard let area = enclosingScrollArea(element) else { try fail("not_scrollable", "The element is not a scroll area and is not inside one. Wheel scrolling (macos_scroll) remains available but is approximate.") }
         guard let geometry = scrollGeometry(area) else { try fail("scroll_geometry_unavailable", "The scroll area does not report its frame") }
         return (area, geometry)
     }
@@ -314,7 +314,7 @@ extension Worker {
                     try fail("page_direction_inverted", "\(action) moved the view \(towardEnd ? "toward the start" : "toward the end") instead (page \(page) of \(pages), scroll bar \(AXActionSupport.round(step)) of its range). The position changed; observe again, and prefer strategy scroll_bar.")
                 }
             }
-        default: try fail("scroll_bar_unavailable", "The scroll area exposes neither a settable scroll bar with document size nor \(action). Wheel scrolling (desktop_scroll) remains available but is approximate.")
+        default: try fail("scroll_bar_unavailable", "The scroll area exposes neither a settable scroll bar with document size nor \(action). Wheel scrolling (macos_scroll) remains available but is approximate.")
         }
         let movedBy = ((vertical ? current.vertical.value : current.horizontal.value) ?? 0) - (axis.value ?? 0)
         let delta = vertical ? (current.vertical.offset ?? 0) - (before.vertical.offset ?? 0) : (current.horizontal.offset ?? 0) - (before.horizontal.offset ?? 0)
@@ -487,7 +487,7 @@ extension Worker {
         func pick(_ candidates: [AXUIElement], _ segment: String) throws -> AXUIElement {
             let wanted = AXActionSupport.normalized(segment)
             let matches = candidates.filter { AXActionSupport.normalized(textAttribute($0, kAXTitleAttribute)) == wanted }
-            guard !matches.isEmpty else { try fail("menu_item_not_found", "No menu item titled \"\(segment)\"; list the menus again with desktop_menu") }
+            guard !matches.isEmpty else { try fail("menu_item_not_found", "No menu item titled \"\(segment)\"; list the menus again with macos_menu") }
             guard matches.count == 1 else { try fail("ambiguous_menu_item", "\(matches.count) menu items are titled \"\(segment)\" at the same level") }
             return matches[0]
         }

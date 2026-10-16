@@ -10,21 +10,22 @@ import { setTimeout as sleep } from "node:timers/promises";
  * Recording "bypass the system private window picker" confirmation, and macOS (replayd logs
  * "user acknowledgement refused") drops the user's answer once the asking process has exited.
  * E2E suites run one at a time and copy this checkout's signed build to one stable per-user path,
- * so a single identity holds the answer for all of them. An explicit DESKTOP_USE_APP_PATH still
+ * so a single identity holds the answer for all of them. An explicit MACOS_COMPUTER_USE_APP_PATH still
  * wins, for example to test the installed app.
  */
 export async function stageTestWorker(root: string): Promise<string> {
-  if (process.env.DESKTOP_USE_APP_PATH) return process.env.DESKTOP_USE_APP_PATH;
-  const source = resolve(root, "build/Desktop Use Worker.app");
+  if (process.env.MACOS_COMPUTER_USE_APP_PATH)
+    return process.env.MACOS_COMPUTER_USE_APP_PATH;
+  const source = resolve(root, "build/macOS Computer Use Worker.app");
   if (!existsSync(source))
     throw new Error(`Run bun run build first. Missing ${source}`);
   const directory =
-    process.env.DESKTOP_USE_TEST_WORKER_DIR ??
+    process.env.MACOS_COMPUTER_USE_TEST_WORKER_DIR ??
     resolve(
       homedir(),
-      "Library/Application Support/desktop-use-mcp/test-worker",
+      "Library/Application Support/macos-computer-use/test-worker",
     );
-  const destination = resolve(directory, "Desktop Use Worker.app");
+  const destination = resolve(directory, "macOS Computer Use Worker.app");
   const incoming = resolve(directory, `incoming-${process.pid}.app`);
   const previous = resolve(directory, `previous-${process.pid}.app`);
   await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -44,7 +45,7 @@ export async function stageTestWorker(root: string): Promise<string> {
     throw error;
   }
   await rm(previous, { recursive: true, force: true });
-  process.env.DESKTOP_USE_APP_PATH = destination;
+  process.env.MACOS_COMPUTER_USE_APP_PATH = destination;
   return destination;
 }
 
@@ -102,7 +103,7 @@ export async function removeStoppedSocket(
  * is left alone. Never launches a worker.
  */
 async function retireStagedWorkers(destination: string): Promise<void> {
-  const executable = `${destination}/Contents/MacOS/desktop-use-worker --daemon `;
+  const executable = `${destination}/Contents/MacOS/macos-computer-use-worker --daemon `;
   const listing = execFileSync("ps", ["-axo", "command="], {
     encoding: "utf8",
   });

@@ -32,13 +32,13 @@ for (const path of [
   resolve(dir, "profile/NativeMessagingHosts"),
 ])
   await mkdir(path, { recursive: true });
-process.env.DESKTOP_USE_APP_PATH = await stageTestWorker(root);
-process.env.DESKTOP_USE_SOCKET_PATH = resolve(
+process.env.MACOS_COMPUTER_USE_APP_PATH = await stageTestWorker(root);
+process.env.MACOS_COMPUTER_USE_SOCKET_PATH = resolve(
   root,
   `build/t-${process.pid}.sock`,
 );
-process.env.DESKTOP_USE_WORKER_MODE = "daemon";
-process.env.DESKTOP_USE_ARTIFACT_DIR = downloads;
+process.env.MACOS_COMPUTER_USE_WORKER_MODE = "daemon";
+process.env.MACOS_COMPUTER_USE_ARTIFACT_DIR = downloads;
 const { NativeWorker } = await import("../src/native.js");
 const control = new NativeWorker();
 const records: { step: string; value?: unknown }[] = [];
@@ -195,7 +195,7 @@ const manifest = JSON.parse(
   await readFile(
     resolve(
       homedir(),
-      "Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.novnski.desktop_use.json",
+      "Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.novnski.macos_computer_use.json",
     ),
     "utf8",
   ),
@@ -205,11 +205,14 @@ const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 const launcher = resolve(dir, "host");
 await writeFile(
   launcher,
-  `#!/bin/sh\nexport DESKTOP_USE_SOCKET_PATH=${quote(process.env.DESKTOP_USE_SOCKET_PATH)}\nexport DESKTOP_USE_APP_PATH=${quote(process.env.DESKTOP_USE_APP_PATH)}\nexec ${quote(process.execPath)} ${quote(resolve(root, "dist/browser-host.js"))} "$@"\n`,
+  `#!/bin/sh\nexport MACOS_COMPUTER_USE_SOCKET_PATH=${quote(process.env.MACOS_COMPUTER_USE_SOCKET_PATH)}\nexport MACOS_COMPUTER_USE_APP_PATH=${quote(process.env.MACOS_COMPUTER_USE_APP_PATH)}\nexec ${quote(process.execPath)} ${quote(resolve(root, "dist/browser-host.js"))} "$@"\n`,
 );
 await chmod(launcher, 0o700);
 await writeFile(
-  resolve(dir, "profile/NativeMessagingHosts/dev.novnski.desktop_use.json"),
+  resolve(
+    dir,
+    "profile/NativeMessagingHosts/dev.novnski.macos_computer_use.json",
+  ),
   JSON.stringify({ ...manifest, path: launcher }),
 );
 await writeFile(

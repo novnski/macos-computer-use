@@ -126,7 +126,7 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let panel = CursorPanel(contentRect: NSRect(x: 0, y: 0, width: 54, height: 54), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     private let drawing = CursorDrawing(frame: NSRect(x: 0, y: 0, width: 54, height: 54))
-    private let header = NSMenuItem(title: "Desktop Use", action: nil, keyEquivalent: "")
+    private let header = NSMenuItem(title: "macOS Computer Use", action: nil, keyEquivalent: "")
     private let headerView = MenuRowView(height: 48, iconSize: 30, selectable: false, submenu: false, bold: true)
     // e2e/browser.ts presses these exact titles through Accessibility.
     private let pauseItem = NSMenuItem(title: "Pause computer use", action: #selector(togglePause), keyEquivalent: "")
@@ -174,7 +174,7 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
         menu.delegate = self
         header.isEnabled = false
         headerView.icon.image = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
-        headerView.title.stringValue = "Desktop Use"
+        headerView.title.stringValue = "macOS Computer Use"
         header.view = headerView
         menu.addItem(header)
         menu.addItem(.separator())
@@ -192,7 +192,7 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
         menu.addItem(setup)
         menu.addItem(ForegroundPolicy.shared.makeMenuItem())
         item.menu = menu
-        item.button?.setAccessibilityTitle("Desktop Use")
+        item.button?.setAccessibilityTitle("macOS Computer Use")
         item.isVisible = false
         terminationObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { [weak self] note in
             guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
@@ -242,11 +242,11 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
     /// (turn_ended, client exit or Stop), and while paused.
     private func updateVisibility() {
         item.isVisible = paused || drawing.busy || !activeSessions.isEmpty
-        let image = NSImage(systemSymbolName: paused ? "pause.circle" : "cursorarrow.rays", accessibilityDescription: paused ? "Desktop Use paused" : "Desktop Use active")
+        let image = NSImage(systemSymbolName: paused ? "pause.circle" : "cursorarrow.rays", accessibilityDescription: paused ? "macOS Computer Use paused" : "macOS Computer Use active")
         image?.isTemplate = true
         item.button?.image = image
         item.button?.appearsDisabled = paused
-        item.button?.toolTip = "Desktop Use — \(headerStatus())"
+        item.button?.toolTip = "macOS Computer Use — \(headerStatus())"
     }
     @objc private func togglePause() {
         paused.toggle()
@@ -489,7 +489,7 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
             dynamicItems = items
             renderedStructure = structure
         }
-        text(header, "Desktop Use", headerStatus())
+        text(header, "macOS Computer Use", headerStatus())
         headerView.subtitle.stringValue = headerStatus()
         pauseItem.title = paused ? "Resume computer use" : "Pause computer use"
         pauseItem.image = symbol(paused ? "play.fill" : "pause.fill")

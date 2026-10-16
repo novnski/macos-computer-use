@@ -66,7 +66,7 @@ The runtime suite passed 39 records in
 suite passed in `artifacts/browser-2026-10-16T11-21-09-470Z/result.json`, including
 all six execution/callback guard groups, actual Pause/Resume, native-host crash,
 reconnection and reuse of an existing tab binding. That suite now also defaults
-to headless mode and an isolated native worker; `DESKTOP_USE_E2E_HEADED=1` opts
+to headless mode and an isolated native worker; `MACOS_COMPUTER_USE_E2E_HEADED=1` opts
 into its visible browser. Neither suite pauses the user's normal worker.
 
 Earlier failed runs are retained as diagnostic evidence: 1792147736349 records
@@ -239,7 +239,7 @@ leave `CGPreflightScreenCaptureAccess()` true while refusing ScreenCaptureKit wi
 returns `screen_recording_consent_required`; setup distinguishes checking,
 declined, unconfirmed and confirmed capture. It disables completion for the
 unconfirmed/declined states and does not automatically retry a known refusal.
-Plain `desktop_permissions` reads remain passive; metadata separates the stored
+Plain `macos_permissions` reads remain passive; metadata separates the stored
 grant from `screenCapture` state and `screenRecordingUsable`. An explicit bounded
 recheck takes a discarded 2×2-pixel screenshot, with audio disabled. Listing
 shareable windows alone was insufficient to prove capture permission.
@@ -297,7 +297,7 @@ as failed evidence. Build, TypeScript/Biome and metadata-map validation passed.
 The reference `tinysky_alt/bind_mac_app.js` reads one `get_app_state` result for
 `getAXStateAndScreenshot`. The independent implementation now sends one
 `observe_with_screenshot` native request from both that method and `getScreenshot`.
-Direct MCP clients use `desktop_observe({includeScreenshot:true, windowId?})`.
+Direct MCP clients use `macos_observe({includeScreenshot:true, windowId?})`.
 
 `native/Observation.swift` pins the app/window, starts its sharing indicator,
 subscribes to supported accessibility notifications, and compares complete AX

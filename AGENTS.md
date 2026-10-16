@@ -1,4 +1,4 @@
-# Desktop Use MCP
+# macOS Computer Use MCP
 
 Independent macOS computer-use server. Never depend on Codex, ChatGPT, Luna,
 their binaries, private sockets, credentials, or JavaScript packages at runtime.

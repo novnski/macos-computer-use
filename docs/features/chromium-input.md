@@ -113,7 +113,7 @@ Only verified on this Mac. Nothing here has been run on macOS 14, 15 or 26.
 `dlsym` resolves `CGEventPostToPid` and `SLEventPostToPid` to the same address
 (0x197278a2c in this boot), and `CGEventSetWindowLocation` is likewise
 `SLEventSetWindowLocation`. The worker reports this as
-`desktop_permissions.pointerInput.skylight.aliasesCGEventPostToPid: true`. So "pid vs
+`macos_permissions.pointerInput.skylight.aliasesCGEventPostToPid: true`. So "pid vs
 SkyLight" cannot differ on 27.0.1. Cua's report (Chromium drops `postToPid`) either
 applies to releases where the two functions differ, or to events built without the
 fields this worker already sets (subtype 3, click state, window-under-pointer ids,
@@ -137,7 +137,7 @@ Artifacts:
   every failure is explained below.
 
 These three runs predate the no-activation rule. They placed targets with
-`desktop_activate_app` on the test apps, and the other-Space column put a fixture window
+`macos_activate_app` on the test apps, and the other-Space column put a fixture window
 in full screen. The current suite no longer does either; see "Current suite".
 
 Cells: `pass` means delivered, correct meaning, frontmost app, hardware pointer and
@@ -203,7 +203,7 @@ Findings:
 - **Missing SkyLight symbol.** An explicit `skylight`/`skylight_primer` request fails with
   `skylight_unavailable` before any input. `auto` falls back to `pid` and says so in the
   action result (`pointer.fallback: "skylight_unavailable"`). The capability is reported
-  in `desktop_permissions.pointerInput`.
+  in `macos_permissions.pointerInput`.
 - Every pointer action result includes `pointer` (route, app kind, whether ⌘ was applied,
   whether the primer was sent).
 - A scroll sent to a Chromium app whose windows are all off the current Space returns
@@ -221,7 +221,7 @@ The user keeps working while it runs, so it follows `e2e/focus-guard.ts`:
 - **Displays.** The worker is staged by `stageTestWorker`. Test windows go only on a
   display that does not contain the pointer (`NSEvent.mouseLocation`). With no such
   display of at least 1360×840, the run is `blocked`.
-- **Chromium column needs `DESKTOP_USE_E2E_FOREGROUND=1`.** Chrome for Testing took the
+- **Chromium column needs `MACOS_COMPUTER_USE_E2E_FOREGROUND=1`.** Chrome for Testing took the
   foreground from the user's app when launched with `open -g -n` and a startup window
   (`artifacts/chromium-input-2026-10-16T13-06-48-362Z`, failed at the launch assertion).
   Chrome activates itself when it shows a browser window, and native pointer input
@@ -230,12 +230,12 @@ The user keeps working while it runs, so it follows `e2e/focus-guard.ts`:
   (`newWindow`, `background`) and `Browser.setWindowBounds`. Whether that window also
   takes the foreground is not verified. The Chromium evidence is the matrix above.
 - **Other skips.** Foreground cases, and the ⌘-click Chrome link case (measured to
-  activate Chrome), also need `DESKTOP_USE_E2E_FOREGROUND=1`. Otherwise they are
+  activate Chrome), also need `MACOS_COMPUTER_USE_E2E_FOREGROUND=1`. Otherwise they are
   recorded as skipped.
 - **AppKit target window.** The target fixture is shown at launch as its app's key
   window (`makeKeyAndOrderFront`, no activation). With only `orderFront`, AX listed no
   windows for this never-active app (`kAXWindows` empty, main window -25212), so
-  `desktop_observe` saw no controls.
+  `macos_observe` saw no controls.
 - **Cover window.** The cover window for occlusion uses `orderFrontRegardless` (no activation).
 - **Addressing.** Chrome's PID comes from CDP `SystemInfo.getProcessInfo`, and targets
   are always addressed by PID.
@@ -262,7 +262,7 @@ with the same counts.
 - macOS 14.2–26, Intel, and any real Electron app. The bundle detection covers Electron,
   but no Electron fixture was run.
 - Whether `SLEventPostToPid` differs from `CGEventPostToPid` on older releases.
-- The Chromium column under the focus-guard rules, which needs `DESKTOP_USE_E2E_FOREGROUND=1`.
+- The Chromium column under the focus-guard rules, which needs `MACOS_COMPUTER_USE_E2E_FOREGROUND=1`.
   This includes whether Chrome's CDP-created background window takes the foreground.
 - The `chromium_window_hidden` warning path under the current no-full-screen suite.
 - The z-order raise check against an on-screen target.

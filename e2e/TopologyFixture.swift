@@ -2,7 +2,7 @@
 //   <state.json>               bundle ...fixture.topology: several windows (identical twins,
 //                              non-resizable, min/max constrained, closable, full-screen capable)
 //   <state.json>               bundle ...fixture.topology.front: one window, made frontmost only in foreground mode
-//   (no arguments)             bundle ...fixture.topology.placement, launched by desktop_start_app:
+//   (no arguments)             bundle ...fixture.topology.placement, launched by macos_start_app:
 //                              state path from Resources/state-path.txt; two windows at launch, a
 //                              third after 2 s, and one more per "open" command
 //   --snapshot                 print an independent CGWindowList/NSScreen/frontmost snapshot

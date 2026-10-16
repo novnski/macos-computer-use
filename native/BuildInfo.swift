@@ -1,6 +1,6 @@
 import Foundation
 
-/// `desktop-use-worker --version`: a harmless CLI path (no app, windows, sockets or permission
+/// `macos-computer-use-worker --version`: a harmless CLI path (no app, windows, sockets or permission
 /// checks) used to smoke-run each slice of a universal build, including x86_64 under Rosetta.
 enum BuildInfo {
     static var architecture: String {

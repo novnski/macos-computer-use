@@ -1,5 +1,5 @@
 {
-  "name": "desktop-use-mcp",
+  "name": "macos-computer-use",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -14,7 +14,7 @@
     "install:browser": "bun scripts/install-browser.ts",
     "install:local": "bun scripts/install.ts && bun scripts/install-browser.ts",
     "e2e:runtime": "bun e2e/runtime.ts",
-    "e2e:native": "DESKTOP_USE_WORKER_MODE=daemon bun e2e/run.ts",
+    "e2e:native": "MACOS_COMPUTER_USE_WORKER_MODE=daemon bun e2e/run.ts",
     "e2e:lifecycle": "bun e2e/lifecycle.ts",
     "e2e:agent-desk": "bun e2e/agent-desk.ts",
     "e2e:waits": "bun e2e/waits.ts",

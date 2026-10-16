@@ -120,7 +120,7 @@ final class InterventionMonitor {
             try fail("user_interaction_active", "External input interrupted this app. Wait at least \(Int(ceil(target.remaining * 1000))) ms, then explicitly read its state before acting.")
         }
         guard target.token == token, target.owners[owner] == target.generation else {
-            try fail("user_intervention_requires_observation", "External input invalidated this session's observation. Call getAXState, getScreenshot, or desktop_observe before deciding on another action; do not replay the interrupted action.")
+            try fail("user_intervention_requires_observation", "External input invalidated this session's observation. Call getAXState, getScreenshot, or macos_observe before deciding on another action; do not replay the interrupted action.")
         }
     }
     func release(owner: String, pid: pid_t? = nil) {

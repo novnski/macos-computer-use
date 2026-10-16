@@ -1,12 +1,12 @@
 import AppKit
 import IOKit
 
-/// The user's foreground policy: whether Desktop Use may bring an app to the front or act in the
-/// user's foreground (desktop_activate_app, foreground paste and shortcuts, foreground leases).
+/// The user's foreground policy: whether macOS Computer Use may bring an app to the front or act in the
+/// user's foreground (macos_activate_app, foreground paste and shortcuts, foreground leases).
 ///
 /// - never (default): refused with `foreground_blocked_by_policy`; nothing is activated or sent.
 /// - when_idle: allowed only after `idleSeconds` (default 30) without input, and the user's
-///   foreground is restored afterwards (a lease restores at once; desktop_activate_app at turn end).
+///   foreground is restored afterwards (a lease restores at once; macos_activate_app at turn end).
 /// - always: allowed (leases still wait for their own idle threshold and restore).
 ///
 /// Only the user changes it, from the menu-bar item. The value lives in the worker's persistent
@@ -26,11 +26,11 @@ final class ForegroundPolicy: NSObject, NSMenuDelegate {
     }
     static let modeKey = "ForegroundPolicy"
     static let idleKey = "ForegroundPolicyIdleSeconds"
-    private let domain = Bundle.main.bundleIdentifier ?? "dev.novnski.desktop-use.worker"
+    private let domain = Bundle.main.bundleIdentifier ?? "dev.novnski.macos-computer-use.worker"
     private var menuItem: NSMenuItem?
     /// Set while an authorized foreground lease runs its action, so its own foreground input passes.
     private(set) var leaseDepth = 0
-    /// desktop_activate_app under when_idle: whom to give the foreground back to at turn end.
+    /// macos_activate_app under when_idle: whom to give the foreground back to at turn end.
     private var activations: [String: (previous: NSRunningApplication, target: NSRunningApplication)] = [:]
 
     private func stored(_ key: String) -> Any? { UserDefaults.standard.persistentDomain(forName: domain)?[key] }
@@ -65,12 +65,12 @@ final class ForegroundPolicy: NSObject, NSMenuDelegate {
     }
 
     private func blocked(_ operation: String, _ detail: String) -> Failure {
-        Failure(code: "foreground_blocked_by_policy", message: "\(detail) Nothing was activated or sent (\(operation)). Use background delivery, or ask the user to change \"Apps in front\" in the Desktop Use menu-bar item; agents cannot change this setting.")
+        Failure(code: "foreground_blocked_by_policy", message: "\(detail) Nothing was activated or sent (\(operation)). Use background delivery, or ask the user to change \"Apps in front\" in the macOS Computer Use menu-bar item; agents cannot change this setting.")
     }
     private func requireAllowed(_ operation: String) throws {
         switch mode {
         case .always: return
-        case .never: throw blocked(operation, "The user's foreground policy is \"never\": Desktop Use does not bring apps to the front or act in the user's foreground.")
+        case .never: throw blocked(operation, "The user's foreground policy is \"never\": macOS Computer Use does not bring apps to the front or act in the user's foreground.")
         case .whenIdle:
             let idle = Self.inputIdle
             guard idle >= idleSeconds else {
@@ -78,7 +78,7 @@ final class ForegroundPolicy: NSObject, NSMenuDelegate {
             }
         }
     }
-    /// Before desktop_activate_app. Returns the app to give the foreground back to under when_idle.
+    /// Before macos_activate_app. Returns the app to give the foreground back to under when_idle.
     func authorizeActivation(_ operation: String) throws -> NSRunningApplication? {
         try requireAllowed(operation)
         return mode == .whenIdle ? NSWorkspace.shared.frontmostApplication : nil
@@ -119,7 +119,7 @@ final class ForegroundPolicy: NSObject, NSMenuDelegate {
 
     var json: [String: Any] {
         ["mode": mode.rawValue, "idleSeconds": Int(idleSeconds), "inputIdleSeconds": (Self.inputIdle * 10).rounded() / 10,
-         "hidIdleTimeAvailable": Self.hidIdleTime() != nil, "changeableBy": "user, from the Desktop Use menu-bar item"]
+         "hidIdleTimeAvailable": Self.hidIdleTime() != nil, "changeableBy": "user, from the macOS Computer Use menu-bar item"]
     }
 
     // MARK: Menu-bar item

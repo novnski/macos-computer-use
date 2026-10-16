@@ -75,25 +75,25 @@
 
 ## API
 
-- `desktop_scroll_to {observationId, elementId, mode, ...}`: `reveal` (elementId is the
+- `macos_scroll_to {observationId, elementId, mode, ...}`: `reveal` (elementId is the
   element), `position` (`vertical`/`horizontal` fractions, 0 = top/left), `page`
   (`direction`, `pages`). Optional `strategy`: `auto`, `scroll_to_visible`,
   `make_rect_visible`, `scroll_bar`, `page_action`. Returns `scroll.before`/`after`
   (scroll bar values, offsets, document-space `visibleRect`), `achieved`,
   `withinTolerance`, the strategy used and every attempt.
-- `desktop_menu {action: "list", app, menu?, depth?, limit?}` and
-  `desktop_menu {action: "invoke", observationId, path}`.
+- `macos_menu {action: "list", app, menu?, depth?, limit?}` and
+  `macos_menu {action: "invoke", observationId, path}`.
 - cua: `app.scrollIntoView(i)`, `app.scrollTo(i, {vertical, horizontal})`,
   `app.scrollPage(i, direction, pages)`, `app.getMenu({menu, depth})`,
   `app.invokeMenu("File > Export…")`.
 - `press_key` in the background first looks for an enabled menu item with the
   same shortcut (letters, symbols and virtual keys such as arrows). The result
   then carries `route: "menu"` and `menuPath`.
-- `desktop_scroll` sends wheel events. When the target lies in an accessible scroll area that
+- `macos_scroll` sends wheel events. When the target lies in an accessible scroll area that
   did not move within 0.3 s (a macOS virtual machine ignores wheel events posted to a process,
   while clicks still arrive), it sets that area's scroll bar by the requested distance instead.
   The result's `scroll.route` is `wheel_event` or `scroll_bar`; neither moves the pointer.
-- `desktop_drag` sends mouse events. On macOS 15 and earlier AppKit's slider tracking follows
+- `macos_drag` sends mouse events. On macOS 15 and earlier AppKit's slider tracking follows
   the real mouse button, so a drag posted to the process never moves a slider (clicks work).
   When the start point is on a settable `AXSlider` that did not move, the slider's value is set
   at the end point's position instead (`drag.route: "slider_value"`).
@@ -122,7 +122,7 @@ artifact's `scrollTable` and `menuTable` hold the comparison below.
 | `AXMakeScreenRectVisible` on the scroll area (undocumented) | Minimal scroll, same final offset as the computed scroll-bar route (2573 vs 2573.5). Listed and settable on every NSScrollView tested. |
 | Computed scroll bar (frames + `AXContentSize`) | Minimal scroll up or down on both axes. Needs the document size: AppKit's `AXContentSize`, else a single exposed document element. |
 | `AXScroll{Up,Down,Left,Right}ByPage` (scroll area) | Pages by visible − 10 pt, returns -25205 when it worked, and the vertical direction is **inverted for a flipped document** (down moved 368 pt up). Correct for non-flipped documents and horizontally. |
-| Wheel (`desktop_scroll`, existing) | 300 pt requested, 720 pt scrolled: approximate. |
+| Wheel (`macos_scroll`, existing) | 300 pt requested, 720 pt scrolled: approximate. |
 
 Decisions: `position` always uses the scroll bar. `reveal` (auto) tries
 `AXScrollToVisible` when the element lists it, then `AXMakeScreenRectVisible`,
@@ -155,7 +155,7 @@ is `shift+cmd+k`), so chord matching is exact.
 
 ### Verification (2026-10-16)
 
-`bun e2e/ax-actions.ts` with `DESKTOP_USE_E2E_FOREGROUND` unset passed 60 of 60
+`bun e2e/ax-actions.ts` with `MACOS_COMPUTER_USE_E2E_FOREGROUND` unset passed 60 of 60
 checks (`artifacts/ax-actions-2026-10-16T13-05-39-006Z/result.json`). The
 frontmost app, the hardware pointer and the fixture's inactive state were
 unchanged throughout, and the worker's menu routes started no menu tracking.

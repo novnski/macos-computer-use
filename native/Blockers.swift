@@ -8,7 +8,7 @@ import Foundation
 // actions or attribute writes, activates or orders windows, captures pixels, or installs input
 // monitors on another process.
 
-/// Processes that present security, permission, Gatekeeper or system alert UI. Desktop Use never
+/// Processes that present security, permission, Gatekeeper or system alert UI. macOS Computer Use never
 /// observes, captures, activates or sends input to them; their on-screen windows are reported as
 /// blockers that the agent may not dismiss.
 /// Provenance: bundle IDs and executable names were read from the installed bundles and running
@@ -44,7 +44,7 @@ enum ProtectedSystemUI {
     ]
     static let systemSettings = "com.apple.systempreferences"
     /// Additional bundle IDs to treat as security UI (comma separated). It can only add protection.
-    static let extraProtected: Set<String> = Set((ProcessInfo.processInfo.environment["DESKTOP_USE_EXTRA_PROTECTED_BUNDLE_IDS"] ?? "")
+    static let extraProtected: Set<String> = Set((ProcessInfo.processInfo.environment["MACOS_COMPUTER_USE_EXTRA_PROTECTED_BUNDLE_IDS"] ?? "")
         .split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
 
     static func executableName(_ pid: pid_t) -> String {
@@ -412,7 +412,7 @@ extension Worker {
         let bundle = bundleId.flatMap { $0.isEmpty ? nil : $0 } ?? identity.bundleId
         guard let kind = ProtectedSystemUI.protectedKind(bundleId: bundle, pid: pid) else { return }
         throw Failure(code: "security_dialog_protected",
-            message: "\(identity.name) (\(bundle)) presents security, permission or Gatekeeper UI (\(kind)). Desktop Use never observes, captures, activates or sends input to it. Nothing was sent; ask the user to answer it. desktop_blockers reports its text and buttons.",
+            message: "\(identity.name) (\(bundle)) presents security, permission or Gatekeeper UI (\(kind)). macOS Computer Use never observes, captures, activates or sends input to it. Nothing was sent; ask the user to answer it. macos_blockers reports its text and buttons.",
             details: ["owner": ["pid": Int(pid), "bundleId": bundle, "name": identity.name], "kind": kind])
     }
 
@@ -538,7 +538,7 @@ extension Worker {
         }
         let app = runningApplication(state.pid).map(appJSON) ?? ["pid": Int(state.pid), "bundleId": state.bundle]
         throw Failure(code: "blocked_by_modal",
-            message: "The target is blocked by \(names.isEmpty ? "a modal window" : names.joined(separator: "; ")). Nothing was sent. Act on the blocker's own controls (error.details.blockers, desktop_blockers or desktop_observe includeBlockers), or ask the user.",
+            message: "The target is blocked by \(names.isEmpty ? "a modal window" : names.joined(separator: "; ")). Nothing was sent. Act on the blocker's own controls (error.details.blockers, macos_blockers or macos_observe includeBlockers), or ask the user.",
             details: ["blockers": reports, "target": app])
     }
 }

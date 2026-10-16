@@ -7,7 +7,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import { systemClipboard } from "./clipboard.js";
 import { NativeWorker } from "./native.js";
 
-const directory = join(homedir(), "Library/Caches/desktop-use-mcp/browsers");
+const directory = join(homedir(), "Library/Caches/macos-computer-use/browsers");
 await mkdir(directory, { recursive: true, mode: 0o700 });
 const token = randomBytes(32).toString("hex");
 const registry = join(directory, `${process.pid}.json`);
@@ -88,7 +88,7 @@ function send(packet: unknown) {
   if (data.length > 1024 * 1024) {
     if (protocolVersion < 2)
       throw new Error(
-        "extension_update_required: Reload the Desktop Use MCP extension before transferring large payloads; nothing was sent",
+        "extension_update_required: Reload the macOS Computer Use MCP extension before transferring large payloads; nothing was sent",
       );
     const value = packet as {
       type: string;
@@ -174,8 +174,8 @@ sockets.on("connection", (socket, request) => {
     return;
   }
   const taskId =
-    typeof request.headers["x-desktop-use-task"] === "string"
-      ? request.headers["x-desktop-use-task"]
+    typeof request.headers["x-macos-computer-use-task"] === "string"
+      ? request.headers["x-macos-computer-use-task"]
       : id;
   clientTasks.set(id, taskId);
   send({ type: "scope", clientId: id, tabId, taskId });
@@ -183,9 +183,9 @@ sockets.on("connection", (socket, request) => {
     try {
       const message = JSON.parse(data.toString());
       const cleanup = [
-        "DesktopUse.listTabs",
-        "DesktopUse.endTask",
-        "DesktopUse.downloadCancel",
+        "MacOSComputerUse.listTabs",
+        "MacOSComputerUse.endTask",
+        "MacOSComputerUse.downloadCancel",
         "Browser.close",
       ].includes(message.method);
       void (cleanup ? Promise.resolve(false) : operatorPaused())
@@ -198,12 +198,12 @@ sockets.on("connection", (socket, request) => {
                 error: {
                   code: -32000,
                   message: paused
-                    ? "operator_paused: Resume computer use from the Desktop Use menu bar before continuing."
+                    ? "operator_paused: Resume computer use from the macOS Computer Use menu bar before continuing."
                     : "app_stopped_by_user: The user stopped this browser task. Do not retry it in this task.",
                 },
               }),
             );
-          } else if (message.method === "DesktopUse.clipboard") {
+          } else if (message.method === "MacOSComputerUse.clipboard") {
             if (tabId === undefined)
               throw new Error("Clipboard access requires a selected tab");
             clipboardRequests.set(`${id}:${message.id}`, {

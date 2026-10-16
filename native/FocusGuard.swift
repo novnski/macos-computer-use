@@ -30,7 +30,7 @@ enum FrontProcess {
 /// gesture, Return/Enter/Space) in the last second. It then activates the app that was in front
 /// before (which also returns the user to a full-screen Space), and the next result of the affected
 /// sessions reports `target_self_activated` or `space_switch_reverted`. Outside that window the
-/// activation is recorded as the user's. Agent-requested activation (desktop_activate_app) is
+/// activation is recorded as the user's. Agent-requested activation (macos_activate_app) is
 /// allowed. Input comes from HID-state counters and key-state polling: no event tap, no new
 /// permission, no key identity retained. Main thread only. See docs/features/focus-guard.md.
 final class FocusGuard {
@@ -125,7 +125,7 @@ final class FocusGuard {
         for key in Array(targets.keys) where targets[key]?.pids.contains(pid) == true { targets.removeValue(forKey: key) }
         if targets.isEmpty { stop() }
     }
-    /// The agent asked for this app in front (desktop_activate_app or a foreground lease).
+    /// The agent asked for this app in front (macos_activate_app or a foreground lease).
     func allowActivation(_ pid: pid_t, seconds: TimeInterval = FocusGuard.allowSeconds) {
         allowed[pid] = Date().addingTimeInterval(seconds)
     }

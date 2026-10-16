@@ -7,7 +7,7 @@ import Foundation
 // presentation starts from a separate perform so the polling timer is never blocked by runModal.
 // `--window-order` prints the on-screen window stack and frontmost PID, then exits (no UI).
 // `<state> <dir> guard` runs a stand-in "security dialog": a floating window that the E2E places
-// over the target and declares protected through DESKTOP_USE_EXTRA_PROTECTED_BUNDLE_IDS, so
+// over the target and declares protected through MACOS_COMPUTER_USE_EXTRA_PROTECTED_BUNDLE_IDS, so
 // protection is exercised without triggering any real security or permission prompt.
 // Background-safe commands never activate the app: sheets, and windows ordered front with
 // orderFrontRegardless whose AX shape is declared modal. `alert`, `open` and `modalwindow` run

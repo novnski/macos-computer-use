@@ -41,7 +41,7 @@ enum PasteboardPrivacy {
             row["settingsPane"] = settingsAnchor
             row["settingsURL"] = settingsURL?.absoluteString ?? NSNull()
         }
-        if behavior == .systemDefault { row["note"] = "Desktop Use Worker has not triggered a paste alert, so System Settings does not list it yet." }
+        if behavior == .systemDefault { row["note"] = "macOS Computer Use Worker has not triggered a paste alert, so System Settings does not list it yet." }
         return row
     }
 }

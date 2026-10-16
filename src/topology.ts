@@ -69,7 +69,7 @@ export async function getLayout(
   emit: Emit,
   options: { emit?: boolean; limit?: number } = {},
 ) {
-  const layout = await native("desktop_layout", { limit: options.limit });
+  const layout = await native("macos_layout", { limit: options.limit });
   if (options.emit !== false)
     emit({ type: "text", text: formatLayout(layout) });
   return layout;

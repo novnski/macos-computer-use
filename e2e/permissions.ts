@@ -1,9 +1,9 @@
 // Permission identity, pasteboard privacy and capability report, through real processes:
 //   bun e2e/permissions.ts   (run under the shared E2E lock; needs `bun run build` first)
-// - an MCP client calls desktop_permissions and js/cua.getState() on this checkout's server
+// - an MCP client calls macos_permissions and js/cua.getState() on this checkout's server
 // - the worker runs on a private daemon socket, launched through LaunchServices like a user install
 // - clipboard requests go straight to the worker's clipboard method
-// - an ungranted fixture app (dev.novnski.desktop-use.fixture.permissions) provides an
+// - an ungranted fixture app (dev.novnski.macos-computer-use.fixture.permissions) provides an
 //   independent symbol probe and the passive status for a second identity
 // Background only: nothing is activated, the fixture launches with `open -g`, and the suite fails
 // if a test app took the foreground. Clipboard contents never reach the artifacts; the original is
@@ -31,7 +31,7 @@ assert.ok(existsSync(resolve(root, "dist/server.js")), "Run bun run build");
 const app = await stageTestWorker(root);
 const socket = resolve(
   homedir(),
-  `Library/Caches/desktop-use-mcp/p-${process.pid}.sock`,
+  `Library/Caches/macos-computer-use/p-${process.pid}.sock`,
 );
 assert.ok(existsSync(app), "Run bun run build");
 
@@ -145,12 +145,15 @@ function workerRequest(
   });
 }
 
-const fixtureApp = resolve(root, "build/Desktop Use Permissions Fixture.app");
+const fixtureApp = resolve(
+  root,
+  "build/macOS Computer Use Permissions Fixture.app",
+);
 async function buildFixture() {
   await mkdir(resolve(fixtureApp, "Contents/MacOS"), { recursive: true });
   await writeFile(
     resolve(fixtureApp, "Contents/Info.plist"),
-    `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.novnski.desktop-use.fixture.permissions</string><key>CFBundleName</key><string>Desktop Use Permissions Fixture</string><key>CFBundleExecutable</key><string>permissions-fixture</string><key>CFBundlePackageType</key><string>APPL</string><key>LSUIElement</key><true/></dict></plist>`,
+    `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.novnski.macos-computer-use.fixture.permissions</string><key>CFBundleName</key><string>macOS Computer Use Permissions Fixture</string><key>CFBundleExecutable</key><string>permissions-fixture</string><key>CFBundlePackageType</key><string>APPL</string><key>LSUIElement</key><true/></dict></plist>`,
   );
   await run([
     "xcrun",
@@ -201,9 +204,9 @@ async function fixture(launch: "launchservices" | "direct") {
 
 const env = {
   ...(process.env as Record<string, string>),
-  DESKTOP_USE_APP_PATH: app,
-  DESKTOP_USE_SOCKET_PATH: socket,
-  DESKTOP_USE_WORKER_MODE: "daemon",
+  MACOS_COMPUTER_USE_APP_PATH: app,
+  MACOS_COMPUTER_USE_SOCKET_PATH: socket,
+  MACOS_COMPUTER_USE_WORKER_MODE: "daemon",
 };
 const client = new Client({ name: "permissions-e2e", version: "1" });
 let outcome = "failed";
@@ -228,15 +231,15 @@ try {
     }),
   );
   const tools = (await client.listTools()).tools;
-  const tool = tools.find((item) => item.name === "desktop_permissions");
+  const tool = tools.find((item) => item.name === "macos_permissions");
   check(
-    "desktop_permissions is listed as read-only",
+    "macos_permissions is listed as read-only",
     tool?.annotations?.readOnlyHint === true,
     tool?.annotations,
   );
   const call = async () => {
     const result = await client.callTool({
-      name: "desktop_permissions",
+      name: "macos_permissions",
       arguments: {},
     });
     assert.notEqual(result.isError, true, JSON.stringify(result.content));
@@ -629,7 +632,7 @@ try {
     assert.ok(saved.ok, JSON.stringify(saved.error));
     original = saved.result?.items;
     originalSaved = true;
-    const token = `desktop-use permissions e2e ${Date.now()} Ω🙂`;
+    const token = `macos-computer-use permissions e2e ${Date.now()} Ω🙂`;
     const write = await workerRequest("clipboard", {
       operation: "writeText",
       text: token,
@@ -652,7 +655,7 @@ try {
       "clipboard child runs under the worker identity",
       identity?.workerPid === workerPid &&
         identity.childPid !== workerPid &&
-        identity.bundleId === "dev.novnski.desktop-use.worker",
+        identity.bundleId === "dev.novnski.macos-computer-use.worker",
       identity,
     );
     if (identity?.responsiblePid === null)

@@ -160,7 +160,7 @@ enum ForegroundLease {
             let monitor = InputGuard(start: uptime)
             let before = capture()
             guard let previous = before.app, !previous.isTerminated else {
-                try fail("lease_unavailable", "No frontmost app to restore after a lease; nothing was activated or sent. Use desktop_activate_app explicitly instead.")
+                try fail("lease_unavailable", "No frontmost app to restore after a lease; nothing was activated or sent. Use macos_activate_app explicitly instead.")
             }
             let targetWasHidden = target.isHidden
             report["previous"] = ["pid": Int(previous.processIdentifier), "bundleId": previous.bundleIdentifier ?? "",

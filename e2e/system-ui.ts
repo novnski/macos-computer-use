@@ -1,8 +1,8 @@
 // System UI E2E: status items, menus, background-app inventory, read-only notifications and Dock.
 // Repeat (background-only steps):
-//   bun run build && lockf -t 5400 -k ~/Library/Caches/desktop-use-mcp/e2e-suite.lock bun e2e/system-ui.ts
+//   bun run build && lockf -t 5400 -k ~/Library/Caches/macos-computer-use/e2e-suite.lock bun e2e/system-ui.ts
 // Opening a status-item menu starts menu tracking that receives the user's keyboard and mouse
-// input, so every step that opens a menu runs only with DESKTOP_USE_E2E_FOREGROUND=1 and is
+// input, so every step that opens a menu runs only with MACOS_COMPUTER_USE_E2E_FOREGROUND=1 and is
 // otherwise recorded as skipped. Drives the real MCP server and a private daemon worker staged by
 // stageTestWorker. Only the included accessory fixture's status items are pressed; real system
 // extras, the Dock and notifications are enumerated read-only. No app is activated.
@@ -31,12 +31,15 @@ await mkdir(dir, { recursive: true });
 const foreground = foregroundTests;
 // The user's frontmost app before anything starts; a test app must never take it.
 const userFront = frontmostApp();
-const fixtureId = "dev.novnski.desktop-use.fixture.system-ui";
-const fixtureApp = resolve(root, "build/Desktop Use System UI Fixture.app");
+const fixtureId = "dev.novnski.macos-computer-use.fixture.system-ui";
+const fixtureApp = resolve(
+  root,
+  "build/macOS Computer Use System UI Fixture.app",
+);
 await mkdir(`${fixtureApp}/Contents/MacOS`, { recursive: true });
 await writeFile(
   `${fixtureApp}/Contents/Info.plist`,
-  `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${fixtureId}</string><key>CFBundleName</key><string>Desktop Use System UI Fixture</string><key>CFBundleExecutable</key><string>system-ui-fixture</string><key>CFBundlePackageType</key><string>APPL</string><key>LSUIElement</key><true/></dict></plist>`,
+  `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${fixtureId}</string><key>CFBundleName</key><string>macOS Computer Use System UI Fixture</string><key>CFBundleExecutable</key><string>system-ui-fixture</string><key>CFBundlePackageType</key><string>APPL</string><key>LSUIElement</key><true/></dict></plist>`,
 );
 const compile = spawnSync(
   "xcrun",
@@ -69,14 +72,14 @@ for (const [source, output] of [
     throw new Error(`${source} compile failed: ${helper.stderr}`);
 }
 
-process.env.DESKTOP_USE_APP_PATH = await stageTestWorker(root);
+process.env.MACOS_COMPUTER_USE_APP_PATH = await stageTestWorker(root);
 // A private worker socket. Unix socket paths are limited to 104 bytes, which a worktree's build
 // directory can exceed, so it lives in the shared cache directory under a unique name.
-process.env.DESKTOP_USE_SOCKET_PATH = resolve(
+process.env.MACOS_COMPUTER_USE_SOCKET_PATH = resolve(
   homedir(),
-  `Library/Caches/desktop-use-mcp/sysui-e2e-${process.pid}.sock`,
+  `Library/Caches/macos-computer-use/sysui-e2e-${process.pid}.sock`,
 );
-process.env.DESKTOP_USE_WORKER_MODE = "daemon";
+process.env.MACOS_COMPUTER_USE_WORKER_MODE = "daemon";
 const { NativeWorker, queryWorker } = await import("../src/native.js");
 const control = new NativeWorker();
 const client = new Client({ name: "system-ui-e2e", version: "1" });
@@ -106,7 +109,7 @@ type Extra = {
   visible: boolean;
   hasAttachedMenu: boolean;
   actions: string[];
-  isDesktopUse?: boolean;
+  isMacOSComputerUse?: boolean;
   attachedMenu?: MenuRow[];
 };
 type MenuRow = {
@@ -181,7 +184,7 @@ async function until<T>(
   return value;
 }
 async function fixtureItems(app?: string, includeMenus = false) {
-  const data = await ok("desktop_menu_extras", {
+  const data = await ok("macos_menu_extras", {
     operation: "list",
     ...(app ? { app } : {}),
     includeMenus,
@@ -207,7 +210,7 @@ async function select(
   item: "menu" | "action" = "menu",
 ) {
   const list = await fixtureItems(fixtureId);
-  return call("desktop_menu_extras", {
+  return call("macos_menu_extras", {
     operation: "select",
     listId: list.listId,
     itemId: list[item]?.itemId,
@@ -249,12 +252,12 @@ try {
   const tools = (await client.listTools()).tools.map((tool) => tool.name);
   expect(
     "MCP lists the system UI tools",
-    ["desktop_menu_extras", "desktop_notifications", "desktop_dock"].every(
-      (name) => tools.includes(name),
+    ["macos_menu_extras", "macos_notifications", "macos_dock"].every((name) =>
+      tools.includes(name),
     ),
     tools,
   );
-  const permissions = await ok("desktop_permissions");
+  const permissions = await ok("macos_permissions");
   records.push({ userFront, foreground });
   if (permissions.accessibility !== true) {
     outcome = "blocked";
@@ -284,22 +287,22 @@ try {
   );
 
   // Background-app inventory: default output unchanged; opt-in adds kind.
-  const defaultApps = (await ok("desktop_list_apps")).apps as Record<
+  const defaultApps = (await ok("macos_list_apps")).apps as Record<
     string,
     unknown
   >[];
   expect(
-    "default desktop_list_apps output has no kind field",
+    "default macos_list_apps output has no kind field",
     defaultApps.every(
       (app) => !("kind" in app) && !("activationPolicy" in app),
     ),
   );
   expect(
-    "default desktop_list_apps excludes the accessory fixture",
+    "default macos_list_apps excludes the accessory fixture",
     !defaultApps.some((app) => app.pid === fixturePid),
   );
   const backgroundApps = (
-    await ok("desktop_list_apps", { includeBackground: true })
+    await ok("macos_list_apps", { includeBackground: true })
   ).apps as {
     pid: number;
     bundleId: string;
@@ -398,7 +401,7 @@ try {
   );
   await refused(
     "includeMenus without one app is refused",
-    "desktop_menu_extras",
+    "macos_menu_extras",
     { operation: "list", includeMenus: true },
     "app_required",
   );
@@ -474,7 +477,7 @@ try {
   );
   {
     const list = await fixtureItems(fixtureId);
-    await ok("desktop_menu_extras", {
+    await ok("macos_menu_extras", {
       operation: "select",
       listId: list.listId,
       itemId: list.menu?.itemId,
@@ -488,7 +491,7 @@ try {
     ).selections.length;
     await refused(
       "a consumed list is refused",
-      "desktop_menu_extras",
+      "macos_menu_extras",
       {
         operation: "select",
         listId: list.listId,
@@ -505,18 +508,18 @@ try {
   }
 
   // The worker's own status item is shown while a session is active; it is described in-process.
-  const feedback = await ok("desktop_feedback");
+  const feedback = await ok("macos_feedback");
   const withOwn = await fixtureItems();
-  const own = withOwn.items.find((item) => item.isDesktopUse === true);
+  const own = withOwn.items.find((item) => item.isMacOSComputerUse === true);
   expect(
-    "Desktop Use's own status item is listed exactly when it is visible",
+    "macOS Computer Use's own status item is listed exactly when it is visible",
     (own !== undefined) === (feedback.statusItemVisible === true),
     { statusItemVisible: feedback.statusItemVisible, own },
   );
   if (own)
     await refused(
-      "acting on Desktop Use's own status item is refused",
-      "desktop_menu_extras",
+      "acting on macOS Computer Use's own status item is refused",
+      "macos_menu_extras",
       { operation: "open", listId: withOwn.listId, itemId: own.itemId },
       "self_target_refused",
     );
@@ -528,7 +531,7 @@ try {
     await ok("turn_ended");
     await refused(
       "a list taken before turn end is refused",
-      "desktop_menu_extras",
+      "macos_menu_extras",
       {
         operation: "select",
         listId: list.listId,
@@ -551,7 +554,7 @@ try {
     const list = await fixtureItems(fixtureId);
     await refused(
       "the foreground policy refuses pressing a status item",
-      "desktop_menu_extras",
+      "macos_menu_extras",
       { operation: "open", listId: list.listId, itemId: list.action?.itemId },
       "foreground_blocked_by_policy",
     );
@@ -561,7 +564,7 @@ try {
     );
   } else {
     const list = await fixtureItems(fixtureId);
-    const pressed = await ok("desktop_menu_extras", {
+    const pressed = await ok("macos_menu_extras", {
       operation: "open",
       listId: list.listId,
       itemId: list.action?.itemId,
@@ -673,7 +676,7 @@ try {
     {
       const list = await fixtureItems(fixtureId);
       const opensBefore = (await fixtureState()).menuOpens;
-      const opened = await ok("desktop_menu_extras", {
+      const opened = await ok("macos_menu_extras", {
         operation: "open",
         listId: list.listId,
         itemId: list.menu?.itemId,
@@ -726,20 +729,20 @@ try {
 
     // Pause from the worker's own menu (as the user would) refuses before anything is pressed.
     {
-      const workerPid = String((await ok("desktop_permissions")).pid);
+      const workerPid = String((await ok("macos_permissions")).pid);
       const menu = (title: string): { trusted?: boolean; pressed?: boolean } =>
         JSON.parse(
           spawnSync(menuControl, [title, workerPid], { encoding: "utf8" })
             .stdout || "{}",
         );
       // AppKit runs a command chosen in an open menu only after its selection flash.
-      const pausedState = async () => (await ok("desktop_feedback")).paused;
+      const pausedState = async () => (await ok("macos_feedback")).paused;
       await Bun.sleep(800);
       const list = await fixtureItems(fixtureId);
       const before = await fixtureState();
       const paused = menu("Pause computer use");
       const pausedNow = await until(pausedState, (value) => value === true);
-      const { output } = await call("desktop_menu_extras", {
+      const { output } = await call("macos_menu_extras", {
         operation: "select",
         listId: list.listId,
         itemId: list.menu?.itemId,
@@ -766,7 +769,7 @@ try {
   }
 
   // Read-only system UI.
-  const notifications = await ok("desktop_notifications");
+  const notifications = await ok("macos_notifications");
   const banners = notifications.notifications as {
     texts: string[];
     kind: string;
@@ -788,7 +791,7 @@ try {
         (row) => Array.isArray(row.texts) && typeof row.title === "string",
       ),
   );
-  const dock = await ok("desktop_dock");
+  const dock = await ok("macos_dock");
   const dockItems = dock.items as {
     title: string;
     kind: string;
@@ -872,7 +875,7 @@ try {
   await control.request("shutdown_if_idle").catch(() => {});
   control.close();
   // Remove this run's private socket once its worker no longer answers.
-  const socket = String(process.env.DESKTOP_USE_SOCKET_PATH);
+  const socket = String(process.env.MACOS_COMPUTER_USE_SOCKET_PATH);
   const deadline = Date.now() + 3000;
   let alive = true;
   while (alive && Date.now() < deadline) {
@@ -904,7 +907,7 @@ try {
         encoding: "utf8",
       }).stdout.trim(),
       arch: process.arch,
-      worker: process.env.DESKTOP_USE_APP_PATH,
+      worker: process.env.MACOS_COMPUTER_USE_APP_PATH,
     },
     observedAt: new Date().toISOString(),
     records,

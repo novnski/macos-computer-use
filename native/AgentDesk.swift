@@ -135,7 +135,7 @@ private func agentDeskNotification(_ observer: AXObserver, _ element: AXUIElemen
 /// Main thread only. See docs/features/agent-desk.md for the failure contract.
 final class AgentDesk {
     static let shared = AgentDesk()
-    static let name = "Desktop Use Agent Desk"
+    static let name = "macOS Computer Use Agent Desk"
     static let vendor: UInt32 = 0x1D5E, product: UInt32 = 0xA6D5
     static let graceSeconds: TimeInterval = 3
 
@@ -197,13 +197,13 @@ final class AgentDesk {
     lazy var journalBase: String = {
         let arguments = CommandLine.arguments
         if let index = arguments.firstIndex(of: "--daemon"), arguments.count > index + 1 { return arguments[index + 1] }
-        let directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/desktop-use-mcp").path
+        let directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/macos-computer-use").path
         return directory + (arguments.contains("--stdio") ? "/stdio" : "/control.sock")
     }()
     var journalPath: String { journalBase + ".agent-desk.json" }
     /// WindowServer remembers each display identity; two fixed serials (installed vs. any other
     /// socket) keep that list from growing with every isolated test run.
-    var serial: UInt32 { journalBase.hasSuffix("/desktop-use-mcp/control.sock") ? 1 : 2 }
+    var serial: UInt32 { journalBase.hasSuffix("/macos-computer-use/control.sock") ? 1 : 2 }
 
     private func acquireJournalLock() -> Bool {
         if journalLock >= 0 { return true }
@@ -289,7 +289,7 @@ final class AgentDesk {
         }
     }
     func requireEnabled() throws {
-        guard display != nil, !transitioning else { try fail("agent_desk_not_enabled", "The Agent Desk is not enabled. Call desktop_agent_desk with action enable first; nothing was launched or moved.") }
+        guard display != nil, !transitioning else { try fail("agent_desk_not_enabled", "The Agent Desk is not enabled. Call macos_agent_desk with action enable first; nothing was launched or moved.") }
     }
     /// Guard events for the session, attached to its next successful result (not to screenshots,
     /// whose MCP result carries only the image).
@@ -498,7 +498,7 @@ final class AgentDesk {
         var selected = windows
         if let requestedId = input["windowId"] as? Int {
             selected = windows.filter { windowID($0, pid: target.pid) == CGWindowID(requestedId) }
-            guard !selected.isEmpty else { try fail("wrong_window", "Window \(requestedId) does not belong to \(target.name); choose a windowId from desktop_observe") }
+            guard !selected.isEmpty else { try fail("wrong_window", "Window \(requestedId) does not belong to \(target.name); choose a windowId from macos_observe") }
             for other in windows where !selected.contains(where: { CFEqual($0, other) }) { if let id = windowID(other, pid: target.pid) { target.ignored.insert(id) } }
         }
         guard !selected.isEmpty else { try fail("window_not_found", "\(target.name) has no window to move to the Agent Desk") }

@@ -202,7 +202,7 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
     private let leading = NSButton(title: "", target: nil, action: nil)
     private let primary = NSButton(title: "", target: nil, action: nil)
     private var browserConfig: [String: String] {
-        let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Desktop Use MCP/browser-setup.json")
+        let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/macOS Computer Use MCP/browser-setup.json")
         guard let data = try? Data(contentsOf: url) else { return [:] }
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: String] ?? [:]
     }
@@ -275,8 +275,8 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
         let icon = PermissionAppIcon(frame: NSRect(x: 0, y: 0, width: size, height: size))
         icon.image = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
         icon.imageScaling = .scaleProportionallyUpOrDown
-        icon.setAccessibilityLabel("Desktop Use Worker app. Drag into the System Settings list.")
-        icon.toolTip = "Drag Desktop Use Worker into the permission list"
+        icon.setAccessibilityLabel("macOS Computer Use Worker app. Drag into the System Settings list.")
+        icon.toolTip = "Drag macOS Computer Use Worker into the permission list"
         icon.translatesAutoresizingMaskIntoConstraints = false
         icon.widthAnchor.constraint(equalToConstant: size).isActive = true
         icon.heightAnchor.constraint(equalToConstant: size).isActive = true
@@ -314,7 +314,7 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
     }
     private func build() {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 580, height: 520), styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
-        window.title = "Set up Desktop Use"
+        window.title = "Set up macOS Computer Use"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
@@ -372,7 +372,7 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
             row.action.setAccessibilityLabel("\(names[index]) settings")
         }
         let reveal = NSButton(title: "Show in Finder", target: self, action: #selector(revealApp)); reveal.bezelStyle = .push; reveal.controlSize = .small
-        let help = label("Desktop Use Worker missing from the list? Drag this icon into it, then turn on its switch.", size: 12, color: .secondaryLabelColor)
+        let help = label("macOS Computer Use Worker missing from the list? Drag this icon into it, then turn on its switch.", size: 12, color: .secondaryLabelColor)
         help.preferredMaxLayoutWidth = 330
         let helpLine = NSStackView(views: [appIcon(32), help, reveal]); helpLine.spacing = 10; helpLine.alignment = .centerY
         helpLine.edgeInsets = NSEdgeInsets(top: 0, left: 4, bottom: 0, right: 0)
@@ -390,7 +390,7 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
         let chromeIcon = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome").map { NSWorkspace.shared.icon(forFile: $0.path) }
         chromeRow = StatusRow(icon: chromeIcon ?? NSImage(systemSymbolName: "globe", accessibilityDescription: nil), tint: chromeIcon == nil ? .systemTeal : nil, title: "Google Chrome", badge: "OPTIONAL", detail: "Let your agent work in background tabs while you keep browsing.")
         chromeRow.action.target = self; chromeRow.action.action = #selector(chromeAction)
-        let steps = [("1", "Open Chrome’s Extensions page and turn on Developer mode."), ("2", "Click Load unpacked and choose the Desktop Use extension folder."), ("3", "Keep the extension on. Setup confirms the live connection here.")].map { number, text -> NSView in
+        let steps = [("1", "Open Chrome’s Extensions page and turn on Developer mode."), ("2", "Click Load unpacked and choose the macOS Computer Use extension folder."), ("3", "Keep the extension on. Setup confirms the live connection here.")].map { number, text -> NSView in
             let digit = NSTextField(labelWithString: number); digit.font = .monospacedDigitSystemFont(ofSize: 11, weight: .bold); digit.alignment = .center; digit.textColor = .secondaryLabelColor
             let badge = SetupCard(); badge.layer?.cornerRadius = 10; badge.fill = .quaternaryLabelColor; badge.border = false
             badge.translatesAutoresizingMaskIntoConstraints = false; digit.translatesAutoresizingMaskIntoConstraints = false
@@ -424,7 +424,7 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
             summaryRows.append(paste)
         }
         let tipIcon = NSImageView(image: NSImage(systemSymbolName: "menubar.arrow.up.rectangle", accessibilityDescription: nil) ?? NSImage()); tipIcon.contentTintColor = .secondaryLabelColor
-        let tip = label("While your agent works, Desktop Use appears in the menu bar. Use it to pause, stop everything, or stop using a single app.", size: 12, color: .secondaryLabelColor)
+        let tip = label("While your agent works, macOS Computer Use appears in the menu bar. Use it to pause, stop everything, or stop using a single app.", size: 12, color: .secondaryLabelColor)
         tip.preferredMaxLayoutWidth = 470
         let tipLine = NSStackView(views: [tipIcon, tip]); tipLine.spacing = 8; tipLine.alignment = .firstBaseline
         tipLine.edgeInsets = NSEdgeInsets(top: 0, left: 4, bottom: 0, right: 0)
@@ -457,7 +457,7 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
             subtitleLabel.stringValue = "Chrome control is optional. Skip it if your agent only needs Mac apps."
         case .ready:
             stepLabel.stringValue = "SETUP COMPLETE"
-            titleLabel.stringValue = chromeConnected ? "Desktop Use is ready" : "Your Mac is ready"
+            titleLabel.stringValue = chromeConnected ? "macOS Computer Use is ready" : "Your Mac is ready"
             subtitleLabel.stringValue = chromeConnected ? "Your agent can use Mac apps and work in Chrome tabs." : "Your agent can use Mac apps. Chrome is not connected."
         }
         renderRows()
@@ -520,26 +520,26 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
                 row.set(.error, error)
                 row.button("Try Again")
             } else if waiting(index) {
-                row.set(.waiting, accessoryPermission == index ? "Waiting for you to turn on Desktop Use Worker…" : "Waiting for System Settings…")
+                row.set(.waiting, accessoryPermission == index ? "Waiting for you to turn on macOS Computer Use Worker…" : "Waiting for System Settings…")
                 row.button("Open Settings")
             } else if revoked.contains(index) {
                 row.set(.warning, "Turned off in System Settings")
                 row.button("Open Settings", primary: true)
             } else if index == 1 && unanswered {
                 // macOS applies a new Screen Recording grant after the app reopens; no public API reads the switch.
-                row.set(.warning, "Not active yet. If you already turned it on, reopen Desktop Use Worker to apply it.")
+                row.set(.warning, "Not active yet. If you already turned it on, reopen macOS Computer Use Worker to apply it.")
                 row.button("Open Settings")
                 row.secondary.isHidden = false
                 row.secondary.title = "Reopen App"
                 row.secondary.isEnabled = !preview && !(Feedback.current?.hasActiveTasks ?? false)
-                row.secondary.toolTip = row.secondary.isEnabled ? "Quit and reopen Desktop Use Worker so macOS applies Screen Recording." : "Finish or stop active computer use first."
+                row.secondary.toolTip = row.secondary.isEnabled ? "Quit and reopen macOS Computer Use Worker so macOS applies Screen Recording." : "Finish or stop active computer use first."
             } else if unanswered {
-                row.set(.warning, "Not turned on yet. Turn on Desktop Use Worker in the list.")
+                row.set(.warning, "Not turned on yet. Turn on macOS Computer Use Worker in the list.")
                 row.button("Open Settings", primary: true)
             } else if index == 1 && ScreenAccessStatus.remoteDesktopPane && environment.windowTitles() == .visible {
                 // CGPreflight can read false when only Remote Desktop allows this app; window titles
                 // are passive evidence of that. Capture still requires this switch.
-                row.set(.warning, "Off in Screen & System Audio Recording, yet other apps' window titles are visible. A Remote Desktop grant may apply; Desktop Use still needs this switch.")
+                row.set(.warning, "Off in Screen & System Audio Recording, yet other apps' window titles are visible. A Remote Desktop grant may apply; macOS Computer Use still needs this switch.")
                 row.button("Turn On…", primary: granted[0])
             } else {
                 row.set(.neutral, "Not allowed")
@@ -586,8 +586,8 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
         switch behavior {
         case .alwaysAllow: return (.ok, "Allowed", "Allowed", nil)
         case .alwaysDeny: return (.warning, "Denied. Formatted paste and Chrome clipboard reads are refused until you allow it.", "Denied", "Open Settings")
-        case .ask: return (.warning, "macOS asks each time Desktop Use reads the clipboard. Choose Always Allow in Settings to stop the prompts.", "Asks each time", "Open Settings")
-        case .systemDefault: return (.neutral, "Not set. macOS may ask the first time Desktop Use reads the clipboard; Desktop Use Worker then appears in Settings.", "Not set", "Open Settings")
+        case .ask: return (.warning, "macOS asks each time macOS Computer Use reads the clipboard. Choose Always Allow in Settings to stop the prompts.", "Asks each time", "Open Settings")
+        case .systemDefault: return (.neutral, "Not set. macOS may ask the first time macOS Computer Use reads the clipboard; macOS Computer Use Worker then appears in Settings.", "Not set", "Open Settings")
         case .unknown, .notApplicable: return (.neutral, "macOS reported a setting this version does not recognize.", "Unknown", "Open Settings")
         }
     }
@@ -746,7 +746,7 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         process.arguments = ["-c", "while /bin/kill -0 \"$1\" 2>/dev/null; do /bin/sleep 0.2; done; /usr/bin/open \"$2\"", "sh", String(getpid()), Bundle.main.bundlePath]
         do { try process.run(); NSApp.terminate(nil) }
-        catch { notice = ("Could not reopen automatically. Quit Desktop Use Worker and open it again.", .error); render(animated: true) }
+        catch { notice = ("Could not reopen automatically. Quit macOS Computer Use Worker and open it again.", .error); render(animated: true) }
     }
     func windowWillClose(_ notification: Notification) {
         guard (notification.object as? NSWindow) === window else { return }
@@ -770,13 +770,13 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
             for index in 0..<2 where last[index] != now[index] {
                 pending[index] = nil; returnedWithoutGrant.remove(index); rowErrors[index] = nil
                 if now[index] { revoked.remove(index) } else { revoked.insert(index) }
-                notice = now[index] ? ("\(names[index]) is now allowed.", .ok) : ("\(names[index]) was turned off. Turn it on again to keep using Desktop Use.", .warning)
+                notice = now[index] ? ("\(names[index]) is now allowed.", .ok) : ("\(names[index]) was turned off. Turn it on again to keep using macOS Computer Use.", .warning)
             }
         }
         granted = now
         let consentNow = environment.screenCapture()
         if consentNow != consent {
-            if consentNow.state == .declined && consent.state != .declined && granted[1] { notice = ("macOS is asking to confirm Screen Recording for Desktop Use Worker. Answer its prompt to keep using Desktop Use.", .warning) }
+            if consentNow.state == .declined && consent.state != .declined && granted[1] { notice = ("macOS is asking to confirm Screen Recording for macOS Computer Use Worker. Answer its prompt to keep using macOS Computer Use.", .warning) }
             else if consent.state == .declined && consentNow.state == .ok { notice = ("Screen Recording works again.", .ok) }
             else if consent.unconfirmed && consentNow.state == .ok { notice = ("macOS confirmed Screen Recording.", .ok) }
             consent = consentNow
@@ -827,7 +827,7 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
         }
     }
     static func probeChrome() async -> ChromeStatus {
-        let directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/desktop-use-mcp/browsers")
+        let directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/macos-computer-use/browsers")
         let files = ((try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
             .filter { $0.pathExtension == "json" }
             .sorted { (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast > (try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast }
@@ -846,7 +846,7 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
             }
         }
         guard NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome") != nil else { return .chromeMissing }
-        let config = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Desktop Use MCP/browser-setup.json")
+        let config = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/macOS Computer Use MCP/browser-setup.json")
         guard let data = try? Data(contentsOf: config), let setup = (try? JSONSerialization.jsonObject(with: data)) as? [String: String],
               let host = setup["nativeHost"], FileManager.default.fileExists(atPath: host), let path = setup["extensionPath"], FileManager.default.fileExists(atPath: path) else { return .bridgeMissing }
         guard !NSRunningApplication.runningApplications(withBundleIdentifier: "com.google.Chrome").isEmpty else { return .chromeNotRunning }
@@ -861,7 +861,7 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
         panel.title = "Turn on \(names[permission])"
         panel.isReleasedWhenClosed = false; panel.hidesOnDeactivate = false; panel.level = .floating
         let icon = appIcon(64)
-        let instructions = label("Turn on Desktop Use Worker in the list.\nNot listed? Drag this icon into it.", size: 13)
+        let instructions = label("Turn on macOS Computer Use Worker in the list.\nNot listed? Drag this icon into it.", size: 13)
         instructions.alignment = .center; instructions.preferredMaxLayoutWidth = 280
         let status = label("Waiting for the \(names[permission]) switch…", size: 11.5, color: .secondaryLabelColor)
         status.alignment = .center

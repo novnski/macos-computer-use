@@ -1,5 +1,8 @@
 # Verification record — 2026-10-16
 
+> Recorded before the project was renamed from Desktop Use to macOS Computer Use. The names below
+> (`desktop_*` tools, Desktop Use Worker, `dev.novnski.desktop-use.*`, `DESKTOP_USE_*`) are the names that were tested.
+
 The completed implementation is installed as signed worker build
 `6b8e4a9fb3d5851d`. Both the direct Claude MCP configuration and Executor were
 exercised from the authorized Claude session, and independent repeatable E2E

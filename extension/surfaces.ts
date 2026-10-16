@@ -145,14 +145,14 @@ export async function surfaceCommand(
     await chrome.tabs.get(tabId);
   };
   switch (method) {
-    case "DesktopUse.selectedTab": {
+    case "MacOSComputerUse.selectedTab": {
       const tabs = await chrome.tabs.query({
         active: true,
         lastFocusedWindow: true,
       });
       return { id: tabs[0]?.id };
     }
-    case "DesktopUse.userTabs": {
+    case "MacOSComputerUse.userTabs": {
       const tabs = await chrome.tabs.query({});
       return {
         tabs: await Promise.all(
@@ -179,10 +179,10 @@ export async function surfaceCommand(
         ),
       };
     }
-    case "DesktopUse.nameSession":
+    case "MacOSComputerUse.nameSession":
       await nameTask(taskId, String(params.name));
       return {};
-    case "DesktopUse.history": {
+    case "MacOSComputerUse.history": {
       const limit = params.limit === undefined ? 100 : Number(params.limit);
       if (!Number.isInteger(limit) || limit < 0 || limit > 1000)
         throw new Error("History limit must be 0 to 1000");
@@ -243,13 +243,13 @@ export async function surfaceCommand(
           .slice(0, limit),
       };
     }
-    case "DesktopUse.clipboard":
+    case "MacOSComputerUse.clipboard":
       await requireTab();
       return { authorized: true };
-    case "DesktopUse.dialog":
+    case "MacOSComputerUse.dialog":
       await requireTab();
       return { dialog: dialogs.get(tabId) ?? null };
-    case "DesktopUse.resolveDialog": {
+    case "MacOSComputerUse.resolveDialog": {
       await requireTab();
       const dialog = dialogs.get(tabId);
       if (!dialog || dialog.id !== params.id)
@@ -267,7 +267,7 @@ export async function surfaceCommand(
       dialogs.delete(tabId);
       return {};
     }
-    case "DesktopUse.logs": {
+    case "MacOSComputerUse.logs": {
       await requireTab();
       const levels = params.levels as string[] | undefined;
       const selectedLevels = levels?.map((level) =>
@@ -281,7 +281,7 @@ export async function surfaceCommand(
       const limit = Number(params.limit ?? 100);
       return { logs: limit === 0 ? [] : result.slice(-limit) };
     }
-    case "DesktopUse.events": {
+    case "MacOSComputerUse.events": {
       await requireTab();
       const limit = Number(params.limit ?? 100),
         timeout = Number(params.timeoutMs ?? 0);
@@ -328,7 +328,7 @@ export async function surfaceCommand(
         truncated: buffer.length > 0 && after < buffer[0].sequence - 1,
       };
     }
-    case "DesktopUse.viewport": {
+    case "MacOSComputerUse.viewport": {
       const ids = ownedTabs(taskId);
       if (params.reset) {
         viewports.delete(taskId);
@@ -356,7 +356,7 @@ export async function surfaceCommand(
       await Promise.all(ids.map((tabId) => applyViewport(tabId, taskId)));
       return {};
     }
-    case "DesktopUse.visibility": {
+    case "MacOSComputerUse.visibility": {
       const windows = await chrome.windows.getAll({ windowTypes: ["normal"] });
       if (params.visible !== undefined) {
         if (typeof params.visible !== "boolean")

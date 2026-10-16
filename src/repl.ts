@@ -26,7 +26,7 @@ export class CuaRepl {
         // The server's own Node: a different PATH node may not support the REPL adapter. Bun
         // has no Node REPL, so a Bun-hosted server still runs the runtime on Node.
         execPath:
-          process.env.DESKTOP_USE_NODE_PATH ??
+          process.env.MACOS_COMPUTER_USE_NODE_PATH ??
           (process.versions.bun ? "node" : process.execPath),
         stdio: ["ignore", "pipe", "pipe", "ipc"],
         env: {
@@ -34,7 +34,7 @@ export class CuaRepl {
           HOME: process.env.HOME,
           LANG: "en_US.UTF-8",
           TMPDIR: process.env.TMPDIR,
-          DESKTOP_USE_TASK_ID: taskId,
+          MACOS_COMPUTER_USE_TASK_ID: taskId,
         },
       },
     );
@@ -43,7 +43,7 @@ export class CuaRepl {
       [],
       {
         execPath:
-          process.env.DESKTOP_USE_NODE_PATH ??
+          process.env.MACOS_COMPUTER_USE_NODE_PATH ??
           (process.versions.bun ? "node" : process.execPath),
         stdio: ["ignore", "pipe", "pipe", "ipc"],
         env: {
@@ -51,8 +51,9 @@ export class CuaRepl {
           HOME: process.env.HOME,
           LANG: "en_US.UTF-8",
           TMPDIR: process.env.TMPDIR,
-          DESKTOP_USE_TASK_ID: taskId,
-          DESKTOP_USE_ARTIFACT_DIR: process.env.DESKTOP_USE_ARTIFACT_DIR,
+          MACOS_COMPUTER_USE_TASK_ID: taskId,
+          MACOS_COMPUTER_USE_ARTIFACT_DIR:
+            process.env.MACOS_COMPUTER_USE_ARTIFACT_DIR,
         },
       },
     );

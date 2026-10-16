@@ -332,12 +332,12 @@ extension Worker {
                 try fail("ambiguous_window", "Several windows of this app share window \(requested)'s frame and macOS does not expose exact window IDs here. Nothing was changed.")
             }
             try fail(row == nil ? "window_not_found" : "window_not_accessible",
-                     row == nil ? "Window \(requested) does not belong to this app. Read desktop_layout or desktop_observe again."
+                     row == nil ? "Window \(requested) does not belong to this app. Read macos_layout or macos_observe again."
                                 : "Window \(requested) is not available through Accessibility (for example on another Space). Nothing was changed.")
         }
         let resolved = windows.filter { $0.windowId != nil }
         guard resolved.count == 1, let only = resolved.first else {
-            try fail("window_required", "The app has \(resolved.count) resolvable windows. Pass one exact windowId from operation get, desktop_layout or desktop_observe.")
+            try fail("window_required", "The app has \(resolved.count) resolvable windows. Pass one exact windowId from operation get, macos_layout or macos_observe.")
         }
         return only
     }
@@ -493,7 +493,7 @@ extension Worker {
                         }
                         guard let displayId = displayId,
                               let destination = topologyOwnerDisplays().first(where: { Int($0.id) == displayId }) else {
-                            try fail("display_not_found", "Pass an active, non-mirrored displayId from desktop_layout")
+                            try fail("display_not_found", "Pass an active, non-mirrored displayId from macos_layout")
                         }
                         let placed = topologyDisplayTarget(current, destination.id, resizable: before["resizable"] as? Bool == true)
                         target = placed.frame

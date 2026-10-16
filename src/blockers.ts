@@ -81,7 +81,7 @@ export function registerBlockersTool(
   },
 ) {
   server.registerTool(
-    "desktop_blockers",
+    "macos_blockers",
     {
       title: "Report blocking modal UI",
       description:

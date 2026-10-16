@@ -41,7 +41,7 @@ function classify(state: Stored | undefined): View {
     return {
       tone: "wait",
       title: "Checking connection…",
-      detail: "Looking for Desktop Use on this Mac.",
+      detail: "Looking for macOS Computer Use on this Mac.",
     };
   if (state.connected)
     return {
@@ -57,7 +57,7 @@ function classify(state: Stored | undefined): View {
           tone: "warn",
           title: "No answer yet",
           detail:
-            "The desktop helper has not confirmed the connection. Check that Desktop Use is installed, then retry.",
+            "The desktop helper has not confirmed the connection. Check that macOS Computer Use is installed, then retry.",
           help: true,
           retry: true,
         }
@@ -69,9 +69,9 @@ function classify(state: Stored | undefined): View {
   if (/native messaging host not found/i.test(error))
     return {
       tone: "bad",
-      title: "Desktop Use isn't installed",
+      title: "macOS Computer Use isn't installed",
       detail:
-        "Chrome can't find the Desktop Use helper on this Mac. Install it, then retry.",
+        "Chrome can't find the macOS Computer Use helper on this Mac. Install it, then retry.",
       raw: error,
       help: true,
       retry: true,
@@ -81,7 +81,7 @@ function classify(state: Stored | undefined): View {
       tone: "bad",
       title: "This copy isn't allowed",
       detail:
-        "The installed helper accepts only the extension in the Desktop Use folder. Load that folder unpacked, then retry.",
+        "The installed helper accepts only the extension in the macOS Computer Use folder. Load that folder unpacked, then retry.",
       raw: error,
       retry: true,
     };

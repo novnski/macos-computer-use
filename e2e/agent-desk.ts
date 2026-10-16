@@ -40,11 +40,11 @@ const fixtureDir = resolve(root, "build/agent-desk-fixture");
 const binary = resolve(fixtureDir, "agent-desk-fixture");
 const fixtures = {
   windows: {
-    id: "dev.novnski.desktop-use.fixture.agent-desk",
+    id: "dev.novnski.macos-computer-use.fixture.agent-desk",
     path: resolve(fixtureDir, "Agent Desk Fixture.app"),
   },
   activator: {
-    id: "dev.novnski.desktop-use.fixture.agent-desk.activator",
+    id: "dev.novnski.macos-computer-use.fixture.agent-desk.activator",
     path: resolve(fixtureDir, "Agent Desk Activator.app"),
   },
 };
@@ -228,11 +228,11 @@ const windowById = (snapshot: Probe, id: number) =>
 const env = Object.fromEntries(
   Object.entries({
     ...process.env,
-    DESKTOP_USE_SOCKET_PATH: socket,
-    DESKTOP_USE_APP_PATH: workerApp,
+    MACOS_COMPUTER_USE_SOCKET_PATH: socket,
+    MACOS_COMPUTER_USE_APP_PATH: workerApp,
   }).filter(
     (entry): entry is [string, string] =>
-      entry[1] !== undefined && entry[0] !== "DESKTOP_USE_WORKER_MODE",
+      entry[1] !== undefined && entry[0] !== "MACOS_COMPUTER_USE_WORKER_MODE",
   ),
 );
 const client = new Client({ name: "agent-desk-e2e", version: "1" });
@@ -266,7 +266,7 @@ async function call(
   return result;
 }
 const desk = (action: string, extra: Record<string, unknown> = {}) =>
-  call("desktop_agent_desk", { action, ...extra });
+  call("macos_agent_desk", { action, ...extra });
 type DeskEvent = { type: string; pid?: number } & Record<string, unknown>;
 const events: DeskEvent[] = [];
 const collect = (result: Result) => {
@@ -291,12 +291,12 @@ type GuardStatus = {
   counts: Record<string, number>;
 };
 const guardStatus = async () =>
-  (await call("desktop_feedback")).data.focusGuard as GuardStatus;
+  (await call("macos_feedback")).data.focusGuard as GuardStatus;
 const causal = (status: GuardStatus, id: string) =>
   status.targets.find((t) => t.bundleId === id)?.agentCausal;
 /** Presses a fixture button through AXPress in the background (an agent input action). */
 async function pressButton(app: string, title: string) {
-  const observed = await call("desktop_observe", { app, limit: 200 });
+  const observed = await call("macos_observe", { app, limit: 200 });
   const elements = (observed.data.elements ?? []) as {
     elementId: string;
     role: string;
@@ -306,12 +306,12 @@ async function pressButton(app: string, title: string) {
     (e) => e.role === "AXButton" && e.title === title,
   );
   if (!button) throw new Error(`${title} button missing in ${app}`);
-  return await call("desktop_click", {
+  return await call("macos_click", {
     observationId: observed.data.observationId,
     elementId: button.elementId,
   });
 }
-/** Focus guard without a virtual display. Focus-taking steps need DESKTOP_USE_E2E_FOREGROUND=1. */
+/** Focus guard without a virtual display. Focus-taking steps need MACOS_COMPUTER_USE_E2E_FOREGROUND=1. */
 async function guardMode() {
   const idle = await guardStatus();
   check(
@@ -334,7 +334,7 @@ async function guardMode() {
   const userFront = frontmostApp();
   for (const fixture of [fixtures.windows, fixtures.activator])
     await eventually(
-      () => call("desktop_observe", { app: fixture.id, limit: 50 }),
+      () => call("macos_observe", { app: fixture.id, limit: 50 }),
       (r) => r.ok,
     );
   const on = await guardStatus();
@@ -480,8 +480,8 @@ async function guardMode() {
       );
     }
     if (userFront.bundleId)
-      await call("desktop_activate_app", { app: userFront.bundleId });
-    await call("desktop_activate_app", { app: fixtures.activator.id });
+      await call("macos_activate_app", { app: userFront.bundleId });
+    await call("macos_activate_app", { app: fixtures.activator.id });
     const front = await eventually(frontmostApp, (f) => f.pid === aPid, 3000);
     await sleep(1200);
     check(
@@ -490,7 +490,7 @@ async function guardMode() {
       { now: frontmostApp() },
     );
     if (userFront.bundleId)
-      await call("desktop_activate_app", { app: userFront.bundleId });
+      await call("macos_activate_app", { app: userFront.bundleId });
   }
   note(
     "Space switch revert",
@@ -515,7 +515,7 @@ let restoreApp: string | undefined;
 const foreground = foregroundTests;
 const suiteFront = frontmostApp();
 try {
-  const permissions = await call("desktop_permissions");
+  const permissions = await call("macos_permissions");
   workerPid = Number(permissions.data.pid);
   if (permissions.data.accessibility !== true) {
     outcome = "blocked";
@@ -555,7 +555,7 @@ try {
     const wNumber = firstState.value.windows[0].number;
     fixturePids.add(wPid);
     await eventually(
-      () => call("desktop_observe", { app: fixtures.windows.id, limit: 50 }),
+      () => call("macos_observe", { app: fixtures.windows.id, limit: 50 }),
       (r) => r.ok,
     );
     const baseline = probe();
@@ -663,7 +663,7 @@ try {
     if (mode === "normal") {
       if (screenRecording) {
         const shot = await client.callTool({
-          name: "desktop_screenshot",
+          name: "macos_screenshot",
           arguments: { app: fixtures.windows.id },
         });
         const image = (
@@ -752,7 +752,7 @@ try {
 
       // start_app onAgentDesk: launch straight onto the desk.
       const frontBefore = probe().frontmost;
-      const started = await call("desktop_start_app", {
+      const started = await call("macos_start_app", {
         app: fixtures.activator.path,
         onAgentDesk: true,
       });
@@ -798,7 +798,7 @@ try {
         note(
           "self-activation guard",
           "skip",
-          "foreground-only step (the fixture steals focus); set DESKTOP_USE_E2E_FOREGROUND=1 to run it",
+          "foreground-only step (the fixture steals focus); set MACOS_COMPUTER_USE_E2E_FOREGROUND=1 to run it",
         );
       else {
         const userFront = probe().frontmost;
@@ -868,7 +868,7 @@ try {
       }
 
       const pointerNow = probe().pointer;
-      const userMoved = await call("desktop_permissions");
+      const userMoved = await call("macos_permissions");
       const idle = Number(userMoved.data.secondsSinceUserPointerMove);
       if (
         pointerNow.x === baseline.pointer.x &&
@@ -986,8 +986,8 @@ try {
       steps.push({
         relocatedBySystem: windowById(gone.value, wNumber)?.bounds,
       });
-      let next = await call("desktop_permissions");
-      if (!next.ok) next = await call("desktop_permissions");
+      let next = await call("macos_permissions");
+      if (!next.ok) next = await call("macos_permissions");
       check(
         "a new worker started",
         next.ok && Number(next.data.pid) !== workerPid,
@@ -1057,7 +1057,7 @@ try {
   // Never leave the desk behind, even after a failed assertion.
   await desk("disable", { force: true }).catch(() => {});
   if (foreground && restoreApp && probe().frontmost.bundleId !== restoreApp)
-    await call("desktop_activate_app", { app: restoreApp }).catch(() => {});
+    await call("macos_activate_app", { app: restoreApp }).catch(() => {});
   for (const fixture of [fixtures.windows, fixtures.activator]) {
     const state = await fixtureState(fixture.id);
     if (state) {

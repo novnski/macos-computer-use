@@ -27,11 +27,11 @@ final class SystemUIFixture: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.activations += 1; self?.write()
         }
         menuItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        menuItem.autosaveName = "dev.novnski.desktop-use.fixture.system-ui.menu"
+        menuItem.autosaveName = "dev.novnski.macos-computer-use.fixture.system-ui.menu"
         if let button = menuItem.button {
             button.title = "DUM"
-            button.toolTip = "Desktop Use system UI fixture menu"
-            button.identifier = NSUserInterfaceItemIdentifier("dev.novnski.desktop-use.fixture.system-ui.menu")
+            button.toolTip = "macOS Computer Use system UI fixture menu"
+            button.identifier = NSUserInterfaceItemIdentifier("dev.novnski.macos-computer-use.fixture.system-ui.menu")
             button.setAccessibilityLabel("DU SysUI Menu")
         }
         let menu = NSMenu(title: "DU SysUI Menu")
@@ -54,11 +54,11 @@ final class SystemUIFixture: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menuItem.menu = menu
 
         actionItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        actionItem.autosaveName = "dev.novnski.desktop-use.fixture.system-ui.action"
+        actionItem.autosaveName = "dev.novnski.macos-computer-use.fixture.system-ui.action"
         if let button = actionItem.button {
             button.title = "DUA"
-            button.toolTip = "Desktop Use system UI fixture action"
-            button.identifier = NSUserInterfaceItemIdentifier("dev.novnski.desktop-use.fixture.system-ui.action")
+            button.toolTip = "macOS Computer Use system UI fixture action"
+            button.identifier = NSUserInterfaceItemIdentifier("dev.novnski.macos-computer-use.fixture.system-ui.action")
             button.setAccessibilityLabel("DU SysUI Action")
             button.target = self
             button.action = #selector(buttonPressed)

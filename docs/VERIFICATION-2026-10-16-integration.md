@@ -1,5 +1,8 @@
 # Native integration verification — 2026-10-16
 
+> Recorded before the project was renamed from Desktop Use to macOS Computer Use. The names below
+> (`desktop_*` tools, Desktop Use Worker, `dev.novnski.desktop-use.*`, `DESKTOP_USE_*`) are the names that were tested.
+
 Ten feature branches were developed in parallel worktrees, reviewed and merged into
 `main`, then verified together. The Mac: macOS 27.0.1 (26A434), Apple M3 Max,
 built-in Retina display plus a 1920×1080 external display, with the user working

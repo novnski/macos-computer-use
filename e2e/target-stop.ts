@@ -30,8 +30,8 @@ await mkdir(resolve(dir, "profile/NativeMessagingHosts"), { recursive: true });
 // Unix-domain socket paths must fit sockaddr_un.sun_path (104 bytes on macOS).
 const socket = resolve(root, `build/s-${process.pid}.sock`);
 const app = await stageTestWorker(root);
-process.env.DESKTOP_USE_SOCKET_PATH = socket;
-process.env.DESKTOP_USE_APP_PATH = app;
+process.env.MACOS_COMPUTER_USE_SOCKET_PATH = socket;
+process.env.MACOS_COMPUTER_USE_APP_PATH = app;
 const { NativeWorker } = await import("../src/native.js");
 const control = new NativeWorker();
 const survivor = new NativeWorker();
@@ -51,7 +51,7 @@ const hostManifest = JSON.parse(
   await readFile(
     resolve(
       homedir(),
-      "Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.novnski.desktop_use.json",
+      "Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.novnski.macos_computer_use.json",
     ),
     "utf8",
   ),
@@ -60,11 +60,14 @@ const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 const launcher = resolve(dir, "host");
 await writeFile(
   launcher,
-  `#!/bin/sh\nexport DESKTOP_USE_SOCKET_PATH=${quote(socket)}\nexport DESKTOP_USE_APP_PATH=${quote(app)}\nexec ${quote(process.execPath)} ${quote(resolve(root, "dist/browser-host.js"))} "$@"\n`,
+  `#!/bin/sh\nexport MACOS_COMPUTER_USE_SOCKET_PATH=${quote(socket)}\nexport MACOS_COMPUTER_USE_APP_PATH=${quote(app)}\nexec ${quote(process.execPath)} ${quote(resolve(root, "dist/browser-host.js"))} "$@"\n`,
 );
 await chmod(launcher, 0o700);
 await writeFile(
-  resolve(dir, "profile/NativeMessagingHosts/dev.novnski.desktop_use.json"),
+  resolve(
+    dir,
+    "profile/NativeMessagingHosts/dev.novnski.macos_computer_use.json",
+  ),
   JSON.stringify({ ...hostManifest, path: launcher }),
 );
 const menu = resolve(dir, "menu");

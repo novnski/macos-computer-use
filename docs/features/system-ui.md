@@ -53,9 +53,9 @@ Acting on one status item
   menu frame is gone. If it is still open, fail with `menu_cleanup_failed`.
 - Activation: status-item menus do not activate their owner. Record the frontmost app before and
   after and report whether it changed (a menu command such as "Open …" may legitimately activate).
-- The worker is paused or the user stopped the owner from the Desktop Use menu: refuse before
+- The worker is paused or the user stopped the owner from the macOS Computer Use menu: refuse before
   pressing anything (`operator_paused` / `app_stopped_by_user`).
-- Another Desktop Use process is acting: refuse with `action_busy` (shared host action lock).
+- Another macOS Computer Use process is acting: refuse with `action_busy` (shared host action lock).
 - Worker crash/timeout mid-sequence: the MCP layer reports an unknown outcome. The menu may stay
   open until the user clicks elsewhere; do not replay.
 
@@ -73,7 +73,7 @@ Notifications and Dock (read-only)
 
 Background app inventory
 
-- `desktop_list_apps` keeps its default output byte-for-byte compatible (regular apps plus
+- `macos_list_apps` keeps its default output byte-for-byte compatible (regular apps plus
   installed apps, no new fields). Only `includeBackground: true` adds accessory apps and system UI
   processes with `kind` (`regular`, `accessory`, `system_ui`) and `activationPolicy`.
 
@@ -82,18 +82,18 @@ Background app inventory
 Native code: `native/SystemUI.swift` (dispatched from `native/Worker.swift` as `menu_extras`,
 `notifications`, `dock_items`, and `list_apps` with `includeBackground`). MCP tools and the
 `cua.systemUI` API: `src/system-ui.ts`. E2E: `e2e/system-ui.ts` with the accessory fixture
-`e2e/SystemUIFixture.swift` (`dev.novnski.desktop-use.fixture.system-ui`).
+`e2e/SystemUIFixture.swift` (`dev.novnski.macos-computer-use.fixture.system-ui`).
 
 ### Tools
 
 | Tool | Kind | Purpose |
 | --- | --- | --- |
-| `desktop_list_apps {includeBackground}` | read | Default output unchanged. `true` adds accessory apps and system UI processes (ControlCenter, SystemUIServer, NotificationCenter, Dock, WindowManager, Spotlight, MenuBarAgent, TextInputMenuAgent) with `kind` and `activationPolicy`. |
-| `desktop_menu_extras {operation: "list"}` | read | Every status item: `itemId`, owner `{pid, bundleId, name, kind}`, role/subrole, title, description, help, identifier, value, enabled, actions (custom action names parsed), `hasAttachedMenu`, frame, display, `visible`. Returns a `listId` (60 s, one action). `app` narrows to one owner; `includeMenus` (needs `app`) adds `attachedMenu`. |
-| `desktop_menu_extras {operation: "open"}` | mutation | Press one item (`AXPress` or `AXShowMenu`), read the menu that opened, close it. Reports `menuOpened: false` when the press opened no menu (the item's own action may have run). |
-| `desktop_menu_extras {operation: "select", path}` | mutation | Press one item, choose the enabled leaf at the title `path`, confirm the menu closed. `route: "attached_menu"` presses the attached menu's entry without opening any menu. |
-| `desktop_notifications` | read | Visible banners/alerts in Notification Center windows: subrole, kind, best-effort app/title/body, raw `texts`, button and action names, frame, display. |
-| `desktop_dock` | read | Dock items: title, kind, subrole, `running`, badge, URL/path, bundle ID for apps, frame, section (split by separators), Dock orientation. |
+| `macos_list_apps {includeBackground}` | read | Default output unchanged. `true` adds accessory apps and system UI processes (ControlCenter, SystemUIServer, NotificationCenter, Dock, WindowManager, Spotlight, MenuBarAgent, TextInputMenuAgent) with `kind` and `activationPolicy`. |
+| `macos_menu_extras {operation: "list"}` | read | Every status item: `itemId`, owner `{pid, bundleId, name, kind}`, role/subrole, title, description, help, identifier, value, enabled, actions (custom action names parsed), `hasAttachedMenu`, frame, display, `visible`. Returns a `listId` (60 s, one action). `app` narrows to one owner; `includeMenus` (needs `app`) adds `attachedMenu`. |
+| `macos_menu_extras {operation: "open"}` | mutation | Press one item (`AXPress` or `AXShowMenu`), read the menu that opened, close it. Reports `menuOpened: false` when the press opened no menu (the item's own action may have run). |
+| `macos_menu_extras {operation: "select", path}` | mutation | Press one item, choose the enabled leaf at the title `path`, confirm the menu closed. `route: "attached_menu"` presses the attached menu's entry without opening any menu. |
+| `macos_notifications` | read | Visible banners/alerts in Notification Center windows: subrole, kind, best-effort app/title/body, raw `texts`, button and action names, frame, display. |
+| `macos_dock` | read | Dock items: title, kind, subrole, `running`, badge, URL/path, bundle ID for apps, frame, section (split by separators), Dock orientation. |
 
 `cua.systemUI`: `menuExtras({app?, includeMenus?})`, `openMenuExtra(match, {action?})`,
 `selectMenuExtra(match, titles, {route?})`, `notifications()`, `dock()`; `match` is
@@ -144,7 +144,7 @@ list is taken for every call). `cua.listApps({includeBackground: true})` adds `k
 - A system-wide list scanned 60 owners concurrently in about 90 ms. `com.apple.universalcontrol`
   and a Discord renderer helper never answered within 0.25 s; they are reported in `errors` and the
   list is marked `truncated`.
-- Desktop Use's own item is listed (from in-process state, `isDesktopUse`) only while it is visible
+- macOS Computer Use's own item is listed (from in-process state, `isMacOSComputerUse`) only while it is visible
   (during an active session or pause) and cannot be acted on (`self_target_refused`).
 
 ### Not verified
@@ -161,12 +161,12 @@ list is taken for every call). `cua.listApps({includeBackground: true})` adds `k
 
 ### Verification
 
-`bun run build && lockf -t 5400 -k ~/Library/Caches/desktop-use-mcp/e2e-suite.lock bun e2e/system-ui.ts`
+`bun run build && lockf -t 5400 -k ~/Library/Caches/macos-computer-use/e2e-suite.lock bun e2e/system-ui.ts`
 stages the worker with `stageTestWorker`, launches the fixture with `open -g -n`, and runs the
 background-only steps: inventory, system-wide and attached-menu reads, `attached_menu` selects and
 refusals, stale/consumed lists, the self-item refusal, the menu-less item press, the `cua` API,
 Notification Center and Dock reads. Steps that open a status-item menu (system menu tracking takes
-the user's input) run only with `DESKTOP_USE_E2E_FOREGROUND=1` and are otherwise listed under
+the user's input) run only with `MACOS_COMPUTER_USE_E2E_FOREGROUND=1` and are otherwise listed under
 `skipped`: `open_menu` selects and refusals, `open`, the external-input abort and the operator
 pause from the worker's own menu. The suite fails if the frontmost app differs before and after.
 It writes `artifacts/system-ui-<timestamp>/result.json` with every check, the system-wide scan

@@ -55,13 +55,13 @@ async function run(cmd: string[], options: { allowFailure?: boolean } = {}) {
 const target = `${process.arch === "arm64" ? "arm64" : "x86_64"}-apple-macos14.2`;
 const installedIcon = resolve(
   homedir(),
-  "Applications/Desktop Use Worker.app/Contents/Resources/AppIcon.icns",
+  "Applications/macOS Computer Use Worker.app/Contents/Resources/AppIcon.icns",
 );
 
 async function preview() {
   const bundle = resolve(
     root,
-    "build/claude-ui/Desktop Use Setup Preview.app/Contents",
+    "build/claude-ui/macOS Computer Use Setup Preview.app/Contents",
   );
   await mkdir(`${bundle}/MacOS`, { recursive: true });
   await mkdir(`${bundle}/Resources`, { recursive: true });
@@ -70,7 +70,7 @@ async function preview() {
   );
   await writeFile(
     `${bundle}/Info.plist`,
-    `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.novnski.desktop-use.setup-preview</string><key>CFBundleName</key><string>Desktop Use Setup Preview</string><key>CFBundleExecutable</key><string>setup-preview</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleIconFile</key><string>AppIcon</string><key>LSUIElement</key><true/></dict></plist>`,
+    `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.novnski.macos-computer-use.setup-preview</string><key>CFBundleName</key><string>macOS Computer Use Setup Preview</string><key>CFBundleExecutable</key><string>setup-preview</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleIconFile</key><string>AppIcon</string><key>LSUIElement</key><true/></dict></plist>`,
   );
   await run([
     "xcrun",
@@ -180,8 +180,8 @@ function step(name: string, detail: Record<string, unknown> = {}) {
   console.error(`✓ ${name}`);
 }
 async function signingIdentity() {
-  if (process.env.DESKTOP_USE_SIGNING_IDENTITY)
-    return process.env.DESKTOP_USE_SIGNING_IDENTITY;
+  if (process.env.MACOS_COMPUTER_USE_SIGNING_IDENTITY)
+    return process.env.MACOS_COMPUTER_USE_SIGNING_IDENTITY;
   const { out } = await run([
     "security",
     "find-identity",
@@ -194,7 +194,7 @@ async function signingIdentity() {
       /\b([A-F0-9]{40}) "(?:Apple Development|Developer ID Application):[^"\n]+"/g,
     ),
   ].map((match) => match[1]);
-  assert.equal(found.length, 1, "Set DESKTOP_USE_SIGNING_IDENTITY");
+  assert.equal(found.length, 1, "Set MACOS_COMPUTER_USE_SIGNING_IDENTITY");
   return found[0];
 }
 async function ax(...args: string[]) {
@@ -246,7 +246,7 @@ async function waitFor<T>(
 /** A signed build of the current native sources plus the fixture and AX helper. */
 async function buildLive() {
   const directory = resolve(root, "build/claude-ui/live");
-  const app = resolve(directory, "Desktop Use Worker.app");
+  const app = resolve(directory, "macOS Computer Use Worker.app");
   const contents = resolve(app, "Contents");
   await rm(app, { recursive: true, force: true });
   await mkdir(resolve(contents, "MacOS"), { recursive: true });
@@ -254,7 +254,7 @@ async function buildLive() {
   await copyFile(installedIcon, resolve(contents, "Resources/AppIcon.icns"));
   await writeFile(
     resolve(contents, "Info.plist"),
-    `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.novnski.desktop-use.worker</string><key>CFBundleName</key><string>Desktop Use Worker</string><key>CFBundleExecutable</key><string>desktop-use-worker</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleVersion</key><string>1</string><key>DesktopUseBuildID</key><string>setup-ui-live</string><key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict><key>CFBundleIconFile</key><string>AppIcon</string><key>CFBundleShortVersionString</key><string>0.1.0</string><key>LSMinimumSystemVersion</key><string>14.2</string><key>LSUIElement</key><true/></dict></plist>`,
+    `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.novnski.macos-computer-use.worker</string><key>CFBundleName</key><string>macOS Computer Use Worker</string><key>CFBundleExecutable</key><string>macos-computer-use-worker</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleVersion</key><string>1</string><key>MacOSComputerUseBuildID</key><string>setup-ui-live</string><key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict><key>CFBundleIconFile</key><string>AppIcon</string><key>CFBundleShortVersionString</key><string>0.1.0</string><key>LSMinimumSystemVersion</key><string>14.2</string><key>LSUIElement</key><true/></dict></plist>`,
   );
   await run([
     "xcrun",
@@ -274,7 +274,7 @@ async function buildLive() {
       .sort()
       .map((name) => `native/${name}`),
     "-o",
-    resolve(contents, "MacOS/desktop-use-worker"),
+    resolve(contents, "MacOS/macos-computer-use-worker"),
   ]);
   // The same signing identity keeps the installed app's permission identity.
   await run([
@@ -284,7 +284,7 @@ async function buildLive() {
     await signingIdentity(),
     "--timestamp=none",
     "--identifier",
-    "dev.novnski.desktop-use.worker",
+    "dev.novnski.macos-computer-use.worker",
     app,
   ]);
   await run([
@@ -297,11 +297,11 @@ async function buildLive() {
     "-o",
     resolve(root, "build/claude-ui/SetupAX"),
   ]);
-  const fixture = resolve(directory, "Desktop Use Fixture.app/Contents");
+  const fixture = resolve(directory, "macOS Computer Use Fixture.app/Contents");
   await mkdir(resolve(fixture, "MacOS"), { recursive: true });
   await writeFile(
     resolve(fixture, "Info.plist"),
-    `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.novnski.desktop-use.fixture</string><key>CFBundleName</key><string>Desktop Use Fixture</string><key>CFBundleExecutable</key><string>desktop-use-fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
+    `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.novnski.macos-computer-use.fixture</string><key>CFBundleName</key><string>macOS Computer Use Fixture</string><key>CFBundleExecutable</key><string>macos-computer-use-fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
   );
   await run([
     "xcrun",
@@ -321,7 +321,7 @@ async function buildLive() {
     "e2e/Fixture.swift",
     resolve(directory, "AlertProbe.o"),
     "-o",
-    resolve(fixture, "MacOS/desktop-use-fixture"),
+    resolve(fixture, "MacOS/macos-computer-use-fixture"),
   ]);
   step("built signed worker, fixture and AX helper", { app });
   return { directory, app };
@@ -382,7 +382,11 @@ async function live() {
     const chromeLive = openedItems.find(
       (item) => item.text === "Connected" || item.text === "Not connected",
     )?.text;
-    await windowShot(workerPid, "Set up Desktop Use", "live-01-setup-ready");
+    await windowShot(
+      workerPid,
+      "Set up macOS Computer Use",
+      "live-01-setup-ready",
+    );
     step("setup opens on live summary", {
       chrome: chromeLive,
       items: openedItems,
@@ -396,7 +400,11 @@ async function live() {
       await sleep(500);
       const chromePage = texts(await ax("dump", String(workerPid)));
       assert.ok(chromePage.some((item) => item.button === "Skip Chrome Setup"));
-      await windowShot(workerPid, "Set up Desktop Use", "live-02-chrome-page");
+      await windowShot(
+        workerPid,
+        "Set up macOS Computer Use",
+        "live-02-chrome-page",
+      );
       assert.equal((await ax("press", String(workerPid), "Back")).ok, true);
       step("Set Up Chrome… and Back", { items: chromePage });
     }
@@ -426,14 +434,15 @@ async function live() {
       "open",
       "-n",
       "-g",
-      resolve(directory, "Desktop Use Fixture.app"),
+      resolve(directory, "macOS Computer Use Fixture.app"),
     ]);
     const apps = await waitFor(
       () => control.ok("list_apps"),
       (result) =>
         ((result.apps ?? []) as { bundleId: string; pid: number }[]).some(
           (row) =>
-            row.bundleId === "dev.novnski.desktop-use.fixture" && row.pid > 0,
+            row.bundleId === "dev.novnski.macos-computer-use.fixture" &&
+            row.pid > 0,
         ),
     );
     fixturePid =
@@ -441,7 +450,7 @@ async function live() {
         (apps.apps ?? []) as { bundleId: string; pid: number; path: string }[]
       ).find(
         (row) =>
-          row.bundleId === "dev.novnski.desktop-use.fixture" &&
+          row.bundleId === "dev.novnski.macos-computer-use.fixture" &&
           row.pid > 0 &&
           row.path.startsWith(directory),
       )?.pid ?? 0;
@@ -461,12 +470,13 @@ async function live() {
     }[];
     assert.deepEqual(targets.map((row) => row.bundleId).sort(), [
       "com.apple.finder",
-      "dev.novnski.desktop-use.fixture",
+      "dev.novnski.macos-computer-use.fixture",
     ]);
     assert.equal(feedback.statusItemVisible, true);
     const fixtureName =
-      targets.find((row) => row.bundleId === "dev.novnski.desktop-use.fixture")
-        ?.name ?? "";
+      targets.find(
+        (row) => row.bundleId === "dev.novnski.macos-computer-use.fixture",
+      )?.name ?? "";
     const shot = await ax(
       "menu-shot",
       String(workerPid),
@@ -567,7 +577,10 @@ async function live() {
       sessions: string[];
     }[];
     assert.equal(stoppedTargets.length, 1);
-    assert.equal(stoppedTargets[0].bundleId, "dev.novnski.desktop-use.fixture");
+    assert.equal(
+      stoppedTargets[0].bundleId,
+      "dev.novnski.macos-computer-use.fixture",
+    );
     assert.equal(stoppedTargets[0].sessions.length, 2);
     const stoppedMenu = await ax(
       "menu-shot",
@@ -641,12 +654,12 @@ async function live() {
       () => control.ok("feedback"),
       (state) =>
         !(state.targets as { bundleId: string }[]).some(
-          (row) => row.bundleId === "dev.novnski.desktop-use.fixture",
+          (row) => row.bundleId === "dev.novnski.macos-computer-use.fixture",
         ),
     );
     assert.ok(
       !(gone.targets as { bundleId: string }[]).some(
-        (row) => row.bundleId === "dev.novnski.desktop-use.fixture",
+        (row) => row.bundleId === "dev.novnski.macos-computer-use.fixture",
       ),
     );
     fixturePid = 0;
@@ -832,7 +845,7 @@ async function chromePage() {
           checking: ["Checking connection…", false],
           connecting: ["Connecting…", false],
           connected: ["Connected to your Mac", false],
-          "host-missing": ["Desktop Use isn't installed", true],
+          "host-missing": ["macOS Computer Use isn't installed", true],
           forbidden: ["This copy isn't allowed", true],
           disconnected: ["Disconnected", true],
           restarting: ["Extension is restarting", true],
@@ -993,7 +1006,7 @@ async function chromePage() {
     // Either the background reports the missing host, or the page bounds a lost answer.
     await page
       .locator("#status", {
-        hasText: /Desktop Use isn't installed|No answer yet/,
+        hasText: /macOS Computer Use isn't installed|No answer yet/,
       })
       .waitFor({ timeout: 15000 });
     const first = await page.locator("#status").textContent();
@@ -1008,7 +1021,7 @@ async function chromePage() {
     );
     check(
       "live: profile without the native host shows install guidance",
-      first === "Desktop Use isn't installed" &&
+      first === "macOS Computer Use isn't installed" &&
         (await page.locator("#help").isVisible()),
       String(first),
     );
@@ -1016,9 +1029,12 @@ async function chromePage() {
     await copyFile(
       resolve(
         homedir(),
-        "Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.novnski.desktop_use.json",
+        "Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.novnski.macos_computer_use.json",
       ),
-      resolve(profile, "NativeMessagingHosts/dev.novnski.desktop_use.json"),
+      resolve(
+        profile,
+        "NativeMessagingHosts/dev.novnski.macos_computer_use.json",
+      ),
     );
     await page.click("#retry");
     await page
@@ -1039,7 +1055,7 @@ async function chromePage() {
     );
     const registry = resolve(
       homedir(),
-      "Library/Caches/desktop-use-mcp/browsers",
+      "Library/Caches/macos-computer-use/browsers",
     );
     for (const file of await readdir(registry)) {
       const row = JSON.parse(
@@ -1119,7 +1135,7 @@ async function consentLive() {
   const directory = resolve(root, "build/claude-ui/live");
   let socket = resolve(
     homedir(),
-    "Library/Caches/desktop-use-mcp/control.sock",
+    "Library/Caches/macos-computer-use/control.sock",
   );
   let control: Session;
   if (installed) {
@@ -1198,7 +1214,11 @@ async function consentLive() {
     );
     await sleep(capture.state === "declined" ? 400 : 1500);
     const items = texts(await ax("dump", String(workerPid)));
-    await windowShot(workerPid, "Set up Desktop Use", "consent-01-setup");
+    await windowShot(
+      workerPid,
+      "Set up macOS Computer Use",
+      "consent-01-setup",
+    );
     const instruction = items.some((item) =>
       item.text?.startsWith("macOS is asking you to confirm"),
     );
@@ -1232,7 +1252,7 @@ async function consentLive() {
       await sleep(300);
       await windowShot(
         workerPid,
-        "Set up Desktop Use",
+        "Set up macOS Computer Use",
         "consent-02-after-check-again",
       );
       step("setup shows pending confirmation; Check Again asked once", {
@@ -1257,14 +1277,17 @@ async function consentLive() {
       "open",
       "-n",
       "-g",
-      resolve(directory, "Desktop Use Fixture.app"),
+      resolve(directory, "macOS Computer Use Fixture.app"),
     ]);
     await sleep(1500);
     fixturePid = Number(
       (
-        await run(["pgrep", "-f", `${directory}/Desktop Use Fixture.app`], {
-          allowFailure: true,
-        })
+        await run(
+          ["pgrep", "-f", `${directory}/macOS Computer Use Fixture.app`],
+          {
+            allowFailure: true,
+          },
+        )
       ).out.split("\n")[0],
     );
     const session = await Session.open(socket);

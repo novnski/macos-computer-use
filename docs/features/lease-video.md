@@ -47,18 +47,18 @@
 ### Foreground policy (native/ForegroundPolicy.swift)
 
 - An agent takes the user's focus. Every path that activates an app or acts in the user's
-  foreground (`desktop_activate_app`/`app.activate()`, formatted paste and session-level
+  foreground (`macos_activate_app`/`app.activate()`, formatted paste and session-level
   shortcuts to the app in front, foreground leases) asks the policy first and otherwise
   fails `foreground_blocked_by_policy` before anything is activated, pasted or sent.
-- Covered paths: `desktop_activate_app`, foreground leases, session-level keys (formatted
+- Covered paths: `macos_activate_app`, foreground leases, session-level keys (formatted
   paste and shortcuts to the app in front) and opening status-item menus.
 - Policy values: `never` (default, also for a missing or unknown stored value),
   `when_idle` (only after 30 s without input, configurable 5–3600 s via
   `ForegroundPolicyIdleSeconds`; the foreground is restored afterwards: a lease at once,
-  `desktop_activate_app` at turn end if the activated app is still in front and nobody
+  `macos_activate_app` at turn end if the activated app is still in front and nobody
   is typing), `always`.
 - An agent raises the policy. No native method writes it; MCP callers only read it in
-  `desktop_permissions.foregroundPolicy`. The value is read from the worker's persistent
+  `macos_permissions.foregroundPolicy`. The value is read from the worker's persistent
   defaults domain only, so `-ForegroundPolicy` launch arguments (NSArgumentDomain) are
   ignored. The user changes it from the menu-bar item ("Apps in front"). A process running
   as the user can still run `defaults write`; that is outside an MCP caller's reach but not
@@ -69,7 +69,7 @@
   foreground is restored.
 - Not covered: the user's own onboarding window (`PermissionSetup.show`, opened when the
   user launches the app or picks "Permissions and setup…") still comes to the front, and
-  `desktop_start_app` launches without requesting activation but cannot stop an app that
+  `macos_start_app` launches without requesting activation but cannot stop an app that
   activates itself.
 
 ### Session video
@@ -85,7 +85,7 @@
 - Truncated files mistaken for results: frames are written to `.<name>.partial.mp4` and
   renamed to `<name>.mp4` only after the writer finished. A failed finish keeps the
   partial name and reports `failed`.
-- Lifecycle: stop and finalize on `desktop_record stop`, `turn_ended`, client disconnect,
+- Lifecycle: stop and finalize on `macos_record stop`, `turn_ended`, client disconnect,
   operator Stop/Pause, per-app Stop of the recorded app, the stream ending (window closed,
   app quit, user stopped sharing), application termination, and SIGTERM. A SIGKILL or
   crash cannot finalize; the partial file stays and is never renamed.
@@ -112,7 +112,7 @@
 
 ### Universal build
 
-- Default build unchanged (native arch only). `DESKTOP_USE_UNIVERSAL=1` compiles worker
+- Default build unchanged (native arch only). `MACOS_COMPUTER_USE_UNIVERSAL=1` compiles worker
   and clipboard bridge for `arm64` and `x86_64` against `macos14.2` and `lipo`s them
   before signing; a missing slice fails the build.
 - The x86_64 slice can only run under Rosetta here; when Rosetta is not installed the
@@ -121,8 +121,8 @@
 ## Interfaces
 
 - Lease: `foreground: "lease"` (+ optional `leaseIdleMs` 250–60000, default 2000, and
-  `leaseTimeoutMs` 0–30000, default 15000) on `desktop_click`, `desktop_type_text`,
-  `desktop_press_key`, `desktop_scroll`, `desktop_drag`, and in `cua` on `click`, `drag`,
+  `leaseTimeoutMs` 0–30000, default 15000) on `macos_click`, `macos_type_text`,
+  `macos_press_key`, `macos_scroll`, `macos_drag`, and in `cua` on `click`, `drag`,
   `scroll`, `typeText`, `pressKey` and `paste` options. The action result gains `lease`:
   `activated`, `previous` (pid, bundle ID, window/element role and identifier only),
   `restored` (`app`, `window`, `element`, `pointer`, `space`), pointer and Space before and
@@ -131,21 +131,21 @@
   latest report (in the js tool an app is a service handle, so a property set later is not
   readable there).
   Errors keep their code and append the restoration summary.
-- Policy: `desktop_permissions.foregroundPolicy` = `{mode, idleSeconds, inputIdleSeconds,
+- Policy: `macos_permissions.foregroundPolicy` = `{mode, idleSeconds, inputIdleSeconds,
   hidIdleTimeAvailable, changeableBy}`; menu-bar "Apps in front" submenu.
-- Video: `desktop_record {action: start|stop|status, app, windowId?, recordingId?,
+- Video: `macos_record {action: start|stop|status, app, windowId?, recordingId?,
   directory?, maxDurationMs?, maxBytes?, fps?, engine?: auto|recording_output|asset_writer}`
   and `app.record(action, options)`. Status lists this session's recordings (state,
   path, bytes, frames, stopReason) and `capabilities` (engines available on this Mac).
-- Universal: `DESKTOP_USE_UNIVERSAL=1 bun run build`; `desktop-use-worker --version` prints
+- Universal: `MACOS_COMPUTER_USE_UNIVERSAL=1 bun run build`; `macos-computer-use-worker --version` prints
   build ID, architecture and whether it runs translated.
 
 ## Verification (macOS 27.0.1, Apple M3 Max, two displays)
 
 - `bun e2e/lease-video.ts` under the suite lock, background only (no
-  `DESKTOP_USE_E2E_FOREGROUND`): 30 passed, 0 failed, 3 skipped
+  `MACOS_COMPUTER_USE_E2E_FOREGROUND`): 30 passed, 0 failed, 3 skipped
   (`artifacts/lease-video-2026-10-16T13-13-38-905Z/result.json`). Covers the policy refusals
-  (direct lease, `desktop_activate_app`, cua lease and `app.activate()`; nothing activated,
+  (direct lease, `macos_activate_app`, cua lease and `app.activate()`; nothing activated,
   user's frontmost app unchanged), both recording engines (5.0 s, 75 decoded frames, 60+
   changed frames), `maxDurationMs`, `turn_ended` with the default directory, SIGTERM of the
   isolated daemon finalizing the file, and a fresh daemon. Skipped: lease steps A–F and the
@@ -179,6 +179,6 @@
 - Blockers: a lease runs `enforceBlockers` before activating (protected or modal-blocked
   targets are refused with nothing brought to the front); the wrapped act checks again.
 - OCR text targets resolve to coordinates before the lease starts.
-- Status-item menus: `desktop_menu_extras` open/select through the default `open_menu`
+- Status-item menus: `macos_menu_extras` open/select through the default `open_menu`
   route start menu tracking, which takes the user's input, so they require the foreground
   policy; the `attached_menu` route does not.

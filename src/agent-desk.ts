@@ -1,7 +1,7 @@
 import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
 
-/** The desktop_start_app option that launches an app straight onto the Agent Desk. */
+/** The macos_start_app option that launches an app straight onto the Agent Desk. */
 export const onAgentDesk = z
   .boolean()
   .optional()
@@ -10,7 +10,7 @@ export const onAgentDesk = z
   );
 
 /**
- * desktop_agent_desk: a private virtual display for the agent's windows plus the escape guard.
+ * macos_agent_desk: a private virtual display for the agent's windows plus the escape guard.
  * See docs/features/agent-desk.md for the failure contract.
  */
 export function registerAgentDeskTools(
@@ -22,7 +22,7 @@ export function registerAgentDeskTools(
   outputSchema: z.ZodType,
 ) {
   server.registerTool(
-    "desktop_agent_desk",
+    "macos_agent_desk",
     {
       title: "Agent Desk (private virtual display)",
       description:
@@ -40,7 +40,7 @@ export function registerAgentDeskTools(
           .int()
           .positive()
           .optional()
-          .describe("move/release: one window from desktop_observe."),
+          .describe("move/release: one window from macos_observe."),
         width: z.number().int().min(640).max(3840).optional(),
         height: z.number().int().min(480).max(2160).optional(),
         hiDPI: z

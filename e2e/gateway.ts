@@ -13,10 +13,10 @@ const directory = resolve(root, `artifacts/gateway-${Date.now()}`);
 // macOS Unix socket paths must fit in sockaddr_un.
 const gatewayDir = resolve(root, `build/gw-${process.pid}`);
 await mkdir(directory, { recursive: true });
-const env = { ...process.env, DESKTOP_USE_GATEWAY_DIR: gatewayDir } as Record<
-  string,
-  string
->;
+const env = {
+  ...process.env,
+  MACOS_COMPUTER_USE_GATEWAY_DIR: gatewayDir,
+} as Record<string, string>;
 const records: unknown[] = [];
 let outcome = "failed";
 const call = async (name: string, args: Record<string, unknown> = {}) => {
@@ -199,7 +199,7 @@ try {
   assert.match(lost.text, /session_not_found/);
   execFileSync("node", [resolve(root, "dist/gateway.js"), "--stop"], { env });
   await new Promise((done) => setTimeout(done, 250));
-  env.DESKTOP_USE_GATEWAY_IDLE_MS = "1000";
+  env.MACOS_COMPUTER_USE_GATEWAY_IDLE_MS = "1000";
   const expiring = await openSession();
   await new Promise((done) => setTimeout(done, 2300));
   const expired = await js(

@@ -284,9 +284,9 @@ async function command(clientId: string, message: Packet): Promise<unknown> {
     taskId &&
     stoppedTasks.has(taskId) &&
     ![
-      "DesktopUse.endTask",
-      "DesktopUse.listTabs",
-      "DesktopUse.downloadCancel",
+      "MacOSComputerUse.endTask",
+      "MacOSComputerUse.listTabs",
+      "MacOSComputerUse.downloadCancel",
       "Browser.close",
     ].includes(message.method ?? "")
   )
@@ -354,7 +354,7 @@ async function command(clientId: string, message: Packet): Promise<unknown> {
         protocolVersion: "1.3",
         product:
           navigator.userAgent.match(/Chrome\/[^ ]+/)?.[0] ?? "Chrome/130.0.0.0",
-        revision: "desktop-use-mcp",
+        revision: "macos-computer-use",
         userAgent: navigator.userAgent,
         jsVersion: "V8",
       };
@@ -460,9 +460,9 @@ async function command(clientId: string, message: Packet): Promise<unknown> {
     case "Browser.close":
       await detachClient(clientId);
       return {};
-    case "DesktopUse.listTabs":
+    case "MacOSComputerUse.listTabs":
       return { tabs: await chrome.tabs.query({}) };
-    case "DesktopUse.command": {
+    case "MacOSComputerUse.command": {
       const tabId = Number(params.tabId);
       if (!scopes.get(clientId)?.has(tabId))
         throw new Error("Tab outside selected scope");
@@ -478,12 +478,12 @@ async function command(clientId: string, message: Packet): Promise<unknown> {
         (params.params ?? {}) as Record<string, unknown>,
       );
     }
-    case "DesktopUse.endTask":
+    case "MacOSComputerUse.endTask":
       if (taskId) await cancelTaskDownloads(taskId);
       await endTask(tasks.get(clientId) ?? clientId);
       if (taskId) stoppedTasks.delete(taskId);
       return {};
-    case "DesktopUse.downloadArm": {
+    case "MacOSComputerUse.downloadArm": {
       const tabId = Number(params.tabId);
       if (!scopes.get(clientId)?.has(tabId))
         throw new Error("Tab outside selected scope");
@@ -499,20 +499,20 @@ async function command(clientId: string, message: Packet): Promise<unknown> {
         },
       );
     }
-    case "DesktopUse.downloadRead": {
+    case "MacOSComputerUse.downloadRead": {
       const tabId = Number(params.tabId);
       if (!scopes.get(clientId)?.has(tabId))
         throw new Error("Tab outside selected scope");
       return readDownload(tabId, clientId, String(params.id));
     }
-    case "DesktopUse.downloadCancel": {
+    case "MacOSComputerUse.downloadCancel": {
       const tabId = Number(params.tabId);
       if (!scopes.get(clientId)?.has(tabId))
         throw new Error("Tab outside selected scope");
       await cancelDownload(tabId, clientId);
       return {};
     }
-    case "DesktopUse.markTab": {
+    case "MacOSComputerUse.markTab": {
       const tabId = Number(params.tabId);
       if (!scopes.get(clientId)?.has(tabId))
         throw new Error("Tab outside selected scope");
@@ -521,7 +521,7 @@ async function command(clientId: string, message: Packet): Promise<unknown> {
       await markTab(tabId, params.mode);
       return {};
     }
-    case "DesktopUse.openTab": {
+    case "MacOSComputerUse.openTab": {
       const tab = await chrome.tabs.create({
         url: typeof params.url === "string" ? params.url : "about:blank",
         active: params.visible === true,
@@ -570,7 +570,9 @@ async function connect() {
     });
     await chrome.action.setBadgeText({ text: "…" });
     await chrome.action.setBadgeBackgroundColor({ color: "#2463eb" });
-    const connection = chrome.runtime.connectNative("dev.novnski.desktop_use");
+    const connection = chrome.runtime.connectNative(
+      "dev.novnski.macos_computer_use",
+    );
     port = connection;
     // A missing host can disconnect immediately. Install both listeners before
     // yielding or sending hello, otherwise Retry can retain a dead port forever.

@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "Desktop Use MCP",
+  "name": "macOS Computer Use MCP",
   "version": "0.1.0",
   "description": "Connect your browser to your local, independent computer-use MCP server.",
   "permissions": [
@@ -17,7 +17,7 @@
     "type": "module"
   },
   "action": {
-    "default_title": "Desktop Use MCP \u2014 connect browser",
+    "default_title": "macOS Computer Use MCP \u2014 connect browser",
     "default_popup": "setup.html"
   },
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA6OUaANTAuJRzzwBenMfxejdJ4chdRaWZLppZ4CsV9fQ7jJcFlC4l4Nc6qkspvSgOQsbhtsXYRrhJQ3FGLQnzjHEIvEoGGIzLZJvyolN97T5/ZAr3r2XcV7ZuAJjIH2z9sxB0t6wTmO8YLmYJkCejEvjRaXNjUJaSHWP+omDqUOIPGTDESJhQQgCtkbTpyOpJTvxgP22wNwHwI0vl1lHUM/TiZU57IjP7R8O7cIuRgnK3qPf6+NITUNY2+JhHlqGPTFhfyCPZFxtCwuokrnZy5MBU1DZzhvxnDxR7a1VMmaUq4jOgxf8Zm43FsPCGSZkdiFoEYgr5DVFzpuIycBjqtwIDAQAB",

@@ -22,18 +22,18 @@ await mkdir(artifacts, { recursive: true });
 await mkdir(resolve(artifacts, "profile/NativeMessagingHosts"), {
   recursive: true,
 });
-process.env.DESKTOP_USE_APP_PATH = await stageTestWorker(root);
-process.env.DESKTOP_USE_SOCKET_PATH = resolve(
+process.env.MACOS_COMPUTER_USE_APP_PATH = await stageTestWorker(root);
+process.env.MACOS_COMPUTER_USE_SOCKET_PATH = resolve(
   root,
   `build/b-${process.pid}.sock`,
 );
-process.env.DESKTOP_USE_WORKER_MODE = "daemon";
+process.env.MACOS_COMPUTER_USE_WORKER_MODE = "daemon";
 const { NativeWorker, queryWorker } = await import("../src/native.js");
 const manifest = JSON.parse(
   await readFile(
     resolve(
       homedir(),
-      "Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.novnski.desktop_use.json",
+      "Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.novnski.macos_computer_use.json",
     ),
     "utf8",
   ),
@@ -42,13 +42,13 @@ const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 const launcher = resolve(artifacts, "host");
 await writeFile(
   launcher,
-  `#!/bin/sh\nexport DESKTOP_USE_SOCKET_PATH=${quote(process.env.DESKTOP_USE_SOCKET_PATH)}\nexport DESKTOP_USE_APP_PATH=${quote(process.env.DESKTOP_USE_APP_PATH)}\nexec ${quote(process.execPath)} ${quote(resolve(root, "dist/browser-host.js"))} "$@"\n`,
+  `#!/bin/sh\nexport MACOS_COMPUTER_USE_SOCKET_PATH=${quote(process.env.MACOS_COMPUTER_USE_SOCKET_PATH)}\nexport MACOS_COMPUTER_USE_APP_PATH=${quote(process.env.MACOS_COMPUTER_USE_APP_PATH)}\nexec ${quote(process.execPath)} ${quote(resolve(root, "dist/browser-host.js"))} "$@"\n`,
 );
 await chmod(launcher, 0o700);
 await writeFile(
   resolve(
     artifacts,
-    "profile/NativeMessagingHosts/dev.novnski.desktop_use.json",
+    "profile/NativeMessagingHosts/dev.novnski.macos_computer_use.json",
   ),
   JSON.stringify({ ...manifest, path: launcher }),
 );
@@ -80,7 +80,7 @@ const executable = resolve(
 const context = await chromium.launchPersistentContext(
   resolve(artifacts, "profile"),
   {
-    headless: process.env.DESKTOP_USE_E2E_HEADED !== "1",
+    headless: process.env.MACOS_COMPUTER_USE_E2E_HEADED !== "1",
     executablePath: executable,
     viewport: null,
     args: [
@@ -151,7 +151,7 @@ try {
       document.querySelector<HTMLLinkElement>('link[rel~="icon"]')?.href ?? "",
   );
   assert.ok(
-    decodeURIComponent(badge).includes("data-desktop-use-badge"),
+    decodeURIComponent(badge).includes("data-macos-computer-use-badge"),
     "active favicon cursor badge",
   );
   await tab.playwright
@@ -256,7 +256,7 @@ try {
   );
   assert.equal(
     await target.evaluate(
-      () => document.querySelector("[data-desktop-use-cursor]") !== null,
+      () => document.querySelector("[data-macos-computer-use-cursor]") !== null,
     ),
     false,
     "existing tab cursor cleared at task end",
@@ -266,7 +266,7 @@ try {
       document.querySelector<HTMLLinkElement>('link[rel~="icon"]')?.href ?? "",
   );
   assert.ok(
-    !decodeURIComponent(restoredIcon).includes("data-desktop-use-badge"),
+    !decodeURIComponent(restoredIcon).includes("data-macos-computer-use-badge"),
     "existing favicon restored",
   );
   await writeFile(
@@ -291,11 +291,12 @@ try {
     target.evaluate(() => (window as unknown as { count?: number }).count ?? 0);
   const domFeedback = () =>
     target.evaluate(() => ({
-      cursor: document.querySelector("[data-desktop-use-cursor]") !== null,
+      cursor:
+        document.querySelector("[data-macos-computer-use-cursor]") !== null,
       badge: decodeURIComponent(
         document.querySelector<HTMLLinkElement>('link[rel~="icon"]')?.href ??
           "",
-      ).includes("data-desktop-use-badge"),
+      ).includes("data-macos-computer-use-badge"),
     }));
 
   // A real MCP client exits: page feedback is removed from the user's tab.
@@ -562,7 +563,7 @@ try {
   // extension (same ID), so matching processes by command line could hit the user's own helper.
   const registry = resolve(
     homedir(),
-    "Library/Caches/desktop-use-mcp/browsers",
+    "Library/Caches/macos-computer-use/browsers",
   );
   let hostPid = 0;
   for (const name of await readdir(registry)) {

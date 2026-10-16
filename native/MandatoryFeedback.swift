@@ -84,6 +84,6 @@ extension Worker {
         }
         if let identity = input["app"] as? String, let app = try? resolve(identity) { return (app.localizedName ?? identity, app.processIdentifier) }
         if let id = input["observationId"] as? String, let pid = snapshots[id]?.pid { return (runningApplication(pid)?.localizedName ?? "App", pid) }
-        return ("Desktop Use", nil)
+        return ("macOS Computer Use", nil)
     }
 }

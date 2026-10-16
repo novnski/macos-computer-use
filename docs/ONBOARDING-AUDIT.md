@@ -31,9 +31,9 @@ this implementation.
 - Direct GUI launch opens setup; explicit --stdio preserves the MCP transport path.
 - Screen Recording restart guidance. Opening Settings or completing a drag never counts as a grant.
 
-Open setup by opening `build/Desktop Use Worker.app`, using its menu-bar
+Open setup by opening `build/macOS Computer Use Worker.app`, using its menu-bar
 **Set Up Permissions…**, or running `bun scripts/permissions.ts --request`.
-The read-only `desktop_permissions` tool continues to perform only a status read.
+The read-only `macos_permissions` tool continues to perform only a status read.
 
 ## Follow-up implementation and verification
 

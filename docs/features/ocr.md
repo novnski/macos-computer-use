@@ -2,7 +2,7 @@
 
 Canvas apps, remote desktops, PDFs and images expose little or no AX text. This feature
 reads text with Apple's Vision framework on the device from the same validated window
-capture that `desktop_observe({includeScreenshot})` uses, and turns each line into a
+capture that `macos_observe({includeScreenshot})` uses, and turns each line into a
 clickable target. No pixels are sent to the model unless the caller also asks for a
 screenshot, and nothing is sent over the network.
 
@@ -57,7 +57,7 @@ screenshot, and nothing is sent over the network.
 19. **Retina scale.** Convert image pixels to points with the capture's pixel size and
     point bounds; the paired read already verifies the capture bounds equal the AX window.
 20. **Multiple displays / negative origins.** Return global top-left screen points, the
-    same space as AX element bounds and `desktop_click` x/y.
+    same space as AX element bounds and `macos_click` x/y.
 21. **Window moved or resized after the read.** A text-id click compares the window's
     current geometry with the capture and refuses with `text_target_stale`.
 22. **Content changed without geometry/AX change** (canvas scrolled by a timer). AX-blind
@@ -105,7 +105,7 @@ screenshot, and nothing is sent over the network.
 
 ### MCP
 
-- `desktop_read_text({app, windowId?, level?, languages?, languageCorrection?,
+- `macos_read_text({app, windowId?, level?, languages?, languageCorrection?,
   minConfidence?, region?, includeWords?, structure?, maxLines?, maxChars?,
   minTextHeight?, timeoutMs?})` returns the paired observation's `observationId`, `app`,
   `windows`, `intervention` and `coherence` (AX elements are omitted, `elementCount` is
@@ -113,7 +113,7 @@ screenshot, and nothing is sent over the network.
   - `lines[]`: `{id, text, confidence, bounds}` in reading order, `words[]` with
     `includeWords` (`{id: "<lineId>.<n>", text, bounds}`);
   - `coordinateSpace: "screen-points"`: global top-left points, the space of AX element
-    bounds and `desktop_click` x/y; `capture` gives `windowId`, the window's point
+    bounds and `macos_click` x/y; `capture` gives `windowId`, the window's point
     `bounds`, `pixelWidth`/`pixelHeight` and `scale`, so screenshot pixels are
     `(x - capture.bounds.x) * scale`;
   - `lineCount`, `recognizedLines`, `belowMinConfidence`, `chars`, `truncated`,
@@ -121,10 +121,10 @@ screenshot, and nothing is sent over the network.
     and `timings`
     (`pairedCaptureMs`, `prepareMs`, `recognizeMs`, `structureMs`, `totalMs`);
   - `structure` with `structure: true` (below).
-- `desktop_observe({..., text: "ocr", ocr: {...same options}})` returns the full AX
+- `macos_observe({..., text: "ocr", ocr: {...same options}})` returns the full AX
   observation plus `ocr` from the same capture; with `includeScreenshot` the PNG is
   returned as image content too.
-- `desktop_click({observationId, textId})` clicks the centre of a line or word from that
+- `macos_click({observationId, textId})` clicks the centre of a line or word from that
   observation. The worker checks the observation (fresh, single use, same session, same
   input generation), that it was made by a text read, that the id is in it, and that the
   window still has the captured position and size. Then the normal coordinate click runs
@@ -188,9 +188,9 @@ models on the device (see failure mode 34); that is local work, not a download.
 
 ## Verification
 
-`lockf -t 5400 -k ~/Library/Caches/desktop-use-mcp/e2e-suite.lock bun e2e/ocr.ts`
+`lockf -t 5400 -k ~/Library/Caches/macos-computer-use/e2e-suite.lock bun e2e/ocr.ts`
 (`bun run e2e:ocr`) builds `e2e/OcrFixture.swift` as
-`dev.novnski.desktop-use.fixture.ocr`, stages the signed worker with `stageTestWorker`
+`dev.novnski.macos-computer-use.fixture.ocr`, stages the signed worker with `stageTestWorker`
 and drives the real MCP server. It never activates an app: fixtures start with
 `launchInBackground` (`open -g -n`) on a screen that does not contain the pointer, and
 `assertUserFocusKept` fails the run if a test app took the foreground. It writes
@@ -202,12 +202,12 @@ and drives the real MCP server. It never activates an app: fixtures start with
   accurate, and centre error against the fixture's drawn frames;
 - word boxes, id uniqueness, region crops (only text inside, same coordinates as the full
   read), language hint resolution and refusal, invalid region;
-- `desktop_observe({text: "ocr"})` and bounded output;
+- `macos_observe({text: "ocr"})` and bounded output;
 - macOS 26+ structure: the drawn 4×3 grid as a table, the wrapped paragraph with line
   ids; below 26, `available: false`;
 - refusals that send no input: AX-only observation, unknown id, textId plus x/y,
   consumed observation, window moved after the read;
-- a background `desktop_click({textId})` on the drawn Approve button while another app is
+- a background `macos_click({textId})` on the drawn Approve button while another app is
   frontmost and a second fixture window covers the button: the fixture must register the
   hit within 1.5 pt of the OCR centre, stay inactive, and the cover window gets nothing;
 - `cua` `readText()` + `click(textId)` in screenshot pixels, and refusal of unknown ids;

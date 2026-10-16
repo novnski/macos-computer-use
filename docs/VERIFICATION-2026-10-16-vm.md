@@ -1,5 +1,8 @@
 # Foreground verification in macOS VMs — 2026-10-16
 
+> Recorded before the project was renamed from Desktop Use to macOS Computer Use. The names below
+> (`desktop_*` tools, Desktop Use Worker, `dev.novnski.desktop-use.*`, `DESKTOP_USE_*`) are the names that were tested.
+
 Every E2E suite, including the steps that take the foreground (activation, full screen,
 foreground paste and leases, status-menu Pause and Stop, the Agent Desk display), ran in Tart
 macOS guests on the integrated tree at `2c90e29`. The background-only suites ran on the host

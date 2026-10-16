@@ -43,8 +43,8 @@ function renderFeedback(
     cursor: HTMLDivElement;
     mode: string;
   };
-  const root = window as unknown as { __desktopUseFeedback?: State };
-  const existing = root.__desktopUseFeedback;
+  const root = window as unknown as { __macosComputerUseFeedback?: State };
+  const existing = root.__macosComputerUseFeedback;
   if (mode === "clear") {
     if (!existing) return;
     existing.observer?.disconnect();
@@ -56,7 +56,7 @@ function renderFeedback(
     }
     for (const link of existing.created)
       if (link.href === existing.badge) link.remove();
-    delete root.__desktopUseFeedback;
+    delete root.__macosComputerUseFeedback;
     return;
   }
   const path =
@@ -64,7 +64,7 @@ function renderFeedback(
   let state = existing;
   if (!state) {
     const cursor = document.createElement("div");
-    cursor.dataset.desktopUseCursor = "true";
+    cursor.dataset.macosComputerUseCursor = "true";
     cursor.setAttribute("aria-hidden", "true");
     Object.assign(cursor.style, {
       position: "fixed",
@@ -82,7 +82,7 @@ function renderFeedback(
     cursor.innerHTML = `<svg viewBox="0 0 18 18" width="24" height="24"><path d="${path}" fill="black" stroke="white" stroke-width="1.25" stroke-linejoin="round"/></svg>`;
     document.documentElement.appendChild(cursor);
     state = { originals: new Map(), created: [], badge: "", cursor, mode };
-    root.__desktopUseFeedback = state;
+    root.__macosComputerUseFeedback = state;
   }
   state.mode = mode;
   const escapeXML = (value: string) =>
@@ -94,7 +94,7 @@ function renderFeedback(
     mode === "active"
       ? `<path d="${path}" fill="black" stroke="white" stroke-width="1.5" stroke-linejoin="round" paint-order="stroke fill" transform="translate(-2 -2) scale(2.1)"/>`
       : `<circle cx="24" cy="24" r="7" fill="${mode === "deliverable" ? "#22c55e" : "#facc15"}"/>`;
-  const badge = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" data-desktop-use-badge="true" width="32" height="32" viewBox="0 0 32 32">${favicon ? `<image href="${escapeXML(favicon)}" width="32" height="32" opacity="${mode === "active" ? 0.3 : 1}"/>` : ""}${symbol}</svg>`)}`;
+  const badge = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" data-macos-computer-use-badge="true" width="32" height="32" viewBox="0 0 32 32">${favicon ? `<image href="${escapeXML(favicon)}" width="32" height="32" opacity="${mode === "active" ? 0.3 : 1}"/>` : ""}${symbol}</svg>`)}`;
   const oldBadge = state.badge;
   state.badge = badge;
   const apply = () => {
@@ -166,7 +166,7 @@ export async function leaseTab(
   tabId: number,
   taskId: string,
   created = false,
-  label = "Desktop Use",
+  label = "macOS Computer Use",
 ) {
   let record = tabs.get(tabId);
   if (record) {

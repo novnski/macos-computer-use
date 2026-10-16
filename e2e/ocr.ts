@@ -1,4 +1,4 @@
-// Repeat: bun run build && lockf -t 5400 -k ~/Library/Caches/desktop-use-mcp/e2e-suite.lock bun e2e/ocr.ts
+// Repeat: bun run build && lockf -t 5400 -k ~/Library/Caches/macos-computer-use/e2e-suite.lock bun e2e/ocr.ts
 // Real MCP server, signed staged worker (daemon), ScreenCaptureKit pixels and Vision OCR against a
 // fixture whose text is drawn (no AX text). Background-only: fixtures start with open -g -n on a
 // screen without the pointer, nothing is activated, and the user's focus is checked at the end.
@@ -21,8 +21,8 @@ import { stageTestWorker } from "./test-worker.js";
 const root = resolve(import.meta.dir, "..");
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const dir = resolve(root, `artifacts/ocr-${stamp}`);
-const fixtureApp = resolve(root, "build/Desktop Use OCR Fixture.app");
-const caches = resolve(homedir(), "Library/Caches/desktop-use-mcp");
+const fixtureApp = resolve(root, "build/macOS Computer Use OCR Fixture.app");
+const caches = resolve(homedir(), "Library/Caches/macos-computer-use");
 // Unix socket paths are limited to 104 bytes; worktree paths are too long for build/.
 const socket = resolve(caches, `ocr-e2e-${process.pid}.sock`);
 await mkdir(resolve(fixtureApp, "Contents/MacOS"), { recursive: true });
@@ -30,7 +30,7 @@ await mkdir(dir, { recursive: true });
 await mkdir(caches, { recursive: true, mode: 0o700 });
 await writeFile(
   resolve(fixtureApp, "Contents/Info.plist"),
-  `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.novnski.desktop-use.fixture.ocr</string><key>CFBundleName</key><string>Desktop Use OCR Fixture</string><key>CFBundleExecutable</key><string>desktop-use-ocr-fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
+  `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.novnski.macos-computer-use.fixture.ocr</string><key>CFBundleName</key><string>macOS Computer Use OCR Fixture</string><key>CFBundleExecutable</key><string>macos-computer-use-ocr-fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
 );
 const compiled = spawnSync(
   "xcrun",
@@ -42,7 +42,7 @@ const compiled = spawnSync(
     "AppKit",
     "e2e/OcrFixture.swift",
     "-o",
-    resolve(fixtureApp, "Contents/MacOS/desktop-use-ocr-fixture"),
+    resolve(fixtureApp, "Contents/MacOS/macos-computer-use-ocr-fixture"),
   ],
   { cwd: root, encoding: "utf8" },
 );
@@ -55,8 +55,8 @@ assert.equal(compiled.status, 0, `Compile fixture; see ${dir}`);
 // One stable worker path for every suite, so macOS keeps a single capture approval. This script
 // is meant to run inside the lockf-held command (see the Repeat line).
 const workerApp = await stageTestWorker(root);
-process.env.DESKTOP_USE_SOCKET_PATH = socket;
-process.env.DESKTOP_USE_WORKER_MODE = "daemon";
+process.env.MACOS_COMPUTER_USE_SOCKET_PATH = socket;
+process.env.MACOS_COMPUTER_USE_WORKER_MODE = "daemon";
 const { NativeWorker } = await import("../src/native.js");
 const control = new NativeWorker();
 const client = new Client({ name: "ocr-e2e", version: "1" });
@@ -153,7 +153,7 @@ async function call(
     const code = (result.structuredContent as { error?: { code: string } })
       ?.error?.code;
     if (
-      !["desktop_read_text", "desktop_observe"].includes(name) ||
+      !["macos_read_text", "macos_observe"].includes(name) ||
       !code ||
       !transient.includes(code)
     )
@@ -333,7 +333,7 @@ const summary: Record<string, unknown> = {};
 // This suite never activates an app; the user's frontmost app is checked again at the end.
 const focusAtStart = frontmostApp();
 try {
-  const permission = (await call("desktop_permissions", {})).data;
+  const permission = (await call("macos_permissions", {})).data;
   summary.permissions = {
     accessibility: permission.accessibility,
     screenRecording: permission.screenRecording,
@@ -376,7 +376,7 @@ try {
   };
 
   // 1. The fixture exposes none of its text through Accessibility.
-  const ax = (await call("desktop_observe", { app })).data as {
+  const ax = (await call("macos_observe", { app })).data as {
     elements: { title: string; value: string; description: string }[];
   };
   const axText = ax.elements
@@ -403,7 +403,7 @@ try {
     [];
   let accurate: Awaited<ReturnType<typeof call>> | undefined;
   for (let attempt = 0; attempt < 4 && !accurate; attempt++) {
-    const outcome = await call("desktop_read_text", {
+    const outcome = await call("macos_read_text", {
       app,
       includeWords: true,
       structure: true,
@@ -625,7 +625,7 @@ try {
 
   // 3. Screenshot + overlay artifact of what OCR saw.
   const shot = await client.callTool({
-    name: "desktop_screenshot",
+    name: "macos_screenshot",
     arguments: { app, windowId: ocr.capture.windowId },
   });
   const image = shot.content.find((entry) => entry.type === "image") as
@@ -651,7 +651,7 @@ try {
   }
 
   // 4. Fast level, region crop and language hints.
-  const fast = (await call("desktop_read_text", { app, level: "fast" }))
+  const fast = (await call("macos_read_text", { app, level: "fast" }))
     .data as unknown as TextRead;
   const fastRows = accuracy(fast.ocr, items);
   summary.fast = {
@@ -687,7 +687,7 @@ try {
       8,
   };
   const cropped = (
-    await call("desktop_read_text", { app, region, includeWords: true })
+    await call("macos_read_text", { app, region, includeWords: true })
   ).data as unknown as TextRead;
   const inside = (box: Box) =>
     centre(box).x >= region.x - 1 &&
@@ -734,7 +734,7 @@ try {
     shifts.length > 0 && Math.max(...shifts) <= 4,
     shifts,
   );
-  const german = await call("desktop_read_text", {
+  const german = await call("macos_read_text", {
     app,
     languages: ["de"],
     languageCorrection: false,
@@ -748,7 +748,7 @@ try {
   );
   const unsupported = await refused(
     "unsupported language is refused",
-    "desktop_read_text",
+    "macos_read_text",
     { app, languages: ["xx-YY"] },
     "unsupported_language",
   );
@@ -759,21 +759,21 @@ try {
   );
   await refused(
     "region outside the window is refused",
-    "desktop_read_text",
+    "macos_read_text",
     { app, region: { x: -50000, y: -50000, width: 10, height: 10 } },
     "invalid_region",
   );
 
-  // 5. desktop_observe text:"ocr" returns AX elements and OCR lines from one capture.
+  // 5. macos_observe text:"ocr" returns AX elements and OCR lines from one capture.
   const observed = (
-    await call("desktop_observe", {
+    await call("macos_observe", {
       app,
       text: "ocr",
       ocr: { level: "fast", maxLines: 5 },
     })
   ).data as unknown as TextRead;
   check(
-    "desktop_observe text:ocr pairs AX elements with bounded OCR",
+    "macos_observe text:ocr pairs AX elements with bounded OCR",
     Array.isArray(observed.elements) &&
       observed.elements.length > 0 &&
       observed.ocr.lines.length <= 5 &&
@@ -787,26 +787,26 @@ try {
 
   // 6. Wrong-source and conflicting targets refuse before any input.
   const before = (await readState(fixtureStatePath)).clicks.length;
-  const plain = (await call("desktop_observe", { app })).data as {
+  const plain = (await call("macos_observe", { app })).data as {
     observationId: string;
   };
   await refused(
     "AX-only observation has no text targets",
-    "desktop_click",
+    "macos_click",
     { observationId: plain.observationId, textId: "t00000000" },
     "text_target_unavailable",
   );
-  const fresh = (await call("desktop_read_text", { app }))
+  const fresh = (await call("macos_read_text", { app }))
     .data as unknown as TextRead;
   await refused(
     "unknown text id is refused",
-    "desktop_click",
+    "macos_click",
     { observationId: fresh.observationId, textId: "tdeadbeef" },
     "unknown_text_target",
   );
   await refused(
     "textId with x/y is refused",
-    "desktop_click",
+    "macos_click",
     {
       observationId: fresh.observationId,
       textId: fresh.ocr.lines[0].id,
@@ -824,7 +824,7 @@ try {
   const timing = async (args: Record<string, unknown>) => {
     const runs: { roundTripMs: number; native: Record<string, number> }[] = [];
     for (let index = 0; index < 3; index++) {
-      const run = await call("desktop_read_text", { app, ...args });
+      const run = await call("macos_read_text", { app, ...args });
       runs.push({
         roundTripMs: run.elapsedMs,
         native: (run.data as unknown as TextRead).ocr.timings,
@@ -867,14 +867,14 @@ try {
   );
   launched.push(blockerApp);
   const blocker = { pid: blockerApp.pid };
-  const front = (await call("desktop_permissions", {})).data
+  const front = (await call("macos_permissions", {})).data
     .frontmostPid as number;
   check(
     "another app is frontmost before the click",
     front !== initial.pid && front !== blocker.pid,
     { front, fixture: initial.pid, blocker: blocker.pid },
   );
-  const occluded = (await call("desktop_read_text", { app }))
+  const occluded = (await call("macos_read_text", { app }))
     .data as unknown as TextRead;
   const approve = occluded.ocr.lines.find(
     (line) => normalize(line.text) === "Approve Order",
@@ -886,7 +886,7 @@ try {
   );
   assert.ok(approve, "Approve Order line");
   const clickStarted = performance.now();
-  await call("desktop_click", {
+  await call("macos_click", {
     observationId: occluded.observationId,
     textId: approve.id,
   });
@@ -896,7 +896,7 @@ try {
   );
   const hit = fixture.clicks[fixture.clicks.length - 1];
   const expected = centre(approve.bounds);
-  const after = (await call("desktop_permissions", {})).data;
+  const after = (await call("macos_permissions", {})).data;
   const blockerAfter = await readState(blockerStatePath);
   summary.backgroundClick = {
     textId: approve.id,
@@ -928,7 +928,7 @@ try {
   );
   await refused(
     "consumed OCR observation is refused",
-    "desktop_click",
+    "macos_click",
     { observationId: occluded.observationId, textId: approve.id },
     "stale_observation",
   );
@@ -938,7 +938,7 @@ try {
   );
 
   // 8. Window moved after the read: the text target is stale.
-  const moving = (await call("desktop_read_text", { app }))
+  const moving = (await call("macos_read_text", { app }))
     .data as unknown as TextRead;
   const reject = moving.ocr.lines.find(
     (line) => normalize(line.text) === "Reject Order",
@@ -956,7 +956,7 @@ try {
   await Bun.sleep(150);
   await refused(
     "text target after a window move is refused",
-    "desktop_click",
+    "macos_click",
     { observationId: moving.observationId, textId: reject.id },
     "text_target_stale",
   );

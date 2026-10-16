@@ -23,13 +23,13 @@ const workerSources = (await readdir(resolve(root, "native")))
   .sort()
   .map((name) => `native/${name}`);
 const staging = resolve(root, `build/staging-${process.pid}`);
-const bundle = resolve(staging, "Desktop Use Worker.app/Contents");
+const bundle = resolve(staging, "macOS Computer Use Worker.app/Contents");
 await mkdir(`${bundle}/MacOS`, { recursive: true });
 await Bun.write(
   `${bundle}/Info.plist`,
   `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.novnski.desktop-use.worker</string><key>CFBundleName</key><string>Desktop Use Worker</string><key>CFBundleExecutable</key><string>desktop-use-worker</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleVersion</key><string>1</string><key>DesktopUseBuildID</key><string>${buildId}</string><key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict><key>CFBundleIconFile</key><string>AppIcon</string><key>CFBundleShortVersionString</key><string>0.1.0</string><key>LSMinimumSystemVersion</key><string>14.2</string><key>LSUIElement</key><true/></dict></plist>`,
+<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.novnski.macos-computer-use.worker</string><key>CFBundleName</key><string>macOS Computer Use Worker</string><key>CFBundleExecutable</key><string>macos-computer-use-worker</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleVersion</key><string>1</string><key>MacOSComputerUseBuildID</key><string>${buildId}</string><key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict><key>CFBundleIconFile</key><string>AppIcon</string><key>CFBundleShortVersionString</key><string>0.1.0</string><key>LSMinimumSystemVersion</key><string>14.2</string><key>LSUIElement</key><true/></dict></plist>`,
 );
 async function run(cmd: string[]) {
   const child = Bun.spawn(cmd, {
@@ -39,9 +39,9 @@ async function run(cmd: string[]) {
   });
   if (await child.exited) throw new Error(`Failed: ${cmd[0]}`);
 }
-// DESKTOP_USE_UNIVERSAL=1 builds arm64 + x86_64 slices (macOS 26 is the last Intel release)
+// MACOS_COMPUTER_USE_UNIVERSAL=1 builds arm64 + x86_64 slices (macOS 26 is the last Intel release)
 // and lipo's them before signing. The default build stays native-arch only.
-const universal = process.env.DESKTOP_USE_UNIVERSAL === "1";
+const universal = process.env.MACOS_COMPUTER_USE_UNIVERSAL === "1";
 const slices = resolve(root, `build/slices-${process.pid}`);
 /** Every shipped binary runs on macOS 14.2 and later (LSMinimumSystemVersion). */
 const minimumTarget = `${process.arch === "arm64" ? "arm64" : "x86_64"}-apple-macos14.2`;
@@ -88,7 +88,7 @@ await swiftc(
     "ApplicationServices",
     ...workerSources,
   ],
-  `${bundle}/MacOS/desktop-use-worker`,
+  `${bundle}/MacOS/macos-computer-use-worker`,
   minimumTarget,
 );
 await mkdir(`${bundle}/Resources`, { recursive: true });
@@ -118,11 +118,11 @@ const identities = [
   ),
 ].map((match) => match[1]);
 const identity =
-  process.env.DESKTOP_USE_SIGNING_IDENTITY ??
+  process.env.MACOS_COMPUTER_USE_SIGNING_IDENTITY ??
   (identities.length === 1 ? identities[0] : undefined);
 if (!identity)
   throw new Error(
-    "Select DESKTOP_USE_SIGNING_IDENTITY from security find-identity -v -p codesigning. Ad-hoc builds require explicit '-'.",
+    "Select MACOS_COMPUTER_USE_SIGNING_IDENTITY from security find-identity -v -p codesigning. Ad-hoc builds require explicit '-'.",
   );
 await run([
   "codesign",
@@ -131,11 +131,11 @@ await run([
   identity,
   "--timestamp=none",
   "--identifier",
-  "dev.novnski.desktop-use.worker",
+  "dev.novnski.macos-computer-use.worker",
   resolve(bundle, ".."),
 ]);
 await run(["codesign", "--verify", "--strict", resolve(bundle, "..")]);
-const destination = resolve(root, "build/Desktop Use Worker.app");
+const destination = resolve(root, "build/macOS Computer Use Worker.app");
 const previous = resolve(staging, "previous.app");
 try {
   await rename(destination, previous);
@@ -222,7 +222,7 @@ await run([
   identity,
   "--timestamp=none",
   "--identifier",
-  "dev.novnski.desktop-use.clipboard",
+  "dev.novnski.macos-computer-use.clipboard",
   resolve(root, "dist/clipboard-bridge"),
 ]);
 console.log(

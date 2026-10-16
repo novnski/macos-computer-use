@@ -1,6 +1,6 @@
 # Permission identity, pasteboard privacy and capability report
 
-This feature makes every privileged clipboard read happen under the Desktop Use Worker
+This feature makes every privileged clipboard read happen under the macOS Computer Use Worker
 identity, reports the macOS 15.4+ *Paste from Other Apps* setting, reports Screen
 Recording status passively without misreading a Remote Desktop-only grant, and exposes a
 capability registry so an agent knows what this Mac supports before it starts a task.
@@ -134,7 +134,7 @@ While pending:
 - `NativeWorker.close()` on an idle stdio connection now closes stdin instead of sending
   SIGKILL, with an unref'd 330-second fallback kill. Timeouts and mid-request closes still
   stop the worker at once.
-- `desktop_permissions.consentKeepAlive` reports `pending`, `settlesAt` and `exitDeferred`.
+- `macos_permissions.consentKeepAlive` reports `pending`, `settlesAt` and `exitDeferred`.
 - `e2e/test-worker.ts` provides `waitForConsentSettled()`. `e2e/paste.ts` uses it before its
   deliberate worker SIGKILL.
 
@@ -153,7 +153,7 @@ method switch.
 - **Every other method** runs inside a frame whose operation is the method name. This
   includes `clipboard`, the system UI listings, `agent_desk`, `focus_guard` and any method
   added later. The frame names the resolved `app` or the app of the observation an action
-  uses, and falls back to "Desktop Use". Clipboard frames are named "Clipboard for
+  uses, and falls back to "macOS Computer Use". Clipboard frames are named "Clipboard for
   <browser>" and carry no app pid, because the clipboard is not an action on the browser.
 - **Known gaps:**
   - `start_app` for an app that is not running launches it a few milliseconds before its own
@@ -192,7 +192,7 @@ inspect the clipboard independently. The server no longer spawns it.
 
 ### Paste from Other Apps
 
-| macOS | Status (`desktop_permissions.pasteboard`) | Setup row | Lease |
+| macOS | Status (`macos_permissions.pasteboard`) | Setup row | Lease |
 | --- | --- | --- | --- |
 | 14.2–15.3 | `not_applicable` | omitted | unchanged |
 | 15.4+ | `default`, `ask`, `always_allow`, `always_deny`, `unknown` | optional row with live status, *Open Settings* (`Privacy_Pasteboard`) | type-only checks first; `always_deny` refuses before reading |
@@ -207,7 +207,7 @@ the first item. They do not list types. The lease therefore uses the no-alert ty
 
 ### Screen access (passive)
 
-`desktop_permissions.screenAccess` combines:
+`macos_permissions.screenAccess` combines:
 
 - `screenRecordingGrant`: the raw `CGPreflightScreenCaptureAccess()`
 - `windowTitles`: `visible`, `hidden` or `indeterminate`, from `CGWindowListCopyWindowInfo`
@@ -235,7 +235,7 @@ The worker's `capabilities` method returns:
 - `entries` (keyed by id)
 - the `available` and `unavailable` id lists
 
-`desktop_permissions` includes the full report. `cua.getState()` includes a summary:
+`macos_permissions` includes the full report. `cua.getState()` includes a summary:
 `os`, `arch`, `translated`, `available` and `unavailable`.
 
 ## Verification
@@ -246,12 +246,12 @@ Run `bun e2e/permissions.ts` (or `bun run e2e:permissions`) under the shared E2E
 - an MCP client and this checkout's server
 - the staged test worker on a private daemon socket, launched by LaunchServices
 - the worker's `clipboard` method, called directly
-- an ungranted fixture app (`dev.novnski.desktop-use.fixture.permissions`), launched both
+- an ungranted fixture app (`dev.novnski.macos-computer-use.fixture.permissions`), launched both
   with `open -g` and by direct spawn
 
 It checks:
 
-- the shape of `desktop_permissions` and the `cua.getState()` summary
+- the shape of `macos_permissions` and the `cua.getState()` summary
 - capability presence against an independent probe
 - that status reads run no capture check
 - the clipboard identity (`responsiblePid` equals the worker's pid)

@@ -4,9 +4,9 @@ import { resolve } from "node:path";
 import { bundleBuildId, queryWorker } from "../src/native.js";
 
 const root = resolve(import.meta.dir, "..");
-const source = resolve(root, "build/Desktop Use Worker.app");
+const source = resolve(root, "build/macOS Computer Use Worker.app");
 const directory = resolve(homedir(), "Applications");
-const destination = resolve(directory, "Desktop Use Worker.app");
+const destination = resolve(directory, "macOS Computer Use Worker.app");
 async function run(args: string[]) {
   const child = Bun.spawn(args, { stdout: "pipe", stderr: "pipe" });
   const [out, err] = await Promise.all([
@@ -36,7 +36,7 @@ if (
       resolve(destination, "Contents/Info.plist"),
     ])
   ).trim();
-  if (oldId !== "dev.novnski.desktop-use.worker")
+  if (oldId !== "dev.novnski.macos-computer-use.worker")
     throw new Error(
       "Refusing to replace an unrelated app at the installation path",
     );
@@ -45,12 +45,18 @@ if (
     value.split("\n").find((line) => line.startsWith("designated =>"));
   if (requirement(previousSignature) !== requirement(signature))
     throw new Error(
-      "Signing identity changed. Select the original DESKTOP_USE_SIGNING_IDENTITY to preserve permissions.",
+      "Signing identity changed. Select the original MACOS_COMPUTER_USE_SIGNING_IDENTITY to preserve permissions.",
     );
 }
 await mkdir(directory, { recursive: true });
-const stage = resolve(directory, `.desktop-use-stage-${process.pid}.app`);
-const backup = resolve(directory, `.desktop-use-backup-${process.pid}.app`);
+const stage = resolve(
+  directory,
+  `.macos-computer-use-stage-${process.pid}.app`,
+);
+const backup = resolve(
+  directory,
+  `.macos-computer-use-backup-${process.pid}.app`,
+);
 await run(["ditto", source, stage]);
 await run(["codesign", "--verify", "--strict", stage]);
 try {

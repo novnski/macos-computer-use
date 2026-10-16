@@ -19,16 +19,16 @@ import { z } from "zod/v4";
 // owns a regular, persistent server.js process; direct MCP clients are unchanged.
 const file = fileURLToPath(import.meta.url);
 const directory = resolve(
-  process.env.DESKTOP_USE_GATEWAY_DIR ??
+  process.env.MACOS_COMPUTER_USE_GATEWAY_DIR ??
     resolve(dirname(file), "../build/gateway"),
 );
 const socketPath = resolve(directory, "ipc.sock");
 const maxBytes = 32 * 1024 * 1024;
 const pendingSockets = new Set<Socket>();
 const idleMs = Number(
-  process.env.DESKTOP_USE_GATEWAY_IDLE_MS ?? 8 * 60 * 60 * 1000,
+  process.env.MACOS_COMPUTER_USE_GATEWAY_IDLE_MS ?? 8 * 60 * 60 * 1000,
 );
-const node = process.env.DESKTOP_USE_NODE_PATH ?? process.execPath;
+const node = process.env.MACOS_COMPUTER_USE_NODE_PATH ?? process.execPath;
 type Packet = {
   op: "catalog" | "open" | "call" | "close" | "status" | "stop";
   session_id?: string;
@@ -45,7 +45,7 @@ const textResult = (value: unknown): CallToolResult => ({
 async function privateDirectory() {
   if (Buffer.byteLength(socketPath) > 100)
     throw new Error(
-      "Gateway socket path is too long; use DESKTOP_USE_GATEWAY_DIR.",
+      "Gateway socket path is too long; use MACOS_COMPUTER_USE_GATEWAY_DIR.",
     );
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const info = await lstat(directory);
@@ -58,7 +58,9 @@ async function privateDirectory() {
       "Gateway directory must be an owned, private directory (0700).",
     );
   if (!Number.isSafeInteger(idleMs) || idleMs < 1000)
-    throw new Error("DESKTOP_USE_GATEWAY_IDLE_MS must be at least 1000.");
+    throw new Error(
+      "MACOS_COMPUTER_USE_GATEWAY_IDLE_MS must be at least 1000.",
+    );
 }
 
 function receive(socket: Socket, onPacket: (value: unknown) => void) {
@@ -185,7 +187,7 @@ async function ensureDaemon() {
           const child = spawn(node, [file, "--daemon"], {
             detached: true,
             stdio: ["ignore", log.fd, log.fd],
-            env: { ...process.env, DESKTOP_USE_GATEWAY_DIR: directory },
+            env: { ...process.env, MACOS_COMPUTER_USE_GATEWAY_DIR: directory },
           });
           child.on("error", (error) =>
             process.stderr.write(`${message(error)}\n`),
@@ -235,7 +237,10 @@ async function daemon() {
   };
   const sessions = new Map<string, Session>();
   const createClient = async () => {
-    const client = new Client({ name: "desktop-use-gateway", version: "1" });
+    const client = new Client({
+      name: "macos-computer-use-gateway",
+      version: "1",
+    });
     const transport = new StdioClientTransport({
       command: node,
       args: [resolve(dirname(file), "server.js")],
@@ -245,7 +250,7 @@ async function daemon() {
             (entry): entry is [string, string] => entry[1] !== undefined,
           ),
         ),
-        DESKTOP_USE_TASK_ID: randomUUID(),
+        MACOS_COMPUTER_USE_TASK_ID: randomUUID(),
       },
       stderr: "inherit",
       maxBufferSize: maxBytes,
@@ -409,7 +414,7 @@ async function daemon() {
 async function proxy() {
   await ensureDaemon();
   const server = new McpServer({
-    name: "desktop-use-gateway",
+    name: "macos-computer-use-gateway",
     version: "0.1.0",
   });
   server.server.onclose = () => {

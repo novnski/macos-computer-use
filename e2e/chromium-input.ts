@@ -1,5 +1,5 @@
 // Chromium/Electron-safe background pointer input and the ⌘-click question.
-// Repeat: bun run build && lockf -t 5400 -k ~/Library/Caches/desktop-use-mcp/e2e-suite.lock bun e2e/chromium-input.ts
+// Repeat: bun run build && lockf -t 5400 -k ~/Library/Caches/macos-computer-use/e2e-suite.lock bun e2e/chromium-input.ts
 //
 // Drives Chrome for Testing (Playwright's installed copy, fresh profile) and an AppKit list fixture
 // only through the desktop_* MCP tools; page results are read over raw CDP Runtime.evaluate (no
@@ -8,8 +8,8 @@
 //
 // The user keeps working while this runs: nothing is ever activated or put in full screen.
 // Chrome and the fixtures start with `open -g -n`; the suite fails if the frontmost app changes.
-// Foreground cases need DESKTOP_USE_E2E_FOREGROUND=1 (they activate the targets, then restore the
-// original app) and are otherwise recorded as skipped. DESKTOP_USE_E2E_FILTER (a regex over case
+// Foreground cases need MACOS_COMPUTER_USE_E2E_FOREGROUND=1 (they activate the targets, then restore the
+// original app) and are otherwise recorded as skipped. MACOS_COMPUTER_USE_E2E_FILTER (a regex over case
 // keys) runs a subset.
 import assert from "node:assert/strict";
 
@@ -37,25 +37,25 @@ await mkdir(dir, { recursive: true });
 // Unix socket paths are limited to 104 bytes; worktree paths are too long for build/.
 const socketDir = resolve(
   homedir(),
-  `Library/Caches/desktop-use-mcp/chromium-input-${process.pid}`,
+  `Library/Caches/macos-computer-use/chromium-input-${process.pid}`,
 );
 const socket = resolve(socketDir, "w.sock");
 // One stable worker path for every E2E suite keeps a single Screen Recording approval.
 const workerApp = await stageTestWorker(root);
 
-const filter = process.env.DESKTOP_USE_E2E_FILTER
-  ? new RegExp(process.env.DESKTOP_USE_E2E_FILTER)
+const filter = process.env.MACOS_COMPUTER_USE_E2E_FILTER
+  ? new RegExp(process.env.MACOS_COMPUTER_USE_E2E_FILTER)
   : undefined;
 
 // ---------- AppKit fixture ----------
 const fixtureApp = resolve(
   root,
-  "build/Desktop Use Chromium Input Fixture.app",
+  "build/macOS Computer Use Chromium Input Fixture.app",
 );
 await mkdir(`${fixtureApp}/Contents/MacOS`, { recursive: true });
 await Bun.write(
   `${fixtureApp}/Contents/Info.plist`,
-  `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.novnski.desktop-use.fixture.chromium-input</string><key>CFBundleName</key><string>Chromium Input Fixture</string><key>CFBundleExecutable</key><string>chromium-input-fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
+  `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.novnski.macos-computer-use.fixture.chromium-input</string><key>CFBundleName</key><string>Chromium Input Fixture</string><key>CFBundleExecutable</key><string>chromium-input-fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
 );
 const compile = Bun.spawn(
   [
@@ -492,9 +492,9 @@ try {
   const env = Object.fromEntries(
     Object.entries({
       ...process.env,
-      DESKTOP_USE_APP_PATH: workerApp,
-      DESKTOP_USE_SOCKET_PATH: socket,
-      DESKTOP_USE_WORKER_MODE: "daemon",
+      MACOS_COMPUTER_USE_APP_PATH: workerApp,
+      MACOS_COMPUTER_USE_SOCKET_PATH: socket,
+      MACOS_COMPUTER_USE_WORKER_MODE: "daemon",
     }).filter((entry): entry is [string, string] => entry[1] !== undefined),
   );
   client = new Client({ name: "chromium-input-e2e", version: "0.1.0" });
@@ -506,7 +506,7 @@ try {
       stderr: "pipe",
     }),
   );
-  const permissions = await must("desktop_permissions");
+  const permissions = await must("macos_permissions");
   capability = permissions.pointerInput;
   records.push({ permissions, foregroundTests });
   if (permissions.accessibility !== true) {
@@ -515,7 +515,7 @@ try {
       "Accessibility permission missing: UI verification blocked",
     );
   }
-  assert.ok(capability, "desktop_permissions reports pointerInput capability");
+  assert.ok(capability, "macos_permissions reports pointerInput capability");
   // ---- fixtures and Chrome for Testing, all launched hidden or without activation ----
   // The cover instance starts hidden and reports the displays and the pointer location.
   await cover.launch();
@@ -691,7 +691,7 @@ try {
   const ids = { chromium: String(chromePid), appkit: String(target.pid) };
   const observeApp = async (app: AppType, ready?: string) => {
     const read = async () =>
-      (await must("desktop_observe", {
+      (await must("macos_observe", {
         app: ids[app],
         depth: 30,
         limit: 2000,
@@ -709,7 +709,7 @@ try {
       await Bun.write(
         resolve(dir, `unready-${app}-observation.json`),
         JSON.stringify(
-          await call("desktop_observe", {
+          await call("macos_observe", {
             app: ids[app],
             depth: 30,
             limit: 2000,
@@ -733,9 +733,9 @@ try {
   async function activate(app: string) {
     assert.ok(
       foregroundTests,
-      "activation is gated by DESKTOP_USE_E2E_FOREGROUND=1",
+      "activation is gated by MACOS_COMPUTER_USE_E2E_FOREGROUND=1",
     );
-    let result = await call("desktop_activate_app", { app });
+    let result = await call("macos_activate_app", { app });
     if (result.error?.code === "user_intervention_requires_observation") {
       interference.push({
         at: new Date().toISOString(),
@@ -743,13 +743,10 @@ try {
         error: result.error,
       });
       await Bun.sleep(900);
-      await call("desktop_observe", { app });
-      result = await call("desktop_activate_app", { app });
+      await call("macos_observe", { app });
+      result = await call("macos_activate_app", { app });
     }
-    assert.ok(
-      result.ok,
-      `desktop_activate_app: ${JSON.stringify(result.error)}`,
-    );
+    assert.ok(result.ok, `macos_activate_app: ${JSON.stringify(result.error)}`);
   }
   let covered = false;
   async function establish(c: Case) {
@@ -764,14 +761,13 @@ try {
       await Bun.sleep(600);
       covered = coverWanted;
     }
-    const frontmost = Number((await must("desktop_permissions")).frontmostPid);
+    const frontmost = Number((await must("macos_permissions")).frontmostPid);
     if (c.placement === "foreground") {
       if (frontmost !== Number(ids[c.app])) {
         await activate(ids[c.app]);
         assert.ok(
           await eventually(
-            async () =>
-              Number((await must("desktop_permissions")).frontmostPid),
+            async () => Number((await must("macos_permissions")).frontmostPid),
             (pid) => pid === Number(ids[c.app]),
           ),
           "foreground placement",
@@ -1020,29 +1016,29 @@ try {
     const base = { observationId: observation.observationId, ...routeArgs };
     switch (c.action) {
       case "ax_press":
-        return call("desktop_click", {
+        return call("macos_click", {
           observationId: observation.observationId,
           elementId: element.elementId,
         });
       case "ax_show_menu":
-        return call("desktop_secondary_action", {
+        return call("macos_secondary_action", {
           observationId: observation.observationId,
           elementId: element.elementId,
           action: "AXShowMenu",
         });
       case "scroll":
-        return call("desktop_scroll", {
+        return call("macos_scroll", {
           observationId: observation.observationId,
           ...center,
           direction: "down",
           amount: 300,
         });
       case "right_click":
-        return call("desktop_click", { ...base, ...center, button: "right" });
+        return call("macos_click", { ...base, ...center, button: "right" });
       case "double_click":
-        return call("desktop_click", { ...base, ...center, count: 2 });
+        return call("macos_click", { ...base, ...center, count: 2 });
       default:
-        return call("desktop_click", { ...base, ...center });
+        return call("macos_click", { ...base, ...center });
     }
   }
   /** Windows in front of the target before the action that are behind it afterwards. */
@@ -1076,7 +1072,7 @@ try {
         row.skipped = "element does not expose AXShowMenu";
         return row;
       }
-      const before = await must("desktop_permissions");
+      const before = await must("macos_permissions");
       // The CG window id from the observation (NSWindow.windowNumber did not match CGWindowList).
       const windowId = observation.windows[0].windowId;
       const orderBefore = (await target.state()).zOrder;
@@ -1090,7 +1086,7 @@ try {
       if (result.data.warning) row.warning = result.data.warning;
       Object.assign(row, await effect(c));
       row.latencyMs = Date.now() - actStarted;
-      const after = await must("desktop_permissions");
+      const after = await must("macos_permissions");
       const targetAfter = await target.state();
       row.frontmostBefore = before.frontmostPid;
       row.frontmostAfter = after.frontmostPid;
@@ -1167,7 +1163,7 @@ try {
       c.action === "list_select"
     ) {
       const observation = await observeApp("chromium");
-      const shot = await call("desktop_screenshot", {
+      const shot = await call("macos_screenshot", {
         app: ids.chromium,
         windowId: observation.windows[0].windowId,
       });

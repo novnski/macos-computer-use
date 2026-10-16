@@ -133,7 +133,7 @@ async function evaluate(
 }
 function announce(lease: Lease, params: Packet) {
   if (!live(lease)) return;
-  lease.emit("DesktopUse.downloadReady", {
+  lease.emit("MacOSComputerUse.downloadReady", {
     ...params,
     id: lease.id,
     maxBytes: limit,
@@ -141,7 +141,7 @@ function announce(lease: Lease, params: Packet) {
 }
 async function failed(lease: Lease, error: unknown) {
   if (!live(lease)) return;
-  lease.emit("DesktopUse.downloadError", { message: String(error) });
+  lease.emit("MacOSComputerUse.downloadError", { message: String(error) });
   await release(lease);
 }
 async function release(lease: Lease) {
@@ -220,8 +220,8 @@ export async function armDownload(
     client,
     task,
     id,
-    binding: `desktopUseDownload_${id.replaceAll("-", "")}`,
-    world: "desktop-use-download-collector",
+    binding: `macosComputerUseDownload_${id.replaceAll("-", "")}`,
+    world: "macos-computer-use-download-collector",
     contexts: new Set(),
     mainContexts: new Set(),
     loadingFrames: new Set(),

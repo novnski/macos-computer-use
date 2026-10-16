@@ -1,5 +1,5 @@
 // E2E fixture for event-driven waits (e2e/waits.ts). One binary, two bundles: the main fixture
-// (dev.novnski.desktop-use.fixture.waits) and a helper it launches/quits (…waits.helper).
+// (dev.novnski.macos-computer-use.fixture.waits) and a helper it launches/quits (…waits.helper).
 // Commands arrive as files "<state>.cmd.<seq>" (tab-separated: name, args…, delayMs). Every change
 // is recorded with its wall-clock time in <state> so the test can measure wait latency.
 import AppKit

@@ -11,12 +11,12 @@ import { stageTestWorker } from "./test-worker.js";
 const root = resolve(import.meta.dir, "..");
 const dir = resolve(root, `artifacts/intervention-${Date.now()}`);
 await mkdir(dir, { recursive: true });
-process.env.DESKTOP_USE_APP_PATH = await stageTestWorker(root);
-process.env.DESKTOP_USE_SOCKET_PATH = resolve(
+process.env.MACOS_COMPUTER_USE_APP_PATH = await stageTestWorker(root);
+process.env.MACOS_COMPUTER_USE_SOCKET_PATH = resolve(
   root,
   `build/i-${process.pid}.sock`,
 );
-process.env.DESKTOP_USE_WORKER_MODE = "daemon";
+process.env.MACOS_COMPUTER_USE_WORKER_MODE = "daemon";
 const { NativeWorker, NativeError } = await import("../src/native.js");
 const workers = [new NativeWorker(), new NativeWorker(), new NativeWorker()];
 const [a, b, c] = workers as [
@@ -26,7 +26,7 @@ const [a, b, c] = workers as [
 ];
 const records: { step: string; value?: unknown }[] = [];
 const record = (step: string, value?: unknown) => records.push({ step, value });
-const fixtureApp = resolve(root, "build/Desktop Use Fixture.app");
+const fixtureApp = resolve(root, "build/macOS Computer Use Fixture.app");
 const pids: number[] = [];
 const injector = resolve(dir, "external-input");
 execFileSync("xcrun", ["swiftc", "e2e/ExternalInput.swift", "-o", injector], {

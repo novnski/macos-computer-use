@@ -133,7 +133,7 @@ struct TextReadOptions {
 }
 
 /// Maps Vision's normalized lower-left rectangles in the processed (cropped) image to capture
-/// pixels (top-left origin) and to global screen points, the space of AX bounds and desktop_click.
+/// pixels (top-left origin) and to global screen points, the space of AX bounds and macos_click.
 struct CaptureGeometry {
     let window: CGRect
     let pixelWidth: Int
@@ -183,7 +183,7 @@ extension Worker {
         let options = try TextReadOptions(input)
         // OCR has nothing to read without pixels: refuse before the paired AX read starts.
         guard CGPreflightScreenCaptureAccess() else {
-            try fail("screen_recording_permission_required", "Screen Recording permission is required to read text from a window. Enable Screen & System Audio Recording for Desktop Use Worker, then restart this MCP server.")
+            try fail("screen_recording_permission_required", "Screen Recording permission is required to read text from a window. Enable Screen & System Audio Recording for macOS Computer Use Worker, then restart this MCP server.")
         }
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = options.level
@@ -200,7 +200,7 @@ extension Worker {
         if languages.isEmpty { request.automaticallyDetectsLanguage = options.level == .accurate }
         else { request.recognitionLanguages = languages }
 
-        // The same validated capture as desktop_observe({includeScreenshot}): permission and consent
+        // The same validated capture as macos_observe({includeScreenshot}): permission and consent
         // failures, window selection and AX/geometry/input validation are shared, not re-implemented.
         var args = input
         args.removeValue(forKey: "method")
@@ -505,12 +505,12 @@ extension Worker {
     /// after checking the observation is current and the window still has the captured geometry.
     func resolveTextTarget(_ input: [String: Any]) throws -> [String: Any] {
         guard let raw = input["textId"] else { return input }
-        guard let textId = raw as? String, !textId.isEmpty, textId.count <= 64 else { try fail("invalid_input", "textId must be a text id from desktop_read_text") }
+        guard let textId = raw as? String, !textId.isEmpty, textId.count <= 64 else { try fail("invalid_input", "textId must be a text id from macos_read_text") }
         guard input["elementId"] == nil, input["x"] == nil, input["y"] == nil else { try fail("invalid_input", "Supply one target: textId, elementId, or x and y") }
         guard ["click", "scroll"].contains(input["operation"] as? String ?? "") else { try fail("invalid_input", "textId can target clicks and scrolls only") }
         let state = try validSnapshot(input)
         guard let entry = TextTargets.shared.entry(state.id), entry.session == sessionID, entry.pid == state.pid else {
-            try fail("text_target_unavailable", "This observation has no recognized text. Call desktop_read_text (or desktop_observe with text: \"ocr\") and use its observationId.")
+            try fail("text_target_unavailable", "This observation has no recognized text. Call macos_read_text (or macos_observe with text: \"ocr\") and use its observationId.")
         }
         guard let rect = entry.targets[textId] else { try fail("unknown_text_target", "Text \(textId) is not in this observation. Read text again and choose an id from that result.") }
         let current = windowInfo(state.pid).first { $0["windowId"] as? Int == entry.windowId }

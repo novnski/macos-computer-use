@@ -18,21 +18,24 @@ await stageTestWorker(root);
 // The daemon transport runs on a private socket: the shared control socket belongs to the user's
 // own clients, which must never end up talking to a test build.
 const privateSocket =
-  process.env.DESKTOP_USE_WORKER_MODE === "daemon" &&
-  !process.env.DESKTOP_USE_SOCKET_PATH
+  process.env.MACOS_COMPUTER_USE_WORKER_MODE === "daemon" &&
+  !process.env.MACOS_COMPUTER_USE_SOCKET_PATH
     ? resolve(root, `build/n-${process.pid}.sock`)
     : undefined;
-if (privateSocket) process.env.DESKTOP_USE_SOCKET_PATH = privateSocket;
+if (privateSocket) process.env.MACOS_COMPUTER_USE_SOCKET_PATH = privateSocket;
 const directory = resolve(
   root,
   `artifacts/e2e-${new Date().toISOString().replace(/[:.]/g, "-")}`,
 );
 await mkdir(directory, { recursive: true });
-const fixtureBundle = resolve(root, "build/Desktop Use Fixture.app/Contents");
+const fixtureBundle = resolve(
+  root,
+  "build/macOS Computer Use Fixture.app/Contents",
+);
 await mkdir(`${fixtureBundle}/MacOS`, { recursive: true });
 await Bun.write(
   `${fixtureBundle}/Info.plist`,
-  `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.novnski.desktop-use.fixture</string><key>CFBundleName</key><string>Desktop Use Fixture</string><key>CFBundleExecutable</key><string>desktop-use-fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
+  `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.novnski.macos-computer-use.fixture</string><key>CFBundleName</key><string>macOS Computer Use Fixture</string><key>CFBundleExecutable</key><string>macos-computer-use-fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
 );
 const probe = Bun.spawn(
   ["xcrun", "clang", "-c", "e2e/AlertProbe.c", "-o", "build/AlertProbe.o"],
@@ -50,20 +53,21 @@ const compile = Bun.spawn(
     "e2e/Fixture.swift",
     "build/AlertProbe.o",
     "-o",
-    `${fixtureBundle}/MacOS/desktop-use-fixture`,
+    `${fixtureBundle}/MacOS/macos-computer-use-fixture`,
   ],
   { cwd: root, stdout: "inherit", stderr: "inherit" },
 );
 assert.equal(await compile.exited, 0, "fixture compile");
 
-const client = new Client({ name: "desktop-use-e2e", version: "0.1.0" });
+const client = new Client({ name: "macos-computer-use-e2e", version: "0.1.0" });
 const transport = new StdioClientTransport({
   command: process.execPath,
   args: [resolve(root, "dist/server.js")],
   stderr: "pipe",
   env: {
     ...process.env,
-    DESKTOP_USE_WORKER_MODE: process.env.DESKTOP_USE_WORKER_MODE ?? "stdio",
+    MACOS_COMPUTER_USE_WORKER_MODE:
+      process.env.MACOS_COMPUTER_USE_WORKER_MODE ?? "stdio",
   } as Record<string, string>,
 });
 await client.connect(transport);
@@ -129,9 +133,9 @@ async function call(
     );
   return { result, data: structured?.data ?? {} };
 }
-const app = "dev.novnski.desktop-use.fixture";
+const app = "dev.novnski.macos-computer-use.fixture";
 async function observe(): Promise<Observation> {
-  const { data } = await call("desktop_observe", { app });
+  const { data } = await call("macos_observe", { app });
   return data as unknown as Observation;
 }
 async function eventually<T>(
@@ -166,13 +170,13 @@ try {
   const inventory = await client.listTools();
   assert.ok(inventory.tools.length >= 13);
   steps.push({ toolCount: inventory.tools.length });
-  const permissions = (await call("desktop_permissions")).data;
+  const permissions = (await call("macos_permissions")).data;
   assert.equal(
     permissions.accessibility,
     true,
     "Accessibility permission required; UI verification blocked",
   );
-  const running = (await call("desktop_list_apps")).data.apps as {
+  const running = (await call("macos_list_apps")).data.apps as {
     bundleId: string;
     isFrontmost: boolean;
   }[];
@@ -204,7 +208,7 @@ try {
     (item) => item.role === "AXButton" && item.title === "Increment",
     "increment button",
   );
-  await call("desktop_click", {
+  await call("macos_click", {
     observationId: state.observationId,
     elementId: button.elementId,
   });
@@ -220,7 +224,7 @@ try {
     "click readback",
   );
   await call(
-    "desktop_click",
+    "macos_click",
     { observationId: old, elementId: button.elementId },
     "stale_observation",
   );
@@ -229,7 +233,7 @@ try {
     (item) => item.role === "AXTextField",
     "text field",
   );
-  await call("desktop_set_value", {
+  await call("macos_set_value", {
     observationId: state.observationId,
     elementId: field.elementId,
     text: "standalone verified",
@@ -244,27 +248,27 @@ try {
     "set value readback",
   );
   const backgroundStarted = Date.now();
-  const beforeBackground = (await call("desktop_permissions")).data;
+  const beforeBackground = (await call("macos_permissions")).data;
   const backgroundField = element(
     state,
     (item) => item.role === "AXTextField",
     "background field",
   );
   assert.ok(backgroundField.bounds);
-  await call("desktop_click", {
+  await call("macos_click", {
     observationId: state.observationId,
     delivery: "background",
     x: backgroundField.bounds.x + 80,
     y: backgroundField.bounds.y + 15,
   });
   state = await observe();
-  await call("desktop_press_key", {
+  await call("macos_press_key", {
     observationId: state.observationId,
     delivery: "background",
     key: "cmd+a",
   });
   state = await observe();
-  await call("desktop_type_text", {
+  await call("macos_type_text", {
     observationId: state.observationId,
     delivery: "background",
     text: "Background verified",
@@ -289,7 +293,7 @@ try {
     (value) => value.text === "Background pasted",
     "background clipboard paste",
   );
-  const backgroundCapture = await call("desktop_screenshot", {
+  const backgroundCapture = await call("macos_screenshot", {
     app,
     windowId: state.windows[0].windowId,
   });
@@ -310,7 +314,7 @@ try {
     "secure field",
   );
   await call(
-    "desktop_set_value",
+    "macos_set_value",
     {
       observationId: state.observationId,
       elementId: secret.elementId,
@@ -322,13 +326,13 @@ try {
   await Bun.sleep(300);
   state = await observe();
   await call(
-    "desktop_type_text",
+    "macos_type_text",
     { observationId: state.observationId, delivery: "background", text: "x" },
     "no_text_focus",
   );
   state = await observe();
   await call(
-    "desktop_press_key",
+    "macos_press_key",
     {
       observationId: state.observationId,
       delivery: "background",
@@ -340,7 +344,7 @@ try {
   await Bun.sleep(300);
   state = await observe();
   await call(
-    "desktop_press_key",
+    "macos_press_key",
     {
       observationId: state.observationId,
       delivery: "background",
@@ -358,7 +362,7 @@ try {
     "formatted background paste is refused, not silently dropped",
   );
   assert.equal(
-    (await call("desktop_feedback")).data.statusItemVisible,
+    (await call("macos_feedback")).data.statusItemVisible,
     true,
     "menu-bar item is visible while a task is active",
   );
@@ -378,7 +382,7 @@ try {
       "increment button",
     );
     const before = Number((await fixtureState()).clicks);
-    await call("desktop_click", {
+    await call("macos_click", {
       observationId: state.observationId,
       elementId: target.elementId,
     });
@@ -388,7 +392,7 @@ try {
       visible ? "click on visible window" : "click on hidden app",
     );
     assert.equal(
-      (await call("desktop_feedback")).data.cursorVisible,
+      (await call("macos_feedback")).data.cursorVisible,
       visible,
       visible
         ? "cursor is drawn above a visible target window"
@@ -397,7 +401,7 @@ try {
   }
   await fixtureCommand("unhide");
   await eventually(observe, onScreen, "fixture shown again");
-  const afterBackground = (await call("desktop_permissions")).data;
+  const afterBackground = (await call("macos_permissions")).data;
   if (afterBackground.frontmostPid !== beforeBackground.frontmostPid) {
     // The user may switch apps while the suite runs; only a test app taking the foreground fails.
     assert.notEqual(
@@ -432,9 +436,9 @@ try {
   }
   if (!foregroundTests) steps.push({ foregroundSteps: foregroundSkipReason });
   else {
-    await call("desktop_activate_app", { app });
+    await call("macos_activate_app", { app });
     await eventually(
-      async () => (await call("desktop_permissions")).data,
+      async () => (await call("macos_permissions")).data,
       (value) => value.frontmostPid === fixture?.pid,
       "actual foreground activation",
     );
@@ -450,18 +454,18 @@ try {
       "text field",
     );
     assert.ok(edit.bounds);
-    await call("desktop_click", {
+    await call("macos_click", {
       observationId: state.observationId,
       x: edit.bounds.x + edit.bounds.width / 2,
       y: edit.bounds.y + edit.bounds.height / 2,
     });
     state = await observe();
-    await call("desktop_press_key", {
+    await call("macos_press_key", {
       observationId: state.observationId,
       key: "cmd+a",
     });
     state = await observe();
-    await call("desktop_type_text", {
+    await call("macos_type_text", {
       observationId: state.observationId,
       text: "Typed through MCP ✓",
     });
@@ -530,7 +534,7 @@ try {
     );
     assert.equal(await clipboardText(), clipboardBefore, "clipboard restored");
     assert.equal(
-      (await call("desktop_permissions")).data.modifierFlags,
+      (await call("macos_permissions")).data.modifierFlags,
       0,
       "no synthetic modifier left latched in the session",
     );
@@ -592,7 +596,7 @@ try {
         item.actions.includes("AXIncrement"),
       "stepper",
     );
-    await call("desktop_secondary_action", {
+    await call("macos_secondary_action", {
       observationId: state.observationId,
       elementId: stepper.elementId,
       action: "AXIncrement",
@@ -605,7 +609,7 @@ try {
     state = await observe();
     const slider = element(state, (item) => item.role === "AXSlider", "slider");
     assert.ok(slider.bounds);
-    await call("desktop_drag", {
+    await call("macos_drag", {
       observationId: state.observationId,
       x: slider.bounds.x + slider.bounds.width * 0.25,
       y: slider.bounds.y + slider.bounds.height / 2,
@@ -625,7 +629,7 @@ try {
         item.description !== "Fixture rich text area",
       "scroll area",
     );
-    await call("desktop_scroll", {
+    await call("macos_scroll", {
       observationId: state.observationId,
       elementId: scrollArea.elementId,
       direction: "down",
@@ -643,7 +647,7 @@ try {
       },
     });
     state = await observe();
-    const feedback = (await call("desktop_feedback")).data;
+    const feedback = (await call("macos_feedback")).data;
     assert.equal(feedback.realPointerWarping, false);
     assert.equal(
       feedback.cursorVisible,
@@ -668,7 +672,7 @@ try {
     await Bun.sleep(800);
     state = await observe();
     const resizedWindow = state.windows[0];
-    const resizedCapture = await call("desktop_screenshot", {
+    const resizedCapture = await call("macos_screenshot", {
       app,
       windowId: resizedWindow.windowId,
     });
@@ -696,25 +700,25 @@ try {
       "reset discards bindings",
     );
     await call("turn_ended", { hook_event_name: "Stop" });
-    const ended = (await call("desktop_feedback")).data;
+    const ended = (await call("macos_feedback")).data;
     assert.equal(ended.cursorVisible, false, "turn cleanup hides cursor");
     assert.ok(
       ended.statusItemVisible === false || Number(ended.activeSessions) > 0,
       "menu-bar item hides when no task is active",
     );
     await call(
-      "desktop_observe",
+      "macos_observe",
       { app: "dev.novnski.nonexistent" },
       "app_not_running",
     );
     state = await observe();
     await call(
-      "desktop_click",
+      "macos_click",
       { observationId: state.observationId, elementId: "999999" },
       "unknown_element",
     );
     if (permissions.screenRecording) {
-      const capture = await call("desktop_screenshot", {
+      const capture = await call("macos_screenshot", {
         app,
         windowId: state.windows[0].windowId,
       });
@@ -730,10 +734,10 @@ try {
   }
   // The user works in a full-screen app on its own Space; the fixture stays on the desktop Space.
   if (!foregroundTests) steps.push({ fullScreenSpace: foregroundSkipReason });
-  else if (process.env.DESKTOP_USE_E2E_SKIP_SPACES !== "1") {
+  else if (process.env.MACOS_COMPUTER_USE_E2E_SKIP_SPACES !== "1") {
     const companionState = resolve(directory, "companion-state.json");
     companion = Bun.spawn(
-      [`${fixtureBundle}/MacOS/desktop-use-fixture`, companionState],
+      [`${fixtureBundle}/MacOS/macos-computer-use-fixture`, companionState],
       { cwd: root, stdout: "ignore", stderr: "pipe" },
     );
     await eventually(
@@ -747,10 +751,10 @@ try {
     await Bun.write(`${companionState}.cmd`, "activate\nfullscreen");
     await Bun.sleep(3000);
     const target = String(fixture?.pid);
-    const offSpace = (await call("desktop_observe", { app: target }))
+    const offSpace = (await call("macos_observe", { app: target }))
       .data as unknown as Observation;
     assert.ok(offSpace.windows.length > 0, "off-Space window is listed");
-    const offCapture = await call("desktop_screenshot", {
+    const offCapture = await call("macos_screenshot", {
       app: target,
       windowId: offSpace.windows[0].windowId,
     });
@@ -765,7 +769,7 @@ try {
     );
     assert.ok(offButton.bounds);
     const clicksBefore = Number((await fixtureState()).clicks);
-    await call("desktop_click", {
+    await call("macos_click", {
       observationId: offSpace.observationId,
       x: offButton.bounds.x + offButton.bounds.width / 2,
       y: offButton.bounds.y + offButton.bounds.height / 2,
@@ -775,7 +779,7 @@ try {
       (value) => Number(value.clicks) === clicksBefore + 1,
       "coordinate click reaches the off-Space window",
     );
-    const companionFront = (await call("desktop_permissions")).data;
+    const companionFront = (await call("macos_permissions")).data;
     assert.equal(
       companionFront.frontmostPid,
       companion.pid,
@@ -797,7 +801,7 @@ try {
   // Foreground steps activated the fixture on purpose: hand the user's app the foreground back
   // before checking that no test app kept it.
   if (foregroundTests && restoreApp) {
-    await call("desktop_activate_app", { app: restoreApp });
+    await call("macos_activate_app", { app: restoreApp });
     await eventually(
       async () => frontmostApp(),
       (front) => front.bundleId === restoreApp,
@@ -812,7 +816,7 @@ try {
   process.exitCode = 1;
 } finally {
   if (foregroundTests && restoreApp)
-    await call("desktop_activate_app", { app: restoreApp }).catch(() => {});
+    await call("macos_activate_app", { app: restoreApp }).catch(() => {});
   companion?.kill();
   fixture?.kill();
   if (fixture) await fixture.exited;

@@ -1,4 +1,4 @@
-// E2E helper: reads and presses Desktop Use Worker's setup window and status menu through
+// E2E helper: reads and presses macOS Computer Use Worker's setup window and status menu through
 // Accessibility, as a user would, for one exact process ID. Prints one JSON object.
 //   dump <pid>                       windows with their texts and buttons
 //   press <pid> <button title>       press a button in the setup window

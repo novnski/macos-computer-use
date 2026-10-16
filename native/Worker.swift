@@ -124,7 +124,7 @@ final class Worker {
 
     func requireAX() throws {
         guard AXIsProcessTrusted() else {
-            try fail("accessibility_permission_required", "Enable the launching app or Desktop Use Worker in System Settings > Privacy & Security > Accessibility, then restart this MCP server.")
+            try fail("accessibility_permission_required", "Enable the launching app or macOS Computer Use Worker in System Settings > Privacy & Security > Accessibility, then restart this MCP server.")
         }
     }
     /// NSRunningApplication(processIdentifier:) intermittently returns nil for a live app; the
@@ -137,7 +137,7 @@ final class Worker {
             $0.bundleIdentifier == identity || $0.localizedName == identity || $0.bundleURL?.path == identity || String($0.processIdentifier) == identity
         }
         guard found.count == 1, let app = found.first, !app.isTerminated else {
-            try fail(found.isEmpty ? "app_not_running" : "ambiguous_app", "Expected one running app matching \(identity); found \(found.count). Use an exact bundle ID or PID from desktop_list_apps.")
+            try fail(found.isEmpty ? "app_not_running" : "ambiguous_app", "Expected one running app matching \(identity); found \(found.count). Use an exact bundle ID or PID from macos_list_apps.")
         }
         if !allowProtected { try refuseProtectedTarget(app.processIdentifier, bundleId: app.bundleIdentifier) }
         return app
@@ -308,7 +308,7 @@ final class Worker {
         try requireAX()
         let id = try string(input, "observationId")
         guard let state = snapshots[id], Date().timeIntervalSince(state.created) <= maxAge else {
-            try fail("stale_observation", "Observation expired, consumed, or belongs to another session. Call desktop_observe again.")
+            try fail("stale_observation", "Observation expired, consumed, or belongs to another session. Call macos_observe again.")
         }
         guard let app = runningApplication(state.pid), !app.isTerminated else { try fail("app_terminated", "Observed process no longer exists") }
         guard (app.bundleIdentifier ?? "") == state.bundle else { try fail("app_changed", "Process \(state.pid) no longer reports the observed bundle ID \(state.bundle) (now \(app.bundleIdentifier ?? "none")). Observe again.") }
@@ -332,7 +332,7 @@ final class Worker {
     }
     func requireForeground(_ state: Snapshot) throws {
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == state.pid else {
-            try fail("foreground_required", "This input route requires the app in front. Explicitly call desktop_activate_app, then observe again. Background AX actions remain available.")
+            try fail("foreground_required", "This input route requires the app in front. Explicitly call macos_activate_app, then observe again. Background AX actions remain available.")
         }
     }
     func syntheticActivation(_ state: Snapshot, active: Bool) throws {
@@ -753,12 +753,12 @@ final class Worker {
     var actionGuard: (() throws -> Void)?
     func withActionLock<T>(_ body: () throws -> T) throws -> T {
         if actionLockHeld { return try body() }
-        let directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/desktop-use-mcp")
+        let directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/macos-computer-use")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let fd = open(directory.appendingPathComponent("action.lock").path, O_CREAT | O_RDWR | O_NOFOLLOW, 0o600)
         guard fd >= 0 else { try fail("lock_failed", "Cannot open action lock") }
         defer { close(fd) }
-        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { try fail("action_busy", "Another Desktop Use MCP process is acting. Observe again later.") }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { try fail("action_busy", "Another macOS Computer Use MCP process is acting. Observe again later.") }
         defer { flock(fd, LOCK_UN) }
         actionLockHeld = true
         defer { actionLockHeld = false }
@@ -971,7 +971,7 @@ final class Worker {
         }
     }
     func screenshot(_ input: [String: Any]) throws -> [String: Any] {
-        guard CGPreflightScreenCaptureAccess() else { try fail("screen_recording_permission_required", "Enable Screen & System Audio Recording permission for the launching app or Desktop Use Worker, then restart this MCP server.") }
+        guard CGPreflightScreenCaptureAccess() else { try fail("screen_recording_permission_required", "Enable Screen & System Audio Recording permission for the launching app or macOS Computer Use Worker, then restart this MCP server.") }
         let app = try resolve(string(input, "app"))
         try feedback.begin(app: app.localizedName ?? "App", operation: "capturing", session: sessionID, pid: app.processIdentifier)
         defer { feedback.finish() }
@@ -981,7 +981,7 @@ final class Worker {
             guard windows.contains(where: { $0["windowId"] as? Int == requested }) else { try fail("wrong_window", "Requested window does not belong to the app") }
             selected = requested
         } else {
-            guard windows.count == 1, let only = windows.first?["windowId"] as? Int else { try fail("window_required", "Select one exact windowId from desktop_observe") }
+            guard windows.count == 1, let only = windows.first?["windowId"] as? Int else { try fail("window_required", "Select one exact windowId from macos_observe") }
             selected = only
         }
         let data = try captures.screenshot(selected)
@@ -1036,7 +1036,7 @@ final class Worker {
         case "record": return try SessionRecordings.shared.handle(input, worker: self)
         case "read_text": return try readText(input)
         case "screenshot": return try screenshot(input)
-        case "desktop_layout": return try desktopLayout(input)
+        case "macos_layout": return try desktopLayout(input)
         case "window": return try windowOperation(input)
         case "menu_extras": return try menuExtras(input)
         case "notifications": return try notifications(input)
@@ -1057,7 +1057,7 @@ final class Worker {
             try requireAX()
             let inputRead = interventions.begin(app, owner: sessionID)
             try interventions.check(pid: app.processIdentifier, owner: sessionID, token: inputRead.token)
-            let previousForeground = try ForegroundPolicy.shared.authorizeActivation("desktop_activate_app")
+            let previousForeground = try ForegroundPolicy.shared.authorizeActivation("macos_activate_app")
             try feedback.begin(app: app.localizedName ?? "App", operation: "activating", session: sessionID, pid: app.processIdentifier)
             defer { feedback.finish() }
             snapshots = snapshots.filter { $0.value.pid != app.processIdentifier }
@@ -1099,7 +1099,7 @@ final class Worker {
 
 @main
 enum WorkerMain {
-    static let buildID = Bundle.main.object(forInfoDictionaryKey:"DesktopUseBuildID") as? String ?? "development"
+    static let buildID = Bundle.main.object(forInfoDictionaryKey:"MacOSComputerUseBuildID") as? String ?? "development"
     static func response(_ line: String, worker: Worker) -> Data {
       return autoreleasepool {
         var result: [String: Any]
@@ -1136,7 +1136,7 @@ enum WorkerMain {
             return
         }
         if !CommandLine.arguments.contains("--stdio") {
-            let directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/desktop-use-mcp")
+            let directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/macos-computer-use")
             try? FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
             let path = directory.appendingPathComponent("control.sock").path
             if NativeDaemon.showExistingSetup(at:path) { return }

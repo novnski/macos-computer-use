@@ -3,7 +3,7 @@
 // object. Requires the test process to have Accessibility; prints {"trusted":false} otherwise.
 // Usage: ax-menu-probe <fixture pid> <fixture state.json> [--foreground]
 // Strategies that open menu tracking or change the target's window state are foreground-class:
-// they run only with --foreground (DESKTOP_USE_E2E_FOREGROUND=1) and are reported skipped otherwise.
+// they run only with --foreground (MACOS_COMPUTER_USE_E2E_FOREGROUND=1) and are reported skipped otherwise.
 import AppKit
 import ApplicationServices
 
@@ -43,7 +43,7 @@ func focusEvent(_ active: Bool) {
 var rows: [[String: Any]] = []
 func measure(_ strategy: String, foregroundClass: Bool = false, _ body: () -> [String: Any]) {
     guard !foregroundClass || foreground else {
-        rows.append(["strategy": strategy, "skipped": "foreground-class; set DESKTOP_USE_E2E_FOREGROUND=1 to measure"])
+        rows.append(["strategy": strategy, "skipped": "foreground-class; set MACOS_COMPUTER_USE_E2E_FOREGROUND=1 to measure"])
         return
     }
     let front0 = front(), above0 = windowsAbove(), before = invocations()

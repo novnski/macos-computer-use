@@ -1,8 +1,8 @@
-// Repeat: bun run build && lockf -t 5400 -k ~/Library/Caches/desktop-use-mcp/e2e-suite.lock bun e2e/blockers.ts
+// Repeat: bun run build && lockf -t 5400 -k ~/Library/Caches/macos-computer-use/e2e-suite.lock bun e2e/blockers.ts
 // Drives dist/server.js and this checkout's worker (copied by stageTestWorker; stdio transport)
 // against an included fixture app that presents an app-modal alert, an alert sheet, a document
 // sheet, an open panel (remote view), a save sheet and a custom modal window. Protection is exercised with a stand-in guard
-// app declared protected through DESKTOP_USE_EXTRA_PROTECTED_BUNDLE_IDS, and by refusals for real
+// app declared protected through MACOS_COMPUTER_USE_EXTRA_PROTECTED_BUNDLE_IDS, and by refusals for real
 // system agents that only resolve the process: no real security or permission prompt is raised,
 // clicked or answered. Writes artifacts/blockers-<timestamp>/result.json.
 import { execFileSync } from "node:child_process";
@@ -25,7 +25,7 @@ const root = resolve(import.meta.dir, "..");
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const dir = resolve(root, `artifacts/blockers-${stamp}`);
 await mkdir(dir, { recursive: true });
-const fixtureId = "dev.novnski.desktop-use.fixture.blockers";
+const fixtureId = "dev.novnski.macos-computer-use.fixture.blockers";
 const guardId = `${fixtureId}.guard`;
 const binary = resolve(root, "build/blockers-fixture");
 execFileSync(
@@ -97,9 +97,9 @@ type Observation = {
 
 const env = {
   ...process.env,
-  DESKTOP_USE_WORKER_MODE: "stdio",
+  MACOS_COMPUTER_USE_WORKER_MODE: "stdio",
   // One stable per-user worker path keeps a single Screen Recording approval for all suites.
-  DESKTOP_USE_APP_PATH: await stageTestWorker(root),
+  MACOS_COMPUTER_USE_APP_PATH: await stageTestWorker(root),
 } as Record<string, string>;
 async function connect(name: string, extra: Record<string, string>) {
   const client = new Client({ name, version: "1" });
@@ -115,7 +115,7 @@ async function connect(name: string, extra: Record<string, string>) {
 }
 // The guard bundle is protected only for this client's worker; `plain` sees it as an ordinary app.
 const client = await connect("blockers-e2e", {
-  DESKTOP_USE_EXTRA_PROTECTED_BUNDLE_IDS: guardId,
+  MACOS_COMPUTER_USE_EXTRA_PROTECTED_BUNDLE_IDS: guardId,
 });
 const plain = await connect("blockers-e2e-plain", {});
 
@@ -142,7 +142,7 @@ async function call(
     images: images.length,
   });
   for (const image of images)
-    if (image.type === "image" && name === "desktop_screenshot")
+    if (image.type === "image" && name === "macos_screenshot")
       await writeFile(
         resolve(dir, `screenshot-${steps.length}.png`),
         Buffer.from(image.data, "base64"),
@@ -198,7 +198,7 @@ async function observe(
   windowId?: number,
 ): Promise<Observation> {
   // Open panels expose a large file browser; read the whole app, not the default 500 nodes.
-  const result = await call("desktop_observe", {
+  const result = await call("macos_observe", {
     app: fixtureId,
     includeBlockers,
     limit: 2000,
@@ -208,7 +208,7 @@ async function observe(
   return result.data as unknown as Observation;
 }
 async function blockers(app?: string, via = client) {
-  const result = await call("desktop_blockers", app ? { app } : {}, via);
+  const result = await call("macos_blockers", app ? { app } : {}, via);
   if (!result.ok) throw new Error(JSON.stringify(result.error));
   return result.data as unknown as { blockers: Blocker[]; blocked: boolean };
 }
@@ -254,7 +254,7 @@ async function clickElement(title: string, expectError?: string) {
         : undefined;
   const observation = await observe(false, windowId);
   const target = button(observation, title);
-  const result = await call("desktop_click", {
+  const result = await call("macos_click", {
     observationId: observation.observationId,
     elementId: target.elementId,
   });
@@ -265,7 +265,7 @@ async function clickElement(title: string, expectError?: string) {
 }
 async function clickPoint(x: number, y: number) {
   const observation = await observe();
-  return call("desktop_click", {
+  return call("macos_click", {
     observationId: observation.observationId,
     x,
     y,
@@ -306,7 +306,7 @@ async function scenario(
     const front = frontmostApp();
     if (options.mayActivate && userFront && front.pid !== userFront.pid) {
       userSwitches.push({ label: name, activatedByModalSession: front });
-      await call("desktop_activate_app", { app: String(userFront.pid) }).catch(
+      await call("macos_activate_app", { app: String(userFront.pid) }).catch(
         () => {},
       );
     } else focusKept(name);
@@ -332,7 +332,7 @@ function focusKept(label: string) {
 
 // AppKit modal sessions (NSAlert.runModal, NSOpenPanel.runModal, NSApp.runModal(for:)) can
 // activate the fixture, and activation requests must never run while the user works. Those steps
-// run only with DESKTOP_USE_E2E_FOREGROUND=1 and are otherwise recorded as skipped.
+// run only with MACOS_COMPUTER_USE_E2E_FOREGROUND=1 and are otherwise recorded as skipped.
 const foreground = foregroundTests;
 const skipped: { name: string; reason: string }[] = [];
 async function foregroundOnly(name: string, body: () => Promise<void>) {
@@ -349,20 +349,18 @@ const opportunistic: Record<string, unknown> = {};
 try {
   const tools = await client.listTools();
   const blockerTool = tools.tools.find(
-    (tool) => tool.name === "desktop_blockers",
+    (tool) => tool.name === "macos_blockers",
   );
-  const observeTool = tools.tools.find(
-    (tool) => tool.name === "desktop_observe",
-  );
+  const observeTool = tools.tools.find((tool) => tool.name === "macos_observe");
   check(
-    "discovery: desktop_blockers is listed and read-only",
+    "discovery: macos_blockers is listed and read-only",
     blockerTool?.annotations?.readOnlyHint === true,
   );
   check(
-    "discovery: desktop_observe accepts includeBlockers",
+    "discovery: macos_observe accepts includeBlockers",
     JSON.stringify(observeTool?.inputSchema ?? {}).includes("includeBlockers"),
   );
-  const permissions = (await call("desktop_permissions")).data ?? {};
+  const permissions = (await call("macos_permissions")).data ?? {};
   if (permissions.accessibility !== true)
     throw new Error(
       "Accessibility permission required; UI verification blocked",
@@ -475,10 +473,10 @@ try {
     );
     // Opt-in: ScreenCaptureKit must not run while macOS shows a capture consent prompt.
     if (
-      process.env.DESKTOP_USE_E2E_BLOCKER_SCREENSHOTS === "1" &&
+      process.env.MACOS_COMPUTER_USE_E2E_BLOCKER_SCREENSHOTS === "1" &&
       blocker.windowId
     )
-      await call("desktop_screenshot", {
+      await call("macos_screenshot", {
         app: fixtureId,
         windowId: blocker.windowId,
       });
@@ -663,7 +661,7 @@ nodeRepl.write(JSON.stringify({ kinds: found.map((item) => item.kind), error }))
     const observation = await observe();
     const close = button(observation, "Close Sheet");
     if (!close.bounds) throw new Error("Close Sheet has no bounds");
-    const point = await call("desktop_click", {
+    const point = await call("macos_click", {
       observationId: observation.observationId,
       x: close.bounds.x + close.bounds.width / 2,
       y: close.bounds.y + close.bounds.height / 2,
@@ -869,7 +867,7 @@ nodeRepl.write(JSON.stringify({ kinds: found.map((item) => item.kind), error }))
     "com.apple.coreservices.uiagent",
     "com.apple.UserNotificationCenter",
   ]) {
-    const observed = await call("desktop_observe", { app: agent });
+    const observed = await call("macos_observe", { app: agent });
     if (observed.error?.code === "app_not_running") {
       check(`system agent ${agent}: not running (skipped)`, true);
       continue;
@@ -881,7 +879,7 @@ nodeRepl.write(JSON.stringify({ kinds: found.map((item) => item.kind), error }))
     );
     // Same resolve() guard as observe; only sent when activation requests are allowed.
     if (foreground) {
-      const activated = await call("desktop_activate_app", { app: agent });
+      const activated = await call("macos_activate_app", { app: agent });
       check(
         `system agent ${agent}: activation refused`,
         activated.error?.code === "security_dialog_protected",
@@ -892,7 +890,7 @@ nodeRepl.write(JSON.stringify({ kinds: found.map((item) => item.kind), error }))
         name: `system agent ${agent}: activation refused`,
         reason: "sends an activation request; foreground-only",
       });
-    const report = await call("desktop_blockers", { app: agent });
+    const report = await call("macos_blockers", { app: agent });
     check(
       `system agent ${agent}: read-only report allowed`,
       report.ok,
@@ -960,7 +958,7 @@ nodeRepl.write(JSON.stringify({ kinds: found.map((item) => item.kind), error }))
   const fresh = await observe();
   const action = button(fresh, "Main Action");
   if (!action.bounds) throw new Error("Main Action has no bounds");
-  const uncovered = await call("desktop_click", {
+  const uncovered = await call("macos_click", {
     observationId: fresh.observationId,
     x: action.bounds.x + action.bounds.width / 2,
     y: action.bounds.y + action.bounds.height / 2,
@@ -983,14 +981,14 @@ nodeRepl.write(JSON.stringify({ kinds: found.map((item) => item.kind), error }))
       guardAfter.denyClicks === before.guard.denyClicks,
     guardAfter,
   );
-  const direct = await call("desktop_observe", { app: guardId });
+  const direct = await call("macos_observe", { app: guardId });
   check(
     "protected stand-in: observing it as a target refused",
     direct.error?.code === "security_dialog_protected",
     direct.error,
   );
   if (foreground) {
-    const directActivate = await call("desktop_activate_app", {
+    const directActivate = await call("macos_activate_app", {
       app: guardId,
     });
     check(

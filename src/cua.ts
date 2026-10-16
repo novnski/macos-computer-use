@@ -615,7 +615,7 @@ export class NativeApp {
   getLastLease(): LeaseReport | undefined {
     return this.lastLease;
   }
-  /** Session video of one of this app's windows; see desktop_record. */
+  /** Session video of one of this app's windows; see macos_record. */
   record(
     action: "start" | "stop" | "status",
     options: RecordOptions = {},

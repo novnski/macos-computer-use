@@ -8,7 +8,7 @@ enum ClipboardCore {
     static let requestLimit = 24 * 1024 * 1024
     static let contentLimit = 16 * 1024 * 1024
     static let encodedLimit = 12 * 1024 * 1024
-    static let prefix = "application/x-desktop-use-uti-"
+    static let prefix = "application/x-macos-computer-use-uti-"
     struct Problem: Error {
         let code: String
         let message: String
@@ -42,7 +42,7 @@ enum ClipboardCore {
         // The API is in the macOS 15.4 SDK (Swift 6.1); older toolchains build without the check.
         #if compiler(>=6.1)
         guard #available(macOS 15.4, *), clipboard.accessBehavior == .alwaysDeny, !(clipboard.types ?? []).isEmpty else { return }
-        throw Problem(code: "clipboard_access_denied", message: "Paste from Other Apps is set to Deny for Desktop Use Worker, so the clipboard cannot be read. Allow it in System Settings > Privacy & Security > Paste from Other Apps.")
+        throw Problem(code: "clipboard_access_denied", message: "Paste from Other Apps is set to Deny for macOS Computer Use Worker, so the clipboard cannot be read. Allow it in System Settings > Privacy & Security > Paste from Other Apps.")
         #endif
     }
     static func perform(_ input: [String: Any]) throws -> [String: Any] {

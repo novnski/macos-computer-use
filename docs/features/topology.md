@@ -1,7 +1,7 @@
 # Desktop topology and precise window operations
 
-`desktop_layout` (`cua.getLayout()`) reads displays, Spaces, windows and where the
-user is working. `desktop_window` (`app.getWindows()`, `app.setWindowFrame()` and
+`macos_layout` (`cua.getLayout()`) reads displays, Spaces, windows and where the
+user is working. `macos_window` (`app.getWindows()`, `app.setWindowFrame()` and
 related app methods) changes one target app window through Accessibility, in the
 background, without activating the app or moving the pointer.
 
@@ -107,7 +107,7 @@ go to an *agent display*: any other display, preferring the least visible user a
 4. The only candidate shows a full-screen Space (for example the user's video): the
    window lands on that display's hidden desktop Space. It does not switch Spaces and is
    reported (`hiddenSpace: true`); it is still captured and reachable in this session.
-5. Never move a user window. `desktop_start_app` moves only windows that appear after
+5. Never move a user window. `macos_start_app` moves only windows that appear after
    it launched the app: every window of a fresh launch, only new windows of an app that
    was already running. Only standard windows and dialogs move; panels, sheets,
    minimized and full-screen windows do not.
@@ -124,23 +124,23 @@ go to an *agent display*: any other display, preferring the least visible user a
 11. The focus display changes while the app opens windows: decide per window, keeping
     the app's previous agent display while it is still not the focus display.
 12. `move_to_agent_display` with no agent display: `no_agent_display`; already there:
-    `unchanged`. Placement decisions are exposed in `desktop_layout` (`userFocusDisplay`,
+    `unchanged`. Placement decisions are exposed in `macos_layout` (`userFocusDisplay`,
     `agentDisplay`, `placement`) so the agent can explain them.
 13. The Agent Desk's private virtual display is the preferred agent display while it is
     enabled (`Placement.preferredAgentDisplay`), and only when it is not the focus display.
-    `desktop_start_app` with `onAgentDesk: true` hands the launch to the Agent Desk, which
+    `macos_start_app` with `onAgentDesk: true` hands the launch to the Agent Desk, which
     manages and restores those windows; placement does not also watch it.
 14. The user cannot see a window on a hidden desktop Space. This is intended (it does not
     disturb the user and stays capturable), and it is always reported: `hiddenSpace` in the
-    `desktop_start_app` result and in each placement event, in every move result, per
-    window in `desktop_layout`, and as `placement.hiddenSpaceWindows`.
+    `macos_start_app` result and in each placement event, in every move result, per
+    window in `macos_layout`, and as `placement.hiddenSpaceWindows`.
 15. The always-on focus guard reverts agent-caused activations and Space switches. An
     explicitly allowed full-screen change allows the target's activation first; the
     guard's raise-only Space revert can still undo it (foreground run pending).
 
 ## Contract
 
-`desktop_layout` returns `displays` (id, UUID, global CG `bounds`, `visibleFrame`
+`macos_layout` returns `displays` (id, UUID, global CG `bounds`, `visibleFrame`
 excluding menu bar and Dock, `pixelSize`, `scale`, `isMain`, `isBuiltin`, `name`,
 `rotation`, `mirror`, `arrangement` relative to the main display, current Space),
 `spaces` (per display current Space, Space list with `fullScreen` and owner PID; or
@@ -151,12 +151,12 @@ focused window and display, hardware pointer and its display), `userFocusDisplay
 `agentDisplay` and `placement` (focus source, reason, scored candidates, this
 session's placement watchers and their events).
 
-`desktop_window` operations: `get`, `set_frame` (any of x/y/width/height), `move_to_display`,
+`macos_window` operations: `get`, `set_frame` (any of x/y/width/height), `move_to_display`,
 `move_to_agent_display`, `minimize`, `unminimize`, `enter_full_screen`, `exit_full_screen`
 (both need `allowSpaceSwitch: true`), `raise`, `close`. Mutations return `status` (`dispatched` or `unchanged`), `before`,
 `after` (read back), `requested`, `matched`, `settled`, `frontmost`, `hiddenSpace` when
 the window ended on a Space that is not shown, and `requiresObservation`.
-`desktop_start_app` takes `placement: "agent_display"` (default) or `"none"` and returns
+`macos_start_app` takes `placement: "agent_display"` (default) or `"none"` and returns
 the decision and whether a watcher started. cua: `cua.getLayout()`, `app.getWindows()`,
 `setWindowFrame`, `moveWindowToDisplay`, `moveWindowToAgentDisplay`, `minimizeWindow`,
 `unminimizeWindow`, `enterFullScreen`, `exitFullScreen`, `raiseWindow`, `closeWindow`.
@@ -189,7 +189,7 @@ the decision and whether a watcher started. cua: `cua.getLayout()`, `app.getWind
   switch; a relaunch kept the existing windows and moved only a new one.
 
 Default runs are background-only. Full screen in/out, the companion-frontmost checks and
-operator Pause/per-app Stop through the status menu need `DESKTOP_USE_E2E_FOREGROUND=1`.
+operator Pause/per-app Stop through the status menu need `MACOS_COMPUTER_USE_E2E_FOREGROUND=1`.
 Full screen in/out passed in an earlier foreground run
 (`artifacts/topology-2026-10-16T12-46-47-518Z`); Pause/Stop are not yet verified live.
 

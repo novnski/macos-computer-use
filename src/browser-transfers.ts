@@ -63,7 +63,7 @@ class TransferChannel {
       {
         headers: {
           Authorization: `Bearer ${endpoint.token}`,
-          "x-desktop-use-task": task,
+          "x-macos-computer-use-task": task,
         },
       },
     );
@@ -195,7 +195,7 @@ export class SavedDownload {
   async saveAs(path: string) {
     const source = await this.path();
     const destination = resolve(path);
-    const temporary = `${destination}.desktop-use-${randomUUID()}.partial`;
+    const temporary = `${destination}.macos-computer-use-${randomUUID()}.partial`;
     try {
       await copyFile(source, temporary);
       this.permit();
@@ -286,21 +286,21 @@ export class BrowserTransfers {
       check();
       if ((endpoint.protocolVersion ?? 1) < 2)
         throw new Error(
-          "extension_update_required: Reload the Desktop Use MCP extension before collecting downloads; nothing was armed",
+          "extension_update_required: Reload the macOS Computer Use MCP extension before collecting downloads; nothing was armed",
         );
       channel = new TransferChannel(
         endpoint,
         this.tabId,
         this.task,
         (method, params) => {
-          if (method === "DesktopUse.downloadReady")
+          if (method === "MacOSComputerUse.downloadReady")
             started.resolve(params as Metadata);
-          if (method === "DesktopUse.downloadError")
+          if (method === "MacOSComputerUse.downloadError")
             state.cancel(new Error(String(params.message)));
         },
         state.cancel,
       );
-      await channel.request("DesktopUse.downloadArm", {
+      await channel.request("MacOSComputerUse.downloadArm", {
         tabId: Number(this.tabId),
         timeoutMs: timeout,
       });
@@ -311,7 +311,7 @@ export class BrowserTransfers {
       const chunks: Buffer[] = [];
       let size = 0;
       while (true) {
-        const chunk = await channel.request("DesktopUse.downloadRead", {
+        const chunk = await channel.request("MacOSComputerUse.downloadRead", {
           tabId: Number(this.tabId),
           id: metadata.id,
         });
@@ -339,7 +339,7 @@ export class BrowserTransfers {
       const sha256 = createHash("sha256").update(data).digest("hex");
       const filename = safeFilename(metadata);
       artifact = resolve(
-        process.env.DESKTOP_USE_ARTIFACT_DIR ?? "artifacts/downloads",
+        process.env.MACOS_COMPUTER_USE_ARTIFACT_DIR ?? "artifacts/downloads",
         `download-${randomUUID()}`,
       );
       await mkdir(artifact, { recursive: true, mode: 0o700 });
@@ -375,7 +375,7 @@ export class BrowserTransfers {
       );
       check();
       // Release the paused response and any Blob hook before declaring the result complete.
-      await channel.request("DesktopUse.downloadCancel", {
+      await channel.request("MacOSComputerUse.downloadCancel", {
         tabId: Number(this.tabId),
       });
       check();
@@ -395,7 +395,9 @@ export class BrowserTransfers {
         let cleanupTimer: ReturnType<typeof setTimeout> | undefined;
         await Promise.race([
           channel
-            .request("DesktopUse.downloadCancel", { tabId: Number(this.tabId) })
+            .request("MacOSComputerUse.downloadCancel", {
+              tabId: Number(this.tabId),
+            })
             .catch(() => {}),
           new Promise<void>((done) => {
             cleanupTimer = setTimeout(done, 2000);

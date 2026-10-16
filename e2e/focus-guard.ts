@@ -3,12 +3,13 @@ import { execFileSync } from "node:child_process";
 /**
  * Steps that activate apps, enter full screen, paste in front, open visible browsers or lease the
  * foreground take the user's focus or switch their Space (for example out of a full-screen video).
- * They run only with DESKTOP_USE_E2E_FOREGROUND=1, for example in a VM or while nobody is using
+ * They run only with MACOS_COMPUTER_USE_E2E_FOREGROUND=1, for example in a VM or while nobody is using
  * this Mac, and suites report them as skipped otherwise.
  */
-export const foregroundTests = process.env.DESKTOP_USE_E2E_FOREGROUND === "1";
+export const foregroundTests =
+  process.env.MACOS_COMPUTER_USE_E2E_FOREGROUND === "1";
 export const foregroundSkipReason =
-  "skipped: takes the user's focus; set DESKTOP_USE_E2E_FOREGROUND=1 to run";
+  "skipped: takes the user's focus; set MACOS_COMPUTER_USE_E2E_FOREGROUND=1 to run";
 
 export type FrontmostApp = { bundleId: string; pid: number };
 
@@ -35,7 +36,7 @@ export function frontmostApp(): FrontmostApp {
 }
 
 const testBundles =
-  /^(dev\.novnski\.desktop-use|com\.google\.chrome\.for\.testing|org\.chromium)/;
+  /^(dev\.novnski\.macos-computer-use|com\.google\.chrome\.for\.testing|org\.chromium)/;
 
 /**
  * Fails when a test app or test browser took the foreground away from the user. The user may

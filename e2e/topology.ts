@@ -1,6 +1,6 @@
 // Desktop topology and background window operations against real AppKit fixture windows,
 // the isolated signed worker and the real MCP server. Failure modes: docs/features/topology.md.
-// Repeat: bun run build && lockf -t 5400 -k ~/Library/Caches/desktop-use-mcp/e2e-suite.lock bun e2e/topology.ts
+// Repeat: bun run build && lockf -t 5400 -k ~/Library/Caches/macos-computer-use/e2e-suite.lock bun e2e/topology.ts
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
@@ -99,17 +99,17 @@ async function bundle(name: string, bundleId: string) {
   return app;
 }
 const fixtureApp = await bundle(
-  "Desktop Use Topology Fixture",
-  "dev.novnski.desktop-use.fixture.topology",
+  "macOS Computer Use Topology Fixture",
+  "dev.novnski.macos-computer-use.fixture.topology",
 );
 const frontApp = await bundle(
-  "Desktop Use Topology Front",
-  "dev.novnski.desktop-use.fixture.topology.front",
+  "macOS Computer Use Topology Front",
+  "dev.novnski.macos-computer-use.fixture.topology.front",
 );
-// Launched by desktop_start_app (no arguments), so its state path ships inside the bundle.
+// Launched by macos_start_app (no arguments), so its state path ships inside the bundle.
 const placementApp = await bundle(
-  "Desktop Use Topology Placement",
-  "dev.novnski.desktop-use.fixture.topology.placement",
+  "macOS Computer Use Topology Placement",
+  "dev.novnski.macos-computer-use.fixture.topology.placement",
 );
 const placementStatePath = resolve(dir, "placement.json");
 await mkdir(resolve(placementApp, "Contents/Resources"), { recursive: true });
@@ -126,14 +126,14 @@ execFileSync("xcrun", ["swiftc", "e2e/SetupAX.swift", "-o", menuHelper], {
 await stageTestWorker(root);
 // Foreground steps (activating the companion app, full screen Space switches, opening the status
 // menu) disturb a user working on this Mac; they run only when explicitly requested.
-const foreground = process.env.DESKTOP_USE_E2E_FOREGROUND === "1";
+const foreground = process.env.MACOS_COMPUTER_USE_E2E_FOREGROUND === "1";
 const skipped: string[] = [];
 // Unix socket paths are limited to 104 bytes; worktree paths are too long for one.
-process.env.DESKTOP_USE_SOCKET_PATH = resolve(
+process.env.MACOS_COMPUTER_USE_SOCKET_PATH = resolve(
   homedir(),
-  `Library/Caches/desktop-use-mcp/topology-${process.pid}.sock`,
+  `Library/Caches/macos-computer-use/topology-${process.pid}.sock`,
 );
-process.env.DESKTOP_USE_WORKER_MODE = "daemon";
+process.env.MACOS_COMPUTER_USE_WORKER_MODE = "daemon";
 const { NativeWorker, queryWorker } = await import("../src/native.js");
 const control = new NativeWorker();
 const client = new Client({ name: "topology-e2e", version: "1" });
@@ -169,7 +169,7 @@ async function call(
   // times. A refusal after a write ("may already have changed") is never retried.
   for (
     let attempt = 0;
-    name === "desktop_window" &&
+    name === "macos_window" &&
     attempt < 6 &&
     [
       "user_interaction_active",
@@ -191,7 +191,7 @@ async function call(
     name,
     args,
     output:
-      name === "desktop_layout" && output?.data
+      name === "macos_layout" && output?.data
         ? {
             ...output,
             data: {
@@ -264,7 +264,7 @@ let placementPid = 0;
 let suiteFrontmostAfter = 0;
 const otherChanges: Record<string, unknown>[] = [];
 try {
-  const permissions = await call("desktop_permissions");
+  const permissions = await call("macos_permissions");
   workerPid = Number(permissions.pid);
   if (permissions.accessibility !== true) {
     outcome = "blocked";
@@ -273,7 +273,7 @@ try {
     );
   }
   suiteFrontmostBefore = Number(permissions.frontmostPid);
-  const apps = (await call("desktop_list_apps")).apps as {
+  const apps = (await call("macos_list_apps")).apps as {
     bundleId: string;
     isFrontmost: boolean;
   }[];
@@ -305,16 +305,16 @@ try {
   ).pid;
   const app = String(fixturePid);
   if (foreground) {
-    await call("desktop_activate_app", { app: String(frontPid) });
+    await call("macos_activate_app", { app: String(frontPid) });
     await until(
-      () => call("desktop_permissions"),
+      () => call("macos_permissions"),
       (v) => v.frontmostPid === frontPid,
       "front fixture is frontmost",
     );
   }
   // The app that must stay frontmost through every window operation.
   const keptFront = foreground ? frontPid : suiteFrontmostBefore;
-  const afterLaunch = Number((await call("desktop_permissions")).frontmostPid);
+  const afterLaunch = Number((await call("macos_permissions")).frontmostPid);
   check(
     "background launch did not activate the fixture",
     afterLaunch !== fixturePid,
@@ -323,7 +323,7 @@ try {
   if (!foreground) assertUserFocusKept(userFront, "fixture launch");
   // AX publishes the windows shortly after the process starts.
   await until(
-    () => call("desktop_window", { app, operation: "get" }),
+    () => call("macos_window", { app, operation: "get" }),
     (v) =>
       (v.windows as WindowJSON[]).filter((w) => w.windowId !== null).length ===
       6,
@@ -339,7 +339,7 @@ try {
 
   // Layout shape against an independent NSScreen/CGWindowList read in the fixture process.
   const oracle = snapshot();
-  const layout = await call("desktop_layout", { limit: 1000 });
+  const layout = await call("macos_layout", { limit: 1000 });
   await writeFile(resolve(dir, "layout.json"), JSON.stringify(layout, null, 2));
   const displays = layout.displays as {
     displayId: number;
@@ -476,7 +476,7 @@ try {
     user.pointerDisplayId === (pointerScreen?.displayId ?? null),
     { user, pointer: oracle.pointer },
   );
-  const small = await call("desktop_layout", { limit: 3 });
+  const small = await call("macos_layout", { limit: 3 });
   check(
     "layout output is bounded",
     (small.windows as unknown[]).length === 3 && small.truncated === true,
@@ -492,7 +492,7 @@ try {
     { twinA, twinB },
   );
   for (const twin of [twinA, twinB]) {
-    const got = await call("desktop_window", {
+    const got = await call("macos_window", {
       app,
       operation: "get",
       windowId: twin.windowNumber,
@@ -511,7 +511,7 @@ try {
   const currentSpaces = async () =>
     JSON.stringify(
       (
-        (await call("desktop_layout", { limit: 1 })).displays as {
+        (await call("macos_layout", { limit: 1 })).displays as {
           displayId: number;
           currentSpaceId?: number;
         }[]
@@ -527,7 +527,7 @@ try {
       spaceSwitch?: boolean;
     } = {},
   ): Promise<T> {
-    let before = await call("desktop_permissions");
+    let before = await call("macos_permissions");
     const focusBefore = frontmostApp();
     const spacesBefore =
       options.spaces === false || options.spaceSwitch
@@ -536,9 +536,9 @@ try {
     if (foreground && before.frontmostPid !== frontPid) {
       // A system alert (for example macOS's capture consent) can take focus between steps.
       records.push({ label, refocused: before.frontmostPid });
-      await call("desktop_activate_app", { app: String(frontPid) });
+      await call("macos_activate_app", { app: String(frontPid) });
       before = await until(
-        () => call("desktop_permissions"),
+        () => call("macos_permissions"),
         (v) => v.frontmostPid === frontPid,
         "front fixture is frontmost again",
       );
@@ -558,7 +558,7 @@ try {
     const others = snapshot().windows.filter(appWindow);
     const started = Date.now();
     const result = await body();
-    const after = await call("desktop_permissions");
+    const after = await call("macos_permissions");
     const elapsed = (Date.now() - started) / 1000;
     // Foreground mode owns the front; in the background the user may switch apps themselves
     // (assertUserFocusKept below fails only when a test app took the focus).
@@ -657,7 +657,7 @@ try {
   };
   const windowOp = async (args: Record<string, unknown>, error?: string) =>
     (await call(
-      "desktop_window",
+      "macos_window",
       { app, ...args },
       error,
     )) as unknown as Mutation;
@@ -804,7 +804,7 @@ try {
       (s) => byTitle(s, "Topology Main").screen === away.displayId,
       "fixture reports the other display",
     );
-    const moved = await call("desktop_layout", { limit: 1000 });
+    const moved = await call("macos_layout", { limit: 1000 });
     const movedRow = (moved.windows as typeof layoutWindows).find(
       (w) => w.windowId === main.windowNumber,
     );
@@ -882,7 +882,7 @@ try {
     records.push({ skipped: "move_to_display: only one display attached" });
 
   // Smart placement: the user's focus display and the agent display.
-  const placementLayout = await call("desktop_layout", { limit: 1000 });
+  const placementLayout = await call("macos_layout", { limit: 1000 });
   const focusDisplay = placementLayout.userFocusDisplay as number | null;
   const agentDisplay = placementLayout.agentDisplay as number | null;
   const placementInfo = placementLayout.placement as {
@@ -915,7 +915,7 @@ try {
   const started = await guarded(
     "start app with placement",
     async () => {
-      const launch = await call("desktop_start_app", { app: placementApp });
+      const launch = await call("macos_start_app", { app: placementApp });
       placementPid = Number((launch.app as { pid: number }).pid);
       await until(
         placementState,
@@ -947,7 +947,7 @@ try {
     ).find((d) => d.displayId === agentDisplay)?.currentSpaceFullScreen ===
     true;
   if (agentDisplay !== null) {
-    const after = await call("desktop_layout", { limit: 1000 });
+    const after = await call("macos_layout", { limit: 1000 });
     const placedIds = (await placementState()).windows.map(
       (w) => w.windowNumber,
     );
@@ -957,7 +957,7 @@ try {
     const hiddenList = (after.placement as { hiddenSpaceWindows: number[] })
       .hiddenSpaceWindows;
     check(
-      "hiddenSpace reported by start_app and desktop_layout",
+      "hiddenSpace reported by start_app and macos_layout",
       startPlacement.hiddenSpace === agentShowsFullScreen &&
         placedRows.length === 3 &&
         placedRows.every(
@@ -984,7 +984,7 @@ try {
   if (agentDisplay !== null && focusDisplay !== null) {
     const watch = (
       (
-        (await call("desktop_layout", { limit: 1 })).placement as {
+        (await call("macos_layout", { limit: 1 })).placement as {
           watches: {
             pid: number;
             events: { event: string; windowId: number }[];
@@ -1002,14 +1002,14 @@ try {
     // An app that is already running keeps its existing windows where they are.
     const first = (await placementState()).windows[0];
     await guarded("user window moved back to the focus display", () =>
-      call("desktop_window", {
+      call("macos_window", {
         app: String(placementPid),
         operation: "move_to_display",
         windowId: first.windowNumber,
         displayId: focusDisplay,
       }),
     );
-    const again = await call("desktop_start_app", { app: placementApp });
+    const again = await call("macos_start_app", { app: placementApp });
     const againPlacement = again.placement as {
       fresh: boolean;
       preexistingWindows: number;
@@ -1203,7 +1203,7 @@ try {
     );
   } else
     skipped.push(
-      "enter/exit full screen: switches the display to a new Space; set DESKTOP_USE_E2E_FOREGROUND=1",
+      "enter/exit full screen: switches the display to a new Space; set MACOS_COMPUTER_USE_E2E_FOREGROUND=1",
     );
   // Without explicit consent full screen is refused before anything changes.
   await guarded("full screen without consent", () =>
@@ -1237,7 +1237,7 @@ try {
 
   // R5 in the observation path. Observation starts the capture indicator (ScreenCaptureKit),
   // which can raise macOS's periodic capture consent alert, so it runs after the focus checks.
-  const observed = await call("desktop_observe", { app });
+  const observed = await call("macos_observe", { app });
   const observedWindows = observed.windows as {
     windowId: number;
     match: string;
@@ -1304,7 +1304,7 @@ try {
       },
       "operator_paused",
     );
-    await call("desktop_layout", {}, "operator_paused");
+    await call("macos_layout", {}, "operator_paused");
     const resume = JSON.parse(
       execFileSync(
         menuHelper,
@@ -1320,7 +1320,7 @@ try {
     const feedback = await control.request("feedback");
     const target = (
       feedback.targets as { name: string; pids?: number[] }[]
-    ).find((row) => row.name === "Desktop Use Topology Fixture");
+    ).find((row) => row.name === "macOS Computer Use Topology Fixture");
     check(
       "fixture appears in the status menu",
       Boolean(target),
@@ -1332,8 +1332,8 @@ try {
         [
           "menu",
           String(workerPid),
-          "Desktop Use Topology Fixture",
-          "Stop using Desktop Use Topology Fixture",
+          "macOS Computer Use Topology Fixture",
+          "Stop using macOS Computer Use Topology Fixture",
         ],
         { encoding: "utf8" },
       ),
@@ -1343,7 +1343,7 @@ try {
       () => control.request("feedback"),
       (row) =>
         !(row.targets as { name: string }[]).some(
-          (entry) => entry.name === "Desktop Use Topology Fixture",
+          (entry) => entry.name === "macOS Computer Use Topology Fixture",
         ),
       "fixture left the status menu",
       3000,
@@ -1362,7 +1362,7 @@ try {
     );
   } else
     skipped.push(
-      "operator Pause and per-app Stop through the status menu: takes keyboard focus; set DESKTOP_USE_E2E_FOREGROUND=1",
+      "operator Pause and per-app Stop through the status menu: takes keyboard focus; set MACOS_COMPUTER_USE_E2E_FOREGROUND=1",
     );
 
   check(
@@ -1382,7 +1382,7 @@ try {
   if (foreground && restoreApp)
     await client
       .callTool({
-        name: "desktop_activate_app",
+        name: "macos_activate_app",
         arguments: { app: restoreApp },
       })
       .catch(() => {});
@@ -1419,7 +1419,7 @@ try {
   // Never launches a worker just to stop it.
   await queryWorker(
     "shutdown_if_idle",
-    process.env.DESKTOP_USE_SOCKET_PATH,
+    process.env.MACOS_COMPUTER_USE_SOCKET_PATH,
   ).catch(() => {});
   control.close();
   const summary = {

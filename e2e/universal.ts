@@ -1,5 +1,5 @@
-// Repeat: lockf -t 5400 -k ~/Library/Caches/desktop-use-mcp/e2e-suite.lock bun e2e/universal.ts
-// Builds with DESKTOP_USE_UNIVERSAL=1, checks both slices of the worker and clipboard bridge and
+// Repeat: lockf -t 5400 -k ~/Library/Caches/macos-computer-use/e2e-suite.lock bun e2e/universal.ts
+// Builds with MACOS_COMPUTER_USE_UNIVERSAL=1, checks both slices of the worker and clipboard bridge and
 // that every slice carries the same signing identity, stages the signed bundle at the stable test
 // worker path and smoke-runs each slice there through the harmless `--version` path (x86_64 only
 // when Rosetta is installed; otherwise blocked), then rebuilds the default native-only build and
@@ -18,9 +18,9 @@ const dir = resolve(
 await mkdir(dir, { recursive: true });
 const worker = resolve(
   root,
-  "build/Desktop Use Worker.app/Contents/MacOS/desktop-use-worker",
+  "build/macOS Computer Use Worker.app/Contents/MacOS/macos-computer-use-worker",
 );
-const bundle = resolve(root, "build/Desktop Use Worker.app");
+const bundle = resolve(root, "build/macOS Computer Use Worker.app");
 const bridge = resolve(root, "dist/clipboard-bridge");
 type Check = {
   name: string;
@@ -64,7 +64,7 @@ const requirement = (file: string) =>
   `${run("codesign", ["-d", "-r-", file]).stdout}`.trim();
 let universalRequirement = "";
 
-if (await build("universal", { DESKTOP_USE_UNIVERSAL: "1" })) {
+if (await build("universal", { MACOS_COMPUTER_USE_UNIVERSAL: "1" })) {
   for (const [name, file] of [
     ["worker", worker],
     ["clipboard bridge", bridge],
@@ -124,7 +124,10 @@ if (await build("universal", { DESKTOP_USE_UNIVERSAL: "1" })) {
   universalRequirement = requirement(bundle);
   // Launch only from the stable test-worker path (one Screen Recording approval for all suites).
   const staged = await stageTestWorker(root);
-  const stagedWorker = resolve(staged, "Contents/MacOS/desktop-use-worker");
+  const stagedWorker = resolve(
+    staged,
+    "Contents/MacOS/macos-computer-use-worker",
+  );
   check(
     "staged test worker is the signed universal build",
     archs(stagedWorker).join(",") === "arm64,x86_64" &&

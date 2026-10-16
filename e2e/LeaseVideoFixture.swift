@@ -1,8 +1,8 @@
 import AppKit
 
 // Two fixture apps from one source; the bundle ID selects the role.
-// dev.novnski.desktop-use.fixture.leasevideo.user: the "user's" app that stays frontmost with a
-// focused text field. dev.novnski.desktop-use.fixture.leasevideo.target: a background target with
+// dev.novnski.macos-computer-use.fixture.leasevideo.user: the "user's" app that stays frontmost with a
+// focused text field. dev.novnski.macos-computer-use.fixture.leasevideo.target: a background target with
 // a rich editor (formatted paste), a ⌘K key equivalent that has no menu item and warps the pointer
 // like a game capturing the cursor, and a continuously animated view for session video.
 let role = Bundle.main.bundleIdentifier?.hasSuffix(".user") == true ? "user" : "target"

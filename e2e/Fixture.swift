@@ -89,9 +89,9 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
         menu.addItem(editItem)
         app.mainMenu = menu
         window = DiagnosticWindow(contentRect: NSRect(x: 140, y: 120, width: 680, height: 640), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        window.title = "Desktop Use MCP E2E"
+        window.title = "macOS Computer Use MCP E2E"
         guard let content = window.contentView else { return }
-        let heading = NSTextField(labelWithString: "Independent desktop-use-mcp fixture")
+        let heading = NSTextField(labelWithString: "Independent macos-computer-use fixture")
         heading.font = .boldSystemFont(ofSize: 20)
         heading.frame = NSRect(x: 24, y: 580, width: 630, height: 30)
         heading.autoresizingMask = [.minYMargin]

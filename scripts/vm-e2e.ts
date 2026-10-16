@@ -4,7 +4,7 @@
 //   bun scripts/vm-e2e.ts prepare <vm>          start headless, sync this checkout, check the guest
 //   bun scripts/vm-e2e.ts grant <vm>            show the VM window for the one-time permission grant
 //   bun scripts/vm-e2e.ts approve <vm>          approve Terminal's monthly screen-capture alert
-//   bun scripts/vm-e2e.ts run <vm> [suite...]   run suites with DESKTOP_USE_E2E_FOREGROUND=1
+//   bun scripts/vm-e2e.ts run <vm> [suite...]   run suites with MACOS_COMPUTER_USE_E2E_FOREGROUND=1
 //   bun scripts/vm-e2e.ts stop <vm>
 //
 // Nothing is downloaded into the guest: this checkout (with its signed build and node_modules),
@@ -26,7 +26,7 @@ if (!command || !vm) {
   process.exit(2);
 }
 const shared = "/Volumes/My Shared Files";
-const guestRepo = "~/desktop-use-mcp";
+const guestRepo = "~/macos-computer-use";
 const out = resolve(root, "artifacts/vm", vm);
 
 /** The newest Chrome for Testing in the host's Playwright cache, e.g. chromium-1200. */
@@ -161,7 +161,7 @@ function status() {
       "echo os=$(sw_vers -productVersion)",
       "echo clt=$(xcrun --find swiftc >/dev/null 2>&1 && echo yes || echo no)",
       "echo bun=$(bun --version) node=$(node --version)",
-      `cd ${guestRepo} && bun -e 'import { stageTestWorker } from "./e2e/test-worker.ts"; process.env.DESKTOP_USE_SOCKET_PATH = process.env.HOME + "/Library/Caches/desktop-use-mcp/s-vm.sock"; process.env.DESKTOP_USE_WORKER_MODE = "daemon"; await stageTestWorker(process.cwd()); const { NativeWorker } = await import("./src/native.ts"); const w = new NativeWorker(); const p = await w.request("permissions"); console.log("worker accessibility=" + p.accessibility + " screenRecording=" + p.screenRecording + " policy=" + JSON.stringify(p.foregroundPolicy?.mode ?? p.foregroundPolicy)); await w.request("shutdown_if_idle").catch(() => {}); w.close();'`,
+      `cd ${guestRepo} && bun -e 'import { stageTestWorker } from "./e2e/test-worker.ts"; process.env.MACOS_COMPUTER_USE_SOCKET_PATH = process.env.HOME + "/Library/Caches/macos-computer-use/s-vm.sock"; process.env.MACOS_COMPUTER_USE_WORKER_MODE = "daemon"; await stageTestWorker(process.cwd()); const { NativeWorker } = await import("./src/native.ts"); const w = new NativeWorker(); const p = await w.request("permissions"); console.log("worker accessibility=" + p.accessibility + " screenRecording=" + p.screenRecording + " policy=" + JSON.stringify(p.foregroundPolicy?.mode ?? p.foregroundPolicy)); await w.request("shutdown_if_idle").catch(() => {}); w.close();'`,
     ].join("; "),
     { allowFailure: true },
   );
@@ -286,7 +286,7 @@ print("after \(describe(CGDisplayCopyDisplayMode(display)))")
 
 /**
  * Runs a script through the guest's Terminal, so every helper a suite starts (event injectors,
- * AX probes, screencapture) has Terminal as its responsible app; Terminal and Desktop Use
+ * AX probes, screencapture) has Terminal as its responsible app; Terminal and macOS Computer Use
  * Worker are the only apps that need the one-time grant. Waits for the script's DONE marker.
  */
 async function terminal(stamp: string, body: string[], timeoutMs: number) {
@@ -336,9 +336,9 @@ async function run(selected: string[]) {
     stamp,
     [
       // The VM is disposable test hardware: the foreground policy is opened up here only.
-      "defaults write dev.novnski.desktop-use.worker ForegroundPolicy always",
+      "defaults write dev.novnski.macos-computer-use.worker ForegroundPolicy always",
       `cd ${guestRepo}`,
-      "export DESKTOP_USE_E2E_FOREGROUND=1",
+      "export MACOS_COMPUTER_USE_E2E_FOREGROUND=1",
       // The browser suites read the native-messaging manifest a local install writes.
       `bun run install:browser > ${logs}/install-browser.log 2>&1`,
       `xcrun swiftc -O ${logs}/approve.swift -o ${logs}/approve && { ${logs}/approve watch > ${logs}/approvals.log 2>&1 & }`,
@@ -376,7 +376,7 @@ async function run(selected: string[]) {
 }
 
 /**
- * Makes macOS list Desktop Use Worker and Terminal under Accessibility and Screen Recording,
+ * Makes macOS list macOS Computer Use Worker and Terminal under Accessibility and Screen Recording,
  * then opens the Accessibility pane, so the user only switches four toggles in the VM window.
  */
 async function requestGrants() {
@@ -389,7 +389,7 @@ async function requestGrants() {
       `cd ${guestRepo}`,
       `bun -e 'import { stageTestWorker } from "./e2e/test-worker.ts"; await stageTestWorker(process.cwd());'`,
       `swift -e '${request}' || true`,
-      `open "$HOME/Library/Application Support/desktop-use-mcp/test-worker/Desktop Use Worker.app"`,
+      `open "$HOME/Library/Application Support/macos-computer-use/test-worker/macOS Computer Use Worker.app"`,
       'open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"',
     ],
     300_000,
@@ -419,9 +419,9 @@ async function approveConsent() {
  */
 function trust() {
   const worker =
-    '"$HOME/Library/Application Support/desktop-use-mcp/test-worker/Desktop Use Worker.app"';
+    '"$HOME/Library/Application Support/macos-computer-use/test-worker/macOS Computer Use Worker.app"';
   const clients: [string, string][] = [
-    ["dev.novnski.desktop-use.worker", worker],
+    ["dev.novnski.macos-computer-use.worker", worker],
     ["com.apple.Terminal", "/System/Applications/Utilities/Terminal.app"],
   ];
   const services = [
@@ -443,7 +443,7 @@ function trust() {
         ),
       ]),
       "sudo -n killall tccd || true; killall tccd || true; sleep 2",
-      `sudo -n sqlite3 ${db} "SELECT service, client, auth_value FROM access WHERE client IN ('dev.novnski.desktop-use.worker', 'com.apple.Terminal') ORDER BY client, service;"`,
+      `sudo -n sqlite3 ${db} "SELECT service, client, auth_value FROM access WHERE client IN ('dev.novnski.macos-computer-use.worker', 'com.apple.Terminal') ORDER BY client, service;"`,
     ].join("\n"),
   );
 }
@@ -480,7 +480,7 @@ else if (command === "grant") {
   await start(false);
   console.log(await approveConsent());
 } else if (command === "run") {
-  if (!existsSync(resolve(root, "build/Desktop Use Worker.app")))
+  if (!existsSync(resolve(root, "build/macOS Computer Use Worker.app")))
     throw new Error("Run bun run build on the host first");
   await start(false);
   sync();

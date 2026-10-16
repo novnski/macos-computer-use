@@ -22,7 +22,7 @@ let fixturePid: number | undefined;
 await exec("open", [
   "-g",
   "-n",
-  resolve(root, "build/Desktop Use Fixture.app"),
+  resolve(root, "build/macOS Computer Use Fixture.app"),
   "--args",
   fixtureState,
 ]);
@@ -114,7 +114,7 @@ const value = async (id: string, expression: string) => {
 const selectedTab = async (browserId: string) => {
   const registry = resolve(
     homedir(),
-    "Library/Caches/desktop-use-mcp/browsers",
+    "Library/Caches/macos-computer-use/browsers",
   );
   for (const name of await readdir(registry)) {
     if (!name.endsWith(".json")) continue;
@@ -127,7 +127,7 @@ const selectedTab = async (browserId: string) => {
       const ws = new WebSocket(`ws://127.0.0.1:${endpoint.port}/`, {
         headers: {
           Authorization: `Bearer ${endpoint.token}`,
-          "x-desktop-use-task": "executor-e2e-selection-read",
+          "x-macos-computer-use-task": "executor-e2e-selection-read",
         },
       });
       const timer = setTimeout(() => {
@@ -138,7 +138,7 @@ const selectedTab = async (browserId: string) => {
         ws.send(
           JSON.stringify({
             id: 1,
-            method: "DesktopUse.selectedTab",
+            method: "MacOSComputerUse.selectedTab",
             params: {},
           }),
         ),
@@ -188,7 +188,7 @@ try {
   );
   const browserId = await value(b, "browser.browserId");
   const selectedBefore = await selectedTab(browserId);
-  const permissions = await native(c, "desktop_permissions");
+  const permissions = await native(c, "macos_permissions");
   assert.equal(permissions.accessibility, true);
   assert.equal(permissions.screenRecording, true);
   await Promise.all(
@@ -207,7 +207,7 @@ try {
   const nativeApp = String(fixturePid);
   let observation: { elements: { title?: string }[] } = { elements: [] };
   for (let i = 0; i < 20; i++) {
-    observation = await native(c, "desktop_observe", { app: nativeApp });
+    observation = await native(c, "macos_observe", { app: nativeApp });
     if (
       observation.elements.some(
         (element: { title?: string }) => element.title === "Increment",
@@ -222,7 +222,7 @@ try {
     ),
     "native fixture AX ready",
   );
-  const before = await native(c, "desktop_permissions");
+  const before = await native(c, "macos_permissions");
   assert.notEqual(
     before.frontmostPid,
     fixturePid,
@@ -239,23 +239,23 @@ try {
     await fetch(`${url}/barrier`);
     const started = Date.now();
     for (let i = 0; i < 3; i++) {
-      const fresh = await native(c, "desktop_observe", { app: nativeApp });
+      const fresh = await native(c, "macos_observe", { app: nativeApp });
       const button = fresh.elements.find(
         (element: { title?: string }) => element.title === "Increment",
       );
-      await native(c, "desktop_click", {
+      await native(c, "macos_click", {
         observationId: fresh.observationId,
         elementId: button.elementId,
         delivery: "background",
       });
     }
-    const fresh = await native(c, "desktop_observe", { app: nativeApp });
+    const fresh = await native(c, "macos_observe", { app: nativeApp });
     const field = fresh.elements.find(
       (element: { role?: string; value?: string }) =>
         element.role === "AXTextField" && element.value === "initial value",
     );
     assert.ok(field, "native text field found");
-    await native(c, "desktop_set_value", {
+    await native(c, "macos_set_value", {
       observationId: fresh.observationId,
       elementId: field.elementId,
       text: "Native C",
@@ -284,7 +284,7 @@ try {
       Math.min(laneA.ended, laneB.ended, laneC.ended),
     "all three workflows overlapped",
   );
-  const after = await native(c, "desktop_permissions");
+  const after = await native(c, "macos_permissions");
   const pointerChanged =
     JSON.stringify(after.hardwarePointer) !==
     JSON.stringify(before.hardwarePointer);

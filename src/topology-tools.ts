@@ -21,7 +21,7 @@ export function registerTopologyTools(
   shared: Shared,
 ) {
   server.registerTool(
-    "desktop_layout",
+    "macos_layout",
     {
       title: "Read desktop topology",
       description:
@@ -32,10 +32,10 @@ export function registerTopologyTools(
       outputSchema: shared.outputSchema,
       annotations: shared.readOnly,
     },
-    (args) => invoke("desktop_layout", args),
+    (args) => invoke("macos_layout", args),
   );
   server.registerTool(
-    "desktop_window",
+    "macos_window",
     {
       title: "Arrange one app window",
       description:
