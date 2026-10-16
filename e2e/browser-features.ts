@@ -1,0 +1,1616 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { homedir } from "node:os";
+import { resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { deflateSync } from "node:zlib";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+
+// Section 6 browser features (docs/features/browser.md): ref snapshots and diffs, find, the
+// isolated managed profile, the sensitive-site guard, traces/network and tab recordings, on real
+// fixture pages in a headless Chrome for Testing with an isolated profile.
+const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
+
+// Child mode: a separate task that launches an isolated browser and is then killed, so the parent
+// can prove a crashed owner's browser and profile are swept.
+if (process.argv[2] === "--isolated-child") {
+  const { BrowserAPI } = await import("../src/browser.js");
+  const api = new BrowserAPI(() => {});
+  const browser = await api.getBrowser({ isolated: true });
+  console.log(JSON.stringify({ id: browser.browserId }));
+  setInterval(() => {}, 1000);
+  await new Promise(() => {});
+}
+
+const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+const artifacts = resolve(root, `artifacts/browser-features-${stamp}`);
+await mkdir(artifacts, { recursive: true });
+const exportsDir = resolve(artifacts, "exports");
+process.env.MACOS_COMPUTER_USE_ARTIFACT_DIR = exportsDir;
+const sensitiveFile = resolve(artifacts, "sensitive-sites.txt");
+await writeFile(
+  sensitiveFile,
+  "# E2E list: the fixture bank and its embedded card frame\n127.0.0.1/bank\nnot a valid entry\n-chase.com\n",
+);
+process.env.MACOS_COMPUTER_USE_SENSITIVE_SITES = sensitiveFile;
+const socket = resolve(
+  homedir(),
+  `Library/Caches/macos-computer-use/bf-${process.pid}.sock`,
+);
+
+const { launchBrowserHarness } = await import("./browser-harness.js");
+const { BrowserAPI, endBrowserTask } = await import("../src/browser.js");
+const { setSensitiveSiteConsent } = await import("../src/browser-guard.js");
+const { isolatedRoot } = await import("../src/browser-isolated.js");
+const { queryWorker, NativeWorker } = await import("../src/native.js");
+const { removeStoppedSocket } = await import("./test-worker.js");
+
+// ------------------------------------------------------------------------------------------
+// Fixture pages, modelled on real sites (a shop, a sign-up form, a docs article, a bank).
+const products = [
+  "Blue Ceramic Mug",
+  "Red Wool Scarf",
+  "Green Tea Sampler",
+  "Walnut Cutting Board",
+  "Linen Apron",
+  "Copper Kettle",
+  "Cast Iron Skillet",
+  "Bamboo Spatula Set",
+  "Glass Storage Jars",
+  "Stoneware Bowl",
+  "Olive Wood Spoon",
+  "French Press",
+  "Espresso Cups",
+  "Cotton Napkins",
+  "Marble Mortar",
+  "Silicone Baking Mat",
+  "Chef Knife",
+  "Pepper Mill",
+  "Salad Spinner",
+  "Herb Keeper",
+  "Wine Decanter",
+  "Butter Dish",
+  "Cheese Grater",
+  "Tea Towel Pack",
+];
+const shop = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Kitchen Goods – Shop</title><style>body{font:15px system-ui;margin:0}header,footer{background:#f4f4f5;padding:12px}nav a{margin-right:12px}.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;padding:12px}article{border:1px solid #ddd;padding:8px}</style></head><body>
+<header><a href="/shop" aria-label="Kitchen Goods home">KG</a><nav aria-label="Main">${["New", "Cookware", "Tableware", "Storage", "Tea & Coffee", "Gifts", "Sale", "Brands", "Journal", "Help"].map((item) => `<a href="/shop?c=${encodeURIComponent(item)}">${item}</a>`).join("")}</nav>
+<form role="search" onsubmit="event.preventDefault()"><input type="search" placeholder="Search products" name="q"><button>Search</button></form>
+<button id="cart" onclick="void 0">Cart (0)</button><a href="/account">Account</a></header>
+<main><h1>Kitchen goods</h1><section aria-label="Filters"><h2>Filters</h2><label><input type="checkbox" checked> In stock</label><label><input type="checkbox"> On sale</label><label>Sort by <select><option>Featured</option><option>Price: low to high</option><option>Price: high to low</option><option>Newest</option></select></label></section>
+<div class="grid">${products.map((name, index) => `<article><h3>${name}</h3><p>$${(index * 3.5 + 9).toFixed(2)}</p><p>Free delivery over $50.</p><button class="add" data-name="${name}" onclick="add(this)">Add to cart</button><a href="/shop/p/${index}">Details</a></article>`).join("")}</div></main>
+<footer>${["About", "Careers", "Press", "Stores", "Shipping", "Returns", "Warranty", "Contact", "Privacy", "Terms", "Cookies", "Accessibility", "Sitemap", "Gift cards", "Affiliates"].map((item) => `<a href="/shop/${item.toLowerCase()}">${item}</a> `).join("")}</footer>
+<script>window.cart=[];function add(button){cart.push(button.dataset.name);document.querySelector('#cart').textContent='Cart ('+cart.length+')'}</script></body></html>`;
+const countries = [
+  "Argentina",
+  "Australia",
+  "Austria",
+  "Belgium",
+  "Brazil",
+  "Canada",
+  "Chile",
+  "Denmark",
+  "Finland",
+  "France",
+  "Germany",
+  "Greece",
+  "India",
+  "Ireland",
+  "Italy",
+  "Japan",
+  "Mexico",
+  "Netherlands",
+  "Norway",
+  "Poland",
+  "Portugal",
+  "Romania",
+  "Spain",
+  "Sweden",
+  "Switzerland",
+  "United Kingdom",
+  "United States",
+];
+const form = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Create your account</title><style>body{font:15px system-ui;padding:20px}label{display:block;margin:8px 0}</style></head><body>
+<h1>Create your account</h1><form onsubmit="event.preventDefault();document.querySelector('#done').textContent='Created'">
+<label>Full name <input name="name" autocomplete="name"></label>
+<label>Email <input type="email" placeholder="you@example.com"></label>
+<label>Password <input id="password" type="password"></label>
+<label>Country <select>${countries.map((country) => `<option>${country}</option>`).join("")}</select></label>
+<fieldset><legend>Plan</legend><label><input type="radio" name="plan" checked> Free</label><label><input type="radio" name="plan"> Pro</label><label><input type="radio" name="plan"> Team</label></fieldset>
+<label>Message <textarea placeholder="Anything we should know?"></textarea></label>
+<label><input type="checkbox" required> I agree to the terms</label>
+<button>Create account</button></form><p id="done" role="status"></p>
+<iframe title="Help widget" src="/frame-widget" style="height:90px"></iframe></body></html>`;
+const article = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Guide: Event loops – Docs</title></head><body>
+<nav aria-label="Docs">${Array.from({ length: 60 }, (_, index) => `<a href="/article?p=${index}">Chapter ${index + 1}: ${["Basics", "Timers", "Promises", "Workers", "Streams", "Errors"][index % 6]} in depth</a><br>`).join("")}</nav>
+<main><h1>Understanding event loops</h1>${Array.from({ length: 12 }, (_, section) => `<h2>Section ${section + 1}</h2>${Array.from({ length: 4 }, () => `<p>The event loop takes the next task from the queue, runs it to completion, then performs a microtask checkpoint before rendering. See <a href="/article?ref=${section}">the reference</a> for details on scheduling and starvation.</p>`).join("")}<button>Copy code</button>`).join("")}</main></body></html>`;
+const bank = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Fixture Bank – Transfers</title></head><body><h1>Transfers</h1><p>Balance: $1,234.56</p>
+<label>Amount <input id="amount" aria-label="Amount"></label><button id="transfer" onclick="window.transfers=(window.transfers||0)+1">Transfer</button>
+<div style="height:1600px">Statement lines…</div></body></html>`;
+const card = `<!doctype html><meta charset="utf-8"><title>Card</title><body style="margin:0"><button id="pay" style="width:180px;height:60px" onclick="parent.postMessage('paid','*');window.paid=(window.paid||0)+1">Pay</button></body>`;
+const merchant = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Merchant checkout</title></head><body style="margin:0;padding:20px"><h1>Checkout</h1>
+<button id="coupon" onclick="window.coupons=(window.coupons||0)+1">Apply coupon</button><br>
+<iframe id="card" title="Card payment" src="/bank/card" style="width:300px;height:100px;border:0"></iframe>
+<script>window.paid=0;addEventListener('message',e=>{if(e.data==='paid')window.paid++})</script></body></html>`;
+const perf = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Perf fixture</title><style>body{font:16px system-ui;margin:0}#banner{height:0;overflow:hidden;background:#fde68a}.hero{display:block;width:640px;height:360px}</style></head><body>
+<div id="banner">Promotional banner</div><h1>Performance fixture</h1><img class="hero" src="/slow-image" alt="Hero image"><p>Article text for the performance fixture.</p><button id="busy" onclick="block(160)">Busy</button>
+<script>function block(ms){const t=performance.now();while(performance.now()-t<ms){}}block(130);
+setTimeout(()=>{document.getElementById('banner').style.height='220px'},500);
+fetch('/api/slow?token=secret-token-123').catch(()=>{});fetch('/api/missing').catch(()=>{});fetch('/api/error').catch(()=>{});fetch('http://127.0.0.1:9/unreachable').catch(()=>{});</script></body></html>`;
+const recordPage = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Recording fixture</title><style>body{font:20px system-ui;margin:0;padding:24px;background:#fff}button{font:bold 20px system-ui;color:#fff;background:#3b82f6;border:0;padding:18px 32px;border-radius:10px;margin:8px}#box{position:absolute;left:60px;top:300px;width:140px;height:90px;background:#22c55e;border-radius:12px;color:#fff;display:flex;align-items:center;justify-content:center;user-select:none}input{font:20px system-ui;padding:10px;border:2px solid #93c5fd;border-radius:8px;margin:8px}</style></head><body>
+<button id="inc" onclick="document.querySelector('#count').textContent=++window.n">Increment</button><span id="count" style="color:#3b82f6">0</span><br>
+<input id="note" aria-label="Note" placeholder="Note"><input id="secret" type="password" aria-label="Secret">
+<div id="box" role="button" tabindex="0" aria-label="Drag box">Drag me</div>
+<script>window.n=0;const box=document.getElementById('box');let drag;box.onmousedown=e=>{drag={x:e.clientX-box.offsetLeft,y:e.clientY-box.offsetTop}};onmousemove=e=>{if(drag){box.style.left=(e.clientX-drag.x)+'px';box.style.top=(e.clientY-drag.y)+'px'}};onmouseup=()=>{drag=null}</script></body></html>`;
+
+function png(width: number, height: number, rgb: [number, number, number]) {
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc = (data: Buffer) => {
+    let c = 0xffffffff;
+    for (const byte of data) c = crcTable[(c ^ byte) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (kind: string, data: Buffer) => {
+    const out = Buffer.alloc(12 + data.length);
+    out.writeUInt32BE(data.length, 0);
+    out.write(kind, 4, "latin1");
+    data.copy(out, 8);
+    out.writeUInt32BE(crc(out.subarray(4, 8 + data.length)), 8 + data.length);
+    return out;
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8;
+  header[9] = 2;
+  const rows = Buffer.alloc((width * 3 + 1) * height);
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++)
+      rows.set(rgb, y * (width * 3 + 1) + 1 + x * 3);
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", header),
+    chunk("IDAT", deflateSync(rows)),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+const hero = png(640, 360, [99, 102, 241]);
+
+const server = createServer((request, response) => {
+  const url = new URL(request.url ?? "/", "http://localhost");
+  const html = (body: string, status = 200) => {
+    response.writeHead(status, { "content-type": "text/html; charset=utf-8" });
+    response.end(body);
+  };
+  switch (url.pathname) {
+    case "/shop":
+      return html(shop);
+    case "/form":
+      return html(form);
+    case "/frame-widget":
+      return html(
+        '<!doctype html><meta charset="utf-8"><button>Frame action</button><input placeholder="Frame field">',
+      );
+    case "/article":
+      return html(article);
+    case "/bank":
+      return html(bank);
+    case "/bank/card":
+      return html(card);
+    case "/merchant":
+      return html(merchant);
+    case "/perf":
+      return html(perf);
+    case "/record":
+      return html(recordPage);
+    case "/set-cookie":
+      response.writeHead(200, {
+        "content-type": "text/html",
+        "set-cookie": "session=harness-signed-in; Path=/; Max-Age=3600",
+      });
+      return response.end("<!doctype html><title>Signed in</title>signed in");
+    case "/cookie-check":
+      return html(
+        `<!doctype html><title>Cookie check</title><p id="cookies">${(request.headers.cookie ?? "").replace(/[<>&]/g, "")}</p><button>Continue</button>`,
+      );
+    case "/slow-image":
+      setTimeout(() => {
+        response.writeHead(200, { "content-type": "image/png" });
+        response.end(hero);
+      }, 300);
+      return;
+    case "/api/slow":
+      setTimeout(() => {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end('{"ok":true}');
+      }, 800);
+      return;
+    case "/api/missing":
+      response.writeHead(404, { "content-type": "application/json" });
+      return response.end('{"error":"missing"}');
+    case "/api/error":
+      response.writeHead(500, { "content-type": "application/json" });
+      return response.end('{"error":"server"}');
+    default:
+      return html(
+        `<!doctype html><title>Fixture ${url.pathname}</title><h1>${url.pathname.replace(/[<>&]/g, "")}</h1><button>Continue</button>`,
+      );
+  }
+});
+await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+const port = (server.address() as { port: number }).port;
+const base = `http://127.0.0.1:${port}`;
+
+// ------------------------------------------------------------------------------------------
+const results: {
+  name: string;
+  ok: boolean;
+  ms: number;
+  error?: string;
+  skipped?: string;
+}[] = [];
+const data: Record<string, unknown> = {};
+async function check(name: string, run: () => Promise<unknown>) {
+  const started = Date.now();
+  try {
+    const value = await run();
+    if (typeof value === "string" && value.startsWith("skipped:")) {
+      results.push({
+        name,
+        ok: true,
+        ms: Date.now() - started,
+        skipped: value,
+      });
+      console.log(`- ${name} (${value})`);
+      return;
+    }
+    results.push({ name, ok: true, ms: Date.now() - started });
+    console.log(`✓ ${name}`);
+  } catch (error) {
+    const message =
+      error instanceof Error ? (error.stack ?? error.message) : String(error);
+    results.push({ name, ok: false, ms: Date.now() - started, error: message });
+    console.log(`✗ ${name}\n  ${message.split("\n").slice(0, 3).join("\n  ")}`);
+  }
+}
+const rejects = async (promise: Promise<unknown>, pattern: RegExp) => {
+  const outcome = await promise.then(
+    () => "resolved",
+    (error) => String(error instanceof Error ? error.message : error),
+  );
+  assert.match(outcome, pattern);
+  return outcome;
+};
+const tokens = (bytes: number) => Math.ceil(bytes / 4);
+
+// Built-in list hosts resolve to the fixture server, so the check never reaches the network. Hosts
+// on Chrome's HSTS preload list cannot load over plain HTTP; the check uses the first that does.
+const mappedDefaults = [
+  "www.remitly.com",
+  "www.payoneer.com",
+  "www.zellepay.com",
+  "www.affirm.com",
+  "www.klarna.com",
+  "www.westernunion.com",
+  "www.paypal.com",
+];
+const harness = await launchBrowserHarness({
+  root,
+  artifacts,
+  socket,
+  args: [
+    `--host-resolver-rules=${mappedDefaults.map((host) => `MAP ${host} 127.0.0.1:${port}`).join(",")}`,
+  ],
+});
+const logs: { type: string; text?: string }[] = [];
+const api = new BrowserAPI((item) => logs.push(item));
+let mcp: Client | undefined;
+let isolatedChild: ReturnType<typeof spawn> | undefined;
+try {
+  const browserId = await harness.browserId(api);
+  data.browserId = browserId;
+  const pages = new Map<string, import("playwright-core").Page>();
+  const open = async (path: string) => {
+    const page = await harness.context.newPage();
+    await page.goto(`${base}${path}`);
+    pages.set(path, page);
+    return page;
+  };
+  for (const path of [
+    "/shop",
+    "/form",
+    "/article",
+    "/bank",
+    "/merchant",
+    "/perf",
+    "/record",
+  ])
+    await open(path);
+  // The user's own tab stays in front; agent tabs are background tabs.
+  const front = await open("/front");
+  await front.bringToFront();
+  const tab = (path: string) =>
+    api.getTab({ url: `${base}${path}` }, { browser: browserId });
+
+  // ---------------------------------------------------------------- 1. Snapshots
+  const shopTab = await tab("/shop");
+  const formTab = await tab("/form");
+  const articleTab = await tab("/article");
+  const shopPage = pages.get("/shop") as import("playwright-core").Page;
+  await pages.get("/form")?.locator("#password").fill("hunter22");
+
+  await check(
+    "measure snapshot bytes against AX, ARIA and visible-DOM outputs",
+    async () => {
+      const rows = [];
+      for (const [name, current] of [
+        ["shop", shopTab],
+        ["form", formTab],
+        ["article", articleTab],
+      ] as const) {
+        const ax = await current.getAXState({
+          emit: false,
+          disableDiffing: true,
+        });
+        const aria = await current.playwright.domSnapshot();
+        const dom = JSON.stringify(await current.dom_cua.get_visible_dom());
+        const full = await current.snapshot({
+          emit: false,
+          diff: false,
+          maxBytes: 100000,
+        });
+        const budgeted = await current.snapshot({ emit: false, diff: false });
+        const bytes = (text: string) => Buffer.byteLength(text);
+        rows.push({
+          page: name,
+          interactive: (full.match(/^@e\d+ /gm) ?? []).length,
+          getAXState: { bytes: bytes(ax), tokens: tokens(bytes(ax)) },
+          domSnapshot: { bytes: bytes(aria), tokens: tokens(bytes(aria)) },
+          visibleDom: { bytes: bytes(dom), tokens: tokens(bytes(dom)) },
+          snapshot: { bytes: bytes(full), tokens: tokens(bytes(full)) },
+          snapshotBudgeted: {
+            bytes: bytes(budgeted),
+            tokens: tokens(bytes(budgeted)),
+          },
+          savingVsAX: `${Math.round((1 - bytes(full) / bytes(ax)) * 100)}%`,
+        });
+        await writeFile(resolve(artifacts, `snapshot-${name}.txt`), full);
+        await writeFile(resolve(artifacts, `ax-${name}.txt`), ax);
+        assert.ok(
+          bytes(full) < bytes(ax),
+          `${name}: snapshot is smaller than getAXState`,
+        );
+      }
+      data.measurements = rows;
+    },
+  );
+
+  let shopSnapshot = "";
+  await check(
+    "shop snapshot lists interactive elements with refs",
+    async () => {
+      shopSnapshot = await shopTab.snapshot({
+        emit: false,
+        diff: false,
+        maxBytes: 100000,
+      });
+      assert.match(shopSnapshot, /^@e\d+ searchbox "Search products"$/m);
+      assert.equal(
+        (shopSnapshot.match(/ button "Add to cart"$/gm) ?? []).length,
+        24,
+      );
+      assert.match(shopSnapshot, /^@e\d+ checkbox "In stock" \[checked\]$/m);
+      assert.match(shopSnapshot, /^@e\d+ combobox "Sort by"/m);
+      assert.match(shopSnapshot, /^## Filters$/m);
+      assert.doesNotMatch(shopSnapshot, /StaticText|InlineTextBox|generic/);
+    },
+  );
+
+  await check("secure values are redacted and iframes expanded", async () => {
+    const text = await formTab.snapshot({
+      emit: false,
+      diff: false,
+      maxBytes: 100000,
+    });
+    assert.match(text, /textbox "Password" value="\[REDACTED\]"/);
+    assert.doesNotMatch(text, /hunter22|•/);
+    assert.match(text, /^frame ".*\/frame-widget"$/m);
+    assert.match(text, /^@e\d+ button "Frame action"$/m);
+    assert.match(text, /textbox "Email" placeholder="you@example.com"/);
+  });
+
+  await check(
+    "unchanged page diffs to nothing; changes diff by ref",
+    async () => {
+      assert.match(
+        await shopTab.snapshot({ emit: false }),
+        /No interactive changes\./,
+      );
+      await shopPage.evaluate(() => {
+        const button =
+          document.querySelectorAll<HTMLButtonElement>("button.add")[2];
+        button.textContent = "Added ✓";
+        const remove = document.createElement("button");
+        remove.textContent = "Remove Green Tea Sampler";
+        button.after(remove);
+      });
+      const diff = await shopTab.snapshot({ emit: false });
+      await writeFile(resolve(artifacts, "snapshot-shop-diff.txt"), diff);
+      assert.match(diff, /^~ @e\d+ button "Added ✓"$/m);
+      assert.match(diff, /^\+ @e\d+ button "Remove Green Tea Sampler"$/m);
+      assert.ok(
+        Buffer.byteLength(diff) < 600,
+        `diff is small (${Buffer.byteLength(diff)} B)`,
+      );
+      data.diffBytes = Buffer.byteLength(diff);
+    },
+  );
+
+  await check("ref actions click the named element", async () => {
+    const text = await shopTab.snapshot({
+      emit: false,
+      diff: false,
+      maxBytes: 100000,
+    });
+    const refs = [...text.matchAll(/^@(e\d+) button "Add to cart"$/gm)].map(
+      (m) => m[1],
+    );
+    // The fourth button still named "Add to cart" (an earlier check renamed the third card's).
+    const expected = await shopPage.evaluate(
+      () =>
+        [...document.querySelectorAll<HTMLButtonElement>("button.add")].filter(
+          (button) => button.textContent === "Add to cart",
+        )[3].dataset.name,
+    );
+    await shopTab.click(`@${refs[3]}`);
+    const cart = await shopPage.evaluate(
+      () => (window as unknown as { cart: string[] }).cart,
+    );
+    assert.deepEqual(cart, [expected]);
+    const search = /^@(e\d+) searchbox/m.exec(text)?.[1];
+    await shopTab.setValue(search as string, "kettle");
+    assert.equal(
+      await shopPage.locator("input[type=search]").inputValue(),
+      "kettle",
+    );
+  });
+
+  await check(
+    "stale refs: changed in place, removed, after reload; unknown refs",
+    async () => {
+      const text = await shopTab.snapshot({
+        emit: false,
+        diff: false,
+        maxBytes: 100000,
+      });
+      const ref = /^@(e\d+) button "Add to cart"$/m.exec(text)?.[1] as string;
+      await shopPage.evaluate(() => {
+        const button = document.querySelector<HTMLButtonElement>("button.add");
+        if (button) button.textContent = "Sold out";
+      });
+      await rejects(
+        shopTab.click(ref),
+        /stale_ref: e\d+ changed from button "Add to cart" to button "Sold out"/,
+      );
+      const link = /^@(e\d+) link "Details"$/m.exec(text)?.[1] as string;
+      await shopPage.evaluate(() =>
+        document.querySelector("article a")?.remove(),
+      );
+      await rejects(shopTab.click(link), /stale_ref: .*no longer in the page/);
+      const before = Math.max(
+        ...[...text.matchAll(/@e(\d+)/g)].map((m) => Number(m[1])),
+      );
+      const anyRef = /^@(e\d+) searchbox/m.exec(text)?.[1] as string;
+      await shopPage.reload();
+      await rejects(
+        shopTab.click(anyRef),
+        /stale_ref: .*document that was replaced/,
+      );
+      await rejects(shopTab.click("@e999999"), /unknown_ref/);
+      await rejects(shopTab.click("x5"), /unknown_ref/);
+      const after = await shopTab.snapshot({ emit: false });
+      assert.match(
+        after,
+        /New document: refs from the previous page are invalid/,
+      );
+      const lowest = Math.min(
+        ...[...after.matchAll(/^@e(\d+)/gm)].map((m) => Number(m[1])),
+      );
+      assert.ok(lowest > before, "refs are never reused after navigation");
+    },
+  );
+
+  await check("snapshot over the byte budget goes to a file", async () => {
+    const text = await articleTab.snapshot({
+      emit: false,
+      diff: false,
+      maxBytes: 2000,
+    });
+    assert.ok(
+      Buffer.byteLength(text) <= 2000,
+      `inline ${Buffer.byteLength(text)} B`,
+    );
+    const file = /Full snapshot: (.*\.txt)$/m.exec(text)?.[1];
+    assert.ok(file && existsSync(file), "full snapshot file exists");
+    assert.ok(
+      file.startsWith(exportsDir),
+      "saved under the artifact directory",
+    );
+    const full = await readFile(file, "utf8");
+    assert.ok(Buffer.byteLength(full) > 2000);
+    assert.equal((full.match(/ link "Chapter /g) ?? []).length, 60);
+    data.budget = {
+      inline: Buffer.byteLength(text),
+      full: Buffer.byteLength(full),
+      file,
+    };
+  });
+
+  // ---------------------------------------------------------------- 2. find
+  await check("find ranks the search box first", async () => {
+    const result = await shopTab.find("search box", { emit: false });
+    assert.equal(result.matches[0].role, "searchbox");
+    assert.ok(result.matches[0].reasons.length > 0);
+    data.findSearch = result.matches.slice(0, 3);
+  });
+  await check("find refuses an ambiguous query beyond the limit", async () => {
+    await shopPage.reload();
+    const outcome = await rejects(
+      shopTab.find("add to cart button", { emit: false }),
+      /find_ambiguous: 24 elements match "add to cart button" equally well \(limit 20\)/,
+    );
+    data.findAmbiguous = outcome;
+  });
+  await check("find uses nearby text to pick one card's button", async () => {
+    const result = await shopTab.find("add to cart blue ceramic mug", {
+      emit: false,
+    });
+    const top = result.matches[0];
+    assert.equal(top.role, "button");
+    assert.equal(top.name, "Add to cart");
+    assert.ok(top.score > (result.matches[1]?.score ?? 0));
+    assert.ok(top.reasons.some((reason) => reason.startsWith("nearby")));
+    await shopTab.click(top.ref);
+    const cart = await shopPage.evaluate(
+      () => (window as unknown as { cart: string[] }).cart,
+    );
+    assert.deepEqual(cart, ["Blue Ceramic Mug"]);
+    data.findNearby = result.matches.slice(0, 3);
+  });
+  await check("find matches roles, labels and placeholders", async () => {
+    const expectations: [typeof shopTab, string, string, RegExp][] = [
+      [shopTab, "sort by dropdown", "combobox", /Sort by/],
+      [shopTab, "in stock checkbox", "checkbox", /In stock/],
+      [formTab, "email field", "textbox", /Email/],
+      [formTab, "password", "textbox", /Password/],
+      [formTab, "create account", "button", /Create account/],
+      [formTab, "country picker", "combobox", /Country/],
+      [formTab, "message box", "textbox", /Message/],
+    ];
+    const found = [];
+    for (const [current, query, role, name] of expectations) {
+      const result = await current.find(query, { emit: false });
+      found.push({ query, top: result.matches[0] });
+      assert.equal(result.matches[0]?.role, role, query);
+      assert.match(result.matches[0]?.name ?? "", name, query);
+      assert.ok(!JSON.stringify(result).includes("hunter22"));
+    }
+    data.findExamples = found;
+  });
+  await check("find: invalid, empty and deterministic", async () => {
+    await rejects(shopTab.find("", { emit: false }), /invalid_query/);
+    await rejects(shopTab.find("the", { emit: false }), /invalid_query/);
+    await rejects(
+      shopTab.find("x".repeat(201), { emit: false }),
+      /invalid_query/,
+    );
+    const none = await shopTab.find("zebra unicorn", { emit: false });
+    assert.equal(none.matches.length, 0);
+    assert.ok(none.hint);
+    const a = await formTab.find("terms checkbox", { emit: false });
+    const b = await formTab.find("terms checkbox", { emit: false });
+    assert.deepEqual(a, b);
+    await rejects(
+      shopTab.find("details", { emit: false, limit: 5 }),
+      /find_ambiguous/,
+    );
+  });
+
+  // ---------------------------------------------------------------- 4. Sensitive sites
+  const bankTab = await tab("/bank");
+  const bankPage = pages.get("/bank") as import("playwright-core").Page;
+  const transfers = () =>
+    bankPage.evaluate(
+      () => (window as unknown as { transfers?: number }).transfers ?? 0,
+    );
+  await check(
+    "sensitive page: rule from the user's list, warnings for bad lines",
+    async () => {
+      const info = await bankTab.sensitiveSite();
+      assert.equal(info.sensitive, true);
+      assert.equal(info.rule, "127.0.0.1/bank");
+      assert.equal(info.source, "user");
+      assert.ok(info.warnings.some((warning) => warning.startsWith("line 3")));
+    },
+  );
+  await check("sensitive page: reads stay allowed", async () => {
+    const text = await bankTab.snapshot({ emit: false, diff: false });
+    assert.match(text, /button "Transfer"/);
+    assert.equal(
+      (await bankTab.find("transfer button", { emit: false })).matches[0].name,
+      "Transfer",
+    );
+    await bankTab.getAXState({ emit: false });
+    assert.ok((await bankTab.getScreenshot({ emit: false })).length > 1000);
+    assert.equal(await bankTab.title(), "Fixture Bank – Transfers");
+    await bankTab.dom_cua.get_visible_dom();
+    await bankTab.dev.logs();
+    await bankTab.scroll([200, 200], "down");
+  });
+  await check(
+    "sensitive page: every input path is refused before dispatch",
+    async () => {
+      const text = await bankTab.snapshot({ emit: false, diff: false });
+      const transfer = /^@(e\d+) button "Transfer"$/m.exec(text)?.[1] as string;
+      const amount = /^@(e\d+) textbox "Amount"$/m.exec(text)?.[1] as string;
+      const code =
+        /sensitive_site_requires_user: 127\.0\.0\.1 matches the sensitive-site rule "127\.0\.0\.1\/bank"/;
+      const box = await bankPage.locator("#transfer").boundingBox();
+      assert.ok(box);
+      const point: [number, number] = [box.x + 5, box.y + 5];
+      const dom = await bankTab.dom_cua.get_visible_dom();
+      const node = dom.frames
+        .flatMap(
+          (frame: { nodes: { node_id: string; name: string }[] }) =>
+            frame.nodes,
+        )
+        .find((item: { name: string }) => item.name === "Transfer");
+      const cdp = (await bankTab.capabilities.get("cdp")) as {
+        send: (method: string, params?: unknown) => Promise<unknown>;
+      };
+      const attempts: [string, () => Promise<unknown>][] = [
+        ["ref click", () => bankTab.click(transfer)],
+        ["coordinate click", () => bankTab.click(point)],
+        ["set value", () => bankTab.setValue(amount, "999")],
+        ["type", () => bankTab.typeText(amount, "999")],
+        ["key", () => bankTab.pressKey(null, "Enter")],
+        ["paste", () => bankTab.paste(amount, "999")],
+        ["cua click", () => bankTab.cua.click({ x: point[0], y: point[1] })],
+        [
+          "dom click",
+          () => bankTab.dom_cua.click({ node_id: node?.node_id ?? "" }),
+        ],
+        [
+          "playwright click",
+          () =>
+            bankTab.playwright
+              .getByRole("button", { name: "Transfer" })
+              .click(),
+        ],
+        [
+          "playwright fill",
+          () => bankTab.playwright.locator("#amount").fill("999"),
+        ],
+        ["playwright evaluate", () => bankTab.playwright.evaluate(() => 1)],
+        [
+          "playwright mouse",
+          () => bankTab.playwright.mouse.click(point[0], point[1]),
+        ],
+        [
+          "cdp input",
+          () =>
+            cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "a" }),
+        ],
+      ];
+      const outcomes: Record<string, string> = {};
+      for (const [name, attempt] of attempts)
+        outcomes[name] = await rejects(attempt(), code);
+      assert.equal(await transfers(), 0, "no transfer happened");
+      assert.equal(
+        await bankPage.locator("#amount").inputValue(),
+        "",
+        "amount untouched",
+      );
+      // Navigation is allowed (a read), and the CDP read path still works.
+      await cdp.send("Page.getLayoutMetrics");
+      data.sensitiveOutcomes = outcomes;
+    },
+  );
+  await check(
+    "sensitive page: consent provider approves once or declines",
+    async () => {
+      const calls: unknown[] = [];
+      setSensitiveSiteConsent({
+        request: async (input) => {
+          calls.push(input);
+          return "allow_once";
+        },
+      });
+      try {
+        await bankTab.playwright.locator("#transfer").click();
+        assert.equal(await transfers(), 1);
+        assert.deepEqual(
+          { ...(calls[0] as Record<string, unknown>), taskId: undefined },
+          {
+            url: `${base}/bank`,
+            host: "127.0.0.1",
+            rule: "127.0.0.1/bank",
+            source: "user",
+            action: "Playwright click",
+            taskId: undefined,
+          },
+        );
+        setSensitiveSiteConsent({ request: async () => "deny" });
+        await rejects(
+          bankTab.playwright.locator("#transfer").click(),
+          /the user declined/,
+        );
+        setSensitiveSiteConsent({
+          request: async () => {
+            throw new Error("provider crashed");
+          },
+        });
+        await rejects(
+          bankTab.playwright.locator("#transfer").click(),
+          /sensitive_site_requires_user/,
+        );
+        assert.equal(await transfers(), 1);
+      } finally {
+        setSensitiveSiteConsent();
+      }
+    },
+  );
+  await check(
+    "embedded sensitive frame: frame actions refused, page actions allowed",
+    async () => {
+      const merchantTab = await tab("/merchant");
+      const merchantPage = pages.get(
+        "/merchant",
+      ) as import("playwright-core").Page;
+      const text = await merchantTab.snapshot({ emit: false, diff: false });
+      const coupon = /^@(e\d+) button "Apply coupon"$/m.exec(
+        text,
+      )?.[1] as string;
+      const pay = /^@(e\d+) button "Pay"$/m.exec(text)?.[1] as string;
+      assert.ok(coupon && pay, text);
+      await merchantTab.click(coupon);
+      assert.equal(
+        await merchantPage.evaluate(
+          () => (window as unknown as { coupons: number }).coupons,
+        ),
+        1,
+      );
+      const frameBox = await merchantPage.locator("#card").boundingBox();
+      assert.ok(frameBox);
+      const code =
+        /sensitive_site_requires_user: 127\.0\.0\.1 matches .*"127\.0\.0\.1\/bank"/;
+      await rejects(merchantTab.click(pay), code);
+      await rejects(
+        merchantTab.click([frameBox.x + 20, frameBox.y + 20]),
+        code,
+      );
+      await rejects(
+        merchantTab.playwright
+          .frameLocator("#card")
+          .getByRole("button", { name: "Pay" })
+          .click(),
+        code,
+      );
+      assert.equal(
+        await merchantPage.evaluate(
+          () => (window as unknown as { paid: number }).paid,
+        ),
+        0,
+      );
+    },
+  );
+  await check(
+    "built-in list guards a default host; removing it in the user's file un-guards it",
+    async () => {
+      const loaded: string[] = [];
+      for (const host of mappedDefaults) {
+        if (loaded.length === 2) break;
+        const page = await harness.context.newPage();
+        const ok = await page
+          .goto(`http://${host}/checkout`, { timeout: 8000 })
+          .then(
+            () => page.url() === `http://${host}/checkout`,
+            () => false,
+          );
+        if (ok) loaded.push(host);
+        else await page.close();
+      }
+      data.defaultHosts = loaded;
+      if (loaded.length < 2)
+        return `skipped: only ${loaded.length} mapped default hosts load over HTTP (HSTS preload)`;
+      const [guarded, removed] = loaded;
+      const rule = guarded.replace(/^www\./, "");
+      const guardedTab = await api.getTab(
+        { url: `http://${guarded}/checkout` },
+        { browser: browserId },
+      );
+      const info = await guardedTab.sensitiveSite();
+      assert.deepEqual(
+        [info.sensitive, info.rule, info.source],
+        [true, rule, "default"],
+      );
+      await rejects(
+        guardedTab.click([50, 50]),
+        new RegExp(
+          `sensitive_site_requires_user: ${guarded.replaceAll(".", "\\.")} matches the sensitive-site rule "${rule.replaceAll(".", "\\.")}" \\(built-in list\\)`,
+        ),
+      );
+      const removedTab = await api.getTab(
+        { url: `http://${removed}/checkout` },
+        { browser: browserId },
+      );
+      assert.equal((await removedTab.sensitiveSite()).sensitive, true);
+      // The list is re-read when the file changes.
+      await writeFile(
+        sensitiveFile,
+        `${await readFile(sensitiveFile, "utf8")}-${removed.replace(/^www\./, "")}\n`,
+      );
+      assert.equal((await removedTab.sensitiveSite()).sensitive, false);
+      await removedTab.click([50, 50]);
+    },
+  );
+
+  // ---------------------------------------------------------------- 5. Traces and network
+  const perfTab = await tab("/perf");
+  await check(
+    "trace: start, navigate, long task, stop with a compact summary",
+    async () => {
+      await perfTab.dev.trace.start();
+      await rejects(perfTab.dev.trace.start(), /trace_already_running/);
+      await perfTab.reload();
+      await sleep(1600);
+      const busy = /^@(e\d+) button "Busy"$/m.exec(
+        await perfTab.snapshot({ emit: false, diff: false }),
+      )?.[1] as string;
+      await perfTab.click(busy);
+      await sleep(300);
+      const result = await perfTab.dev.trace.stop();
+      const file = await readFile(result.path);
+      assert.equal(
+        createHash("sha256").update(file).digest("hex"),
+        result.sha256,
+      );
+      assert.equal(file.length, result.bytes);
+      assert.ok(result.path.startsWith(resolve(exportsDir, "traces")));
+      assert.ok(existsSync(result.summaryPath));
+      const { summary, network } = result;
+      assert.ok(
+        summary.longTasks.count >= 1,
+        JSON.stringify(summary.longTasks),
+      );
+      assert.ok(
+        summary.longTasks.longestMs >= 120,
+        JSON.stringify(summary.longTasks),
+      );
+      assert.ok(summary.lcp && summary.lcp.ms > 0, JSON.stringify(summary));
+      assert.ok(summary.cls && summary.cls.value > 0, JSON.stringify(summary));
+      const slow = network.slowest.find((request) =>
+        request.url.includes("/api/slow"),
+      );
+      assert.ok(
+        slow && (slow.durationMs ?? 0) >= 700,
+        JSON.stringify(network.slowest),
+      );
+      assert.equal(slow.url, `${base}/api/slow?…`);
+      const failed = network.failed.map(
+        (request) => `${request.url} ${request.status ?? request.failure}`,
+      );
+      assert.ok(
+        failed.some((line) => line.endsWith("/api/missing 404")),
+        failed.join("\n"),
+      );
+      assert.ok(
+        failed.some((line) => line.endsWith("/api/error 500")),
+        failed.join("\n"),
+      );
+      assert.ok(
+        network.failed.some((request) =>
+          request.failure?.startsWith("net::ERR_"),
+        ),
+        failed.join("\n"),
+      );
+      const summaryText = JSON.stringify({ summary, network });
+      assert.ok(
+        !summaryText.includes("secret-token"),
+        "query strings are stripped",
+      );
+      data.trace = {
+        bytes: result.bytes,
+        summaryBytes: Buffer.byteLength(summaryText),
+        summaryTokens: tokens(Buffer.byteLength(summaryText)),
+        summary,
+        network,
+      };
+    },
+  );
+  await check(
+    "trace: stop without start; auto-stop at the duration cap; byte cap",
+    async () => {
+      await rejects(perfTab.dev.trace.stop(), /trace_not_running/);
+      await perfTab.dev.trace.start({ maxDurationMs: 1000 });
+      await sleep(2500);
+      assert.equal((await perfTab.dev.trace.status()).state, "done");
+      const auto = await perfTab.dev.trace.stop();
+      assert.equal(auto.autoStopped, true);
+      await perfTab.dev.trace.start({ maxBytes: 1024 * 1024 });
+      await perfTab.reload();
+      await sleep(1500);
+      const capped = await perfTab.dev.trace.stop();
+      assert.ok(capped.bytes <= 1024 * 1024, `${capped.bytes} bytes`);
+      data.traceCapped = {
+        bytes: capped.bytes,
+        truncated: capped.truncated,
+        bufferFull: capped.bufferFull,
+      };
+      await rejects(
+        perfTab.dev.trace.start({ maxDurationMs: 10 }),
+        /maxDurationMs must be/,
+      );
+    },
+  );
+  await check("network capture on its own", async () => {
+    await perfTab.dev.network.start();
+    await rejects(perfTab.dev.network.start(), /network_already_running/);
+    await pages
+      .get("/perf")
+      ?.evaluate(() =>
+        Promise.allSettled([fetch("/api/missing?b=1"), fetch("/api/slow?b=1")]),
+      );
+    const summary = await perfTab.dev.network.stop();
+    assert.ok(summary.requests >= 2);
+    assert.ok(summary.failed.some((request) => request.status === 404));
+    await rejects(perfTab.dev.network.summary(), /network_not_running/);
+  });
+
+  // ---------------------------------------------------------------- 6. Recordings
+  const recordTab = await tab("/record");
+  const recordPageHandle = pages.get(
+    "/record",
+  ) as import("playwright-core").Page;
+  const cursorVisibility = () =>
+    recordPageHandle.evaluate(() => {
+      const cursor = document.querySelector("[data-macos-computer-use-cursor]");
+      return cursor ? getComputedStyle(cursor).visibility : "absent";
+    });
+  let recording:
+    | Awaited<ReturnType<typeof recordTab.recording.stop>>
+    | undefined;
+  await check(
+    "recording: actions with overlays saved as a verified GIF",
+    async () => {
+      const started = await recordTab.recording.start({ fps: 5 });
+      assert.equal(started.cursorHidden, true);
+      await rejects(recordTab.recording.start(), /recording_already_running/);
+      const text = await recordTab.snapshot({ emit: false, diff: false });
+      const inc = /^@(e\d+) button "Increment"$/m.exec(text)?.[1] as string;
+      const note = /^@(e\d+) textbox "Note"/m.exec(text)?.[1] as string;
+      const secret = /^@(e\d+) textbox "Secret"/m.exec(text)?.[1] as string;
+      const box = /^@(e\d+) button "Drag box"$/m.exec(text)?.[1] as string;
+      await sleep(400);
+      await recordTab.click(inc);
+      await sleep(500);
+      assert.equal(
+        await cursorVisibility(),
+        "hidden",
+        "activity cursor hidden while recording",
+      );
+      await recordTab.click(inc);
+      await sleep(500);
+      await recordTab.typeText(note, "hello");
+      await sleep(400);
+      await recordTab.typeText(secret, "hunter22");
+      await sleep(400);
+      const boxBounds = await recordPageHandle.locator("#box").boundingBox();
+      assert.ok(boxBounds);
+      await recordTab.drag(box, [
+        boxBounds.x + boxBounds.width / 2 + 260,
+        boxBounds.y + boxBounds.height / 2,
+      ]);
+      await sleep(500);
+      await recordTab.playwright
+        .getByRole("button", { name: "Increment" })
+        .click();
+      await sleep(600);
+      recording = await recordTab.recording.stop();
+      assert.equal(
+        await cursorVisibility(),
+        "visible",
+        "activity cursor restored after the recording",
+      );
+      assert.equal(
+        await recordPageHandle.evaluate(
+          () => (window as unknown as { n: number }).n,
+        ),
+        3,
+      );
+      const bytes = await readFile(recording.path);
+      assert.equal(
+        createHash("sha256").update(bytes).digest("hex"),
+        recording.sha256,
+      );
+      assert.equal(bytes.subarray(0, 6).toString("latin1"), "GIF89a");
+      assert.ok(existsSync(recording.manifest));
+      assert.ok(
+        !existsSync(resolve(recording.path, "../frames")),
+        "frames removed",
+      );
+      assert.ok(recording.frames >= 5, `${recording.frames} frames`);
+      const kinds = recording.actions.map((action) => action.kind);
+      assert.deepEqual(kinds, [
+        "click",
+        "click",
+        "type",
+        "type",
+        "drag",
+        "click",
+      ]);
+      assert.equal(recording.actions[3].label, "type ***");
+      assert.ok(
+        !(await readFile(recording.manifest, "utf8")).includes("hunter22"),
+      );
+      assert.ok(
+        recording.sources.screencast + recording.sources.capture ===
+          recording.frames ||
+          recording.frames <=
+            recording.sources.screencast + recording.sources.capture,
+      );
+      data.recording = recording;
+    },
+  );
+  await check(
+    "recording: Chrome decodes every frame; overlays and progress bar are drawn, cursor is not",
+    async () => {
+      assert.ok(recording);
+      const viewportWidth = await recordPageHandle.evaluate(() => innerWidth);
+      const decoder = await harness.context.newPage();
+      await decoder.goto(`${base}/decoder`);
+      const gif = (await readFile(recording.path)).toString("base64");
+      const actions = recording.actions.filter(
+        (action) => action.x !== undefined,
+      );
+      const report = await decoder.evaluate(
+        async ({ gif, actions, first, scale }) => {
+          const bytes = Uint8Array.from(atob(gif), (c) => c.charCodeAt(0));
+          const Decoder = (
+            globalThis as unknown as {
+              ImageDecoder: new (
+                init: unknown,
+              ) => {
+                tracks: {
+                  ready: Promise<void>;
+                  selectedTrack: { frameCount: number };
+                };
+                decode: (options: {
+                  frameIndex: number;
+                }) => Promise<{ image: VideoFrame }>;
+              };
+            }
+          ).ImageDecoder;
+          const decoder = new Decoder({ data: bytes, type: "image/gif" });
+          await decoder.tracks.ready;
+          const count = decoder.tracks.selectedTrack.frameCount;
+          const times: number[] = [];
+          for (let i = 0; i < count; i++) {
+            const { image } = await decoder.decode({ frameIndex: i });
+            times.push(image.timestamp / 1000);
+            image.close();
+          }
+          const pixels = async (index: number) => {
+            const { image } = await decoder.decode({ frameIndex: index });
+            const canvas = new OffscreenCanvas(
+              image.displayWidth,
+              image.displayHeight,
+            );
+            const context = canvas.getContext(
+              "2d",
+            ) as OffscreenCanvasRenderingContext2D;
+            context.drawImage(image, 0, 0);
+            image.close();
+            return context.getImageData(0, 0, canvas.width, canvas.height);
+          };
+          const count2 = (
+            img: ImageData,
+            x0: number,
+            y0: number,
+            x1: number,
+            y1: number,
+            test: (r: number, g: number, b: number) => boolean,
+          ) => {
+            let n = 0;
+            for (
+              let y = Math.max(0, Math.floor(y0));
+              y < Math.min(img.height, y1);
+              y++
+            )
+              for (
+                let x = Math.max(0, Math.floor(x0));
+                x < Math.min(img.width, x1);
+                x++
+              ) {
+                const i = (y * img.width + x) * 4;
+                if (test(img.data[i], img.data[i + 1], img.data[i + 2])) n++;
+              }
+            return n;
+          };
+          const red = (r: number, g: number, b: number) =>
+            r > 200 && g < 110 && b < 110;
+          const dark = (r: number, g: number, b: number) =>
+            r < 70 && g < 70 && b < 70;
+          const blue = (r: number, g: number, b: number) =>
+            b > 180 && r < 90 && g > 70 && g < 140;
+          const checks = [];
+          for (const action of actions) {
+            const at = action.t - first;
+            const index = times.findIndex(
+              (time, i) => time >= at - 1 || i === times.length - 1,
+            );
+            const img = await pixels(index);
+            const x = (action.x ?? 0) * scale;
+            const y = (action.y ?? 0) * scale;
+            checks.push({
+              label: action.label,
+              index,
+              red: count2(img, x - 24, y - 24, x + 24, y + 24, red),
+              cursorDark: count2(img, x + 2, y + 2, x + 20, y + 20, dark),
+              label_box: count2(img, 8, 8, 120, 30, dark),
+            });
+          }
+          const firstImage = await pixels(0);
+          const lastImage = await pixels(count - 1);
+          const bar = (img: ImageData) =>
+            count2(img, 0, img.height - 2, img.width, img.height - 1, blue) /
+            img.width;
+          return {
+            count,
+            checks,
+            firstBar: bar(firstImage),
+            lastBar: bar(lastImage),
+            width: lastImage.width,
+          };
+        },
+        {
+          gif,
+          actions,
+          first: recording.firstFrameMs,
+          scale: recording.width / viewportWidth,
+        },
+      );
+      data.recordingPixels = report;
+      assert.equal(
+        report.count,
+        recording.frames,
+        "Chrome decodes the declared frame count",
+      );
+      for (const item of report.checks) {
+        assert.ok(
+          item.red > 20,
+          `click/drag overlay drawn for ${item.label}: ${JSON.stringify(item)}`,
+        );
+        assert.ok(
+          item.cursorDark < 8,
+          `no activity cursor in the frame for ${item.label}: ${JSON.stringify(item)}`,
+        );
+        assert.ok(
+          item.label_box > 100,
+          `label drawn for ${item.label}: ${JSON.stringify(item)}`,
+        );
+      }
+      assert.ok(
+        report.firstBar < 0.3,
+        `progress starts low (${report.firstBar})`,
+      );
+      assert.ok(report.lastBar > 0.9, `progress ends full (${report.lastBar})`);
+      await decoder.close();
+    },
+  );
+  await check(
+    "recording: control: the live page does show the activity cursor",
+    async () => {
+      await recordTab.click([300, 40]);
+      await sleep(300);
+      assert.equal(await cursorVisibility(), "visible");
+      const shot = await recordPageHandle.screenshot();
+      await writeFile(resolve(artifacts, "record-page-with-cursor.png"), shot);
+    },
+  );
+  await check(
+    "recording: stop without start; empty-start validation",
+    async () => {
+      await rejects(recordTab.recording.stop(), /recording_not_running/);
+      await rejects(recordTab.recording.start({ fps: 30 }), /fps must be/);
+    },
+  );
+
+  // ---------------------------------------------------------------- 3. Isolated profile
+  type Isolated = Awaited<ReturnType<typeof api.getBrowser>> & {
+    isolated: true;
+    close: () => Promise<boolean>;
+  };
+  const getIsolated = async () =>
+    (await api.getBrowser({ isolated: true })) as Isolated;
+  let isolatedId = "";
+  let isolatedProfile = "";
+  let isolatedPid = 0;
+  const registry = resolve(
+    homedir(),
+    "Library/Caches/macos-computer-use/browsers",
+  );
+  const registryEntry = async (id: string) => {
+    for (const name of await readdir(registry).catch(() => [] as string[])) {
+      const entry = JSON.parse(
+        await readFile(resolve(registry, name), "utf8").catch(() => "{}"),
+      );
+      if (entry.id === id)
+        return entry as {
+          browserPid: number;
+          name: string;
+          isolated?: { profile: string; taskId: string };
+        };
+    }
+    return undefined;
+  };
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  await check(
+    "isolated profile: fresh headless Chrome for Testing with mock keychain",
+    async () => {
+      await harness.context
+        .newPage()
+        .then((page) => page.goto(`${base}/set-cookie`));
+      const isolated = await getIsolated();
+      assert.equal(isolated.isolated, true);
+      isolatedId = isolated.browserId;
+      assert.notEqual(isolatedId, browserId);
+      const entry = await registryEntry(isolatedId);
+      assert.ok(entry?.isolated, "registry marks the isolated browser");
+      assert.equal(entry.name, "Chrome for Testing (isolated)");
+      isolatedProfile = entry.isolated.profile;
+      isolatedPid = entry.browserPid;
+      assert.ok(isolatedProfile.startsWith(`${isolatedRoot}/`));
+      const command = execFileSync("/bin/ps", [
+        "-ww",
+        "-o",
+        "command=",
+        "-p",
+        String(isolatedPid),
+      ]).toString();
+      for (const flag of [
+        "--use-mock-keychain",
+        "--password-store=basic",
+        "--headless",
+        `--user-data-dir=${isolatedProfile}`,
+      ])
+        assert.ok(command.includes(flag), `${flag} in ${command}`);
+      assert.ok(!command.includes("Application Support/Google/Chrome"));
+      const listed = await api.listBrowsers({ emit: false });
+      assert.equal(
+        listed.find((item) => item.id === isolatedId)?.type,
+        "isolated",
+      );
+      await rejects(
+        api.getBrowser({ id: "Chrome for Testing (isolated)" }),
+        /not connected|Multiple/,
+      );
+      const again = await getIsolated();
+      assert.equal(
+        again.browserId,
+        isolatedId,
+        "one isolated browser per task",
+      );
+      data.isolated = {
+        profile: isolatedProfile,
+        pid: isolatedPid,
+        command: command.trim(),
+      };
+    },
+  );
+  await check(
+    "isolated profile: logged out, snapshots and the guard work there",
+    async () => {
+      const isolated = await getIsolated();
+      const page = await isolated.tabs.new();
+      await page.goto(`${base}/cookie-check`);
+      const text = await page.snapshot({ emit: false, diff: false });
+      assert.match(text, /Cookie check/);
+      const cookies = await page.playwright.locator("#cookies").innerText();
+      assert.equal(cookies, "", "no cookie from the harness profile");
+      const harnessCookies = await harness.context.cookies(base);
+      assert.ok(
+        harnessCookies.some((cookie) => cookie.name === "session"),
+        "control: harness profile has the cookie",
+      );
+      await page.goto(`${base}/bank`);
+      await rejects(page.click([20, 20]), /sensitive_site_requires_user/);
+    },
+  );
+  await check(
+    "isolated profile: another task does not see it (MCP server)",
+    async () => {
+      const client = new Client({ name: "browser-features-e2e", version: "1" });
+      mcp = client;
+      await client.connect(
+        new StdioClientTransport({
+          command: process.execPath,
+          args: [resolve(root, "dist/server.js")],
+          env: Object.fromEntries(
+            Object.entries(process.env).filter(
+              (entry): entry is [string, string] => entry[1] !== undefined,
+            ),
+          ),
+          stderr: "pipe",
+        }),
+      );
+      const js = async (code: string) => {
+        const result = await client.callTool({
+          name: "js",
+          arguments: { code, timeout_ms: 30000 },
+        });
+        const text = (result.content as { type: string; text?: string }[])
+          .filter((item) => item.type === "text")
+          .map((item) => item.text)
+          .join("\n");
+        return { isError: Boolean(result.isError), text };
+      };
+      const listed = await js(
+        "nodeRepl.write('E2E:' + JSON.stringify(await cua.listBrowsers({emit:false})))",
+      );
+      assert.ok(!listed.isError, listed.text);
+      assert.ok(
+        !listed.text.includes(isolatedId),
+        "other task cannot list the isolated browser",
+      );
+      assert.ok(listed.text.includes(browserId));
+      // The same features through MCP, the evaluator and the service process.
+      const flow = await js(
+        `var t = await cua.getTab({url: ${JSON.stringify(`${base}/shop`)}}, {browser: ${JSON.stringify(browserId)}}); var s = await t.snapshot({emit:false, diff:false}); var f = await t.find("blue ceramic mug add to cart", {emit:false}); await t.click(f.matches[0].ref); nodeRepl.write('E2E:' + JSON.stringify({lines: s.split('\\n').length, top: f.matches[0]}))`,
+      );
+      assert.ok(!flow.isError, flow.text);
+      assert.match(flow.text, /"name":"Add to cart"/);
+      const refused = await js(
+        `var b = await cua.getTab({url: ${JSON.stringify(`${base}/bank`)}}, {browser: ${JSON.stringify(browserId)}}); await b.click([20, 20])`,
+      );
+      assert.equal(refused.isError, true);
+      assert.match(refused.text, /sensitive_site_requires_user/);
+      await client.callTool({ name: "turn_ended", arguments: {} });
+    },
+  );
+  await check(
+    "isolated profile: turn end closes it and deletes the profile",
+    async () => {
+      await endBrowserTask();
+      for (let i = 0; i < 50 && alive(isolatedPid); i++) await sleep(100);
+      assert.equal(alive(isolatedPid), false, "Chrome exited");
+      assert.equal(existsSync(isolatedProfile), false, "profile deleted");
+      for (let i = 0; i < 30 && (await registryEntry(isolatedId)); i++)
+        await sleep(100);
+      assert.equal(
+        await registryEntry(isolatedId),
+        undefined,
+        "registry entry gone",
+      );
+      const next = await getIsolated();
+      const nextEntry = await registryEntry(next.browserId);
+      assert.ok(
+        nextEntry?.isolated && nextEntry.isolated.profile !== isolatedProfile,
+        "a new profile after turn end",
+      );
+      assert.equal(await next.close(), true);
+      assert.equal(existsSync(nextEntry.isolated.profile), false);
+    },
+  );
+  await check(
+    "isolated profile: a crashed owner's browser is swept",
+    async () => {
+      isolatedChild = spawn(
+        process.execPath,
+        [fileURLToPath(import.meta.url), "--isolated-child"],
+        {
+          env: process.env,
+          stdio: ["ignore", "pipe", "inherit"],
+        },
+      );
+      const line = await new Promise<string>((done, reject) => {
+        const timer = setTimeout(
+          () => reject(new Error("child did not report")),
+          40000,
+        );
+        isolatedChild?.stdout?.on("data", (chunk: Buffer) => {
+          const text = chunk.toString();
+          if (text.includes('"id"')) {
+            clearTimeout(timer);
+            done(text);
+          }
+        });
+      });
+      const childId = JSON.parse(line.trim().split("\n").at(-1) as string)
+        .id as string;
+      const entry = await registryEntry(childId);
+      assert.ok(entry?.isolated);
+      isolatedChild.kill("SIGKILL");
+      await sleep(300);
+      assert.equal(
+        alive(entry.browserPid),
+        true,
+        "orphaned browser still runs after its owner died",
+      );
+      assert.equal(
+        (await api.listBrowsers({ emit: false })).some(
+          (item) => item.id === childId,
+        ),
+        false,
+      );
+      await endBrowserTask();
+      for (let i = 0; i < 50 && alive(entry.browserPid); i++) await sleep(100);
+      assert.equal(alive(entry.browserPid), false, "swept");
+      assert.equal(
+        existsSync(entry.isolated.profile),
+        false,
+        "orphaned profile deleted",
+      );
+    },
+  );
+
+  // ---------------------------------------------------------------- Interruptions (last)
+  const hostPid = async () => {
+    for (const name of await readdir(registry)) {
+      const entry = JSON.parse(
+        await readFile(resolve(registry, name), "utf8").catch(() => "{}"),
+      );
+      if (entry.id === browserId && entry.pid) return entry.pid as number;
+    }
+    return 0;
+  };
+  const waitReconnect = async () => {
+    for (let i = 0; i < 80; i++) {
+      await sleep(250);
+      if (
+        (await api.listBrowsers({ emit: false })).some(
+          (item) => item.id === browserId,
+        ) &&
+        (await hostPid())
+      )
+        return;
+    }
+    throw new Error("extension did not reconnect");
+  };
+  await check(
+    "helper restart interrupts a trace and a recording; partial data deleted",
+    async () => {
+      await perfTab.dev.trace.start();
+      await recordTab.recording.start();
+      await sleep(800);
+      const traceDir = (await readdir(resolve(exportsDir, "traces"))).length;
+      process.kill(await hostPid(), "SIGKILL");
+      await waitReconnect();
+      await rejects(perfTab.dev.trace.stop(), /trace_interrupted/);
+      await rejects(recordTab.recording.stop(), /recording_interrupted/);
+      assert.equal(
+        (await readdir(resolve(exportsDir, "traces"))).length,
+        traceDir,
+        "no partial trace kept",
+      );
+      // Chrome's tracing session ended with the old connection: a new trace can start.
+      await perfTab.dev.trace.start({ maxDurationMs: 2000 });
+      const next = await perfTab.dev.trace.stop();
+      assert.ok(next.bytes > 0);
+    },
+  );
+  await check("Pause from the menu interrupts a trace", async () => {
+    const helper = resolve(root, "build/MenuControl");
+    execFileSync("xcrun", [
+      "swiftc",
+      "-O",
+      "-framework",
+      "AppKit",
+      resolve(root, "e2e/MenuControl.swift"),
+      "-o",
+      helper,
+    ]);
+    const native = new NativeWorker();
+    const menuPID = String((await native.request("permissions")).pid);
+    const menu = (title: string): { trusted?: boolean; pressed?: boolean } => {
+      try {
+        return JSON.parse(execFileSync(helper, [title, menuPID]).toString());
+      } catch (error) {
+        return JSON.parse(
+          String((error as { stdout?: Buffer }).stdout ?? "") || "{}",
+        );
+      }
+    };
+    try {
+      await native.request("browser_activity", { name: "Chrome for Testing" });
+      await perfTab.dev.trace.start();
+      await sleep(500);
+      const paused = menu("Pause computer use");
+      if (!paused.trusted) {
+        await perfTab.dev.trace.stop();
+        return "skipped: the test process lacks Accessibility to press the menu";
+      }
+      assert.ok(paused.pressed, "Pause pressed");
+      await sleep(1500);
+      await rejects(
+        perfTab.dev.trace.stop(),
+        /trace_interrupted: .*operator_paused/,
+      );
+      assert.ok(menu("Resume computer use").pressed, "Resume pressed");
+      await sleep(800);
+      await perfTab.dev.trace.start({ maxDurationMs: 1500 });
+      assert.ok(
+        (await perfTab.dev.trace.stop()).bytes > 0,
+        "tracing works after Resume",
+      );
+    } finally {
+      menu("Resume computer use");
+      native.close();
+    }
+  });
+} catch (error) {
+  results.push({
+    name: "suite setup",
+    ok: false,
+    ms: 0,
+    error: error instanceof Error ? error.stack : String(error),
+  });
+  console.error(error);
+} finally {
+  isolatedChild?.kill("SIGKILL");
+  await mcp?.close().catch(() => {});
+  await endBrowserTask().catch(() => {});
+  await harness.context.close().catch(() => {});
+  await queryWorker("shutdown_if_idle", socket).catch(() => {});
+  await removeStoppedSocket(socket, () =>
+    queryWorker("permissions", socket),
+  ).catch(() => {});
+  server.close();
+  const failed = results.filter((result) => !result.ok);
+  const outcome = failed.length ? "failed" : "passed";
+  await writeFile(
+    resolve(artifacts, "result.json"),
+    JSON.stringify(
+      {
+        outcome,
+        passed: results.filter((result) => result.ok && !result.skipped).length,
+        failed: failed.length,
+        skipped: results.filter((result) => result.skipped).length,
+        results,
+        data,
+        logs: logs.filter((item) => item.type === "text").slice(-20),
+      },
+      null,
+      2,
+    ),
+  );
+  console.log(
+    JSON.stringify({
+      outcome,
+      passed: results.length - failed.length,
+      failed: failed.length,
+      artifact: artifacts,
+    }),
+  );
+  if (failed.length) process.exitCode = 1;
+  // Stray handles (the child, sockets) must not keep the suite alive.
+  setTimeout(() => process.exit(process.exitCode ?? 0), 1000).unref();
+}
+void stat;
