@@ -276,3 +276,44 @@ with the same counts.
 - The `chromium_window_hidden` warning path under the current no-full-screen suite.
 - The z-order raise check against an on-screen target.
 - Drag in Chromium, and canvas or game apps.
+
+## Scroll direction under natural scrolling (hotfix after 4acd59c)
+
+Commit 4acd59c stopped applying the natural-scrolling preference to synthetic wheel deltas,
+based on a Chromium run in a macOS 27 VM. On this Mac (natural scrolling on,
+`com.apple.swipescrolldirection = 1`) a background `macos_scroll` "down" then scrolled the
+AppKit fixture up, and the worker replied `{"scroll":{"moved":true,"route":"wheel_event"}}`
+(`eval-bench` worktree: `artifacts/bench-main-4acd59c-2026-10-16T20-13-57-018Z`, scroll 5/10;
+`artifacts/bench-scroll-probe-2026-10-16T20-20-56-358Z`, scrollY 300.5 → 0 for "down").
+On 7f4529b all 10 scrolls went the requested way.
+
+### Failure modes (listed before the fix)
+
+1. One fixed wheel sign is right on one Mac and wrong on another: the system applies the
+   user's natural-scrolling inversion to synthetic wheel events in some sessions (this Mac)
+   and not in others (the VM run behind 4acd59c). "down" scrolls up.
+2. App types disagree: AppKit reads `NSEvent.scrollingDeltaY`, Chromium reads the raw CG
+   point deltas, so a correction made for one may break the other.
+3. The preference is read wrongly: `com.apple.swipescrolldirection` missing (fresh user or
+   VM) is treated as "on" while the system behaves as "off", or a changed setting is not
+   seen by a running worker.
+4. The effect check verifies movement but not direction. A wrong-way scroll is reported as
+   `moved: true` and the scroll-bar fallback never runs.
+5. After a wrong-way wheel, the fallback computes its target from the moved position (the
+   net result is short or still wrong), or a late wheel tail moves the area again after the
+   scroll bar was set.
+6. At an edge, no movement is possible ("up" at the top). That is not a wrong direction,
+   and it must not be reported as success either.
+7. The direction cannot be measured: no AX scroll-bar value (Chromium web scrollers), so the
+   result must say `unverified`, not claim the requested direction.
+8. AppKit smooths a wheel event into a train of events over about 250 ms. A check that
+   reads too early sees partial or no movement and runs the fallback on top of the wheel.
+9. Horizontal scrolling inverts independently of vertical (wheel 2), or the axis is
+   swapped, so left/right fail while up/down pass.
+10. The "direction inverted from device" CG field (raw value 137, behind
+    `NSEvent.isDirectionInvertedFromDevice`) is not in the public `CGEventField` enum. It
+    may be ignored or absent on another release, so the direction check must back it up.
+11. Tests pass vacuously: a "down" from the top cannot move the wrong way, so the fallback
+    rescues it. Direction tests must start mid-document, on both axes.
+12. Covering the other preference by changing the user's setting. Not allowed; the
+    natural-scrolling-off case stays unverified on this Mac.
