@@ -14,6 +14,7 @@ import {
   readFile,
   rm,
   stat,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { createConnection } from "node:net";
@@ -373,7 +374,16 @@ const field = (elements: Element[], name: "A" | "B") => {
   return fields[0].elementId;
 };
 async function press(client: Client, title: string, summary: string) {
-  const state = await observe(client);
+  // A window the fixture just ordered in can reach the accessibility tree a moment later.
+  const { value: state, ok } = await until(
+    () => observe(client),
+    (value) => value.elements.some((item) => item.title === title),
+    3000,
+  );
+  if (!ok)
+    throw new Error(
+      `no element titled ${title}: ${JSON.stringify({ windows: state.windows, titles: state.elements.map((item) => item.title).filter(Boolean) })}`,
+    );
   return call(client, "macos_click", {
     observationId: state.observationId,
     elementId: byTitle(state.elements, title),
@@ -414,7 +424,12 @@ type Feedback = {
     idleReleased: boolean;
     assertionName: string;
   };
-  activity: { entries: number; directory: string; testDirectory: boolean };
+  activity: {
+    entries: number;
+    directory: string;
+    testDirectory: boolean;
+    storageError?: string;
+  };
 };
 const feedback = async (client: Client) =>
   (await call(client, "macos_feedback")).data as unknown as Feedback;
@@ -1217,6 +1232,10 @@ try {
   await removeStoppedSocket(socket, () => workerRequest("permissions"));
 
   // ---------- Reduce Motion (simulated: system settings are never changed) ----------
+  // Its store path is a symbolic link: the worker refuses it, reports why and still acts.
+  const linkTarget = resolve(dir, "link-target");
+  await mkdir(linkTarget, { recursive: true });
+  await symlink(linkTarget, reduceMotionStore);
   const reduced = await connect("Activity Agent C", {
     MACOS_COMPUTER_USE_WORKER_MODE: "stdio",
     MACOS_COMPUTER_USE_ACTIVITY_DIR: reduceMotionStore,
@@ -1243,6 +1262,17 @@ try {
   check(
     "Reduce Motion: the notice still appears",
     calm.presence.visible.some((notice) => notice.kind === "start"),
+  );
+  const refusedStore = calm.activity;
+  check(
+    "a symbolic link at the store path is refused and reported; the action still succeeds",
+    reducedClick.ok &&
+      /activity_storage_refused/.test(refusedStore.storageError ?? "") &&
+      (await readdir(linkTarget)).length === 0,
+    {
+      storageError: refusedStore.storageError,
+      target: await readdir(linkTarget),
+    },
   );
   await call(reduced, "turn_ended", { hook_event_name: "Stop" });
 } catch (error) {

@@ -137,9 +137,11 @@ final class AgentCursors {
     static let idleLimit: TimeInterval = 30
 
     init() {
-        // The wallpaper read happens off the main thread and only for system wallpaper files.
+        // The wallpaper's location is read here (AppKit, main thread); decoding it happens off the main
+        // thread, and only for system wallpaper files.
+        let wallpaper = NSScreen.main.flatMap { NSWorkspace.shared.desktopImageURL(for: $0) }
         DispatchQueue.global(qos: .utility).async {
-            let color = AgentCursors.wallpaperColor()
+            let color = wallpaper.flatMap(AgentCursors.wallpaperColor)
             DispatchQueue.main.async { if let color = color { self.primary = (color, "wallpaper") } }
         }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -170,8 +172,7 @@ final class AgentCursors {
         let palette = distinctPalette
         return (palette[(index - 1) % palette.count], "palette")
     }
-    static func wallpaperColor() -> NSColor? {
-        guard let screen = NSScreen.main, let url = NSWorkspace.shared.desktopImageURL(for: screen) else { return nil }
+    static func wallpaperColor(_ url: URL) -> NSColor? {
         // Only system wallpapers (built in or downloaded by macOS): a picture in the user's folders
         // could raise a Files and Folders prompt.
         let downloaded = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/com.apple.mobileAssetDesktop/").path
