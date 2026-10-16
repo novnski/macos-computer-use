@@ -589,7 +589,7 @@ server.registerTool(
   {
     title: "Capture an app window or a display",
     description:
-      "Capture one app window (app, windowId?) or one display (displayId from macos_layout) as an image (Screen Recording required). A display capture draws only windows of apps this session may use under consent; everything else, including the wallpaper, is a neutral fill, and its text lists the drawn windows. Secure text fields are filled grey in every capture (redactions counts them); never-capture apps (password managers by default) are refused. Defaults fit every Claude model: 1568 px long edge, 1.15 MP, PNG; 2026 models accept maxLongEdge 2576 with maxPixels 3750000. The text block gives returned and source pixel sizes, bounds in screen points and pixelsPerPoint (screen x = bounds.x + px / pixelsPerPoint). macos_zoom reads details of this capture without capturing again.",
+      "Capture one app window (app, windowId?) or one display (displayId from macos_layout) as an image (Screen Recording required). A display capture draws every app's windows except the worker's own and never-capture apps (with app rules on, only apps this session may use; apps narrows it further); everything else, including the wallpaper, is a neutral fill, and its text lists the drawn windows. Secure text fields are filled grey in every capture (redactions counts them); never-capture apps (password managers by default) are refused. Defaults fit every Claude model: 1568 px long edge, 1.15 MP, PNG; 2026 models accept maxLongEdge 2576 with maxPixels 3750000. The text block gives returned and source pixel sizes, bounds in screen points and pixelsPerPoint (screen x = bounds.x + px / pixelsPerPoint). macos_zoom reads details of this capture without capturing again.",
     inputSchema: z
       .object({
         app: app.optional(),
@@ -600,11 +600,23 @@ server.registerTool(
           .positive()
           .optional()
           .describe("A display from macos_layout instead of app."),
+        apps: z
+          .array(z.string().min(1).max(1024))
+          .min(1)
+          .max(50)
+          .optional()
+          .describe(
+            "With displayId: draw only these apps' windows (bundle ID, name or PID). Never adds a window.",
+          ),
         ...imageFields,
       })
       .refine(
         (v) => (v.app === undefined) !== (v.displayId === undefined),
         "Supply exactly one of app or displayId",
+      )
+      .refine(
+        (v) => v.apps === undefined || v.displayId !== undefined,
+        "apps narrows a display capture; pass displayId",
       ),
     annotations: readOnly,
   },

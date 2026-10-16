@@ -157,13 +157,18 @@ call; integration/build-out 4f32f07). Item 1 then reads:
 
 ## Interfaces
 
-- `macos_screenshot {displayId, scale?, maxLongEdge?, maxPixels?, format?, quality?}`: one
-  display (IDs from `macos_layout`). Exactly one of `app` and `displayId`. The text block
+- `macos_screenshot {displayId, apps?, scale?, maxLongEdge?, maxPixels?, format?, quality?}`:
+  one display (IDs from `macos_layout`). Exactly one of `app` and `displayId`; `apps` (1–50
+  bundle IDs, names or PIDs) only narrows a display capture. The text block
   carries the usual image metadata (`pixelWidth`/`pixelHeight`, `sourcePixelWidth`/`Height`,
   `bounds` = the display in global screen points, `pixelsPerPoint`, `capturedAt`, `captureId`),
   `displayId` (and `windowId: null`), `windows` (each drawn window: `windowId`, `pid`, `app`,
-  `bundleId`, `bounds`, `layer`), `excluded {windows, apps, neverCapture}`, `background`
-  (`#28282C`) and `coordinateSpace: "screen-points"`.
+  `bundleId`, `bounds`, `layer`), `excluded {windows, apps, neverCapture, notRequested}`,
+  `appRules` (`off` by default: every app but the worker and never-capture apps; `on`: only
+  apps this session may use), `background` (`#28282C`) and `coordinateSpace: "screen-points"`.
+- Browser: tab recordings paint `input[type=password]` through their injected stylesheet;
+  `getScreenshot()` and `screenshot()` of a tab pass Playwright's `mask` for the same inputs
+  (`src/browser-privacy.ts`).
 - Every image (window, display, paired, zoom) reports `redactions` (regions filled),
   `redactedRegions` (screen points) and `redaction {complete, scanned, ms, source, fill,
   reason?}`; `source` is `observation` (paired captures) or `scan`. `reason` when incomplete:
@@ -196,11 +201,14 @@ call; integration/build-out 4f32f07). Item 1 then reads:
   of each frame (BGRA rows) with the same colour, using masks stored as fractions of the
   window so a scaled stream maps correctly.
 - **Display capture.** On the main thread: on-screen windows on the display
-  (`CGWindowListCopyWindowInfo`), each owner evaluated once with `Consent.evaluate` (never
-  prompts) and the never-capture list. Then `SCShareableContent` with the same window IDs
-  rechecked against their owning pid, `SCContentFilter(display:including:)`,
-  `SCStreamConfiguration.backgroundColor` = the neutral fill, `ignoreShadowsDisplay`, no
-  cursor, and one `SCScreenshotManager.captureImage`. Each drawn app's AX windows are scanned
+  (`CGWindowListCopyWindowInfo`), narrowed by `apps`, each owner evaluated once with
+  `Consent.evaluate` (never prompts; with app rules off it allows every app but the worker) and
+  the never-capture list. Then `SCShareableContent` with the same window IDs rechecked against
+  their owning pid, one `SCScreenshotManager.captureImage` per window
+  (`SCContentFilter(desktopIndependentWindow:)`, no shadow, no cursor, concurrently), and a
+  composite drawn back to front at each window's screen position over the neutral fill, at the
+  display's backing scale. (`SCContentFilter(display:including:)` drew an included window at
+  the display's origin on macOS 27.0.1, so it is not used.) Each drawn app's AX windows are scanned
   for secure fields and the result goes through the same encoding and zoom retention as a
   window capture. The menu-bar item shows the drawn apps as being captured.
 

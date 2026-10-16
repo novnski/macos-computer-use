@@ -161,8 +161,10 @@ function readDomain(): Record<string, Json> {
     return {};
   }
 }
-async function writeNeverCapture(keys: string[]) {
+/** The never-capture list and the "Use app rules" switch, in the test domain only. */
+async function writeTestDomain(keys: string[], appRules: boolean) {
   const values = readDomain();
+  values.ConsentEnforced = appRules;
   const apps = { ...(values.ConsentApps ?? {}) } as Record<string, Json>;
   for (const key of keys)
     apps[key] = { ...(apps[key] ?? {}), neverCapture: true, name: key };
@@ -179,7 +181,16 @@ function restoreDomain() {
     else execFileSync("defaults", ["delete", domain], { stdio: "pipe" });
   } catch {}
 }
-await writeNeverCapture([roles.sensitive.id]);
+// App rules on first (consent filtering, a denied fixture); a later step turns them off.
+await writeTestDomain([roles.sensitive.id], true);
+// Display captures are always narrowed to fixtures, so no image can show the user's windows. The
+// worker's own bundle is listed to show it is still left out.
+const fixtureApps = [
+  `${fixturePrefix}.capture-granted`,
+  `${fixturePrefix}.capture-sensitive`,
+  "dev.novnski.macos-computer-use.consent.capture-denied",
+  "dev.novnski.macos-computer-use.worker",
+];
 
 const apps: Partial<Record<Role, BackgroundApp>> = {};
 for (const role of ["granted", "denied", "sensitive"] as Role[]) {
@@ -593,192 +604,213 @@ try {
   });
 
   let displayId: number | undefined;
-  await step("display capture draws only granted windows", async () => {
-    if (!windowBox || !secretBox) return;
-    const layout = await call("macos_layout");
-    const displays = (layout.data.displays ?? []) as Json[];
-    const center = {
-      x: windowBox.x + windowBox.width / 2,
-      y: windowBox.y + windowBox.height / 2,
-    };
-    const display = displays.find(
-      (row) =>
-        center.x >= row.bounds.x &&
-        center.x < row.bounds.x + row.bounds.width &&
-        center.y >= row.bounds.y &&
-        center.y < row.bounds.y + row.bounds.height,
-    );
-    check("the fixture's display is in macos_layout", !!display, displays);
-    if (!display) return;
-    displayId = display.displayId;
-    const shot = await call("macos_screenshot", { displayId });
-    check(
-      "display capture succeeds",
-      shot.ok && shot.images.length === 1,
-      shot.error,
-    );
-    const meta = shot.meta;
-    const windows = (meta.windows ?? []) as Json[];
-    const foreign = windows.filter(
-      (window) => !String(window.bundleId).startsWith(fixturePrefix),
-    );
-    records.display = {
-      displayId,
-      windows,
-      excluded: meta.excluded,
-      redactions: meta.redactions,
-      redaction: meta.redaction,
-      bounds: meta.bounds,
-      pixelWidth: meta.pixelWidth,
-      pixelHeight: meta.pixelHeight,
-      pixelsPerPoint: meta.pixelsPerPoint,
-      ms: shot.ms,
-    };
-    measurements.displayCaptureMs = shot.ms;
-    // Never save an image that could show the user's own apps.
-    check(
-      "only fixture windows were drawn (image saved only then)",
-      foreign.length === 0,
-      foreign,
-    );
-    if (foreign.length > 0 || !shot.images[0]) return;
-    const drawnBundles = new Set(windows.map((window) => window.bundleId));
-    check(
-      "the granted fixture is drawn; denied and never-capture fixtures are not",
-      drawnBundles.has(roles.granted.id) &&
-        !drawnBundles.has(roles.denied.id) &&
-        !drawnBundles.has(roles.sensitive.id),
-      [...drawnBundles],
-    );
-    check(
-      "left-out windows are counted, never-capture separately",
-      meta.excluded?.apps >= 2 && meta.excluded?.neverCapture >= 1,
-      meta.excluded,
-    );
-    check(
-      "bounds are the display's frame in points",
-      near(meta.bounds.x, display.bounds.x, 0.5) &&
-        near(meta.bounds.width, display.bounds.width, 0.5) &&
-        near(meta.pixelsPerPoint, meta.pixelWidth / meta.bounds.width, 0.01),
-      { bounds: meta.bounds, display: display.bounds },
-    );
-    const granted = windows.find(
-      (window) => window.bundleId === roles.granted.id,
-    );
-    check(
-      "the drawn window's bounds match the observed window",
-      !!granted &&
-        near(granted.bounds.x, windowBox.x, 1) &&
-        near(granted.bounds.y, windowBox.y, 1),
-      { granted: granted?.bounds, windowBox },
-    );
-    check("the secure field was filled", meta.redactions >= 1, meta.redactions);
-    const path = await saveImage("display", shot.images[0]);
-    const origin = { x: meta.bounds.x, y: meta.bounds.y };
-    const perPoint = meta.pixelsPerPoint;
-    const denied = await fixtureState("denied");
-    // AppKit frames have a bottom-left origin on the main display.
-    const mainHeight =
-      displays.find((row) => row.isMain)?.bounds.height ??
-      display.bounds.height;
-    const deniedBox: Box = {
-      x: denied.frame[0] ?? 0,
-      y: mainHeight - (denied.frame[1] ?? 0) - (denied.frame[3] ?? 0),
-      width: denied.frame[2] ?? 0,
-      height: denied.frame[3] ?? 0,
-    };
-    const content: Box = {
-      ...windowBox,
-      y: windowBox.y + 32,
-      height: windowBox.height - 32,
-    };
-    const overlap = intersect(content, deniedBox);
-    const drawnBoxes = windows.map((window) => window.bounds as Box);
-    const candidates: Box[] = [];
-    for (const [fx, fy] of [
-      [0.05, 0.1],
-      [0.85, 0.1],
-      [0.05, 0.85],
-      [0.85, 0.85],
-      [0.5, 0.5],
-      [0.85, 0.5],
-    ] as const)
-      candidates.push({
-        x: display.bounds.x + display.bounds.width * fx,
-        y: display.bounds.y + display.bounds.height * fy,
-        width: 60,
-        height: 60,
+  await step(
+    "display capture with app rules on draws only granted windows",
+    async () => {
+      if (!windowBox || !secretBox) return;
+      const layout = await call("macos_layout");
+      const displays = (layout.data.displays ?? []) as Json[];
+      const center = {
+        x: windowBox.x + windowBox.width / 2,
+        y: windowBox.y + windowBox.height / 2,
+      };
+      const display = displays.find(
+        (row) =>
+          center.x >= row.bounds.x &&
+          center.x < row.bounds.x + row.bounds.width &&
+          center.y >= row.bounds.y &&
+          center.y < row.bounds.y + row.bounds.height,
+      );
+      check("the fixture's display is in macos_layout", !!display, displays);
+      if (!display) return;
+      displayId = display.displayId;
+      const shot = await call("macos_screenshot", {
+        displayId,
+        apps: fixtureApps,
       });
-    const backgroundBox = candidates.find((box) =>
-      drawnBoxes.every((drawn) => !intersect(inset(box, -8), drawn)),
-    );
-    const regions = [
-      { name: "secret", ...inset(toPixels(secretBox, origin, perPoint), 3) },
-      ...(overlap
-        ? [
+      check(
+        "app rules are on for this step",
+        shot.meta.appRules === "on",
+        shot.meta.appRules,
+      );
+      check(
+        "display capture succeeds",
+        shot.ok && shot.images.length === 1,
+        shot.error,
+      );
+      const meta = shot.meta;
+      const windows = (meta.windows ?? []) as Json[];
+      const foreign = windows.filter(
+        (window) => !String(window.bundleId).startsWith(fixturePrefix),
+      );
+      records.display = {
+        displayId,
+        windows,
+        excluded: meta.excluded,
+        redactions: meta.redactions,
+        redaction: meta.redaction,
+        bounds: meta.bounds,
+        pixelWidth: meta.pixelWidth,
+        pixelHeight: meta.pixelHeight,
+        pixelsPerPoint: meta.pixelsPerPoint,
+        ms: shot.ms,
+      };
+      measurements.displayCaptureMs = shot.ms;
+      // Never save an image that could show the user's own apps.
+      check(
+        "only fixture windows were drawn (image saved only then)",
+        foreign.length === 0,
+        foreign,
+      );
+      if (foreign.length > 0 || !shot.images[0]) return;
+      const drawnBundles = new Set(windows.map((window) => window.bundleId));
+      check(
+        "the granted fixture is drawn; denied and never-capture fixtures are not",
+        drawnBundles.has(roles.granted.id) &&
+          !drawnBundles.has(roles.denied.id) &&
+          !drawnBundles.has(roles.sensitive.id),
+        [...drawnBundles],
+      );
+      check(
+        "left-out windows are counted, never-capture separately",
+        meta.excluded?.apps >= 2 && meta.excluded?.neverCapture >= 1,
+        meta.excluded,
+      );
+      check(
+        "bounds are the display's frame in points",
+        near(meta.bounds.x, display.bounds.x, 0.5) &&
+          near(meta.bounds.width, display.bounds.width, 0.5) &&
+          near(meta.pixelsPerPoint, meta.pixelWidth / meta.bounds.width, 0.01),
+        { bounds: meta.bounds, display: display.bounds },
+      );
+      const granted = windows.find(
+        (window) => window.bundleId === roles.granted.id,
+      );
+      check(
+        "the drawn window's bounds match the observed window",
+        !!granted &&
+          near(granted.bounds.x, windowBox.x, 1) &&
+          near(granted.bounds.y, windowBox.y, 1),
+        { granted: granted?.bounds, windowBox },
+      );
+      check(
+        "the secure field was filled",
+        meta.redactions >= 1,
+        meta.redactions,
+      );
+      const path = await saveImage("display", shot.images[0]);
+      const origin = { x: meta.bounds.x, y: meta.bounds.y };
+      const perPoint = meta.pixelsPerPoint;
+      const denied = await fixtureState("denied");
+      // AppKit frames have a bottom-left origin on the main display.
+      const mainHeight =
+        displays.find((row) => row.isMain)?.bounds.height ??
+        display.bounds.height;
+      const deniedBox: Box = {
+        x: denied.frame[0] ?? 0,
+        y: mainHeight - (denied.frame[1] ?? 0) - (denied.frame[3] ?? 0),
+        width: denied.frame[2] ?? 0,
+        height: denied.frame[3] ?? 0,
+      };
+      const content: Box = {
+        ...windowBox,
+        y: windowBox.y + 32,
+        height: windowBox.height - 32,
+      };
+      const overlap = intersect(content, deniedBox);
+      const drawnBoxes = windows.map((window) => window.bounds as Box);
+      const candidates: Box[] = [];
+      for (const [fx, fy] of [
+        [0.05, 0.1],
+        [0.85, 0.1],
+        [0.05, 0.85],
+        [0.85, 0.85],
+        [0.5, 0.5],
+        [0.85, 0.5],
+      ] as const)
+        candidates.push({
+          x: display.bounds.x + display.bounds.width * fx,
+          y: display.bounds.y + display.bounds.height * fy,
+          width: 60,
+          height: 60,
+        });
+      const backgroundBox = candidates.find((box) =>
+        drawnBoxes.every((drawn) => !intersect(inset(box, -8), drawn)),
+      );
+      const regions = [
+        { name: "secret", ...inset(toPixels(secretBox, origin, perPoint), 3) },
+        ...(overlap
+          ? [
+              {
+                name: "under-denied",
+                ...inset(toPixels(overlap, origin, perPoint), 6),
+              },
+            ]
+          : []),
+        ...(backgroundBox
+          ? [
+              {
+                name: "background",
+                ...toPixels(backgroundBox, origin, perPoint),
+              },
+            ]
+          : []),
+        {
+          name: "menu-bar",
+          ...toPixels(
             {
-              name: "under-denied",
-              ...inset(toPixels(overlap, origin, perPoint), 6),
+              x: display.bounds.x + 200,
+              y: display.bounds.y + 2,
+              width: display.bounds.width - 400,
+              height: 18,
             },
-          ]
-        : []),
-      ...(backgroundBox
-        ? [{ name: "background", ...toPixels(backgroundBox, origin, perPoint) }]
-        : []),
-      {
-        name: "menu-bar",
-        ...toPixels(
-          {
-            x: display.bounds.x + 200,
-            y: display.bounds.y + 2,
-            width: display.bounds.width - 400,
-            height: 18,
-          },
-          origin,
-          perPoint,
-        ),
-      },
-    ];
-    const pixels = await probe(path, regions);
-    const named = (name: string) =>
-      pixels.regions.find((row) => row.name === name);
-    records.displayPixels = pixels;
-    check(
-      "no pixel of the denied (magenta) window",
-      (pixels.whole.counts.magenta ?? 0) === 0,
-      pixels.whole.counts,
-    );
-    check(
-      "no pixel of the never-capture (blue) window",
-      (pixels.whole.counts.blue ?? 0) < 20,
-      pixels.whole.counts,
-    );
-    check(
-      "the secure field is filled in the display image",
-      fraction(named("secret"), "fill") > 0.98,
-      named("secret"),
-    );
-    check(
-      "the granted window shows through where the denied window covers it",
-      !!overlap && fraction(named("under-denied"), "green") > 0.95,
-      { overlap, measure: named("under-denied") },
-    );
-    check(
-      "desktop areas are the neutral fill, not the wallpaper",
-      !!backgroundBox && fraction(named("background"), "background") > 0.98,
-      { backgroundBox, measure: named("background") },
-    );
-    check(
-      "the menu bar and its extras are not drawn",
-      fraction(named("menu-bar"), "background") > 0.97,
-      named("menu-bar"),
-    );
-  });
+            origin,
+            perPoint,
+          ),
+        },
+      ];
+      const pixels = await probe(path, regions);
+      const named = (name: string) =>
+        pixels.regions.find((row) => row.name === name);
+      records.displayPixels = pixels;
+      check(
+        "no pixel of the denied (magenta) window",
+        (pixels.whole.counts.magenta ?? 0) === 0,
+        pixels.whole.counts,
+      );
+      check(
+        "no pixel of the never-capture (blue) window",
+        (pixels.whole.counts.blue ?? 0) < 20,
+        pixels.whole.counts,
+      );
+      check(
+        "the secure field is filled in the display image",
+        fraction(named("secret"), "fill") > 0.98,
+        named("secret"),
+      );
+      check(
+        "the granted window shows through where the denied window covers it",
+        !!overlap && fraction(named("under-denied"), "green") > 0.95,
+        { overlap, measure: named("under-denied") },
+      );
+      check(
+        "desktop areas are the neutral fill, not the wallpaper",
+        !!backgroundBox && fraction(named("background"), "background") > 0.98,
+        { backgroundBox, measure: named("background") },
+      );
+      check(
+        "the menu bar and its extras are not drawn",
+        fraction(named("menu-bar"), "background") > 0.97,
+        named("menu-bar"),
+      );
+    },
+  );
 
   await step("display capture options and zoom", async () => {
     if (!displayId || !secretBox) return;
     const jpeg = await call("macos_screenshot", {
       displayId,
+      apps: fixtureApps,
       format: "jpeg",
       maxLongEdge: 900,
     });
@@ -848,7 +880,7 @@ try {
     if (!secretBox) return;
     const shot = await call("macos_screenshot", { app: roles.granted.id });
     check("granted screenshot before the change", shot.ok, shot.error);
-    await writeNeverCapture([roles.sensitive.id, roles.granted.id]);
+    await writeTestDomain([roles.sensitive.id, roles.granted.id], true);
     let zoom: Result | undefined;
     for (let attempt = 0; attempt < 10; attempt++) {
       zoom = await call("macos_zoom", { region: secretBox });
@@ -860,7 +892,7 @@ try {
       !zoom?.ok && zoom?.error?.code === "capture_excluded",
       zoom?.error ?? zoom?.meta,
     );
-    await writeNeverCapture([roles.sensitive.id]);
+    await writeTestDomain([roles.sensitive.id], true);
     let back: Result | undefined;
     for (let attempt = 0; attempt < 10; attempt++) {
       back = await call("macos_screenshot", { app: roles.granted.id });
@@ -939,6 +971,107 @@ try {
       );
     }
   });
+
+  await step(
+    "display capture with app rules off draws every app but the worker and never-capture apps",
+    async () => {
+      if (!displayId || !windowBox || !secretBox) return;
+      await writeTestDomain([roles.sensitive.id], false);
+      let rules: unknown;
+      for (let attempt = 0; attempt < 10; attempt++) {
+        rules = (await call("macos_consent")).data.settings?.enforced;
+        if (rules === false) break;
+        await sleep(300);
+      }
+      check("app rules are off", rules === false, rules);
+      const denied = await call("macos_screenshot", { app: roles.denied.id });
+      check(
+        "with rules off the finance fixture can be captured",
+        denied.ok,
+        denied.error,
+      );
+      const shot = await call("macos_screenshot", {
+        displayId,
+        apps: fixtureApps,
+      });
+      const meta = shot.meta;
+      const windows = (meta.windows ?? []) as Json[];
+      const bundles = new Set(windows.map((window) => window.bundleId));
+      const foreign = windows.filter(
+        (window) =>
+          !String(window.bundleId).startsWith(fixturePrefix) &&
+          window.bundleId !== roles.denied.id,
+      );
+      records.displayRulesOff = {
+        windows,
+        excluded: meta.excluded,
+        appRules: meta.appRules,
+        redactions: meta.redactions,
+      };
+      check(
+        "only fixture windows were drawn (image saved only then)",
+        shot.ok && foreign.length === 0,
+        foreign,
+      );
+      check(
+        "granted and denied fixtures drawn; never-capture fixture and the worker are not",
+        meta.appRules === "off" &&
+          bundles.has(roles.granted.id) &&
+          bundles.has(roles.denied.id) &&
+          !bundles.has(roles.sensitive.id) &&
+          !bundles.has("dev.novnski.macos-computer-use.worker") &&
+          meta.excluded?.neverCapture >= 1,
+        {
+          bundles: [...bundles],
+          excluded: meta.excluded,
+          appRules: meta.appRules,
+        },
+      );
+      if (foreign.length > 0 || !shot.images[0]) return;
+      const path = await saveImage("display-rules-off", shot.images[0]);
+      const origin = { x: meta.bounds.x, y: meta.bounds.y };
+      const perPoint = meta.pixelsPerPoint;
+      const pixels = await probe(path, [
+        { name: "secret", ...inset(toPixels(secretBox, origin, perPoint), 3) },
+        {
+          name: "granted-left",
+          ...toPixels(
+            {
+              x: windowBox.x + 8,
+              y: windowBox.y + 40,
+              width: 20,
+              height: windowBox.height - 60,
+            },
+            origin,
+            perPoint,
+          ),
+        },
+      ]);
+      const named = (name: string) =>
+        pixels.regions.find((row) => row.name === name);
+      check(
+        "the denied fixture's magenta window is drawn",
+        (pixels.whole.counts.magenta ?? 0) > 1000,
+        pixels.whole.counts,
+      );
+      check(
+        "no pixel of the never-capture (blue) window",
+        (pixels.whole.counts.blue ?? 0) < 20,
+        pixels.whole.counts,
+      );
+      check(
+        "the granted window is drawn",
+        fraction(named("granted-left"), "green") > 0.9,
+        named("granted-left"),
+      );
+      check(
+        "the secure field is still filled",
+        fraction(named("secret"), "fill") > 0.98,
+        named("secret"),
+      );
+      await writeTestDomain([roles.sensitive.id], true);
+    },
+  );
 
   await step("the user's focus was kept", async () => {
     const kept = assertUserFocusKept(userFront, "capture-privacy");

@@ -37,6 +37,19 @@ extension Worker {
         guard CGPreflightScreenCaptureAccess() else { try fail("screen_recording_permission_required", "Enable Screen & System Audio Recording permission for macOS Computer Use Worker, then restart this MCP server.") }
         try CapturePrivacy.requireAccessibility("A display capture")
         let displayBounds = CGDisplayBounds(displayID)
+        // `apps` only narrows what the rules allow (capture-privacy.md, item 1b).
+        var requested: [String]?
+        if let raw = input["apps"], !(raw is NSNull) {
+            guard let list = raw as? [String], (1...50).contains(list.count), list.allSatisfy({ !$0.isEmpty && $0.count <= 1024 }) else {
+                try fail("invalid_input", "apps must list 1 to 50 bundle IDs, app names or PIDs")
+            }
+            requested = list
+        }
+        func wanted(_ app: NSRunningApplication) -> Bool {
+            guard let requested = requested else { return true }
+            return requested.contains { $0 == app.bundleIdentifier || $0 == app.localizedName || $0 == String(app.processIdentifier) }
+        }
+        var notRequested = 0
 
         // Which windows to draw: on screen, on this display, owned by an app this session may capture.
         let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
@@ -50,6 +63,7 @@ extension Worker {
                   rect.intersects(displayBounds), rect.width > 0, rect.height > 0,
                   (row[kCGWindowAlpha as String] as? Double ?? 1) > 0 else { continue }
             let pid = pid_t(owner)
+            if requested != nil, !(runningApplication(pid).map(wanted) ?? false) { notRequested += 1; continue }
             if decisions[pid] == nil {
                 var allowed = false, never = false
                 if pid != getpid(), let app = runningApplication(pid), !app.isTerminated {
@@ -164,7 +178,9 @@ extension Worker {
                                             return ["windowId": window.id, "pid": Int(window.pid), "app": app?.localizedName ?? "", "bundleId": app?.bundleIdentifier ?? "",
                                                     "bounds": roundedRect(captured[window.id] ?? window.bounds), "layer": window.layer]
                                           },
-                                          "excluded": ["windows": excludedWindows + (drawn.count - listed.count), "apps": excludedApps, "neverCapture": neverCaptureWindows],
+                                          "excluded": ["windows": excludedWindows + (drawn.count - listed.count), "apps": excludedApps, "neverCapture": neverCaptureWindows,
+                                                       "notRequested": notRequested],
+                                          "appRules": Consent.shared.enforced ? "on" : "off",
                                           "background": CapturePrivacy.backgroundHex,
                                           "coordinateSpace": "screen-points"])
         return try returnImage(CapturePrivacy.redact(frame, scan), options: options)
