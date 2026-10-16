@@ -92,10 +92,12 @@ final class NativeDaemon {
             if pending.count > ClipboardService.lineLimit { break }
             while let newline = pending[pending.index(pending.startIndex, offsetBy: scanned)...].firstIndex(of: 10) {
                 scanned = 0
-                let line = String(decoding: pending[..<newline], as: UTF8.self)
+                let received = String(decoding: pending[..<newline], as: UTF8.self)
                 pending.removeSubrange(...newline)
-                // Waits block this client's thread, not the main run loop (native/Waits.swift).
-                let output = (Waits.response(line, worker: worker, client: client) ?? onMain { WorkerMain.response(line, worker: worker) }) + Data([10])
+                // Consent prompts and waits block this client's thread, not the main run loop
+                // (native/ConsentGate.swift, native/Waits.swift).
+                let (refused, line) = Consent.gate(received, worker: worker, client: client)
+                let output = (refused ?? Waits.response(line, worker: worker, client: client) ?? onMain { WorkerMain.response(line, worker: worker) }) + Data([10])
                 let written = output.withUnsafeBytes { pointer -> Bool in
                     guard let base = pointer.baseAddress else { return false }
                     var offset = 0

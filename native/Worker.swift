@@ -119,7 +119,7 @@ final class Worker {
         FocusGuard.shared.sessionEnded(sessionID)
         SystemUI.forget(session: sessionID)
     }
-    func dispose() { endSession(); feedback.unregisterStop(sessionID) }
+    func dispose() { endSession(); feedback.unregisterStop(sessionID); Consent.shared.sessionEnded(sessionID) }
     let maxAge: TimeInterval = 60
 
     func requireAX() throws {
@@ -1129,6 +1129,7 @@ enum WorkerMain {
         if CommandLine.arguments.contains("--clipboard-child") { ClipboardCore.serve(); return }
         app.delegate = PermissionSetup.shared
         AgentDesk.recoverAtLaunch()
+        AbortHotkey.shared.register()
         if let index = CommandLine.arguments.firstIndex(of: "--daemon"), CommandLine.arguments.count > index + 1 {
             let daemon = NativeDaemon(path: CommandLine.arguments[index + 1])
             do { try daemon.start() } catch { fputs("\(error)\n", stderr); return }
@@ -1148,8 +1149,9 @@ enum WorkerMain {
         }
         let worker = Worker()
         DispatchQueue.global(qos: .userInitiated).async {
-            while let line = readLine() {
-                let data = Waits.response(line, worker: worker, client: nil) ?? DispatchQueue.main.sync { response(line, worker: worker) }
+            while let received = readLine() {
+                let (refused, line) = Consent.gate(received, worker: worker, client: nil)
+                let data = refused ?? Waits.response(line, worker: worker, client: nil) ?? DispatchQueue.main.sync { response(line, worker: worker) }
                 FileHandle.standardOutput.write(data); FileHandle.standardOutput.write(Data([10]))
             }
             DispatchQueue.main.async { ConsentKeepAlive.exitWhenSettled() }
