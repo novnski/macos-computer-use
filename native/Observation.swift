@@ -135,7 +135,7 @@ extension Worker {
             var result = after
             result["intervention"] = intervention
             // The validated after-observation names every secure field in the image (capture-privacy.md, item 15).
-            let redacted = try CapturePrivacy.redact(captured, CapturePrivacy.fromObservation(after["elements"] as? [[String: Any]] ?? []))
+            let redacted = try CapturePrivacy.redact(captured, CapturePrivacy.fromObservation(after["elements"] as? [[String: Any]] ?? [], window: captured.bounds))
             if let deliver = deliver {
                 deliver(redacted)
                 result["screenshot"] = ["windowId": selected, "pixelWidth": captured.pixelWidth, "pixelHeight": captured.pixelHeight,

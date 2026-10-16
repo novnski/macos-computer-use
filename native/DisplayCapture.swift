@@ -63,10 +63,19 @@ extension Worker {
             if decision.allowed { drawn.append((id, pid, rect, row[kCGWindowLayer as String] as? Int ?? 0)) }
             else { excludedWindows += 1; if decision.neverCapture { neverCaptureWindows += 1 } }
         }
+        // The menu-bar item shows every drawn app as being captured. An app the user stopped from the
+        // menu bar for this session is left out instead of failing the capture.
+        var begun = 0
+        defer { for _ in 0..<begun { feedback.finish() } }
+        var stopped = Set<pid_t>()
+        for pid in Array(Set(drawn.map { $0.pid })).sorted() {
+            do { try feedback.begin(app: apps[pid]?.localizedName ?? "App", operation: "capturing", session: sessionID, pid: pid); begun += 1 }
+            catch let failure as Failure where failure.code == "app_stopped_by_user" { stopped.insert(pid); decisions[pid] = (false, false) }
+        }
+        excludedWindows += drawn.filter { stopped.contains($0.pid) }.count
+        drawn.removeAll { stopped.contains($0.pid) }
         let excludedApps = decisions.values.filter { !$0.allowed }.count
         let pids = Array(Set(drawn.map { $0.pid })).sorted()
-        for pid in pids { try feedback.begin(app: apps[pid]?.localizedName ?? "App", operation: "capturing", session: sessionID, pid: pid) }
-        defer { for _ in pids { feedback.finish() } }
 
         let wanted = Set(drawn.map { UInt32($0.id) })
         let result = DisplayCaptureResult()

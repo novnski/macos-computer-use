@@ -166,12 +166,33 @@ enum CapturePrivacy {
         return (result, axFrame)
     }
 
-    /// Secure fields of a paired capture's validated observation (exact for its image).
-    static func fromObservation(_ elements: [[String: Any]]) -> Scan {
+    /// Secure fields of a paired capture's validated observation (exact for its image): those inside
+    /// the captured window's subtree, found by the window row whose frame is the capture's. Without
+    /// such a row every secure field of the app is used (more is filled, never less).
+    static func fromObservation(_ elements: [[String: Any]], window: CGRect) -> Scan {
         var result = Scan()
         result.source = "observation"
         result.scanned = elements.count
+        func rect(_ row: [String: Any]) -> CGRect? {
+            guard let bounds = row["bounds"] as? [String: Double], let x = bounds["x"], let y = bounds["y"],
+                  let width = bounds["width"], let height = bounds["height"] else { return nil }
+            return CGRect(x: x, y: y, width: width, height: height)
+        }
+        var parents: [String: String] = [:]
+        for row in elements { if let id = row["elementId"] as? String, let parent = row["parent"] as? String { parents[id] = parent } }
+        let windowIds = Set(elements.compactMap { row -> String? in
+            guard row["role"] as? String == kAXWindowRole, let frame = rect(row),
+                  abs(frame.minX - window.minX) < 1, abs(frame.minY - window.minY) < 1,
+                  abs(frame.width - window.width) < 1, abs(frame.height - window.height) < 1 else { return nil }
+            return row["elementId"] as? String
+        })
+        func inWindow(_ id: String) -> Bool {
+            var current: String? = id, hops = 0
+            while let next = current, hops < 64 { if windowIds.contains(next) { return true }; current = parents[next]; hops += 1 }
+            return false
+        }
         for row in elements where row["secure"] as? Bool == true {
+            if !windowIds.isEmpty, let id = row["elementId"] as? String, !inWindow(id) { continue }
             guard let bounds = row["bounds"] as? [String: Double], let x = bounds["x"], let y = bounds["y"],
                   let width = bounds["width"], let height = bounds["height"], width > 0, height > 0 else { continue }
             result.regions.append(CGRect(x: x, y: y, width: width, height: height).insetBy(dx: -padding, dy: -padding))
