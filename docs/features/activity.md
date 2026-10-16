@@ -233,3 +233,84 @@ active" while any task is active and computer use is not paused.
   `PreventUserIdleDisplaySleep` for the session's task, but only while the menu policy allows it.
   Otherwise it fails with `display_awake_not_allowed`.
 - `macos_feedback.keepAwake` reports the state.
+
+## Verification
+
+Run `bun e2e/activity.ts` (`bun run e2e:activity`) after `bun run build`, under the shared E2E
+lock. It is background only and uses only real processes:
+
+- two MCP clients, "Activity Agent A" and "Activity Agent B", each running this checkout's server
+- the staged test worker on a private daemon socket, with its own activity directory and a 6 s
+  keep-awake idle limit
+- a two-window fixture (`dev.novnski.macos-computer-use.fixture.activity`)
+- `pmset -g assertions`
+- the on-screen window list (metadata only)
+- an Accessibility helper for the Timeline window (`e2e/TimelineAX.swift`)
+- a stdio worker with a simulated Reduce Motion setting
+
+It checks:
+
+- **Schemas.** `macos_activity` is read-only, and every mutating tool has `summary`.
+- **Two sessions, two cursors.** Both are visible. Each panel is the worker's window, in front of
+  its own fixture window in the window list. Colors differ, and the labels name the clients. The
+  thinking state shows between actions, and the path is animated.
+- **Presence.** Each session gets one start notice with the exact text. The notices are
+  non-activating, click-through and on screen. There is no repeat within a task. The notices
+  close on their own and leave the window list. A completion notice follows `turn_ended`, and a
+  new task notifies again.
+- **Coverage.** The fixture orders a window over the target: the cursor fades to alpha 0 and
+  returns when the cover goes. In the first run, before the fixture brought its windows forward,
+  the user's own windows covered the fixture. Both cursors then reported `covered: true` and
+  alpha 0, which is the same rule applied to real windows.
+- **Timeline.** Each entry has the expected fields, failures record codes only, and no entry
+  contains a text, key or value field. `cua` summaries land in the same session.
+  - A random canary is set (`macos_set_value`), typed (`macos_type_text`) and set again through `cua`. A second canary is the subject of a
+    failing `select_text`. Neither appears in any byte of any file in the store or the export.
+  - Expired seed entries, a torn line and an orphan thumbnail are pruned.
+  - Modes are 0700 for directories and 0600 for files.
+- **Scoping.** `macos_activity` returns only the caller's entries, never another session's or the
+  seed session's.
+- **Thumbnails.** With thumbnails on, a JPEG of at most 320 px with mode 0600 is saved, and
+  `macos_activity` names it. Turning thumbnails off deletes them.
+- **Keep-awake.**
+  - `PreventUserIdleSystemSleep` from the worker pid is held during the task, with no display
+    assertion.
+  - The display request is refused without the policy and held with it.
+  - The assertion survives one session's turn end while another session is active, and is gone
+    after both end.
+  - The idle limit releases it, and the next action takes it again.
+  - After SIGKILL, powerd drops the dead worker's assertion.
+  - Stop releases it. This check runs only in foreground runs, because it opens the status-item
+    menu.
+- **Timeline window.** It opens behind other windows without becoming key. The Accessibility count
+  matches the store, also when filtered by session. Export writes the shown rows with mode 0600.
+  Clear History, after its confirmation sheet, empties the file, the window and `macos_activity`.
+  The frontmost app is unchanged, and agents have no clear operation.
+- **Retention.** With `maxEntries` 20, 25 actions leave at most 22 lines on disk, and reads return
+  steps 5 to 24.
+- **Reduce Motion.** The cursor jumps (one step) and shows the static thinking ring, and the
+  notice still appears.
+- **Linked store.** A symbolic link at the store path is refused and reported, while the action
+  still succeeds and nothing is written through the link.
+- **Focus.** No test app takes the foreground.
+
+Results go to `artifacts/activity-<time>/result.json`, with the redacted steps, the window list,
+the cursors, the `pmset` evidence, a saved thumbnail and the store itself.
+
+Not verified on this Mac:
+
+- **Status-item menu actions.** The menu items (Activity Timeline…, Activity Options), Stop and
+  Pause need the status-item menu, which receives the user's input while open. They run only with
+  `MACOS_COMPUTER_USE_E2E_FOREGROUND=1`, and only Stop is automated there. The settings file the
+  toggles write is exercised directly.
+- **The save panel.** The user's Export uses a save panel; the test path writes `export.json`.
+- **Wallpaper color.** This Mac's wallpaper is the grey downloaded "Pro Black", so the first
+  cursor uses the accent color.
+- **Not covered by E2E:**
+  - the 30 s cursor idle hide
+  - VoiceOver announcements
+  - notice placement on several displays (one display was connected)
+  - two workers sharing one store
+  - the 15-minute production idle limit (E2E uses 6 s)
+- **Consent and batch.** Interplay with the consent and batch branches is untested until they
+  merge (see the hand-over notes).

@@ -144,7 +144,7 @@ server.registerTool(
   {
     title: "Read control feedback",
     description:
-      "Read cursor visibility (this session's and every session's cursor), menu-bar pause/activity state, presence notices, the keep-awake assertion and activity timeline status.",
+      "Read cursors, menu-bar pause/activity state, presence notices, keep-awake and activity timeline status.",
     inputSchema: z.object({}),
     outputSchema,
     annotations: readOnly,
