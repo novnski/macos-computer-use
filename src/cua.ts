@@ -432,11 +432,19 @@ export class NativeApp {
   unminimizeWindow(target: WindowTarget = {}) {
     return this.window("unminimize", {}, target);
   }
-  enterFullScreen(target: WindowTarget = {}) {
-    return this.window("enter_full_screen", {}, target);
+  enterFullScreen(target: WindowTarget & { allowSpaceSwitch?: boolean } = {}) {
+    return this.window(
+      "enter_full_screen",
+      { allowSpaceSwitch: target.allowSpaceSwitch },
+      target,
+    );
   }
-  exitFullScreen(target: WindowTarget = {}) {
-    return this.window("exit_full_screen", {}, target);
+  exitFullScreen(target: WindowTarget & { allowSpaceSwitch?: boolean } = {}) {
+    return this.window(
+      "exit_full_screen",
+      { allowSpaceSwitch: target.allowSpaceSwitch },
+      target,
+    );
   }
   raiseWindow(target: WindowTarget = {}) {
     return this.window("raise", {}, target);

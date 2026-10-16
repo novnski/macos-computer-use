@@ -50,6 +50,12 @@ export function registerTopologyTools(
           width: z.number().finite().positive().optional(),
           height: z.number().finite().positive().optional(),
           displayId: z.number().int().nonnegative().optional(),
+          allowSpaceSwitch: z
+            .boolean()
+            .optional()
+            .describe(
+              "Required for enter/exit_full_screen: the display switches Spaces and macOS activates the app. Only when the user asked.",
+            ),
         })
         .refine(
           (v) =>

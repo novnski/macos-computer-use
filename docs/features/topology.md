@@ -67,6 +67,8 @@ background, without activating the app or moving the pointer.
 11. Frame/move/raise/full-screen on a minimized window: `window_minimized`; frame or
     move on a full-screen window: `window_full_screen`.
 12. Full screen unsupported (no settable `AXFullScreen`): `full_screen_unsupported`.
+    Full screen always switches the display's Space and macOS then activates the app,
+    so it is refused with `space_switch_not_allowed` unless `allowSpaceSwitch: true`.
 13. Minimize and full-screen transitions are asynchronous. Poll a bounded readback;
     report `settled: false` with the last observed state on timeout; never re-issue.
 14. macOS or the app activates the target during the operation. Detect the frontmost
@@ -131,17 +133,53 @@ go to an *agent display*: any other display, preferring the least visible user a
 
 `desktop_layout` returns `displays` (id, UUID, global CG `bounds`, `visibleFrame`
 excluding menu bar and Dock, `pixelSize`, `scale`, `isMain`, `isBuiltin`, `name`,
-`rotation`, `mirror`, `arrangement` relative to the main display), `spaces`
-(per display current Space, Space list with `fullScreen` and owner PID; or
+`rotation`, `mirror`, `arrangement` relative to the main display, current Space),
+`spaces` (per display current Space, Space list with `fullScreen` and owner PID; or
 `available: false`), `windows` (layer 0, every app, front to back: `windowId`, owner,
 `title` only when CGWindowList exposes it, `bounds`, `displayId`, `spaceIds`,
-`zIndex` among on-screen windows, `onScreen`, `alpha`) and `user` (frontmost app, its
-focused window and display, hardware pointer and its display).
+`zIndex` among on-screen windows, `onScreen`, `alpha`), `user` (frontmost app, its
+focused window and display, hardware pointer and its display), `userFocusDisplay`,
+`agentDisplay` and `placement` (focus source, reason, scored candidates, this
+session's placement watchers and their events).
 
 `desktop_window` operations: `get`, `set_frame` (any of x/y/width/height), `move_to_display`,
-`minimize`, `unminimize`, `enter_full_screen`, `exit_full_screen`, `raise`, `close`.
-Mutations return `status: "dispatched"`, `before`, `after` (read back), `requested`,
-`matched`, `settled`, `frontmost` and `requiresObservation: true`.
+`move_to_agent_display`, `minimize`, `unminimize`, `enter_full_screen`, `exit_full_screen`
+(both need `allowSpaceSwitch: true`), `raise`, `close`. Mutations return `status` (`dispatched` or `unchanged`), `before`,
+`after` (read back), `requested`, `matched`, `settled`, `frontmost`, `hiddenSpace` when
+the window ended on a Space that is not shown, and `requiresObservation`.
+`desktop_start_app` takes `placement: "agent_display"` (default) or `"none"` and returns
+the decision and whether a watcher started. cua: `cua.getLayout()`, `app.getWindows()`,
+`setWindowFrame`, `moveWindowToDisplay`, `moveWindowToAgentDisplay`, `minimizeWindow`,
+`unminimizeWindow`, `enterFullScreen`, `exitFullScreen`, `raiseWindow`, `closeWindow`.
+
+## Verified behavior (macOS 27.0.1, Apple M3 Max, built-in 3456x2234 + external 1920x1080)
+
+- `_AXUIElementGetWindow` resolves both identical-frame twins and every native-suite
+  observation window (`match: "window_id"`).
+- The external display sits above the main display (CG y = -1080); visible frames match
+  an independent NSScreen read in the fixture process.
+- A window moved to a display showing a full-screen app lands on that display's hidden
+  desktop Space; no display switches Spaces. It leaves `kAXWindows`, and the retained
+  element moves it back.
+- Entering full screen on a background window switches its display to the new Space;
+  about a second after the frame settles macOS makes that app frontmost. The tool waits
+  for it and reports `frontmost.targetActivated`.
+- AXRaise on a background app makes the window the app's main window but leaves the
+  on-screen order unchanged (reported as `frontWithinApp: false`, `matched: false`).
+- During a full-screen Space transition CGWindowList reports the departing Space's
+  windows at shifted positions; they return when the animation ends (the E2E compares
+  other apps' frames only once the window server is still).
+- AppKit keeps a closed NSWindow's CG row when `isReleasedWhenClosed` is false; close
+  is confirmed by the destroyed AX element.
+- Placement: user focus on the built-in display (focused window), agent display = the
+  external display showing a full-screen video Space; all three windows of a fresh
+  launch, including one created 2 s later, moved there without activation or a Space
+  switch; a relaunch kept the existing windows and moved only a new one.
+
+Default runs are background-only. Full screen in/out, the companion-frontmost checks and
+operator Pause/per-app Stop through the status menu need `DESKTOP_USE_E2E_FOREGROUND=1`.
+Full screen in/out passed in an earlier foreground run
+(`artifacts/topology-2026-10-16T12-46-47-518Z`); Pause/Stop are not yet verified live.
 
 ## Private API provenance
 

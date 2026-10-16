@@ -529,14 +529,22 @@ extension Worker {
                     if minimized { try fail("window_minimized", "The window is minimized. Unminimize it first; nothing was changed.") }
                     guard before["fullScreenSupported"] as? Bool == true else { try fail("full_screen_unsupported", "The window does not support full screen through Accessibility") }
                     if fullScreen == wanted { result["unchanged"] = true; result["settled"] = true; result["matched"] = true; break }
+                    // Verified on macOS 27.0.1: the display switches to (or from) the window's own
+                    // Space, and macOS then activates the app. Only with explicit consent.
+                    guard input["allowSpaceSwitch"] as? Bool == true else {
+                        try fail("space_switch_not_allowed", "Full screen switches the display to another Space and macOS then activates the app. Pass allowSpaceSwitch: true only when the user asked for it; nothing was changed.")
+                    }
                     try check()
                     wrote = true
                     try axCheck(AXUIElementSetAttributeValue(element, "AXFullScreen" as CFString, wanted ? kCFBooleanTrue : kCFBooleanFalse), operation)
                     // The Space transition animates; wait for the attribute, then for the frame to settle.
                     var settled = topologyWait(timeout: 6) { attribute(element, "AXFullScreen") as? Bool == wanted }
                     if settled { settled = topologySettledFrame(element, timeout: 3).1 }
+                    // Activation follows the Space switch shortly after the frame settles.
+                    _ = topologyWait(timeout: 1.5) { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
                     result["settled"] = settled
                     result["matched"] = attribute(element, "AXFullScreen") as? Bool == wanted
+                    result["spaceSwitched"] = true
                 case "raise":
                     if minimized { try fail("window_minimized", "The window is minimized. Unminimize it first; nothing was changed.") }
                     guard before["raisable"] as? Bool == true else { try fail("raise_unsupported", "The window does not expose AXRaise") }

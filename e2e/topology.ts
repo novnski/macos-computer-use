@@ -1083,7 +1083,11 @@ try {
   if (foreground) {
     const mainBeforeFull = byTitle(await fixtureState(), "Topology Main").frame;
     result = await guarded("enter full screen", () =>
-      windowOp({ operation: "enter_full_screen", windowId: main.windowNumber }),
+      windowOp({
+        operation: "enter_full_screen",
+        windowId: main.windowNumber,
+        allowSpaceSwitch: true,
+      }),
     );
     fixture = await until(
       fixtureState,
@@ -1101,7 +1105,11 @@ try {
       "window_full_screen",
     );
     result = await guarded("exit full screen", () =>
-      windowOp({ operation: "exit_full_screen", windowId: main.windowNumber }),
+      windowOp({
+        operation: "exit_full_screen",
+        windowId: main.windowNumber,
+        allowSpaceSwitch: true,
+      }),
     );
     fixture = await until(
       fixtureState,
@@ -1124,6 +1132,17 @@ try {
     skipped.push(
       "enter/exit full screen: switches the display to a new Space; set DESKTOP_USE_E2E_FOREGROUND=1",
     );
+  // Without explicit consent full screen is refused before anything changes.
+  await guarded("full screen without consent", () =>
+    windowOp(
+      { operation: "enter_full_screen", windowId: main.windowNumber },
+      "space_switch_not_allowed",
+    ),
+  );
+  check(
+    "refused full screen changed nothing",
+    !byTitle(await fixtureState(), "Topology Main").fullScreen,
+  );
   await guarded("full screen unsupported", () =>
     windowOp(
       { operation: "enter_full_screen", windowId: fixed.windowNumber },
