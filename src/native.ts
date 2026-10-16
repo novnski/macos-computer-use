@@ -237,9 +237,13 @@ export class NativeWorker {
         `Run bun run build first. Missing ${binary}`,
       );
     if (process.env.MACOS_COMPUTER_USE_WORKER_MODE === "stdio") {
-      const child = spawn(binary, ["--stdio", ...testGrantFlag(), ...activityArgs()], {
-        stdio: ["pipe", "pipe", "pipe"],
-      });
+      const child = spawn(
+        binary,
+        ["--stdio", ...testGrantFlag(), ...activityArgs()],
+        {
+          stdio: ["pipe", "pipe", "pipe"],
+        },
+      );
       child.stderr.on("data", (chunk) => process.stderr.write(chunk));
       const transport = this.install(child.stdin, child.stdout, (graceful) => {
         if (!graceful) {
@@ -328,7 +332,8 @@ export class NativeWorker {
           "--args",
           "--daemon",
           path,
-          ...testGrantFlag(), ...activityArgs(),
+          ...testGrantFlag(),
+          ...activityArgs(),
         ]);
       }
       const deadline = Date.now() + 10000;

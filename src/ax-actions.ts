@@ -1,8 +1,8 @@
 // Precise Accessibility scrolling and background menu commands (docs/features/ax-actions.md).
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
-import { actionOptions } from "./batch.js";
 import { summaryInput } from "./activity.js";
+import { actionOptions } from "./batch.js";
 
 type ToolResult = {
   content: { type: "text"; text: string }[];

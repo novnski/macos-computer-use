@@ -773,7 +773,8 @@ export class NativeApp {
     text: string,
     options: ActionOptions & TypeTextOptions = {},
   ): Promise<Record<string, unknown> | undefined> {
-    const { foreground, leaseIdleMs, leaseTimeoutMs, summary, ...typing } = options;
+    const { foreground, leaseIdleMs, leaseTimeoutMs, summary, ...typing } =
+      options;
     const result = await this.actionResult("type_text", {
       text,
       ...typing,
