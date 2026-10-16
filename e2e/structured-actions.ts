@@ -369,6 +369,7 @@ async function gone(pid: number, timeoutMs: number) {
 
 let outcome = "failed";
 let workerPidB = 0;
+let appsViewOpenedAt = 0;
 try {
   // ============================================================ worker A: the real shortcuts CLI
   const a = await makeClient("structured-e2e-real", envA);
@@ -816,7 +817,7 @@ try {
     const pidFile = resolve(directory, `sleep-${ids.sleep}.pid`);
     await rm(pidFile, { force: true });
     const listed = await b.call("js", {
-      code: "{ const listed = await cua.shortcuts.list({emit:false}); nodeRepl.write(JSON.stringify({count: listed.count, first: listed.shortcuts[0]})); }",
+      code: "const listedShortcuts = await cua.shortcuts.list({emit:false}); nodeRepl.write(JSON.stringify({count: listedShortcuts.count, first: listedShortcuts.shortcuts[0]}));",
     });
     check(
       "cua.shortcuts.list",
@@ -824,7 +825,7 @@ try {
       listed.texts,
     );
     const ran = await b.call("js", {
-      code: '{ const echoed = await cua.shortcuts.run("MCU Echo", {text: "from js", emit: false}); nodeRepl.write(echoed.output.text); }',
+      code: 'const echoedShortcut = await cua.shortcuts.run("MCU Echo", {text: "from js", emit: false}); nodeRepl.write(echoedShortcut.output.text);',
     });
     check(
       "cua.shortcuts.run",
@@ -973,44 +974,67 @@ try {
   );
 
   await step(
-    "Apple Events to an unapproved target fail without any prompt",
+    "Apple Events reach the target only as macOS allows, never with a prompt",
     async () => {
-      const automation = await b.call("macos_script", {
+      // macOS decides: the helper and the fixtures are signed by the same team (signForTests),
+      // which macOS reported as authorized; an ad-hoc signed fixture reported not_determined
+      // (docs/features/structured-actions.md, Verification). Either way nothing may prompt.
+      const probe = await b.call("macos_script", {
+        app: scripted.id,
+        script: "return 0",
+      });
+      const status = (probe.data.automation as { status?: string })?.status;
+      records.automationStatus = status;
+      check(
+        "the Automation status for the target is reported without asking",
+        typeof status === "string" &&
+          (probe.data.automation as { prompted?: boolean })?.prompted === false,
+        probe.data.automation,
+      );
+      const event = await b.call("macos_script", {
         app: scripted.id,
         script: `tell application id "${scripted.id}" to get name of window 1`,
       });
-      records.automationRefusal = automation.error;
-      check(
-        "automation_permission_required with the question macOS would ask",
-        automation.error?.code === "automation_permission_required" &&
-          String(automation.error?.details?.prompt).includes(
-            "“macOS Computer Use Scripts” wants access to control",
-          ),
-        automation.error,
-      );
-      check(
-        "nothing was sent",
-        automation.error?.details?.outcome === "none" &&
-          (automation.error?.details?.events as { delivered?: number })
-            ?.delivered === 0,
-        automation.error?.details,
-      );
+      records.automationEvent = event.ok ? event.data : event.error;
+      const events = (
+        event.ok ? event.data.events : event.error?.details?.events
+      ) as { delivered?: number; addressTypes?: string[] } | undefined;
+      records.addressTypes = events?.addressTypes;
+      if (status === "authorized") {
+        check(
+          "an authorized target receives the event and its answer returns as data",
+          event.ok &&
+            scriptValue(event) === "Consent structured" &&
+            events?.delivered === 1,
+          event.ok ? event.data.result : event.error,
+        );
+      } else {
+        check(
+          "an unapproved target fails automation_permission_required with macOS's question, nothing sent",
+          event.error?.code === "automation_permission_required" &&
+            String(event.error?.details?.prompt).includes(
+              "“macOS Computer Use Scripts” wants access to control",
+            ) &&
+            event.error?.details?.outcome === "none" &&
+            events?.delivered === 0,
+          event.error,
+        );
+      }
       const jxa = await b.call("macos_script", {
         app: scripted.id,
         language: "javascript",
-        script: `Application("${scripted.id}").windows.length`,
+        script: `Application("${scripted.id}").windows[0].name()`,
       });
+      records.jxaEvent = jxa.ok ? jxa.data : jxa.error;
       check(
-        "JXA events are refused the same way",
-        jxa.error?.code === "automation_permission_required",
-        jxa.error,
+        status === "authorized"
+          ? "JXA events reach an authorized target the same way"
+          : "JXA events to an unapproved target are refused the same way",
+        status === "authorized"
+          ? jxa.ok && scriptValue(jxa) === "Consent structured"
+          : jxa.error?.code === "automation_permission_required",
+        jxa.ok ? jxa.data.result : jxa.error,
       );
-      records.addressTypes = [
-        (automation.error?.details?.events as { addressTypes?: string[] })
-          ?.addressTypes,
-        (jxa.error?.details?.events as { addressTypes?: string[] })
-          ?.addressTypes,
-      ];
     },
   );
 
@@ -1265,7 +1289,7 @@ try {
 
   await step("js: cua.runScript", async () => {
     const result = await b.call("js", {
-      code: `{ const ran = await cua.runScript(${JSON.stringify(scripted.id)}, "return 5 * 5", {emit: false}); nodeRepl.write(JSON.stringify(ran.result)); }`,
+      code: `const ranScript = await cua.runScript(${JSON.stringify(scripted.id)}, "return 5 * 5", {emit: false}); nodeRepl.write(JSON.stringify(ranScript.result));`,
     });
     check(
       "cua.runScript returns the result",
@@ -1305,6 +1329,7 @@ try {
   await step(
     "with app rules on, scripts follow their app's rules without a visible prompt",
     async () => {
+      appsViewOpenedAt = Date.now() - 1000;
       const shown = await queryWorker("consent_open_apps", socketB);
       await sleep(500);
       const pressed = axRun([
@@ -1388,9 +1413,19 @@ try {
     seen.prompts.length === 0,
     seen.prompts,
   );
+  // The rules-on step opens the test worker's Apps view on purpose; a test worker keeps it fully
+  // transparent and click-through (docs/features/consent.md, checked by e2e/consent.ts).
+  const unexpected = seen.setupWindows.filter(
+    (window) =>
+      !(
+        appsViewOpenedAt &&
+        Date.parse(window.at) >= appsViewOpenedAt &&
+        window.width === 720
+      ),
+  );
   check(
-    "no worker setup window and no Scripts helper window appeared",
-    seen.setupWindows.length === 0 &&
+    "no worker setup window (other than the invisible test Apps view) and no Scripts helper window appeared",
+    unexpected.length === 0 &&
       !seen.otherWindows.some(
         (window) =>
           window.bundleId === "dev.novnski.macos-computer-use.scripts",
