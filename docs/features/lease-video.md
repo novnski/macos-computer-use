@@ -95,6 +95,14 @@
   `recording_engine_unavailable`.
 - Idle frames: ScreenCaptureKit sends no image when the window does not change. The
   writer extends the last frame to the stop time instead of producing a short file.
+- Constant frame rate (asset writer): frames are copied and stamped on a 1/fps grid, and a
+  skipped slot repeats the previous frame (`frames.repeated`). ScreenCaptureKit's irregular
+  frame times made the software H.264 encoder of macOS 14 and 15 VMs fail whole recordings
+  (AVFoundation -11800 / -16341) about half the time, also with gaps on the grid; with every
+  slot filled it never failed in 16 standalone runs.
+- One stream per recorded window: while a window is recorded, window captures (screenshots,
+  paired observations, OCR) use the recording's next frame, or its latest once an idle frame
+  shows the window unchanged, and no separate indicator stream is started for it.
 - Output location: an absolute directory chosen by the caller (default
   `artifacts/recordings/` under the MCP server's working directory). Existing files are
   never overwritten; file names are generated.
