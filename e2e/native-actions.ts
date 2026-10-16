@@ -865,6 +865,7 @@ try {
         entered: mine.some((event) => event.kind === "hover_enter"),
         moved: mine.some((event) => event.kind === "hover_move"),
         appeared: hover.appeared,
+        help: hover.help,
         activeDuringHover: mine.some((event) => event.active),
       };
       hoverTable.push(row);

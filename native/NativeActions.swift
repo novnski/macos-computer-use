@@ -297,8 +297,21 @@ extension Worker {
                let text = appearedText(state.pid, bounds: bounds) { item.merge(text) { a, _ in a } }
             return item
         }
-        return ["hover": ["point": ["x": point.x, "y": point.y], "windowId": window["windowId"] ?? 0, "heldMs": Int(hold), "appeared": appeared,
-                          "lingers": "The app keeps this hover state until another move; hover a neutral point to clear it."]]
+        // The element's tool tip from AX (AXHelp), which a background app may never display.
+        var hit: AXUIElement?
+        if input["elementId"] != nil { hit = try target(input, state) }
+        else { _ = AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(state.pid), Float(point.x), Float(point.y), &hit) }
+        var help = ""
+        var candidate = hit
+        for _ in 0..<3 where help.isEmpty {
+            guard let element = candidate, !secure(element) else { break }
+            help = textAttribute(element, kAXHelpAttribute)
+            candidate = AXActionSupport.element(attribute(element, kAXParentAttribute))
+        }
+        var report: [String: Any] = ["point": ["x": point.x, "y": point.y], "windowId": window["windowId"] ?? 0, "heldMs": Int(hold), "appeared": appeared,
+                                     "lingers": "The app keeps this hover state until another move; hover a neutral point to clear it."]
+        if !help.isEmpty { report["help"] = String(help.prefix(500)) }
+        return ["hover": report]
     }
     func windowContains(_ window: [String: Any], _ point: CGPoint) -> Bool {
         (window["bounds"] as? [String: Any]).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) }?.contains(point) ?? false
