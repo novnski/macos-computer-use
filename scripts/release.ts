@@ -267,12 +267,19 @@ await stage("stage", async () => {
   await mkdir(resolve(out, "stage"), { recursive: true });
   await run(["ditto", resolve(root, "build", appName), stageApp]);
   await copyRuntime(embedded);
+  // Production dependencies at the lockfile's exact versions: a production install is frozen, so
+  // it runs against the checkout's own manifest and lockfile, then the release manifest goes back.
+  await cp(resolve(root, "package.json"), resolve(embedded, "package.json"));
   await cp(resolve(root, "bun.lock"), resolve(embedded, "bun.lock"));
   await run(
-    ["bun", "install", "--production", "--ignore-scripts", "--no-save"],
+    ["bun", "install", "--production", "--frozen-lockfile", "--ignore-scripts"],
     { cwd: embedded },
   );
   await rm(resolve(embedded, "bun.lock"), { force: true });
+  await writeFile(
+    resolve(embedded, "package.json"),
+    `${JSON.stringify(await renderPackage(), null, 2)}\n`,
+  );
   const machO = (
     await run([
       "find",

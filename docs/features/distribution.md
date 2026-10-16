@@ -176,4 +176,80 @@ Each item names the required behavior. Exit codes are part of the contract.
 
 ## Contract
 
-(Filled in after implementation.)
+### `mcu` (src/cli.ts)
+
+| Command | Worker method | Notes |
+| --- | --- | --- |
+| `permissions [--recheck-capture]` | `permissions` | `--recheck-capture` runs the bounded capture check |
+| `apps [--all]` | `list_apps` | `--all` adds accessory and system UI processes |
+| `observe <app>` | `observe` | `--limit`, `--depth`, `--window`, `--menu-bar`; human output omits element IDs |
+| `screenshot <app> --out FILE` | `screenshot` | temporary file then rename; `--force` to replace |
+| `click <app> <selector or --x --y>` | `observe`, `act` click | `--button`, `--count`, `--foreground` |
+| `set <app> <text> <selector>` | `observe`, `act` set_value | |
+| `type <app> <text>` | `observe`, `act` type_text | focused field, no clipboard |
+| `key <app> <keys>` | `observe`, `act` press_key | `cmd+s`, `enter`, `shift+tab` |
+| `scroll <app> [selector or --x --y]` | `observe`, `act` scroll | default target: the first scroll area |
+| `wait [<app>] <conditions>` | `wait` | `--appears/--disappears/--enabled/--focused` with a selector, `--window-created/--window-closed [--type]`, `--launched B`, `--terminated [--bundle B]`, `--settle`, `--file P [--stable]`, `--condition JSON`, `--all`, `--timeout` |
+| `menu <app> [--menu M]` / `menu <app> "A > B"` | `menu` / `observe`, `act` menu_invoke | invoke runs in the background |
+| `layout` | `macos_layout` | |
+| `doctor`, `install-client`, `install-skill`, `install-browser`, `browsers`, `version` | — | see below |
+| `mcp`, `gateway` | — | run `dist/server.js` or `dist/gateway.js` (what clients launch) |
+
+Selectors: `--role` (exact, `button` means `AXButton`), `--title`, `--description`, `--label`
+(title or description), `--value` (never a secure value), substring unless `--exact`, `--nth`
+to pick one of several. `--json` prints `{ok, data}` or `{ok: false, error: {code, message,
+details}}`. Exit codes: 0 ok, 1 error, 2 worker unreachable, 3 outcome unknown, 64 usage,
+130 interrupted. `--no-launch` never starts the worker. The CLI connects with
+`WorkerConnection` (src/worker-connection.ts), which never restarts a running worker; when
+none answers it launches the installed one through the same `NativeWorker` path as MCP clients.
+
+### Doctor (src/doctor.ts)
+
+Checks, in order: `runtime`, `node`, `app`, `signature`, `worker`, `accessibility`,
+`screen_recording`, `browsers`, `gateway`, `clients`, `skill`. Each has `status` (`ok`, `warn`,
+`fail`, `info`, `skip`), a one-line `summary` and `detail`. `fail`/`warn` make the result
+`degraded` (exit 1); a missing app or an unreachable worker makes it `unreachable` (exit 2).
+`accessibility.detail.dockItems` and `screen_recording.detail.captureAttempted` record what
+was actually probed.
+
+### Installers
+
+`install-client` writes, for the server name `macos-computer-use` (`--name` to change it):
+
+| Client | File | Entry |
+| --- | --- | --- |
+| `claude` (Claude Code) | `$CLAUDE_CONFIG_DIR/.claude.json` or `~/.claude.json` | `mcpServers.<name>` `{type: "stdio", command, args}` |
+| `claude-desktop` | `~/Library/Application Support/Claude/claude_desktop_config.json` | `mcpServers.<name>` `{command, args}` |
+| `codex` | `$CODEX_HOME/config.toml` or `~/.codex/config.toml` | `[mcp_servers.<name>]` `command`, `args`, `tool_timeout_sec = 180` (only when absent) |
+| `cursor` | `~/.cursor/mcp.json` | `mcpServers.<name>` `{command, args}` |
+| `gemini` | `~/.gemini/settings.json` | `mcpServers.<name>` `{command, args}` |
+| `opencode` | `$XDG_CONFIG_HOME/opencode/opencode.json` (or an existing `.jsonc`) | `mcp.<name>` `{type: "local", command: [...], enabled: true}` |
+| `vscode` | `~/Library/Application Support/Code/User/mcp.json` | `servers.<name>` `{type: "stdio", command, args}` |
+
+`command` is a stable Node 22–25 (src/layout.ts), `args` the absolute `dist/server.js`, or
+`dist/gateway.js` with `--gateway` (outside a checkout the entry also sets
+`MACOS_COMPUTER_USE_GATEWAY_DIR` to `~/Library/Caches/macos-computer-use/gateway`, since the
+default would be inside the package). From an `npx` cache the entry is
+`npx -y macos-computer-use@<version> mcp`.
+
+`install-skill [claude|codex|all]` copies `skills/macos-computer-use/` into
+`$CLAUDE_CONFIG_DIR/skills` or `~/.claude/skills`, and `$CODEX_HOME/skills` or `~/.codex/skills`.
+
+`install-browser` writes `dev.novnski.macos_computer_use.json` into each chosen browser's
+`NativeMessagingHosts` (table in `src/browsers.ts`, mirrored in `native/Browsers.swift`), the
+launcher script (`build/browser-native-host` in a checkout, otherwise
+`~/Library/Application Support/macOS Computer Use MCP/browser-native-host`), `browser-setup.json`
+(unchanged string-only shape) and `native-hosts.json` (every browser whose manifest points at
+this launcher). `scripts/install-browser.ts` (`bun run install:browser`) is the same operation.
+
+### Release layout
+
+| Channel | What | Notes |
+| --- | --- | --- |
+| DMG | `macOS Computer Use Worker.app` (universal, hardened runtime, Developer ID, notarized and stapled), `Applications` link, `README.txt` | runtime embedded in `Contents/Resources/mcp` (dist, extension, skill, production `node_modules`) |
+| Homebrew cask | `packaging/homebrew/macos-computer-use.rb.template`, rendered to `Casks/macos-computer-use.rb` | installs the app, links `mcu` to the embedded `dist/cli.js`, depends on the `node` formula |
+| npm | `packaging/npm/package.json`; `npx -y macos-computer-use <command>` | JavaScript only; needs the app from the DMG or cask; `license` is `UNLICENSED` until one is chosen |
+
+`MACOS_COMPUTER_USE_RELEASE_IDENTITY`, `MACOS_COMPUTER_USE_NOTARY_PROFILE` and
+`MACOS_COMPUTER_USE_RELEASE_URL` configure `scripts/release.ts`; results go to
+`build/release/<version>-<time>/release.json` and `artifacts/release-<time>/result.json`.
