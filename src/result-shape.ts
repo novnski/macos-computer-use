@@ -12,8 +12,22 @@ import { validateImage } from "./images.js";
 
 /** Clients that hand the model only structuredContent when it is present. */
 export const singleFormClients = ["codex-mcp-client"];
-/** The client name this repository's gateway (dist/gateway.js) uses for its sessions. */
+/** Clients that render inline images for their model, also behind the gateway. */
+export const imageClients = ["claude-code", "codex-mcp-client"];
+/**
+ * This repository's gateway (dist/gateway.js) names its session clients
+ * "<outer client> via macos-computer-use-gateway", or just the suffix's name when the outer
+ * client is unknown (its catalog client).
+ */
 export const gatewayClient = "macos-computer-use-gateway";
+const viaGateway = ` via ${gatewayClient}`;
+/** The client behind this connection, and whether it comes through the gateway. */
+export function clientIdentity(name: string) {
+  if (name === gatewayClient) return { gateway: true, outer: "" };
+  if (name.endsWith(viaGateway))
+    return { gateway: true, outer: name.slice(0, -viaGateway.length) };
+  return { gateway: false, outer: name };
+}
 const imageTtlMs = 30 * 60 * 1000;
 
 function choice<T extends string>(name: string, allowed: readonly T[]): T {
@@ -49,12 +63,18 @@ export function trackResultShape(server: McpServer) {
     "inline",
     "file",
   ] as const);
-  const client = () => server.server.getClientVersion()?.name ?? "";
+  const client = () =>
+    clientIdentity(server.server.getClientVersion()?.name ?? "");
   const singleForm = () =>
     structured === "off" ||
-    (structured === "auto" && singleFormClients.includes(client()));
+    (structured === "auto" && singleFormClients.includes(client().outer));
+  // Through the gateway, images become files unless the client behind it renders them (an
+  // Executor script would otherwise see base64 text).
   const imageFiles = () =>
-    images === "file" || (images === "auto" && client() === gatewayClient);
+    images === "file" ||
+    (images === "auto" &&
+      client().gateway &&
+      !imageClients.includes(client().outer));
   const tools = new Map<string, Tool>();
   const files = new ImageFiles();
 
