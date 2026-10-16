@@ -198,10 +198,11 @@ arguments are refused. `capture` takes `windowId`, `limit` and `depth`.
 
 The result lists every step with `status` (`dispatched`, `waited`, `captured`, `failed`,
 `failed_uncertain` for an action that failed after it began, `not_executed`), its
-`effect`, `expectation` and `elapsedMs`. A stopped batch returns `ok: false` with the
-stopping step's `error`, `stoppedAt`, `notExecuted`, and the full step list in `data`.
-Capture images are MCP image content, in order; each capture's `screenshot.contentIndex`
-names its image. `observationId` is set only when a capture follows the last action
+`effect`, `expectation` and `elapsedMs`. The tool answers in `content` only: the first item is
+the whole result as JSON (`{ok, data}`, or `{ok: false, error, data}` with `isError` when the
+batch stopped: the stopping step's `error`, `stoppedAt`, `notExecuted` and the full step list),
+followed by one image per capture in order; each capture's `screenshot.contentIndex` names its
+image. There is no `structuredContent` (item 15c). `observationId` is set only when a capture follows the last action
 (`requiresObservation: false`).
 
 Every native action result (`macos_click`, `macos_set_value`, `macos_type_text`,
@@ -304,6 +305,19 @@ hook (`artifacts/waits-1792182130775`), `bun e2e/ax-actions.ts` 60 passed
 (`artifacts/ax-actions-2026-10-16T20-22-52-438Z`), and `bun e2e/intervention.ts` passed
 (`artifacts/intervention-1792183297899`) from a local copy with a short socket path: its
 `build/i-<pid>.sock` exceeds the 104-byte Unix socket limit in this worktree's path.
+
+After merging main (4acd59c) and applying its cancellation and deadline rules (items 15a–15c):
+`artifacts/batch-1792183699812/result.json`, 13 passed, 0 failed, 1 skipped, adding "MCP
+cancellation stops a running batch" (the step after a cancelled 4 s wait never ran; the next
+request opened a new connection) and "a batch cancelled while queued never starts" (queued
+behind a `macos_wait`; nothing reached the fixture and its observation stayed valid). Also on
+that build: `bun run e2e:cancellation` passed (`artifacts/cancellation-1792183750524`),
+`bun e2e/waits.ts` 26 passed (`artifacts/waits-1792184114707`), the gateway suite passed (42
+records, `artifacts/gateway-1792183832897`) from a copy with a short gateway directory (its
+`build/gw-<pid>/ipc.sock` is too long to bind in this worktree), and `bun run e2e` passed
+(`artifacts/e2e-2026-10-16T20-54-57-041Z`). The first `bun run e2e` after the merge failed at a
+held-key secure-field step with `user_interaction_active` (external input reached the fixture
+1 ms before the check); the rerun passed unchanged.
 
 Wall time for the same 6 steps (2 clicks of Increment, 2 of No-op, type_text, press_key):
 
