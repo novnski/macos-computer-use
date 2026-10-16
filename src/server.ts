@@ -1,8 +1,15 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod/v4";
+import { registerAxActionTools } from "./ax-actions.js";
+import { registerBlockersTool } from "./blockers.js";
 import { endBrowserTask } from "./browser.js";
 import { NativeError, NativeWorker } from "./native.js";
+import {
+  registerTextTools,
+  textIdDescription,
+  textOptionsSchema,
+} from "./ocr.js";
 import { CuaRepl } from "./repl.js";
 import { registerSystemUITools } from "./system-ui.js";
 import { registerTopologyTools } from "./topology-tools.js";
@@ -13,7 +20,13 @@ const server = new McpServer({ name: "desktop-use-mcp", version: "0.1.0" });
 const outputSchema = z.object({
   ok: z.boolean(),
   data: z.record(z.string(), z.unknown()).optional(),
-  error: z.object({ code: z.string(), message: z.string() }).optional(),
+  error: z
+    .object({
+      code: z.string(),
+      message: z.string(),
+      details: z.record(z.string(), z.unknown()).optional(),
+    })
+    .optional(),
 });
 
 async function invoke(method: string, args: Record<string, unknown> = {}) {
@@ -30,6 +43,9 @@ async function invoke(method: string, args: Record<string, unknown> = {}) {
       error: {
         code: error instanceof NativeError ? error.code : "server_error",
         message: error instanceof Error ? error.message : String(error),
+        ...(error instanceof NativeError && error.details
+          ? { details: error.details }
+          : {}),
       },
     };
     return {
@@ -163,21 +179,35 @@ server.registerTool(
   {
     title: "Observe app accessibility",
     description:
-      "Read a bounded accessibility tree, element actions, frames, and window IDs. includeScreenshot validates the state around one fresh window capture and returns a PNG with matching observation and geometry; changes or truncation fail explicitly. Returns an observation valid for one mutation within 60 seconds. Secure values are redacted. Read again after every action.",
+      "Read a bounded accessibility tree, element actions, frames, and window IDs. includeBlockers adds desktop_blockers' report with this observation's button element IDs. includeScreenshot validates the state around one fresh window capture and returns a PNG with matching observation and geometry; changes or truncation fail explicitly. text: 'ocr' adds on-device OCR lines from that capture (options in ocr, see desktop_read_text) whose ids desktop_click accepts as textId. Returns an observation valid for one mutation within 60 seconds. Secure values are redacted. Read again after every action.",
     inputSchema: z.object({
       app,
       limit: z.number().int().min(1).max(2000).default(500),
       depth: z.number().int().min(1).max(30).default(14),
       includeScreenshot: z.boolean().default(false),
+      includeBlockers: z.boolean().default(false),
       windowId: z.number().int().positive().optional(),
+      text: z.enum(["none", "ocr"]).default("none"),
+      ocr: textOptionsSchema.optional(),
     }),
     outputSchema,
     annotations: readOnly,
   },
   async (args) => {
+    const { text, ocr, ...observe } = args;
     const result = await invoke(
-      args.includeScreenshot ? "observe_with_screenshot" : "observe",
-      args,
+      text === "ocr"
+        ? "read_text"
+        : args.includeScreenshot
+          ? "observe_with_screenshot"
+          : "observe",
+      text === "ocr"
+        ? {
+            ...observe,
+            ...textOptionsSchema.parse(ocr ?? {}),
+            includeObservation: true,
+          }
+        : observe,
     );
     if (
       result.isError ||
@@ -208,6 +238,13 @@ const startPlacement = z
   .describe(
     "agent_display moves each new window to a display other than the user's focus display; none leaves windows where they open.",
   );
+registerTextTools(server, { invoke, app, outputSchema, annotations: readOnly });
+registerBlockersTool(server, invoke, {
+  app,
+  outputSchema,
+  annotations: readOnly,
+});
+
 for (const [name, method, description] of [
   [
     "desktop_start_app",
@@ -254,6 +291,12 @@ server.registerTool(
         observationId,
         delivery,
         elementId: elementId.optional(),
+        textId: z
+          .string()
+          .min(1)
+          .max(64)
+          .optional()
+          .describe(textIdDescription),
         x: z.number().finite().optional(),
         y: z.number().finite().optional(),
         button: z.enum(["left", "right", "middle"]).default("left"),
@@ -263,8 +306,10 @@ server.registerTool(
       })
       .refine(
         (v) =>
-          v.elementId !== undefined || (v.x !== undefined && v.y !== undefined),
-        "Supply elementId or x and y",
+          v.elementId !== undefined ||
+          v.textId !== undefined ||
+          (v.x !== undefined && v.y !== undefined),
+        "Supply elementId, textId, or x and y",
       ),
     outputSchema,
     annotations: mutation,
@@ -383,6 +428,15 @@ server.registerTool(
   },
   (args) => invoke("act", { ...args, operation: "scroll" }),
 );
+registerAxActionTools(server, {
+  invoke,
+  outputSchema,
+  app,
+  observationId,
+  elementId,
+  mutation,
+  actionDescription,
+});
 
 server.registerTool(
   "desktop_drag",
