@@ -18,7 +18,18 @@ final class DiagnosticWindow: NSWindow {
             else if let data=try? JSONSerialization.data(withJSONObject:entry){try? (data+Data([10])).write(to:URL(fileURLWithPath:file+".mouse.jsonl"))}
         }
         if [.leftMouseDown, .leftMouseUp, .scrollWheel].contains(event.type) {
-            receivedEvents.append(["type": event.type.rawValue,"x": event.locationInWindow.x,"y": event.locationInWindow.y,"window":event.windowNumber,"active":NSApp.isActive,"keyWindow":isKeyWindow,"deltaY":event.type == .scrollWheel ? event.scrollingDeltaY : 0])
+            var entry: [String: Any] = ["type": event.type.rawValue,"x": event.locationInWindow.x,"y": event.locationInWindow.y,"window":event.windowNumber,"active":NSApp.isActive,"keyWindow":isKeyWindow,"deltaY":event.type == .scrollWheel ? event.scrollingDeltaY : 0]
+            // Scroll direction evidence: what AppKit delivered, and the raw CG point delta and
+            // "direction inverted from device" flag (field 137) it was built from.
+            if event.type == .scrollWheel, let cg = event.cgEvent {
+                entry["deltaX"] = event.scrollingDeltaX
+                entry["inverted"] = event.isDirectionInvertedFromDevice
+                entry["cgDeltaY"] = cg.getIntegerValueField(.scrollWheelEventPointDeltaAxis1)
+                entry["cgInverted"] = CGEventField(rawValue: 137).map { cg.getIntegerValueField($0) } ?? -1
+                entry["phase"] = event.phase.rawValue
+                entry["momentum"] = event.momentumPhase.rawValue
+            }
+            receivedEvents.append(entry)
             receivedEvents = Array(receivedEvents.suffix(40))
         }
         if [.keyDown, .keyUp, .flagsChanged].contains(event.type) {
@@ -138,18 +149,21 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
         scroll.frame = NSRect(x: 24, y: 24, width: 630, height: 240)
         scroll.autoresizingMask = [.minYMargin]
         scroll.hasVerticalScroller = true
+        // Wider than the area, so wheel direction is also checked left and right.
+        scroll.hasHorizontalScroller = true
         scroll.borderType = .bezelBorder
-        let document = NSTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 1800))
+        let document = NSTextView(frame: NSRect(x: 0, y: 0, width: 1400, height: 1800))
         document.isEditable = false
         document.isVerticallyResizable = true
         document.isHorizontallyResizable = false
-        document.maxSize = NSSize(width: 600, height: CGFloat.greatestFiniteMagnitude)
-        document.textContainer?.containerSize = NSSize(width: 600, height: CGFloat.greatestFiniteMagnitude)
+        document.minSize = NSSize(width: 1400, height: 1800)
+        document.maxSize = NSSize(width: 1400, height: CGFloat.greatestFiniteMagnitude)
+        document.textContainer?.containerSize = NSSize(width: 1400, height: CGFloat.greatestFiniteMagnitude)
         document.textContainer?.widthTracksTextView = true
         document.string = (1...80).map { "Fixture row \($0): scroll verification content" }.joined(separator: "\n")
         document.font = .monospacedSystemFont(ofSize: 14, weight: .regular)
         scroll.documentView = document
-        document.setFrameSize(NSSize(width: 600, height: 1800))
+        document.setFrameSize(NSSize(width: 1400, height: 1800))
         content.addSubview(scroll)
         window.makeKeyAndOrderFront(nil)
         Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in self?.record() }
@@ -172,6 +186,11 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
                 case "activate": NSApp.activate(ignoringOtherApps: true)
                 case "hide": NSApp.hide(nil)
                 case "unhide": NSApp.unhideWithoutActivation()
+                case "scroll":
+                    // Place the scroll area (document top-left coordinates) so direction tests start mid-document.
+                    scroll.contentView.scroll(to: NSPoint(x: Double(parts.dropFirst().first ?? "") ?? 0, y: Double(parts.dropFirst(2).first ?? "") ?? 0))
+                    scroll.reflectScrolledClipView(scroll.contentView)
+                case "clearevents": receivedEvents = []
                 case "focusnone": window.makeFirstResponder(nil)
                 case "focussecret": window.makeFirstResponder(secure)
                 case "focusrich": window.makeFirstResponder(rich)
@@ -203,7 +222,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
         rich.textStorage?.enumerateAttribute(.font, in: NSRange(location: 0, length: rich.textStorage?.length ?? 0)) { value, _, _ in
             if let font = value as? NSFont, font.fontDescriptor.symbolicTraits.contains(.bold) { bold = true }
         }
-        let state: [String: Any] = ["pid": Int(getpid()), "clicks": clicks, "text": field.stringValue, "slider": slider.doubleValue, "stepper": stepper.doubleValue, "scrollY": scroll.contentView.bounds.origin.y, "documentHeight":scroll.documentView?.frame.height ?? 0,"frontmost": NSApp.isActive, "events": receivedEvents, "attemptedBeeps": fixtureBeepCount() + unhandledKeyDowns, "secureLength": secure.stringValue.count, "richText": rich.string, "richHasBold": bold, "animating": animation != nil, "animationFrame": animationFrame, "secondaryWindow": secondaryWindow != nil]
+        let state: [String: Any] = ["pid": Int(getpid()), "clicks": clicks, "text": field.stringValue, "slider": slider.doubleValue, "stepper": stepper.doubleValue, "scrollY": scroll.contentView.bounds.origin.y, "scrollX": scroll.contentView.bounds.origin.x, "documentHeight":scroll.documentView?.frame.height ?? 0, "documentWidth": scroll.documentView?.frame.width ?? 0,"frontmost": NSApp.isActive, "events": receivedEvents, "attemptedBeeps": fixtureBeepCount() + unhandledKeyDowns, "secureLength": secure.stringValue.count, "richText": rich.string, "richHasBold": bold, "animating": animation != nil, "animationFrame": animationFrame, "secondaryWindow": secondaryWindow != nil]
         var recordedState = state
         recordedState["pasteMode"] = rich.pasteMode; recordedState["pasteCalls"] = rich.pasteCalls
         if let bytes = try? JSONSerialization.data(withJSONObject: recordedState, options: [.sortedKeys]), let text = String(data: bytes, encoding: .utf8), text != previous {
