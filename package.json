@@ -9,11 +9,12 @@
   },
   "scripts": {
     "build": "bun scripts/build.ts",
-    "check": "tsc --noEmit && bun scripts/check-chrome-launches.ts && biome check src scripts e2e extension package.json tsconfig.json biome.json",
+    "check": "tsc --noEmit && bun scripts/check-chrome-launches.ts && bun scripts/check-test-fixtures.ts && biome check src scripts e2e extension package.json tsconfig.json biome.json",
     "format": "biome check --write src scripts e2e extension package.json tsconfig.json biome.json",
     "e2e": "bun e2e/run.ts",
     "start": "node dist/server.js",
     "e2e:browser": "bun build e2e/browser.ts --target node --outfile build/browser-e2e.mjs --external playwright-core --external ws && node build/browser-e2e.mjs",
+    "e2e:browser-features": "bun build e2e/browser-features.ts --target node --outfile build/browser-features-e2e.mjs --external playwright-core --external ws && node build/browser-features-e2e.mjs",
     "install:browser": "bun scripts/install-browser.ts",
     "install:local": "bun scripts/install.ts && bun scripts/install-browser.ts",
     "e2e:runtime": "bun e2e/runtime.ts",
