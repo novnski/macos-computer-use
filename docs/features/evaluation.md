@@ -386,3 +386,68 @@ A real run needs approval for:
 
 Model costs assume 10 steps per task, ~6k new tokens per step and a ~16k-token fixed prefix
 (tools/list + system prompt); `bun eval/adapter.ts plan` recomputes them.
+
+## Live MacArena runner (`eval/runner.ts`)
+
+### Failure modes, written before implementation
+
+VM lifecycle
+
+1. **Shared VM capacity.** Virtualization.framework runs at most two macOS guests at once,
+   and other sessions use the Tart VMs. Preflight counts running Tart and UTM macOS VMs and
+   refuses to start an episode at two; it never stops, deletes or clones a Tart VM.
+2. **Dirty state between episodes.** Every episode runs in a fresh APFS clone of the prepared
+   base image (`utmctl clone`), which is stopped and deleted in `finally`, including after a
+   crash, timeout or cost-cap abort. A clone left over by a killed runner is recognised by its
+   `mcu-ep-` prefix and removed by the next preflight. The base image is never started for
+   an episode.
+3. **Guest not ready.** IP lookup (`utmctl ip-address`, then the host DHCP lease for the VM's
+   MAC address) and SSH readiness have deadlines; a guest that does not come up fails the
+   episode as `infrastructure` (not scored as a model failure) and is retried at most once.
+4. **Host contamination.** Upstream `pre_command`s and graders (conda, osascript, defaults)
+   run only inside a guest over SSH. The local provider exists for the mock episode and
+   refuses every upstream task; it runs only the built-in fixture tasks.
+5. **Credentials.** SSH uses a dedicated key in the runner's state directory, installed in the
+   base image once by the user; no password is stored or passed on a command line.
+
+Our server in the guest
+
+6. **Stale or mismatched build.** The prepared base records the checkout commit and worker
+   build ID it was staged from; an episode refuses to run when the host build differs, unless
+   the base is prepared again.
+7. **Missing permissions in the guest.** Preflight of each episode calls `macos_permissions`
+   through the guest server; without Accessibility and Screen Recording the episode is
+   `infrastructure`, never a model failure. TCC rows are written only in a disposable guest
+   with SIP disabled; otherwise the user grants once in the VM window before the base is saved.
+8. **Foreground-graded tasks.** 111 tasks grade the frontmost app, so the guest's foreground
+   policy is set to `always` in the base image (disposable test hardware only).
+
+Agent loop
+
+9. **Runaway cost.** A run-level cap (`--max-usd`, required) and a per-episode cap are checked
+   before every model call against the spend so far plus the worst case of that call (its
+   estimated input at the uncached price plus `max_tokens` of output). Reaching a cap stops
+   the episode (`cost_cap`) and, for the run cap, the run; spend is restored on resume.
+10. **Runaway episodes.** A step limit (model turns, default 15 as upstream), a tool-call
+    limit and a wall-clock limit end the episode as `step_limit` / `timeout`; it is still
+    graded, because the task may already be done.
+11. **Uncertain actions.** A tool error or a timed-out tool call is returned to the model as an
+    error result; the runner never replays an action itself.
+12. **Model API failures.** Refusals (`stop_reason: "refusal"`) end the episode as `refused`;
+    rate limits and server errors use the SDK's bounded retries and then fail the episode as
+    `infrastructure`. History is append-only (preserved thinking).
+13. **Wrong payload shape.** MCP tool schemas are converted to API tool definitions and
+    validated (name pattern, object schema) before the first call; images go back as image
+    blocks, text as text. The mock run writes the exact request bodies for inspection.
+
+Scoring, progress and artifacts
+
+14. **Grading semantics.** Upstream binary grading: graders with score 100, in order; the
+    first whose output contains `true` (case-insensitive) passes. A grader that fails to run
+    is recorded with its output and scores 0 for that grader; OSWorld-format tasks (Python
+    evaluators) are skipped with that reason, not scored.
+15. **Interrupted runs.** Each finished episode appends one line to `progress.jsonl`; `--resume`
+    skips finished tasks and keeps the run's spend. An episode interrupted mid-way has no line
+    and is rerun from a fresh clone.
+16. **Unverifiable results.** Every episode writes its task, transcript, tool calls with timing
+    and payload bytes, screenshots, grader commands and outputs, usage and cost.
