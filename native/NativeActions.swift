@@ -158,14 +158,24 @@ extension Worker {
         var typing: [String: Any] = ["route": used, "mode": mode]
         var mismatch: [String: Any]?
         if protect || mode == "replace" {
-            // Keyboard substitutions run while the app handles the keys; give them time to land.
-            try hold(used == "keys" ? 500 : 80)
             var expected: String?
             if mode == "replace" { expected = text }
             else if let value = beforeValue, let range = beforeRange, range.location >= 0, range.length >= 0, range.location + range.length <= (value as NSString).length {
                 expected = (value as NSString).replacingCharacters(in: NSRange(location: range.location, length: range.length), with: text)
             }
-            if let expected = expected, let actual = stringValue(element) {
+            // Keys are handled asynchronously and substitutions land while the app processes them:
+            // wait until the field stops changing (300 ms after keys, 100 ms after AX; at most 3 s).
+            try hold(used == "keys" ? 300 : 80)
+            let quiet: TimeInterval = used == "keys" ? 0.3 : 0.1
+            var last = stringValue(element)
+            var stableSince = Date()
+            let deadline = Date().addingTimeInterval(3)
+            while Date().timeIntervalSince(stableSince) < quiet, Date() < deadline {
+                try hold(50)
+                let now = stringValue(element)
+                if now != last { last = now; stableSince = Date() }
+            }
+            if let expected = expected, let actual = last {
                 typing["verified"] = actual == expected
                 if actual != expected { mismatch = Worker.difference(expected: expected, actual: actual) }
             } else {
