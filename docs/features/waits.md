@@ -280,6 +280,29 @@ worker answers, and a not-yet-arrived ID is refused on arrival); and visual sett
 trusted dirty rects (item 29). The standard native suite passed alongside:
 `artifacts/e2e-2026-10-16T13-14-04-190Z/result.json`.
 
+### Same-client requests during a wait (2026-10-17, branch input-fixes)
+
+`bun e2e/waits.ts` on the integration build plus these changes (macOS 27.0.1, Apple M3 Max,
+background only): 28 passed, 0 failed, 2 skipped (status-menu Stop/Pause, foreground-gated),
+`artifacts/waits-1792190950817/result.json`. A `macos_click` sent by the same client 200 ms into
+a `valueChanged` wait (3 s timeout):
+
+| | click reply after sending | wait | wait matched the click |
+| --- | --- | --- | --- |
+| before (`artifacts/waits-1792188063161`) | 3296–3329 ms | `wait_timeout` at ~3.5 s | no |
+| after (`artifacts/waits-1792190950817`) | 474–486 ms | matched at 676–687 ms | yes, `ax:AXValueChanged` ~110 ms after the press |
+
+The eval-bench probe agrees: click reply 3534–3535 ms from the wait's start and the wait missed it
+before (`artifacts/bench-before-input-fixes-2026-10-16T22-01-25-399Z`), 691–692 ms with the wait
+matching after (`artifacts/bench-after-input-fixes-2026-10-16T22-56-06-335Z`). With a wait pending,
+a batch of the same client ran at once (1558 ms for its 1.5 s wait step), another client's click
+during that batch was refused with `action_busy`, and the same client's next request waited for
+the batch (answered after 1151 ms), not for the wait. `turn_ended`, MCP cancellation and client
+disconnect still end a wait and release its resources; `bun run e2e:cancellation` passed with and
+without `--native` (`artifacts/cancellation-1792190998673`, `artifacts/cancellation-1792191004046`),
+and the gateway suite passed with and without `--native` (42 and 44 records,
+`artifacts/gateway-1792191265262`, `artifacts/gateway-1792191295063`).
+
 ## Limits
 
 - AppKit posts no notification for an added subview or a changed enabled state;

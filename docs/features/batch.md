@@ -364,6 +364,23 @@ calls, each a model turn of seconds, where the batch needs 2. The effect costs a
 per action at the default settle (two reads of about 20 ms for this 26-element window plus
 the quiet period); `settleMs: 0` reads at once.
 
+### Batch-step preprocessing and cancellation (2026-10-17, branch input-fixes)
+
+`bun e2e/batch.ts`: 14 passed, 0 failed, 1 skipped (Stop from the menu, foreground-gated),
+`artifacts/batch-1792191010734/result.json`. "steps run the single tools' native-action checks":
+three `target: "focused"` steps (type, key, click) named the focused AXTextField and the field
+read "Grace"; with nothing focused the batch stopped at the focused step (`no_focused_element`,
+statuses dispatched, failed, not_executed) and nothing was typed; a `move` step was refused with
+`hover_requires_foreground` before anything was sent; a 3-point drag path reached the canvas at
+its first and last points and through the middle one; an element plus `target`, a drag point
+outside the windows and points plus coordinates each refused the whole batch.
+
+Found on integration/build-out: "MCP cancellation stops a running batch" failed there too (the
+third step ran 4.2 s after the cancel), because `ConsentAwareWorker.request` dropped the
+cancellation signal. With the signal passed through, both cancellation cases pass. "a batch
+cancelled while queued never starts" now holds the connection with a batch on a second fixture
+instance: a wait no longer blocks it, and a session keeps one observation per app.
+
 ## Limits
 
 - Effects see accessibility only: pixels are never compared. Canvas-like content reports

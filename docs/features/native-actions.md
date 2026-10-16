@@ -445,6 +445,41 @@ user's frontmost app and the hardware pointer were unchanged, and the fixture's 
 domain was deleted at the end. Two foreground-only steps are listed under `unverified`.
 `bun run e2e` passed on the same build (`artifacts/e2e-2026-10-16T20-38-28-658Z`).
 
+### The default typing path and the user's input during context menus (2026-10-17)
+
+`bun e2e/native-actions.ts`: 87 of 87 checks passed,
+`artifacts/native-actions-2026-10-16T22-51-08-534Z/result.json`. The same two typing checks on the
+base build (`artifacts/native-actions-before-input-fixes-2026-10-16T22-23-27-814Z`):
+
+| case (default `type_text`, no options) | before | after |
+| --- | --- | --- |
+| insert stalled 2.5 s, after a context menu | field "shortshort", reply ok | "short", reply ok (2.8 s) |
+| insert stalled 13 s | field "latelate", reply ok | "late", `insert_uncertain` at 4.7 s; the insert landed once afterwards |
+
+Both doublings came from the same mechanism: the insert timed out, the fallback's role read
+timed out too, and keys followed the late insert. The first context menu had also lowered the
+worker-wide AX timeout to 0.5 s, which made the timeout likely; that is restored now.
+
+The fixture held its next menu for 1 s, before showing it or while tracking it, and another
+process (e2e/ExternalInput.swift) sent input to the fixture 300 ms into a call choosing "Beta":
+
+| input | held | result | what the app did with the input |
+| --- | --- | --- | --- |
+| Control (modifier) | before / during | `user_interaction_active`, menu closed by the tool, nothing chosen | nothing |
+| Escape | before | refused, closed, nothing chosen | closed the menu |
+| Down, Return | before | refused, closed, nothing chosen | chose "Alpha" (the user's choice) |
+| Down, Return | during | refused, closed, nothing chosen | nothing (the tool closed the menu first) |
+| left click on the drag pad | before | refused, closed, nothing chosen (`menuSeen: false`) | dismissed the menu before it was seen |
+| Control, list only | during | refused, no items as a success | nothing |
+
+Every result named the source (`external_process`) and event type, and no AXMenu remained.
+An earlier run chose "Beta" in the before/Control case before the monitor saw the input (the
+event reached the monitor only when the stalled app took it): the call still failed and named
+the choice (item 2 above). In one other run a plain list call was refused for input the monitor
+saw while the menu was open, with no injector running; its source was not recorded then (the
+source is reported now; the section-7 cases record such an interruption and run once more).
+The quit cases now refuse the Dock and the worker without a consent prompt.
+
 ## Not verified
 
 - **Chromium and Electron.** Substitutions, hover and context menus were not measured in
@@ -464,7 +499,8 @@ domain was deleted at the end. Two foreground-only steps are listed under `unver
 - **Quitting through a quit request.** Every fixture quit used the app's ⌘Q menu item. The
   `terminate_request` fallback for apps without a Quit item, and whether macOS asks for
   Automation consent for it, were not exercised.
-- **The user's own input during an open context menu.** Whether the user's clicks or keys
-  reach the menu while it is open (for the few hundred milliseconds the tool keeps it open)
-  was not tested: it would need hardware input.
+- **Hardware input during an open context menu.** Input from another process to the target is
+  measured above. Whether a background app's menu tracking captures hardware keys or clicks
+  meant for the user's own app was not tested: it needs hardware input, and injected HID events
+  would reach the user's frontmost app.
 - macOS releases other than this Mac's; the VMs belong to another session.
