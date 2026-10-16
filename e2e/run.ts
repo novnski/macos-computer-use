@@ -3,6 +3,14 @@ import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import {
+  assertUserFocusKept,
+  type BackgroundApp,
+  foregroundSkipReason,
+  foregroundTests,
+  frontmostApp,
+  launchInBackground,
+} from "./focus-guard.js";
 import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -52,8 +60,9 @@ const transport = new StdioClientTransport({
 });
 await client.connect(transport);
 const steps: Record<string, unknown>[] = [];
-let fixture: ReturnType<typeof Bun.spawn> | undefined;
+let fixture: BackgroundApp | undefined;
 let companion: ReturnType<typeof Bun.spawn> | undefined;
+const userFront = frontmostApp();
 const statePath = resolve(directory, "fixture-state.json");
 const fixtureCommand = (text: string) => Bun.write(`${statePath}.cmd`, text);
 async function clipboardText() {
@@ -160,19 +169,14 @@ try {
     isFrontmost: boolean;
   }[];
   restoreApp = running.find((item) => item.isFrontmost)?.bundleId;
-  fixture = Bun.spawn(
-    [
-      `${fixtureBundle}/MacOS/desktop-use-fixture`,
-      resolve(directory, "fixture-state.json"),
-    ],
-    { cwd: root, stdout: "ignore", stderr: "pipe" },
+  fixture = await launchInBackground(
+    resolve(fixtureBundle, ".."),
+    [resolve(directory, "fixture-state.json")],
+    async () => {
+      const pid = (await fixtureState()).pid;
+      return typeof pid === "number" ? pid : undefined;
+    },
   );
-  await eventually(
-    fixtureState,
-    (state) => typeof state.pid === "number",
-    "fixture started",
-  );
-  if (restoreApp) await call("desktop_activate_app", { app: restoreApp });
   // The fixture writes its state before macOS publishes its Accessibility tree.
   // Wait for the actual control, not merely the process/window appearing.
   let state = await eventually(
@@ -374,294 +378,303 @@ try {
       "background input must not move hardware pointer",
     );
   }
-  await call("desktop_activate_app", { app });
-  await eventually(
-    async () => (await call("desktop_permissions")).data,
-    (value) => value.frontmostPid === fixture?.pid,
-    "actual foreground activation",
-  );
-  await eventually(
-    fixtureState,
-    (value) => value.frontmost === true,
-    "fixture foreground",
-  );
-  state = await observe();
-  const edit = element(
-    state,
-    (item) => item.role === "AXTextField",
-    "text field",
-  );
-  assert.ok(edit.bounds);
-  await call("desktop_click", {
-    observationId: state.observationId,
-    x: edit.bounds.x + edit.bounds.width / 2,
-    y: edit.bounds.y + edit.bounds.height / 2,
-  });
-  state = await observe();
-  await call("desktop_press_key", {
-    observationId: state.observationId,
-    key: "cmd+a",
-  });
-  state = await observe();
-  await call("desktop_type_text", {
-    observationId: state.observationId,
-    text: "Typed through MCP ✓",
-  });
-  state = await eventually(
-    observe,
-    (s) =>
-      s.elements.some(
-        (item) =>
-          item.role === "AXTextField" && item.value === "Typed through MCP ✓",
-      ),
-    "typed text readback",
-  );
-  await call("js", {
-    code: `var app = await cua.getApp(${JSON.stringify(app)});`,
-  });
-  const persistent = await call("js", { code: "nodeRepl.write(typeof app);" });
-  assert.ok(
-    persistent.result.content.some(
-      (item) => item.type === "text" && item.text === "object",
-    ),
-    "persistent cua app binding",
-  );
-  await call("js", {
-    code: String.raw`var tree = await app.getAXState({emit:false,disableDiffing:true}); var fieldIndex = Number(tree.match(/\[(\d+)\] AXTextField/)[1]); await app.selectText(fieldIndex,"Typed through MCP ✓"); await app.typeText("Unicode 123456789012😀 boundary"); await app.getAXState();`,
-  });
-  state = await eventually(
-    observe,
-    (s) =>
-      s.elements.some(
-        (item) =>
-          item.role === "AXTextField" &&
-          item.value === "Unicode 123456789012😀 boundary",
-      ),
-    "JS selection and surrogate-safe typing",
-  );
-  await call("js", { code: 'await app.pressKey("super+a");' });
-  await call("js", {
-    code: 'await app.paste("Pasted through compatible cua"); await app.getAXState();',
-  });
-  state = await eventually(
-    observe,
-    (s) =>
-      s.elements.some(
-        (item) =>
-          item.role === "AXTextField" &&
-          item.value === "Pasted through compatible cua",
-      ),
-    "JS paste readback",
-  );
-  // Formatted paste in front keeps its styles, restores the clipboard, and still works after the
-  // background input above (synthetic activation once broke the app's own shortcuts).
-  const clipboardBefore = await clipboardText();
-  await fixtureCommand("focusrich");
-  await Bun.sleep(300);
-  await call("js", {
-    code: 'await app.paste("**E2E bold** text", {format:"md"});',
-  });
-  await eventually(
-    fixtureState,
-    (value) =>
-      String(value.richText).includes("E2E bold") && value.richHasBold === true,
-    "foreground formatted paste keeps bold",
-  );
-  assert.equal(await clipboardText(), clipboardBefore, "clipboard restored");
-  assert.equal(
-    (await call("desktop_permissions")).data.modifierFlags,
-    0,
-    "no synthetic modifier left latched in the session",
-  );
-  const imageInfo = await call("js", {
-    code: "var shot = await app.getScreenshot({emit:false}); nodeRepl.write(JSON.stringify({width:Buffer.from(shot).readUInt32BE(16),height:Buffer.from(shot).readUInt32BE(20)}));",
-  });
-  const imageText = imageInfo.result.content.find(
-    (item) => item.type === "text",
-  );
-  assert.ok(imageText?.type === "text");
-  const dimensions = JSON.parse(imageText.text) as {
-    width: number;
-    height: number;
-  };
-  const currentWindow = (
-    state.windows[0] as unknown as {
-      bounds: { X: number; Y: number; Width: number; Height: number };
-    }
-  ).bounds;
-  const increment = element(
-    state,
-    (item) => item.role === "AXButton" && item.title === "Increment",
-    "increment button",
-  );
-  assert.ok(increment.bounds);
-  const pixelX =
-    ((increment.bounds.x + increment.bounds.width / 2 - currentWindow.X) *
-      dimensions.width) /
-    currentWindow.Width;
-  const pixelY =
-    ((increment.bounds.y + increment.bounds.height / 2 - currentWindow.Y) *
-      dimensions.height) /
-    currentWindow.Height;
-  await call("js", {
-    code: `await app.click([${pixelX},${pixelY}],{durationMs:120}); await app.getAXState();`,
-  });
-  await eventually(
-    fixtureState,
-    (value) => value.clicks === 2,
-    "screenshot-coordinate timed click",
-  );
-  await call("js", {
-    code: `await app.click(${Number(increment.elementId)},{key:"shift"}); await app.getAXState();`,
-  });
-  await eventually(
-    fixtureState,
-    (value) => value.clicks === 3,
-    "held-modifier click",
-  );
-  state = await observe();
-  const stepper = element(
-    state,
-    (item) =>
-      item.description === "Fixture stepper" &&
-      item.actions.includes("AXIncrement"),
-    "stepper",
-  );
-  await call("desktop_secondary_action", {
-    observationId: state.observationId,
-    elementId: stepper.elementId,
-    action: "AXIncrement",
-  });
-  await eventually(
-    fixtureState,
-    (value) => value.stepper === 1,
-    "secondary AX action",
-  );
-  state = await observe();
-  const slider = element(state, (item) => item.role === "AXSlider", "slider");
-  assert.ok(slider.bounds);
-  await call("desktop_drag", {
-    observationId: state.observationId,
-    x: slider.bounds.x + slider.bounds.width * 0.25,
-    y: slider.bounds.y + slider.bounds.height / 2,
-    to_x: slider.bounds.x + slider.bounds.width * 0.7,
-    to_y: slider.bounds.y + slider.bounds.height / 2,
-  });
-  await eventually(
-    fixtureState,
-    (value) => typeof value.slider === "number" && value.slider > 50,
-    "drag readback",
-  );
-  state = await observe();
-  const scrollArea = element(
-    state,
-    (item) =>
-      item.role === "AXScrollArea" &&
-      item.description !== "Fixture rich text area",
-    "scroll area",
-  );
-  await call("desktop_scroll", {
-    observationId: state.observationId,
-    elementId: scrollArea.elementId,
-    direction: "down",
-    amount: 300,
-  });
-  await eventually(
-    fixtureState,
-    (value) => typeof value.scrollY === "number" && value.scrollY > 0,
-    "scroll readback",
-  );
-  steps.push({
-    scrollDistance: {
-      requested: 300,
-      scrolled: (await fixtureState()).scrollY,
-    },
-  });
-  state = await observe();
-  const feedback = (await call("desktop_feedback")).data;
-  assert.equal(feedback.realPointerWarping, false);
-  assert.equal(
-    feedback.cursorVisible,
-    true,
-    "virtual cursor remains visible after input",
-  );
-  if (typeof feedback.cursorWindowId === "number") {
-    const capture = Bun.spawn(
-      [
-        "/usr/sbin/screencapture",
-        "-x",
-        "-o",
-        "-l",
-        String(feedback.cursorWindowId),
-        resolve(directory, "virtual-cursor.png"),
-      ],
-      { stdout: "ignore", stderr: "pipe" },
+  if (!foregroundTests) steps.push({ foregroundSteps: foregroundSkipReason });
+  else {
+    await call("desktop_activate_app", { app });
+    await eventually(
+      async () => (await call("desktop_permissions")).data,
+      (value) => value.frontmostPid === fixture?.pid,
+      "actual foreground activation",
     );
-    assert.equal(await capture.exited, 0, "virtual cursor capture");
-  }
-  await fixtureCommand("resize 760 600");
-  await Bun.sleep(800);
-  state = await observe();
-  const resizedWindow = state.windows[0];
-  const resizedCapture = await call("desktop_screenshot", {
-    app,
-    windowId: resizedWindow.windowId,
-  });
-  const resizedImage = resizedCapture.result.content.find(
-    (item) => item.type === "image",
-  );
-  assert.ok(resizedImage?.type === "image");
-  const resizedPng = Buffer.from(resizedImage.data, "base64");
-  const scale = dimensions.width / currentWindow.Width;
-  assert.deepEqual(
-    [resizedPng.readUInt32BE(16), resizedPng.readUInt32BE(20)],
-    [
-      Math.round(resizedWindow.bounds.Width * scale),
-      Math.round(resizedWindow.bounds.Height * scale),
-    ],
-    "screenshot follows the resized window",
-  );
-  await Bun.write(resolve(directory, "fixture-resized.png"), resizedPng);
-  await call("js_reset");
-  const reset = await call("js", { code: "nodeRepl.write(typeof app);" });
-  assert.ok(
-    reset.result.content.some(
-      (item) => item.type === "text" && item.text === "undefined",
-    ),
-    "reset discards bindings",
-  );
-  await call("turn_ended", { hook_event_name: "Stop" });
-  const ended = (await call("desktop_feedback")).data;
-  assert.equal(ended.cursorVisible, false, "turn cleanup hides cursor");
-  assert.ok(
-    ended.statusItemVisible === false || Number(ended.activeSessions) > 0,
-    "menu-bar item hides when no task is active",
-  );
-  await call(
-    "desktop_observe",
-    { app: "dev.novnski.nonexistent" },
-    "app_not_running",
-  );
-  state = await observe();
-  await call(
-    "desktop_click",
-    { observationId: state.observationId, elementId: "999999" },
-    "unknown_element",
-  );
-  if (permissions.screenRecording) {
-    const capture = await call("desktop_screenshot", {
-      app,
-      windowId: state.windows[0].windowId,
+    await eventually(
+      fixtureState,
+      (value) => value.frontmost === true,
+      "fixture foreground",
+    );
+    state = await observe();
+    const edit = element(
+      state,
+      (item) => item.role === "AXTextField",
+      "text field",
+    );
+    assert.ok(edit.bounds);
+    await call("desktop_click", {
+      observationId: state.observationId,
+      x: edit.bounds.x + edit.bounds.width / 2,
+      y: edit.bounds.y + edit.bounds.height / 2,
     });
-    const image = capture.result.content.find((item) => item.type === "image");
-    assert.ok(image && image.type === "image");
-    await Bun.write(
-      resolve(directory, "fixture.png"),
-      Buffer.from(image.data, "base64"),
+    state = await observe();
+    await call("desktop_press_key", {
+      observationId: state.observationId,
+      key: "cmd+a",
+    });
+    state = await observe();
+    await call("desktop_type_text", {
+      observationId: state.observationId,
+      text: "Typed through MCP ✓",
+    });
+    state = await eventually(
+      observe,
+      (s) =>
+        s.elements.some(
+          (item) =>
+            item.role === "AXTextField" && item.value === "Typed through MCP ✓",
+        ),
+      "typed text readback",
     );
+    await call("js", {
+      code: `var app = await cua.getApp(${JSON.stringify(app)});`,
+    });
+    const persistent = await call("js", {
+      code: "nodeRepl.write(typeof app);",
+    });
+    assert.ok(
+      persistent.result.content.some(
+        (item) => item.type === "text" && item.text === "object",
+      ),
+      "persistent cua app binding",
+    );
+    await call("js", {
+      code: String.raw`var tree = await app.getAXState({emit:false,disableDiffing:true}); var fieldIndex = Number(tree.match(/\[(\d+)\] AXTextField/)[1]); await app.selectText(fieldIndex,"Typed through MCP ✓"); await app.typeText("Unicode 123456789012😀 boundary"); await app.getAXState();`,
+    });
+    state = await eventually(
+      observe,
+      (s) =>
+        s.elements.some(
+          (item) =>
+            item.role === "AXTextField" &&
+            item.value === "Unicode 123456789012😀 boundary",
+        ),
+      "JS selection and surrogate-safe typing",
+    );
+    await call("js", { code: 'await app.pressKey("super+a");' });
+    await call("js", {
+      code: 'await app.paste("Pasted through compatible cua"); await app.getAXState();',
+    });
+    state = await eventually(
+      observe,
+      (s) =>
+        s.elements.some(
+          (item) =>
+            item.role === "AXTextField" &&
+            item.value === "Pasted through compatible cua",
+        ),
+      "JS paste readback",
+    );
+    // Formatted paste in front keeps its styles, restores the clipboard, and still works after the
+    // background input above (synthetic activation once broke the app's own shortcuts).
+    const clipboardBefore = await clipboardText();
+    await fixtureCommand("focusrich");
+    await Bun.sleep(300);
+    await call("js", {
+      code: 'await app.paste("**E2E bold** text", {format:"md"});',
+    });
+    await eventually(
+      fixtureState,
+      (value) =>
+        String(value.richText).includes("E2E bold") &&
+        value.richHasBold === true,
+      "foreground formatted paste keeps bold",
+    );
+    assert.equal(await clipboardText(), clipboardBefore, "clipboard restored");
+    assert.equal(
+      (await call("desktop_permissions")).data.modifierFlags,
+      0,
+      "no synthetic modifier left latched in the session",
+    );
+    const imageInfo = await call("js", {
+      code: "var shot = await app.getScreenshot({emit:false}); nodeRepl.write(JSON.stringify({width:Buffer.from(shot).readUInt32BE(16),height:Buffer.from(shot).readUInt32BE(20)}));",
+    });
+    const imageText = imageInfo.result.content.find(
+      (item) => item.type === "text",
+    );
+    assert.ok(imageText?.type === "text");
+    const dimensions = JSON.parse(imageText.text) as {
+      width: number;
+      height: number;
+    };
+    const currentWindow = (
+      state.windows[0] as unknown as {
+        bounds: { X: number; Y: number; Width: number; Height: number };
+      }
+    ).bounds;
+    const increment = element(
+      state,
+      (item) => item.role === "AXButton" && item.title === "Increment",
+      "increment button",
+    );
+    assert.ok(increment.bounds);
+    const pixelX =
+      ((increment.bounds.x + increment.bounds.width / 2 - currentWindow.X) *
+        dimensions.width) /
+      currentWindow.Width;
+    const pixelY =
+      ((increment.bounds.y + increment.bounds.height / 2 - currentWindow.Y) *
+        dimensions.height) /
+      currentWindow.Height;
+    await call("js", {
+      code: `await app.click([${pixelX},${pixelY}],{durationMs:120}); await app.getAXState();`,
+    });
+    await eventually(
+      fixtureState,
+      (value) => value.clicks === 2,
+      "screenshot-coordinate timed click",
+    );
+    await call("js", {
+      code: `await app.click(${Number(increment.elementId)},{key:"shift"}); await app.getAXState();`,
+    });
+    await eventually(
+      fixtureState,
+      (value) => value.clicks === 3,
+      "held-modifier click",
+    );
+    state = await observe();
+    const stepper = element(
+      state,
+      (item) =>
+        item.description === "Fixture stepper" &&
+        item.actions.includes("AXIncrement"),
+      "stepper",
+    );
+    await call("desktop_secondary_action", {
+      observationId: state.observationId,
+      elementId: stepper.elementId,
+      action: "AXIncrement",
+    });
+    await eventually(
+      fixtureState,
+      (value) => value.stepper === 1,
+      "secondary AX action",
+    );
+    state = await observe();
+    const slider = element(state, (item) => item.role === "AXSlider", "slider");
+    assert.ok(slider.bounds);
+    await call("desktop_drag", {
+      observationId: state.observationId,
+      x: slider.bounds.x + slider.bounds.width * 0.25,
+      y: slider.bounds.y + slider.bounds.height / 2,
+      to_x: slider.bounds.x + slider.bounds.width * 0.7,
+      to_y: slider.bounds.y + slider.bounds.height / 2,
+    });
+    await eventually(
+      fixtureState,
+      (value) => typeof value.slider === "number" && value.slider > 50,
+      "drag readback",
+    );
+    state = await observe();
+    const scrollArea = element(
+      state,
+      (item) =>
+        item.role === "AXScrollArea" &&
+        item.description !== "Fixture rich text area",
+      "scroll area",
+    );
+    await call("desktop_scroll", {
+      observationId: state.observationId,
+      elementId: scrollArea.elementId,
+      direction: "down",
+      amount: 300,
+    });
+    await eventually(
+      fixtureState,
+      (value) => typeof value.scrollY === "number" && value.scrollY > 0,
+      "scroll readback",
+    );
+    steps.push({
+      scrollDistance: {
+        requested: 300,
+        scrolled: (await fixtureState()).scrollY,
+      },
+    });
+    state = await observe();
+    const feedback = (await call("desktop_feedback")).data;
+    assert.equal(feedback.realPointerWarping, false);
+    assert.equal(
+      feedback.cursorVisible,
+      true,
+      "virtual cursor remains visible after input",
+    );
+    if (typeof feedback.cursorWindowId === "number") {
+      const capture = Bun.spawn(
+        [
+          "/usr/sbin/screencapture",
+          "-x",
+          "-o",
+          "-l",
+          String(feedback.cursorWindowId),
+          resolve(directory, "virtual-cursor.png"),
+        ],
+        { stdout: "ignore", stderr: "pipe" },
+      );
+      assert.equal(await capture.exited, 0, "virtual cursor capture");
+    }
+    await fixtureCommand("resize 760 600");
+    await Bun.sleep(800);
+    state = await observe();
+    const resizedWindow = state.windows[0];
+    const resizedCapture = await call("desktop_screenshot", {
+      app,
+      windowId: resizedWindow.windowId,
+    });
+    const resizedImage = resizedCapture.result.content.find(
+      (item) => item.type === "image",
+    );
+    assert.ok(resizedImage?.type === "image");
+    const resizedPng = Buffer.from(resizedImage.data, "base64");
+    const scale = dimensions.width / currentWindow.Width;
+    assert.deepEqual(
+      [resizedPng.readUInt32BE(16), resizedPng.readUInt32BE(20)],
+      [
+        Math.round(resizedWindow.bounds.Width * scale),
+        Math.round(resizedWindow.bounds.Height * scale),
+      ],
+      "screenshot follows the resized window",
+    );
+    await Bun.write(resolve(directory, "fixture-resized.png"), resizedPng);
+    await call("js_reset");
+    const reset = await call("js", { code: "nodeRepl.write(typeof app);" });
+    assert.ok(
+      reset.result.content.some(
+        (item) => item.type === "text" && item.text === "undefined",
+      ),
+      "reset discards bindings",
+    );
+    await call("turn_ended", { hook_event_name: "Stop" });
+    const ended = (await call("desktop_feedback")).data;
+    assert.equal(ended.cursorVisible, false, "turn cleanup hides cursor");
+    assert.ok(
+      ended.statusItemVisible === false || Number(ended.activeSessions) > 0,
+      "menu-bar item hides when no task is active",
+    );
+    await call(
+      "desktop_observe",
+      { app: "dev.novnski.nonexistent" },
+      "app_not_running",
+    );
+    state = await observe();
+    await call(
+      "desktop_click",
+      { observationId: state.observationId, elementId: "999999" },
+      "unknown_element",
+    );
+    if (permissions.screenRecording) {
+      const capture = await call("desktop_screenshot", {
+        app,
+        windowId: state.windows[0].windowId,
+      });
+      const image = capture.result.content.find(
+        (item) => item.type === "image",
+      );
+      assert.ok(image && image.type === "image");
+      await Bun.write(
+        resolve(directory, "fixture.png"),
+        Buffer.from(image.data, "base64"),
+      );
+    }
   }
   // The user works in a full-screen app on its own Space; the fixture stays on the desktop Space.
-  if (process.env.DESKTOP_USE_E2E_SKIP_SPACES !== "1") {
+  if (!foregroundTests) steps.push({ fullScreenSpace: foregroundSkipReason });
+  else if (process.env.DESKTOP_USE_E2E_SKIP_SPACES !== "1") {
     const companionState = resolve(directory, "companion-state.json");
     companion = Bun.spawn(
       [`${fixtureBundle}/MacOS/desktop-use-fixture`, companionState],
@@ -725,13 +738,14 @@ try {
     0,
     "input must not trigger an AppKit alert beep",
   );
+  steps.push({ userFocus: assertUserFocusKept(userFront, "native E2E") });
   outcome = "passed";
 } catch (error) {
   failure = error instanceof Error ? error.stack : String(error);
   console.error(failure);
   process.exitCode = 1;
 } finally {
-  if (restoreApp)
+  if (foregroundTests && restoreApp)
     await call("desktop_activate_app", { app: restoreApp }).catch(() => {});
   companion?.kill();
   fixture?.kill();
