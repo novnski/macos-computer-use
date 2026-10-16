@@ -201,3 +201,96 @@ detector, cua-perception) is used or needed.
     estimated tokens next to a plain screenshot of the same window.
 </content>
 </invoke>
+
+## Interfaces
+
+### Why options, not a new tool
+
+Marks are an option of `macos_observe` (`marks: true | {…}`) and a `cua` method, not a new MCP
+tool. They need exactly what `macos_observe({includeScreenshot})` already does: the validated
+paired read (AX tree, window geometry and input generation checked around one capture), the
+observation id that actions consume, the image options and the per-client result shaping. A
+separate tool would duplicate that contract, add ~1 KB of schema to every client's catalog and
+another entry to the tool profiles, consent, feedback and timeline method lists. As an option of
+the native `observe_with_screenshot` method, marks inherit its consent class ("capture its
+window"), feedback, focus-guard classification (a read) and activity timeline handling unchanged.
+`macos_read_text` stays text-only: it returns no image by default, while marks are mostly useful
+with the numbered image.
+
+### MCP
+
+- `macos_observe({app, windowId?, marks: true | {maxMarks?, minSize?, sources?, annotate?,
+  level?, timeoutMs?}, image?, format?, filter?})` returns the usual observation plus:
+  - `screenshot`: the window image with numbered boxes (`annotated: true`), as an image block,
+    sized by `image` (default 1568 px long edge, 1.15 MP, PNG). Omitted with `annotate: false`.
+  - `marks`: `count`, `total`, `truncated`, `coordinateSpace: "screen-points"`, `capture`
+    (`windowId`, window `bounds`, capture `pixelWidth`/`pixelHeight`, returned
+    `imageWidth`/`imageHeight`), `sources` (marks per source: `ax`, `text`, `rect`, `contour`,
+    `region`), `textLevel` (`accurate` or `fast`, with `textLevelReason` when it fell back),
+    `blankCapture`, `maskedSecureFields`, `possibleDistraction` (failure mode 41), `timings`
+    and `items[]`: `{id: "m3", kind, label?, near?, bounds, sources[], elementId?, confidence?}`.
+    `kind` is a hint: AX-derived (`button`, `checkbox`, `field`, `link`, `tab`, `popup`…), or
+    `button`/`field` for a shape with text, `icon` for a shape without, `text` for text alone.
+  - `axQuality` refined by the marks (`routeBasis: "marks"`, `marksWhereAXIsBlind`).
+  - Text form: one line per mark, `[m3] button "Approve" @24,560 140x40 contour+rect+text`, after
+    the usual tree. Image badge `n` is mark `m<n>`.
+- `macos_click({observationId, markId})`: `markId` is `"m3"` or `3`. AX-backed marks click their
+  element (AXPress when it has one); other marks click the centre of their visible part through
+  the normal background coordinate route. The worker also accepts `markId` for native
+  `scroll`, `move` (hover) and `context_menu` requests.
+- Every observation (`macos_observe`, `macos_find`, `macos_wait`'s observation, paired captures,
+  `macos_read_text`) has `axQuality: {level, route, nodes, interactive, labeled, text, coverage,
+  opaque, reason, opaqueBounds?, truncated?}`; the text form shows it on one line:
+  `axQuality empty → marks (use macos_observe marks (or text 'ocr')): 0/0 labeled controls, …`.
+- `macos_blockers({app})` and observations add `distractions[]` when there are any:
+  `{kind: "foreign_window" | "in_app_window" | "in_content_overlay", ownerName, ownerBundleId,
+  ownerPid, windowId | elementId, title, text, buttons, buttonElementIds?, bounds,
+  systemLookalike, appearedAfterLastAction, flaggedEarlier?, overlapsTarget?, note}`. They never
+  change `blocked` and never refuse input.
+- Chromium-family observations add `webAccessibility: {manualAccessibility: "accepted" |
+  "refused (AXError n)", enhancedUserInterface?, firstRequestedAt}`.
+
+### JavaScript (`cua`)
+
+`await app.getMarks({emit?, windowId?, maxMarks?, minSize?, sources?, annotate?, level?,
+...image})` emits the numbered image and the list, and returns `{windowId, coordinateSpace:
+"screenshot-pixels", marks: [{id, kind, label?, near?, bounds: [x, y, w, h], center: [x, y],
+sources, elementIndex?}], truncated, textLevel, axQuality, distractions?, possibleDistraction?,
+timings}`. It sets the app's screenshot pixel space like `getScreenshot()`, so `click("m3")`,
+`click([x, y])` and `zoom()` all use the numbered image's pixels; AX-backed marks click through
+their element index. A later screenshot or text read replaces the marks.
+
+## Design notes
+
+- **One capture.** `observeMarks` calls the shared `observeWithScreenshot` with a frame
+  callback, like OCR: no second capture, and every paired-read refusal applies.
+- **Detectors.** Text: `VNRecognizeTextRequest` (accurate, language detection on). Shapes:
+  `VNDetectRectanglesRequest` (any aspect ratio, unlimited results), `VNDetectContoursRequest` on
+  the capture (dark on light, contrast 2) and on a one-pixel-per-point map of difference from the
+  window's dominant colour, which traces light grey tiles and mid-tone (orange, green) controls
+  that the plain threshold misses. Contours are read to depth 2 (controls on panels). Text and
+  shapes run concurrently on background queues.
+- **Fusion** (window points): AX controls first; shapes are clipped, glyph contours inside text
+  lines and rectangles that are mostly text are dropped, duplicates merge (IoU ≥ 0.6, or a loose
+  rectangle around a tight contour with the same centre), containers (two or more inner shapes,
+  three or more text lines) give way to their children, a thin track gives way to its knob; text
+  inside a shape becomes its label; leading or trailing symbol tokens ("•", a lone "O") that OCR
+  read from a drawn radio button or arrow are split off so the control keeps its own mark; text
+  that AX already exposes gets no mark. Reading order: rows by centre, then left to right.
+- **Cold accurate model.** `auto` (default) uses accurate when its model is ready in this worker
+  process; otherwise it gives a first accurate request 2.5 s and then uses a concurrent fast
+  result, leaving the accurate request running so the next capture is accurate. In a VM, where
+  accurate recognition fails at once, later captures go straight to fast.
+- **Image.** Boxes and badges are drawn after scaling at the returned resolution (badge font
+  11–18 px, line ≥ 2 px, eight-colour palette, badge outside the top-left corner when it fits,
+  other corners when badges would overlap). `macos_zoom` keeps the clean full-density capture.
+- **Ids.** Marks are numbered per capture (`m1`… in reading order) and live only as long as their
+  observation (60 s, single use, same session); unlike OCR text ids they are not content-derived,
+  because shapes have no stable text.
+- **AX quality** is computed from the rows `observe()` already read, in one pass with a 24 × 24
+  coverage grid; it costs no extra AX calls.
+- **Distractions.** A per-session baseline of on-screen window ids is recorded when every action
+  starts (`act`, so batch steps too); the first observation of an app is the baseline before any
+  action. Foreign windows are read with the blockers' bounded AX summary (static text and button
+  titles, no field values). In-app windows are checked only when dialog-like (borderless,
+  dialog or floating subrole), web overlays only under `AXWebArea`.

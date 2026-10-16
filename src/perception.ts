@@ -566,6 +566,10 @@ export function registerPerceptionTools(
             return `${elementLine(element, 0)}${where ? ` in ${where}` : ""}`;
           }),
           ...statusLines(observed),
+          ...(observed.distractions
+            ? distractionLines(observed.distractions)
+            : []),
+          ...(observed.axQuality ? [axQualityLine(observed.axQuality)] : []),
         ];
         text = lines.join("\n");
       }
