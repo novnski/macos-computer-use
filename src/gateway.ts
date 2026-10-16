@@ -50,6 +50,8 @@ type Interim =
 type CallChannel = {
   elicit(params: Record<string, unknown>): Promise<Record<string, unknown>>;
   progress(value: { progress: number; message?: string }): void;
+  /** Aborted when the requesting client disconnects: cancels a running call (MCP cancellation). */
+  signal?: AbortSignal;
 };
 type Reply = { ok: true; data: unknown } | { ok: false; error: string };
 const message = (error: unknown) =>
@@ -422,6 +424,8 @@ async function daemon() {
           { name: packet.name as string, arguments: packet.args ?? {} },
           {
             timeout: Math.min(timeout, 2 ** 31 - 1),
+            // A client that went away cancels the running call; it is never replayed.
+            signal: channel?.signal,
             // A consent prompt sends progress while it waits for the user.
             resetTimeoutOnProgress: true,
             onprogress: (progress) => channel?.progress(progress),
@@ -445,6 +449,9 @@ async function daemon() {
     let packet: Packet | undefined;
     let nextElicit = 0;
     const answers = new Map<number, (value: Record<string, unknown>) => void>();
+    // Closing after the answer was sent aborts a call that already finished, which is a no-op.
+    const disconnected = new AbortController();
+    socket.once("close", () => disconnected.abort());
     const send = (value: Interim) => {
       if (!socket.destroyed) socket.write(`${JSON.stringify(value)}\n`);
     };
@@ -461,6 +468,7 @@ async function daemon() {
         send({
           progress: { progress: value.progress, message: value.message },
         }),
+      signal: disconnected.signal,
     };
     lines(socket, (raw) => {
       if (packet) {

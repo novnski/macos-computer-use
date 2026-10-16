@@ -29,7 +29,10 @@ final class ConsentApps: NSObject, NSWindowDelegate {
         if activate {
             NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
-        } else { window.orderFrontRegardless() }
+        } else {
+            Consent.hideFromScreenInTests(window)
+            window.orderFrontRegardless()
+        }
     }
 
     private func build() {
