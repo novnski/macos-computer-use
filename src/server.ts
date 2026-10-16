@@ -14,10 +14,13 @@ import {
 } from "./ocr.js";
 import { CuaRepl } from "./repl.js";
 import { registerSystemUITools } from "./system-ui.js";
+import { registerTeachTool } from "./teach.js";
 import { registerTopologyTools } from "./topology-tools.js";
-import { registerWaitTool, WaitAwareWorker } from "./waits.js";
+import { registerWaitTool } from "./waits.js";
+import { registerWorkflowTool, WorkflowWorker } from "./workflows.js";
 
-const worker = new WaitAwareWorker();
+// Records native calls while a workflow recording runs (src/workflows.ts); otherwise the waits worker.
+const worker = new WorkflowWorker();
 const runtime = new CuaRepl(worker);
 const server = new McpServer({ name: "macos-computer-use", version: "0.1.0" });
 const outputSchema = z.object({
@@ -524,6 +527,8 @@ registerTopologyTools(server, invoke, {
   mutation,
 });
 registerLeaseVideoTools(server, invoke);
+registerWorkflowTool(server, worker);
+registerTeachTool(server, (method, args) => worker.request(method, args));
 
 server.server.onclose = () => {
   // End the browser task before the runtime (and its CDP connections) goes away, so the

@@ -5,7 +5,9 @@ import AppKit
 /// workers on private sockets) are covered without remembering to call feedback.begin.
 enum MandatoryFeedback {
     /// Reads and lifecycle calls that touch no app: status, inventory, the setup window itself.
-    static let passive: Set<String> = ["permissions", "capabilities", "feedback", "shutdown_if_idle", "turn_ended", "list_apps", "request_permissions"]
+    static let passive: Set<String> = ["permissions", "capabilities", "feedback", "shutdown_if_idle", "turn_ended", "list_apps", "request_permissions",
+        // Teach and demonstration polls only read the worker's own overlay (native/Teach.swift).
+        "teach_poll", "teach_close", "demonstration_poll", "demonstration_stop"]
     /// Methods that open their own feedback frame, with the precise app and operation, before they
     /// act. They are not wrapped again: the focus guard classifies a frame's operation as a read or
     /// an action, and an extra frame would turn their reads ("observing", "reading text"…) into
@@ -13,7 +15,7 @@ enum MandatoryFeedback {
     static let selfReporting: Set<String> = ["observe", "observe_with_screenshot", "act", "screenshot", "browser_activity", "activate_app", "start_app", "menu", "blockers", "read_text"]
     /// Wrapped calls that only read. Their frames use a read operation so the focus guard never
     /// treats them as the agent acting on an app (which would let it undo the user's own switch).
-    static let readMethods: Set<String> = ["notifications", "dock_items"]
+    static let readMethods: Set<String> = ["notifications", "dock_items", "workflow_describe", "workflow_resolve", "teach_show", "demonstration_start"]
     static func operation(_ method: String, _ input: [String: Any]) -> String {
         if readMethods.contains(method) { return FocusGuard.readingOperation }
         if method == "menu_extras", (input["operation"] as? String ?? "list") == "list" { return FocusGuard.readingOperation }

@@ -118,6 +118,7 @@ final class Worker {
         AgentDesk.shared.sessionEnded(sessionID)
         FocusGuard.shared.sessionEnded(sessionID)
         SystemUI.forget(session: sessionID)
+        Teach.sessionEnded(sessionID); Demonstrations.sessionEnded(sessionID)
     }
     func dispose() { endSession(); feedback.unregisterStop(sessionID) }
     let maxAge: TimeInterval = 60
@@ -1126,6 +1127,10 @@ final class Worker {
             return started
         case "agent_desk": return try AgentDesk.shared.handle(input, worker: self)
         case "focus_guard": return try FocusGuard.shared.handle(input, worker: self)
+        case "workflow_describe": return try workflowDescribe(input)
+        case "workflow_resolve": return try workflowResolve(input)
+        case let method where method.hasPrefix("teach_"): return try Teach.handle(method, input, worker: self)
+        case let method where method.hasPrefix("demonstration_"): return try Demonstrations.handle(method, input, worker: self)
         default: try fail("unknown_method", "Unknown native method")
         }
     }
