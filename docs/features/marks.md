@@ -189,15 +189,21 @@ detector, cua-perception) is used or needed.
     re-signed ad hoc. The Electron binary comes from the `electron` dev dependency (or the
     matching zip in Electron's own download cache); the suite never downloads at run time and
     reports `blocked` when no binary is available.
+51. **Electron reads the login keychain.** Electron is Chromium: without
+    `--use-mock-keychain --password-store=basic` it reads "Chromium Safe Storage" and macOS asks
+    the user for their keychain password. The suite passes both flags on the launch command line,
+    the fixture also appends them as switches, its user data lives in the run's artifact
+    directory, it never calls `safeStorage`, and `scripts/check-chrome-launches.ts` (in
+    `bun run check`) treats Electron launches like Chrome's.
 
 ### Measurement
 
-51. **Accuracy without ground truth.** The canvas fixture draws its controls and reports their
+52. **Accuracy without ground truth.** The canvas fixture draws its controls and reports their
     frames out of band (a state file), with no AX children. Accuracy is the fraction of drawn
     controls with exactly one mark whose centre lies inside the control and whose click the
     fixture registers on that control. False marks (centre on no control and no text) are
     counted separately.
-52. **Size without a baseline.** Record content bytes, image bytes and pixels, mark-list bytes and
+53. **Size without a baseline.** Record content bytes, image bytes and pixels, mark-list bytes and
     estimated tokens next to a plain screenshot of the same window.
 </content>
 </invoke>
