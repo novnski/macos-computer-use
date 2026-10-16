@@ -256,7 +256,7 @@ enum Render {
         host.frame = NSRect(origin: .zero, size: size)
         window.contentView = host
         pump(0.15)
-        let image = capture(host)
+        let image = two(pass: window, state: state, capture: { host }, size: size)
         window.contentView = nil
         return image
     }

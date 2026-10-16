@@ -114,4 +114,6 @@ if (!only.length || rest.length) {
   ]);
 }
 if (wantsIcons) await run([`${bin}/design-render`, "--out", out, "--generation", "tahoe", "--only", "1-sheet"]);
+// Contact sheets last: they read the renders of both generations.
+await run([`${bin}/design-render`, "--out", out, "--generation", "tahoe", "--only", "9-sheets"]);
 void onlyArgs;
