@@ -543,7 +543,10 @@ try {
         "front fixture is frontmost again",
       );
     }
-    const others = snapshot().windows.filter((w) => !ownPids().has(w.pid));
+    // Window Server's own windows (the menu bar backdrop) follow Space transitions; not an app's.
+    const appWindow = (w: { pid: number; owner?: string }) =>
+      !ownPids().has(w.pid) && w.owner !== "Window Server";
+    const others = snapshot().windows.filter(appWindow);
     const started = Date.now();
     const result = await body();
     const after = await call("desktop_permissions");
@@ -603,8 +606,7 @@ try {
       );
     // A Space transition (full screen) slides the departing Space's windows while it animates;
     // CGWindowList reports those transient positions. Compare once the window server is still.
-    const othersNow = () =>
-      snapshot().windows.filter((w) => !ownPids().has(w.pid));
+    const othersNow = () => snapshot().windows.filter(appWindow);
     let latest = othersNow();
     for (let i = 0; i < 40; i++) {
       await Bun.sleep(150);

@@ -345,7 +345,9 @@ async function run(selected: string[]) {
       `xcrun swiftc -O ${logs}/display.swift -o ${logs}/display && ${logs}/display ${displayWidth} ${displayHeight} > ${logs}/display.log 2>&1`,
       ...names.map(
         (name) =>
-          `start=$(date +%s); ${allSuites[name]} > ${logs}/${name}.log 2>&1; echo "${name} $? $(( $(date +%s) - start ))" >> ${logs}/exits.txt`,
+          // Terminal stands in for the user's app: macOS 14 leaves no app in front once a
+          // suite's fixture quits, and suites check that the user's app keeps the foreground.
+          `open -a Terminal; sleep 1; start=$(date +%s); ${allSuites[name]} > ${logs}/${name}.log 2>&1; echo "${name} $? $(( $(date +%s) - start ))" >> ${logs}/exits.txt`,
       ),
       `rsync -a ${guestRepo}/artifacts/ ${logs}/artifacts/`,
       "pkill -f 'approve watch'",
