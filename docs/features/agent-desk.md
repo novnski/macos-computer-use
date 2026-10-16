@@ -157,7 +157,13 @@ lockf -t 5400 -k ~/Library/Caches/desktop-use-mcp/e2e-suite.lock bun e2e/agent-d
 lockf -t 5400 -k ~/Library/Caches/desktop-use-mcp/e2e-suite.lock bun e2e/agent-desk.ts crash
 ```
 
-The E2E uses an isolated worker socket and two fixture apps built from
+The self-activation step steals the user's focus by design, so it runs only with
+`DESKTOP_USE_E2E_FOREGROUND=1` and is recorded as skipped otherwise. Fixtures launch
+in the background (`open -g -n`, or `desktop_start_app` without activation), and the
+suite fails if the frontmost app differs before and after it.
+
+The E2E launches the signed build from the stable `stageTestWorker` path (one Screen
+Recording approval), on an isolated worker socket, with two fixture apps built from
 `e2e/AgentDeskFixture.swift`. The fixture binary also provides read-only probes:
 `CGGetOnlineDisplayList`, the full `CGWindowList`, the hardware pointer and the
 frontmost app, plus PNG colour statistics. It writes

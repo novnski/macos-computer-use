@@ -265,6 +265,9 @@ let failure: string | undefined;
 let workerPid = 0;
 const fixturePids = new Set<number>();
 let restoreApp: string | undefined;
+// Steps that take focus from the user's app run only on request; otherwise they are skipped.
+const foreground = process.env.DESKTOP_USE_E2E_FOREGROUND === "1";
+const suiteFront = probe().frontmost;
 try {
   const permissions = await call("desktop_permissions");
   workerPid = Number(permissions.data.pid);
@@ -293,10 +296,8 @@ try {
   // The user's frontmost app is what the guard must restore.
   const startFront = probe().frontmost;
   restoreApp = startFront.bundleId || undefined;
-  const launched = await call("desktop_start_app", {
-    app: fixtures.windows.path,
-  });
-  check("window fixture launched without the desk", launched.ok, launched);
+  // Background launch: never activates the fixture.
+  execFileSync("/usr/bin/open", ["-g", "-n", fixtures.windows.path]);
   const firstState = await eventually(
     () => fixtureState(fixtures.windows.id),
     (s) => (s?.windows.length ?? 0) >= 1,
@@ -534,67 +535,78 @@ try {
         { before: frontBefore, after: frontAfter },
       );
 
-    // Self-activation guard.
-    const userFront = probe().frontmost;
-    const fixtureFront = fixturePids.has(userFront.pid);
-    await command(fixtures.activator.id, "activate 400");
-    const activated = await eventually(
-      () => fixtureState(fixtures.activator.id),
-      (s) => (s?.activations.length ?? 0) >= 1,
-      6000,
-    );
-    if (!activated.ok)
-      note("self-activation guard", "capability-unavailable", {
-        reason:
-          "macOS ignored every self-activation request; nothing to revert",
-        attempts: activated.value?.activationAttempts,
-      });
+    // Self-activation guard: the fixture takes focus by design, so it is foreground-only.
+    if (!foreground)
+      note(
+        "self-activation guard",
+        "skip",
+        "foreground-only step (the fixture steals focus); set DESKTOP_USE_E2E_FOREGROUND=1 to run it",
+      );
     else {
-      const back = await eventually(
-        probe,
-        (p) => p.frontmost.pid === userFront.pid,
-        4000,
+      const userFront = probe().frontmost;
+      const fixtureFront = fixturePids.has(userFront.pid);
+      await command(fixtures.activator.id, "activate 400");
+      const activated = await eventually(
+        () => fixtureState(fixtures.activator.id),
+        (s) => (s?.activations.length ?? 0) >= 1,
+        6000,
       );
-      const aState = await fixtureState(fixtures.activator.id);
-      const alertTookFocus = !back.ok && systemAlert(back.value.frontmost);
-      (alertTookFocus
-        ? (name: string, _ok: boolean, detail: unknown) =>
-            note(name, "skip", { reason: "a system alert took focus", detail })
-        : check)(
-        "self-activation reverted to the user's previous app",
-        back.ok && !fixtureFront,
-        {
-          userFront,
-          now: back.value.frontmost,
-          attempts: aState?.activationAttempts,
-          activatedAt: aState?.activations,
-          activeForMs: aState?.resignations.length
-            ? aState.resignations[aState.resignations.length - 1] -
-              aState.activations[0]
-            : null,
-        },
-      );
-      const reported = await eventually(
-        async () => {
-          collect(await desk("status"));
-          return events;
-        },
-        (list) =>
-          list.some(
-            (e) => e.type === "target_self_activated" && e.pid === aPid,
-          ),
-        3000,
-      );
-      const event = reported.value.find(
-        (e) => e.type === "target_self_activated",
-      );
-      check(
-        "target_self_activated reported with the restored app",
-        reported.ok &&
-          event?.restored === true &&
-          event?.restoredPid === userFront.pid,
-        event,
-      );
+      if (!activated.ok)
+        note("self-activation guard", "capability-unavailable", {
+          reason:
+            "macOS ignored every self-activation request; nothing to revert",
+          attempts: activated.value?.activationAttempts,
+        });
+      else {
+        const back = await eventually(
+          probe,
+          (p) => p.frontmost.pid === userFront.pid,
+          4000,
+        );
+        const aState = await fixtureState(fixtures.activator.id);
+        const alertTookFocus = !back.ok && systemAlert(back.value.frontmost);
+        (alertTookFocus
+          ? (name: string, _ok: boolean, detail: unknown) =>
+              note(name, "skip", {
+                reason: "a system alert took focus",
+                detail,
+              })
+          : check)(
+          "self-activation reverted to the user's previous app",
+          back.ok && !fixtureFront,
+          {
+            userFront,
+            now: back.value.frontmost,
+            attempts: aState?.activationAttempts,
+            activatedAt: aState?.activations,
+            activeForMs: aState?.resignations.length
+              ? aState.resignations[aState.resignations.length - 1] -
+                aState.activations[0]
+              : null,
+          },
+        );
+        const reported = await eventually(
+          async () => {
+            collect(await desk("status"));
+            return events;
+          },
+          (list) =>
+            list.some(
+              (e) => e.type === "target_self_activated" && e.pid === aPid,
+            ),
+          3000,
+        );
+        const event = reported.value.find(
+          (e) => e.type === "target_self_activated",
+        );
+        check(
+          "target_self_activated reported with the restored app",
+          reported.ok &&
+            event?.restored === true &&
+            event?.restoredPid === userFront.pid,
+          event,
+        );
+      }
     }
 
     const pointerNow = probe().pointer;
@@ -759,7 +771,7 @@ try {
 } finally {
   // Never leave the desk behind, even after a failed assertion.
   await desk("disable", { force: true }).catch(() => {});
-  if (restoreApp && probe().frontmost.bundleId !== restoreApp)
+  if (foreground && restoreApp && probe().frontmost.bundleId !== restoreApp)
     await call("desktop_activate_app", { app: restoreApp }).catch(() => {});
   for (const fixture of [fixtures.windows, fixtures.activator]) {
     const state = await fixtureState(fixture.id);
@@ -789,6 +801,12 @@ try {
       detail: leftover,
     });
   await rm(runtime, { recursive: true, force: true });
+  const endFront = probe().frontmost;
+  checks.push({
+    name: "frontmost app unchanged by the suite",
+    status: endFront.pid === suiteFront.pid ? "pass" : "fail",
+    detail: { before: suiteFront, after: endFront },
+  });
   const counts = Object.fromEntries(
     [...new Set(checks.map((c) => c.status))].map((status) => [
       status,
