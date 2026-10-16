@@ -49,7 +49,7 @@ real control, wait for the user's Next, then run that step's actions and return 
 
 ## Contract
 
-`macos_teach {app, steps: [...], capture?}` and `cua.teach(app, steps, {capture?})` run 1–20
+`macos_teach {app, steps: [...], capture?, summary?}` and `cua.teach(app, steps, {capture?, summary?})` run 1–20
 steps. Each step:
 
 ```js

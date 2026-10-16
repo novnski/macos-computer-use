@@ -12,6 +12,7 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
+import { summaryArg, summaryInput } from "./activity.js";
 import { ConsentAwareWorker } from "./consent.js";
 import { NativeError } from "./native.js";
 import type { WaitCondition } from "./waits.js";
@@ -275,7 +276,9 @@ export function renderWorkflow(workflow: Workflow): string {
   }
   lines.push("//", "// Steps:");
   for (const step of workflow.steps) {
-    lines.push(`//   ${step.id}. ${oneLine(step.summary ?? step.do)}`);
+    lines.push(
+      `//   ${step.id}. ${oneLine(`${step.label ? `${step.label}: ` : ""}${step.summary ?? step.do}`)}`,
+    );
     if (step.expect && (step.expect.conditions.length || step.expect.target))
       lines.push(
         `//      expect: ${oneLine(
@@ -375,6 +378,11 @@ export function validateWorkflow(workflow: Workflow): string[] {
         problems.push(`${at}.${key} needs a role, text or a fragile point`);
     }
     if (step.do === "drag" && !step.to) problems.push(`${at}.to is required`);
+    if (
+      step.options !== undefined &&
+      (typeof step.options !== "object" || Array.isArray(step.options))
+    )
+      problems.push(`${at}.options must be an object`);
     if (step.expect && !Array.isArray(step.expect.conditions))
       problems.push(`${at}.expect.conditions must be an array`);
     if (step.do === "menu" && !step.menuPath?.length)
@@ -937,18 +945,24 @@ export class WorkflowWorker extends ConsentAwareWorker {
     const app = recording.appOf(
       (result.app as { bundleId?: string } | undefined)?.bundleId ?? args.app,
     );
+    const label =
+      typeof args.summary === "string" && args.summary.trim()
+        ? { label: args.summary.trim().slice(0, 200) }
+        : {};
     if (method === "start_app")
       recording.add({
+        ...label,
         do: "launch",
         app,
         launch: args.placement ? { placement: args.placement } : {},
         expect: null,
       });
     else if (method === "activate_app")
-      recording.add({ do: "activate", app, expect: null });
+      recording.add({ ...label, do: "activate", app, expect: null });
     else if (method === "window" && args.operation !== "get") {
-      const { app: _app, operation, ...rest } = args;
+      const { app: _app, operation, summary: _summary, ...rest } = args;
       recording.add({
+        ...label,
         do: "window",
         app,
         window: { operation: String(operation), args: rest },
@@ -982,7 +996,13 @@ export class WorkflowWorker extends ConsentAwareWorker {
 
   private async recordAct(recording: Recording, args: Record<string, unknown>) {
     const operation = String(args.operation ?? "");
-    if (!recordedOperations.has(operation)) return super.request("act", args);
+    if (!recordedOperations.has(operation)) {
+      const result = await super.request("act", args);
+      recording.note(
+        `${operation} is not part of compiled workflows and was not recorded; replay does not repeat it`,
+      );
+      return result;
+    }
     const observationId = args.observationId;
     const pre = recording.observationOf(observationId);
     const elementId = args.elementId ?? args.targetElementId;
@@ -991,6 +1011,8 @@ export class WorkflowWorker extends ConsentAwareWorker {
     let ocrText: string | undefined;
     if (elementId !== undefined)
       target = await this.describe({ observationId, elementId });
+    else if (args.target === "focused")
+      target = await this.describe({ observationId, focused: true });
     else if (args.textId !== undefined) {
       const text = recording.textTarget(observationId, args.textId);
       ocrText = text?.text;
@@ -1077,10 +1099,17 @@ export class WorkflowWorker extends ConsentAwareWorker {
       case "type_text":
       case "paste": {
         const where = operation === "set_value" ? semantic : targetFrom(focus);
+        // Typing safeguards the agent chose (docs/features/native-actions.md) replay the same way.
+        const options = Object.fromEntries(
+          ["mode", "overwrite", "disableSubstitutions"]
+            .filter((key) => args[key] !== undefined)
+            .map((key) => [key, args[key]]),
+        );
         Object.assign(draft, {
           do: operation,
           ...(where ? { target: where } : {}),
           ...(secure ? { secret: true } : { rawValue: text, value: text }),
+          ...(Object.keys(options).length ? { options } : {}),
         });
         if (operation !== "set_value") {
           draft.targetId = focus?.elementId;
@@ -1160,6 +1189,8 @@ export class WorkflowWorker extends ConsentAwareWorker {
     }
     // select_text's text is the selection, not typed input: keep it literal.
     if (draft.do === "select_text") draft.value = text;
+    if (typeof args.summary === "string" && args.summary.trim())
+      draft.label = args.summary.trim().slice(0, 200);
     if (targetRequired.has(draft.do) && !draft.target) {
       recording.note(
         `${operation} had no describable target and was not recorded`,
@@ -1587,7 +1618,7 @@ export function compileDemonstration(
 // MARK: cua bindings (js runtime service process)
 
 export const workflowDocumentation =
-  "Workflows (docs/features/workflows.md): cua.workflows.record(name, {description?, keepValues?, overwrite?}) records this session's native actions (js and direct tools); observe after each action so expectations are captured; cua.workflows.stop({save?}) compiles a reviewable .workflow.js file (0600) with typed values as parameters; cua.workflows.run(name, params?, {useCache?, stepTimeoutMs?, fromStep?}) replays it without a model and returns a report (status completed | diverged | uncertain | interrupted | needs_user) that says where to take over; cua.workflows.demonstrate(app, name, {timeoutMs?}) records the user's own clicks, field values and menu choices (no keystrokes) until they press Done; list(), get(name), remove(name), status().";
+  "Workflows (docs/features/workflows.md): cua.workflows.record(name, {description?, keepValues?, overwrite?}) records this session's native actions (js and direct tools); observe after each action so expectations are captured; cua.workflows.stop({save?}) compiles a reviewable .workflow.js file (0600) with typed values as parameters; cua.workflows.run(name, params?, {useCache?, stepTimeoutMs?, fromStep?, summary?}) replays it without a model and returns a report (status completed | diverged | uncertain | interrupted | needs_user) that says where to take over; cua.workflows.demonstrate(app, name, {timeoutMs?, summary?}) records the user's own clicks, field values and menu choices (no keystrokes) until they press Done; list(), get(name), remove(name), status().";
 
 export function createWorkflows(
   native: NativeCall,
@@ -1658,11 +1689,13 @@ export function createWorkflows(
         save?: boolean;
         title?: string;
         explanation?: string;
+        summary?: string;
       } = {},
     ) {
       checkName(name);
       const started = await native("demonstration_start", {
         app,
+        ...summaryArg(options),
         timeoutMs: options.timeoutMs ?? 600000,
         ...(options.title ? { title: options.title } : {}),
         ...(options.explanation ? { explanation: options.explanation } : {}),
@@ -1743,6 +1776,7 @@ export function registerWorkflowTool(
       description:
         "record starts capturing this session's native actions (observe after each so expectations are kept); stop compiles them into a reviewable .workflow.js file with typed values as parameters; run replays a saved workflow without a model (fresh target resolution, waits, expectation checks) and returns a report that stops at the first divergence; list, get, delete, status. See docs/features/workflows.md.",
       inputSchema: z.object({
+        ...summaryInput,
         action: z.enum([
           "record",
           "stop",
@@ -1783,6 +1817,7 @@ export function registerWorkflowTool(
                 useCache: args.useCache,
                 stepTimeoutMs: args.stepTimeoutMs,
                 fromStep: args.fromStep,
+                ...summaryArg(args),
                 cancelled: () => signal?.aborted === true,
               },
             );

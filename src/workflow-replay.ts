@@ -77,6 +77,10 @@ export type StepKind = (typeof stepKinds)[number];
 export type Step = {
   id: number;
   summary?: string;
+  /** The recorded action's own user-facing summary, when the agent gave one. */
+  label?: string;
+  /** Extra act options kept from the recording (typing safeguards: mode, overwrite, disableSubstitutions). */
+  options?: Record<string, unknown>;
   do: StepKind;
   app: string;
   target?: Target;
@@ -112,6 +116,8 @@ export type StepRecord = {
     windowFallback?: boolean;
   };
   verified: boolean | null;
+  /** The worker's effect kind for the step's action (changed, no_visible_change, unknown). */
+  effect?: string;
   ms: number;
 };
 export type ReplayStatus =
@@ -151,6 +157,8 @@ export type ReplayOptions = {
   stepTimeoutMs?: number;
   fromStep?: number;
   cancelled?: () => boolean;
+  /** Activity-timeline line for the whole run; each action adds its step's summary. */
+  summary?: string;
 };
 
 class Divergence extends Error {
@@ -643,22 +651,53 @@ export class Replayer {
     }
   }
 
+  private current?: Step;
+  private lastEffect?: string;
+  /** The activity-timeline line of the current step's actions (never typed values). */
+  private summary(): Record<string, string> {
+    const step = this.current;
+    const line = [this.options.summary, step?.label ?? step?.summary]
+      .filter(Boolean)
+      .join(": ")
+      .slice(0, 200);
+    return line ? { summary: line } : {};
+  }
+  /** Every action of a step: its summary, and no effect settle when an expectation follows. */
+  private async dispatch(
+    args: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    const expectation = this.current?.expect;
+    const result = await this.native("act", {
+      ...args,
+      ...this.summary(),
+      ...(expectation?.conditions?.length || expectation?.target
+        ? { settleMs: 0 }
+        : {}),
+    });
+    const kind = (result.effect as { kind?: unknown } | undefined)?.kind;
+    if (typeof kind === "string") this.lastEffect = kind;
+    return result;
+  }
+
   private async act(
     resolved: Resolved,
     operation: string,
     extra: Record<string, unknown> = {},
   ) {
-    return this.native("act", {
+    return this.dispatch({
       observationId: resolved.observationId,
       operation,
       delivery: "background",
-      ...(resolved.elementId !== undefined
-        ? operation === "scroll_to"
-          ? { targetElementId: resolved.elementId }
-          : { elementId: resolved.elementId }
-        : resolved.point
-          ? { x: resolved.point.x, y: resolved.point.y }
-          : {}),
+      // Typing goes to the focused element, which focusCheck verified; it takes no element id.
+      ...(operation === "type_text" || operation === "paste"
+        ? {}
+        : resolved.elementId !== undefined
+          ? operation === "scroll_to"
+            ? { targetElementId: resolved.elementId }
+            : { elementId: resolved.elementId }
+          : resolved.point
+            ? { x: resolved.point.x, y: resolved.point.y }
+            : {}),
       ...extra,
     });
   }
@@ -726,24 +765,27 @@ export class Replayer {
         if (step.do === "set_value")
           resolved = await this.targeted(step, "set_value", () => ({
             text: value,
+            ...(step.options ?? {}),
           }));
         else if (step.target)
           resolved = await this.targeted(
             step,
             step.do,
-            () =>
-              step.do === "paste"
-                ? { text: value, format: "text" }
-                : { text: value },
+            () => ({
+              text: value,
+              ...(step.do === "paste" ? { format: "text" } : {}),
+              ...(step.options ?? {}),
+            }),
             (current) => this.focusCheck(step, current),
           );
         else {
           const observation = await this.observe(step.app);
-          await this.native("act", {
+          await this.dispatch({
             observationId: observation.observationId,
             operation: step.do,
             delivery: "background",
             text: value,
+            ...(step.options ?? {}),
             ...(step.do === "paste" ? { format: "text" } : {}),
           });
         }
@@ -751,7 +793,7 @@ export class Replayer {
       case "press_key": {
         const observation = await this.observe(step.app);
         this.checkCancelled();
-        await this.native("act", {
+        await this.dispatch({
           observationId: observation.observationId,
           operation: "press_key",
           delivery: "background",
@@ -791,7 +833,7 @@ export class Replayer {
             `Drag step ${step.id} needs point targets`,
           );
         this.checkCancelled();
-        await this.native("act", {
+        await this.dispatch({
           observationId: to.observationId,
           operation: "drag",
           delivery: "background",
@@ -806,7 +848,7 @@ export class Replayer {
       case "menu": {
         const observation = await this.observe(step.app);
         this.checkCancelled();
-        await this.native("act", {
+        await this.dispatch({
           observationId: observation.observationId,
           operation: "menu_invoke",
           path: step.menuPath,
@@ -836,16 +878,24 @@ export class Replayer {
         }
         break;
       case "launch":
-        await this.native("start_app", { app: step.app, ...step.launch });
+        await this.native("start_app", {
+          app: step.app,
+          ...step.launch,
+          ...this.summary(),
+        });
         break;
       case "activate":
-        await this.native("activate_app", { app: step.app });
+        await this.native("activate_app", {
+          app: step.app,
+          ...this.summary(),
+        });
         break;
       case "window":
         await this.native("window", {
           app: step.app,
           operation: step.window?.operation,
           ...(step.window?.args ?? {}),
+          ...this.summary(),
         });
         break;
     }
@@ -934,6 +984,8 @@ export class Replayer {
       const stepStarted = Date.now();
       const summary =
         step.summary ?? `${step.do} ${describeTarget(step.target)}`;
+      this.current = step;
+      this.lastEffect = undefined;
       try {
         this.checkCancelled();
         const { resolved, verified } = await this.runStep(step, params);
@@ -951,6 +1003,7 @@ export class Replayer {
               }
             : {}),
           verified,
+          ...(this.lastEffect ? { effect: this.lastEffect } : {}),
           ms: Date.now() - stepStarted,
         });
       } catch (error) {
@@ -1024,15 +1077,13 @@ export async function pollUntil(
 /**
  * MCP results for macos_workflow and macos_teach. `content` always carries the whole result as
  * text (Claude Code reads only content); structuredContent repeats it (Codex reads only that when
- * it is set) unless MACOS_COMPUTER_USE_STRUCTURED_CONTENT=off. Images go in content only.
+ * it is set); src/result-shape.ts shapes both per client. Images go in content only.
  */
 export function toolResult(
   output: Record<string, unknown>,
   lead: string | undefined,
   images: { data: string; mimeType: string }[] = [],
 ) {
-  const structured =
-    process.env.MACOS_COMPUTER_USE_STRUCTURED_CONTENT !== "off";
   return {
     ...(output.ok === false ? { isError: true } : {}),
     content: [
@@ -1042,6 +1093,7 @@ export function toolResult(
       },
       ...images.map((image) => ({ type: "image" as const, ...image })),
     ],
-    ...(structured ? { structuredContent: output } : {}),
+    // src/result-shape.ts drops it for single-form clients and MACOS_COMPUTER_USE_STRUCTURED_CONTENT=off.
+    structuredContent: output,
   };
 }

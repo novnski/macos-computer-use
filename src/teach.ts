@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
+import { summaryArg, summaryInput } from "./activity.js";
 import { waitCondition } from "./waits.js";
 import {
   errorCode,
@@ -35,7 +36,12 @@ export type TeachStep = {
   actions?: TeachAction[];
   timeoutMs?: number;
 };
-export type TeachOptions = { capture?: boolean; cancelled?: () => boolean };
+export type TeachOptions = {
+  capture?: boolean;
+  cancelled?: () => boolean;
+  /** Activity-timeline line for the overlay and its actions (src/activity.ts). */
+  summary?: string;
+};
 type Row = {
   elementId: string;
   role: string;
@@ -272,6 +278,7 @@ export async function runTeach(
     const anchor = await anchorFor(native, app, step.anchor);
     const shown = await native("teach_show", {
       app,
+      ...summaryArg(options),
       anchor: anchor.frame,
       ...(anchor.windowId ? { windowId: anchor.windowId } : {}),
       highlight: anchor.highlight,
@@ -306,7 +313,10 @@ export async function runTeach(
       return result("exited", { exitedAtStep: index + 1 });
     if (answer.state !== "next") return result(String(answer.state));
     if (step.actions?.length) {
-      const report = await new Replayer(native, { cancelled }).run(
+      const report = await new Replayer(native, {
+        cancelled,
+        ...summaryArg(options),
+      }).run(
         step.actions.map((action, position) => ({
           ...action,
           id: position + 1,
@@ -355,7 +365,7 @@ export async function runTeach(
 }
 
 export const teachDocumentation =
-  "Teach mode (docs/features/teach.md): await cua.teach(app, [{explanation, title?, nextPreview?, anchor?: {elementId | target: {role, name?, identifier?, window?} | region: {x,y,width,height}, window?}, actions?: [{do:'click', target:{…}} …]}], {capture?}) shows a tooltip anchored to the control in a panel that never takes the user's focus and waits (up to 10 min per step; give the js call a matching timeout_ms) for Next or Exit. On Next the step's actions run with fresh resolution and checks; the result has the fresh state. Actions needing the foreground follow the user's foreground policy.";
+  "Teach mode (docs/features/teach.md): await cua.teach(app, [{explanation, title?, nextPreview?, anchor?: {elementId | target: {role, name?, identifier?, window?} | region: {x,y,width,height}, window?}, actions?: [{do:'click', target:{…}} …]}], {capture?, summary?}) shows a tooltip anchored to the control in a panel that never takes the user's focus and waits (up to 10 min per step; give the js call a matching timeout_ms) for Next or Exit. On Next the step's actions run with fresh resolution and checks; the result has the fresh state. Actions needing the foreground follow the user's foreground policy.";
 
 export function createTeach(
   native: NativeCall,
@@ -418,6 +428,7 @@ export function registerTeachTool(server: McpServer, request: NativeCall) {
       description:
         "Show 1–20 steps as tooltips anchored to an element (elementId or semantic target) or a window region, in a panel that never takes the user's focus. Each step waits for the user's Next (then its optional actions run with fresh resolution and expectation checks) or Exit. Returns per-step answers, action reports and the fresh app state. Long-running: allow up to timeoutMs per step.",
       inputSchema: z.object({
+        ...summaryInput,
         app: z.string().min(1).max(1024),
         steps: z
           .array(
@@ -445,6 +456,11 @@ export function registerTeachTool(server: McpServer, request: NativeCall) {
                 .array(
                   z.object({
                     do: z.enum(stepKinds),
+                    label: z
+                      .string()
+                      .max(200)
+                      .optional()
+                      .describe("Timeline line for this action"),
                     target: targetInput.optional(),
                     value: z.string().max(100000).optional(),
                     key: z.string().max(100).optional(),
@@ -491,6 +507,7 @@ export function registerTeachTool(server: McpServer, request: NativeCall) {
           })) as TeachAction[] | undefined,
         }));
         const result = await runTeach(request, args.app, steps, {
+          ...summaryArg(args),
           capture: args.capture,
           cancelled: () => signal?.aborted === true,
         });

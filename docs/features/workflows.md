@@ -160,7 +160,7 @@ the agent at the first divergence.
 | `cua.workflows.record(name, {description?, keepValues?, overwrite?})` | Starts recording this MCP session's native actions: `js` cells and direct tools alike |
 | `cua.workflows.stop({save?, overwrite?})` | Compiles and saves the recording; returns the path, steps, parameters, notes, unverified steps and the file text |
 | `cua.workflows.cancel()` | Discards the recording |
-| `cua.workflows.run(name, params?, {useCache?, stepTimeoutMs?, fromStep?, saveCache?})` | Replays without a model and returns the report |
+| `cua.workflows.run(name, params?, {useCache?, stepTimeoutMs?, fromStep?, saveCache?, summary?})` | Replays without a model and returns the report |
 | `cua.workflows.demonstrate(app, name, {timeoutMs?, keepValues?, overwrite?, save?})` | Records the user's own steps in one app until they press Done |
 | `cua.workflows.list()`, `get(name)`, `remove(name)`, `status()` | Inventory |
 | `macos_workflow {action: record \| stop \| cancel \| status \| list \| get \| run \| delete, …}` | The same for direct-tool clients |
@@ -170,6 +170,16 @@ the worker connection that both the `js` runtime and the direct tools use, so on
 both. Replay runs where it was called: in the `js` service process (a cell timeout or reset ends
 it at the next native call) or in the server for `macos_workflow` (request cancellation ends it
 between steps). Neither ever executes the workflow file.
+
+Every action a replay sends carries an activity-timeline `summary` (`docs/features/activity.md`):
+the run's `summary`, if given, then the step's own line (the agent's recorded `summary` when it
+gave one, else the generated step summary with `{{param}}` placeholders, never typed values).
+`macos_workflow` and `macos_teach` take the shared `summary` field like every mutating tool. A
+step's report row also carries the worker's `effect` kind for its action; verification stays the
+step's expectation, and actions followed by an expectation skip the effect settle (`settleMs: 0`).
+The recorder keeps a recorded action's `summary` as the step's `label`, and the typing safeguards
+`mode`, `overwrite` and `disableSubstitutions` as its `options`. Actions outside the step kinds
+(`macos_move`, context menus, quit) are listed in the notes as not recorded.
 
 ### Storage and format
 
