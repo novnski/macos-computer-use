@@ -7,12 +7,13 @@ import ApplicationServices
 
 enum EffectNotifications {
     /// Announce a state change. If one arrives and the reads show no difference, the effect is unknown.
-    static let substantive: Set<String> = ["AXValueChanged", "AXTitleChanged", "AXFocusedUIElementChanged",
-        "AXFocusedWindowChanged", "AXMainWindowChanged", "AXWindowCreated", "AXCreated", "AXUIElementDestroyed",
-        "AXSelectedChildrenChanged", "AXSelectedTextChanged", "AXRowCountChanged", "AXMenuOpened", "AXMenuClosed",
-        "AXSheetCreated", "AXSelectedRowsChanged"]
-    /// Only pace the settle: geometry is compared by the reads themselves.
-    static let pacing: Set<String> = ["AXLayoutChanged", "AXWindowMoved", "AXWindowResized", "AXWindowMiniaturized", "AXWindowDeminiaturized"]
+    static let substantive: Set<String> = ["AXValueChanged", "AXTitleChanged", "AXWindowCreated", "AXCreated",
+        "AXUIElementDestroyed", "AXSelectedChildrenChanged", "AXSelectedTextChanged", "AXRowCountChanged",
+        "AXMenuOpened", "AXMenuClosed", "AXSheetCreated", "AXSelectedRowsChanged"]
+    /// Only pace the settle: the reads compare geometry and focus themselves. Background input's
+    /// synthetic key-focus event makes AppKit post focus and main-window changes that revert.
+    static let pacing: Set<String> = ["AXLayoutChanged", "AXWindowMoved", "AXWindowResized", "AXWindowMiniaturized",
+        "AXWindowDeminiaturized", "AXFocusedUIElementChanged", "AXFocusedWindowChanged", "AXMainWindowChanged"]
     /// Roles that carry no state of their own: input on them can change content AX does not expose.
     static let opaqueRoles: Set<String> = ["", "AXWindow", "AXSheet", "AXGroup", "AXSplitGroup", "AXScrollArea",
         "AXLayoutArea", "AXUnknown", "AXImage", "AXApplication"]
@@ -25,19 +26,21 @@ enum EffectNotifications {
     static let defaultSettleMs = 1000.0
 }
 
-/// One AX observer on the application element for the duration of an action; only counts names and
-/// the last arrival. Removed on every exit path (stop() and deinit).
+/// One AX observer on the application element for the duration of an action: counts names, keeps
+/// the elements of substantive notifications (bounded) and the last arrival. Removed on every exit
+/// path (stop() and deinit).
 final class EffectMonitor {
     private var observer: AXObserver?
     private(set) var counts: [String: Int] = [:]
+    private(set) var notified: [(name: String, element: AXUIElement)] = []
     private(set) var lastAt: Date?
     private(set) var registrations = 0
 
     init?(pid: pid_t) {
         var value: AXObserver?
-        guard AXObserverCreate(pid, { _, _, name, context in
+        guard AXObserverCreate(pid, { _, element, name, context in
             guard let context = context else { return }
-            Unmanaged<EffectMonitor>.fromOpaque(context).takeUnretainedValue().record(name as String)
+            Unmanaged<EffectMonitor>.fromOpaque(context).takeUnretainedValue().record(name as String, element)
         }, &value) == .success, let value = value else { return nil }
         observer = value
         let app = AXUIElementCreateApplication(pid)
@@ -48,8 +51,11 @@ final class EffectMonitor {
         }
         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(value), .commonModes)
     }
-    private func record(_ name: String) { counts[name, default: 0] += 1; lastAt = Date() }
-    var substantive: [String: Int] { counts.filter { EffectNotifications.substantive.contains($0.key) } }
+    private func record(_ name: String, _ element: AXUIElement) {
+        counts[name, default: 0] += 1
+        lastAt = Date()
+        if EffectNotifications.substantive.contains(name), notified.count < 64 { notified.append((name, element)) }
+    }
     func stop() {
         guard let observer = observer else { return }
         CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
@@ -73,6 +79,12 @@ struct EffectNode {
     /// Frame relative to the node's window, so moving a window does not move every element.
     let frame: CGRect?
     let root: Int
+    /// A layout container with no content of its own (views apps create and recycle while
+    /// drawing); its contentful descendants are compared individually.
+    var anonymous: Bool {
+        ["AXGroup", "AXUnknown", "AXLayoutArea", "AXSplitGroup"].contains(role) && title.isEmpty && description.isEmpty &&
+            identifier.isEmpty && (value ?? "").isEmpty
+    }
     var label: String {
         let name = !title.isEmpty ? title : !description.isEmpty ? description : identifier
         return name.isEmpty ? role : "\(role) \"\(EffectText.preview(name, 60))\""
@@ -200,9 +212,14 @@ extension Worker {
     }
 
     func effectRead(_ pid: pid_t) -> EffectState {
-        var state = EffectState()
         let started = Date()
-        defer { state.durationMs = Int(Date().timeIntervalSince(started) * 1000) }
+        var state = effectReadBody(pid, started: started)
+        state.durationMs = Int(Date().timeIntervalSince(started) * 1000)
+        return state
+    }
+
+    private func effectReadBody(_ pid: pid_t, started: Date) -> EffectState {
+        var state = EffectState()
         state.frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
         guard effectProcessAlive(pid) else { state.alive = false; return state }
         let app = AXUIElementCreateApplication(pid)
@@ -268,8 +285,13 @@ extension Worker {
     /// Waits until no AX notification arrived for `quiet` (at least `minimumSettle` after dispatch),
     /// capped by `cap`. Ends early on Stop, Pause or disconnect; never sends input.
     func effectSettle(_ monitor: EffectMonitor?, from dispatched: Date, cap: TimeInterval) -> EffectSettle {
+        var result = effectSettleBody(monitor, from: dispatched, cap: cap)
+        result.milliseconds = Int(Date().timeIntervalSince(dispatched) * 1000)
+        return result
+    }
+
+    private func effectSettleBody(_ monitor: EffectMonitor?, from dispatched: Date, cap: TimeInterval) -> EffectSettle {
         var result = EffectSettle()
-        defer { result.milliseconds = Int(Date().timeIntervalSince(dispatched) * 1000) }
         while true {
             do {
                 try feedback.check()
@@ -382,13 +404,21 @@ extension Worker {
             if old.selected != node.selected { states.append(entry(["selected": old.selected as Any? ?? NSNull()], ["selected": node.selected as Any? ?? NSNull()])) }
             if old.frame != node.frame { movedNodes += 1 }
         }
-        let removed = before.nodes.enumerated().filter { !matched.contains($0.offset) }.map(\.element)
+        let removed = before.nodes.enumerated().filter { !matched.contains($0.offset) && !$0.element.anonymous }.map(\.element)
+        let churn = added.filter(\.anonymous).count + before.nodes.enumerated().filter { !matched.contains($0.offset) && $0.element.anonymous }.count
+        added.removeAll(where: \.anonymous)
+        if churn > 0 { details["anonymousContainerChurn"] = churn }
         for item in values.prefix(3) {
             facts.append("value of \(item["label"]!) changed: \(json(item["from"])) → \(json(item["to"]))")
         }
         if values.count > 3 { facts.append("\(values.count - 3) more value changes") }
         for item in titles.prefix(2) { facts.append("title changed: \(json(item["from"])) → \(json(item["to"]))") }
-        if !states.isEmpty { facts.append("\(states.count) enabled/selection change\(states.count == 1 ? "" : "s") (\(states[0]["label"]!))") }
+        for item in states.prefix(2) {
+            guard let from = item["from"] as? [String: Any], let key = from.keys.first, let to = item["to"] as? [String: Any] else { continue }
+            let name = key == "selection" ? "text selection" : key
+            facts.append("\(name) of \(item["label"]!) changed: \(json(from[key])) → \(json(to[key]))")
+        }
+        if states.count > 2 { facts.append("\(states.count - 2) more state changes") }
         if !values.isEmpty { changes["values"] = Array(values.prefix(8)) }
         if !titles.isEmpty { changes["titles"] = Array(titles.prefix(8)) }
         if !states.isEmpty { changes["states"] = Array(states.prefix(8)) }
@@ -416,9 +446,17 @@ extension Worker {
         if !complete {
             return report("unknown", "The accessibility read was \(before.truncated || after.truncated ? "truncated" : "incomplete (\(details["problem"] ?? "error"))"); no change was visible in what was read.")
         }
-        let announced = monitor?.substantive ?? [:]
-        if !announced.isEmpty {
-            return report("unknown", "The app reported \(announced.keys.sorted().joined(separator: ", ")) but the reads show no difference (reverted, or outside the bounded read).")
+        // A notification about an element both complete reads contain is accounted for by the diff
+        // (for example a scroll bar still settling from an earlier step). One about an element
+        // neither read contains (created and destroyed during the settle, a menu) is not.
+        let unaccounted = (monitor?.notified ?? []).filter { item in
+            !before.nodes.contains { CFEqual($0.element, item.element) } && !after.nodes.contains { CFEqual($0.element, item.element) } &&
+                !after.rootElements.contains { CFEqual($0, item.element) } && !CFEqual(item.element, AXUIElementCreateApplication(pid))
+        }
+        if !unaccounted.isEmpty {
+            let names = Set(unaccounted.map(\.name)).sorted().joined(separator: ", ")
+            details["unaccountedNotifications"] = unaccounted.count
+            return report("unknown", "The app reported \(names) for elements outside both reads (shown and removed during the settle, or outside the windows), and the reads show no difference.")
         }
         if let scroll = result["scroll"] as? [String: Any], scroll["moved"] as? Bool == false {
             return report("no_visible_change", "The scroll area did not move (already at its end, or the input was ignored).")

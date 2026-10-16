@@ -157,6 +157,8 @@ final class Expectation {
                     }
                 }
                 if timeoutMs == 0, waiter.matchedWhenArmed == false { result = "unmet" }
+                // A hung app can keep the arm evaluation from finishing: bounded either way.
+                else if timeoutMs == 0, Date().timeIntervalSince(started) > 3 { result = "unmet" }
                 else if timeoutMs > 0, Date() >= deadline { result = "timeout" }
                 else if let reason = interrupted() { skipped = reason }
                 else { RunLoop.current.run(until: Date().addingTimeInterval(0.005)) }
@@ -177,7 +179,7 @@ final class Expectation {
     func cancel(worker: Worker) {
         guard let waiter = waiter, !finished else { return }
         finished = true
-        waiter.cancel(Failure(code: "expectation_deadline", message: "The expectation's deadline passed."))
+        waiter.cancel(Failure(code: "wait_cancelled", message: "The expectation ended its wait (deadline passed or the action failed)."))
         let deadline = Date().addingTimeInterval(3)
         while box.result == nil, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.005)) }
     }
