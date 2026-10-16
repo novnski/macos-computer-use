@@ -1020,3 +1020,28 @@ export async function pollUntil(
     await sleep(intervalMs);
   }
 }
+
+/**
+ * MCP results for macos_workflow and macos_teach. `content` always carries the whole result as
+ * text (Claude Code reads only content); structuredContent repeats it (Codex reads only that when
+ * it is set) unless MACOS_COMPUTER_USE_STRUCTURED_CONTENT=off. Images go in content only.
+ */
+export function toolResult(
+  output: Record<string, unknown>,
+  lead: string | undefined,
+  images: { data: string; mimeType: string }[] = [],
+) {
+  const structured =
+    process.env.MACOS_COMPUTER_USE_STRUCTURED_CONTENT !== "off";
+  return {
+    ...(output.ok === false ? { isError: true } : {}),
+    content: [
+      {
+        type: "text" as const,
+        text: `${lead ? `${lead}\n` : ""}${JSON.stringify(output)}`,
+      },
+      ...images.map((image) => ({ type: "image" as const, ...image })),
+    ],
+    ...(structured ? { structuredContent: output } : {}),
+  };
+}

@@ -30,6 +30,7 @@ import {
   stepKinds,
   type Target,
   templateNames,
+  toolResult,
 } from "./workflow-replay.js";
 
 /** Compiled workflows: recording, storage and replay (docs/features/workflows.md). */
@@ -1797,32 +1798,23 @@ export function registerWorkflowTool(
           default:
             data = await worker.workflowAction({ ...args });
         }
-        const output = { ok: true, data };
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text:
-                args.action === "run"
-                  ? `${formatReport(data as unknown as ReplayReport)}\n${JSON.stringify(output)}`
-                  : JSON.stringify(output),
-            },
-          ],
-          structuredContent: output,
-        };
+        return toolResult(
+          { ok: true, data },
+          args.action === "run"
+            ? formatReport(data as unknown as ReplayReport)
+            : undefined,
+        );
       } catch (error) {
-        const output = {
-          ok: false,
-          error: {
-            code: errorCode(error),
-            message: error instanceof Error ? error.message : String(error),
+        return toolResult(
+          {
+            ok: false,
+            error: {
+              code: errorCode(error),
+              message: error instanceof Error ? error.message : String(error),
+            },
           },
-        };
-        return {
-          isError: true,
-          content: [{ type: "text" as const, text: JSON.stringify(output) }],
-          structuredContent: output,
-        };
+          undefined,
+        );
       }
     },
   );

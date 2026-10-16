@@ -10,6 +10,7 @@ import {
   type Step,
   stepKinds,
   type Target,
+  toolResult,
 } from "./workflow-replay.js";
 import { fail } from "./workflows.js";
 
@@ -494,35 +495,39 @@ export function registerTeachTool(server: McpServer, request: NativeCall) {
           cancelled: () => signal?.aborted === true,
         });
         const { screenshot, ...data } = result;
-        const output = { ok: true, data: data as Record<string, unknown> };
-        return {
-          content: [
-            { type: "text" as const, text: JSON.stringify(output) },
-            ...(screenshot
-              ? [
-                  {
-                    type: "image" as const,
-                    data: screenshot.data,
-                    mimeType: screenshot.mimeType,
-                  },
-                ]
-              : []),
-          ],
-          structuredContent: output,
-        };
-      } catch (error) {
         const output = {
-          ok: false,
-          error: {
-            code: errorCode(error),
-            message: error instanceof Error ? error.message : String(error),
+          ok: true,
+          data: {
+            ...data,
+            ...(screenshot
+              ? {
+                  screenshot: {
+                    windowId: screenshot.windowId,
+                    mimeType: screenshot.mimeType,
+                    note: "Attached as an image item in content only.",
+                  },
+                }
+              : {}),
+          } as Record<string, unknown>,
+        };
+        return toolResult(
+          output,
+          `Teach ${result.status}: ${result.completed}/${result.total} steps${result.exitedAtStep ? `, the user exited at step ${result.exitedAtStep}` : ""}.`,
+          screenshot
+            ? [{ data: screenshot.data, mimeType: screenshot.mimeType }]
+            : [],
+        );
+      } catch (error) {
+        return toolResult(
+          {
+            ok: false,
+            error: {
+              code: errorCode(error),
+              message: error instanceof Error ? error.message : String(error),
+            },
           },
-        };
-        return {
-          isError: true,
-          content: [{ type: "text" as const, text: JSON.stringify(output) }],
-          structuredContent: output,
-        };
+          undefined,
+        );
       }
     },
   );
