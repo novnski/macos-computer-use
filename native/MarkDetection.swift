@@ -315,6 +315,11 @@ enum MarkDetector {
             }
             shapeMarks.append(DetectedMark(rect: shape.rect, kind: "", sources: shape.sources, confidence: (shape.confidence * 100).rounded() / 100, priority: 1.5))
         }
+        // An AX image or group holding two or more drawn controls is their container (a web canvas):
+        // like a shape container it gives way to its children, so no mark sits on top of another.
+        marks.removeAll { mark in
+            !mark.absorbs && mark.elementId != nil && shapeMarks.filter { contains(mark.rect, $0.rect, slack: 3) }.count >= 2
+        }
         // Text inside a mark labels it; text outside every mark becomes a text mark.
         var textMarks: [DetectedMark] = []
         for line in lines {
