@@ -10,7 +10,8 @@
 //   bun e2e/bench.ts --compare a/result.json b/result.json
 //
 // Flags: --repeat N, --checkout <dir>, --server <server.js>, --label <name>, --runtime node|bun,
-// --only <scenario or prefix,...>, --out <dir>.
+// --only <scenario or prefix,...>, --out <dir>, --env KEY=VALUE (repeatable; passed to the server,
+// e.g. --env MACOS_COMPUTER_USE_STRUCTURED_CONTENT=off for a separate configuration).
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile } from "node:fs/promises";
 import { loadavg, tmpdir } from "node:os";
@@ -72,6 +73,21 @@ function imageTokens(
   const h = Math.floor(image.height * scale);
   return Math.min(cap, Math.ceil((w * h) / 750));
 }
+/**
+ * What each client puts in front of the model, read from the clients' code (2026-10-16):
+ * Claude Code forwards `content` (text and images) and ignores `structuredContent`; Codex sends
+ * only the serialized `structuredContent` when it is present and drops `content`, images
+ * included; Executor hands the whole CallToolResult to the agent's code, so this is an upper
+ * bound (base64 image data counted as text) for code that returns the result unfiltered.
+ */
+const clientProfiles = ["claudeCode", "codex", "executor"] as const;
+type ClientProfile = (typeof clientProfiles)[number];
+const clientLabels: Record<ClientProfile, string> = {
+  claudeCode: "Claude Code (content)",
+  codex: "Codex (structuredContent if present, else content)",
+  executor: "Executor (whole result, upper bound)",
+};
+type Visible = { bytes: number; images: number; tokens: number };
 /** Reads pixel size from a PNG IHDR or JPEG SOF header; anything else is "unknown". */
 function inspectImage(mimeType: string, base64: string): ImageInfo {
   const data = Buffer.from(base64, "base64");
@@ -141,6 +157,8 @@ type Sample = {
     /** What a client that forwards text and image content sees (high-res image estimate). */
     content: number;
   };
+  /** Model-visible payload per client (high-res image estimate where images are forwarded). */
+  visible: Record<ClientProfile, Visible>;
   elements?: number;
   truncated?: boolean;
 };
@@ -187,6 +205,35 @@ function account(
       0,
     );
   const text = Math.ceil(textBytes / bytesPerToken);
+  const contentView: Visible = {
+    bytes: textBytes,
+    images: images.length,
+    tokens: text + sumTokens("highRes"),
+  };
+  const hasStructured =
+    result.structuredContent !== undefined && result.structuredContent !== null;
+  const wholeBytes = Buffer.byteLength(
+    JSON.stringify({
+      content: result.content ?? [],
+      ...(hasStructured ? { structuredContent: result.structuredContent } : {}),
+      ...(result.isError ? { isError: true } : {}),
+    }),
+  );
+  const visible: Record<ClientProfile, Visible> = {
+    claudeCode: contentView,
+    codex: hasStructured
+      ? {
+          bytes: structuredBytes,
+          images: 0,
+          tokens: Math.ceil(structuredBytes / bytesPerToken),
+        }
+      : contentView,
+    executor: {
+      bytes: wholeBytes,
+      images: 0,
+      tokens: Math.ceil(wholeBytes / bytesPerToken),
+    },
+  };
   return {
     scenario,
     tool,
@@ -208,6 +255,7 @@ function account(
       imageHighRes: sumTokens("highRes"),
       content: text + sumTokens("highRes"),
     },
+    visible,
     elements: Array.isArray(structured?.data?.elements)
       ? structured.data.elements.length
       : undefined,
@@ -248,6 +296,7 @@ type ScenarioSummary = {
   elements?: number;
   bytesPerElement?: number;
   tokens?: Sample["tokens"];
+  visible?: Record<ClientProfile, Visible>;
   calls?: number;
   load?: { before: number; after: number };
   verification?: string;
@@ -312,6 +361,17 @@ function summarize(
       imageHighRes: median((item) => item.tokens.imageHighRes),
       content: median((item) => item.tokens.content),
     };
+    if (ok.every((item) => item.visible))
+      summary.visible = Object.fromEntries(
+        clientProfiles.map((profile) => [
+          profile,
+          {
+            bytes: median((item) => item.visible[profile].bytes),
+            images: median((item) => item.visible[profile].images),
+            tokens: median((item) => item.visible[profile].tokens),
+          },
+        ]),
+      ) as Record<ClientProfile, Visible>;
   }
   return summary;
 }
@@ -387,7 +447,7 @@ function markdown(result: Result): string {
     "",
     `- Outcome: **${result.outcome}**${result.failure ? ` (${result.failure.split("\n")[0]})` : ""}`,
     `- Started ${result.startedAt}; ${result.repeat} measured repetitions per scenario after one warm-up call (\`first\`).`,
-    `- Checkout under test: \`${result.environment.checkout}\` at \`${result.environment.commit}\` (${result.environment.branch}${result.environment.dirty ? ", dirty" : ""}); worker build \`${result.environment.workerBuildId}\`; server runtime ${result.environment.runtime}.`,
+    `- Checkout under test: \`${result.environment.checkout}\` at \`${result.environment.commit}\` (${result.environment.branch}${result.environment.dirty ? ", dirty" : ""}); worker build \`${result.environment.workerBuildId}\`; server runtime ${result.environment.runtime}${Object.keys((result.environment.serverEnv as object | undefined) ?? {}).length ? `; server env \`${JSON.stringify(result.environment.serverEnv)}\`` : ""}.`,
     `- ${result.note}`,
     "- Tokens are estimates: text at 4 bytes per token; images at width × height / 750 after the downscale Claude applies (high-res: 2576 px long edge, 3.75 MP; legacy: 1568 px, 1.15 MP). `content` tokens = text content + images (high-res); `structuredContent` is counted separately because clients differ in whether they forward it.",
     "",
@@ -411,6 +471,27 @@ function markdown(result: Result): string {
       `| ${item.scenario} | ${item.tool} | ${status} | ${item.n} | ${formatMs(item.firstMs)} | ${formatMs(item.wallMs?.median)} | ${formatMs(item.wallMs?.p90)} | ${item.textBytes ?? "–"} | ${item.structuredBytes ?? "–"} | ${image} | ${elements} | ${item.tokens?.content ?? "–"} | ${item.tokens?.imageLegacy || "–"} |`,
     );
   }
+  if (result.scenarios.some((item) => item.visible)) {
+    lines.push(
+      "",
+      "## Model-visible payload per client",
+      "",
+      `Bytes and estimated tokens the model receives from one reply. ${clientProfiles.map((profile) => clientLabels[profile]).join("; ")}. Tool schemas (\`tools/list\`) are sent by every client in its own format and are not repeated here.`,
+      "",
+      `| Scenario | ${clientProfiles.map((profile) => `${clientLabels[profile].split(" (")[0]} B / tok`).join(" | ")} | Image reaches the model |`,
+      `| --- | ${clientProfiles.map(() => "---").join(" | ")} | --- |`,
+    );
+    for (const item of result.scenarios) {
+      if (!item.visible || item.scenario.startsWith("schema")) continue;
+      const visible = item.visible;
+      const withImage = clientProfiles
+        .filter((profile) => visible[profile].images > 0)
+        .map((profile) => clientLabels[profile].split(" (")[0]);
+      lines.push(
+        `| ${item.scenario} | ${clientProfiles.map((profile) => `${visible[profile].bytes} / ${visible[profile].tokens}`).join(" | ")} | ${item.imagePixels ? withImage.join(", ") || "none (base64 only for Executor)" : "–"} |`,
+      );
+    }
+  }
   if (result.tasks.length) {
     lines.push(
       "",
@@ -418,8 +499,8 @@ function markdown(result: Result): string {
       "",
       "Same task both ways: click Increment, click Increment, set the text field, scroll the list, click Increment. Single tools need an observation before each of the 5 actions (10 calls); the `js` cell does it in one call (`cua` observes internally). Scored by fixture state.",
       "",
-      "| Mode | MCP calls | median wall ms (sum of calls) | median end-to-end ms | text B | est. tokens (content) | passed |",
-      "| --- | --- | --- | --- | --- | --- | --- |",
+      "| Mode | MCP calls | median wall ms (sum of calls) | median end-to-end ms | text B | est. tokens (content) | Claude Code tok | Codex tok | Executor tok | passed |",
+      "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     );
     for (const mode of ["single-tools", "js-cell"]) {
       const runs = result.tasks.filter(
@@ -430,6 +511,7 @@ function markdown(result: Result): string {
         endToEndMs: number;
         textBytes: number;
         tokens: number;
+        visible?: Record<ClientProfile, number>;
         passed: boolean;
       }[];
       if (!runs.length) continue;
@@ -441,8 +523,19 @@ function markdown(result: Result): string {
             0.5,
           ),
         );
+      const client = (profile: ClientProfile) =>
+        formatMs(
+          round(
+            quantile(
+              passed.flatMap((task) =>
+                task.visible ? [task.visible[profile]] : [],
+              ),
+              0.5,
+            ),
+          ),
+        );
       lines.push(
-        `| ${mode} | ${runs[0].calls} | ${formatMs(pick("wallMs"))} | ${formatMs(pick("endToEndMs"))} | ${formatMs(pick("textBytes"))} | ${formatMs(pick("tokens"))} | ${passed.length}/${runs.length} |`,
+        `| ${mode} | ${runs[0].calls} | ${formatMs(pick("wallMs"))} | ${formatMs(pick("endToEndMs"))} | ${formatMs(pick("textBytes"))} | ${formatMs(pick("tokens"))} | ${clientProfiles.map(client).join(" | ")} | ${passed.length}/${runs.length} |`,
       );
     }
   }
@@ -509,6 +602,27 @@ if (argv[0] === "--compare") {
       lines.push(
         `| ${right.scenario} | missing in A | ${formatMs(right.wallMs?.median)} | | | | | | | |`,
       );
+  const both = a.scenarios.filter((left) =>
+    b.scenarios.some(
+      (right) =>
+        right.scenario === left.scenario && right.visible && left.visible,
+    ),
+  );
+  if (both.length) {
+    lines.push(
+      "",
+      "Model-visible tokens per client (A → B):",
+      "",
+      `| Scenario | ${clientProfiles.map((profile) => clientLabels[profile].split(" (")[0]).join(" | ")} |`,
+      `| --- | ${clientProfiles.map(() => "---").join(" | ")} |`,
+    );
+    for (const left of both) {
+      const right = b.scenarios.find((item) => item.scenario === left.scenario);
+      lines.push(
+        `| ${left.scenario} | ${clientProfiles.map((profile) => `${left.visible?.[profile].tokens} → ${right?.visible?.[profile].tokens} (${pct(left.visible?.[profile].tokens, right?.visible?.[profile].tokens)})`).join(" | ")} |`,
+      );
+    }
+  }
   if (a.schema && b.schema)
     lines.push(
       "",
@@ -572,8 +686,24 @@ const socket = resolve(socketDir, "w.sock");
 const appPath = schemaOnly
   ? resolve(checkout, "build/macOS Computer Use Worker.app")
   : await stageTestWorker(checkout);
+// Server configuration under test: --env KEY=VALUE, repeatable, recorded in the artifact.
+const serverEnv = Object.fromEntries(
+  argv.flatMap((item, index) => {
+    const value =
+      item === "--env"
+        ? argv[index + 1]
+        : item.startsWith("--env=")
+          ? item.slice(6)
+          : undefined;
+    if (value === undefined) return [];
+    const at = value.indexOf("=");
+    if (at <= 0) throw new Error(`--env expects KEY=VALUE, got ${value}`);
+    return [[value.slice(0, at), value.slice(at + 1)]];
+  }),
+);
 const env = {
   ...process.env,
+  ...serverEnv,
   MACOS_COMPUTER_USE_APP_PATH: appPath,
   MACOS_COMPUTER_USE_SOCKET_PATH: socket,
   MACOS_COMPUTER_USE_WORKER_MODE: "daemon",
@@ -610,6 +740,7 @@ const result: Result = {
     }).trim(),
     cpus: navigator.hardwareConcurrency,
     workerMode: "daemon (private socket)",
+    serverEnv,
   },
   repeat,
   scenarios: [],
@@ -1276,6 +1407,15 @@ nodeRepl.write("done");
             tokens: callSamples.reduce(
               (sum, item) => sum + item.tokens.content,
               0,
+            ),
+            visible: Object.fromEntries(
+              clientProfiles.map((profile) => [
+                profile,
+                callSamples.reduce(
+                  (sum, item) => sum + item.visible[profile].tokens,
+                  0,
+                ),
+              ]),
             ),
             passed,
             errors: callSamples.flatMap((item) => item.errorCode ?? []),

@@ -37,7 +37,8 @@ such, never as a number or a pass.
 5. **Payload double counting.** `invoke()` returns the same JSON as text content and as
    `structuredContent`. Bytes are recorded separately: `textBytes`, `structuredBytes`,
    `imageBytes` (decoded) and `imageBase64Bytes`. The token estimate states which parts
-   it includes; whether a client forwards both is the client's choice.
+   it includes, and model-visible bytes are reported per client profile (Claude Code,
+   Codex, Executor), because each client forwards a different part.
 6. **Token estimates presented as measurements.** Text tokens use a fixed 4 bytes per
    token heuristic; image tokens use width × height / 750 after the client-side
    downscale each Claude generation applies (1568 px long edge and ~1.15 MP for older
@@ -166,6 +167,25 @@ lock="$HOME/Library/Application Support/macos-computer-use/e2e-lock.sh"
 bun e2e/bench.ts --compare artifacts/bench-A/result.json artifacts/bench-B/result.json
 ```
 
+### What each client sends to the model
+
+Raw reply bytes are not what a model pays for: each client forwards a different part of a
+`CallToolResult` (read from the clients' code by the token-cost session, 2026-10-16). The
+bench reports model-visible bytes and estimated tokens for each profile:
+
+| Profile | What reaches the model | Consequence |
+| --- | --- | --- |
+| Claude Code | `content` only (text and images); `structuredContent` is ignored | the duplicated JSON costs nothing extra; images arrive |
+| Codex | `serialize(structuredContent)` whenever it is non-null; `content` is dropped, images included | `macos_observe includeScreenshot` delivers no image to a Codex agent; tools without `structuredContent` (`macos_screenshot`, `js`) fall back to `content` |
+| Executor | the whole `CallToolResult` handed to the agent's code | upper bound: both forms, with base64 image data counted as text, when the code returns the result unfiltered |
+
+A server configuration, such as the token-cost branch's
+`MACOS_COMPUTER_USE_STRUCTURED_CONTENT=off`, is benchmarked as its own labelled run:
+
+```bash
+"$lock" bun e2e/bench.ts --checkout <token-cost-worktree> --env MACOS_COMPUTER_USE_STRUCTURED_CONTENT=off --label token-cost-structured-off
+```
+
 `--only schema` needs no worker and no lock. `--server` points at a single `server.js`,
 `--runtime bun` runs the server under Bun, `--only observe,task` limits scenarios (a prefix
 matches `observe.*`). Exit codes: 0 passed, 1 failed, 2 blocked by a missing permission.
@@ -266,7 +286,9 @@ Tokens: text at 4 bytes per token; images at the high-resolution Claude estimate
 | `js` init (`cua.getApp`) / empty cell | 291.6 / 0.3 | 299.5 / 0.3 | 17,791 / 2 | 4,448 / 1 | init includes API docs and the initial tree |
 
 `structuredContent` duplicates the text content byte for byte for every `invoke()` tool
-(screenshots and `js` return none), so a client that forwards both pays twice.
+(screenshots and `js` return none). Only a client that forwards both forms pays twice
+(Executor code returning the whole result); Claude Code reads `content` and Codex reads
+`structuredContent`. See the per-client table under the merged tree below.
 
 | 10-step task | MCP calls | Median wall (sum of calls) | Text bytes | Est. tokens | Passed |
 | --- | --- | --- | --- | --- | --- |
@@ -296,6 +318,23 @@ are unchanged except `tools/list` (+193 bytes, 58,649), and timings are within n
   scroll bar, 711 ms, 661-byte reply), which is why `e2e/run.ts` still passes. The bench
   alternates scroll direction from mid-list: 5/10 scrolls and 5/10 runs of each 10-step task
   failed (`artifacts/bench-scroll-probe-2026-10-16T20-20-56-358Z/`). Everything else passed.
+- **Model-visible payload per client** (`artifacts/bench-main-4acd59c-2026-10-16T20-29-57-693Z/`,
+  same payloads as 7f4529b apart from scroll):
+
+  | Reply | Claude Code (content) | Codex (structuredContent) | Executor (whole result, upper bound) |
+  | --- | --- | --- | --- |
+  | `macos_observe` (28 elements) | 10,841 B / 2,711 tok | 10,841 B / 2,711 tok | 23,175 B / 5,794 tok |
+  | `macos_observe includeScreenshot` | 11,296 B + image / 5,262 tok | 11,296 B, **no image** / 2,824 tok | 285,437 B / 71,360 tok |
+  | `macos_screenshot` (no structuredContent) | image / 2,443 tok | image / 2,443 tok | 261,361 B / 65,341 tok |
+  | `macos_list_apps` | 20,235 B / 5,059 tok | 20,235 B / 5,059 tok | 43,020 B / 10,755 tok |
+  | `macos_wait` with observation | 11,854 B / 2,964 tok | 11,854 B / 2,964 tok | 25,329 B / 6,333 tok |
+  | action reply (click, type, …) | ~190 B / 48 tok | ~190 B / 48 tok | ~460 B / 115 tok |
+  | 10-step task, single tools | 13,931 tok | 13,931 tok | 29,841 tok |
+  | 10-step task, one `js` cell | 1 tok | 1 tok | 11 tok |
+
+  Claude Code and Codex pay for the JSON once; the duplication only reaches a model through
+  Executor code that returns the whole result (JSON escaping makes it ~2.1×, and base64
+  screenshots ~65–71k tokens). A Codex agent never sees the `includeScreenshot` image.
 - Agent smoke on the merged tree: claude passed in 15.1 s (7 calls; 10 + 29,757 cache write /
   102,246 cached / 705 output tokens; $0.273), codex passed in 28.9 s (7 calls; 297,725 /
   252,416 / 569).
