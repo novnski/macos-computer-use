@@ -50,7 +50,7 @@ mcu observe TextEdit --json
 mcu click TextEdit --role AXButton --title "Bold"
 mcu type TextEdit "Hello"            # into the focused field
 mcu key TextEdit cmd+s
-mcu wait TextEdit --appears --role AXSheet --timeout 5000
+mcu wait TextEdit --window-created --type sheet --timeout 5000
 mcu menu TextEdit "Format > Font > Show Fonts"
 ```
 

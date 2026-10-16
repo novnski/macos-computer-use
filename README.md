@@ -33,13 +33,52 @@ old binary's hash. Remove only that old macOS Computer Use Worker entry in each 
 list and add the signed app from `~/Applications`. Subsequent builds retain the
 same designated requirement; installation rejects a changed signing identity.
 
-Chrome is optional. Setup opens Chrome's extension manager and reveals the built
-extension folder. Load it unpacked, then the extension and app confirm the live
-native-host connection. The extension is not published in the Chrome Web Store.
+Browsers are optional. `bun run install:browser` (or `mcu install-browser`) registers the
+extension's native host for every installed Chromium browser: Google Chrome (and Beta, Dev,
+Canary), Chromium, Microsoft Edge, Brave, Arc, Vivaldi, Opera and Helium. Setup names the
+detected browsers, opens the extensions page of the one you most likely use and reveals the
+built extension folder. Load it unpacked in each browser the agent should use; the extension
+and app then confirm the live native-host connection. The extension is not published in the
+Chrome Web Store.
+
+A release build (`bun scripts/release.ts`) is a universal, Developer ID-signed and notarized
+app with its MCP runtime inside, shipped as a DMG, a Homebrew cask and an npm package; see
+[distribution](docs/features/distribution.md). Until a notarized release exists, install from
+source as above.
+
+## Command line, doctor and installers
+
+`dist/cli.js` is the `mcu` command (`package.json` `bin`). Put it on your PATH with
+`ln -s "$PWD/dist/cli.js" ~/.local/bin/mcu` (or any directory on PATH); a release installs it.
+It calls the same worker methods as the tools, prints one JSON document with `--json`, and
+exits 0 ok, 1 error, 2 worker unreachable, 3 outcome unknown (observe; never replay), 64 usage.
+
+```sh
+mcu doctor                           # install, signature, live grants, worker, browsers, gateway
+mcu install-client claude            # or claude-desktop, codex, cursor, gemini, opencode, vscode
+mcu install-skill                    # skills/macos-computer-use into Claude Code and Codex
+mcu install-browser                  # native host for every installed Chromium browser
+mcu observe TextEdit
+mcu click TextEdit --role button --title Bold
+mcu type TextEdit "Hello"            # into the focused field, in the background
+mcu key TextEdit cmd+s
+mcu wait TextEdit --window-created --type sheet --timeout 5000
+mcu menu TextEdit "Format > Font > Show Fonts"
+mcu screenshot TextEdit --out window.png
+```
+
+Each command is one worker connection, so actions observe and act on that connection and
+select their target by attributes (`--role`, `--title`, `--label`, `--description`, `--value`,
+`--nth`); an ambiguous or missing match dispatches nothing. Doctor exits 0 ok, 1 degraded,
+2 unreachable; it confirms Accessibility with a real AX read and Screen Recording with a
+2×2-pixel capture, and never prompts (`--passive` skips both, `--no-launch` never starts the
+worker). Installers edit each client's own config idempotently, keep everything else, back up
+the exact previous bytes and refuse commented or unexpected files; `--dry-run` writes nothing.
 
 ## Connect an agent
 
-Use this stdio command in the client's MCP configuration:
+`mcu install-client <client>` writes the entry below for you. By hand, use this stdio
+command in the client's MCP configuration:
 
 ```json
 {
@@ -236,6 +275,10 @@ bun e2e/setup-ui.ts chrome
 bun build e2e/target-stop.ts --target node --outfile build/target-stop.mjs --external playwright-core
 node build/target-stop.mjs
 bun e2e/setup-ui.ts consent --installed
+bun run e2e:installers   # client, skill and browser installers in a temporary HOME
+bun run e2e:doctor       # doctor: healthy, passive, worker down, app missing, missing grants
+bun run e2e:cli          # mcu against the native fixture; lost answer exits 3 without retry
+bun scripts/release.ts   # release pipeline; skips notarization without credentials
 ```
 
 Tests write timestamped JSON results and screenshots under `artifacts/`. Native
