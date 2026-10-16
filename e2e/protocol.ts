@@ -401,21 +401,27 @@ try {
   });
 
   await step("OCR reports its phase in progress", async () => {
+    // The fixture's tree is over the paired capture's default 500 elements, so the limit is raised.
     const notes: Json[] = [];
     const read = await call(
       claude,
-      "macos_read_text",
-      { app: bundleId, level: "accurate" },
+      "macos_observe",
+      { app: bundleId, limit: 2000, text: "ocr" },
       (value) => notes.push(value),
     );
-    check("OCR succeeds", !read.result.isError, read.texts[0]?.slice(0, 200));
+    check(
+      "observation with OCR succeeds",
+      !read.result.isError,
+      (read.result.structuredContent as Json)?.error ??
+        read.texts[0]?.slice(0, 600),
+    );
     records.ocrProgress = { ms: read.ms, notes };
     // Only calls over one second send progress; when they do, the phase is named.
     check(
-      "progress (if any) names the OCR phase and increases",
+      "progress names the OCR phase and increases",
       notes.every(
         (note, index) =>
-          /^macos_read_text: /.test(note.message) &&
+          /^macos_observe: /.test(note.message) &&
           (index === 0 || note.progress > notes[index - 1].progress),
       ) &&
         (read.ms < 1500 ||

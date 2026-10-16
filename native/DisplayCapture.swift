@@ -2,8 +2,8 @@ import AppKit
 import ScreenCaptureKit
 
 /// `macos_screenshot {displayId}`: one display, drawing only the windows of apps this session may
-/// use (docs/features/capture-privacy.md, items 1–13). Windows are chosen, never excluded: the
-/// ScreenCaptureKit filter lists the exact windows to draw, and everything else is a neutral fill.
+/// use (docs/features/capture-privacy.md, items 1–13). Windows are chosen, never excluded: each
+/// chosen window is captured on its own and composited at its screen position over a neutral fill.
 final class DisplayCaptureResult: @unchecked Sendable {
     private let lock = NSLock()
     private var stored: Result<(CGImage, [Int: CGRect]), Error>?
@@ -77,43 +77,60 @@ extension Worker {
         let excludedApps = decisions.values.filter { !$0.allowed }.count
         let pids = Array(Set(drawn.map { $0.pid })).sorted()
 
-        let wanted = Set(drawn.map { UInt32($0.id) })
+        // Front to back, as the window server lists them; drawn back to front below.
+        let order = drawn.map { UInt32($0.id) }
+        let wanted = Set(order)
+        let displayScale = CGFloat(CGDisplayCopyDisplayMode(displayID).map { Double($0.pixelWidth) / Double(max(1, displayBounds.width)) } ?? 2)
         let result = DisplayCaptureResult()
         let started = Date()
         let task = Task.detached {
             do {
                 let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-                guard let display = content.displays.first(where: { $0.displayID == displayID }) else { try fail("display_not_found", "Display \(displayID) is unavailable to ScreenCaptureKit") }
                 // The window list is rechecked against the owner chosen above, so a reused window ID never
                 // brings in another app's window.
                 let windows = content.windows.filter { window in
                     wanted.contains(window.windowID) && pids.contains(window.owningApplication?.processID ?? -1)
                 }
-                let filter = SCContentFilter(display: display, including: windows)
-                let configuration = SCStreamConfiguration()
-                let scale = CGFloat(filter.pointPixelScale)
-                configuration.width = max(1, Int(CGFloat(display.width) * scale))
-                configuration.height = max(1, Int(CGFloat(display.height) * scale))
-                configuration.showsCursor = false
-                configuration.capturesAudio = false
-                configuration.backgroundColor = CapturePrivacy.background
-                configuration.ignoreShadowsDisplay = true
-                // Nothing to draw (item 6): the fill alone, without asking ScreenCaptureKit for an empty filter.
-                let image: CGImage
-                if windows.isEmpty {
-                    guard let context = CGContext(data: nil, width: configuration.width, height: configuration.height, bitsPerComponent: 8, bytesPerRow: 0,
-                                                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
-                        try fail("capture_encode_failed", "Could not prepare an empty display image")
+                // Each window is captured on its own and composited at its screen position. A display
+                // filter that includes windows drew them at the display's origin on macOS 27.0.1
+                // (artifacts/capture-privacy-2026-10-16T22-38-20-985Z), which would put the secure-field
+                // fill in the wrong place; per-window captures are the path window screenshots already use.
+                var images: [UInt32: CGImage] = [:]
+                try await withThrowingTaskGroup(of: (UInt32, CGImage?).self) { group in
+                    for window in windows {
+                        group.addTask {
+                            let filter = SCContentFilter(desktopIndependentWindow: window)
+                            let configuration = SCStreamConfiguration()
+                            configuration.width = max(1, Int(window.frame.width * CGFloat(filter.pointPixelScale)))
+                            configuration.height = max(1, Int(window.frame.height * CGFloat(filter.pointPixelScale)))
+                            configuration.showsCursor = false
+                            configuration.capturesAudio = false
+                            configuration.ignoreShadowsSingleWindow = true
+                            do { return (window.windowID, try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)) }
+                            catch where ScreenCaptureConsent.isDeclined(error) { throw error }
+                            // A window that closed meanwhile is left out (and not listed).
+                            catch { return (window.windowID, nil) }
+                        }
                     }
-                    context.setFillColor(CapturePrivacy.background)
-                    context.fill(CGRect(x: 0, y: 0, width: configuration.width, height: configuration.height))
-                    guard let filled = context.makeImage() else { try fail("capture_encode_failed", "Could not prepare an empty display image") }
-                    image = filled
-                } else {
-                    image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+                    for try await (id, image) in group { if let image = image { images[id] = image } }
                 }
+                let width = max(1, Int(displayBounds.width * displayScale)), height = max(1, Int(displayBounds.height * displayScale))
+                guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                              space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
+                    try fail("capture_encode_failed", "Could not prepare the display image")
+                }
+                context.setFillColor(CapturePrivacy.background)
+                context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+                context.interpolationQuality = .high
                 var frames: [Int: CGRect] = [:]
-                for window in windows { frames[Int(window.windowID)] = window.frame }
+                for id in order.reversed() {
+                    guard let image = images[id], let window = windows.first(where: { $0.windowID == id }) else { continue }
+                    let frame = window.frame
+                    let x = (frame.minX - displayBounds.minX) * displayScale, y = (frame.minY - displayBounds.minY) * displayScale
+                    context.draw(image, in: CGRect(x: x, y: CGFloat(height) - y - frame.height * displayScale, width: frame.width * displayScale, height: frame.height * displayScale))
+                    frames[Int(id)] = frame
+                }
+                guard let image = context.makeImage() else { try fail("capture_encode_failed", "Could not compose the display image") }
                 result.set(.success((image, frames)))
             } catch { result.set(.failure(error)) }
         }
