@@ -1,11 +1,14 @@
-// Repeat: bun e2e/universal.ts
-// Builds with DESKTOP_USE_UNIVERSAL=1, checks both slices of the worker and clipboard bridge,
-// smoke-runs each slice through the harmless `--version` path (x86_64 only when Rosetta is
-// installed; otherwise blocked), then rebuilds the default native-only build and checks that it
-// stayed single-architecture. Writes artifacts/universal-<timestamp>/result.json.
+// Repeat: lockf -t 5400 -k ~/Library/Caches/desktop-use-mcp/e2e-suite.lock bun e2e/universal.ts
+// Builds with DESKTOP_USE_UNIVERSAL=1, checks both slices of the worker and clipboard bridge and
+// that every slice carries the same signing identity, stages the signed bundle at the stable test
+// worker path and smoke-runs each slice there through the harmless `--version` path (x86_64 only
+// when Rosetta is installed; otherwise blocked), then rebuilds the default native-only build and
+// checks that it stayed single-architecture with the same designated requirement. No UI.
+// Writes artifacts/universal-<timestamp>/result.json.
 import { spawnSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
 const dir = resolve(
@@ -57,6 +60,9 @@ async function build(label: string, env: Record<string, string>) {
 }
 const archs = (file: string) =>
   run("xcrun", ["lipo", "-archs", file]).stdout.trim().split(/\s+/).sort();
+const requirement = (file: string) =>
+  `${run("codesign", ["-d", "-r-", file]).stdout}`.trim();
+let universalRequirement = "";
 
 if (await build("universal", { DESKTOP_USE_UNIVERSAL: "1" })) {
   for (const [name, file] of [
@@ -97,7 +103,36 @@ if (await build("universal", { DESKTOP_USE_UNIVERSAL: "1" })) {
     bridgeSignature.status === 0,
     bridgeSignature.stderr.trim(),
   );
-  const native = run("arch", ["-arm64", worker, "--version"]);
+  const identity = (arch: string, file: string) =>
+    run("codesign", ["-dv", "--verbose=4", "--arch", arch, file])
+      .stderr.split("\n")
+      .filter((line) => /^(Authority|TeamIdentifier|Identifier)=/.test(line));
+  for (const [name, file] of [
+    ["worker", bundle],
+    ["clipboard bridge", bridge],
+  ] as const) {
+    const arm = identity("arm64", file);
+    const intel = identity("x86_64", file);
+    check(
+      `${name} slices are signed with the same identity (not ad hoc)`,
+      arm.length >= 2 &&
+        JSON.stringify(arm) === JSON.stringify(intel) &&
+        !arm.some((line) => line.includes("adhoc")),
+      { arm64: arm, x86_64: intel },
+    );
+  }
+  universalRequirement = requirement(bundle);
+  // Launch only from the stable test-worker path (one Screen Recording approval for all suites).
+  const staged = await stageTestWorker(root);
+  const stagedWorker = resolve(staged, "Contents/MacOS/desktop-use-worker");
+  check(
+    "staged test worker is the signed universal build",
+    archs(stagedWorker).join(",") === "arm64,x86_64" &&
+      run("codesign", ["--verify", "--strict", staged]).status === 0 &&
+      requirement(staged) === universalRequirement,
+    { staged, requirement: requirement(staged) },
+  );
+  const native = run("arch", ["-arm64", stagedWorker, "--version"]);
   const nativeInfo = JSON.parse(native.stdout || "{}");
   check(
     "arm64 slice runs --version natively",
@@ -121,7 +156,7 @@ if (await build("universal", { DESKTOP_USE_UNIVERSAL: "1" })) {
       detail: `Rosetta is not installed on this Mac (arch -x86_64 /usr/bin/true: ${rosetta.stderr.trim()}). Installing it is a system change, so it was not attempted; Intel hardware E2E is unavailable.`,
     });
   } else {
-    const translated = run("arch", ["-x86_64", worker, "--version"]);
+    const translated = run("arch", ["-x86_64", stagedWorker, "--version"]);
     const info = JSON.parse(translated.stdout || "{}");
     check(
       "x86_64 slice runs --version under Rosetta",
@@ -144,6 +179,11 @@ if (await build("default", {})) {
     "default clipboard bridge stays native-only",
     archs(bridge).join(",") === expected,
     archs(bridge),
+  );
+  check(
+    "default build keeps the universal build's designated requirement",
+    universalRequirement !== "" && requirement(bundle) === universalRequirement,
+    requirement(bundle),
   );
 }
 const counts = {

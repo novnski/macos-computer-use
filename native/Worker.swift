@@ -923,9 +923,9 @@ final class Worker {
         case "activate_app":
             let app = try resolve(string(input, "app"))
             try requireAX()
-            let previousForeground = try ForegroundPolicy.shared.authorizeActivation("desktop_activate_app")
             let inputRead = interventions.begin(app, owner: sessionID)
             try interventions.check(pid: app.processIdentifier, owner: sessionID, token: inputRead.token)
+            let previousForeground = try ForegroundPolicy.shared.authorizeActivation("desktop_activate_app")
             try feedback.begin(app: app.localizedName ?? "App", operation: "activating", session: sessionID, pid: app.processIdentifier)
             defer { feedback.finish() }
             snapshots = snapshots.filter { $0.value.pid != app.processIdentifier }

@@ -1,8 +1,11 @@
 // Repeat: bun run build && lockf -t 5400 -k ~/Library/Caches/desktop-use-mcp/e2e-suite.lock bun e2e/lease-video.ts
-// Drives the real MCP server and an isolated worker daemon against two own fixture apps:
-// foreground lease (formatted paste, key equivalent + pointer restore, two abort paths, busy
-// user) and session video (both engines, duration bound, turn end, per-app Stop, SIGTERM,
-// operator Stop). Keep the keyboard and pointer still while it runs; user input aborts leases.
+// Drives the real MCP server and an isolated worker daemon against two own fixture apps.
+// Always (background only): the foreground policy refuses leases and activation without
+// activating anything, and session video (both engines, duration bound, turn end, SIGTERM).
+// Only with DESKTOP_USE_E2E_FOREGROUND=1 (takes the user's focus): the policy is set to
+// "always" from the menu-bar item and restored afterwards, then foreground leases (formatted
+// paste, key equivalent + pointer restore, two abort paths, busy user) and the menu-bar
+// per-app/operator Stop of a recording. Keep the keyboard and pointer still in that mode.
 // Writes artifacts/lease-video-<timestamp>/result.json plus recorded .mp4 files and frames.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
@@ -12,15 +15,21 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import {
+  assertUserFocusKept,
+  foregroundSkipReason,
+  foregroundTests,
+  frontmostApp,
+} from "./focus-guard.js";
+import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const dir = resolve(root, `artifacts/lease-video-${stamp}`);
 const recordings = resolve(dir, "recordings");
 await mkdir(recordings, { recursive: true });
-const workerApp =
-  process.env.DESKTOP_USE_APP_PATH ??
-  resolve(root, "build/Desktop Use Worker.app");
+// The one stable test-worker path keeps a single Screen Recording approval for every suite.
+const workerApp = await stageTestWorker(root);
 // An isolated daemon; a worktree path would exceed the 104-byte Unix socket limit.
 const socket = resolve(
   homedir(),
@@ -29,7 +38,7 @@ const socket = resolve(
 
 type Check = {
   name: string;
-  status: "passed" | "failed" | "blocked";
+  status: "passed" | "failed" | "blocked" | "skipped";
   detail?: unknown;
 };
 const checks: Check[] = [];
@@ -40,6 +49,9 @@ function check(name: string, ok: boolean, detail?: unknown) {
 }
 function blocked(name: string, detail: unknown) {
   checks.push({ name, status: "blocked", detail });
+}
+function skipped(name: string, detail: unknown = foregroundSkipReason) {
+  checks.push({ name, status: "skipped", detail });
 }
 function run(command: string, args: string[], label: string) {
   const result = spawnSync(command, args, { cwd: root, encoding: "utf8" });
@@ -301,6 +313,42 @@ function workerCommand(pid: number) {
 }
 
 const pids = { user: 0, target: 0 };
+const focusBefore = frontmostApp();
+/** True when a test app took the foreground; a user switching apps is only recorded. */
+function focusChanged(label: string) {
+  try {
+    const result = assertUserFocusKept(focusBefore, label);
+    if (result.userSwitched) steps.push({ userSwitchedApps: label, ...result });
+    return false;
+  } catch (error) {
+    steps.push({ focusTaken: label, error: String(error) });
+    return true;
+  }
+}
+let originalPolicy: { mode: string; idleSeconds: number } | undefined;
+let policyChanged = false;
+const policyTitles: Record<string, (idle: number) => string> = {
+  never: () => "Never bring apps to the front",
+  when_idle: (idle) => `Only when I'm away (${idle} s idle)`,
+  always: () => "Always allow",
+};
+/** Only the user (here: the opted-in test process, through the menu bar like a user) sets it. */
+async function setPolicy(mode: string) {
+  const title = policyTitles[mode]?.(originalPolicy?.idleSeconds ?? 30);
+  const pid = Number((await permissions()).pid);
+  const result = JSON.parse(
+    spawnSync(menuHelper, ["menu", String(pid), "Apps in front", title ?? ""], {
+      encoding: "utf8",
+    }).stdout || "{}",
+  );
+  const now = ((await permissions()).foregroundPolicy as { mode?: string })
+    ?.mode;
+  check(`menu-bar item set the foreground policy to ${mode}`, now === mode, {
+    menu: result,
+    now,
+  });
+  policyChanged = now !== originalPolicy?.mode;
+}
 // LEASE_VIDEO_SECTIONS=lease or =video runs one half; the default runs both.
 const sections = new Set(
   (process.env.LEASE_VIDEO_SECTIONS ?? "lease,video").split(","),
@@ -318,6 +366,7 @@ const owned = {
 };
 let fatal: string | undefined;
 let screenRecording = false;
+let targetWindow = 0;
 try {
   const initial = await permissions();
   assert.equal(
@@ -327,11 +376,14 @@ try {
   );
   screenRecording = initial.screenRecording === true;
   originalFrontmost = Number(initial.frontmostPid);
-  originalClipboard = clipboard("read"); // memory only, never written to evidence
-  clipboard("write", owned);
+  originalPolicy = initial.foregroundPolicy as typeof originalPolicy;
+  // Only the foreground lease paste touches the clipboard.
+  if (foregroundTests) {
+    originalClipboard = clipboard("read"); // memory only, never written to evidence
+    clipboard("write", owned);
+  }
   steps.push({ worker: { pid: initial.pid, buildId: initial.buildId } });
 
-  execFileSync("open", ["-n", apps.user, "--args", statePath("user")]);
   execFileSync("open", [
     "-g",
     "-n",
@@ -339,13 +391,6 @@ try {
     "--args",
     statePath("target"),
   ]);
-  pids.user = (
-    await until(
-      () => state("user"),
-      (row) => row.pid > 0,
-      "user",
-    )
-  ).pid;
   pids.target = (
     await until(
       () => state("target"),
@@ -353,13 +398,6 @@ try {
       "target",
     )
   ).pid;
-  if (!(await state("user")).active)
-    await call("desktop_activate_app", { app: String(pids.user) });
-  const userBefore = await until(
-    () => state("user"),
-    (row) => row.active && row.firstResponder === "lease-user-field",
-    "user app frontmost with focused field",
-  );
   await until(
     async () =>
       (await call("desktop_observe", { app: String(pids.target) })).data as {
@@ -368,10 +406,94 @@ try {
     (row) => Boolean(row.elements?.some((item) => item.role === "AXTextArea")),
     "target editor in the accessibility tree",
   );
-  steps.push({ fixtures: pids, pointer: await pointer() });
+  targetWindow = Number(
+    (
+      (await call("desktop_observe", { app: String(pids.target) })).data
+        .windows as { windowId: number }[]
+    )[0]?.windowId,
+  );
+  steps.push({ fixtures: pids, targetWindow, pointer: await pointer() });
+  check(
+    "launching the background target kept the user's foreground",
+    !focusChanged("target launch"),
+  );
 
-  // A. Background refusals that the lease exists for.
-  if (sections.has("lease")) {
+  // P. The user's foreground policy, readable but never settable by callers.
+  check(
+    "desktop_permissions reports the foreground policy",
+    ["never", "when_idle", "always"].includes(originalPolicy?.mode ?? ""),
+    originalPolicy,
+  );
+  if (originalPolicy?.mode !== "never")
+    skipped(
+      "policy refusals",
+      `the user's policy is ${originalPolicy?.mode}; refusal checks need the default "never"`,
+    );
+  else {
+    const targetP = await state("target");
+    const leaseRefused = await call("desktop_press_key", {
+      observationId: (await observeTarget()).observationId,
+      key: "cmd+k",
+      foreground: "lease",
+    });
+    check(
+      "policy never refuses a direct-tool lease",
+      leaseRefused.error?.code === "foreground_blocked_by_policy",
+      leaseRefused.error,
+    );
+    const activateRefused = await call("desktop_activate_app", {
+      app: String(pids.target),
+    });
+    check(
+      "policy never refuses desktop_activate_app",
+      activateRefused.error?.code === "foreground_blocked_by_policy",
+      activateRefused.error,
+    );
+    const cuaRefused = await js(
+      `globalThis.target = await cua.getApp(${JSON.stringify(String(pids.target))}); const out = []; for (const run of [() => target.paste("**x**", {format:"md", foreground:"lease"}), () => target.activate()]) { try { await run(); out.push("ran"); } catch (error) { out.push(String(error?.message ?? error).includes("foreground_blocked_by_policy") ? "foreground_blocked_by_policy" : String(error?.message ?? error).slice(0, 120)); } } nodeRepl.write("RESULT:" + JSON.stringify(out));`,
+    );
+    check(
+      "policy never refuses cua leases and app.activate()",
+      cuaRefused.includes(
+        'RESULT:["foreground_blocked_by_policy","foreground_blocked_by_policy"]',
+      ),
+      cuaRefused.slice(-300),
+    );
+    const policyAgain = (await permissions()).foregroundPolicy as {
+      mode?: string;
+    };
+    const targetAfterP = await state("target");
+    check(
+      "refusals activated and sent nothing",
+      targetAfterP.activations === targetP.activations &&
+        targetAfterP.shortcutCount === targetP.shortcutCount &&
+        policyAgain?.mode === "never",
+      { before: targetP.activations, after: targetAfterP.activations },
+    );
+    check(
+      "policy refusals kept the user's foreground",
+      !focusChanged("policy refusals"),
+    );
+  }
+
+  // A–F. Foreground leases: they take the user's focus, so they need explicit opt-in.
+  if (!foregroundTests) skipped("foreground lease steps A-F");
+  else {
+    await setPolicy("always");
+    execFileSync("open", ["-g", "-n", apps.user, "--args", statePath("user")]);
+    pids.user = (
+      await until(
+        () => state("user"),
+        (row) => row.pid > 0,
+        "user",
+      )
+    ).pid;
+    await call("desktop_activate_app", { app: String(pids.user) });
+    const userBefore = await until(
+      () => state("user"),
+      (row) => row.active && row.firstResponder === "lease-user-field",
+      "user app frontmost with focused field",
+    );
     const refusal = await js(
       `globalThis.target = await cua.getApp(${JSON.stringify(String(pids.target))}); try { await target.paste("**base**", {format:"md"}); nodeRepl.write("RESULT:pasted"); } catch (error) { nodeRepl.write("RESULT:" + error.message); }`,
     );
@@ -621,6 +743,9 @@ try {
       "user app stayed frontmost while busy",
       Number((await permissions()).frontmostPid) === pids.user,
     );
+    if (originalFrontmost)
+      await call("desktop_activate_app", { app: String(originalFrontmost) });
+    await setPolicy(originalPolicy?.mode ?? "never");
   }
   // G. Session video.
   if (!sections.has("video")) {
@@ -675,10 +800,17 @@ try {
       const started = await record({
         action: "start",
         app: String(pids.target),
+        windowId: targetWindow,
         engine,
         directory: recordings,
         fps: 15,
       });
+      if (!started.ok)
+        steps.push({
+          windowsAtFailure: (
+            await call("desktop_observe", { app: String(pids.target) })
+          ).data.windows,
+        });
       const recording = started.data.recording as Recording | undefined;
       check(
         `${engine}: recording started`,
@@ -700,6 +832,12 @@ try {
         action: "stop",
         recordingId: recording?.recordingId,
       });
+      // Diagnostics: windows the worker resolves right after a recording ends.
+      steps.push({
+        windowsAfterStop: (
+          await call("desktop_observe", { app: String(pids.target) })
+        ).data.windows,
+      });
       const media = verifyFile(
         engine,
         stopped.data.recording as Recording | undefined,
@@ -720,6 +858,7 @@ try {
     const bounded = await record({
       action: "start",
       app: String(pids.target),
+      windowId: targetWindow,
       engine: "asset_writer",
       directory: recordings,
       maxDurationMs: 1500,
@@ -731,7 +870,7 @@ try {
         (
           (await record({ action: "status" })).data.recordings as Recording[]
         ).find((row) => row.recordingId === boundedId),
-      (row) => row?.state !== "recording",
+      (row) => ["finished", "failed"].includes(row?.state ?? ""),
       "bounded recording stopped by itself",
       6000,
     ).catch(() => undefined);
@@ -742,7 +881,11 @@ try {
     );
     verifyFile("max_duration", boundedDone, [1.2, 2.3]);
     // turn_ended, default directory (artifacts/recordings under the server's working directory).
-    const turn = await record({ action: "start", app: String(pids.target) });
+    const turn = await record({
+      action: "start",
+      app: String(pids.target),
+      windowId: targetWindow,
+    });
     const turnId = (turn.data.recording as Recording | undefined)?.recordingId;
     await Bun.sleep(1500);
     await call("turn_ended");
@@ -760,54 +903,60 @@ try {
       turnDone?.path,
     );
     verifyFile("turn_ended", turnDone, [1.0, 3.0]);
-    // Per-app Stop from the menu-bar item, pressed through Accessibility like a user.
-    const appStop = await record({
-      action: "start",
-      app: String(pids.target),
-      directory: recordings,
-    });
-    const appStopId = (appStop.data.recording as Recording | undefined)
-      ?.recordingId;
-    await Bun.sleep(1500);
-    const workerPid = Number((await permissions()).pid);
-    const menu = spawnSync(
-      menuHelper,
-      [
-        "menu",
-        String(workerPid),
-        "Lease Video Target",
-        "Stop using Lease Video Target",
-      ],
-      { encoding: "utf8" },
-    );
-    const menuResult = JSON.parse(menu.stdout || "{}");
-    if (menuResult.ok !== true)
-      blocked("per-app Stop stops the recording", {
-        menu: menuResult,
-        note: "the test process needs Accessibility to press the menu",
-      });
+    // Per-app Stop from the menu-bar item, pressed through Accessibility like a user: opening
+    // the menu-bar menu can disturb a full-screen app, so it is a foreground step.
+    if (!foregroundTests) skipped("per-app Stop stops the recording");
     else {
-      const appStopDone = await until(
-        async () =>
-          (
-            (await record({ action: "status" })).data.recordings as Recording[]
-          ).find((row) => row.recordingId === appStopId),
-        (row) => row?.state !== "recording",
-        "per-app stop",
-        6000,
-      ).catch(() => undefined);
-      check(
-        "per-app Stop stops the recording",
-        appStopDone?.stopReason === "app_stopped_by_user",
-        appStopDone,
+      const appStop = await record({
+        action: "start",
+        app: String(pids.target),
+        windowId: targetWindow,
+        directory: recordings,
+      });
+      const appStopId = (appStop.data.recording as Recording | undefined)
+        ?.recordingId;
+      await Bun.sleep(1500);
+      const menu = spawnSync(
+        menuHelper,
+        [
+          "menu",
+          String((await permissions()).pid),
+          "Lease Video Target",
+          "Stop using Lease Video Target",
+        ],
+        { encoding: "utf8" },
       );
-      verifyFile("per-app Stop", appStopDone, [1.0, 4.0]);
+      const menuResult = JSON.parse(menu.stdout || "{}");
+      if (menuResult.ok !== true)
+        blocked("per-app Stop stops the recording", {
+          menu: menuResult,
+          note: "the test process needs Accessibility to press the menu",
+        });
+      else {
+        const appStopDone = await until(
+          async () =>
+            (
+              (await record({ action: "status" })).data
+                .recordings as Recording[]
+            ).find((row) => row.recordingId === appStopId),
+          (row) => ["finished", "failed"].includes(row?.state ?? ""),
+          "per-app stop",
+          6000,
+        ).catch(() => undefined);
+        check(
+          "per-app Stop stops the recording",
+          appStopDone?.stopReason === "app_stopped_by_user",
+          appStopDone,
+        );
+        verifyFile("per-app Stop", appStopDone, [1.0, 4.0]);
+      }
     }
     await call("turn_ended");
     // Worker exit: SIGTERM to the isolated daemon finalizes the file before exiting.
     const exiting = await record({
       action: "start",
       app: String(pids.target),
+      windowId: targetWindow,
       directory: recordings,
       engine: "asset_writer",
     });
@@ -849,10 +998,11 @@ try {
       ),
       exitMedia,
     );
-    // Operator Stop (a fresh daemon starts on the next call).
+    // Operator Stop (a fresh daemon starts on the next call); the menu is a foreground step.
     const operator = await record({
       action: "start",
       app: String(pids.target),
+      windowId: targetWindow,
       directory: recordings,
     });
     const operatorId = (operator.data.recording as Recording | undefined)
@@ -864,14 +1014,24 @@ try {
     );
     await Bun.sleep(1500);
     const freshPid = Number((await permissions()).pid);
-    const stopAll = JSON.parse(
-      spawnSync(
-        menuHelper,
-        ["menu", String(freshPid), "Stop all computer use"],
-        { encoding: "utf8" },
-      ).stdout || "{}",
-    );
-    if (stopAll.ok !== true)
+    const stopAll = !foregroundTests
+      ? undefined
+      : JSON.parse(
+          spawnSync(
+            menuHelper,
+            ["menu", String(freshPid), "Stop all computer use"],
+            { encoding: "utf8" },
+          ).stdout || "{}",
+        );
+    if (!stopAll) {
+      skipped("operator Stop stops the recording");
+      const stopped = await record({ action: "stop", recordingId: operatorId });
+      verifyFile(
+        "stop on a fresh daemon",
+        stopped.data.recording as Recording | undefined,
+        [1.0, 4.0],
+      );
+    } else if (stopAll.ok !== true)
       blocked("operator Stop stops the recording", stopAll);
     else {
       const operatorDone = await until(
@@ -879,7 +1039,7 @@ try {
           (
             (await record({ action: "status" })).data.recordings as Recording[]
           ).find((row) => row.recordingId === operatorId),
-        (row) => row?.state !== "recording",
+        (row) => ["finished", "failed"].includes(row?.state ?? ""),
         "operator stop",
         6000,
       ).catch(() => undefined);
@@ -896,15 +1056,18 @@ try {
     error instanceof Error ? `${error.message}\n${error.stack}` : String(error);
   console.error(fatal);
 } finally {
+  if (policyChanged) {
+    // Fallback after a failure: the status item is visible while a task is active.
+    await call("desktop_observe", { app: String(pids.target) }).catch(() => {});
+    if (foregroundTests && originalFrontmost)
+      await call("desktop_activate_app", {
+        app: String(originalFrontmost),
+      }).catch(() => {});
+    await setPolicy(originalPolicy?.mode ?? "never").catch((error) =>
+      check("restored the user's foreground policy", false, String(error)),
+    );
+  }
   await call("turn_ended").catch(() => {});
-  const now = await permissions().catch(() => ({ frontmostPid: 0 }));
-  if (
-    originalFrontmost &&
-    [pids.user, pids.target].includes(Number(now.frontmostPid))
-  )
-    await call("desktop_activate_app", {
-      app: String(originalFrontmost),
-    }).catch(() => {});
   for (const role of roles) {
     const pid = pids[role];
     if (pid && workerCommand(pid).includes(apps[role]))
@@ -912,6 +1075,7 @@ try {
   }
   if (originalClipboard)
     clipboard("write", originalClipboard as Record<string, unknown>);
+  check("the suite kept the user's foreground", !focusChanged("end of suite"));
   const daemon = await permissions().catch(() => undefined);
   await client.close().catch(() => {});
   if (daemon?.pid && workerCommand(Number(daemon.pid)).includes(socket)) {
@@ -923,6 +1087,7 @@ try {
     passed: checks.filter((row) => row.status === "passed").length,
     failed: checks.filter((row) => row.status === "failed").length,
     blocked: checks.filter((row) => row.status === "blocked").length,
+    skipped: checks.filter((row) => row.status === "skipped").length,
   };
   const passed = !fatal && counts.failed === 0;
   await writeFile(

@@ -107,3 +107,50 @@
   before signing; a missing slice fails the build.
 - The x86_64 slice can only run under Rosetta here; when Rosetta is not installed the
   smoke run is reported as blocked, not passed. Intel hardware E2E is not available.
+
+## Interfaces
+
+- Lease: `foreground: "lease"` (+ optional `leaseIdleMs` 250–60000, default 2000, and
+  `leaseTimeoutMs` 0–30000, default 15000) on `desktop_click`, `desktop_type_text`,
+  `desktop_press_key`, `desktop_scroll`, `desktop_drag`, and in `cua` on `click`, `drag`,
+  `scroll`, `typeText`, `pressKey` and `paste` options. The action result gains `lease`:
+  `activated`, `previous` (pid, bundle ID, window/element role and identifier only),
+  `restored` (`app`, `window`, `element`, `pointer`, `space`), pointer and Space before and
+  after, and `timings` (`idleWaitMs`, `activationMs`, `operationMs`, `restoreMs`,
+  `foregroundMs` = activation to restore, `totalMs`). `cua` sets `app.lastLease`.
+  Errors keep their code and append the restoration summary.
+- Policy: `desktop_permissions.foregroundPolicy` = `{mode, idleSeconds, inputIdleSeconds,
+  hidIdleTimeAvailable, changeableBy}`; menu-bar "Apps in front" submenu.
+- Video: `desktop_record {action: start|stop|status, app, windowId?, recordingId?,
+  directory?, maxDurationMs?, maxBytes?, fps?, engine?: auto|recording_output|asset_writer}`
+  and `app.record(action, options)`. Status lists this session's recordings (state,
+  path, bytes, frames, stopReason) and `capabilities` (engines available on this Mac).
+- Universal: `DESKTOP_USE_UNIVERSAL=1 bun run build`; `desktop-use-worker --version` prints
+  build ID, architecture and whether it runs translated.
+
+## Verification (macOS 27.0.1, Apple M3 Max, two displays)
+
+- `bun e2e/lease-video.ts` under the suite lock, background only (no
+  `DESKTOP_USE_E2E_FOREGROUND`): 30 passed, 0 failed, 3 skipped
+  (`artifacts/lease-video-2026-10-16T13-13-38-905Z/result.json`). Covers the policy refusals
+  (direct lease, `desktop_activate_app`, cua lease and `app.activate()`; nothing activated,
+  user's frontmost app unchanged), both recording engines (5.0 s, 75 decoded frames, 60+
+  changed frames), `maxDurationMs`, `turn_ended` with the default directory, SIGTERM of the
+  isolated daemon finalizing the file, and a fresh daemon. Skipped: lease steps A–F and the
+  menu-bar per-app/operator Stop of a recording (they take focus or open the menu bar).
+- Lease steps ran earlier in foreground mode, before the policy and two fixes existed
+  (`artifacts/lease-video-2026-10-16T12-45-58-636Z`, `…T12-54-09-830Z`): restore of app,
+  window, focused field and selection; ⌘K without a menu item delivered and a fixture
+  pointer warp restored; external-process input abort (`user_interaction_active`) and HID
+  pointer abort (`user_input_during_lease`) with held Shift released; `user_not_idle`;
+  per-app and operator Stop finalizing recordings. Formatted paste was not confirmed (the
+  fixture lacked an Edit menu, since added) and the final code was not re-run in front.
+- `bun e2e/universal.ts` under the lock: 16 passed, 1 blocked
+  (`artifacts/universal-2026-10-16T13-10-55-159Z/result.json`): both slices in worker and
+  clipboard bridge, `minos 14.2`, same signing identity on every slice, signed staged test
+  worker, native `--version`, default build stays arm64-only with the same designated
+  requirement. Blocked: Rosetta is not installed, so the x86_64 slice was not executed.
+- Finding: right after a recording stops, the worker briefly lists a second 280×168
+  untitled window for the recorded app (a system sharing overlay that
+  `Worker.isSharingIndicator` does not recognize), so calls without `windowId`
+  (`desktop_record`, `desktop_screenshot`) can fail `window_required` for a moment.

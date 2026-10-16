@@ -47,7 +47,16 @@ final class Delegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let user = role == "user"
-        window = FixtureWindow(contentRect: user ? NSRect(x: 60, y: 420, width: 440, height: 220) : NSRect(x: 560, y: 260, width: 520, height: 380),
+        // Stay off the screen with the user's pointer, so the pointer never hovers a fixture window.
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { !NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main ?? NSScreen.screens[0]
+        var area = screen.visibleFrame
+        // A single display: use the half away from the pointer.
+        if NSMouseInRect(mouse, screen.frame, false), area.width > 1100 {
+            area = mouse.x > area.midX ? NSRect(x: area.minX, y: area.minY, width: area.width / 2, height: area.height)
+                : NSRect(x: area.midX, y: area.minY, width: area.width / 2, height: area.height)
+        }
+        window = FixtureWindow(contentRect: user ? NSRect(x: area.minX + 20, y: area.minY + 420, width: 440, height: 220) : NSRect(x: area.minX + 20, y: area.minY + 20, width: 520, height: 380),
             styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = user ? "Lease User" : "Lease Target"
         window.isReleasedWhenClosed = false
