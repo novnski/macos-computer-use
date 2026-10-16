@@ -207,6 +207,17 @@ detector, cua-perception) is used or needed.
     estimated tokens next to a plain screenshot of the same window.
 </content>
 </invoke>
+54. **Test windows in front of the user's work** (found in a run on 2026-10-16: the fake pop-up and
+    the in-app lookalike were floating panels and appeared above the user's apps; the user saw a
+    "virus" alert). Fixture windows stay at the normal level, are ordered in invisible (just above
+    the fixture window they cover, or front for the board), check the window list, go to the back
+    if they landed in front of the user's frontmost app, and only then become visible. The
+    Electron window is invisible and click-through until the suite has checked its place. Every
+    fake dialog carries a visible "macOS Computer Use test fixture — not a real alert" label. The
+    suite reads the on-screen window order after every fixture window appears and at the end, and
+    quits every fixture and stops on a violation. Fixtures quit on "quit", on every suite exit
+    path (normal end, error, SIGINT/SIGTERM/SIGHUP, leftover processes found by bundle path) and
+    after a fixed lifetime (15 min, pop-ups 5 min).
 
 ## Interfaces
 

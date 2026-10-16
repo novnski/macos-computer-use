@@ -1,11 +1,16 @@
-// Electron fixture for docs/features/marks.md. Launched with `open -g -n <app> --args <state.json>`:
-// the window is created hidden and shown with showInactive(), so the app never takes the focus.
+// Electron fixture for docs/features/marks.md. Launched with
+// `open -g -n <app> --args <state.json> --use-mock-keychain --password-store=basic [--above=<windowId>]`.
+// The window never takes the focus and is never shown in front of the user's frontmost app: it is
+// ordered in invisible and click-through (showInactive, then just above <windowId> or to the back),
+// and becomes visible only on the suite's "reveal" command, after the suite checked the window
+// order. "back" sends it to the back, "quit" quits; it also quits after 15 minutes.
 // Commands arrive in <state.json>.cmd; state (pid, clicks, field value, canvas hits, bounds) is JSON.
 const { app, BrowserWindow, ipcMain, screen } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
 
 const statePath = process.argv.find((arg) => arg.endsWith(".json"));
+const above = process.argv.find((arg) => arg.startsWith("--above="))?.slice(8);
 // No keychain prompt and no files in the user's Application Support: e2e/marks.ts also passes
 // --use-mock-keychain --password-store=basic on the command line. safeStorage is never used.
 app.commandLine.appendSwitch("use-mock-keychain");
@@ -56,6 +61,7 @@ app.whenReady().then(() => {
     width: 900,
     height: 620,
     show: false,
+    opacity: 0,
     title: "Marks Electron Fixture",
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
@@ -64,10 +70,15 @@ app.whenReady().then(() => {
   });
   window.loadFile(path.join(__dirname, "index.html"));
   window.once("ready-to-show", () => {
+    window.setIgnoreMouseEvents(true);
     window.showInactive();
+    if (above) window.moveAbove(`window:${above}:0`);
+    else window.blur();
     state.ready = true;
+    state.revealed = false;
     write();
   });
+  setTimeout(() => app.quit(), 15 * 60 * 1000);
   ipcMain.on("fixture", (_event, message) => {
     if (message.type === "click") state.clicks.push(message.target);
     if (message.type === "counter") state.counter = message.value;
@@ -96,6 +107,12 @@ app.whenReady().then(() => {
       try {
         const command = fs.readFileSync(`${statePath}.cmd`, "utf8").trim();
         fs.rmSync(`${statePath}.cmd`, { force: true });
+        if (command === "reveal") {
+          window.setOpacity(1);
+          window.setIgnoreMouseEvents(false);
+          state.revealed = true;
+        } else if (command === "back") window.blur();
+        else if (command === "quit") app.quit();
         if (command) {
           state.events.push(command);
           window.webContents.send("command", command);

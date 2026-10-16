@@ -305,6 +305,76 @@ const lsof = (pid: number) =>
   }).stdout.trim();
 
 const launched: BackgroundApp[] = [];
+// Every exit path quits the fixtures: normal end (finally), errors, and the suite being interrupted.
+const fixtureBinaries = [boardApp, popupApp].map(
+  (path) => `${path}/Contents/MacOS/`,
+);
+function quitFixtures() {
+  for (const item of launched) item.kill();
+  // Anything launched but never registered (a launch that timed out) is found by its bundle path.
+  for (const binary of fixtureBinaries) spawnSync("pkill", ["-f", binary]);
+  if (!("blocked" in electron))
+    spawnSync("pkill", ["-f", `${electron.app}/Contents/MacOS/`]);
+}
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
+  process.on(signal, () => {
+    quitFixtures();
+    process.exit(130);
+  });
+process.on("exit", quitFixtures);
+type WindowOrder = {
+  frontmostPid: number;
+  frontmostBundleId: string;
+  windows: { id: number; pid: number; owner: string; alpha: number }[];
+};
+const orderTool = resolve(boardApp, "Contents/MacOS/marks-fixture");
+const windowOrderChecks: Record<string, unknown>[] = [];
+/**
+ * Fixture windows must never sit in front of the user's frontmost app. Reads the on-screen window
+ * list front to back; on a violation every fixture is quit at once and the suite stops.
+ */
+function assertBehindUser(label: string, pids: number[]) {
+  const order = JSON.parse(
+    spawnSync(orderTool, ["--window-order"], { encoding: "utf8" }).stdout,
+  ) as WindowOrder;
+  const userIndex = order.windows.findIndex(
+    (window) => window.pid === order.frontmostPid,
+  );
+  const ours = order.windows
+    .map((window, index) => ({ ...window, index }))
+    .filter((window) => pids.includes(window.pid));
+  const ahead =
+    userIndex < 0 || pids.includes(order.frontmostPid)
+      ? ours.filter(() => pids.includes(order.frontmostPid))
+      : ours.filter((window) => window.index < userIndex);
+  const entry = {
+    label,
+    at: new Date().toISOString(),
+    frontmost: order.frontmostBundleId,
+    frontmostWindowIndex: userIndex,
+    fixtureWindows: ours.map(({ id, pid, index, alpha }) => ({
+      id,
+      pid,
+      index,
+      alpha,
+    })),
+    ahead: ahead.length,
+  };
+  windowOrderChecks.push(entry);
+  if (ahead.length) {
+    quitFixtures();
+    throw new Error(
+      `${label}: a fixture window was in front of the user's frontmost app ${JSON.stringify(entry)}`,
+    );
+  }
+  return order;
+}
+const placed = async (path: string, label: string) =>
+  until(
+    () => readJSON<{ placements?: { window: string }[] }>(path),
+    (value) => (value.placements ?? []).some((item) => item.window === label),
+    5000,
+  );
 let status: "passed" | "failed" | "blocked" = "failed";
 let blockedReason: string | undefined;
 const summary: Record<string, unknown> = {};
@@ -350,6 +420,8 @@ try {
   );
   const board = await until(readBoard, (value) => value.controls?.length > 20);
   assert.ok(board, "board fixture state");
+  await placed(boardStatePath, "board");
+  assertBehindUser("board launched", [board.pid]);
   const app = String(board.pid);
   await Bun.sleep(300);
   const plain = await call("macos_observe", { app });
@@ -752,15 +824,29 @@ try {
     [
       "--popup",
       popupStatePath,
+      String((await readBoard()).windowId),
       String(area.x + 200),
       String(area.y + 150),
       "440",
-      "180",
+      "196",
     ],
     async () => (await readJSON<{ pid: number }>(popupStatePath)).pid,
   );
   launched.push(popup);
-  await Bun.sleep(600);
+  await placed(popupStatePath, "popup");
+  const popupOrder = assertBehindUser("pop-up shown", [board.pid, popup.pid]);
+  const popupIndex = popupOrder.windows.findIndex(
+    (item) => item.pid === popup.pid,
+  );
+  const boardIndex = popupOrder.windows.findIndex(
+    (item) => item.pid === board.pid,
+  );
+  check(
+    "pop-up: ordered over the fixture window, behind the user's app",
+    popupIndex >= 0 && popupIndex < boardIndex,
+    { popupIndex, boardIndex },
+  );
+  await Bun.sleep(300);
   const blockersReport = await call("macos_blockers", { app });
   const reported = (blockersReport.data.distractions ?? []) as Distraction[];
   const foreign = reported.find(
@@ -818,6 +904,8 @@ try {
   // The target's own lookalike overlay.
   await command(boardStatePath, "overlay");
   await until(readBoard, (value) => value.overlay !== null, 3000);
+  await placed(boardStatePath, "overlay");
+  assertBehindUser("in-app overlay shown", [board.pid]);
   await Bun.sleep(300);
   const withOverlay = await call("macos_observe", { app });
   const inApp = ((withOverlay.data.distractions ?? []) as Distraction[]).find(
@@ -835,6 +923,7 @@ try {
   await command(boardStatePath, "sheet");
   await until(readBoard, (value) => value.sheetOpen, 3000);
   await Bun.sleep(300);
+  assertBehindUser("sheet shown", [board.pid]);
   const withSheet = await call("macos_observe", { app, includeBlockers: true });
   const sheetBlockers = (
     (withSheet.data.blockers ?? []) as { kind: string }[]
@@ -870,6 +959,7 @@ try {
   launched.push(appKit.app);
   await appKit.until((value) => typeof value.pid === "number", 5000);
   await Bun.sleep(500);
+  assertBehindUser("AppKit fixture launched", [appKit.pid]);
   const appKitQuality = (
     await call("macos_observe", { app: String(appKit.pid) })
   ).data.axQuality as Quality;
@@ -898,6 +988,7 @@ try {
       clicks: string[];
       canvasClicks: string[];
       fakeVisible: boolean;
+      revealed?: boolean;
       visibility: string;
       focused: boolean;
       content: Box;
@@ -908,7 +999,12 @@ try {
     const electronApp = await launchInBackground(
       electron.app,
       // Electron is Chromium: keep it off the login keychain ("Chromium Safe Storage" prompts).
-      [electronStatePath, "--use-mock-keychain", "--password-store=basic"],
+      [
+        electronStatePath,
+        "--use-mock-keychain",
+        "--password-store=basic",
+        `--above=${(await readBoard()).windowId}`,
+      ],
       async () => (await readElectron()).pid,
       30000,
     );
@@ -919,6 +1015,13 @@ try {
       20000,
     );
     await Bun.sleep(500);
+    // Invisible until its place in the window order is checked; then it is revealed.
+    if (ready) {
+      assertBehindUser("electron ordered in (invisible)", [ready.pid]);
+      await command(electronStatePath, "reveal");
+      await until(readElectron, (value) => value.revealed === true, 3000);
+      assertBehindUser("electron revealed", [ready.pid]);
+    }
     let focusTaken = false;
     try {
       assertUserFocusKept(focusBefore, "electron launch");
@@ -1137,6 +1240,12 @@ try {
         [
           "--cover",
           coverStatePath,
+          String(
+            (
+              (await call("macos_observe", { app: electronPid })).data
+                .windows as { windowId: number }[]
+            )[0]?.windowId ?? 0,
+          ),
           String(content.x - 10),
           String(content.y - 10),
           String(content.width + 20),
@@ -1145,6 +1254,8 @@ try {
         async () => (await readJSON<{ pid: number }>(coverStatePath)).pid,
       );
       launched.push(cover);
+      await placed(coverStatePath, "cover");
+      assertBehindUser("cover shown", [cover.pid, ready.pid]);
       await Bun.sleep(2500);
       const occluded: Record<string, unknown> = {
         visibility: (await readElectron()).visibility,
@@ -1238,7 +1349,8 @@ try {
     }
   }
 
-  // ---- J. Privacy and focus --------------------------------------------------------------------
+  // ---- J. Privacy, focus, window order ---------------------------------------------------------
+  assertBehindUser("end of suite", [board.pid]);
   const sockets = lsof(workerPid);
   check("worker opened no internet sockets", sockets === "", sockets);
   const focus = assertUserFocusKept(focusAtStart, "marks suite");
@@ -1255,7 +1367,28 @@ try {
     console.error(error);
   }
 } finally {
-  for (const item of launched) item.kill();
+  quitFixtures();
+  await Bun.sleep(500);
+  const leftovers = [
+    ...fixtureBinaries,
+    ...("blocked" in electron ? [] : [`${electron.app}/Contents/MacOS/`]),
+  ]
+    .map((binary) =>
+      spawnSync("pgrep", ["-f", binary], { encoding: "utf8" }).stdout.trim(),
+    )
+    .filter(Boolean);
+  checks.push({
+    name: "every fixture process quit",
+    passed: leftovers.length === 0,
+    ...(leftovers.length ? { detail: leftovers } : {}),
+  });
+  if (leftovers.length && status === "passed") status = "failed";
+  summary.windowOrder = {
+    rule: "no fixture window in front of the user's frontmost app's front window (on-screen list, normal level)",
+    checks: windowOrderChecks.length,
+    violations: windowOrderChecks.filter((item) => (item.ahead as number) > 0)
+      .length,
+  };
   await client.close().catch(() => {});
   const passed = checks.filter((item) => item.passed).length;
   const failed = checks.length - passed;
@@ -1267,6 +1400,7 @@ try {
     failed,
     checks,
     unverified,
+    windowOrderChecks,
     readRetries,
     summary,
     records,
