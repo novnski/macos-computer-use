@@ -105,7 +105,7 @@ in `e2e/waits.ts`, `e2e/batch.ts` and `e2e/gateway.ts`; links and annotations in
 | Tool | readOnly | destructive | idempotent | openWorld | Why |
 | --- | --- | --- | --- | --- | --- |
 | `macos_observe`, `macos_find`, `macos_read_text`, `macos_screenshot`, `macos_zoom`, `macos_wait`, `macos_blockers`, `macos_layout`, `macos_list_apps`, `macos_notifications`, `macos_dock`, `macos_consent`, `macos_permissions`, `macos_feedback`, `macos_activity` | ✓ | | ✓ | | Reads only |
-| `macos_click`, `macos_type_text`, `macos_press_key`, `macos_secondary_action`, `macos_drag`, `macos_menu`, `macos_menu_extras`, `macos_context_menu`, `macos_batch`, `js` | | ✓ | | ✓ | Input that an app can turn into anything (send, delete, buy) |
+| `macos_click`, `macos_type_text`, `macos_press_key`, `macos_secondary_action`, `macos_drag`, `macos_menu`, `macos_menu_extras`, `macos_context_menu`, `macos_batch`, `macos_teach`, `macos_workflow`, `js` | | ✓ | | ✓ | Input that an app can turn into anything (send, delete, buy); teach steps and workflow replays run actions |
 | `macos_set_value` | | ✓ | ✓ | ✓ | Same, but the same value twice is the same state |
 | `macos_start_app`, `macos_activate_app`, `macos_select_text`, `macos_move` | | | ✓ | | Launch, focus, selection, hover: nothing lost, repeating changes nothing |
 | `macos_scroll`, `macos_scroll_to` | | | | | A view moves; each call (or page) moves further |
@@ -119,7 +119,7 @@ in `e2e/waits.ts`, `e2e/batch.ts` and `e2e/gateway.ts`; links and annotations in
 
 `bun e2e/protocol.ts`: 20 passed, 0 failed (`artifacts/protocol-2026-10-16T22-56-52-853Z`).
 
-- Every tool's four hints match the table above (38 tools).
+- Every tool's four hints match the table above (38 tools; 40 after the merge that added `macos_teach` and `macos_workflow`).
 - A 1,110-element observation (`macos_observe {limit: 2000}` on `e2e/ProtocolFixture.swift`):
 
   | Client | Content before (links off) | Content after |

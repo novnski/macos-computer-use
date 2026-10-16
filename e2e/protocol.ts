@@ -180,6 +180,9 @@ const expected: Record<string, [boolean, boolean, boolean, boolean]> = {
   macos_window: [false, true, false, false],
   macos_record: [false, false, false, false],
   macos_batch: [false, true, false, true],
+  // Teach steps and workflow replays run actions; workflow delete removes files.
+  macos_teach: [false, true, false, true],
+  macos_workflow: [false, true, false, true],
 };
 
 const records: Record<string, unknown> = {};
