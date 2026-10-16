@@ -55,7 +55,10 @@ The next successful native result of each affected session reports
    `frontProcessFallback`). If all three fail, report `restored: false`.
 9. **No previous app**, or it quit. Report `restored: false, reason: no_previous_app`.
 10. **The guard's own revert** posts activation and Space notifications. A 1.5-second
-    incident window folds them into the same event, so the guard never fights itself.
+    incident window folds them into the same event, so the guard never fights itself. The
+    window ends as soon as the revert is verified: a target that activates itself again
+    (a macOS 27 VM run: `NSWorkspace.openApplication`, reverted, then the private SkyLight
+    call 0.6 s later) is a new incident and is reverted again, within the loop limit.
 11. **Notifications arrive while a request runs.** Observers use no queue, so they
     run on the posting main thread, also inside a request's nested run loop. Follow-up
     checks use common-mode timers and never spin inside a notification.
