@@ -291,12 +291,46 @@ Every tool that declares an output schema returns the same result twice: a text 
 | Codex 0.162 | only `JSON.stringify(structuredContent)` when present; `content`, images included, is dropped | `openai/codex` `codex-rs/protocol/src/models.rs`, `CallToolResult::as_function_call_output_payload` |
 | Executor | whatever the agent's script returns or emits; the whole result if it returns `data` | Executor `execute` guide: `data` is the upstream payload |
 
-So a short pointer in the text block would leave Claude Code's model with nothing, and under
-Codex the compact text form and the image of `macos_observe({includeScreenshot})` never reach
-the model. `MACOS_COMPUTER_USE_STRUCTURED_CONTENT=off` publishes every tool without an output
-schema and returns only `content`: one copy for Codex and Executor scripts, and the text and
-images Claude Code already sees. Leave it `on` (the default) for programmatic clients that read
-`structuredContent`, including this repository's E2E suites.
+So a short pointer in the text block would leave Claude Code's model with nothing, while under
+Codex the compact text form and the image of `macos_observe({includeScreenshot})` would never
+reach the model, and an Executor script that returns the whole result turns every inline image
+into base64 text (~65k tokens for one screenshot).
+
+The server therefore shapes results by the `clientInfo.name` of the MCP `initialize` request:
+
+| Client (`clientInfo.name`) | `structuredContent` and output schemas | Images |
+| --- | --- | --- |
+| Codex (`codex-mcp-client`) | dropped: one copy, as `content` with its images | inline |
+| Claude Code (`claude-code`) and any other client | kept | inline |
+| This repository's gateway (`macos-computer-use-gateway`, Executor's route) | kept | saved as files |
+
+`tools/list` comes after `initialize`, so once the client confirms initialization the server
+clears the registered tools' output schemas for a single-form client (the SDK reads them live;
+no list-changed notification is sent). `structuredContent` is dropped only for tools without
+a schema, so results never fail the SDK's output validation even for a client that lists
+tools early.
+
+Two variables override the choice; set them in the client's MCP server environment, or in the
+gateway's environment for every Executor session:
+
+| Variable | Values | Default |
+| --- | --- | --- |
+| `MACOS_COMPUTER_USE_STRUCTURED_CONTENT` | `auto`, `on` (both forms), `off` (content only, no output schemas) | `auto` |
+| `MACOS_COMPUTER_USE_IMAGE_OUTPUT` | `auto`, `inline`, `file` | `auto` |
+
+The gateway cannot see which client is behind it, so it gets a fixed choice: both forms (scripts
+can read `structuredContent`; return `data.content` or `data.structuredContent`, not `data`) and
+image files. An image file result replaces the image block with
+
+```json
+{"imageFile":{"path":"<gateway dir>/images/<session>/image-….png","mimeType":"image/png","bytes":175445,"width":1078,"height":1066,"expiresInSeconds":1800}}
+```
+
+next to the usual capture metadata. Open the path with a tool that renders images (Claude Code's
+Read) only when the pixels are needed. Files live in a per-session directory (0700, files 0600)
+under the gateway directory (`MACOS_COMPUTER_USE_GATEWAY_DIR`), expire after 30 minutes, and are
+removed when the session's server exits; directories left by crashed sessions are removed once
+they are 30 minutes old. If a file cannot be written, the image is returned inline with a note.
 
 ## Measurements
 
@@ -322,16 +356,23 @@ baseline 7f4529b, this branch merged with main 4acd59c):
 | `tools/list`, `core` / `js-only` | — | 25,092 B (−40 %) / 1,419 B (−97 %) |
 | `tools/list`, whole JSON on the wire | 58,446 B | `full` 59,177 B; `core` 33,213 B; `full` with structuredContent off 45,975 B (−21 %) |
 
-Estimated tokens each client hands its model per call, from the same run (Claude Code /
-Codex / an Executor script that returns the whole result):
+Estimated tokens each client hands its model per call by default (`auto`), from
+`perception-2026-10-16T20-58-04-531Z`; "Executor" is a script that returns the whole result,
+which shows inline images as base64 text:
 
-| Call | Before | After, default | After, structuredContent off |
+| Call | Claude Code before → after | Codex before → after | Executor before → after (via gateway) |
 | --- | --- | --- | --- |
-| `macos_observe` | 2,712 / 2,712 / 5,423 | 701 / 2,712 / 3,412 | 701 / 701 / 701 |
-| `macos_observe` + screenshot | 5,263 / 2,825 (no image) / 8,088 | 2,262 / 2,856 (no image) / 5,118 | 2,262 for all, with the image |
-| `macos_wait` with observation | 2,943 / 2,943 / 5,886 | 937 / 2,943 / 3,880 | — |
-| `macos_find` | — | 70 / 269 / 339 | 70 for all |
-| `macos_permissions` (plain JSON tool) | 847 / 847 / 1,693 | same | 847 for all |
+| `macos_observe` | 2,712 → 701 | 2,712 → 701 | 5,423 → 3,412 |
+| `macos_observe` + screenshot | 5,263 → 2,262 | 2,825 without the image → 2,262 with it | 70,963 → 3,646 |
+| `macos_screenshot` | 2,443 → 1,606 | 2,443 → 1,606 | 65,318 → 134 (path; viewing the file adds ~1,530) |
+| `macos_find` | — → 70 | — → 70 | — |
+| `macos_permissions` (plain JSON tool) | ~850, unchanged | ~850, unchanged | ~1,700, unchanged (both forms) |
+
+Codex's catalog drops to 45,975 wire bytes (no output schemas); model-facing schema bytes are
+the same for every client. With `MACOS_COMPUTER_USE_STRUCTURED_CONTENT=off` every client gets
+the Codex column; `macos_wait` with its observation drops from 2,943 to 937 tokens for Claude
+Code (Codex and whole-result clients see the same reduction only with `off`, since its
+`structuredContent` keeps the full JSON).
 
 "Model-facing" counts what a client turns into tool definitions (name, description, input
 schema); the rest of the wire JSON is output schemas and annotations. Tokens are estimates:

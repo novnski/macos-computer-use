@@ -59,9 +59,11 @@ for development. `MACOS_COMPUTER_USE_WORKER_MODE=stdio` is a development-only tr
 `MACOS_COMPUTER_USE_TOOL_PROFILE` chooses the published tools: `full` (default, 32
 tools), `core` (15 tools for observe, find, act, screenshot, zoom, menu and wait; about
 60 % of the schema) or `js-only` (`js`, `js_reset`, `turn_ended`). An unknown value stops
-the server. `MACOS_COMPUTER_USE_STRUCTURED_CONTENT=off` returns each result once, as `content`,
-for clients that would otherwise see only `structuredContent` (Codex, which then also drops
-images) or both copies (an Executor script returning the whole result). See
+the server. Results are shaped for the connected client: Codex gets each result once as
+`content` with its images (it would otherwise see only `structuredContent`), and sessions of
+the gateway (Executor) get images as private files with a path instead of inline base64.
+`MACOS_COMPUTER_USE_STRUCTURED_CONTENT` (`auto`, `on`, `off`) and
+`MACOS_COMPUTER_USE_IMAGE_OUTPUT` (`auto`, `inline`, `file`) override that choice. See
 [perception budget](docs/features/perception-budget.md).
 
 The `js` and `js_reset` tools expose persistent `cua` bindings. Start with
