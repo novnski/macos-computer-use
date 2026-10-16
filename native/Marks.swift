@@ -112,7 +112,7 @@ extension Worker {
         let size = window.size
         let appRow = paired["app"] as? [String: Any] ?? [:]
         let pid = pid_t(appRow["pid"] as? Int ?? 0)
-        try feedback.begin(app: appRow["name"] as? String ?? "App", operation: "marking controls", session: sessionID, pid: pid)
+        try feedback.begin(app: appRow["name"] as? String ?? "App", operation: FocusGuard.readingOperation, session: sessionID, pid: pid)
         defer { feedback.finish() }
 
         // AX elements of the captured window (not of a sheet or another window), in window points.
