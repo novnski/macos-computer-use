@@ -27,7 +27,8 @@ The existing shared AX/input methods remain. Additional methods include
 | `clipboard` | `read/readText/write/writeText`. Reads/writes the actual macOS clipboard without activating the tab. Items contain `entries` with `mimeType` and exactly one of `text` or `base64`. Native UTI representations retain their identity through a reserved MIME encoding. Encoded payloads are bounded to 12 MiB. |
 | `dom_cua` | `get_visible_dom()` returns frames and visible nodes with `node_id`, tag, name and optional value. `click/double_click/scroll/type/keypress/downloadMedia` act on that snapshot. IDs expire when another snapshot is taken or the node/document disappears. |
 | `cua` | Coordinate `click/double_click/move/drag/scroll/type/keypress/downloadMedia`. Coordinates are viewport CSS pixels. Drag accepts a path; scroll accepts pixel deltas. Modifiers are released in a `finally` block. |
-| `dev` | `logs({filter?,levels?,limit?})` returns a bounded console log history for the attached tab. Earlier messages before attachment are unavailable. |
+| `dev` | `logs({filter?,levels?,limit?})` returns a bounded console log history for the attached tab. Earlier messages before attachment are unavailable. `trace.start/stop/status` and `network.start/summary/stop` are described below. |
+| `recording` | `start({fps?,maxWidth?,maxDurationMs?})`, `stop({keepFrames?})`, `status()`: a GIF of the tab with action overlays (below). |
 | `capabilities` | `list()` and `get(id)`. Only implemented capabilities are advertised. Each returned capability supplies `documentation()`. |
 | `content` | `exportGsuite(type)` validates a selected Google document and requests its export through the page; availability depends on account access and browser CORS. `exportYouTubeTranscript()` exports an already loaded visible transcript. These provider-specific success paths have not been certified against live accounts. |
 
@@ -35,6 +36,32 @@ Media helpers save bounded resource bytes below `MACOS_COMPUTER_USE_ARTIFACT_DIR
 `artifacts/downloads` in the server's working directory. They emit the saved
 path. They fetch a selected resource; download waits below capture the original
 browser response, including POST bodies and browser authentication.
+
+## Ref snapshots, find, sensitive sites, traces and recordings
+
+Contracts, failure modes and measurements: [features/browser.md](features/browser.md).
+
+```js
+nodeRepl.write(await tab.snapshot());          // "@e12 button \"Add to cart\"" lines; later calls diff
+var hit = (await tab.find("add to cart blue mug")).matches[0];
+await tab.click(hit.ref);                      // refs work in click/setValue/typeText/pressKey/scroll/drag
+await tab.dev.trace.start(); await tab.reload(); var perf = await tab.dev.trace.stop();
+await tab.recording.start(); /* actions */ var gif = await tab.recording.stop();
+var clean = await cua.getBrowser({ isolated: true });  // fresh logged-out profile, deleted at turn end
+```
+
+- `snapshot({diff?,maxBytes?,headings?,emit?})` lists interactive elements only, with refs that
+  stay stable for a DOM node, are never reused, and refuse with `stale_ref` after navigation or
+  when the node changed. Output above `maxBytes` (default 6,000) is saved to a file whose path
+  is in the text.
+- `find(query,{limit?})` returns up to 20 refs with scores and reasons; more than `limit`
+  equally good matches refuse with `find_ambiguous`. No model call.
+- Inputs on banking, payment, password-manager and account-security pages refuse with
+  `sensitive_site_requires_user`; `tab.sensitiveSite()` shows the matching rule. The list is
+  editable in `~/Library/Application Support/macos-computer-use/sensitive-sites.txt`.
+- Traces and recordings are saved under `MACOS_COMPUTER_USE_ARTIFACT_DIR` (or `artifacts/`)
+  in `traces/` and `recordings/`; Pause, Stop or a helper restart discards them with
+  `trace_interrupted` / `recording_interrupted`.
 
 ## Uploads and downloads
 
