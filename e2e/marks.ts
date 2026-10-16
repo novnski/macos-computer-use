@@ -246,8 +246,14 @@ async function call(
   if (expectError)
     assert.equal(result.isError, true, JSON.stringify(output ?? text));
   else assert.notEqual(result.isError, true, JSON.stringify(output ?? text));
+  // Image tools answer in content only: their metadata is the JSON text block.
+  let parsed: Record<string, unknown> = {};
+  if (!output)
+    try {
+      parsed = JSON.parse(text);
+    } catch {}
   return {
-    data: output?.data ?? {},
+    data: output?.data ?? parsed,
     error: output?.error,
     text,
     image: imageItem,

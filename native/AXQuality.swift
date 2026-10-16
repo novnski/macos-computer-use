@@ -5,7 +5,8 @@ import Foundation
 /// (docs/features/marks.md, "Accessibility quality"). Cheap: one pass over rows already read.
 ///
 /// Metrics, for the observation's first window (the requested `windowId`, else the main window):
-/// - nodes: content elements (window chrome excluded: title-bar buttons ≤ 24 pt in the top 32 pt);
+/// - nodes: content elements (window chrome excluded: title-bar buttons ≤ 24 pt and title text in
+///   the top 32 pt);
 /// - interactive: controls by role or press-like action; labeled: those with a title, description,
 ///   value or a text child;
 /// - text: static text and headings with content;
@@ -53,9 +54,11 @@ enum AXQuality {
             content.append(row)
             stack += children[id] ?? []
         }
+        // Title-bar buttons and the title text (macOS 26+ exposes it as static text) are chrome.
         func isChrome(_ row: [String: Any]) -> Bool {
-            guard (row["role"] as? String) == kAXButtonRole, let frame = rect(row) else { return false }
-            return frame.width <= 24 && frame.height <= 24 && frame.minY >= window.minY - 1 && frame.maxY <= window.minY + 32
+            guard let frame = rect(row), frame.minY >= window.minY - 1, frame.maxY <= window.minY + 32 else { return false }
+            let role = row["role"] as? String ?? ""
+            return (role == kAXButtonRole && frame.width <= 24 && frame.height <= 24) || (textRoles.contains(role) && frame.height <= 24)
         }
         content.removeAll(where: isChrome)
         func text(_ row: [String: Any]) -> String {

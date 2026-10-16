@@ -296,6 +296,13 @@ enum MarkDetector {
         }
         var shapeMarks: [DetectedMark] = []
         for (index, shape) in merged.enumerated() where keep[index] {
+            // The rectangle detector alone also boxes flat background (seen on real captures):
+            // a shape needs a contour or a region behind it.
+            guard shape.sources.contains("contour") || shape.sources.contains("region") else { continue }
+            // Rounded window corners (transparent in the capture) trace as small corner contours.
+            let r = shape.rect
+            let touchesX = r.minX <= 2 || r.maxX >= windowSize.width - 2, touchesY = r.minY <= 2 || r.maxY >= windowSize.height - 2
+            if touchesX, touchesY, r.width <= 32, r.height <= 32 { continue }
             // Already an accessibility mark: add the source, keep AX bounds and id.
             if let axIndex = marks.firstIndex(where: { iou($0.rect, shape.rect) >= 0.5 || contains($0.rect, shape.rect, slack: 3) }) {
                 marks[axIndex].sources.formUnion(shape.sources)

@@ -122,7 +122,7 @@ export type ObservationData = {
     requiresRequery?: boolean;
     quietRemainingMs?: number;
   };
-  blockers?: BlockerReport;
+  blockers?: BlockerReport | BlockerReport["blockers"];
   screenshot?: Record<string, unknown>;
   ocr?: {
     level?: string;
@@ -256,7 +256,21 @@ function headerLines(data: ObservationData): string[] {
       `screenshot window ${shot.windowId}: ${shot.pixelWidth}x${shot.pixelHeight} ${shot.mimeType ?? ""} from ${shot.sourcePixelWidth ?? shot.pixelWidth}x${shot.sourcePixelHeight ?? shot.pixelHeight}; screen x = ${bounds ? round(bounds.x) : "?"} + px / ${shot.pixelsPerPoint}, y = ${bounds ? round(bounds.y) : "?"} + py / ${shot.pixelsPerPoint}`,
     );
   }
-  if (data.blockers) lines.push(formatBlockers(data.blockers));
+  // includeBlockers returns the blocker list itself; macos_blockers returns a whole report.
+  if (data.blockers)
+    lines.push(
+      formatBlockers(
+        Array.isArray(data.blockers)
+          ? {
+              target: data.app,
+              blockers: data.blockers,
+              blocked: data.blockers.some((item) => item.blocksTarget),
+              checkedAt: "",
+              windowNamesReadable: true,
+            }
+          : data.blockers,
+      ),
+    );
   if (data.distractions) lines.push(...distractionLines(data.distractions));
   if (data.axQuality) lines.push(axQualityLine(data.axQuality));
   return lines;
