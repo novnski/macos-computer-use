@@ -112,10 +112,16 @@ fallback. Code: `native/Consent*.swift`, `native/DangerousInput.swift`,
 
 22. **App text read as instructions.** Every direct tool result that carries app strings
     (window, menu and element titles and values, notification text, OCR text, menu extras,
-    Dock items) starts with a `dataNotice` field naming the source as untrusted data, and a
-    `js` result whose cell read from apps starts with the same notice. One function
-    (`src/untrusted.ts`) decides this for every tool, so new tools are covered. JSON text
-    stays parseable; a `js` cell that did not touch apps gets no notice.
+    Dock items) is labelled as untrusted data, and a `js` result whose cell read from apps starts
+    with the same notice. One function (`src/untrusted.ts`) decides this for every tool, so new
+    tools are covered. Clients read different halves of a result (Claude Code gives the model
+    `content`; Codex only `structuredContent` when present; Executor scripts get both), so the
+    notice is in both: `structuredContent.data.dataNotice` (the first key of `data`, which every
+    output schema leaves open; the top level is closed) and the same JSON in the text. Results
+    without structured data (errors, image tools) carry it as the first key of their JSON text;
+    with structured content turned off the text still carries it. Consent codes and messages are
+    in both forms already (`{ok:false, error:{code, message, details}}`). JSON stays parseable;
+    a `js` cell that did not touch apps gets no notice.
 
 ### Test-only grants
 
