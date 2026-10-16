@@ -236,6 +236,14 @@ such as `blocked_by_modal` or `foreground_blocked_by_policy`), `uncertain` (the 
 unknown: never repeat it), `interrupted` (the user acted on the app or paused computer use),
 `needs_user` (a secret step), `cancelled`.
 
+### MCP result shape
+
+`macos_workflow` returns `{ok, data}` or `{ok: false, error: {code, message}}`. The text item in
+`content` always carries the whole object as JSON, after a readable report for `run`, because
+Claude Code gives the model only `content`; `structuredContent` repeats the object (Codex gives the
+model only that when present) unless `MACOS_COMPUTER_USE_STRUCTURED_CONTENT=off`. The js runtime
+returns the same objects from `cua.workflows.*` and emits the readable report.
+
 ### Demonstrations
 
 `demonstrate()` shows a non-activating panel next to the app's window ("Show me in …", Done and

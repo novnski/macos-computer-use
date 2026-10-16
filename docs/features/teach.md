@@ -79,6 +79,11 @@ what was shown (`anchor`, `panel`, `highlight` and `buttons` frames in global to
 whether the frontmost app changed, the worker became active or the panel became key during any
 poll; all three stay false.
 
+The MCP result is `{ok, data}` with a one-line summary before the JSON in the `content` text item;
+`structuredContent` repeats the object unless `MACOS_COMPUTER_USE_STRUCTURED_CONTENT=off`. A
+captured screenshot is an image item in `content` only (noted under `data.screenshot`), so a client
+that reads only `structuredContent` does not see it; the fresh state text is in both forms.
+
 ## Verification
 
 `bun e2e/teach.ts` (`bun run e2e:teach`) against the workflows fixture. Next and Exit are clicks
