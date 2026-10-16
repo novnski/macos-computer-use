@@ -10,6 +10,14 @@ import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { queryWorker } from "../src/native.js";
+import {
+  assertUserFocusKept,
+  type FrontmostApp,
+  foregroundSkipReason,
+  foregroundTests,
+  frontmostApp,
+  launchInBackground,
+} from "./focus-guard.js";
 import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -188,9 +196,19 @@ let blocked: string | undefined;
 let baseline: Record<string, unknown> = {};
 let suiteStart: Record<string, unknown> = {};
 // Foreground-class steps (anything that opens menu tracking or changes the target's windows) run
-// only when explicitly allowed, and are reported as skipped otherwise.
-const foregroundAllowed = process.env.DESKTOP_USE_E2E_FOREGROUND === "1";
+// only with DESKTOP_USE_E2E_FOREGROUND=1, and are reported as skipped otherwise.
+const foregroundAllowed = foregroundTests;
 const skipped: string[] = [];
+// The user's frontmost app before the suite; a test app taking it fails the run.
+const userFront: FrontmostApp = frontmostApp();
+const focusRecords: Record<string, unknown>[] = [];
+async function focusKept(section: string) {
+  await check(`user focus kept after ${section}`, async () => {
+    const result = assertUserFocusKept(userFront, section);
+    focusRecords.push({ section, ...result });
+    return result;
+  });
+}
 const started = Date.now();
 const app = () => String(fixturePid);
 const observe = async () =>
@@ -244,16 +262,14 @@ try {
       "The isolated build worker has no Accessibility grant; UI verification blocked.";
     throw new Error(blocked);
   }
-  execFileSync("open", ["-g", "-n", fixtureApp, "--args", statePath]);
   fixturePid = (
-    await until(
-      () => state().catch(() => ({ pid: 0 }) as FixtureState),
-      (s) => s.pid > 0,
-      "fixture start",
-      10000,
-    )
+    await launchInBackground(fixtureApp, [statePath], async () => {
+      const pid = (await state()).pid;
+      return pid > 0 ? pid : undefined;
+    })
   ).pid;
   await Bun.sleep(800);
+  await focusKept("fixture launch");
   baseline = await ok("desktop_permissions");
   checks.push({
     name: "fixture launched in the background",
@@ -342,6 +358,7 @@ try {
       },
     );
 
+  await focusKept("exact positions");
   // ---- Reveal an element ----
   const revealCases: {
     name: string;
@@ -472,6 +489,7 @@ try {
       return row;
     });
 
+  await focusKept("reveal");
   // ---- Pages ----
   const pageCases: {
     which: "rows" | "plain";
@@ -595,6 +613,7 @@ try {
       },
     );
 
+  await focusKept("pages");
   // ---- Wheel comparison (the approximate fallback) ----
   await check("wheel scroll comparison (approximate, background)", async () => {
     await resetScroll("rows");
@@ -624,6 +643,7 @@ try {
     return row;
   });
 
+  await focusKept("wheel scroll");
   // ---- Error cases ----
   await check(
     "position on an element outside any scroll area is refused",
@@ -710,6 +730,7 @@ try {
     },
   );
 
+  await focusKept("menu listing");
   // ---- Menus: invocation in the background ----
   const invokeCases: {
     path: string[];
@@ -767,6 +788,7 @@ try {
       return row;
     });
 
+  await focusKept("menu invocation");
   // ---- press_key mapped to menu commands ----
   const upperKeyShortcut = (
     listing.items as { path: string[]; shortcut?: string }[] | undefined
@@ -818,6 +840,7 @@ try {
       return row;
     });
 
+  await focusKept("press_key");
   // ---- cua API ----
   await check(
     "cua scrollTo/scrollIntoView/scrollPage/getMenu/invokeMenu",
@@ -867,6 +890,7 @@ nodeRepl.write("AXA" + JSON.stringify({ position, reveal, page, menu, invoked })
     },
   );
 
+  await focusKept("cua API");
   // ---- Rejected validation strategies, measured from a separate AX client ----
   await check(
     "strategy comparison: menu validation without activation",
@@ -898,7 +922,9 @@ nodeRepl.write("AXA" + JSON.stringify({ position, reveal, page, menu, invoked })
         menuTable.push({ kind: "validation-strategy", ...row });
       for (const row of output.strategies) {
         if (row.skipped) {
-          skipped.push(`menu strategy: ${row.strategy}`);
+          skipped.push(
+            `menu strategy "${row.strategy}" ${foregroundSkipReason}`,
+          );
           continue;
         }
         assert.equal(
@@ -926,6 +952,7 @@ nodeRepl.write("AXA" + JSON.stringify({ position, reveal, page, menu, invoked })
     },
   );
 
+  await focusKept("validation strategies");
   // ---- Disturbance ----
   await check(
     "the fixture never became active and the user's state was kept",
@@ -960,11 +987,13 @@ nodeRepl.write("AXA" + JSON.stringify({ position, reveal, page, menu, invoked })
       assert.equal(fixture.active, false);
       assert.equal(detail.anyInvocationWhileActive, false);
       assert.notEqual(final.frontmostPid, fixturePid);
-      assert.equal(
-        final.frontmostPid,
-        suiteStart.frontmostPid,
-        "frontmost app changed during the suite",
-      );
+      // Fails when a test app took the foreground; a switch by the user is reported instead.
+      const focus = assertUserFocusKept(userFront, "suite end");
+      Object.assign(detail.frontmost, {
+        user: userFront,
+        end: focus.after,
+        userSwitched: focus.userSwitched,
+      });
       // Only the user can move the hardware pointer here; nothing in this suite posts pointer moves.
       assert.ok(
         pointerSame || userMovedPointer,
@@ -1016,6 +1045,7 @@ nodeRepl.write("AXA" + JSON.stringify({ position, reveal, page, menu, invoked })
         counts,
         skipped,
         foregroundAllowed,
+        focus: { user: userFront, records: focusRecords },
         environment: { macOS: os, worker: workerApp, fixture: fixtureApp },
         scrollTable,
         menuTable,

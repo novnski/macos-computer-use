@@ -107,7 +107,11 @@ final class Fixture: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItem
             trackingMenus = max(0, trackingMenus - 1); menuEvents.append(context().merging(["event": "endTracking"]) { a, _ in a }); self?.scheduleRecord()
         }
 
-        window = FixtureWindow(contentRect: NSRect(x: 220, y: 160, width: 760, height: 470), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        // With several displays, open on one the user's pointer is not on, to stay out of their way.
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.count > 1 ? NSScreen.screens.first { !NSMouseInRect(mouse, $0.frame, false) } : nil
+        let area = (screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
+        window = FixtureWindow(contentRect: NSRect(x: area.minX + 60, y: max(area.minY, area.maxY - 470 - 80), width: 760, height: 470), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.title = "AX Actions Fixture"
         guard let content = window.contentView else { return }
         field.frame = NSRect(x: 20, y: 420, width: 300, height: 26)

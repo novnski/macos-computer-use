@@ -139,6 +139,17 @@ items with `menu_item_disabled`/`shortcut_disabled` and an explanation; never
 activate. Upper-case key equivalents are reported with the Shift bit (`K` + ⌘
 is `shift+cmd+k`), so chord matching is exact.
 
+### Verification (2026-10-16)
+
+`bun e2e/ax-actions.ts` with `DESKTOP_USE_E2E_FOREGROUND` unset passed 60 of 60
+checks (`artifacts/ax-actions-2026-10-16T13-05-39-006Z/result.json`). The
+frontmost app, the hardware pointer and the fixture's inactive state were
+unchanged throughout, and the worker's menu routes started no menu tracking.
+The `AXMain` and menu-opening strategies are foreground-class and were skipped
+in that run. Their rows in the table above come from the earlier ungated run
+(`artifacts/ax-actions-2026-10-16T12-55-09-409Z`). `bun run e2e` passed
+(`artifacts/e2e-2026-10-16T13-06-54-867Z`, foreground steps skipped by its gate).
+
 ### Not verified
 
 - Third-party, Catalyst, SwiftUI, Chromium/Electron and WebKit scroll areas and
