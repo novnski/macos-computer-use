@@ -1,7 +1,8 @@
 // E2E fixture for the activity timeline, per-session cursors and presence (e2e/activity.ts).
 // Two windows ("Activity A", "Activity B"), each with a field and a button, open on a display
 // without the pointer. Commands arrive as "<state>.cmd.<seq>" files: "cover" orders a third
-// window over window A without activating the app, "uncover" closes it. `--window-list` prints
+// window over window A without activating the app, "uncover" closes it, "front" orders A and B in
+// front again. `--window-list` prints
 // the on-screen window list front to back (metadata only, no Screen Recording needed).
 import AppKit
 import Foundation
@@ -50,7 +51,9 @@ final class ActivityFixture: NSObject, NSApplicationDelegate {
             stack.alignment = .leading
             stack.edgeInsets = NSEdgeInsets(top: 24, left: 24, bottom: 24, right: 24)
             window.contentView = stack
-            window.orderFront(nil)
+            // In front of other windows on the display without the pointer, without activating the app,
+            // so the cursors' coverage starts from an uncovered target.
+            window.orderFrontRegardless()
             windows.append(window)
             fields.append(field)
         }
@@ -78,6 +81,8 @@ final class ActivityFixture: NSObject, NSApplicationDelegate {
                 cover = window
             case "uncover":
                 cover?.orderOut(nil); cover = nil
+            case "front":
+                for window in windows { window.orderFrontRegardless() }
             default: break
             }
             write()

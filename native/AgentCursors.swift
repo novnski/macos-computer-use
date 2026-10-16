@@ -154,9 +154,21 @@ final class AgentCursors {
     private static let palette: [NSColor] = [.systemBlue, .systemPink, .systemGreen, .systemOrange, .systemPurple, .systemTeal, .systemRed, .systemYellow, .systemIndigo, .systemBrown]
     /// Index 0 is the first session's color (wallpaper-derived, else the user's accent color); the
     /// others come from the palette. Each live cursor holds a distinct index.
+    private var primaryColor: (NSColor, String) { primary ?? (NSColor.controlAccentColor.usingColorSpace(.sRGB) ?? .systemBlue, "accent") }
+    /// Palette colors far enough from the first session's color to tell the cursors apart.
+    private var distinctPalette: [NSColor] {
+        guard let first = primaryColor.0.usingColorSpace(.sRGB) else { return AgentCursors.palette }
+        let distinct = AgentCursors.palette.filter { color in
+            guard let other = color.usingColorSpace(.sRGB) else { return true }
+            let distance = pow(first.redComponent - other.redComponent, 2) + pow(first.greenComponent - other.greenComponent, 2) + pow(first.blueComponent - other.blueComponent, 2)
+            return distance > 0.12
+        }
+        return distinct.isEmpty ? AgentCursors.palette : distinct
+    }
     private func color(_ index: Int) -> (NSColor, String) {
-        if index == 0 { return primary ?? (NSColor.controlAccentColor.usingColorSpace(.sRGB) ?? .systemBlue, "accent") }
-        return (AgentCursors.palette[(index - 1) % AgentCursors.palette.count], "palette")
+        if index == 0 { return primaryColor }
+        let palette = distinctPalette
+        return (palette[(index - 1) % palette.count], "palette")
     }
     static func wallpaperColor() -> NSColor? {
         guard let screen = NSScreen.main, let url = NSWorkspace.shared.desktopImageURL(for: screen) else { return nil }

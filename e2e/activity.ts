@@ -479,6 +479,8 @@ try {
     throw new Error("blocked: the test worker has no Accessibility permission");
 
   // ---------- two sessions, two cursors ----------
+  await fixtureCommand("front");
+  await sleep(300);
   const clickA = await press(
     agentA,
     "Press A",
@@ -609,17 +611,27 @@ try {
       value.presence.visible.every((notice) => notice.kind !== "start"),
     7000,
   );
-  const afterList = windowList();
+  // The panels fade out for 0.25 s after the notice ends.
+  const closed = await until(
+    () => windowList(),
+    (rows) =>
+      [noticeA, noticeB].every(
+        (notice) => !rows.some((row) => row.id === notice?.windowId),
+      ),
+    2000,
+  );
   check(
     "start notices close on their own and leave the window list",
-    gone.ok &&
-      [noticeA, noticeB].every(
-        (notice) => !afterList.some((row) => row.id === notice?.windowId),
-      ),
-    gone.value.presence.visible,
+    gone.ok && closed.ok,
+    {
+      visible: gone.value.presence.visible,
+      notices: [noticeA?.windowId, noticeB?.windowId],
+    },
   );
 
   // ---------- covered target ----------
+  await fixtureCommand("front");
+  await sleep(300);
   await press(agentA, "Press A", "Presses A before covering");
   const beforeCover = (await feedback(agentA)).cursors.find(
     (cursor) => cursor.session === sessionA,
@@ -671,6 +683,9 @@ try {
     text: canary,
     summary: "Fills field A with a test value",
   });
+  const valueAfterSet = (
+    await until(fixtureState, (value) => value.values?.[0] === canary, 2000)
+  ).value.values?.[0];
   state = await observe(agentA);
   const typed = await call(agentA, "macos_type_text", {
     observationId: state.observationId,
@@ -683,10 +698,12 @@ try {
     key: "x",
     summary: "Presses one key",
   });
+  // Field B is untouched, so the selection fails on the missing text and consumes the observation.
+  await sleep(300);
   state = await observe(agentA);
   const select = await call(agentA, "macos_select_text", {
     observationId: state.observationId,
-    elementId: fieldA,
+    elementId: field(state.elements, 1),
     text: missingCanary,
     summary: "Selects text that is not there",
   });
@@ -707,11 +724,12 @@ try {
   });
   check(
     "set_value with the canary dispatched",
-    setValue.ok && (await fixtureState()).values[0] === canary,
+    setValue.ok && valueAfterSet === canary,
   );
   check(
     "select_text of an absent string and a consumed observation fail",
-    !select.ok && stale.error?.code === "stale_observation",
+    select.error?.code === "text_not_found" &&
+      stale.error?.code === "stale_observation",
     { select: select.error?.code, stale: stale.error?.code },
   );
   const entries = await storeEntries();
