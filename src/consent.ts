@@ -70,6 +70,7 @@ export class ConsentAwareWorker extends WaitAwareWorker {
   override async request(
     method: string,
     args: Record<string, unknown> = {},
+    signal?: AbortSignal,
   ): Promise<Record<string, unknown>> {
     if (method === "consent_wait" || method === "consent_answer")
       throw new NativeError(
@@ -87,7 +88,8 @@ export class ConsentAwareWorker extends WaitAwareWorker {
         ? store
         : activeJs[0];
     if (context && readsAppContent(method)) context.readApps = true;
-    if (ungated.has(method)) return super.request(method, clean);
+    // MCP request cancellation (signal) reaches the native request in every path.
+    if (ungated.has(method)) return super.request(method, clean, signal);
     const client = this.server?.server.getClientVersion();
     const timeout = Number(process.env.MACOS_COMPUTER_USE_CONSENT_TIMEOUT_MS);
     const tagged: Record<string, unknown> = {
@@ -100,17 +102,17 @@ export class ConsentAwareWorker extends WaitAwareWorker {
       ...(timeout >= 1000 ? { consentTimeoutMs: timeout } : {}),
     };
     try {
-      return await super.request(method, tagged);
+      return await super.request(method, tagged, signal);
     } catch (error) {
       if (!(error instanceof NativeError) || error.code !== "consent_pending")
         throw error;
       await this.settle(error.details as unknown as Pending, context);
       const { requestId, nonce } = error.details as unknown as Pending;
-      return super.request(method, {
-        ...tagged,
-        consentRequestId: requestId,
-        consentNonce: nonce,
-      });
+      return super.request(
+        method,
+        { ...tagged, consentRequestId: requestId, consentNonce: nonce },
+        signal,
+      );
     }
   }
 
