@@ -279,6 +279,15 @@ displays, background only): 11 passed, 0 failed, 1 skipped.
 | external input | another process's key event during a 3 s `wait` step stopped the batch after 985 ms with `user_interaction_active`; later steps and `finalCapture` skipped; a read after the quiet period acknowledged it |
 | Stop from the menu | skipped: opening the status menu is a foreground step (`MACOS_COMPUTER_USE_E2E_FOREGROUND=1`) |
 
+Repeated after the last native change: `artifacts/batch-1792182089383/result.json`, same
+counts. Every `act` now settles and reads its effect, so the suites that drive actions were
+rerun on the same build: `bun run e2e` passed (44 steps,
+`artifacts/e2e-2026-10-16T20-24-32-254Z`), `bun e2e/waits.ts` 26 passed with the arming
+hook (`artifacts/waits-1792182130775`), `bun e2e/ax-actions.ts` 60 passed
+(`artifacts/ax-actions-2026-10-16T20-22-52-438Z`), and `bun e2e/intervention.ts` passed
+(`artifacts/intervention-1792183297899`) from a local copy with a short socket path: its
+`build/i-<pid>.sock` exceeds the 104-byte Unix socket limit in this worktree's path.
+
 Wall time for the same 6 steps (2 clicks of Increment, 2 of No-op, type_text, press_key):
 
 | settle | 6 single actions, each after an observe (12 MCP calls) | observe + one batch (2 MCP calls) | native batch |
