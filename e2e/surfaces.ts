@@ -1,11 +1,5 @@
 import assert from "node:assert/strict";
-import {
-  copyFile,
-  mkdir,
-  readdir,
-  readFile,
-  writeFile,
-} from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
@@ -15,7 +9,9 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { chromium } from "playwright-core";
 import { BrowserAPI } from "../src/browser";
+import { queryWorker } from "../src/native";
 import { foregroundTests } from "./focus-guard.js";
+import { removeStoppedSocket, stageTestWorker } from "./test-worker.js";
 
 // Failure contracts: research/feature-audit-20261015/IMPLEMENTATION-PLAN.md.
 // This runs through MCP, its evaluator, the separate service, native host, extension and Chrome.
@@ -24,15 +20,40 @@ const directory = resolve(root, `artifacts/surfaces-${Date.now()}`);
 await mkdir(resolve(directory, "profile/NativeMessagingHosts"), {
   recursive: true,
 });
-await copyFile(
-  resolve(
-    homedir(),
-    "Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.novnski.desktop_use.json",
-  ),
+// This checkout's native host and worker on a private daemon socket (short enough for sun_path),
+// so the run never exercises another checkout's host or the shared worker.
+const socket = resolve(
+  homedir(),
+  `Library/Caches/desktop-use-mcp/s-${process.pid}.sock`,
+);
+// The worker launches from the shared stable test path (one capture approval for all checkouts).
+process.env.DESKTOP_USE_APP_PATH = await stageTestWorker(root);
+process.env.DESKTOP_USE_SOCKET_PATH = socket;
+process.env.DESKTOP_USE_WORKER_MODE = "daemon";
+const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+const launcher = resolve(directory, "host");
+await writeFile(
+  launcher,
+  `#!/bin/sh\nexport DESKTOP_USE_SOCKET_PATH=${quote(socket)}\nexport DESKTOP_USE_APP_PATH=${quote(process.env.DESKTOP_USE_APP_PATH)}\nexec ${quote(process.execPath)} ${quote(resolve(root, "dist/browser-host.js"))} "$@"\n`,
+);
+await chmod(launcher, 0o700);
+await writeFile(
   resolve(
     directory,
     "profile/NativeMessagingHosts/dev.novnski.desktop_use.json",
   ),
+  JSON.stringify({
+    ...JSON.parse(
+      await readFile(
+        resolve(
+          homedir(),
+          "Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.novnski.desktop_use.json",
+        ),
+        "utf8",
+      ),
+    ),
+    path: launcher,
+  }),
 );
 await mkdir(resolve(directory, "profile/Default"), { recursive: true });
 await writeFile(
@@ -341,6 +362,26 @@ try {
       "if(originalClipboard.length) await tab.clipboard.write(originalClipboard); else await tab.clipboard.writeText('')",
     );
   }
+  // Every clipboard request ran in a child of this checkout's LaunchServices-launched worker, so
+  // macOS charges the pasteboard access to Desktop Use Worker, not to Chrome or the MCP host.
+  const workerState = await queryWorker("permissions", socket);
+  const clipboardIdentity = workerState.clipboardIdentity as {
+    served: number;
+    last: {
+      workerPid: number;
+      childPid: number;
+      responsiblePid: number | null;
+      bundleId: string;
+    };
+  };
+  records.push({ clipboardIdentity, workerPid: workerState.pid });
+  assert.ok(clipboardIdentity.served >= 7, JSON.stringify(clipboardIdentity));
+  assert.equal(clipboardIdentity.last.workerPid, workerState.pid);
+  assert.equal(
+    clipboardIdentity.last.bundleId,
+    "dev.novnski.desktop-use.worker",
+  );
+  assert.equal(clipboardIdentity.last.responsiblePid, workerState.pid);
   await run(
     "var temporary = await browser.tabs.new(); nodeRepl.write(temporary.id)",
   );
@@ -365,6 +406,8 @@ try {
 } finally {
   await client.close().catch(() => {});
   await context.close();
+  await queryWorker("shutdown_if_idle", socket).catch(() => {});
+  await removeStoppedSocket(socket, () => queryWorker("permissions", socket));
   await new Promise<void>((done) => server.close(() => done()));
   await writeFile(
     resolve(directory, "result.json"),

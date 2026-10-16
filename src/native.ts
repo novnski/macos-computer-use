@@ -20,7 +20,7 @@ type Reply = {
     details?: Record<string, unknown>;
   };
 };
-type Transport = { input: Writable; close(): void };
+type Transport = { input: Writable; close(graceful?: boolean): void };
 export const workerSocket = resolve(
   process.env.DESKTOP_USE_SOCKET_PATH ??
     resolve(homedir(), "Library/Caches/desktop-use-mcp/control.sock"),
@@ -106,7 +106,7 @@ export class NativeWorker {
   private install(
     input: Writable,
     output: Readable,
-    close: () => void,
+    close: (graceful?: boolean) => void,
   ): Transport {
     const transport = { input, close };
     this.transport = transport;
@@ -190,8 +190,15 @@ export class NativeWorker {
         stdio: ["pipe", "pipe", "pipe"],
       });
       child.stderr.on("data", (chunk) => process.stderr.write(chunk));
-      const transport = this.install(child.stdin, child.stdout, () => {
-        child.kill("SIGKILL");
+      const transport = this.install(child.stdin, child.stdout, (graceful) => {
+        if (!graceful) {
+          child.kill("SIGKILL");
+          return;
+        }
+        // Closing stdin lets the worker exit itself, which it delays (at most 5 minutes) while a
+        // Screen Recording confirmation it raised is pending, so the user's answer is recorded.
+        child.stdin.end();
+        setTimeout(() => child.kill("SIGKILL"), 330000).unref();
       });
       child.on("error", (error) => {
         if (this.transport === transport) this.abort(error);
@@ -324,7 +331,7 @@ export class NativeWorker {
       await sleep(100);
     }
   }
-  private abort(error: Error): void {
+  private abort(error: Error, graceful = false): void {
     const transport = this.transport;
     this.transport = undefined;
     if (this.pending) {
@@ -332,7 +339,7 @@ export class NativeWorker {
       this.pending.reject(error);
       this.pending = undefined;
     }
-    transport?.close();
+    transport?.close(graceful);
   }
   request(
     method: string,
@@ -370,6 +377,10 @@ export class NativeWorker {
     return operation;
   }
   close() {
-    this.abort(new NativeError("server_closed", "MCP server closed"));
+    // Idle: let a stdio worker exit itself (see install). Mid-request: stop it as before.
+    this.abort(
+      new NativeError("server_closed", "MCP server closed"),
+      this.pending === undefined,
+    );
   }
 }

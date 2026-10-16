@@ -1,60 +1,51 @@
-import { spawn } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { NativeError, NativeWorker } from "./native.js";
 
-/** A separate public-API helper keeps background clipboard access independent of page focus. */
-export function systemClipboard(
+/**
+ * Browser clipboard requests run inside the signed Desktop Use Worker (its `clipboard` method),
+ * so macOS attributes pasteboard access to the worker instead of whichever host spawned this
+ * process. A dedicated connection keeps a timed-out request from disturbing other requests.
+ */
+let worker: NativeWorker | undefined;
+const backstopMs = 10000;
+
+export async function systemClipboard(
   input: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
   const payload = JSON.stringify(input);
   if (Buffer.byteLength(payload) > 24 * 1024 * 1024)
-    return Promise.reject(new Error("Clipboard request exceeds 24 MiB"));
-  return new Promise((resolve, reject) => {
-    const child = spawn(
-      fileURLToPath(new URL("./clipboard-bridge", import.meta.url)),
-      [],
-      { stdio: ["pipe", "pipe", "pipe"] },
-    );
-    const chunks: Buffer[] = [];
-    let size = 0,
-      errorText = "";
-    const timer = setTimeout(() => {
-      child.kill("SIGKILL");
+    throw new Error("Clipboard request exceeds 24 MiB");
+  worker ??= new NativeWorker();
+  const connection = worker;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      // Closing the connection settles the pending request; the next call reconnects.
+      if (worker === connection) worker = undefined;
+      connection.close();
       reject(
         new Error(
-          "Clipboard helper timed out; a write may have completed. Read before retrying.",
+          "clipboard_timeout: Clipboard request timed out; a write may have completed. Read before retrying.",
         ),
       );
-    }, 5000);
-    child.stdout.on("data", (chunk: Buffer) => {
-      size += chunk.length;
-      if (size > 32 * 1024 * 1024) {
-        child.kill("SIGKILL");
-        reject(new Error("Clipboard response exceeds 32 MiB"));
-      } else chunks.push(chunk);
-    });
-    child.stderr.on("data", (chunk) => {
-      errorText = `${errorText}${chunk}`.slice(-1000);
-    });
-    child.on("error", (error) => {
-      clearTimeout(timer);
-      reject(error);
-    });
-    child.stdin.on("error", (error) => {
-      clearTimeout(timer);
-      reject(error);
-    });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      try {
-        if (code !== 0)
-          throw new Error(`Clipboard helper exited ${code}: ${errorText}`);
-        const reply = JSON.parse(Buffer.concat(chunks).toString());
-        if (!reply.ok) throw new Error(reply.error);
-        resolve(reply.result);
-      } catch (error) {
-        reject(error);
-      }
-    });
-    child.stdin.end(payload);
+    }, backstopMs);
   });
+  try {
+    // requester: the browser (this native host's parent), named by the menu-bar indicator.
+    const result = await Promise.race([
+      connection.request("clipboard", { ...input, requester: process.ppid }),
+      timeout,
+    ]);
+    const { identity: _identity, ...rest } = result;
+    return rest;
+  } catch (error) {
+    if (error instanceof NativeError)
+      throw new Error(`${error.code}: ${error.message}`);
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    // End this connection's feedback turn, so the indicator clears and a per-app Stop never
+    // sticks to this long-lived connection for later tasks (the host checks Stop per task).
+    if (worker === connection)
+      void connection.request("turn_ended").catch(() => {});
+  }
 }

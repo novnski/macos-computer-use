@@ -16,6 +16,9 @@ final class Runner {
     var ax = false
     var sr = false
     var chrome: ChromeStatus = .notConnected
+    /// Injected Paste from Other Apps setting and window-title evidence (never the live values).
+    var paste: PasteboardPrivacy.Behavior = .alwaysAllow
+    var titles: ScreenAccessStatus.Titles = .hidden
     /// What the injected ScreenCaptureKit reports now, and what a recheck will report.
     var consent = ScreenCaptureConsent.Snapshot(state: .ok, unconfirmed: false)
     var consentAfterRecheck = ScreenCaptureConsent.Snapshot(state: .ok, unconfirmed: false)
@@ -63,7 +66,7 @@ final class Runner {
             self.rechecks += 1
             // Run-loop timer, like the live check: the harness itself runs inside a main-queue block.
             RunLoop.main.add(Timer(timeInterval: self.recheckDelay, repeats: false) { _ in self.consent = self.consentAfterRecheck; done(self.consent) }, forMode: .common)
-        }, previewLabel: "not live")
+        }, previewLabel: "not live", pasteboard: { [unowned self] in self.paste }, windowTitles: { [unowned self] in self.titles })
         UserDefaults.standard.removeObject(forKey: "setupChromeSkipped")
         // Nothing granted yet.
         ax = false; sr = false; chrome = .notConnected
@@ -172,6 +175,40 @@ final class Runner {
         setup.window?.close(); pump(0.2)
     }
 
+    /// Paste from Other Apps row and the passive Remote Desktop hint. Optional rows never block setup.
+    func runPaste() {
+        NSApp.appearance = NSAppearance(named: .aqua)
+        ax = false; sr = false; titles = .hidden; paste = .alwaysDeny; chrome = .notConnected
+        setup.show(); pump(0.5)
+        shot("24-paste-denied")
+        let denied = results["24-paste-denied"] as? [String: Any]
+        check("paste row shown on macOS 15.4+", denied?["pasteRow"] as? Bool == true && denied?["pasteboard"] as? String == "always_deny", denied ?? [:])
+        check("paste deny is explained", text("24-paste-denied", contains: "Denied. Formatted paste and Chrome clipboard reads are refused"))
+        let requests = setup.pasteSettingsRequests
+        press("Open Settings")
+        check("paste Open Settings counted, no side effect in preview", setup.pasteSettingsRequests == requests + 1)
+        paste = .ask; setup.refresh(); pump(0.2)
+        shot("25-paste-ask")
+        check("paste ask mode warns", text("25-paste-ask", contains: "macOS asks each time"))
+        paste = .systemDefault; setup.refresh(); pump(0.2)
+        shot("26-paste-not-set")
+        check("paste default is not a grant", text("26-paste-not-set", contains: "Not set.") && (results["26-paste-not-set"] as? [String: Any])?["pasteboard"] as? String == "default")
+        // Preflight false, but other apps' window titles are visible: possibly a Remote Desktop grant.
+        titles = .visible; setup.refresh(); pump(0.2)
+        shot("27-screen-remote-desktop-hint")
+        let hint = results["27-screen-remote-desktop-hint"] as? [String: Any]
+        check("remote desktop evidence explained, not a grant", text("27-screen-remote-desktop-hint", contains: "A Remote Desktop grant may apply") && hint?["screenRecording"] as? Bool == false && button("27-screen-remote-desktop-hint", "Continue")?["enabled"] as? Bool == false, hint ?? [:])
+        titles = .hidden; setup.refresh(); pump(0.2)
+        check("no remote desktop hint without evidence", !(setup.readback()["items"] as? [[String: Any]] ?? []).contains { ($0["text"] as? String)?.contains("Remote Desktop") == true })
+        paste = .alwaysDeny; set(ax: true, sr: true)
+        shot("28-paste-denied-required-allowed")
+        check("denied paste does not block Continue", button("28-paste-denied-required-allowed", "Continue")?["enabled"] as? Bool == true)
+        paste = .alwaysAllow; setup.refresh(); pump(0.2)
+        shot("29-paste-allowed")
+        check("allowed paste row has no action", (results["29-paste-allowed"] as? [String: Any])?["pasteboard"] as? String == "always_allow" && button("29-paste-allowed", "Open Settings") == nil && text("29-paste-allowed", contains: "Allowed"))
+        setup.window?.close(); pump(0.2)
+    }
+
     /// Captures the union of this process's open menu windows (and the status item when given).
     func captureMenus(_ name: String, including extra: CGRect? = nil) {
         let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
@@ -271,6 +308,7 @@ final class Runner {
         NSApp.activate(ignoringOtherApps: true)
         runSetup(appearance: .aqua, suffix: "-light")
         runSetup(appearance: .darkAqua, suffix: "-dark")
+        runPaste()
         runMenu()
         let report: [String: Any] = ["label": "PREVIEW — injected states; not proof of macOS permission changes", "checks": checks, "readback": results]
         if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) { try? data.write(to: out.appendingPathComponent("preview.json")) }

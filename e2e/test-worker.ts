@@ -3,13 +3,15 @@ import { existsSync } from "node:fs";
 import { mkdir, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 /**
- * macOS records the Screen Recording "bypass the system private window picker" approval per
- * executable path, so every checkout's build path (and every worktree) prompts the user again.
+ * Short-lived workers launched from every checkout and worktree build kept raising the Screen
+ * Recording "bypass the system private window picker" confirmation, and macOS (replayd logs
+ * "user acknowledgement refused") drops the user's answer once the asking process has exited.
  * E2E suites run one at a time and copy this checkout's signed build to one stable per-user path,
- * which keeps a single approval for all of them. An explicit DESKTOP_USE_APP_PATH still wins,
- * for example to test the installed app.
+ * so a single identity holds the answer for all of them. An explicit DESKTOP_USE_APP_PATH still
+ * wins, for example to test the installed app.
  */
 export async function stageTestWorker(root: string): Promise<string> {
   if (process.env.DESKTOP_USE_APP_PATH) return process.env.DESKTOP_USE_APP_PATH;
@@ -43,4 +45,51 @@ export async function stageTestWorker(root: string): Promise<string> {
   await rm(previous, { recursive: true, force: true });
   process.env.DESKTOP_USE_APP_PATH = destination;
   return destination;
+}
+
+/**
+ * Never kill a worker while a Screen Recording confirmation it raised may still be on screen:
+ * macOS drops the user's answer when the asking process exits. Polls the worker's passive
+ * `consentKeepAlive` status (no capture) until nothing is pending, bounded by `timeoutMs`.
+ */
+export async function waitForConsentSettled(
+  read: () => Promise<Record<string, unknown>>,
+  timeoutMs = 330000,
+): Promise<{ waitedMs: number; pending: boolean }> {
+  const started = Date.now();
+  for (;;) {
+    const status = (await read().catch(() => ({}))) as {
+      consentKeepAlive?: { pending?: boolean };
+    };
+    const pending = status.consentKeepAlive?.pending === true;
+    if (!pending || Date.now() - started >= timeoutMs)
+      return { waitedMs: Date.now() - started, pending };
+    await sleep(2000);
+  }
+}
+
+/**
+ * Removes a private daemon socket and its lock file once the worker behind it has exited. A
+ * worker that is still answering (for example, deferring its exit for a pending capture
+ * confirmation) keeps its files. Waits at most `timeoutMs` for the exit.
+ */
+export async function removeStoppedSocket(
+  path: string,
+  answers: () => Promise<unknown>,
+  timeoutMs = 3000,
+): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const alive = await answers().then(
+      () => true,
+      () => false,
+    );
+    if (!alive) {
+      await rm(path, { force: true });
+      await rm(`${path}.lock`, { force: true });
+      return true;
+    }
+    await sleep(200);
+  }
+  return false;
 }

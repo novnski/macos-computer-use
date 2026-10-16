@@ -195,9 +195,10 @@ Lifecycle E2E restarts an idle worker and races GUI startup with two MCP clients
 it refuses to stop a worker with active tasks.
 Suites that start the worker copy this checkout's signed build to
 `~/Library/Application Support/desktop-use-mcp/test-worker/` and launch it from
-there. macOS stores the Screen Recording confirmation ("bypass the system private
-window picker") per executable path, so every checkout and worktree shares one
-approval instead of prompting again. Set `DESKTOP_USE_APP_PATH` to test another
+there, so every checkout and worktree shares one identity for the Screen Recording
+confirmation ("bypass the system private window picker"). macOS drops the user's
+answer when the asking process has already exited, so suites also wait for a
+pending confirmation before stopping a worker. Set `DESKTOP_USE_APP_PATH` to test another
 bundle, such as the installed app.
 Suites never take the user's focus by default: fixtures launch through
 LaunchServices without activation, and steps that activate apps, enter full

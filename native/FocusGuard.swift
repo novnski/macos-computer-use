@@ -43,7 +43,8 @@ final class FocusGuard {
     static let agentCausalSeconds: TimeInterval = 3
     /// Operations that only read an app; they cannot make it activate itself. A wait can last up to
     /// two minutes, and the user switching to the app meanwhile must not be undone.
-    static let readOperations: Set<String> = ["observing", "capturing", "capturing state", "reading menus", "checking blockers", "reading text", "waiting"]
+    static let readingOperation = "reading"
+    static let readOperations: Set<String> = ["observing", "capturing", "capturing state", "reading menus", "checking blockers", "reading text", "waiting", readingOperation]
     /// Return, keypad Enter and Space: confirming a launcher (Spotlight, Raycast, Alfred,
     /// Terminal `open -a`) or a dialog.
     static let confirmKeys: [CGKeyCode] = [36, 76, 49]

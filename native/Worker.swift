@@ -854,10 +854,13 @@ final class Worker {
         guard data.count <= 16 * 1024 * 1024 else { try fail("image_too_large", "Screenshot exceeds 16 MiB") }
         return ["mimeType": "image/png", "data": data.base64EncodedString(), "windowId": selected]
     }
-    func handle(_ input: [String: Any]) throws -> [String: Any] {
+    /// Method dispatch; requests enter through handle() (MandatoryFeedback.swift), which keeps the
+    /// menu-bar indicator visible around every non-passive method.
+    func dispatch(_ input: [String: Any]) throws -> [String: Any] {
         switch try string(input, "method") {
         case "shutdown_if_idle":
             guard !feedback.hasActiveTasks, Waits.activeCount == 0 else { try fail("active_sessions", "Finish active computer-use sessions and waits before restarting the worker") }
+            if let deferred = ConsentKeepAlive.deferExit() { return deferred }
             DispatchQueue.main.asyncAfter(deadline:.now()+0.15) { NSApp.terminate(nil) }
             return ["stopping":true]
         case "permissions":
@@ -871,7 +874,10 @@ final class Worker {
                 while !done, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
             }
             let consent = ScreenCaptureConsent.shared
-            return ["accessibility": AXIsProcessTrusted(), "screenRecording": CGPreflightScreenCaptureAccess(), "screenCapture": consent.json, "screenRecordingUsable": CGPreflightScreenCaptureAccess() && consent.state == .ok && !consent.checking, "platform": "macOS", "runtime": "independent-swift", "bundlePath":Bundle.main.bundlePath,"buildId":WorkerMain.buildID, "pid": Int(getpid()), "hardwarePointer": ["x": cursor.x, "y": cursor.y], "frontmostPid": Int(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0), "modifierFlags": Int(CGEventSource.flagsState(.combinedSessionState).rawValue & 0x1e0000), "secondsSinceUserPointerMove": CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .mouseMoved)]
+            let privacy = PrivacyStatus.report().merging(["capabilities": Capabilities.report(), "clipboardIdentity": ClipboardService.json(), "consentKeepAlive": ConsentKeepAlive.json()]) { current, _ in current }
+            return privacy.merging(["accessibility": AXIsProcessTrusted(), "screenRecording": CGPreflightScreenCaptureAccess(), "screenCapture": consent.json, "screenRecordingUsable": CGPreflightScreenCaptureAccess() && consent.state == .ok && !consent.checking, "platform": "macOS", "runtime": "independent-swift", "bundlePath":Bundle.main.bundlePath,"buildId":WorkerMain.buildID, "pid": Int(getpid()), "hardwarePointer": ["x": cursor.x, "y": cursor.y], "frontmostPid": Int(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0), "modifierFlags": Int(CGEventSource.flagsState(.combinedSessionState).rawValue & 0x1e0000), "secondsSinceUserPointerMove": CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .mouseMoved)]) { _, base in base }
+        case "capabilities": return Capabilities.report()
+        case "clipboard": return try ClipboardService.handle(input)
         case "list_apps":
             if input["includeBackground"] as? Bool == true { return listAppsIncludingBackground() }
             let running = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
@@ -892,7 +898,7 @@ final class Worker {
         case "menu_extras": return try menuExtras(input)
         case "notifications": return try notifications(input)
         case "dock_items": return try dockItems(input)
-        case "feedback": return feedback.state().merging(["capturedWindows": captures.count, "interventionMonitors": interventions.status(owner: sessionID), "focusGuard": FocusGuard.shared.status(), "waits": Waits.status(session: sessionID)]) { _, new in new }
+        case "feedback": return feedback.state().merging(["capturedWindows": captures.count, "interventionMonitors": interventions.status(owner: sessionID), "focusGuard": FocusGuard.shared.status(), "waits": Waits.status(session: sessionID), "statusItem": StatusItemProbe.report(feedback.item)]) { _, new in new }
         case "browser_activity":
             let name = input["name"] as? String ?? "Browser"
             try feedback.begin(app:name,operation:"browser",session:sessionID,pid:Int32(input["app"] as? String ?? ""),taskId:input["taskId"] as? String)
@@ -948,7 +954,8 @@ enum WorkerMain {
         var id: Any = NSNull()
         defer { FocusGuard.shared.requestFinished(worker.sessionID) }
         do {
-            guard line.utf8.count <= 1_000_000, let data = line.data(using: .utf8), let input = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { try fail("invalid_request", "Expected one JSON object under 1 MB") }
+            guard line.utf8.count <= ClipboardService.lineLimit, let data = line.data(using: .utf8), let input = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  line.utf8.count <= 1_000_000 || input["method"] as? String == "clipboard" else { try fail("invalid_request", "Expected one JSON object under 1 MB") }
             id = input["id"] ?? NSNull()
             result = ["id": id, "ok": true, "result": FocusGuard.shared.annotate(AgentDesk.shared.annotate(try worker.handle(input), method: input["method"] as? String, session: worker.sessionID), method: input["method"] as? String, session: worker.sessionID)]
         } catch let error as Failure {
@@ -965,6 +972,7 @@ enum WorkerMain {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         if CommandLine.arguments.contains("--clipboard-lease") { PasteboardOwner().run(); return }
+        if CommandLine.arguments.contains("--clipboard-child") { ClipboardCore.serve(); return }
         app.delegate = PermissionSetup.shared
         AgentDesk.recoverAtLaunch()
         if let index = CommandLine.arguments.firstIndex(of: "--daemon"), CommandLine.arguments.count > index + 1 {
@@ -990,7 +998,7 @@ enum WorkerMain {
                 let data = Waits.response(line, worker: worker, client: nil) ?? DispatchQueue.main.sync { response(line, worker: worker) }
                 FileHandle.standardOutput.write(data); FileHandle.standardOutput.write(Data([10]))
             }
-            DispatchQueue.main.async { app.terminate(nil) }
+            DispatchQueue.main.async { ConsentKeepAlive.exitWhenSettled() }
         }
         app.run()
     }

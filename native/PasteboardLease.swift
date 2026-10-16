@@ -42,11 +42,17 @@ final class PasteboardOwner: NSObject, NSPasteboardItemDataProvider {
             }
             _ = fcntl(STDIN_FILENO, F_SETFL, fcntl(STDIN_FILENO, F_GETFL) | O_NONBLOCK)
             let initialCount = board.changeCount
-            let items = board.pasteboardItems ?? []
+            // Decide everything possible from type information first (no content read, so no
+            // paste alert): an empty board needs no reads, and limits or a Deny setting refuse
+            // before any data is read.
+            let items = (board.types ?? []).isEmpty ? [] : board.pasteboardItems ?? []
             guard items.count <= 64 else { try fail("clipboard_backup_failed", "Clipboard has too many items to preserve safely") }
+            guard items.allSatisfy({ $0.types.count <= 256 }) else { try fail("clipboard_backup_failed", "Clipboard has too many representations to preserve safely") }
+            if !items.isEmpty, PasteboardPrivacy.current == .alwaysDeny {
+                try fail("clipboard_access_denied", "Paste from Other Apps is set to Deny for Desktop Use Worker, so the current clipboard cannot be preserved; clipboard unchanged and nothing was pasted. Allow it in System Settings > Privacy & Security > Paste from Other Apps, or paste plain text.")
+            }
             var size = 0
             for item in items {
-                guard item.types.count <= 256 else { try fail("clipboard_backup_failed", "Clipboard has too many representations to preserve safely") }
                 let copy = NSPasteboardItem()
                 for type in item.types {
                     guard let bytes = item.data(forType: type) else { try fail("clipboard_backup_failed", "An original clipboard representation could not be read; clipboard unchanged") }

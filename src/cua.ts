@@ -658,6 +658,18 @@ export class NativeApp {
   }
 }
 
+/** What this Mac supports (native/Capabilities.swift), without per-entry detail. */
+async function capabilitySummary(native: NativeCall) {
+  const report = await native("capabilities");
+  return {
+    os: (report.os as { version?: string } | undefined)?.version,
+    arch: report.arch,
+    translated: report.translated,
+    available: report.available,
+    unavailable: report.unavailable,
+  };
+}
+
 export function createCua(native: NativeCall, emit: Emit, scope?: CellScope) {
   const browser = new BrowserAPI(
     emit,
@@ -707,24 +719,36 @@ export function createCua(native: NativeCall, emit: Emit, scope?: CellScope) {
     async getState(options: Options = {}) {
       docs();
       const errors: string[] = [];
-      const [appResult, browserResult] = await Promise.allSettled([
-        listApps({ emit: false }),
-        (async () =>
-          await Promise.all(
-            (await browser.listBrowsers({ emit: false })).map(async (item) => ({
-              ...item,
-              tabs: await browser.listTabs({ browser: item.id, emit: false }),
-            })),
-          ))(),
-      ]);
+      const [appResult, browserResult, capabilityResult] =
+        await Promise.allSettled([
+          listApps({ emit: false }),
+          (async () =>
+            await Promise.all(
+              (await browser.listBrowsers({ emit: false })).map(
+                async (item) => ({
+                  ...item,
+                  tabs: await browser.listTabs({
+                    browser: item.id,
+                    emit: false,
+                  }),
+                }),
+              ),
+            ))(),
+          capabilitySummary(native),
+        ]);
       if (appResult.status === "rejected")
         errors.push(`Apps: ${appResult.reason}`);
       if (browserResult.status === "rejected")
         errors.push(`Browsers: ${browserResult.reason}`);
+      if (capabilityResult.status === "rejected")
+        errors.push(`Capabilities: ${capabilityResult.reason}`);
       const state = {
         apps: appResult.status === "fulfilled" ? appResult.value : [],
         browsers:
           browserResult.status === "fulfilled" ? browserResult.value : [],
+        ...(capabilityResult.status === "fulfilled"
+          ? { capabilities: capabilityResult.value }
+          : {}),
         ...(errors.length ? { errors } : {}),
       };
       if (options.emit !== false)
