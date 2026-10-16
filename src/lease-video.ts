@@ -9,7 +9,7 @@ export const leaseInput = {
     .literal("lease")
     .optional()
     .describe(
-      "Opt-in foreground lease for this one action, only after background delivery was refused (e.g. shortcut_requires_foreground): waits for an idle user, raises the app, acts, restores the previous app, window, focus and pointer. User input aborts it. Refused with foreground_blocked_by_policy unless the user's foreground policy allows it.",
+      "Opt-in, only after background delivery was refused (e.g. shortcut_requires_foreground): once the user is idle, raise the app, act, restore focus and pointer; user input aborts. foreground_blocked_by_policy unless the user's policy allows it.",
     ),
   leaseIdleMs: z
     .number()
@@ -17,14 +17,14 @@ export const leaseInput = {
     .min(250)
     .max(60000)
     .optional()
-    .describe("User idle time before a lease, default 2000."),
+    .describe("ms, default 2000."),
   leaseTimeoutMs: z
     .number()
     .int()
     .min(0)
     .max(30000)
     .optional()
-    .describe("Longest wait for the user to become idle, default 15000."),
+    .describe("ms, default 15000."),
 };
 export type LeaseOptions = {
   foreground?: "lease";

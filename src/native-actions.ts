@@ -35,7 +35,7 @@ export const focusedTarget = z
   .literal("focused")
   .optional()
   .describe(
-    'Act on the app\'s AXFocusedUIElement (for canvas editors such as Pages and Keynote) instead of an element, text or point. Refused with no_focused_element when the app reports none; the result names the element in "focusedTarget".',
+    "Act on the app's focused element (canvas editors such as Pages); no_focused_element if none.",
   );
 
 /** Extra macos_type_text fields. */
@@ -44,7 +44,7 @@ export const typeTextOptions = {
     .enum(["insert", "replace"])
     .default("insert")
     .describe(
-      "insert types at the caret (default). replace selects the field's whole content and replaces it; refused with would_replace_content when the field is not empty unless overwrite is true. The result's replaced.previousText holds up to 500 characters of the old content. Never applies to secure fields.",
+      "replace swaps the whole content: would_replace_content on a non-empty field unless overwrite; old text in replaced.previousText. Never secure fields.",
     ),
   overwrite: z
     .boolean()
@@ -54,14 +54,14 @@ export const typeTextOptions = {
     .boolean()
     .default(false)
     .describe(
-      "Keep autocorrect, Text Replacement and smart quotes/dashes from changing the text: prefers Accessibility insertion (not subject to them), suspends the app's own substitution settings around the insert (restored afterwards, also after a crash) and reads the field back. A field that ends up different fails with substitutions_applied and the actual text.",
+      "Keep autocorrect, Text Replacement and smart punctuation out (settings restored afterwards); substitutions_applied if the field still differs.",
     ),
   target: focusedTarget,
   textRoute: z
     .enum(["auto", "accessibility", "keys", "value"])
     .default("auto")
     .describe(
-      "auto picks Accessibility insertion in the background, keys in front. accessibility or keys forces one route; value sets the whole field value with the text at the caret (no typing, so no substitutions; rich editors lose formatting).",
+      "auto: Accessibility in the background, keys in front. value sets the whole field (rich editors lose formatting).",
     ),
 };
 
@@ -72,7 +72,7 @@ export const dragPoints = z
   .max(20)
   .optional()
   .describe(
-    "Drag along these screen points in order (2-20), instead of x/y to to_x/to_y. Every point must lie inside an observed window.",
+    "2-20 screen points inside observed windows, instead of x/y to to_x/to_y.",
   );
 
 type DragArgs = {

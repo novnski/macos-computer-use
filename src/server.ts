@@ -25,7 +25,6 @@ import {
 } from "./ocr.js";
 import {
   imageFields,
-  imageOptionsSchema,
   pickImageOptions,
   presentImage,
   presentObservation,
@@ -129,7 +128,7 @@ server.registerTool(
   {
     title: "Computer Use JavaScript",
     description:
-      'Control native apps and browsers through the persistent cua API. On the first invocation or after reset, call exactly one entry point: await cua.getState(); or let app = await cua.getApp("App name");. The result supplies documentation and initial UI state. Bindings persist across calls. Use nodeRepl.write(value) for text and await nodeRepl.emitImage(bytes) for images. Read fresh UI state after acting. Background mode keeps the real pointer and foreground app available to the user.',
+      'Control native apps and browsers through the persistent cua API. On the first invocation or after reset, call exactly one entry point: await cua.getState(); or let app = await cua.getApp("App name");. The result supplies documentation and initial UI state. Bindings persist across calls. Use nodeRepl.write(value) for text and await nodeRepl.emitImage(bytes) for images. Read fresh UI state after acting. Background mode keeps the real pointer and foreground app available to the user. cua also reaches every capability the server does not publish as a tool.',
     inputSchema: z.object({
       code: z.string(),
       timeout_ms: z.number().int().positive().optional(),
@@ -236,11 +235,23 @@ server.registerTool(
           "Include the app's menu bar; omitted by default to keep unrelated menu content out.",
         ),
       includeScreenshot: z.boolean().default(false),
-      image: imageOptionsSchema.optional(),
+      // Compact: the worker checks image options before capturing (invalid_input).
+      image: z
+        .looseObject({})
+        .optional()
+        .describe(
+          "Size of the included screenshot, as macos_screenshot: maxLongEdge, maxPixels, scale, format png|jpeg, quality.",
+        ),
       includeBlockers: z.boolean().default(false),
       windowId: z.number().int().positive().optional(),
       text: z.enum(["none", "ocr"]).default("none"),
-      ocr: textOptionsSchema.optional(),
+      // Compact: the handler parses these with textOptionsSchema (macos_read_text's options).
+      ocr: z
+        .looseObject({})
+        .optional()
+        .describe(
+          "macos_read_text options: level fast|accurate, languages, languageCorrection, minConfidence, region, includeWords, structure, maxLines, maxChars, minTextHeight, timeoutMs.",
+        ),
     }),
     outputSchema,
     annotations: readOnly,
@@ -320,7 +331,7 @@ const delivery = z
   .enum(["background", "foreground"])
   .default("background")
   .describe(
-    "background: input to the app's process without raising it or moving the pointer. foreground needs macos_activate_app first.",
+    "background: to the app's process, no raise, pointer untouched. foreground needs macos_activate_app.",
   );
 // Coordinate pointer overrides; auto picks per app type (docs/features/chromium-input.md).
 const pointerRoute = z

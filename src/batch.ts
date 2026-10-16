@@ -1,58 +1,17 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
 import { NativeError, type NativeWorker } from "./native.js";
-import { waitCondition } from "./waits.js";
 
 /** macos_batch, action effects and expectations: see docs/features/batch.md. */
 
+// Published compactly and checked in full by the worker before anything is sent: an unknown
+// key, a wrong form or type, a secure field's value, or an invalid wait condition is refused
+// with invalid_expectation (native/Expectations.swift; macos_batch parses every step's first).
+// The detailed zod form repeated ~1.1 KB in every action tool and every macos_batch step.
 export const expectSchema = z
-  .object({
-    elementId: z
-      .string()
-      .min(1)
-      .max(20)
-      .optional()
-      .describe("Element from the authorizing observation."),
-    value: z.string().max(100000).optional(),
-    title: z.string().max(4000).optional(),
-    state: z.enum(["exists", "gone"]).optional(),
-    exact: z
-      .boolean()
-      .optional()
-      .describe(
-        "Exact match (default true for elementId, false for window titles); false matches a substring.",
-      ),
-    window: z
-      .object({
-        title: z.string().max(4000).optional(),
-        type: z.enum(["any", "window", "sheet", "dialog"]).optional(),
-        exact: z.boolean().optional(),
-      })
-      .optional()
-      .describe("A window or sheet that did not exist before the action."),
-    wait: waitCondition
-      .optional()
-      .describe(
-        "Any macos_wait condition; edge conditions (valueChanged, created, closed, focusChanged, launched) count from before the action.",
-      ),
-    timeoutMs: z
-      .number()
-      .int()
-      .min(0)
-      .max(10000)
-      .default(0)
-      .describe(
-        "0 checks once after the action settles (met or unmet); more waits for it (met or timeout).",
-      ),
-  })
-  .refine(
-    (v) =>
-      [v.elementId, v.window, v.wait].filter((item) => item !== undefined)
-        .length === 1,
-    "Supply exactly one of elementId, window or wait",
-  )
+  .looseObject({})
   .describe(
-    "Checked after the action: result met, unmet or timeout. In a batch anything but met stops it.",
+    "Checked after the action: met, unmet or timeout (a batch stops on anything but met). One of {elementId, value?, title?, state?: exists|gone, exact?} for an element of the authorizing observation (exact defaults to true), {window: {title?, type?: any|window|sheet|dialog, exact?}} for a window or sheet new since the action, or {wait: <macos_wait condition>} whose edges count from before it; timeoutMs 0-10000, 0 checks once after settling.",
   );
 
 /** Shared by every native action tool. */
@@ -65,7 +24,7 @@ export const actionOptions = {
     .max(5000)
     .optional()
     .describe(
-      "Longest wait for the app to go quiet before the effect is read (default 1000).",
+      "ms for the app to settle before the effect is read; default 1000.",
     ),
 };
 
@@ -79,7 +38,15 @@ const pointerRoute = z
   .enum(["auto", "pid", "skylight", "skylight_primer"])
   .optional();
 const backgroundModifier = z.enum(["auto", "command", "none"]).optional();
-const action = { delivery, ...actionOptions };
+// Steps refer to the action tools' expect instead of repeating its description.
+const action = {
+  delivery,
+  expect: z
+    .looseObject({})
+    .optional()
+    .describe("As expect on the action tools."),
+  settleMs: z.number().int().min(0).max(5000).optional(),
+};
 const step = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("click"),
@@ -152,7 +119,7 @@ export const batchInput = z.object({
   app: z.string().min(1).max(1024).describe("The observed app."),
   observationId: z
     .string()
-    .uuid()
+    .length(36)
     .describe(
       "Authorizes the whole batch and is consumed by it. Each step is re-checked against it: a moved or vanished target stops the batch (stale_target).",
     ),
