@@ -200,7 +200,7 @@ Each item names the required behavior. Exit codes are part of the contract.
     `prompt-watch`). The watcher is now a JavaScript for Automation script run by
     `/usr/bin/osascript`, an Apple platform binary, so nothing new is executed. The CLI suite's
     fixture is compiled at its own path (`build/cli-fixture/`), signed with the build's certificate
-    identity (e2e/signing.ts, the same choice as scripts/build.ts) and verified with
+    identity (signForTests in e2e/sign.ts, the same choice as scripts/build.ts) and verified with
     `codesign --verify --strict` before launch; with no usable identity it is not launched.
 
 ## Contract

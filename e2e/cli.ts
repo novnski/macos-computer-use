@@ -11,6 +11,7 @@
 //   appeared and the worker never came to the front
 // Writes artifacts/cli-<time>/result.json, the CLI's screenshot and the fixture state.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -23,7 +24,7 @@ import {
   launchInBackground,
 } from "./focus-guard.js";
 import { startPromptWatch } from "./prompt-watch.js";
-import { signForLaunch, signingIdentity } from "./signing.js";
+import { signForTests } from "./sign.js";
 import {
   removeStoppedSocket,
   stageTestWorker,
@@ -155,7 +156,7 @@ type Element = {
 };
 
 // Fixture, compiled like the main native suite but at its own path and signed with the build's
-// certificate identity before launch (e2e/signing.ts): ad-hoc code with com.apple.provenance can
+// certificate identity before launch (e2e/sign.ts): ad-hoc code with com.apple.provenance can
 // make Gatekeeper show an alert. Without a usable identity the fixture is not launched at all.
 const fixtureBundle = resolve(
   root,
@@ -195,14 +196,20 @@ for (const command of [
   });
   assert.equal(await compile.exited, 0, command.join(" "));
 }
-const identity = signingIdentity();
-const fixtureSignature = identity
-  ? signForLaunch(
-      resolve(fixtureBundle, ".."),
-      "dev.novnski.macos-computer-use.fixture",
-      identity,
-    )
-  : undefined;
+let fixtureSignature: string | undefined;
+let signingError: string | undefined;
+try {
+  signForTests(resolve(fixtureBundle, ".."));
+  fixtureSignature = spawnSync(
+    "codesign",
+    ["-dv", resolve(fixtureBundle, "..")],
+    {
+      encoding: "utf8",
+    },
+  ).stderr;
+} catch (error) {
+  signingError = error instanceof Error ? error.message : String(error);
+}
 
 let fixture: BackgroundApp | undefined;
 let fakeActs = 0;
@@ -316,8 +323,7 @@ try {
   else
     blocked.push({
       check: "fixture commands",
-      reason:
-        "no certificate signing identity: an unsigned fixture could make Gatekeeper show an alert, so it was not launched",
+      reason: `the fixture could not be signed with the build's identity (${signingError}); an unsigned fixture could make Gatekeeper show an alert, so it was not launched`,
     });
   const pid = String(fixture?.pid ?? 0);
 
