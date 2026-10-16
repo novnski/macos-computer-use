@@ -20,7 +20,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
-import { stageTestWorker } from "./test-worker.js";
+import { endFixtureProcesses, stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
 const dir = resolve(
@@ -862,6 +862,8 @@ try {
       if (command.includes(fixtureApp)) process.kill(fixturePid, "SIGTERM");
     }
   }
+  // Any other instance LaunchServices started from this checkout's fixture bundle.
+  endFixtureProcesses(fixtureApp);
   // No test app may take the user's foreground; the user switching apps is only reported.
   try {
     const kept = assertUserFocusKept(userFront, "system-ui suite");

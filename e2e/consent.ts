@@ -3,7 +3,7 @@
 // worker's own panel. Nothing activates an app; fixtures launch in the background. The worker
 // runs as a private test daemon whose consent store is its own defaults domain (…worker.e2e).
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { resolve } from "node:path";
@@ -16,7 +16,11 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
-import { removeStoppedSocket, stageTestWorker } from "./test-worker.js";
+import {
+  endFixtureProcesses,
+  removeStoppedSocket,
+  stageTestWorker,
+} from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
 await stageTestWorker(root);
@@ -58,6 +62,22 @@ const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 // Fixtures: one binary in several bundles; the bundle ID's last component is the role.
 const fixtureDir = resolve(root, "build/consent-fixtures");
+// A fresh test consent store; the user's own domain is never touched. The suite turns app rules
+// on in this test domain, so every exit path clears it and ends this checkout's fixtures: the
+// finally block, an uncaught error ("exit" runs synchronously) and an interrupt.
+const deleteDomain = () => {
+  try {
+    execFileSync("defaults", ["delete", domain], { stdio: "pipe" });
+  } catch {}
+};
+const cleanUp = () => {
+  deleteDomain();
+  endFixtureProcesses(fixtureDir);
+  rmSync(browserRow, { force: true });
+};
+process.on("exit", cleanUp);
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
+  process.on(signal, () => process.exit(130));
 await rm(fixtureDir, { recursive: true, force: true });
 await mkdir(fixtureDir, { recursive: true });
 const binary = resolve(fixtureDir, "consent-fixture");
@@ -155,20 +175,7 @@ for (const [role, spec] of Object.entries(roles)) {
   );
 }
 
-// A fresh test consent store; the user's own domain is never touched.
-const deleteDomain = () => {
-  try {
-    execFileSync("defaults", ["delete", domain], { stdio: "pipe" });
-  } catch {}
-};
 deleteDomain();
-// The suite turns app rules on in the test domain; never leave them on for other suites, even
-// when this run is interrupted.
-for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
-  process.on(signal, () => {
-    deleteDomain();
-    process.exit(130);
-  });
 
 // MCP clients: each one is its own server process and worker session.
 type Elicitation = {
@@ -1597,6 +1604,7 @@ try {
     5000,
   ).catch(() => false);
   for (const app of Object.values(apps)) app.kill();
+  records.endedFixtures = endFixtureProcesses(fixtureDir);
   if (existsSync(gatewayDir)) {
     try {
       execFileSync("node", [resolve(root, "dist/gateway.js"), "--stop"], {
