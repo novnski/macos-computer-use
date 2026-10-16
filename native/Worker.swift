@@ -93,12 +93,16 @@ final class Worker {
             self.captures.stop(windowIds: Set(self.windowInfo(pid, cached: true).compactMap { $0["windowId"] as? Int }))
             self.snapshots = self.snapshots.filter { $0.value.pid != pid }
             self.interventions.release(owner: self.sessionID, pid: pid)
+            AgentDesk.shared.targetStopped(pid)
+            FocusGuard.shared.targetStopped(pid)
             SystemUI.forget(session: self.sessionID, pid: pid)
         }
     }
     func endSession() {
         captures.stopAll(); feedback.endTurn(session: sessionID)
         snapshots.removeAll(); stableIDs.removeAll(); interventions.release(owner: sessionID)
+        AgentDesk.shared.sessionEnded(sessionID)
+        FocusGuard.shared.sessionEnded(sessionID)
         SystemUI.forget(session: sessionID)
     }
     func dispose() { endSession(); feedback.unregisterStop(sessionID) }
@@ -882,7 +886,7 @@ final class Worker {
         case "menu_extras": return try menuExtras(input)
         case "notifications": return try notifications(input)
         case "dock_items": return try dockItems(input)
-        case "feedback": return feedback.state().merging(["capturedWindows": captures.count, "interventionMonitors": interventions.status(owner: sessionID)]) { _, new in new }
+        case "feedback": return feedback.state().merging(["capturedWindows": captures.count, "interventionMonitors": interventions.status(owner: sessionID), "focusGuard": FocusGuard.shared.status()]) { _, new in new }
         case "browser_activity":
             let name = input["name"] as? String ?? "Browser"
             try feedback.begin(app:name,operation:"browser",session:sessionID,pid:Int32(input["app"] as? String ?? ""),taskId:input["taskId"] as? String)
@@ -901,6 +905,7 @@ final class Worker {
             try feedback.begin(app: app.localizedName ?? "App", operation: "activating", session: sessionID, pid: app.processIdentifier)
             defer { feedback.finish() }
             snapshots = snapshots.filter { $0.value.pid != app.processIdentifier }
+            FocusGuard.shared.allowActivation(app.processIdentifier)
             guard app.activate(options: []) else { try fail("activation_failed", "macOS refused activation") }
             return ["status": "dispatched", "app": appJSON(app)]
         case "start_app":
@@ -913,10 +918,16 @@ final class Worker {
                stopped.contains(where: { ($0["bundleId"] as? String) == bundleId && (($0["sessions"] as? [String]) ?? []).contains(sessionID) }) {
                 try fail("app_stopped_by_user", "The user stopped this app in the current task; no app was launched")
             }
+            let onAgentDesk = input["onAgentDesk"] as? Bool == true
+            if onAgentDesk { try requireAX(); try AgentDesk.shared.requireEnabled() }
             let app = try NSWorkspace.shared.launchApplication(at: url, options: [.withoutActivation], configuration: [:])
             try feedback.begin(app: app.localizedName ?? identity, operation: "starting", session: sessionID, pid: app.processIdentifier)
             defer { feedback.finish() }
-            return ["status": "dispatched", "app": appJSON(app)]
+            var started: [String: Any] = ["status": "dispatched", "app": appJSON(app)]
+            if onAgentDesk { started["agentDesk"] = AgentDesk.shared.adoptLaunched(app, worker: self) }
+            return started
+        case "agent_desk": return try AgentDesk.shared.handle(input, worker: self)
+        case "focus_guard": return try FocusGuard.shared.handle(input, worker: self)
         default: try fail("unknown_method", "Unknown native method")
         }
     }
@@ -929,10 +940,11 @@ enum WorkerMain {
       return autoreleasepool {
         var result: [String: Any]
         var id: Any = NSNull()
+        defer { FocusGuard.shared.requestFinished(worker.sessionID) }
         do {
             guard line.utf8.count <= 1_000_000, let data = line.data(using: .utf8), let input = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { try fail("invalid_request", "Expected one JSON object under 1 MB") }
             id = input["id"] ?? NSNull()
-            result = ["id": id, "ok": true, "result": try worker.handle(input)]
+            result = ["id": id, "ok": true, "result": FocusGuard.shared.annotate(AgentDesk.shared.annotate(try worker.handle(input), method: input["method"] as? String, session: worker.sessionID), method: input["method"] as? String, session: worker.sessionID)]
         } catch let error as Failure {
             var failure: [String: Any] = ["code": error.code, "message": error.message]
             if let details = error.details, JSONSerialization.isValidJSONObject(details) { failure["details"] = details }
@@ -948,6 +960,7 @@ enum WorkerMain {
         app.setActivationPolicy(.accessory)
         if CommandLine.arguments.contains("--clipboard-lease") { PasteboardOwner().run(); return }
         app.delegate = PermissionSetup.shared
+        AgentDesk.recoverAtLaunch()
         if let index = CommandLine.arguments.firstIndex(of: "--daemon"), CommandLine.arguments.count > index + 1 {
             let daemon = NativeDaemon(path: CommandLine.arguments[index + 1])
             do { try daemon.start() } catch { fputs("\(error)\n", stderr); return }
