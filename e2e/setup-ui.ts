@@ -781,7 +781,12 @@ async function chromePage() {
         ),
       ),
   });
-  const browser = await chromium.launch({ executablePath, headless: true });
+  const browser = await chromium.launch({
+    executablePath,
+    headless: true,
+    // Keep Chrome off the user's login keychain (no Safe Storage password prompt).
+    args: ["--use-mock-keychain", "--password-store=basic"],
+  });
   try {
     const states: [string, unknown][] = [
       ["checking", undefined],
@@ -989,6 +994,8 @@ async function chromePage() {
     executablePath,
     viewport: { width: 420, height: 640 },
     args: [
+      "--use-mock-keychain",
+      "--password-store=basic",
       `--disable-extensions-except=${extension}`,
       `--load-extension=${extension}`,
     ],
