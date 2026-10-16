@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { chromium } from "playwright-core";
+import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const dir = resolve(root, `artifacts/transfers-${Date.now()}`);
@@ -31,10 +32,7 @@ for (const path of [
   resolve(dir, "profile/NativeMessagingHosts"),
 ])
   await mkdir(path, { recursive: true });
-process.env.DESKTOP_USE_APP_PATH = resolve(
-  root,
-  "build/Desktop Use Worker.app",
-);
+process.env.DESKTOP_USE_APP_PATH = await stageTestWorker(root);
 process.env.DESKTOP_USE_SOCKET_PATH = resolve(
   root,
   `build/t-${process.pid}.sock`,
