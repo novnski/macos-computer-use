@@ -667,36 +667,39 @@ export class NativeApp {
   /** Hover: per-process mouse moves only; returns the windows that appeared (tool tips). */
   async hover(
     target: number | Vec2,
-    options: LeaseOptions & { durationMs?: number } = {},
+    options: ActionOptions & { durationMs?: number } = {},
   ): Promise<Record<string, unknown>> {
     const result = await this.actionResult("move", {
       ...this.target(target),
       durationMs: options.durationMs,
       ...leaseArgs(options),
+      ...summaryArg(options),
     });
     return result.hover as Record<string, unknown>;
   }
   /** Opens a context menu in the background, lists it, chooses path or closes it. */
   async contextMenu(
     target: number | Vec2,
-    options: { path?: string | string[]; method?: string } = {},
+    options: SummaryOption & { path?: string | string[]; method?: string } = {},
   ): Promise<Record<string, unknown>> {
     const result = await this.actionResult("context_menu", {
       ...this.target(target),
       menuMethod: options.method,
       path: options.path === undefined ? undefined : menuPath(options.path),
+      ...summaryArg(options),
     });
     return result.contextMenu as Record<string, unknown>;
   }
   /** Quits the app through its own Quit command; force discards unsaved work. */
   quit(
-    options: { force?: boolean; timeoutMs?: number } = {},
+    options: SummaryOption & { force?: boolean; timeoutMs?: number } = {},
   ): Promise<Record<string, unknown>> {
     return this.native("quit_app", {
       app: this.identity,
       force: options.force,
       timeoutMs: options.timeoutMs,
       protectedPids: ancestorPids(),
+      ...summaryArg(options),
     });
   }
   scroll(

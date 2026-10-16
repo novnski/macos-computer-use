@@ -153,12 +153,18 @@ Recommendations 9 and 10, the presence items of section 4 and keep-awake from se
 `src/activity.ts` defines `summaryInput`, one schema fragment spread into every mutating tool:
 `macos_click`, `macos_set_value`, `macos_type_text`, `macos_press_key`, `macos_secondary_action`,
 `macos_select_text`, `macos_scroll`, `macos_drag`, `macos_scroll_to`, `macos_menu`,
-`macos_start_app`, `macos_activate_app`, `macos_window`, `macos_menu_extras`, `macos_record` and
-`macos_agent_desk`. Branches that add tools spread the same fragment. In `cua`, every app action
-takes `{summary}` in its options: `click`, `drag`, `scroll`, `typeText`, `pressKey`, `paste` and
-`selectText`, plus a new last options argument for `setValue`, `performSecondaryAction`,
-`invokeMenu`, `scrollPage` and `activate`. Window methods take it in their `{windowId}` target, and
-`record` takes it in its options.
+`macos_start_app`, `macos_activate_app`, `macos_window`, `macos_menu_extras`, `macos_record`,
+`macos_agent_desk`, `macos_move`, `macos_context_menu`, `macos_quit_app` and `macos_batch`. Branches
+that add tools spread the same fragment. In `cua`, every app action takes `{summary}` in its
+options: `click`, `drag`, `scroll`, `typeText`, `pressKey`, `paste`, `selectText`, `hover`,
+`contextMenu` and `quit`, plus a new last options argument for `setValue`,
+`performSecondaryAction`, `invokeMenu`, `scrollPage` and `activate`. Window methods take it in
+their `{windowId}` target, and `record` takes it in its options.
+
+A batch has one summary for the whole batch, not one per step. The user sees a batch as one
+action ("Fills in the sign-up form"), and the timeline records one entry per request. The entry
+adds `steps` and `stepsCompleted`. A stopped batch is recorded as `error` with its stop code, even
+though the worker returns it as a result rather than a thrown failure.
 
 ### Timeline store
 
@@ -170,7 +176,7 @@ takes `{summary}` in its options: `click`, `drag`, `scroll`, `typeText`, `pressK
   `e2e/test-worker.ts` sets it for every suite.
 - Entry fields: `id`, `time`, `t` (epoch ms), `session`, `client`, `app`, `bundleId`, `pid`,
   `method`, `operation`, `summary`, `outcome` (`ok` or `error`), `error` (code), `effect` (kind),
-  `durationMs` and `thumbnail`. Nothing else is written.
+  `durationMs`, `thumbnail`, and for a batch `steps` and `stepsCompleted`. Nothing else is written.
 - The worker records in `ActivityRecorder.run`, which wraps `worker.handle` in
   `WorkerMain.response`. The same layer answers `activity` (`list` and `status`) and
   `keep_awake`, so the method switch in `Worker.dispatch` is unchanged.

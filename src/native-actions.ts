@@ -3,6 +3,7 @@
 import { execFileSync } from "node:child_process";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
+import { summaryInput } from "./activity.js";
 
 type ToolResult = {
   content: { type: "text"; text: string }[];
@@ -153,6 +154,7 @@ export function registerNativeActionTools(
           y: z.number().finite().optional(),
           durationMs: z.number().int().min(0).max(10000).optional(),
           pointerRoute,
+          ...summaryInput,
         })
         .refine(
           (v) =>
@@ -183,6 +185,7 @@ export function registerNativeActionTools(
             .max(4)
             .optional()
             .describe("Item to choose; omit to only list the items."),
+          ...summaryInput,
         })
         .refine(
           (v) =>
@@ -211,6 +214,7 @@ export function registerNativeActionTools(
         app,
         force: z.boolean().default(false),
         timeoutMs: z.number().int().min(500).max(30000).default(5000),
+        ...summaryInput,
       }),
       outputSchema,
       annotations: mutation,

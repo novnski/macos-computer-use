@@ -67,6 +67,30 @@ final class UIChanges {
 }
 
 extension Worker {
+    /// Which parts of two reads differ, by key and role only (no titles, values or other app
+    /// content), so an observation_changed failure says what moved.
+    static func stateDifference(_ before: [String: Any], _ after: [String: Any]) -> [String: Any] {
+        func same(_ a: Any?, _ b: Any?) -> Bool {
+            guard let a = a, let b = b else { return a == nil && b == nil }
+            let wrap = { (value: Any) in (try? JSONSerialization.data(withJSONObject: ["v": value], options: [.sortedKeys])) ?? Data() }
+            return wrap(a) == wrap(b)
+        }
+        func keys(_ a: [String: Any], _ b: [String: Any]) -> [String] { Set(a.keys).union(b.keys).filter { !same(a[$0], b[$0]) }.sorted() }
+        var result: [String: Any] = [:]
+        if let a = before["app"] as? [String: Any], let b = after["app"] as? [String: Any], !keys(a, b).isEmpty { result["app"] = keys(a, b) }
+        for part in ["windows", "elements"] {
+            let a = before[part] as? [[String: Any]] ?? [], b = after[part] as? [[String: Any]] ?? []
+            guard !same(a, b) else { continue }
+            var rows: [[String: Any]] = []
+            for index in 0..<max(a.count, b.count) where rows.count < 5 {
+                let x = index < a.count ? a[index] : [:], y = index < b.count ? b[index] : [:]
+                let changed = keys(x, y)
+                if !changed.isEmpty { rows.append(["index": index, "role": (y["role"] ?? x["role"]) ?? NSNull(), "keys": changed]) }
+            }
+            result[part] = ["before": a.count, "after": b.count, "first": rows]
+        }
+        return result
+    }
     /// A single validated read, not an atomic OS snapshot: the app is never suspended. Reject
     /// detected changes instead of returning mismatched text, pixels or coordinate transforms.
     /// With `frame`, the full-density capture goes to the caller (OCR) instead of being encoded,
@@ -125,7 +149,14 @@ extension Worker {
                   abs(rect.minY - captured.bounds.minY) < 0.5,
                   abs(rect.width - captured.bounds.width) < 0.5,
                   abs(rect.height - captured.bounds.height) < 0.5 else {
-                try fail("observation_changed", "The app, window, accessibility state or input changed during capture. The image and observation were discarded; read fresh state before acting.")
+                // Which check tripped (no app content): an AX change, a different tree or window list,
+                // new input to the app (and its source), or moved window bounds.
+                let snapshotToken = (after["observationId"] as? String).flatMap { snapshots[$0]?.interventionToken }
+                let input = inputRead.target.status(sessionID)
+                throw Failure(code: "observation_changed", message: "The app, window, accessibility state or input changed during capture. The image and observation were discarded; read fresh state before acting.",
+                              details: ["accessibilityNotifications": changes.generation, "stateChanged": beforeBytes != afterBytes,
+                                        "inputChanged": snapshotToken != inputRead.token, "inputSource": input["lastSource"] ?? NSNull(), "inputEventType": input["lastEventType"] ?? NSNull(),
+                                        "capturedBounds": rectJSON(captured.bounds), "changes": Worker.stateDifference(before, after)])
             }
             let intervention = interventions.finish(inputRead, owner: sessionID, acknowledge: true)
             guard intervention["available"] as? Bool == true, intervention["generation"] as? String == inputRead.token, changes.generation == 0 else {

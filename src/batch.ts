@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
+import { summaryInput } from "./activity.js";
 import { NativeError, type NativeWorker } from "./native.js";
 import { waitCondition } from "./waits.js";
 
@@ -171,6 +172,8 @@ export const batchInput = z.object({
     ),
   delivery: delivery.describe("Default delivery for action steps."),
   settleMs: actionOptions.settleMs,
+  // One timeline entry per batch, with its step counts (docs/features/activity.md).
+  ...summaryInput,
 });
 
 type Json = Record<string, unknown>;

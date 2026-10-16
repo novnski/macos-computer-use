@@ -412,7 +412,16 @@ enum ActivityRecorder {
         }
         do {
             let result = try body()
-            finish("ok", result: result)
+            // A batch reports a stopped run in its result, not as a thrown failure.
+            if method == "batch" {
+                if let total = result["stepsTotal"] as? Int { entry["steps"] = total }
+                if let completed = result["stepsCompleted"] as? Int { entry["stepsCompleted"] = completed }
+            }
+            if result["status"] as? String == "stopped", let code = (result["error"] as? [String: Any])?["code"] as? String {
+                finish("error", error: code, result: result)
+            } else {
+                finish("ok", result: result)
+            }
             return result
         } catch let failure as Failure {
             finish("error", error: failure.code)
