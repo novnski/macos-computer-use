@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod/v4";
+import { registerAxActionTools } from "./ax-actions.js";
 import { endBrowserTask } from "./browser.js";
 import { NativeError, NativeWorker } from "./native.js";
 import { CuaRepl } from "./repl.js";
@@ -373,6 +374,15 @@ server.registerTool(
   },
   (args) => invoke("act", { ...args, operation: "scroll" }),
 );
+registerAxActionTools(server, {
+  invoke,
+  outputSchema,
+  app,
+  observationId,
+  elementId,
+  mutation,
+  actionDescription,
+});
 
 server.registerTool(
   "desktop_drag",
