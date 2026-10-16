@@ -192,7 +192,8 @@ scale/zoom, batching and whole-display capture are other pages.
   `ambiguous_menu_item`, `menu_item_disabled`.
 - `macos_quit_app {app, force?, timeoutMs?}`: `status: "terminated"`, `method` (`menu`,
   `terminate_request`, `force_terminate`); `quit_blocked` with `details.blockers`, `quit_timeout`,
-  `app_is_frontmost`, `app_protected`, `cannot_quit_self`.
+  `app_is_frontmost`, `app_protected`, `cannot_quit_self` (another worker instance or the agent's
+  own process), `invalid_target` (this worker).
 - cua: `typeText(text, {mode, overwrite, disableSubstitutions, target})`, `click({focused: true})`,
   `pressKey(key, {target: "focused"})`, `drag([[x,y], ...])`, `hover(target, {durationMs})`,
   `contextMenu(target, {path})`, `quit({force, timeoutMs})`.
@@ -352,7 +353,9 @@ The fixture quit through its own ⌘Q menu item in the background in about 50 ms
 the Quit with a "Do you want to save" sheet: the call returned `quit_blocked` with the sheet
 in `details.blockers` (kind `app_sheet`, buttons Save, Don't Save, Cancel), nothing was
 answered and the app kept running. `force: true` then force-quit it. The Dock
-(`app_protected`) and the worker itself (`cannot_quit_self`) were refused before anything
+(`app_protected`) and the worker itself (`invalid_target`, the refusal every tool now gives
+for the worker's own process; `cannot_quit_self` covers other worker instances and the
+process running the agent) were refused before anything
 was sent. A Quit press that the app never answers (it exits inside the request) counts as
 dispatched; the result then depends on the process ending.
 
