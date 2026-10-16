@@ -120,6 +120,8 @@ type Cli = {
     prompt: string,
   ): Promise<{ args: string[]; env: Record<string, string>; config: string[] }>;
   parse(stdout: string): Parsed;
+  /** opencode 2 stays alive after a provider error; end the run when one is reported. */
+  fatal?(stdout: string): boolean;
   /** Why a finished run says the CLI cannot be used (for example an ineligible account). */
   unusable?(stdout: string, stderr: string): string | undefined;
 };
@@ -478,6 +480,7 @@ const opencode: Cli = {
       ],
     };
   },
+  fatal: (stdout) => /^\{"type":"error"/m.test(stdout),
   parse(stdout) {
     const parsed: Parsed = {
       finalText: "",
@@ -489,8 +492,18 @@ const opencode: Cli = {
     for (const event of jsonLines(stdout)) {
       const part = (event.part ?? event) as Record<string, unknown>;
       const type = String(event.type ?? part.type ?? "");
-      if (type.includes("tool") && typeof part.tool === "string")
+      if (type.includes("tool") && typeof part.tool === "string") {
         parsed.toolCalls.push(part.tool);
+        // opencode 2 exposes MCP tools through a code-mode `execute` tool: count the calls to
+        // our server inside the code it ran.
+        const code = (part.state as { input?: { code?: unknown } } | undefined)
+          ?.input?.code;
+        if (typeof code === "string")
+          for (const match of code.matchAll(
+            new RegExp(`tools\\.${serverName}\\.(\\w+)\\(`, "g"),
+          ))
+            parsed.toolCalls.push(`${serverName}.${match[1]}`);
+      }
       if (type === "text" && typeof part.text === "string")
         texts.push(part.text);
       if (
@@ -530,6 +543,8 @@ function run(
   args: string[],
   env: Record<string, string>,
   cwd: string,
+  /** Ends the run early when the CLI reports a fatal error but keeps running. */
+  fatal?: (stdout: string) => boolean,
 ): Promise<{
   code: number | null;
   stdout: string;
@@ -549,6 +564,10 @@ function run(
     let timedOut = false;
     child.stdout.on("data", (chunk) => {
       stdout += chunk;
+      if (fatal?.(stdout)) {
+        child.kill("SIGTERM");
+        setTimeout(() => child.kill("SIGKILL"), 5000).unref();
+      }
     });
     child.stderr.on("data", (chunk) => {
       stderr += chunk;
@@ -683,7 +702,7 @@ try {
       const front = frontmostApp();
       const before = (await fixture?.state()) ?? {};
       console.log(`${name}/${task.id}: running`);
-      const output = await run(prepared.args, prepared.env, dir);
+      const output = await run(prepared.args, prepared.env, dir, cli.fatal);
       await Bun.write(
         resolve(directory, `${name}-${task.id}.stdout.jsonl`),
         output.stdout,
@@ -731,9 +750,11 @@ try {
           ? undefined
           : output.timedOut
             ? `timed out after ${timeoutMs / 1000} s`
-            : !ourCalls.length
-              ? "no call to the macos-computer-use server"
-              : "fixture state did not match",
+            : parsed.errors.length
+              ? `CLI error: ${parsed.errors[0].slice(0, 160)}`
+              : !ourCalls.length
+                ? "no call to the macos-computer-use server"
+                : "fixture state did not match",
         exitCode: output.code,
         wallMs: output.ms,
         model: parsed.model,

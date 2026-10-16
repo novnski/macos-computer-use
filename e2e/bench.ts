@@ -127,6 +127,8 @@ type Sample = {
   warmup: boolean;
   ok: boolean;
   errorCode?: string;
+  /** First 300 characters of a failed call's text, for diagnosis. */
+  errorText?: string;
   wallMs: number;
   textBytes: number;
   structuredBytes: number;
@@ -192,6 +194,9 @@ function account(
     warmup,
     ok: !result.isError,
     errorCode,
+    errorText: result.isError
+      ? content.find((item) => item.type === "text")?.text?.slice(0, 300)
+      : undefined,
     wallMs: Math.round(wallMs * 100) / 100,
     textBytes,
     structuredBytes,
@@ -367,6 +372,7 @@ type Result = {
   schema?: SchemaReport;
   scenarios: ScenarioSummary[];
   tasks: Record<string, unknown>[];
+  findings: Record<string, unknown>[];
   samples: Sample[];
 };
 
@@ -434,9 +440,16 @@ function markdown(result: Result): string {
           ),
         );
       lines.push(
-        `| ${mode} | ${runs[0].calls} | ${formatMs(pick("wallMs"))} | ${formatMs(pick("endToEndMs"))} | ${pick("textBytes")} | ${pick("tokens")} | ${passed.length}/${runs.length} |`,
+        `| ${mode} | ${runs[0].calls} | ${formatMs(pick("wallMs"))} | ${formatMs(pick("endToEndMs"))} | ${formatMs(pick("textBytes"))} | ${formatMs(pick("tokens"))} | ${passed.length}/${runs.length} |`,
       );
     }
+  }
+  if (result.findings.length) {
+    lines.push("", "## Findings (not part of the outcome)", "");
+    for (const finding of result.findings)
+      lines.push(
+        `- \`${finding.id}\`: ${finding.description}. Probes: \`${JSON.stringify(finding.probes)}\``,
+      );
   }
   if (result.schema) {
     const schema = result.schema;
@@ -599,6 +612,7 @@ const result: Result = {
   repeat,
   scenarios: [],
   tasks: [],
+  findings: [],
   samples: [],
 };
 
@@ -1006,23 +1020,27 @@ try {
       needs: "accessibility",
       args: { app, conditions: [condition], timeoutMs: 5000, observe: false },
     });
-    // A wait that ends on a real change: the click lands ~200 ms after the wait starts.
-    await scenario("wait.value_changed", "macos_wait", {
+    // Act, then wait for the effect: valueChanged against the value read before the click.
+    const statusValue = (state: Awaited<ReturnType<typeof observe>>) =>
+      String(
+        state.elements.find(
+          (item) =>
+            item.role === "AXStaticText" &&
+            String(item.value ?? "").startsWith("Clicks:"),
+        )?.value ?? "",
+      );
+    await scenario("wait.after_click", "macos_wait", {
       needs: "accessibility",
       prepare: async () => {
         const state = await observe();
-        const button = find(state.elements, isIncrement);
-        setTimeout(() => {
-          void client
-            .callTool({
-              name: "macos_click",
-              arguments: {
-                observationId: state.observationId,
-                elementId: button.elementId,
-              },
-            })
-            .catch(() => {});
-        }, 200);
+        const before = statusValue(state);
+        await client.callTool({
+          name: "macos_click",
+          arguments: {
+            observationId: state.observationId,
+            elementId: find(state.elements, isIncrement).elementId,
+          },
+        });
         return {
           app,
           timeoutMs: 5000,
@@ -1032,12 +1050,64 @@ try {
               kind: "element",
               state: "valueChanged",
               match: { role: "AXStaticText", value: "Clicks:" },
+              fromValue: before,
             },
           ],
         };
       },
-      verification: "includes the ~200 ms until the click lands",
+      verification: "click (untimed) then valueChanged with fromValue",
     });
+    // Finding, outside the outcome: a click sent by the same client while a wait is pending.
+    if (selected("wait") && permissions.accessibility) {
+      const probes: Record<string, unknown>[] = [];
+      for (let iteration = 0; iteration < 2; iteration++) {
+        const state = await observe();
+        const started = performance.now();
+        let clickReplyMs: number | undefined;
+        setTimeout(() => {
+          void client
+            .callTool({
+              name: "macos_click",
+              arguments: {
+                observationId: state.observationId,
+                elementId: find(state.elements, isIncrement).elementId,
+              },
+            })
+            .then(() => {
+              clickReplyMs = Math.round(performance.now() - started);
+            });
+        }, 200);
+        const reply = await client.callTool({
+          name: "macos_wait",
+          arguments: {
+            app,
+            timeoutMs: 3000,
+            observe: false,
+            conditions: [
+              {
+                kind: "element",
+                state: "valueChanged",
+                match: { role: "AXStaticText", value: "Clicks:" },
+              },
+            ],
+          },
+        });
+        const waitMs = Math.round(performance.now() - started);
+        await fixture?.until(() => clickReplyMs !== undefined, 10000);
+        probes.push({
+          clickSentMs: 200,
+          clickReplyMs,
+          waitMs,
+          waitOk: !reply.isError,
+        });
+      }
+      result.findings.push({
+        id: "wait.concurrent_click",
+        description:
+          "macos_wait (valueChanged, 3 s timeout) with a macos_click sent 200 ms later by the same MCP client",
+        probes,
+      });
+    }
 
     // js: initialization (one entry point per fresh runtime), a no-op cell, then the task.
     const init = `var app = await cua.getApp(${JSON.stringify(app)});`;
@@ -1146,7 +1216,9 @@ try {
               callSamples.push(acted.sample);
             }
           } else {
-            const code = String.raw`
+            // An async IIFE: cells share one persistent context, so top-level const would be
+            // redeclared on the next repetition.
+            const code = String.raw`await (async () => {
 const lines = (await app.getAXState({ emit: false, disableDiffing: true })).split("\n");
 const index = (test) => { const line = lines.find(test); if (!line) throw new Error("fixture element missing"); return Number(line.match(/\[(\d+)\]/)[1]); };
 const increment = index((l) => /\] AXButton "Increment"/.test(l));
@@ -1157,7 +1229,8 @@ await app.click(increment);
 await app.setValue(field, ${JSON.stringify(text)});
 await app.scroll(list, ${JSON.stringify(down ? "down" : "up")}, 1);
 await app.click(increment);
-nodeRepl.write("done");`;
+nodeRepl.write("done");
+})();`;
             const cell = await call(
               id,
               "js",
