@@ -44,6 +44,32 @@
 - Cross-app drag and drop: the existing drag primitive stays inside one app's observed
   windows; the lease only supplies the foreground precondition.
 
+### Foreground policy (native/ForegroundPolicy.swift)
+
+- An agent takes the user's focus. Every path that activates an app or acts in the user's
+  foreground (`desktop_activate_app`/`app.activate()`, formatted paste and session-level
+  shortcuts to the app in front, foreground leases) asks the policy first and otherwise
+  fails `foreground_blocked_by_policy` before anything is activated, pasted or sent.
+- Policy values: `never` (default, also for a missing or unknown stored value),
+  `when_idle` (only after 30 s without input, configurable 5–3600 s via
+  `ForegroundPolicyIdleSeconds`; the foreground is restored afterwards: a lease at once,
+  `desktop_activate_app` at turn end if the activated app is still in front and nobody
+  is typing), `always`.
+- An agent raises the policy. No native method writes it; MCP callers only read it in
+  `desktop_permissions.foregroundPolicy`. The value is read from the worker's persistent
+  defaults domain only, so `-ForegroundPolicy` launch arguments (NSArgumentDomain) are
+  ignored. The user changes it from the menu-bar item ("Apps in front"). A process running
+  as the user can still run `defaults write`; that is outside an MCP caller's reach but not
+  a security boundary.
+- Idle measurement errs toward refusing: the smaller of IOHIDSystem's `HIDIdleTime` and the
+  HID event-state counters, so other processes' synthetic session input counts as activity.
+- The user switches to `never` during a lease: the next lease checkpoint ends it and the
+  foreground is restored.
+- Not covered: the user's own onboarding window (`PermissionSetup.show`, opened when the
+  user launches the app or picks "Permissions and setup…") still comes to the front, and
+  `desktop_start_app` launches without requesting activation but cannot stop an app that
+  activates itself.
+
 ### Session video
 
 - Missing Screen Recording grant: `screen_recording_permission_required`. The periodic

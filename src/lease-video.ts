@@ -8,7 +8,7 @@ export const leaseInput = {
     .literal("lease")
     .optional()
     .describe(
-      'Explicit opt-in foreground lease for this one action, only when background delivery is refused (for example shortcut_requires_foreground or rich_paste_requires_foreground). Waits until the user is idle, brings the app to the front, acts, then restores the previous app, window, focused element and pointer. User input aborts it (user_input_during_lease); a busy user fails it (user_not_idle). The result reports "lease" timings and what was restored.',
+      'Explicit opt-in foreground lease for this one action, only when background delivery is refused (for example shortcut_requires_foreground or rich_paste_requires_foreground). Waits until the user is idle, brings the app to the front, acts, then restores the previous app, window, focused element and pointer. User input aborts it (user_input_during_lease); a busy user fails it (user_not_idle). The result reports "lease" timings and what was restored. Only possible when the user\'s foreground policy allows it; otherwise foreground_blocked_by_policy.',
     ),
   leaseIdleMs: z
     .number()
@@ -78,7 +78,8 @@ export function recordArgs(
   };
 }
 
-export const leaseVideoDocumentation = `Foreground lease: pass {foreground:"lease"} to click, drag, scroll, typeText, pressKey or paste only after background delivery was refused. It waits for the user to be idle, activates the app for that one action, restores the previous app, window, focus and pointer, and sets app.lastLease. User input aborts it; never retry a lease automatically.
+export const leaseVideoDocumentation = `Foreground policy: the user decides whether apps may come to the front (desktop_permissions foregroundPolicy: never by default, when_idle or always). activate(), formatted paste or shortcuts in front and leases fail with foreground_blocked_by_policy when it does not allow them; prefer background delivery and never try to work around it.
+Foreground lease: pass {foreground:"lease"} to click, drag, scroll, typeText, pressKey or paste only after background delivery was refused. It waits for the user to be idle, activates the app for that one action, restores the previous app, window, focus and pointer, and sets app.lastLease. User input aborts it; never retry a lease automatically.
 Session video: await app.record("start", {windowId?, maxDurationMs?, fps?, engine?, directory?}) records one window to an .mp4 (default artifacts/recordings/); app.record("stop", {recordingId?}) finalizes it; app.record("status"). Recordings stop on turn end, Stop and per-app Stop.`;
 
 type Invoke = (

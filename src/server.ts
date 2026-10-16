@@ -133,7 +133,7 @@ server.registerTool(
   {
     title: "Inspect macOS permissions",
     description:
-      "Read Accessibility and Screen Recording permission status. Does not prompt or change permissions.",
+      "Read Accessibility and Screen Recording permission status and the user's foreground policy (foregroundPolicy: never, when_idle or always; only the user changes it from the menu-bar item). Does not prompt or change permissions.",
     inputSchema: z.object({}),
     outputSchema,
     annotations: readOnly,
@@ -207,7 +207,7 @@ for (const [name, method, description] of [
   [
     "desktop_activate_app",
     "activate_app",
-    "Explicitly bring one running app to the foreground. Changes focus. Observe again before acting.",
+    "Explicitly bring one running app to the foreground. Changes focus. Observe again before acting. Refused with foreground_blocked_by_policy unless the user's foreground policy allows it (default never).",
   ],
 ] as const) {
   server.registerTool(

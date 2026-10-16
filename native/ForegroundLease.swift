@@ -63,6 +63,7 @@ enum ForegroundLease {
         /// 10 ms of tolerance for the counters' granularity.
         func pointerMoved() -> Bool { ForegroundLease.idle(ForegroundLease.pointerTypes) + 0.01 < ForegroundLease.uptime - start }
         func check() throws {
+            try ForegroundPolicy.shared.checkDuringLease()
             if pointerMoved() {
                 pointerInput = true
                 try fail("user_input_during_lease", "The user used the pointer or scrolled during the foreground lease. The action stopped at its next checkpoint and released held input. Observe before deciding what to do; do not replay.")
@@ -115,12 +116,15 @@ enum ForegroundLease {
 
     static func run(_ worker: Worker, _ input: [String: Any], operation: ([String: Any]) throws -> [String: Any]) throws -> [String: Any] {
         guard let options = try options(input) else { return try operation(input) }
+        // The user's foreground policy first: "never" refuses before anything else happens.
+        let idleRequired = try ForegroundPolicy.shared.leaseIdle(options.idle)
         let began = uptime
         // Fail fast on an expired observation or a missing process before waiting for the user.
         let snapshot = try worker.validSnapshot(input)
         guard let target = worker.runningApplication(snapshot.pid), !target.isTerminated else { try fail("app_terminated", "Observed process no longer exists") }
         let name = target.localizedName ?? snapshot.bundle
-        var report: [String: Any] = ["mode": "lease", "idleThresholdMs": ms(options.idle), "idleTimeoutMs": ms(options.timeout)]
+        var report: [String: Any] = ["mode": "lease", "idleThresholdMs": ms(idleRequired), "idleTimeoutMs": ms(options.timeout),
+            "foregroundPolicy": ForegroundPolicy.shared.mode.rawValue]
         if frontmost(target) {
             report["activated"] = false
             report["reason"] = "target_already_frontmost"
@@ -132,11 +136,13 @@ enum ForegroundLease {
         defer { worker.feedback.finish() }
         // 1. Wait, without holding the action lock, until the user has been idle long enough.
         let waitStart = uptime
-        while userIdle < options.idle {
+        let policy = ForegroundPolicy.shared
+        while userIdle < idleRequired || (policy.mode == .whenIdle && ForegroundPolicy.inputIdle < policy.idleSeconds) {
             try worker.feedback.check()
             if worker.isCancelled() { try fail("cancelled", "The client disconnected while the lease waited for the user to be idle; nothing was activated or sent.") }
             if uptime - waitStart >= options.timeout {
-                try fail("user_not_idle", "The user was active within \(ms(options.idle)) ms throughout the \(ms(options.timeout)) ms wait (last input \(ms(userIdle)) ms ago). Nothing was activated or sent; try later or ask the user.")
+                try ForegroundPolicy.shared.authorizeLease()
+                try fail("user_not_idle", "The user was active within \(ms(idleRequired)) ms throughout the \(ms(options.timeout)) ms wait (last input \(ms(userIdle)) ms ago). Nothing was activated or sent; try later or ask the user.")
             }
             RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         }
@@ -144,8 +150,9 @@ enum ForegroundLease {
         report["idleWaitMs"] = ms(idleWait)
         // 2. Hold the cross-process action lock from the snapshot to the restore.
         return try worker.withActionLock {
+            try ForegroundPolicy.shared.authorizeLease()
             let idleAtStart = userIdle
-            guard idleAtStart >= options.idle else { try fail("user_not_idle", "The user became active before the lease started. Nothing was activated or sent.") }
+            guard idleAtStart >= idleRequired else { try fail("user_not_idle", "The user became active before the lease started. Nothing was activated or sent.") }
             report["userIdleMsAtStart"] = ms(idleAtStart)
             let monitor = InputGuard(start: uptime)
             let before = capture()
@@ -175,7 +182,7 @@ enum ForegroundLease {
                 worker.actionGuard = { try monitor.check() }
                 let operationStart = uptime
                 defer { operationTime = uptime - operationStart }
-                outcome = .success(try operation(input))
+                outcome = .success(try ForegroundPolicy.shared.withLease { try operation(input) })
             } catch { outcome = .failure(error) }
             worker.actionGuard = nil
             // Session-tap events are routed to the frontmost app when delivered: let the target take

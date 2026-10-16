@@ -98,6 +98,7 @@ final class Worker {
         captures.stopAll(); feedback.endTurn(session: sessionID)
         snapshots.removeAll(); stableIDs.removeAll(); interventions.release(owner: sessionID)
         SessionRecordings.shared.stop(session: sessionID, reason: "turn_ended")
+        ForegroundPolicy.shared.restoreActivation(session: sessionID)
     }
     func dispose() { endSession(); feedback.unregisterStop(sessionID) }
     let maxAge: TimeInterval = 60
@@ -515,6 +516,7 @@ final class Worker {
             if format == "text" { try sendText(text, pid: pid); return ["delivery": "keyboard"] }
             try fail("rich_paste_requires_foreground", "Formatted paste is only delivered to the frontmost app. Nothing was pasted. Call app.activate() and retry, or paste plain text.")
         }
+        try ForegroundPolicy.shared.authorizeForegroundInput("formatted paste in front")
         var values: [NSPasteboard.PasteboardType: Data] = [.string: Data(text.utf8)]
         if format == "md" {
             let attributed = try markdownText(text)
@@ -600,6 +602,7 @@ final class Worker {
     /// caller explicitly put in front: synthetic per-process key events are not treated as key
     /// equivalents, so menus never run them (and the unhandled key plays the alert sound).
     func sessionKey(_ parts: [String], pid: pid_t) throws {
+        try ForegroundPolicy.shared.authorizeForegroundInput("keys to the app in front")
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { try fail("foreground_required", "The app is no longer in front; nothing was sent") }
         guard let key = parts.last, let code = keyCodes[key] else { try fail("unsupported_key", "Unsupported key \(parts.last ?? "")") }
         var held: [(CGKeyCode, CGEventFlags)] = []
@@ -876,6 +879,11 @@ final class Worker {
             DispatchQueue.main.asyncAfter(deadline:.now()+0.15) { NSApp.terminate(nil) }
             return ["stopping":true]
         case "permissions":
+            if input["foregroundPolicyAdded"] == nil {
+                var plain = input
+                plain["foregroundPolicyAdded"] = true
+                return try handle(plain).merging(["foregroundPolicy": ForegroundPolicy.shared.json]) { current, _ in current }
+            }
             let cursor = CGEvent(source: nil)?.location ?? .zero
             // A plain read never touches ScreenCaptureKit; recheckScreenCapture asks it once, bounded.
             // screenRecording stays the raw stored grant; screenRecordingUsable needs a recorded success.
@@ -915,12 +923,14 @@ final class Worker {
         case "activate_app":
             let app = try resolve(string(input, "app"))
             try requireAX()
+            let previousForeground = try ForegroundPolicy.shared.authorizeActivation("desktop_activate_app")
             let inputRead = interventions.begin(app, owner: sessionID)
             try interventions.check(pid: app.processIdentifier, owner: sessionID, token: inputRead.token)
             try feedback.begin(app: app.localizedName ?? "App", operation: "activating", session: sessionID, pid: app.processIdentifier)
             defer { feedback.finish() }
             snapshots = snapshots.filter { $0.value.pid != app.processIdentifier }
             guard app.activate(options: []) else { try fail("activation_failed", "macOS refused activation") }
+            ForegroundPolicy.shared.didActivate(app, previous: previousForeground, session: sessionID)
             return ["status": "dispatched", "app": appJSON(app)]
         case "start_app":
             let identity = try string(input, "app")
