@@ -5,10 +5,14 @@
 // - passive: the same worker, no AX read and no capture
 // - worker down: --no-launch against an unused socket (exit 2)
 // - app missing: an override that points nowhere (exit 2)
-// - missing grants: an ad-hoc copy with its own bundle ID, which macOS has never granted anything,
-//   launched on its own socket (exit 1); doctor must not attempt a capture for it
+// - missing grants: the same granted test worker launched with the test-only
+//   --e2e-simulate-missing-grants flag (native/TestSimulation.swift), so it reports both grants
+//   missing (exit 1). A real ungranted bundle is never launched: on macOS 27 that showed the
+//   system's Accessibility dialog on the user's screen.
+// A watcher (e2e/prompt-watch.ts) proves the run showed the user nothing: no window from the
+// system's permission/security agents, no worker setup window, and the worker never in front.
 // Doctor runs with a temporary HOME so client configs, skills and browser manifests are the
-// suite's own; the worker apps run with the user's session as usual. Nothing prompts.
+// suite's own; the worker apps run with the user's session as usual.
 // Writes artifacts/doctor-<time>/result.json and each report.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -16,7 +20,9 @@ import { existsSync, realpathSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { resolve } from "node:path";
+import { activityArgs } from "../src/activity.js";
 import { assertUserFocusKept, frontmostApp } from "./focus-guard.js";
+import { startPromptWatch } from "./prompt-watch.js";
 import {
   removeStoppedSocket,
   stageTestWorker,
@@ -36,9 +42,12 @@ const home = realpathSync(await mkdtemp(resolve(tmpdir(), "mcu-doctor-")));
 const sockets = homedir() + "/Library/Caches/macos-computer-use";
 await mkdir(sockets, { recursive: true, mode: 0o700 });
 const healthySocket = resolve(sockets, `d-${process.pid}.sock`);
-const ungrantedSocket = resolve(sockets, `u-${process.pid}.sock`);
+const simulatedSocket = resolve(sockets, `u-${process.pid}.sock`);
 const unusedSocket = resolve(sockets, `x-${process.pid}.sock`);
 const focusAtStart = frontmostApp();
+const watch = await startPromptWatch(root, [
+  "dev.novnski.macos-computer-use.worker",
+]);
 const started = Date.now();
 
 const checks: { check: string; passed: boolean; detail?: unknown }[] = [];
@@ -59,6 +68,16 @@ type Check = {
   detail?: Record<string, unknown>;
 };
 type Report = { status: string; exitCode: number; checks: Check[] };
+// Workers that doctor launches get the suites' test-only grants and private activity timeline,
+// like every other suite's worker (e2e/test-worker.ts sets both on import).
+const testWorkerEnv = Object.fromEntries(
+  [
+    "MACOS_COMPUTER_USE_E2E_TEST_GRANTS",
+    "MACOS_COMPUTER_USE_ACTIVITY_DIR",
+  ].flatMap((key) =>
+    process.env[key] ? [[key, process.env[key] as string]] : [],
+  ),
+);
 async function doctor(
   name: string,
   args: string[],
@@ -70,6 +89,7 @@ async function doctor(
       PATH: process.env.PATH ?? "",
       HOME: home,
       MACOS_COMPUTER_USE_GATEWAY_DIR: resolve(home, "gateway"),
+      ...testWorkerEnv,
       ...env,
     },
     stdout: "pipe",
@@ -97,24 +117,21 @@ async function stopWorker(socket: string) {
   await removeStoppedSocket(socket, () => query(socket, "permissions"));
 }
 
-// An ungranted identity: same binary, its own bundle ID, ad-hoc signed.
-const ungranted = resolve(home, "Ungranted/macOS Computer Use Worker.app");
-await mkdir(resolve(home, "Ungranted"), { recursive: true });
-execFileSync("ditto", [app, ungranted]);
-execFileSync("/usr/libexec/PlistBuddy", [
-  "-c",
-  "Set :CFBundleIdentifier dev.novnski.macos-computer-use.worker.doctor-ungranted",
-  resolve(ungranted, "Contents/Info.plist"),
-]);
-execFileSync("codesign", [
-  "--force",
-  "--sign",
-  "-",
-  "--identifier",
-  "dev.novnski.macos-computer-use.worker.doctor-ungranted",
-  ungranted,
-]);
-
+let cleaned: Promise<void> | undefined;
+/** Stops this suite's workers; also on Ctrl-C or SIGTERM, so no worker is left behind. */
+function cleanup(): Promise<void> {
+  cleaned ??= (async () => {
+    await stopWorker(healthySocket).catch(() => {});
+    await stopWorker(simulatedSocket).catch(() => {});
+  })();
+  return cleaned;
+}
+for (const signal of ["SIGINT", "SIGTERM"] as const)
+  process.once(signal, () => {
+    void cleanup()
+      .then(() => rm(home, { recursive: true, force: true }))
+      .finally(() => process.exit(130));
+  });
 try {
   // ------------------------------------------------------------- healthy
   const healthy = await doctor("healthy", [], {
@@ -160,6 +177,15 @@ try {
       screen.status === "ok" && screen.detail?.captureAttempted === true,
       screen,
     );
+  const rules = find(healthy.report, "consent");
+  check(
+    "healthy: app rules are reported as information with settings.enforced",
+    rules?.status === "info" &&
+      typeof rules.detail?.enforced === "boolean" &&
+      rules.detail?.testMode === true &&
+      /settings\.enforced (true|false)/.test(rules.summary),
+    rules,
+  );
   check(
     "healthy: optional parts absent in a fresh HOME are informational, not degraded",
     ["browsers", "gateway", "clients", "skill"].every((id) =>
@@ -229,10 +255,33 @@ try {
     [find(missing.report, "app"), find(missing.report, "worker")],
   );
 
-  // ------------------------------------------------------------- missing grants
-  const noGrants = await doctor("missing-grants", [], {
-    MACOS_COMPUTER_USE_APP_PATH: ungranted,
-    MACOS_COMPUTER_USE_SOCKET_PATH: ungrantedSocket,
+  // ------------------------------------------------------------- missing grants (simulated)
+  // The granted test worker, launched like NativeWorker launches it (LaunchServices, no
+  // activation, test-only grants on a private socket) plus the simulation flag, which the worker
+  // honors only in that test mode.
+  execFileSync("open", [
+    "-g",
+    "-n",
+    app,
+    "--args",
+    "--daemon",
+    simulatedSocket,
+    "--e2e-test-grants",
+    "--e2e-simulate-missing-grants",
+    ...activityArgs(),
+  ]);
+  const deadline = Date.now() + 10000;
+  while (
+    Date.now() < deadline &&
+    !(await query(simulatedSocket, "permissions").then(
+      () => true,
+      () => false,
+    ))
+  )
+    await Bun.sleep(100);
+  const noGrants = await doctor("missing-grants", ["--no-launch"], {
+    MACOS_COMPUTER_USE_APP_PATH: app,
+    MACOS_COMPUTER_USE_SOCKET_PATH: simulatedSocket,
   });
   const noAx = find(noGrants.report, "accessibility");
   const noScreen = find(noGrants.report, "screen_recording");
@@ -243,7 +292,9 @@ try {
       find(noGrants.report, "worker").status !== "fail" &&
       noAx.status === "fail" &&
       noAx.detail?.trusted === false &&
-      noScreen.status === "fail",
+      noScreen.status === "fail" &&
+      noAx.detail?.simulated === true &&
+      /simulated/.test(noAx.summary),
     [find(noGrants.report, "worker"), noAx, noScreen],
   );
   check(
@@ -252,10 +303,10 @@ try {
     noScreen,
   );
   check(
-    "missing grants: the ad-hoc identity is reported as such",
-    find(noGrants.report, "signature").status === "fail" &&
-      /Ad-hoc/.test(find(noGrants.report, "signature").summary),
-    find(noGrants.report, "signature"),
+    "missing grants: the simulation needs no other identity (app and signature still ok)",
+    find(noGrants.report, "app").status === "ok" &&
+      find(noGrants.report, "signature").status === "ok",
+    [find(noGrants.report, "app"), find(noGrants.report, "signature")],
   );
 
   // ------------------------------------------------------------- human output
@@ -267,6 +318,7 @@ try {
       MACOS_COMPUTER_USE_APP_PATH: app,
       MACOS_COMPUTER_USE_SOCKET_PATH: healthySocket,
       MACOS_COMPUTER_USE_GATEWAY_DIR: resolve(home, "gateway"),
+      ...testWorkerEnv,
     },
   });
   const human = text.stdout.toString();
@@ -278,8 +330,28 @@ try {
     human,
   );
 } finally {
-  await stopWorker(healthySocket).catch(() => {});
-  await stopWorker(ungrantedSocket).catch(() => {});
+  await cleanup();
+  const seen = await watch.stop();
+  await writeFile(
+    resolve(directory, "prompt-watch.json"),
+    `${JSON.stringify(seen, null, 2)}\n`,
+  );
+  check("the screen watcher ran for the whole suite", seen.started);
+  check(
+    "no permission, security or Gatekeeper window appeared (system agents from ProtectedSystemUI)",
+    seen.prompts.length === 0,
+    seen.prompts,
+  );
+  check(
+    "the worker opened no setup or helper window (below the menu bar, 300×200 or larger)",
+    seen.setupWindows.length === 0,
+    seen.setupWindows,
+  );
+  check(
+    "the worker never became the frontmost app",
+    seen.frontmost.length === 0,
+    seen.frontmost,
+  );
   try {
     const focus = assertUserFocusKept(focusAtStart, "doctor suite");
     check("the user's frontmost app was not taken by a test app", true, focus);

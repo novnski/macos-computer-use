@@ -241,7 +241,10 @@ async function browsersCheck(): Promise<Check> {
       },
     ];
   });
-  const unattributed = connections.filter((row) => !row.browser).length;
+  const isolated = connections.filter((row) => row.isolated).length;
+  const unattributed = connections.filter(
+    (row) => !row.browser && !row.isolated,
+  ).length;
   const connected = rows.filter((row) => row.connected).map((row) => row.name);
   const broken = rows.filter((row) => row.broken).map((row) => row.name);
   const unregistered = rows
@@ -252,6 +255,7 @@ async function browsersCheck(): Promise<Check> {
     launcher,
     browsers: rows,
     unattributedConnections: unattributed,
+    isolatedProfiles: isolated,
   };
   if (rows.length === 0)
     return {
@@ -270,6 +274,8 @@ async function browsersCheck(): Promise<Check> {
       `not registered: ${unregistered.join(", ")} (mcu install-browser)`,
     );
   if (broken.length) parts.push(`broken manifest: ${broken.join(", ")}`);
+  if (isolated)
+    parts.push(`${isolated} isolated managed profile(s) also connected`);
   return {
     ...base,
     status: broken.length
@@ -280,6 +286,52 @@ async function browsersCheck(): Promise<Check> {
     summary: `${parts.join("; ")}.`,
     detail,
   };
+}
+
+/**
+ * The user's app-rules setting (docs/features/consent.md). Information either way: off means the
+ * MCP client's own approval is the only permission layer, which is the default.
+ */
+async function consentCheck(
+  connection: WorkerConnection | undefined,
+): Promise<Check> {
+  const base = { id: "consent", title: "App rules", status: "info" as const };
+  if (!connection)
+    return { ...base, summary: "Not read: no worker connection." };
+  try {
+    const status = await connection.request("consent", {}, 5000);
+    const settings = (status.settings ?? {}) as {
+      enforced?: boolean;
+      promptSeconds?: number;
+    };
+    const count = (key: string) =>
+      Array.isArray(status[key]) ? (status[key] as unknown[]).length : 0;
+    const detail = {
+      enforced: settings.enforced === true,
+      settings,
+      alwaysAllowed: count("alwaysAllowed"),
+      denied: count("denied"),
+      changed: count("changed"),
+      pending: count("pending"),
+      testMode: status.testMode === true,
+    };
+    return {
+      ...base,
+      summary:
+        settings.enforced === true
+          ? `On (settings.enforced true): ${detail.alwaysAllowed} always allowed, ${detail.denied} denied, ${detail.changed} with a changed tier; other apps ask the user${settings.promptSeconds ? ` (prompts wait ${settings.promptSeconds} s)` : ""}.`
+          : "Off (settings.enforced false): the MCP client's own approval is the only permission layer. The user can turn rules on in Apps in the menu-bar item.",
+      detail,
+    };
+  } catch (error) {
+    return {
+      ...base,
+      summary:
+        error instanceof NativeError && error.code === "unknown_method"
+          ? "This worker build does not report app rules."
+          : `Could not read app rules: ${error instanceof Error ? error.message : error}`,
+    };
+  }
 }
 
 async function clientsCheck(): Promise<Check> {
@@ -411,6 +463,7 @@ export async function doctor(
     for (const [id, title] of [
       ["accessibility", "Accessibility"],
       ["screen_recording", "Screen Recording"],
+      ["consent", "App rules"],
     ])
       checks.push({
         id,
@@ -439,14 +492,18 @@ export async function doctor(
       connection = await WorkerConnection.connect();
     } catch {}
     // Accessibility: the live trust flag, then a real read of another process.
+    // An E2E worker can pretend both grants are missing (native/TestSimulation.swift); say so.
+    const simulated =
+      status.testSimulation === "missing_grants"
+        ? " [simulated by the worker's test-only flag]"
+        : "";
     if (status.accessibility !== true)
       checks.push({
         id: "accessibility",
         title: "Accessibility",
         status: "fail",
-        summary:
-          "Not allowed for macOS Computer Use Worker. Open the worker app (setup) or System Settings > Privacy & Security > Accessibility.",
-        detail: { trusted: false },
+        summary: `Not allowed for macOS Computer Use Worker. Open the worker app (setup) or System Settings > Privacy & Security > Accessibility.${simulated}`,
+        detail: { trusted: false, simulated: !!simulated },
       });
     else if (options.passive || !connection)
       checks.push({
@@ -489,9 +546,12 @@ export async function doctor(
         id: "screen_recording",
         title: "Screen Recording",
         status: "fail",
-        summary:
-          "Not allowed. Open the worker app (setup) or System Settings > Privacy & Security > Screen & System Audio Recording. No capture was attempted.",
-        detail: { stored: false, captureAttempted: false },
+        summary: `Not allowed. Open the worker app (setup) or System Settings > Privacy & Security > Screen & System Audio Recording. No capture was attempted.${simulated}`,
+        detail: {
+          stored: false,
+          captureAttempted: false,
+          simulated: !!simulated,
+        },
       });
     else if (options.passive || !connection)
       checks.push({
@@ -544,6 +604,7 @@ export async function doctor(
             }),
           ),
       );
+    checks.push(await consentCheck(connection));
     connection?.close();
   }
 
