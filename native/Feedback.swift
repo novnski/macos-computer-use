@@ -326,6 +326,7 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
         if target.bundleURL == nil { target.bundleURL = identity.bundleURL }
         target.sessions[session, default: []].formUnion(taskId.map { [$0] } ?? [])
         targets[identity.key] = target
+        FocusGuard.shared.noteTarget(pids: target.pids.union(target.pid.map { [$0] } ?? []), bundleId: target.bundleId, name: target.name, session: session, operation: operation, feedback: self)
         if !order.contains(identity.key) { order.append(identity.key) }
         frames.append((session, identity.key))
         self.operation = operation

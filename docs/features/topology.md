@@ -126,8 +126,17 @@ go to an *agent display*: any other display, preferring the least visible user a
 12. `move_to_agent_display` with no agent display: `no_agent_display`; already there:
     `unchanged`. Placement decisions are exposed in `desktop_layout` (`userFocusDisplay`,
     `agentDisplay`, `placement`) so the agent can explain them.
-13. A later private virtual display (Agent Desk) can be plugged in as the preferred
-    agent display; it is used only when present, active and not the focus display.
+13. The Agent Desk's private virtual display is the preferred agent display while it is
+    enabled (`Placement.preferredAgentDisplay`), and only when it is not the focus display.
+    `desktop_start_app` with `onAgentDesk: true` hands the launch to the Agent Desk, which
+    manages and restores those windows; placement does not also watch it.
+14. The user cannot see a window on a hidden desktop Space. This is intended (it does not
+    disturb the user and stays capturable), and it is always reported: `hiddenSpace` in the
+    `desktop_start_app` result and in each placement event, in every move result, per
+    window in `desktop_layout`, and as `placement.hiddenSpaceWindows`.
+15. The always-on focus guard reverts agent-caused activations and Space switches. An
+    explicitly allowed full-screen change allows the target's activation first; the
+    guard's raise-only Space revert can still undo it (foreground run pending).
 
 ## Contract
 

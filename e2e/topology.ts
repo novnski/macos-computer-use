@@ -813,7 +813,9 @@ try {
                 (space) => space.spaceId === id && space.kind === "desktop",
               ),
             )
-        : movedRow?.onScreen === true,
+        : movedRow?.onScreen === true &&
+            (result as unknown as { hiddenSpace?: boolean }).hiddenSpace ===
+              false,
       { hidden, movedRow, awaySpace },
     );
     result = await guarded("move back", () =>
@@ -898,9 +900,42 @@ try {
   const startPlacement = started.placement as {
     active: boolean;
     fresh: boolean;
+    hiddenSpace?: boolean;
     decision?: { agentDisplay: number | null };
     reason?: string;
   };
+  // The agent display shows a full-screen Space: the windows go to its hidden desktop Space,
+  // and every result says so.
+  const agentShowsFullScreen =
+    (
+      placementLayout.displays as {
+        displayId: number;
+        currentSpaceFullScreen?: boolean;
+      }[]
+    ).find((d) => d.displayId === agentDisplay)?.currentSpaceFullScreen ===
+    true;
+  if (agentDisplay !== null) {
+    const after = await call("desktop_layout", { limit: 1000 });
+    const placedIds = (await placementState()).windows.map(
+      (w) => w.windowNumber,
+    );
+    const placedRows = (
+      after.windows as { windowId: number; hiddenSpace?: boolean }[]
+    ).filter((w) => placedIds.includes(w.windowId));
+    const hiddenList = (after.placement as { hiddenSpaceWindows: number[] })
+      .hiddenSpaceWindows;
+    check(
+      "hiddenSpace reported by start_app and desktop_layout",
+      startPlacement.hiddenSpace === agentShowsFullScreen &&
+        placedRows.length === 3 &&
+        placedRows.every(
+          (w) =>
+            w.hiddenSpace === agentShowsFullScreen &&
+            hiddenList.includes(w.windowId) === agentShowsFullScreen,
+        ),
+      { startPlacement, placedRows, hiddenList, agentShowsFullScreen },
+    );
+  }
   check(
     "fresh launch places every window, including a late one",
     displays.length > 1

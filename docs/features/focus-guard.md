@@ -1,0 +1,98 @@
+# Focus guard
+
+The focus guard is always on while any agent session is active. A session becomes
+active with its first native operation on an app (observe, action, capture, start,
+activate, browser or Agent Desk), and every app touched that way is a target. The
+guard turns off when the last session ends (`turn_ended`, client disconnect), and on
+Stop or Pause. There is no opt-in. The code is in `native/FocusGuard.swift`.
+
+The guard never undoes the user's own switch. It acts only when a target becomes
+frontmost, or the active Space changes, while the worker is dispatching a launch,
+input or AX action to that target or within `agentCausalSeconds` (3 s) after it.
+The user must also have given no deliberate input in the last second. The guard then
+activates the app that was in front before.
+Activating that app also returns the user to its Space, including a full-screen one.
+The next successful native result of each affected session reports
+`target_self_activated` or `space_switch_reverted` under `focusGuardEvents`.
+`desktop_feedback` includes the guard's state under `focusGuard`.
+
+## Failure modes (written before implementation)
+
+1. **Target self-activation caused by the agent** (an "Open in app" button the agent
+   pressed, a launch the agent started) without user input. Re-activate the previous
+   app and restore its key window.
+   Report `target_self_activated` with `restored`, `method`, `keyWindowRestored`,
+   `previousWindowOnScreen` and `revertMs`.
+2. **Space switch** away from the user's Space (for example out of a full-screen
+   video) without user input. If a target is now in front, re-activate the previous
+   app. If the user's app is still in front but its focused window is no longer on
+   screen right after agent work, raise that window. Report `space_switch_reverted`.
+3. **The user switched on purpose.** Two rules keep the user's own switches:
+   - **No agent action in the window.** Without a launch, input or AX action to that
+     target in flight or in the last 3 s, the activation is the user's, whatever input
+     produced it: keyboard-only switching, Spotlight, Raycast, Alfred, Terminal
+     `open -a`. It is recorded as `target_activated_by_user` with
+     `reason: no_agent_action_in_window` and not reverted. Reads (observe, capture)
+     open no window.
+   - **Deliberate input.** Even inside the window, a click, a modifier key
+     (Command-Tab, Control-arrows, Spotlight), a trackpad gesture, or Return, Enter or
+     Space in the last second means the user caused it (`target_activated_by_user`
+     with the `input` kind).
+4. **The agent asked for it.** `desktop_activate_app`, or native `focus_guard`
+   `{action: "allow", app, seconds?}` before an intended foreground operation, allows
+   that app for 3 seconds (`target_activated` with `by: agent`).
+5. **Typing.** Letters are not counted as a switch, so focus taken right after an agent
+   action while the user types letters is given back. Trade-off: Shift, Space or
+   Return in the last second counts as deliberate input and skips that revert.
+6. **Key detection without a tap.** Return, keypad Enter and Space are detected by
+   polling key state every 20 ms while the guard is on. A tap shorter than one sample
+   can be missed. `status` reports `listenEventAccess` for diagnosis.
+7. **Ping-pong** with an app that keeps activating itself. After 3 reverts of one
+   target in 10 seconds the guard stops and reports `target_activation_loop`.
+8. **macOS ignores the public activation request** (cooperative activation). Fall
+   back to the AX frontmost attribute, then the private
+   `_SLPSSetFrontProcessWithOptions` (isolated in `FrontProcess`; `status` reports
+   `frontProcessFallback`). If all three fail, report `restored: false`.
+9. **No previous app**, or it quit. Report `restored: false, reason: no_previous_app`.
+10. **The guard's own revert** posts activation and Space notifications. A 1.5-second
+    incident window folds them into the same event, so the guard never fights itself.
+11. **Notifications arrive while a request runs.** Observers use no queue, so they
+    run on the posting main thread, also inside a request's nested run loop. Follow-up
+    checks use common-mode timers and never spin inside a notification.
+12. **The user's window order.** Only the user's own focused window is raised, and only
+    when it is no longer on screen.
+13. **No new permission.** Physical input comes from HID-state counters
+    (`CGEventSourceSecondsSinceLastEventType`): no event tap, no Input Monitoring
+    prompt, no key identity retained.
+14. **Lifecycle.** "Stop using <app>" and app exit remove that target. Stop and Pause
+    clear the guard. The guard ignores the worker's own windows.
+
+The causal window starts with the action and ends `agentCausalSeconds` after the
+request that dispatched it returned. `desktop_feedback` shows `inFlight` and
+`agentCausal` per target.
+
+## Verification
+
+```sh
+lockf -t 5400 -k ~/Library/Caches/desktop-use-mcp/e2e-suite.lock bun e2e/agent-desk.ts guard
+```
+
+Guard mode creates no virtual display and launches both fixtures with `open -g -n`.
+It checks that:
+
+- the guard is idle before any session, on for every observed target without opt-in,
+  tracks the user's frontmost app as the app to restore, and is off after `turn_ended`;
+- observing opens no causal window;
+- a background AX press opens the window for its target only, and the window closes
+  3 seconds later;
+- the user's app stays in front, no event fires without an activation, and no test
+  app took the user's focus.
+
+With `DESKTOP_USE_E2E_FOREGROUND=1` it also checks that:
+
+- the fixture taking focus right after the agent pressed its "Activate Later" button
+  is reverted;
+- a self-activation with no agent action for more than 3 s is left alone and recorded
+  as the user's;
+- an activation requested through `desktop_activate_app` is not reverted. The Space-switch path is not
+automated yet; it needs a full-screen Space owned by a stand-in for the user's app.

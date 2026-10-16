@@ -162,7 +162,7 @@ extension Worker {
         }.map { $0.element }
         var bundles: [Int: String] = [:]
         for app in NSWorkspace.shared.runningApplications { bundles[Int(app.processIdentifier)] = app.bundleIdentifier ?? "" }
-        let windows: [[String: Any]] = ordered.prefix(limit).map { row in
+        var windows: [[String: Any]] = ordered.prefix(limit).map { row in
             let id = row[kCGWindowNumber as String] as? Int ?? 0
             let pid = row[kCGWindowOwnerPID as String] as? Int ?? 0
             let rect = topologyBounds(row) ?? .zero
@@ -174,6 +174,13 @@ extension Worker {
                     "alpha": row[kCGWindowAlpha as String] as? Double ?? 1]
         }
         let spaces = topologySpaces(ids)
+        let shown = Set(((spaces["displays"] as? [[String: Any]]) ?? []).compactMap { $0["currentSpaceId"] as? Int })
+        if spaces["available"] as? Bool == true {
+            for index in windows.indices {
+                let ids = windows[index]["spaceIds"] as? [Int] ?? []
+                windows[index]["hiddenSpace"] = windows[index]["onScreen"] as? Bool == false && !ids.isEmpty && shown.isDisjoint(with: ids)
+            }
+        }
         var displays = ids.map { topologyDisplayJSON($0, main: main) }
         for (index, display) in displays.enumerated() {
             guard let id = display["displayId"] as? Int,
@@ -184,6 +191,7 @@ extension Worker {
         let decision = placementDecision()
         var placement = decision.json
         placement["watches"] = placementStatus()
+        placement["hiddenSpaceWindows"] = windows.filter { $0["hiddenSpace"] as? Bool == true }.compactMap { $0["windowId"] as? Int }
         return [
             "observedAt": ISO8601DateFormatter().string(from: Date()), "coordinateSpace": "global points, top-left origin of the main display",
             "displays": displays, "spaces": spaces, "windows": windows,
@@ -536,6 +544,8 @@ extension Worker {
                     }
                     try check()
                     wrote = true
+                    // The user consented to this activation; the focus guard must not revert it.
+                    FocusGuard.shared.allowActivation(pid, seconds: 10)
                     try axCheck(AXUIElementSetAttributeValue(element, "AXFullScreen" as CFString, wanted ? kCFBooleanTrue : kCFBooleanFalse), operation)
                     // The Space transition animates; wait for the attribute, then for the frame to settle.
                     var settled = topologyWait(timeout: 6) { attribute(element, "AXFullScreen") as? Bool == wanted }
@@ -595,8 +605,9 @@ extension Worker {
                 let refreshed = topologyWindows(pid).first { $0.windowId != nil && $0.windowId == window.windowId } ?? window
                 let after = topologyWindowJSON(refreshed)
                 result["after"] = after
-                if ["set_frame", "move_to_display", "move_to_agent_display"].contains(operation), after["onScreen"] as? Bool == false {
-                    result["hiddenSpace"] = true
+                let moved = ["set_frame", "move_to_display", "move_to_agent_display"].contains(operation)
+                if moved { result["hiddenSpace"] = after["onScreen"] as? Bool == false && after["minimized"] as? Bool != true }
+                if moved, after["onScreen"] as? Bool == false {
                     result["warning"] = "The window is now on a Space that is not shown (for example on a display showing a full-screen app). It stays reachable in this session; move it back or let the user switch Spaces."
                 }
             }

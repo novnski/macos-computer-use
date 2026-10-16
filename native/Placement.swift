@@ -5,9 +5,12 @@ import ApplicationServices
 /// agent opens go to another display (the agent display). Failure modes and contract:
 /// docs/features/topology.md ("Smart placement").
 enum Placement {
-    /// A display the agent prefers when it is active and not the focus display, for example a
-    /// private virtual display from a later Agent Desk feature. nil means no preference.
-    static var preferredAgentDisplay: (() -> CGDirectDisplayID?)?
+    /// A display the agent prefers when it is active and not the focus display: the Agent Desk's
+    /// private virtual display while it is enabled (AgentDesk.swift). nil means no preference.
+    static var preferredAgentDisplay: (() -> CGDirectDisplayID?)? = {
+        guard (try? AgentDesk.shared.requireEnabled()) != nil, AgentDesk.shared.displayID != 0 else { return nil }
+        return AgentDesk.shared.displayID
+    }
     /// Watchers started by `start_app`, by session and PID. All access is on the main thread.
     static var watches: [String: [pid_t: PlacementWatch]] = [:]
     static var agentPids: Set<pid_t> { Set(watches.values.flatMap { $0.keys }) }
@@ -31,9 +34,15 @@ struct PlacementDecision {
     let agentDisplay: CGDirectDisplayID?
     let reason: String
     let candidates: [[String: Any]]
+    /// The agent display currently shows a full-screen Space, so windows placed there land on its
+    /// desktop Space, which the user cannot see (still captured and reachable by the agent).
+    var hiddenSpace: Bool {
+        candidates.first { ($0["displayId"] as? Int) == agentDisplay.map { Int($0) } }?["showsFullScreenSpace"] as? Bool == true
+    }
     var json: [String: Any] {
         ["userFocusDisplay": focusDisplay.map { Int($0) as Any } ?? NSNull(), "userFocusSource": focusSource,
-         "agentDisplay": agentDisplay.map { Int($0) as Any } ?? NSNull(), "reason": reason, "candidates": candidates]
+         "agentDisplay": agentDisplay.map { Int($0) as Any } ?? NSNull(), "reason": reason, "candidates": candidates,
+         "hiddenSpace": hiddenSpace]
     }
 }
 
@@ -194,10 +203,12 @@ extension Worker {
             let pointerHere = candidate.bounds.contains(pointer)
             let entry = spaces.first { ($0["displayIds"] as? [Int])?.contains(Int(candidate.id)) == true }
             let current = (entry?["spaces"] as? [[String: Any]])?.first { ($0["spaceId"] as? Int) == (entry?["currentSpaceId"] as? Int) }
-            let fullScreen = current?["fullScreen"] as? Bool == true && !agentPids.contains(pid_t(current?["ownerPid"] as? Int ?? 0))
+            let showsFullScreen = current?["fullScreen"] as? Bool == true
+            let fullScreen = showsFullScreen && !agentPids.contains(pid_t(current?["ownerPid"] as? Int ?? 0))
             let score = coverage + (pointerHere ? 1 : 0) + (fullScreen ? 1 : 0)
             scored.append((candidate.id, score, windows, area, ["displayId": Int(candidate.id), "score": (score * 1000).rounded() / 1000,
-                           "coverage": (coverage * 1000).rounded() / 1000, "userWindows": windows, "pointer": pointerHere, "fullScreenSpace": fullScreen]))
+                           "coverage": (coverage * 1000).rounded() / 1000, "userWindows": windows, "pointer": pointerHere, "fullScreenSpace": fullScreen,
+                           "showsFullScreenSpace": showsFullScreen]))
         }
         scored.sort { a, b in a.score != b.score ? a.score < b.score : a.windows != b.windows ? a.windows < b.windows : a.area != b.area ? a.area > b.area : a.id < b.id }
         let ids = Set(candidates.map { $0.id })
@@ -221,7 +232,12 @@ extension Worker {
         let preexisting = fresh ? Set<Int>() : Set(topologyAppRows(app.processIdentifier).compactMap { $0[kCGWindowNumber as String] as? Int })
         let watch = PlacementWatch(worker: self, app: app, fresh: fresh, preexisting: preexisting, agentDisplay: decision.agentDisplay)
         Placement.add(watch)
-        return ["policy": policy, "active": true, "fresh": fresh, "preexistingWindows": preexisting.count, "decision": decision.json]
+        var result: [String: Any] = ["policy": policy, "active": true, "fresh": fresh, "preexistingWindows": preexisting.count,
+                                     "decision": decision.json, "hiddenSpace": decision.hiddenSpace]
+        if decision.hiddenSpace {
+            result["warning"] = "The agent display shows a full-screen Space: the app's windows go to its desktop Space, which the user cannot see. They stay capturable and reachable in this session."
+        }
+        return result
     }
     func placementStatus() -> [[String: Any]] {
         (Placement.watches[sessionID] ?? [:]).values.sorted { $0.pid < $1.pid }.map { $0.json }
