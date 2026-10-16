@@ -13,6 +13,7 @@ import {
 } from "./ocr.js";
 import { CuaRepl } from "./repl.js";
 import { registerSystemUITools } from "./system-ui.js";
+import { registerTopologyTools } from "./topology-tools.js";
 import { registerWaitTool, WaitAwareWorker } from "./waits.js";
 
 const worker = new WaitAwareWorker();
@@ -235,6 +236,12 @@ server.registerTool(
   },
 );
 
+const startPlacement = z
+  .enum(["agent_display", "none"])
+  .default("agent_display")
+  .describe(
+    "agent_display moves each new window to a display other than the user's focus display; none leaves windows where they open.",
+  );
 registerTextTools(server, { invoke, app, outputSchema, annotations: readOnly });
 registerBlockersTool(server, invoke, {
   app,
@@ -247,7 +254,7 @@ for (const [name, method, description] of [
   [
     "desktop_start_app",
     "start_app",
-    "Launch an installed app by bundle ID or absolute path without requesting foreground activation.",
+    "Launch an installed app by bundle ID or absolute path without requesting foreground activation. With several displays, the app's new windows move to the agent display (not the user's focus display; see desktop_layout); placement 'none' keeps them where they open.",
   ],
   [
     "desktop_activate_app",
@@ -262,7 +269,7 @@ for (const [name, method, description] of [
       description,
       inputSchema:
         method === "start_app"
-          ? z.object({ app, onAgentDesk })
+          ? z.object({ app, onAgentDesk, placement: startPlacement })
           : z.object({ app }),
       outputSchema,
       annotations: mutation,
@@ -481,6 +488,13 @@ server.registerTool(
     };
   },
 );
+
+registerTopologyTools(server, invoke, {
+  outputSchema,
+  app,
+  readOnly,
+  mutation,
+});
 
 server.server.onclose = () => {
   // End the browser task before the runtime (and its CDP connections) goes away, so the

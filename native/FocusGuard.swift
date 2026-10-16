@@ -255,8 +255,10 @@ final class FocusGuard {
         }
         // The user's app is still in front, but agent work just moved the Space away from its
         // focused window: raise that window, which returns to its Space. A window still on screen
-        // means the switch did not hide the user's work, so nothing is done.
-        guard targets.values.contains(where: agentCaused), front.processIdentifier != getpid() else { return }
+        // means the switch did not hide the user's work, so nothing is done. A Space switch the
+        // agent was allowed to make (full screen with allowSpaceSwitch, explicit activation) stays.
+        guard targets.values.contains(where: agentCaused), front.processIdentifier != getpid(),
+              !allowed.values.contains(where: { $0 > Date() }) else { return }
         let root = AXUIElementCreateApplication(front.processIdentifier)
         AXUIElementSetMessagingTimeout(root, 1)
         guard let window = element(root, kAXFocusedWindowAttribute) ?? element(root, kAXMainWindowAttribute), !onScreen(window) else { return }

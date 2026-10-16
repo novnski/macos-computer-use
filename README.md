@@ -172,6 +172,7 @@ bun run e2e
 bun run e2e:native
 bun e2e/intervention.ts
 bun e2e/coherence.ts
+bun e2e/topology.ts    # displays, Spaces, window operations, smart placement (docs/features/topology.md)
 bun e2e/gateway.ts
 bun e2e/executor.ts
 bun run e2e:browser

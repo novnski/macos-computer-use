@@ -3,6 +3,13 @@ import { type BlockerReport, formatBlockers } from "./blockers.js";
 import { BrowserAPI, type CellScope } from "./browser.js";
 import { createSystemUI, systemUIDocumentation } from "./system-ui.js";
 import {
+  getLayout,
+  topologyDocumentation,
+  type WindowOperation,
+  type WindowTarget,
+  windowRequest,
+} from "./topology.js";
+import {
   describeWait,
   runWait,
   type WaitCondition,
@@ -119,6 +126,7 @@ Input defaults to background delivery: it does not raise the app or warp the rea
 readText() runs on-device Vision OCR on a validated window capture (no image is emitted) and returns lines with ids and bounds in that capture's screenshot pixels; click(line.id) clicks its centre. OCR can misread, so verify with a fresh read.
 Native coordinate inputs use the latest window screenshot's pixels (window-relative points before the first screenshot); use numeric AX indices when available. Refresh the screenshot after resizing a window. Verify with getAXState after acting. App-specific unsupported operations throw; never assume a dispatch completed the user's task.
 The menu-bar item shows active/paused state and lets the user pause or stop. A separate visual cursor is click-through and never captures the hardware pointer.
+${topologyDocumentation}
 ${systemUIDocumentation}
 ${waitDocumentation}`;
 
@@ -656,6 +664,67 @@ export class NativeApp {
         ?.observationId,
     };
   }
+  private async window(
+    operation: WindowOperation,
+    args: Record<string, unknown> = {},
+    target: WindowTarget = {},
+  ): Promise<Record<string, unknown>> {
+    const request = windowRequest(this.identity, operation, args, target);
+    try {
+      return await this.native("window", request);
+    } finally {
+      // Moving or resizing changes screenshot geometry even when the call failed midway.
+      if (operation !== "get")
+        this.requiresFreshScreenshot = this.imageSpace !== undefined;
+    }
+  }
+  async getWindows(options: Options = {}) {
+    const result = await this.native("window", {
+      app: this.identity,
+      operation: "get",
+    });
+    if (options.emit !== false)
+      this.emit({ type: "text", text: JSON.stringify(result.windows) });
+    return result.windows as Record<string, unknown>[];
+  }
+  setWindowFrame(
+    frame: { x?: number; y?: number; width?: number; height?: number },
+    target: WindowTarget = {},
+  ) {
+    return this.window("set_frame", frame, target);
+  }
+  moveWindowToAgentDisplay(target: WindowTarget = {}) {
+    return this.window("move_to_agent_display", {}, target);
+  }
+  moveWindowToDisplay(displayId: number, target: WindowTarget = {}) {
+    return this.window("move_to_display", { displayId }, target);
+  }
+  minimizeWindow(target: WindowTarget = {}) {
+    return this.window("minimize", {}, target);
+  }
+  unminimizeWindow(target: WindowTarget = {}) {
+    return this.window("unminimize", {}, target);
+  }
+  enterFullScreen(target: WindowTarget & { allowSpaceSwitch?: boolean } = {}) {
+    return this.window(
+      "enter_full_screen",
+      { allowSpaceSwitch: target.allowSpaceSwitch },
+      target,
+    );
+  }
+  exitFullScreen(target: WindowTarget & { allowSpaceSwitch?: boolean } = {}) {
+    return this.window(
+      "exit_full_screen",
+      { allowSpaceSwitch: target.allowSpaceSwitch },
+      target,
+    );
+  }
+  raiseWindow(target: WindowTarget = {}) {
+    return this.window("raise", {}, target);
+  }
+  closeWindow(target: WindowTarget = {}) {
+    return this.window("close", {}, target);
+  }
 }
 
 /** What this Mac supports (native/Capabilities.swift), without per-entry detail. */
@@ -762,6 +831,8 @@ export function createCua(native: NativeCall, emit: Emit, scope?: CellScope) {
       emit({ type: "text", text: documentation });
     },
     listApps,
+    getLayout: (options: { emit?: boolean; limit?: number } = {}) =>
+      getLayout(native, emit, options),
     systemUI: createSystemUI(native, emit),
     async waitFor(
       conditions: WaitCondition | WaitCondition[],
