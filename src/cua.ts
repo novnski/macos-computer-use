@@ -31,6 +31,11 @@ type Observation = {
   elements: Element[];
   windows: Window[];
   truncated: boolean;
+  intervention?: {
+    available: boolean;
+    requiresRequery: boolean;
+    quietRemainingMs: number;
+  };
 };
 type ClickOptions = {
   mouseButton?: "left" | "right" | "middle" | "l" | "r" | "m";
@@ -72,9 +77,10 @@ export class NativeApp {
     private readonly emit: Emit,
   ) {}
 
-  private async observe(): Promise<Observation> {
+  private async observe(acknowledgeIntervention = true): Promise<Observation> {
     this.observed = (await this.native("observe", {
       app: this.identity,
+      acknowledgeIntervention,
     })) as unknown as Observation;
     return this.observed;
   }
@@ -103,6 +109,10 @@ export class NativeApp {
     if (state.truncated)
       text +=
         "\n[Tree truncated; use a more specific observation or screenshot.]";
+    if (state.intervention && !state.intervention.available)
+      text += "\n[App input monitor unavailable; actions are blocked.]";
+    else if (state.intervention?.requiresRequery)
+      text += `\n[External input interrupted this app. Wait ${state.intervention.quietRemainingMs} ms and read its state again before acting.]`;
     this.previousLines = lines;
     if (options.emit !== false) this.emit({ type: "text", text });
     return text;
@@ -149,7 +159,7 @@ export class NativeApp {
     args: Record<string, unknown> = {},
   ): Promise<void> {
     const before = this.observed;
-    const current = await this.observe();
+    const current = await this.observe(false);
     const converted = { ...args };
     if (args.relativePoint || args.relativeTo) {
       const window = this.imageSpace

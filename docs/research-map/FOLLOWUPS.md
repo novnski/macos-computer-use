@@ -68,9 +68,9 @@ an instantaneous rollback of an action already delivered to an app.
 Native input primitives still share an action lock: conflicting native input is
 refused with `action_busy`. Separate browser tabs can work alongside native tasks.
 Two agents editing the same field/tab are not promised conflict-free results.
-Clipboard use is a shared resource with restoration and serialization. Physical
-user intervention/requery debounce remains missing (`D05`, `D06`); manual Stop is
-a different control.
+Clipboard use is a shared resource with restoration and serialization. The later
+F-INTERVENTION increment below adds app input interruption and requery (`D05`,
+`D06`); manual Stop remains a separate control.
 
 Verification:
 
@@ -134,10 +134,49 @@ covered by injected preview state; it was not re-observed live after replacement
 of the old process. See [the verification record](../VERIFICATION-2026-10-16.md)
 for final activation and connector checks.
 
+## F-INTERVENTION: app-scoped input interruption and explicit recovery
+
+`native/Intervention.swift` implements a per-PID Core Graphics event tap with a
+generation token and per-owner acknowledgement. External key, pointer and scroll
+events invalidate the target's snapshots and stop its current primitive. Held
+keys/buttons are released. Input in another app and events from this worker are
+ignored. Each owner must explicitly read state after 750 ms without target input;
+an early read, automatic action refresh or another owner's read cannot authorize
+its next action. Activation is guarded too. Stop/turn end/disposal release the
+owner's tap; a replacement tap has a new identity, invalidating old observations.
+
+The reference functions `1000a88b8` (register interruption) and `1000a9288` (clear
+after state requery) establish the debounce-plus-requery contract. The exact
+reference debounce duration/event mask were not recovered. 750 ms and the public
+per-app event mask are independent implementation choices.
+
+The signed worker's passive (`listenOnly`) tap was created but disabled because
+Input Monitoring was not granted, despite Accessibility being granted. The
+standard (`defaultTap`) form works under the existing Accessibility grant; its
+callback always returns the original event unchanged. This follows
+[Apple's documented permission distinction](https://developer.apple.com/videos/play/wwdc2019/701/).
+No permission setting was changed. Unavailable or disabled taps fail closed;
+metadata reports actual tap availability and source category, without key text.
+
+Repeat with `bun run build && bun run e2e && bun e2e/intervention.ts` (the standard
+suite builds the fixture). Passing evidence:
+`artifacts/intervention-1792143237725/result.json`. It uses two real fixture
+processes and three native owners, sends input from a separate OS process, checks
+key and mouse release, stale/early/automatic/foreign-owner recovery refusal,
+independent target operation, cleanup/reacquisition, and unchanged hardware
+pointer/frontmost app/modifier state. These are delivered synthetic events, not
+a claim that physical hardware or all macOS versions were tested.
+
+The full native regression also passed on signed build `8d98ded7a7da1899`:
+`artifacts/e2e-2026-10-16T09-32-54-493Z/result.json`. The earlier run at
+`09-31-31-286Z` failed the unchanged focus-preservation assertion while external
+pointer activity and a Slack-to-ChatGPT foreground switch occurred; it is retained
+as failed evidence. Build, TypeScript/Biome and metadata-map validation passed.
+
 ## Remaining limits carried forward
 
 - Paired AX state and screenshot still come from separate observations (`D02`).
-- Reference physical-intervention debounce/requery behavior is not implemented (`D05`, `D06`).
+- Physical hardware validation and exact reference timing/event-mask equivalence remain unverified (`D05`, `D06`); the independent interruption/requery flow is implemented above.
 - Pasteboard read acknowledgement and reference UI-settling semantics remain partial (`D07`, `D08`).
 - Host app approval policy, lock/unlock integration, privileged authorization plugin and optional audio remain outside the standalone scope.
 - Real-profile browser checks found that a 1Password extension popup can cause Chrome to detach the debugger when it navigates to a protected extension page. The successful ordinary form fixture used `autocomplete="off"` and `data-1p-ignore`; global 1Password settings were unchanged.

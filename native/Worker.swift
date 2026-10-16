@@ -59,6 +59,7 @@ struct Snapshot {
     let created: Date
     let targets: [String: Target]
     let windows: [CGRect]
+    let interventionToken: String
 }
 
 final class Worker {
@@ -71,16 +72,26 @@ final class Worker {
     let keyCodes: [String: CGKeyCode] = ["a":0,"s":1,"d":2,"f":3,"h":4,"g":5,"z":6,"x":7,"c":8,"v":9,"b":11,"q":12,"w":13,"e":14,"r":15,"y":16,"t":17,"1":18,"2":19,"3":20,"4":21,"6":22,"5":23,"=":24,"9":25,"7":26,"-":27,"8":28,"0":29,"]":30,"o":31,"u":32,"[":33,"i":34,"p":35,"return":36,"enter":36,"l":37,"j":38,"'":39,"k":40,";":41,"\\":42,",":43,"/":44,"n":45,"m":46,".":47,"tab":48,"space":49,"`":50,"backspace":51,"delete":51,"escape":53,"esc":53,"left":123,"right":124,"down":125,"up":126,"home":115,"end":119,"pageup":116,"pagedown":121,"forwarddelete":117]
     var eventNumber = 1
     var isCancelled: () -> Bool = { false }
+    let interventions = InterventionMonitor.shared
+    var actingSnapshot: Snapshot?
     init(feedback: Feedback = Feedback()) {
         self.feedback = feedback; sessionID = UUID().uuidString
-        feedback.registerStop(sessionID) { [weak self] in self?.captures.stopAll() }
+        feedback.registerStop(sessionID) { [weak self] in
+            guard let self = self else { return }
+            self.captures.stopAll(); self.snapshots.removeAll()
+            self.interventions.release(owner: self.sessionID)
+        }
         feedback.registerTargetStop(sessionID) { [weak self] pid in
             guard let self = self, let pid = pid else { return }
             self.captures.stop(windowIds: Set(self.windowInfo(pid, cached: true).compactMap { $0["windowId"] as? Int }))
             self.snapshots = self.snapshots.filter { $0.value.pid != pid }
+            self.interventions.release(owner: self.sessionID, pid: pid)
         }
     }
-    func endSession() { captures.stopAll(); feedback.endTurn(session: sessionID) }
+    func endSession() {
+        captures.stopAll(); feedback.endTurn(session: sessionID)
+        snapshots.removeAll(); stableIDs.removeAll(); interventions.release(owner: sessionID)
+    }
     func dispose() { endSession(); feedback.unregisterStop(sessionID) }
     let maxAge: TimeInterval = 60
 
@@ -175,6 +186,7 @@ final class Worker {
         let app = try resolve(string(input, "app"))
         try feedback.begin(app: app.localizedName ?? "App", operation: "observing", session: sessionID, pid: app.processIdentifier)
         defer { feedback.finish() }
+        let inputRead = interventions.begin(app, owner: sessionID)
         let root = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(root, 1)
         // Electron exposes its web accessibility tree only after an assistive client requests it.
@@ -223,10 +235,11 @@ final class Worker {
         captures.onUserStop = { [weak self] in self?.feedback.captureStoppedByUser() }
         if CGPreflightScreenCaptureAccess(), let windowId = windowInfo(app.processIdentifier).first?["windowId"] as? Int { try? captures.ensure(windowId) }
         snapshots = snapshots.filter { $0.value.pid != app.processIdentifier && Date().timeIntervalSince($0.value.created) < maxAge }
-        snapshots[id] = Snapshot(id: id, pid: app.processIdentifier, bundle: app.bundleIdentifier ?? "", created: Date(), targets: targets, windows: appWindows.compactMap(frame))
+        let intervention = interventions.finish(inputRead, owner: sessionID, acknowledge: input["acknowledgeIntervention"] as? Bool ?? true)
+        snapshots[id] = Snapshot(id: id, pid: app.processIdentifier, bundle: app.bundleIdentifier ?? "", created: Date(), targets: targets, windows: appWindows.compactMap(frame), interventionToken: inputRead.token)
         let currentElements = Set(targets.keys)
         stableIDs[app.processIdentifier] = stableIDs[app.processIdentifier]?.filter { currentElements.contains($0.1) }
-        return ["observationId": id, "observedAt": ISO8601DateFormatter().string(from: Date()), "app": appJSON(app), "elements": rows, "windows": windowInfo(app.processIdentifier, cached: true), "truncated": truncated, "expiresInSeconds": Int(maxAge)]
+        return ["observationId": id, "observedAt": ISO8601DateFormatter().string(from: Date()), "app": appJSON(app), "elements": rows, "windows": windowInfo(app.processIdentifier, cached: true), "truncated": truncated, "expiresInSeconds": Int(maxAge), "intervention": intervention]
     }
     func validSnapshot(_ input: [String: Any]) throws -> Snapshot {
         try requireAX()
@@ -273,6 +286,7 @@ final class Worker {
         usleep(40_000)
     }
     func keyEvent(_ code: CGKeyCode, _ down: Bool, _ flags: CGEventFlags, _ pid: pid_t, modifier: Bool = false) throws {
+        if down { try checkAction() }
         guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else { try fail("event_creation_failed", "Could not construct keyboard event") }
         event.flags = flags
         if modifier { event.type = .flagsChanged }
@@ -282,8 +296,7 @@ final class Worker {
         guard milliseconds.isFinite, milliseconds >= 0, milliseconds <= 120000 else { try fail("invalid_duration", "durationMs must be between 0 and 120000") }
         let deadline = Date().addingTimeInterval(milliseconds / 1000)
         while Date() < deadline {
-            try feedback.check()
-            if isCancelled() { try fail("cancelled", "The client disconnected during input; held keys/buttons are being released") }
+            try checkAction()
             RunLoop.current.run(until: min(deadline, Date().addingTimeInterval(0.01)))
         }
     }
@@ -303,7 +316,12 @@ final class Worker {
             for (code, flag) in pressed.reversed() { if let flag = flag { flags.remove(flag) }; try? keyEvent(code, false, flags, pid, modifier: flag != nil) }
         }
         do {
-            for (code,flag) in keys { if let flag = flag { flags.insert(flag) }; try keyEvent(code,true,flags,pid,modifier:flag != nil); pressed.append((code,flag)) }
+            for (code,flag) in keys {
+                var nextFlags = flags
+                if let flag = flag { nextFlags.insert(flag) }
+                try keyEvent(code,true,nextFlags,pid,modifier:flag != nil)
+                flags = nextFlags; pressed.append((code,flag))
+            }
         } catch { release(); throw error }
         return (flags, release)
     }
@@ -322,6 +340,7 @@ final class Worker {
                 if !secure(field), AXUIElementIsAttributeSettable(field, kAXSelectedTextRangeAttribute as CFString, &settable) == .success, settable.boolValue {
                     var range = CFRange(location: 0, length: (textAttribute(field, kAXValueAttribute) as NSString).length)
                     if let value = AXValueCreate(.cfRange, &range) {
+                        try checkAction()
                         try axCheck(AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, value), "select all")
                         return
                     }
@@ -344,22 +363,12 @@ final class Worker {
     /// Keys that text views handle through key bindings (with or without modifiers).
     let editingKeys: Set<String> = ["left", "right", "up", "down", "home", "end", "pageup", "pagedown", "backspace", "delete", "forwarddelete", "return", "enter", "tab", "escape", "esc", "space"]
     func sendKey(_ parts: [String], _ pid: pid_t) throws {
-        guard let last = parts.last, let code = keyCodes[last] else { try fail("unsupported_key", "Unsupported key \(parts.last ?? "")") }
-        var flags: CGEventFlags = []
-        var held: [(CGKeyCode, CGEventFlags)] = []
-        for modifier in parts.dropLast() {
-            switch modifier {
-            case "cmd", "command", "meta", "super": held.append((55, .maskCommand))
-            case "shift": held.append((56, .maskShift))
-            case "ctrl", "control": held.append((59, .maskControl))
-            case "alt", "option": held.append((58, .maskAlternate))
-            default: try fail("invalid_modifier", "Unknown modifier \(modifier)")
-            }
+        guard let last = parts.last, keyCodes[last] != nil else { try fail("unsupported_key", "Unsupported key \(parts.last ?? "")") }
+        for modifier in parts.dropLast() where !["cmd", "command", "meta", "super", "shift", "ctrl", "control", "alt", "option"].contains(modifier) {
+            try fail("invalid_modifier", "Unknown modifier \(modifier)")
         }
-        for (key, flag) in held { flags.insert(flag); try keyEvent(key, true, flags, pid, modifier: true) }
-        try keyEvent(code, true, flags, pid)
-        try keyEvent(code, false, flags, pid)
-        for (key, flag) in held.reversed() { flags.remove(flag); try keyEvent(key, false, flags, pid, modifier: true) }
+        let (_, release) = try heldKey(parts.joined(separator: "+"), pid: pid)
+        defer { release() }
     }
     /// The element that would receive a key, or nil when only the window/app itself would (which
     /// makes AppKit play the alert sound for an unhandled key).
@@ -421,6 +430,7 @@ final class Worker {
     func menuShortcut(_ parts: [String], pid: pid_t) throws -> Bool {
         guard let match = findMenuItem(parts, pid: pid) else { return false }
         guard attribute(match, kAXEnabledAttribute) as? Bool != false else { try fail("shortcut_disabled", "The app reports this menu command disabled; nothing was sent. A background app only updates its menus while active, so activate the app if the command should be available.") }
+        try checkAction()
         try axCheck(AXUIElementPerformAction(match, kAXPressAction as CFString), "menu shortcut")
         return true
     }
@@ -435,7 +445,7 @@ final class Worker {
         }
         if !chunk.isEmpty { chunks.append(chunk) }
         for chunk in chunks {
-            try feedback.check()
+            try checkAction()
             for down in [true, false] {
                 guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down) else { try fail("event_creation_failed", "Could not create text event") }
                 event.flags = []
@@ -453,6 +463,7 @@ final class Worker {
     /// Chromium accepts AXSelectedText without applying it to an inactive window, so a confirmed
     /// whole-value replacement at the caret (which fires the page's input event) is the fallback.
     func insertText(_ text: String, into field: AXUIElement) throws -> Bool {
+        try checkAction()
         let before = textAttribute(field, kAXValueAttribute)
         var settable: DarwinBoolean = false
         if AXUIElementIsAttributeSettable(field, kAXSelectedTextAttribute as CFString, &settable) == .success, settable.boolValue,
@@ -468,9 +479,10 @@ final class Worker {
         let value = before as NSString
         guard range.location >= 0, range.length >= 0, range.location + range.length <= value.length else { return false }
         let replacement = value.replacingCharacters(in: NSRange(location: range.location, length: range.length), with: text)
+        try checkAction()
         try axCheck(AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, replacement as CFString), "insert text value")
         var cursor = CFRange(location: range.location + (text as NSString).length, length: 0)
-        if let selection = AXValueCreate(.cfRange, &cursor) { _ = AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, selection) }
+        if let selection = AXValueCreate(.cfRange, &cursor) { try checkAction(); _ = AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, selection) }
         return textAttribute(field, kAXValueAttribute) != before
     }
     func paste(_ input: [String: Any], pid: pid_t, foreground: Bool) throws {
@@ -576,18 +588,27 @@ final class Worker {
         }
         let source = CGEventSource(stateID: .privateState)
         var flags: CGEventFlags = []
-        func post(_ code: CGKeyCode, _ down: Bool, modifier: Bool) throws {
+        var pressed: [(CGKeyCode, CGEventFlags)] = []
+        func post(_ code: CGKeyCode, _ down: Bool, _ eventFlags: CGEventFlags, modifier: Bool) throws {
+            if down {
+                try checkAction()
+                guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { try fail("foreground_changed", "The app left the foreground during input. Held modifiers are being released; observe before another action.") }
+            }
             guard let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { try fail("event_creation_failed", "Could not construct keyboard event") }
-            event.flags = flags
+            event.flags = eventFlags
             if modifier { event.type = .flagsChanged }
             event.post(tap: .cgSessionEventTap)
         }
         // Press and release modifiers like a keyboard; a key event that only carries a modifier flag
         // leaves that modifier latched in the session's state. Release even after a failure.
-        defer { for (code, flag) in held.reversed() where flags.contains(flag) { flags.remove(flag); try? post(code, false, modifier: true) } }
-        for (code, flag) in held { flags.insert(flag); try post(code, true, modifier: true) }
-        try post(code, true, modifier: false)
-        try post(code, false, modifier: false)
+        defer { for (code, flag) in pressed.reversed() { flags.remove(flag); try? post(code, false, flags, modifier: true) } }
+        for (code, flag) in held {
+            let nextFlags = flags.union(flag)
+            try post(code, true, nextFlags, modifier: true)
+            flags = nextFlags; pressed.append((code, flag))
+        }
+        try post(code, true, flags, modifier: false)
+        defer { try? post(code, false, flags, modifier: false) }
     }
     func refuseSecureFocus(_ pid: pid_t) throws {
         let root = AXUIElementCreateApplication(pid)
@@ -596,6 +617,7 @@ final class Worker {
         }
     }
     func mouse(_ point: CGPoint, type: CGEventType, button: CGMouseButton, count: Int, pid: pid_t, flags: CGEventFlags = []) throws {
+        if ![CGEventType.leftMouseUp, .rightMouseUp, .otherMouseUp].contains(type) { try checkAction() }
         let windows = windowInfo(pid, cached: true)
         let window = windows.first { row in
             guard let bounds = row["bounds"] as? [String: Any], let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { return false }
@@ -649,6 +671,7 @@ final class Worker {
         defer { dlclose(handle) }
         guard let symbol = dlsym(handle, "CGEventSetWindowLocation") else { try fail("window_routing_unavailable", "macOS does not expose window-local event routing") }
         unsafeBitCast(symbol, to: SetWindowLocation.self)(event, windowLocal(point, bounds: rect, pid: pid))
+        try checkAction()
         event.postToPid(pid)
     }
     func withActionLock<T>(_ body: () throws -> T) throws -> T {
@@ -661,9 +684,17 @@ final class Worker {
         defer { flock(fd, LOCK_UN) }
         return try body()
     }
+    func checkAction() throws {
+        try feedback.check()
+        if isCancelled() { try fail("cancelled", "The client disconnected during input; held keys/buttons are being released") }
+        if let state = actingSnapshot { try interventions.check(pid: state.pid, owner: sessionID, token: state.interventionToken) }
+    }
     func act(_ input: [String: Any]) throws -> [String: Any] {
         return try withActionLock {
             let state = try validSnapshot(input)
+            actingSnapshot = state
+            defer { actingSnapshot = nil }
+            try checkAction()
             let operation = try string(input, "operation")
             let duration = input["durationMs"] as? Double ?? 0
             guard duration.isFinite, duration >= 0, duration <= 120000 else { try fail("invalid_duration", "durationMs must be between 0 and 120000") }
@@ -679,7 +710,7 @@ final class Worker {
                 try feedback.move(to: location, above: windowInfo(state.pid, cached: true).first?["windowId"] as? Int)
                 if operation == "click" { try feedback.press() }
             }
-            try feedback.check()
+            try checkAction()
             let needsEvents = ["type_text", "press_key", "paste", "scroll", "drag"].contains(operation) || (operation == "click" && !axClick)
             let wasBackground = NSWorkspace.shared.frontmostApplication?.processIdentifier != state.pid
             let background = input["delivery"] as? String == "background"
@@ -695,12 +726,14 @@ final class Worker {
             }
             // Any attempted mutation consumes the observation, including an uncertain AX error.
             defer { snapshots.removeValue(forKey: state.id) }
+            try checkAction()
             switch operation {
             case "click", "secondary_action":
                 if operation == "secondary_action" || axClick {
                     let element = try target(input, state)
                     let action = operation == "click" ? kAXPressAction : try string(input, "action")
                     guard actions(element).contains(action) else { try fail("unsupported_action", "Element does not expose \(action); use an observed coordinate if appropriate") }
+                    try checkAction()
                     try axCheck(AXUIElementPerformAction(element, action as CFString), action)
                 } else {
                     let location: CGPoint
@@ -722,6 +755,7 @@ final class Worker {
                 let element = try target(input, state)
                 guard !secure(element) else { try fail("secure_field", "Secure values cannot be set through this tool") }
                 guard let text = input["text"] as? String else { try fail("invalid_input", "text must be a string") }
+                try checkAction()
                 try axCheck(AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, text as CFString), "set value")
             case "select_text":
                 let element = try target(input, state)
@@ -739,6 +773,7 @@ final class Worker {
                 if input["selection"] as? String == "cursor_before" { selection.length = 0 }
                 if input["selection"] as? String == "cursor_after" { selection.location += selection.length; selection.length = 0 }
                 guard let value = AXValueCreate(.cfRange, &selection) else { try fail("range_failed", "Cannot construct selection") }
+                try checkAction()
                 try axCheck(AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, value), "select text")
             case "type_text":
                 try typeText(string(input, "text"), pid: state.pid, foreground: !wasBackground)
@@ -827,7 +862,7 @@ final class Worker {
         case "observe": return try observe(input)
         case "act": return try act(input)
         case "screenshot": return try screenshot(input)
-        case "feedback": return feedback.state().merging(["capturedWindows": captures.count]) { _, new in new }
+        case "feedback": return feedback.state().merging(["capturedWindows": captures.count, "interventionMonitors": interventions.status(owner: sessionID)]) { _, new in new }
         case "browser_activity":
             let name = input["name"] as? String ?? "Browser"
             try feedback.begin(app:name,operation:"browser",session:sessionID,pid:Int32(input["app"] as? String ?? ""),taskId:input["taskId"] as? String)
@@ -840,6 +875,9 @@ final class Worker {
             return ["accessibility": AXIsProcessTrusted(), "screenRecording": CGPreflightScreenCaptureAccess(), "screenCapture": ScreenCaptureConsent.shared.json, "setupWindowShown": true]
         case "activate_app":
             let app = try resolve(string(input, "app"))
+            try requireAX()
+            let inputRead = interventions.begin(app, owner: sessionID)
+            try interventions.check(pid: app.processIdentifier, owner: sessionID, token: inputRead.token)
             try feedback.begin(app: app.localizedName ?? "App", operation: "activating", session: sessionID, pid: app.processIdentifier)
             defer { feedback.finish() }
             snapshots = snapshots.filter { $0.value.pid != app.processIdentifier }

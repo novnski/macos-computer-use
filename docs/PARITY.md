@@ -171,8 +171,13 @@ Verification:
   draining, named output replacement, distinct evaluator/service PIDs and proof that
   reset terminates both old children before starting a fresh evaluator.
 
-Remaining limits from the full audit include physical-user-intervention/requery
-semantics, paired native state/image coherence, native pasteboard-read acknowledgement,
+The independent native intervention/requery state machine is now implemented and
+verified with OS-delivered external-process input; see
+[F-INTERVENTION](research-map/FOLLOWUPS.md#f-intervention-app-scoped-input-interruption-and-explicit-recovery).
+Physical hardware validation and exact reference timing remain unverified.
+
+Remaining limits from the full audit include paired native state/image coherence,
+native pasteboard-read acknowledgement,
 custom reference REPL lexical semantics, provider-dependent content exports and
 browser-native download/file-chooser validation. The reference's host approval,
 lock-screen, optional audio, IAB/MCP Apps and adjacent Calendar/Messages/Skysight

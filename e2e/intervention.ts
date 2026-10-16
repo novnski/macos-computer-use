@@ -1,0 +1,309 @@
+// Repeat: bun run build && bun run e2e && bun e2e/intervention.ts
+// The standard native suite builds the included fixture first.
+// Requires the signed worker's Accessibility grant. Uses only two included fixture instances.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { NativeApp } from "../src/cua.js";
+
+const root = resolve(import.meta.dir, "..");
+const dir = resolve(root, `artifacts/intervention-${Date.now()}`);
+await mkdir(dir, { recursive: true });
+process.env.DESKTOP_USE_APP_PATH = resolve(
+  root,
+  "build/Desktop Use Worker.app",
+);
+process.env.DESKTOP_USE_SOCKET_PATH = resolve(
+  root,
+  `build/i-${process.pid}.sock`,
+);
+process.env.DESKTOP_USE_WORKER_MODE = "daemon";
+const { NativeWorker, NativeError } = await import("../src/native.js");
+const workers = [new NativeWorker(), new NativeWorker(), new NativeWorker()];
+const [a, b, c] = workers as [
+  InstanceType<typeof NativeWorker>,
+  InstanceType<typeof NativeWorker>,
+  InstanceType<typeof NativeWorker>,
+];
+const records: { step: string; value?: unknown }[] = [];
+const record = (step: string, value?: unknown) => records.push({ step, value });
+const fixtureApp = resolve(root, "build/Desktop Use Fixture.app");
+const pids: number[] = [];
+const injector = resolve(dir, "external-input");
+execFileSync("xcrun", ["swiftc", "e2e/ExternalInput.swift", "-o", injector], {
+  cwd: root,
+  stdio: "pipe",
+});
+type State = {
+  pid: number;
+  clicks: number;
+  events: { type: number; key?: number; flags?: number }[];
+};
+type Observation = {
+  observationId: string;
+  elements: { elementId: string; role: string; title: string }[];
+  windows: {
+    bounds: { X: number; Y: number; Width: number; Height: number };
+  }[];
+  intervention: {
+    available: boolean;
+    generation: string;
+    requiresRequery: boolean;
+    quietRemainingMs: number;
+    lastSource: string;
+  };
+};
+const state = async (index = 0): Promise<State> =>
+  JSON.parse(await readFile(resolve(dir, `fixture-${index}.json`), "utf8"));
+async function until<T>(
+  read: () => Promise<T>,
+  matches: (value: T) => boolean,
+) {
+  const end = Date.now() + 5000;
+  while (true) {
+    const value = await read();
+    if (matches(value)) return value;
+    assert.ok(Date.now() < end, JSON.stringify(value));
+    await Bun.sleep(30);
+  }
+}
+const observe = async (worker = a, index = 0) =>
+  (await worker.request("observe", {
+    app: String(pids[index]),
+  })) as unknown as Observation;
+const click = (worker: typeof a, snapshot: Observation) => {
+  const button = snapshot.elements.find(
+    (element) => element.role === "AXButton" && element.title === "Increment",
+  );
+  assert.ok(button, JSON.stringify(snapshot.elements));
+  return worker.request("act", {
+    observationId: snapshot.observationId,
+    operation: "click",
+    elementId: button.elementId,
+    delivery: "background",
+  });
+};
+async function refuses(promise: Promise<unknown>, code: string) {
+  await assert.rejects(promise, (error) => {
+    assert.ok(error instanceof NativeError);
+    assert.equal(error.code, code);
+    record(code, error.message);
+    return true;
+  });
+}
+let passed = false;
+try {
+  for (let i = 0; i < 2; i++) {
+    execFileSync("open", [
+      "-g",
+      "-n",
+      fixtureApp,
+      "--args",
+      resolve(dir, `fixture-${i}.json`),
+    ]);
+    const fixture = await until(
+      () => state(i).catch(() => ({ pid: 0, clicks: 0, events: [] })),
+      (value) => value.pid > 0,
+    );
+    pids.push(fixture.pid);
+  }
+  const before = await a.request("permissions");
+  assert.equal(before.accessibility, true);
+  record("worker and fixture processes", {
+    worker: before.pid,
+    fixtures: pids,
+    buildId: before.buildId,
+    bundlePath: before.bundlePath,
+  });
+  const app = new NativeApp(
+    String(pids[0]),
+    (method, args) => a.request(method, args),
+    () => {},
+  );
+  await app.getAXState({ emit: false });
+  let first = await observe();
+  record("initial input monitor", first.intervention);
+  assert.equal(first.intervention.available, true);
+  const initialGeneration = first.intervention.generation;
+  await a.request("act", {
+    observationId: first.observationId,
+    operation: "press_key",
+    key: "shift",
+    durationMs: 60,
+    delivery: "background",
+  });
+  first = await observe();
+  assert.equal(
+    first.intervention.generation,
+    initialGeneration,
+    "own input must not interrupt",
+  );
+  let second = await observe(b);
+  const other = await observe(c, 1);
+  record("own synthetic input ignored", first.intervention);
+
+  const started = Date.now();
+  const pending = a
+    .request("act", {
+      observationId: first.observationId,
+      operation: "press_key",
+      key: "shift",
+      durationMs: 5000,
+      delivery: "background",
+    })
+    .then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+  await until(state, (value) => {
+    const last = value.events.filter((event) => event.key === 56).at(-1);
+    return Boolean(last && (last.flags ?? 0) & 131072);
+  });
+  execFileSync(injector, [String(pids[0])]);
+  const interrupted = await pending;
+  assert.ok(interrupted instanceof NativeError);
+  assert.equal(interrupted.code, "user_interaction_active");
+  assert.ok(Date.now() - started < 3000, "5-second hold must stop promptly");
+  const released = await until(state, (value) => {
+    const last = value.events.filter((event) => event.key === 56).at(-1);
+    return Boolean(last && !((last.flags ?? 0) & 131072));
+  });
+  record("external input cancels held Shift and releases it", {
+    elapsedMs: Date.now() - started,
+    error: interrupted.code,
+    events: released.events,
+  });
+  await refuses(click(b, second), "user_interaction_active");
+  second = await observe(b);
+  assert.equal(
+    second.intervention.requiresRequery,
+    true,
+    "read during quiet period cannot acknowledge",
+  );
+  assert.equal(second.intervention.lastSource, "external_process");
+  await click(c, other);
+  await until(
+    () => state(1),
+    (value) => value.clicks === 1,
+  );
+  record("unrelated app remains actionable during intervention");
+  await Bun.sleep(850);
+  await refuses(click(b, second), "user_intervention_requires_observation");
+  await refuses(
+    app.pressKey("shift"),
+    "user_intervention_requires_observation",
+  );
+  await refuses(
+    a.request("activate_app", { app: String(pids[0]) }),
+    "user_intervention_requires_observation",
+  );
+  await app.getAXState({ emit: false });
+  await app.pressKey("shift", { durationMs: 30 });
+  record(
+    "explicit state read recovers one owner; action refresh cannot recover",
+  );
+  await refuses(click(b, second), "user_intervention_requires_observation");
+  second = await observe(b);
+  assert.equal(second.intervention.requiresRequery, false);
+  await click(b, second);
+  await until(state, (value) => value.clicks === 1);
+  record("second owner must independently requery", second.intervention);
+
+  // Input in the other app must not change this app's generation.
+  first = await observe();
+  execFileSync(injector, [String(pids[1])]);
+  await click(a, first);
+  await until(state, (value) => value.clicks === 2);
+  record("other app input does not invalidate this app");
+  first = await observe();
+  const mousePath = resolve(dir, "fixture-0.json.mouse.jsonl");
+  const mouseEvents = async () =>
+    (await readFile(mousePath, "utf8").catch(() => ""))
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as { type: number });
+  const oldMouseCount = (await mouseEvents()).length;
+  const bounds = first.windows[0]?.bounds;
+  assert.ok(bounds);
+  const heldMouse = a
+    .request("act", {
+      observationId: first.observationId,
+      operation: "click",
+      delivery: "background",
+      x: bounds.X + bounds.Width - 25,
+      y: bounds.Y + bounds.Height - 25,
+      durationMs: 5000,
+    })
+    .then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+  await until(
+    mouseEvents,
+    (events) => events.length > oldMouseCount && events.at(-1)?.type === 1,
+  );
+  execFileSync(injector, [String(pids[0])]);
+  const mouseError = await heldMouse;
+  assert.ok(mouseError instanceof NativeError);
+  assert.equal(mouseError.code, "user_interaction_active");
+  const releasedMouse = await until(
+    mouseEvents,
+    (events) => events.length > oldMouseCount && events.at(-1)?.type === 2,
+  );
+  record(
+    "interrupted mouse hold releases its button",
+    releasedMouse.slice(oldMouseCount),
+  );
+  await Bun.sleep(850);
+  for (const worker of workers) {
+    await worker.request("turn_ended");
+    assert.deepEqual(
+      (await worker.request("feedback")).interventionMonitors,
+      [],
+    );
+  }
+  record("all session monitors released");
+  first = await observe();
+  assert.equal(first.intervention.available, true);
+  assert.notEqual(first.intervention.generation, initialGeneration);
+  await click(a, first);
+  await until(state, (value) => value.clicks === 3);
+  record("new session reacquires a fresh monitor");
+  const after = await a.request("permissions");
+  assert.deepEqual(after.hardwarePointer, before.hardwarePointer);
+  assert.equal(after.frontmostPid, before.frontmostPid);
+  assert.equal(after.modifierFlags, before.modifierFlags);
+  record("hardware pointer, frontmost app and modifier state preserved");
+  passed = true;
+} finally {
+  for (const worker of workers)
+    await worker.request("turn_ended").catch(() => {});
+  for (const pid of pids) {
+    const command = execFileSync("ps", ["-p", String(pid), "-o", "command="], {
+      encoding: "utf8",
+    });
+    if (command.includes(fixtureApp) && command.includes(dir))
+      process.kill(pid, "SIGTERM");
+  }
+  await a
+    .request("shutdown_if_idle")
+    .catch((error) => record("shutdown", String(error)));
+  for (const worker of workers) worker.close();
+  await writeFile(
+    resolve(dir, "result.json"),
+    JSON.stringify(
+      {
+        passed,
+        evidence:
+          "Real OS-delivered input from a separate process; physical hardware not exercised",
+        records,
+      },
+      null,
+      2,
+    ),
+  );
+  console.log(
+    JSON.stringify({ passed, artifact: resolve(dir, "result.json") }),
+  );
+}

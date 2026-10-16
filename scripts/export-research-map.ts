@@ -164,7 +164,7 @@ function hint(label: string) {
   if (/Screenshot|ScreenCapture|Skyshot|CaptureSession/i.test(label))
     return "native/Capture.swift;native/Worker.swift";
   if (/UserInterven|Intervention/i.test(label))
-    return "GAP: physical intervention state machine";
+    return "native/Intervention.swift;native/Worker.swift;src/cua.ts (independent state machine; see FOLLOWUPS.md)";
   if (
     /AppInstance|AppController|SerialExecutor|endByUserRequest|deactivate/i.test(
       label,

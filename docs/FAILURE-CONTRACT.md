@@ -17,6 +17,25 @@
 - MCP shutdown: dispose the owned session and close its connection; do not terminate a shared native daemon or other agents' processes.
 - Native E2E permission refusal: save a blocked result, never label it a passing UI test.
 
+## Native intervention cases (planned before implementation)
+
+The initial plan and failure inventory are retained in
+`artifacts/parity-gaps-20261016/PLAN.md`.
+
+- External target input must stop an in-flight primitive and release held input.
+- Own synthetic events and other apps' events must not interrupt the target.
+- Each owner needs an explicit state read after 750 ms without target input; elapsed
+  time, an early read, an automatic action refresh, or another owner's read cannot
+  authorize its old observation.
+- Input during observation invalidates that read; monitor replacement/PID reuse
+  invalidates every old token. An unavailable monitor blocks further input and
+  reports that an in-flight mutation may already have partially completed.
+- Event callbacks pass the original event through unchanged and retain no key text.
+- Stop, turn end and client disposal release owned taps and stale observations;
+  ending one owner must preserve another owner's monitor.
+- OS-delivered external-process tests are labelled separately from physical
+  keyboard/mouse evidence. No private test callback may stand in for delivered input.
+
 E2E scenarios: MCP initialize/discover; permissions; running-app inventory; fixture
 observation; AX button click and readback; stale-reference refusal; text replacement
 and readback; keyboard insertion and readback; invalid app/target refusal; native

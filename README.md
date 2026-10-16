@@ -111,6 +111,15 @@ making the app play the alert sound. Formatted (`md`/`html`) paste needs the app
 front (`app.activate()`); in the background it fails with
 `rich_paste_requires_foreground`. Secure fields are never written.
 
+Using a controlled native app interrupts its current input and invalidates that
+session's observations. Wait for 750 ms without further input in that app, then
+explicitly call `getAXState`, `getScreenshot`, or `desktop_observe` before deciding
+on the next action. Automatic action refreshes and another session's read cannot
+clear your session's interruption. Held keys/buttons are released; other apps stay
+usable. The app-scoped monitor uses the existing Accessibility grant, passes every
+event through unchanged, and retains only event type/source metadata. If it cannot
+run, native input fails closed with `intervention_monitor_unavailable`.
+
 Call `turn_ended` when the task finishes. MCP does not define a universal agent
 turn-end event: this explicit signal or client shutdown releases task feedback,
 captures and temporary browser tabs. Existing tabs and marked deliverables stay
@@ -140,6 +149,7 @@ bun run check
 bun run e2e:runtime
 bun run e2e
 bun run e2e:native
+bun e2e/intervention.ts
 bun e2e/gateway.ts
 bun e2e/executor.ts
 bun run e2e:browser
