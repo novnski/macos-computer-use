@@ -805,18 +805,23 @@ class BrowserTab {
       returnByValue: true,
     });
     try {
-      const handle = await page.evaluateHandle((key) => {
-        const root = globalThis as unknown as Record<string, unknown>;
-        const value = root[key];
-        delete root[key];
-        return value;
-      }, key);
-      const element = handle.asElement();
-      if (!element) {
-        await handle.dispose();
-        throw new Error("AX node is not an element");
+      // The node lives in its own frame's realm (refs can name same-process iframe content):
+      // only that frame sees the key. The main frame is tried first.
+      const main = page.mainFrame();
+      for (const frame of [main, ...page.frames().filter((f) => f !== main)]) {
+        const handle = await frame
+          .evaluateHandle((key) => {
+            const root = globalThis as unknown as Record<string, unknown>;
+            const value = root[key];
+            delete root[key];
+            return value;
+          }, key)
+          .catch(() => undefined);
+        const element = handle?.asElement();
+        if (element) return element as ElementHandle<HTMLElement>;
+        await handle?.dispose();
       }
-      return element as ElementHandle<HTMLElement>;
+      throw new Error("AX node is not an element");
     } finally {
       await cdp.send("Runtime.releaseObject", {
         objectId: object.objectId,
