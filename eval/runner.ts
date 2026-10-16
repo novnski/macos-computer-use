@@ -1,0 +1,495 @@
+// Live MacArena runner (docs/features/evaluation.md, "Live MacArena runner"). Runs MacArena tasks
+// through this checkout's MCP server inside fresh clones of a prepared UTM image, with Claude driving
+// our tools, upstream binary grading, resumable progress, cost caps and per-episode artifacts.
+//
+//   bun eval/runner.ts keygen                       create the runner's SSH key (local only)
+//   bun eval/runner.ts preflight                    go/no-go checks for a real run (read-only)
+//   bun eval/runner.ts prepare-base --source <vm> --approved-vm   one-time base image (needs approval)
+//   bun eval/runner.ts run --suite macarena --max-usd 25 --approved [--limit N] [--resume <dir>]
+//       [--suite macarena|macosworld-port|both] [--tasks id,...] [--stop-after N] [--max-steps 15]
+//       [--max-usd-episode 1] [--effort medium] [--exclude-tools a,b] [--delay-scale 1]
+//   bun eval/runner.ts mock [--policy click-increment|never-done] [--episodes N] [--max-usd X]
+//
+// Every command that starts a worker, the fixture or a VM runs through the shared lock:
+//   "$HOME/Library/Application Support/macos-computer-use/e2e-lock.sh" bun eval/runner.ts ...
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import {
+  buildFixture,
+  fixtureBundleId,
+  type RunningFixture,
+  startFixture,
+} from "../e2e/native-fixture.js";
+import {
+  type Budget,
+  type EpisodeResult,
+  type EpisodeTask,
+  type Limits,
+  runEpisode,
+} from "./lib/agent.js";
+import {
+  AnthropicModel,
+  MockModel,
+  type MockPolicy,
+  type ModelClient,
+  prices,
+} from "./lib/models.js";
+import { loadMacArena, type Task } from "./lib/tasks.js";
+import {
+  defaultUtm,
+  execLocal,
+  type Guest,
+  LocalProvider,
+  type Provider,
+  UtmProvider,
+} from "./lib/vm.js";
+
+const root = resolve(import.meta.dir, "..");
+const argv = process.argv.slice(2);
+const command = argv[0];
+function flag(name: string): string | undefined {
+  const index = argv.indexOf(`--${name}`);
+  return index >= 0 ? argv[index + 1] : undefined;
+}
+const number = (name: string, fallback: number) => {
+  const value = Number(flag(name) ?? fallback);
+  if (!Number.isFinite(value) || value < 0)
+    throw new Error(`--${name} must be a non-negative number`);
+  return value;
+};
+
+function git(args: string[]): string {
+  try {
+    return execFileSync("git", ["-C", root, ...args], {
+      encoding: "utf8",
+    }).trim();
+  } catch {
+    return "unknown";
+  }
+}
+async function hostBuild() {
+  const { bundleBuildId } = await import("../src/native.js");
+  return {
+    commit: git(["rev-parse", "HEAD"]),
+    workerBuildId:
+      (await bundleBuildId(
+        resolve(root, "build/macOS Computer Use Worker.app"),
+      )) ?? "none",
+  };
+}
+
+// ---------------------------------------------------------------- progress
+type Progress = { done: Map<string, EpisodeResult>; spentUsd: number };
+async function readProgress(directory: string): Promise<Progress> {
+  const text = await readFile(
+    resolve(directory, "progress.jsonl"),
+    "utf8",
+  ).catch(() => "");
+  const done = new Map<string, EpisodeResult>();
+  let spentUsd = 0;
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    const result = JSON.parse(line) as EpisodeResult;
+    done.set(result.task, result);
+    spentUsd += result.costUsd;
+  }
+  return { done, spentUsd };
+}
+function summaryMarkdown(
+  title: string,
+  plan: Record<string, unknown>,
+  results: EpisodeResult[],
+  stopped?: string,
+) {
+  const scored = results.filter((item) => item.status !== "infrastructure");
+  const passed = scored.filter((item) => item.score > 0).length;
+  const cost = results.reduce((sum, item) => sum + item.costUsd, 0);
+  const lines = [
+    `# ${title}`,
+    "",
+    `- Model: ${plan.model}; limits: ${JSON.stringify(plan.limits)}; run cap $${plan.maxUsd}.`,
+    `- Episodes: ${results.length} of ${(plan.tasks as string[]).length}; scored ${scored.length}; passed ${passed} (${scored.length ? Math.round((passed / scored.length) * 100) : 0} %); spend $${cost.toFixed(4)}${results.some((item) => item.usageEstimated) ? " (estimated: mock usage)" : ""}.`,
+    ...(stopped ? [`- Stopped: ${stopped}`] : []),
+    "",
+    "| Task | Status | Score | Steps | Tool calls (errors) | Input / cache read / cache write / output tokens | Cost USD | Wall s |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- |",
+    ...results.map(
+      (item) =>
+        `| ${item.task} | ${item.status}${item.error ? ` (${item.error.slice(0, 80)})` : ""} | ${item.score} | ${item.steps} | ${item.toolCalls} (${item.toolErrors}) | ${item.usage.input} / ${item.usage.cacheRead} / ${item.usage.cacheWrite} / ${item.usage.output} | ${item.costUsd.toFixed(4)} | ${Math.round(item.wallMs / 100) / 10} |`,
+    ),
+  ];
+  return `${lines.join("\n")}\n`;
+}
+
+/** Runs the plan's unfinished episodes in order, one at a time, appending progress after each. */
+async function execute(options: {
+  directory: string;
+  title: string;
+  provider: Provider;
+  model: ModelClient;
+  tasks: (EpisodeTask & {
+    prepare?: () => Promise<{
+      task: EpisodeTask;
+      cleanup: () => Promise<void>;
+    }>;
+  })[];
+  limits: Limits;
+  maxUsd: number;
+  stopAfter?: number;
+  allowTool?: (name: string) => boolean;
+}) {
+  const { directory, provider, model, limits } = options;
+  await mkdir(directory, { recursive: true });
+  const planPath = resolve(directory, "plan.json");
+  const plan = existsSync(planPath)
+    ? JSON.parse(await readFile(planPath, "utf8"))
+    : {
+        createdAt: new Date().toISOString(),
+        provider: provider.name,
+        model: model.model,
+        client: model.name,
+        limits,
+        maxUsd: options.maxUsd,
+        build: await hostBuild(),
+        tasks: options.tasks.map((task) => task.id),
+      };
+  // Resuming with a wider selection (a pilot, then the suite) extends the recorded plan.
+  const added = options.tasks
+    .map((task) => task.id)
+    .filter((id) => !(plan.tasks as string[]).includes(id));
+  if (added.length) plan.tasks = [...plan.tasks, ...added];
+  if (!existsSync(planPath) || added.length)
+    await writeFile(planPath, JSON.stringify(plan, null, 2));
+  const progress = await readProgress(directory);
+  const budget: Budget = {
+    spentUsd: progress.spentUsd,
+    capUsd: options.maxUsd,
+  };
+  const results: EpisodeResult[] = [...progress.done.values()];
+  let stopped: string | undefined;
+  let ran = 0;
+  for (const planned of options.tasks) {
+    if (progress.done.has(planned.id)) continue;
+    if (options.stopAfter !== undefined && ran >= options.stopAfter) {
+      stopped = `--stop-after ${options.stopAfter}; resume with --resume ${directory}`;
+      break;
+    }
+    if (budget.spentUsd >= budget.capUsd) {
+      stopped = `run cost cap $${budget.capUsd} reached`;
+      break;
+    }
+    let result: EpisodeResult | undefined;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const prepared = planned.prepare
+        ? await planned.prepare()
+        : { task: planned, cleanup: async () => {} };
+      const episodeDir = resolve(
+        directory,
+        "episodes",
+        planned.id,
+        attempt === 1 ? "" : `attempt-${attempt}`,
+      );
+      let guest: Guest | undefined;
+      try {
+        guest = await provider.start(`${planned.id.slice(0, 8)}-${attempt}`);
+        result = await runEpisode({
+          task: prepared.task,
+          guest,
+          model,
+          limits,
+          budget,
+          directory: episodeDir,
+          allowTool: options.allowTool,
+        });
+      } catch (error) {
+        result = {
+          task: planned.id,
+          status: "infrastructure",
+          score: 0,
+          steps: 0,
+          toolCalls: 0,
+          toolErrors: 0,
+          usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+          usageEstimated: false,
+          costUsd: 0,
+          wallMs: 0,
+          model: model.model,
+          error: error instanceof Error ? error.message : String(error),
+          finishedAt: new Date().toISOString(),
+        };
+        await mkdir(episodeDir, { recursive: true });
+        await writeFile(
+          resolve(episodeDir, "summary.json"),
+          JSON.stringify(result, null, 2),
+        );
+      } finally {
+        await guest?.dispose().catch(() => undefined);
+        await prepared.cleanup().catch(() => undefined);
+      }
+      // An environment failure is retried once on a fresh clone; model outcomes never are.
+      if (result.status !== "infrastructure") break;
+    }
+    if (!result) continue;
+    ran++;
+    results.push(result);
+    await appendFile(
+      resolve(directory, "progress.jsonl"),
+      `${JSON.stringify(result)}\n`,
+    );
+    console.log(
+      `${result.task}: ${result.status} score ${result.score} steps ${result.steps} $${result.costUsd.toFixed(4)} (run $${budget.spentUsd.toFixed(4)})`,
+    );
+    if (result.status === "run_cost_cap") {
+      stopped = `run cost cap $${budget.capUsd} reached during ${result.task}`;
+      break;
+    }
+  }
+  await writeFile(
+    resolve(directory, "summary.md"),
+    summaryMarkdown(options.title, plan, results, stopped),
+  );
+  console.log(
+    JSON.stringify({ artifact: directory, episodes: results.length, stopped }),
+  );
+  return { results, stopped };
+}
+
+const defaultLimits = (): Limits => ({
+  maxSteps: number("max-steps", 15),
+  maxToolCalls: number("max-tool-calls", 45),
+  wallMs: number("episode-minutes", 15) * 60000,
+  maxEpisodeUsd: number("max-usd-episode", 1),
+  maxTokens: number("max-tokens", 8000),
+  delayScale: number("delay-scale", 1),
+});
+const stamp = () => new Date().toISOString().replace(/[:.]/g, "-");
+
+// ---------------------------------------------------------------- commands
+if (command === "keygen") {
+  const key = defaultUtm.keyPath;
+  if (existsSync(key)) console.log(`exists: ${key}`);
+  else {
+    await mkdir(resolve(key, ".."), { recursive: true, mode: 0o700 });
+    const result = await execLocal("ssh-keygen", [
+      "-t",
+      "ed25519",
+      "-N",
+      "",
+      "-C",
+      "macos-computer-use-eval",
+      "-f",
+      key,
+    ]);
+    if (result.code !== 0) throw new Error(result.stderr);
+    console.log(
+      `created: ${key} (install it in the base image with ssh-copy-id during prepare-base)`,
+    );
+  }
+} else if (command === "preflight") {
+  const build = await hostBuild();
+  const utm = new UtmProvider({ ...defaultUtm, expectedBuild: build });
+  const checks = await utm.preflight();
+  const sdk = existsSync(resolve(root, "eval/node_modules/@anthropic-ai/sdk"));
+  checks.push({
+    name: "Anthropic SDK",
+    ok: sdk,
+    detail: sdk
+      ? "eval/node_modules/@anthropic-ai/sdk"
+      : "run: bun install --cwd eval",
+  });
+  const credentials = Boolean(
+    process.env.ANTHROPIC_API_KEY ||
+      process.env.ANTHROPIC_AUTH_TOKEN ||
+      process.env.ANTHROPIC_PROFILE,
+  );
+  checks.push({
+    name: "API credentials",
+    ok: credentials,
+    detail: credentials
+      ? "set in the environment"
+      : "export ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN / ANTHROPIC_PROFILE)",
+  });
+  const tasks = await loadMacArena(resolve(root, "eval/vendor/MacArena")).catch(
+    () => [] as Task[],
+  );
+  checks.push({
+    name: "MacArena tasks",
+    ok: tasks.length > 0,
+    detail: `${tasks.length} task files in eval/vendor/MacArena`,
+  });
+  for (const check of checks)
+    console.log(
+      `${check.ok ? "GO   " : "NO-GO"} ${check.name}: ${check.detail}`,
+    );
+  console.log(
+    checks.every((check) => check.ok)
+      ? "\nAll checks pass."
+      : "\nNot ready: fix the NO-GO items above.",
+  );
+  process.exitCode = checks.every((check) => check.ok) ? 0 : 1;
+} else if (command === "prepare-base") {
+  if (!argv.includes("--approved-vm")) {
+    console.error(
+      "Refused: prepare-base clones and starts a UTM VM. Pass --approved-vm once the user has approved it.",
+    );
+    process.exit(2);
+  }
+  const source = flag("source");
+  if (!source)
+    throw new Error("--source <imported MacArena UTM VM name> is required");
+  const utm = new UtmProvider();
+  await utm.prepareBase(source, root, await hostBuild(), (line) =>
+    console.log(line),
+  );
+} else if (command === "run") {
+  if (!argv.includes("--approved")) {
+    console.error(
+      "Refused: a real run starts UTM VMs and spends model credits. Pass --approved once the user has approved it.",
+    );
+    process.exit(2);
+  }
+  const maxUsd = Number(flag("max-usd"));
+  if (!Number.isFinite(maxUsd) || maxUsd <= 0)
+    throw new Error("--max-usd <dollars> is required");
+  const modelId = flag("model") ?? "claude-sonnet-5-5";
+  if (!prices[modelId]) throw new Error(`unknown model ${modelId}`);
+  const build = await hostBuild();
+  const utm = new UtmProvider({ ...defaultUtm, expectedBuild: build });
+  const checks = await utm.preflight();
+  const blocking = checks.filter(
+    (check) => !check.ok && check.name !== "leftover episode clones",
+  );
+  if (blocking.length) {
+    for (const check of blocking)
+      console.error(`NO-GO ${check.name}: ${check.detail}`);
+    process.exit(1);
+  }
+  const removed = await utm.removeLeftovers();
+  if (removed.length)
+    console.log(`removed leftover clones: ${removed.join(", ")}`);
+  const suite = flag("suite") ?? "macarena";
+  const families =
+    suite === "both"
+      ? ["macarena", "macosworld"]
+      : suite === "macosworld-port"
+        ? ["macosworld"]
+        : ["macarena"];
+  const only = flag("tasks")?.split(",");
+  const all = (
+    await loadMacArena(resolve(root, "eval/vendor/MacArena"))
+  ).filter(
+    (task) =>
+      families.includes(task.family) &&
+      task.evaluator === "shell_commands" &&
+      task.problems.length === 0,
+  );
+  const selected = all
+    .filter((task) => !only || only.includes(task.id))
+    .slice(0, flag("limit") ? Number(flag("limit")) : undefined);
+  const tasks: EpisodeTask[] = selected.map((task) => ({
+    id: task.id,
+    instruction: task.instruction,
+    preCommand: task.preCommand,
+    graders: task.graders,
+    delays: task.delays,
+  }));
+  await execute({
+    directory: flag("resume")
+      ? resolve(flag("resume") as string)
+      : resolve(root, `artifacts/macarena-run-${stamp()}`),
+    title: `MacArena run (${suite})`,
+    provider: utm,
+    model: new AnthropicModel({
+      model: modelId,
+      effort: (flag("effort") ?? "medium") as "medium",
+    }),
+    tasks,
+    limits: defaultLimits(),
+    maxUsd,
+    stopAfter: flag("stop-after") ? Number(flag("stop-after")) : undefined,
+    allowTool: (name) =>
+      !(flag("exclude-tools")?.split(",") ?? []).includes(name),
+  });
+} else if (command === "mock") {
+  // Local fixture episodes with a scripted model: exercises the loop, grading, caps, progress and
+  // artifacts without a VM, a download or model spend.
+  const { stageTestWorker } = await import("../e2e/test-worker.js");
+  const appPath = await stageTestWorker(root);
+  const fixtureApp = await buildFixture(root);
+  const policy = (flag("policy") ?? "click-increment") as MockPolicy;
+  const episodes = number("episodes", 1);
+  const directory = flag("resume")
+    ? resolve(flag("resume") as string)
+    : resolve(root, `artifacts/runner-mock-${stamp()}`);
+  const tasks = Array.from({ length: episodes }, (_, index) => {
+    const id = `fixture-click-3-${policy}-${index + 1}`;
+    let fixture: RunningFixture | undefined;
+    const base: EpisodeTask = {
+      id,
+      instruction: `In the macOS app "macOS Computer Use Fixture" (${fixtureBundleId}), click its Increment button exactly 3 times.`,
+      graders: [],
+      delays: {},
+    };
+    return {
+      ...base,
+      prepare: async () => {
+        const stateDir = resolve(directory, "episodes", id, "fixture");
+        fixture = await startFixture(fixtureApp, stateDir);
+        const pid = fixture.pid;
+        return {
+          task: {
+            ...base,
+            instruction: `${base.instruction} Its process ID is ${pid}.`,
+            // Our own fixture grader (local only): the fixture's state file shows 3 clicks.
+            graders: [
+              {
+                command: `grep -q '"clicks":3,' ${JSON.stringify(fixture.statePath)} && echo True || echo False`,
+                score: 100,
+              },
+            ],
+            setup: async () => {
+              const ready = await fixture?.until(
+                (state) => typeof state.pid === "number",
+                10000,
+              );
+              if (!ready) throw new Error("fixture did not start");
+            },
+          },
+          cleanup: async () => {
+            fixture?.app.kill();
+            if (fixture) await fixture.app.exited;
+          },
+        };
+      },
+    };
+  });
+  // The mock model targets the current episode's fixture by bundle ID (one fixture at a time).
+  const model = new MockModel(policy, fixtureBundleId);
+  const limits = {
+    ...defaultLimits(),
+    maxSteps: number("max-steps", policy === "never-done" ? 5 : 15),
+    delayScale: 0,
+  };
+  const outcome = await execute({
+    directory,
+    title: `Runner mock episodes (${policy})`,
+    provider: new LocalProvider(root, appPath),
+    model,
+    tasks,
+    limits,
+    maxUsd: number("max-usd", 0.5),
+    stopAfter: flag("stop-after") ? Number(flag("stop-after")) : undefined,
+  });
+  process.exitCode = outcome.results.every(
+    (item) => item.status !== "infrastructure",
+  )
+    ? 0
+    : 1;
+} else {
+  console.error(
+    "usage: bun eval/runner.ts keygen|preflight|prepare-base|run|mock (see the header)",
+  );
+  process.exitCode = 2;
+}

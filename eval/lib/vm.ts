@@ -1,0 +1,588 @@
+// Task environments for the live runner (docs/features/evaluation.md, "Live MacArena runner").
+// UtmProvider runs each episode in a fresh APFS clone of a prepared MacArena UTM image and talks to
+// it over SSH with a dedicated key; LocalProvider exists only for the mock episode and runs the
+// built-in fixture tasks on this Mac. Nothing here stops, clones or deletes a Tart VM.
+import { execFile, spawn } from "node:child_process";
+import { existsSync, realpathSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { resolve } from "node:path";
+import { promisify } from "node:util";
+
+const run = promisify(execFile);
+
+export type Exec = { code: number; stdout: string; stderr: string; ms: number };
+export type Check = { name: string; ok: boolean; detail: string };
+export type McpCommand = {
+  command: string;
+  args: string[];
+  env?: Record<string, string>;
+};
+export interface Guest {
+  id: string;
+  /** Runs a shell command in the task environment. */
+  exec(command: string, timeoutMs?: number): Promise<Exec>;
+  /** Starts this checkout's MCP server inside the environment, speaking stdio. */
+  mcp: McpCommand;
+  dispose(): Promise<void>;
+}
+export interface Provider {
+  name: "utm" | "local";
+  preflight(): Promise<Check[]>;
+  start(episode: string): Promise<Guest>;
+}
+
+/** Runs a local command with a deadline; never throws for a non-zero exit. */
+export function execLocal(
+  command: string,
+  args: string[],
+  options: {
+    timeoutMs?: number;
+    env?: Record<string, string>;
+    cwd?: string;
+    input?: string;
+  } = {},
+): Promise<Exec> {
+  return new Promise((resolvePromise) => {
+    const started = Date.now();
+    const child = spawn(command, args, {
+      cwd: options.cwd,
+      env: { ...process.env, ...options.env },
+      stdio: [options.input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout?.on("data", (chunk) => {
+      stdout += chunk;
+    });
+    child.stderr?.on("data", (chunk) => {
+      stderr += chunk;
+    });
+    if (options.input !== undefined) child.stdin?.end(options.input);
+    const timer = setTimeout(
+      () => child.kill("SIGKILL"),
+      options.timeoutMs ?? 60000,
+    );
+    child.on("error", (error) => {
+      stderr += String(error);
+    });
+    child.on("close", (code, signal) => {
+      clearTimeout(timer);
+      resolvePromise({
+        code: code ?? (signal ? 128 : 1),
+        stdout,
+        stderr:
+          signal === "SIGKILL" ? `${stderr}\n[killed after timeout]` : stderr,
+        ms: Date.now() - started,
+      });
+    });
+  });
+}
+
+const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+export const runnerState = resolve(
+  homedir(),
+  "Library/Application Support/macos-computer-use/eval",
+);
+
+// ---------------------------------------------------------------- UTM
+export type UtmOptions = {
+  /** Prepared clone source (our worker staged and granted, foreground policy always). */
+  base: string;
+  user: string;
+  keyPath: string;
+  /** Where this checkout's server, worker and Node runtime live in the guest. */
+  guestRoot: string;
+  readyTimeoutMs: number;
+  /** Host build that episodes must match (see BASE.json written by prepareBase). */
+  expectedBuild?: { commit: string; workerBuildId: string };
+};
+export const defaultUtm: UtmOptions = {
+  base: "macarena-mcu-base",
+  user: "admin",
+  keyPath: resolve(runnerState, "ssh/id_ed25519"),
+  guestRoot: "/Users/admin/mcu",
+  readyTimeoutMs: 240000,
+};
+export const episodePrefix = "mcu-ep-";
+
+function utmctlPath(): string | undefined {
+  for (const candidate of [
+    "/Applications/UTM.app/Contents/MacOS/utmctl",
+    "/opt/homebrew/bin/utmctl",
+    "/usr/local/bin/utmctl",
+  ])
+    if (existsSync(candidate)) return candidate;
+  return undefined;
+}
+
+export class UtmProvider implements Provider {
+  readonly name = "utm" as const;
+  constructor(private readonly options: UtmOptions = defaultUtm) {}
+
+  private async utmctl(args: string[], timeoutMs = 120000): Promise<Exec> {
+    const binary = utmctlPath();
+    if (!binary)
+      throw new Error(
+        "utmctl not found; install UTM (brew install --cask utm)",
+      );
+    return execLocal(binary, args, { timeoutMs });
+  }
+  private sshArgs(ip: string): string[] {
+    return [
+      "-i",
+      this.options.keyPath,
+      "-o",
+      "BatchMode=yes",
+      "-o",
+      "StrictHostKeyChecking=no",
+      "-o",
+      "UserKnownHostsFile=/dev/null",
+      "-o",
+      "LogLevel=ERROR",
+      "-o",
+      "ConnectTimeout=5",
+      "-o",
+      "ServerAliveInterval=15",
+      `${this.options.user}@${ip}`,
+    ];
+  }
+  async listVms(): Promise<{ name: string; state: string }[]> {
+    const listing = await this.utmctl(["list"]);
+    // "UUID  Status  Name" rows.
+    return listing.stdout
+      .split("\n")
+      .slice(1)
+      .map((line) => line.trim().split(/\s+/))
+      .filter((parts) => parts.length >= 3)
+      .map((parts) => ({ state: parts[1], name: parts.slice(2).join(" ") }));
+  }
+  /** Running macOS guests across Tart and UTM (Virtualization.framework allows two). */
+  async runningMacGuests(): Promise<{ tart: string[]; utm: string[] }> {
+    const tart = await execLocal("tart", ["list", "--format", "json"], {
+      timeoutMs: 20000,
+    });
+    let tartRunning: string[] = [];
+    try {
+      tartRunning = (
+        JSON.parse(tart.stdout || "[]") as {
+          Name: string;
+          State: string;
+          Running?: boolean;
+        }[]
+      )
+        .filter((vm) => vm.State === "running" || vm.Running === true)
+        .map((vm) => vm.Name);
+    } catch {
+      tartRunning = [];
+    }
+    const utm = utmctlPath()
+      ? (await this.listVms())
+          .filter((vm) => vm.state === "started")
+          .map((vm) => vm.name)
+      : [];
+    return { tart: tartRunning, utm };
+  }
+  async preflight(): Promise<Check[]> {
+    const checks: Check[] = [];
+    const binary = utmctlPath();
+    checks.push({
+      name: "utmctl",
+      ok: Boolean(binary),
+      detail: binary ?? "install UTM: brew install --cask utm",
+    });
+    checks.push({
+      name: "ssh key",
+      ok: existsSync(this.options.keyPath),
+      detail: existsSync(this.options.keyPath)
+        ? this.options.keyPath
+        : `run: bun eval/runner.ts keygen (creates ${this.options.keyPath})`,
+    });
+    if (binary) {
+      const vms = await this.listVms();
+      const base = vms.find((vm) => vm.name === this.options.base);
+      checks.push({
+        name: "prepared base image",
+        ok: Boolean(base) && base?.state !== "started",
+        detail: base
+          ? `${this.options.base} (${base.state})`
+          : `missing; run: bun eval/runner.ts prepare-base --source <imported MacArena VM>`,
+      });
+      const leftovers = vms
+        .filter((vm) => vm.name.startsWith(episodePrefix))
+        .map((vm) => vm.name);
+      checks.push({
+        name: "leftover episode clones",
+        ok: leftovers.length === 0,
+        detail: leftovers.length
+          ? `${leftovers.join(", ")} (removed by the next run)`
+          : "none",
+      });
+    }
+    const guests = await this.runningMacGuests();
+    const running = guests.tart.length + guests.utm.length;
+    checks.push({
+      name: "macOS guest capacity",
+      ok: running < 2,
+      detail: `${running} running (Tart: ${guests.tart.join(", ") || "none"}; UTM: ${guests.utm.join(", ") || "none"}); an episode needs one free slot. Stop a Tart VM yourself if needed; the runner never does.`,
+    });
+    const df = await execLocal("df", ["-k", homedir()]);
+    const freeKb = Number(df.stdout.split("\n")[1]?.split(/\s+/)[3] ?? 0);
+    checks.push({
+      name: "free disk",
+      ok: freeKb > 30 * 1024 * 1024,
+      detail: `${Math.round(freeKb / 1024 / 1024)} GB free (episodes need ~30 GB of headroom for clone writes)`,
+    });
+    if (this.options.expectedBuild) {
+      const base = await readFile(
+        resolve(runnerState, "base.json"),
+        "utf8",
+      ).catch(() => "");
+      const recorded = base
+        ? (JSON.parse(base) as { commit?: string; workerBuildId?: string })
+        : {};
+      checks.push({
+        name: "base matches host build",
+        ok:
+          recorded.commit === this.options.expectedBuild.commit &&
+          recorded.workerBuildId === this.options.expectedBuild.workerBuildId,
+        detail: `base ${recorded.commit ?? "unknown"} / ${recorded.workerBuildId ?? "unknown"}, host ${this.options.expectedBuild.commit} / ${this.options.expectedBuild.workerBuildId}`,
+      });
+    }
+    return checks;
+  }
+  /** Removes episode clones a killed runner left behind (our own `mcu-ep-` VMs only). */
+  async removeLeftovers(): Promise<string[]> {
+    const removed: string[] = [];
+    for (const vm of await this.listVms()) {
+      if (!vm.name.startsWith(episodePrefix)) continue;
+      await this.utmctl(["stop", vm.name]).catch(() => undefined);
+      await this.utmctl(["delete", vm.name]).catch(() => undefined);
+      removed.push(vm.name);
+    }
+    return removed;
+  }
+  private async macAddress(vm: string): Promise<string | undefined> {
+    const plist = resolve(
+      homedir(),
+      `Library/Containers/com.utmapp.UTM/Data/Documents/${vm}.utm/config.plist`,
+    );
+    const value = await execLocal("plutil", [
+      "-extract",
+      "Network.0.MacAddress",
+      "raw",
+      plist,
+    ]);
+    return value.code === 0 ? value.stdout.trim().toLowerCase() : undefined;
+  }
+  /** utmctl ip-address first, then the host's DHCP lease for the VM's MAC address. */
+  async ipAddress(vm: string, deadline: number): Promise<string> {
+    while (Date.now() < deadline) {
+      const direct = await this.utmctl(["ip-address", vm], 20000).catch(
+        () => undefined,
+      );
+      const ip = direct?.stdout
+        .split("\n")
+        .map((line) => line.trim())
+        .find((line) => /^\d+\.\d+\.\d+\.\d+$/.test(line));
+      if (ip) return ip;
+      const mac = await this.macAddress(vm);
+      if (mac) {
+        const leases = await readFile("/var/db/dhcpd_leases", "utf8").catch(
+          () => "",
+        );
+        const normalized = mac
+          .split(":")
+          .map((part) => part.replace(/^0/, ""))
+          .join(":");
+        for (const block of leases.split("}")) {
+          if (!block.includes(`hw_address=1,${normalized}`)) continue;
+          const lease = block.match(/ip_address=([\d.]+)/)?.[1];
+          if (lease) return lease;
+        }
+      }
+      await Bun.sleep(3000);
+    }
+    throw new Error(`no IP address for ${vm} before the deadline`);
+  }
+  async waitForSsh(ip: string, deadline: number): Promise<void> {
+    while (Date.now() < deadline) {
+      const probe = await execLocal("ssh", [...this.sshArgs(ip), "true"], {
+        timeoutMs: 15000,
+      });
+      if (probe.code === 0) return;
+      await Bun.sleep(3000);
+    }
+    throw new Error(`SSH to ${ip} not ready before the deadline`);
+  }
+  private guestFor(
+    vm: string,
+    ip: string,
+    dispose: () => Promise<void>,
+  ): Guest {
+    const options = this.options;
+    const sshArgs = this.sshArgs(ip);
+    const app = `${options.guestRoot}/macOS Computer Use Worker.app`;
+    return {
+      id: vm,
+      exec: (command, timeoutMs = 120000) =>
+        execLocal("ssh", [...sshArgs, `bash -lc ${quote(command)}`], {
+          timeoutMs,
+        }),
+      mcp: {
+        command: "ssh",
+        args: [
+          "-T",
+          ...sshArgs,
+          `env MACOS_COMPUTER_USE_APP_PATH=${quote(app)} MACOS_COMPUTER_USE_WORKER_MODE=daemon ${quote(`${options.guestRoot}/node/bin/node`)} ${quote(`${options.guestRoot}/dist/server.js`)}`,
+        ],
+      },
+      dispose,
+    };
+  }
+  async start(episode: string): Promise<Guest> {
+    const vm = `${episodePrefix}${episode}`.slice(0, 60);
+    const guests = await this.runningMacGuests();
+    if (guests.tart.length + guests.utm.length >= 2)
+      throw new Error(
+        `no free macOS guest slot (Tart: ${guests.tart.join(", ") || "none"}; UTM: ${guests.utm.join(", ") || "none"})`,
+      );
+    const dispose = async () => {
+      await this.utmctl(["stop", vm]).catch(() => undefined);
+      await this.utmctl(["delete", vm]).catch(() => undefined);
+    };
+    try {
+      const clone = await this.utmctl([
+        "clone",
+        this.options.base,
+        "--name",
+        vm,
+      ]);
+      if (clone.code !== 0)
+        throw new Error(`utmctl clone failed: ${clone.stderr}`);
+      const started = await this.utmctl(["start", vm]);
+      if (started.code !== 0)
+        throw new Error(`utmctl start failed: ${started.stderr}`);
+      const deadline = Date.now() + this.options.readyTimeoutMs;
+      const ip = await this.ipAddress(vm, deadline);
+      await this.waitForSsh(ip, deadline);
+      return this.guestFor(vm, ip, dispose);
+    } catch (error) {
+      await dispose();
+      throw error;
+    }
+  }
+
+  /**
+   * One-time, user-approved: clones the imported MacArena VM into the base image, stages this
+   * checkout, grants the worker (automatically only with SIP off and passwordless sudo) and sets
+   * the foreground policy. Leaves the base stopped.
+   */
+  async prepareBase(
+    source: string,
+    checkout: string,
+    build: { commit: string; workerBuildId: string },
+    log: (line: string) => void,
+  ): Promise<void> {
+    const vms = await this.listVms();
+    if (!vms.some((vm) => vm.name === source))
+      throw new Error(`UTM VM ${source} not found`);
+    if (vms.some((vm) => vm.name === this.options.base))
+      throw new Error(
+        `${this.options.base} already exists; delete it in UTM to prepare again`,
+      );
+    const clone = await this.utmctl([
+      "clone",
+      source,
+      "--name",
+      this.options.base,
+    ]);
+    if (clone.code !== 0)
+      throw new Error(`utmctl clone failed: ${clone.stderr}`);
+    await this.utmctl(["start", this.options.base]);
+    const deadline = Date.now() + 20 * 60000;
+    const ip = await this.ipAddress(this.options.base, deadline);
+    log(
+      `Guest ${this.options.base} is at ${ip}. If SSH key login is not set up yet, run in another terminal:\n  ssh-copy-id -i ${this.options.keyPath}.pub ${this.options.user}@${ip}\n(enter the guest password when asked). Waiting up to 20 minutes for key login...`,
+    );
+    await this.waitForSsh(ip, deadline);
+    const ssh = (command: string, timeoutMs = 600000) =>
+      execLocal("ssh", [...this.sshArgs(ip), `bash -lc ${quote(command)}`], {
+        timeoutMs,
+      });
+    const rsync = async (from: string, to: string) => {
+      const result = await execLocal(
+        "rsync",
+        [
+          "-a",
+          "--delete",
+          "-e",
+          `ssh ${this.sshArgs(ip).slice(0, -1).map(quote).join(" ")}`,
+          from,
+          `${this.options.user}@${ip}:${to}`,
+        ],
+        { timeoutMs: 1800000 },
+      );
+      if (result.code !== 0)
+        throw new Error(`rsync ${from} failed: ${result.stderr}`);
+    };
+    const root = this.options.guestRoot;
+    await ssh(`mkdir -p ${quote(root)}`);
+    // The host's Node install (bin/node plus its lib), copied as the guest's runtime.
+    const nodeHome = resolve(
+      realpathSync((await run("which", ["node"])).stdout.trim()),
+      "../..",
+    );
+    log("Staging Node, dist/, node_modules/ and the worker into the guest...");
+    await rsync(`${nodeHome}/`, `${root}/node/`);
+    await rsync(`${resolve(checkout, "dist")}/`, `${root}/dist/`);
+    await rsync(
+      `${resolve(checkout, "node_modules")}/`,
+      `${root}/node_modules/`,
+    );
+    await rsync(
+      `${resolve(checkout, "build/macOS Computer Use Worker.app")}`,
+      `${root}/`,
+    );
+    await ssh(
+      "defaults write dev.novnski.macos-computer-use.worker ForegroundPolicy always",
+    );
+    const sip = await ssh("csrutil status");
+    const sudo = await ssh("sudo -n true && echo yes || echo no");
+    if (/disabled/i.test(sip.stdout) && sudo.stdout.includes("yes")) {
+      log(
+        "SIP is off and sudo needs no password: writing the worker's TCC rows in the guest.",
+      );
+      const app = `${root}/macOS Computer Use Worker.app`;
+      const db = '"/Library/Application Support/com.apple.TCC/TCC.db"';
+      const services = [
+        "kTCCServiceAccessibility",
+        "kTCCServiceScreenCapture",
+        "kTCCServicePostEvent",
+      ];
+      const grant = await ssh(
+        [
+          "set -e",
+          `req=$(codesign -d -r- ${quote(app)} 2>&1 | sed -n 's/^designated => //p')`,
+          'echo "$req" | csreq -r- -b /tmp/tcc.csreq',
+          "hex=$(xxd -p /tmp/tcc.csreq | tr -d '\\n')",
+          ...services.map(
+            (service) =>
+              `sudo -n sqlite3 ${db} "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, csreq, flags) VALUES ('${service}', 'dev.novnski.macos-computer-use.worker', 0, 2, 3, 1, X'$hex', 0);"`,
+          ),
+          "sudo -n killall tccd || true; killall tccd || true",
+        ].join("\n"),
+      );
+      if (grant.code !== 0)
+        throw new Error(`TCC grant failed: ${grant.stderr}`);
+    } else {
+      log(
+        `Grant "macOS Computer Use Worker" (${root}) Accessibility and Screen & System Audio Recording once in the guest's System Settings (UTM window). Waiting for the grant...`,
+      );
+    }
+    // Readiness through our own server in the guest: both permissions and the policy.
+    const { Client } = await import("@modelcontextprotocol/client");
+    const { StdioClientTransport } = await import(
+      "@modelcontextprotocol/client/stdio"
+    );
+    const waitUntil = Date.now() + 20 * 60000;
+    for (;;) {
+      const guest = this.guestFor(this.options.base, ip, async () => {});
+      const client = new Client({ name: "eval-prepare", version: "0.1.0" });
+      await client.connect(
+        new StdioClientTransport({ ...guest.mcp, stderr: "pipe" }),
+      );
+      const reply = await client.callTool({
+        name: "macos_permissions",
+        arguments: {},
+      });
+      await client.close();
+      const data =
+        (
+          reply.structuredContent as
+            | { data?: Record<string, unknown> }
+            | undefined
+        )?.data ?? {};
+      const policy = JSON.stringify(data.foregroundPolicy ?? "");
+      if (
+        data.accessibility === true &&
+        data.screenRecording === true &&
+        policy.includes("always")
+      )
+        break;
+      if (Date.now() > waitUntil)
+        throw new Error(
+          `guest permissions not ready: ${JSON.stringify({ accessibility: data.accessibility, screenRecording: data.screenRecording, policy })}`,
+        );
+      await Bun.sleep(5000);
+    }
+    const record = {
+      ...build,
+      preparedAt: new Date().toISOString(),
+      source,
+      base: this.options.base,
+    };
+    await ssh(
+      `cat > ${quote(`${root}/BASE.json`)} <<'EOF'\n${JSON.stringify(record)}\nEOF`,
+    );
+    await mkdir(runnerState, { recursive: true });
+    await writeFile(
+      resolve(runnerState, "base.json"),
+      JSON.stringify(record, null, 2),
+    );
+    await this.utmctl(["stop", this.options.base]);
+    log(`Base ${this.options.base} prepared from ${source} and stopped.`);
+  }
+}
+
+// ---------------------------------------------------------------- local (mock episodes only)
+/**
+ * Runs this checkout's MCP server on this Mac with a private worker daemon, like the benchmark.
+ * Only the runner's built-in fixture tasks may use it: upstream pre-commands and graders would
+ * change the user's Mac.
+ */
+export class LocalProvider implements Provider {
+  readonly name = "local" as const;
+  constructor(
+    private readonly checkout: string,
+    private readonly appPath: string,
+  ) {}
+  async preflight(): Promise<Check[]> {
+    return [
+      {
+        name: "local server",
+        ok: existsSync(resolve(this.checkout, "dist/server.js")),
+        detail: resolve(this.checkout, "dist/server.js"),
+      },
+    ];
+  }
+  async start(episode: string): Promise<Guest> {
+    const socketDir = await mkdtemp(resolve(tmpdir(), "rn-"));
+    const socket = resolve(socketDir, "w.sock");
+    const { queryWorker } = await import("../../src/native.js");
+    const { removeStoppedSocket, waitForConsentSettled } = await import(
+      "../../e2e/test-worker.js"
+    );
+    return {
+      id: `local-${episode}`,
+      exec: (command, timeoutMs = 60000) =>
+        execLocal("/bin/sh", ["-c", command], { timeoutMs }),
+      mcp: {
+        command: "node",
+        args: [resolve(this.checkout, "dist/server.js")],
+        env: {
+          MACOS_COMPUTER_USE_APP_PATH: this.appPath,
+          MACOS_COMPUTER_USE_SOCKET_PATH: socket,
+          MACOS_COMPUTER_USE_WORKER_MODE: "daemon",
+        },
+      },
+      dispose: async () => {
+        await waitForConsentSettled(() => queryWorker("permissions", socket));
+        await queryWorker("shutdown_if_idle", socket).catch(() => {});
+        await removeStoppedSocket(socket, () =>
+          queryWorker("permissions", socket),
+        );
+      },
+    };
+  }
+}

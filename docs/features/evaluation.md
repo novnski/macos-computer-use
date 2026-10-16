@@ -451,3 +451,87 @@ Scoring, progress and artifacts
     and is rerun from a fresh clone.
 16. **Unverifiable results.** Every episode writes its task, transcript, tool calls with timing
     and payload bytes, screenshots, grader commands and outputs, usage and cost.
+
+### How the runner works
+
+| Piece | Implementation |
+| --- | --- |
+| VM lifecycle | `eval/lib/vm.ts` `UtmProvider`: `utmctl clone <base> --name mcu-ep-<task>-<attempt>`, `start`, IP from `utmctl ip-address` or the host DHCP lease for the VM's MAC, SSH readiness, then `stop` + `delete` in `finally`; leftover `mcu-ep-` clones are removed before a run. Refuses to start when two macOS guests (Tart + UTM) already run. |
+| Our server in the guest | `prepare-base` (one time) clones the imported MacArena VM to `macarena-mcu-base`, rsyncs the host's Node, `dist/`, `node_modules/` and the signed worker to `/Users/admin/mcu`, sets the foreground policy to `always`, grants the worker (TCC rows only with SIP off and passwordless sudo; otherwise one manual grant in the VM window), checks `macos_permissions` through the guest server and records the build in `BASE.json`. Episodes refuse a base built from a different commit or worker. |
+| MCP transport | `ssh -T admin@<guest> env … node /Users/admin/mcu/dist/server.js` as a stdio MCP transport; the worker starts in the guest's GUI session through LaunchServices. |
+| Agent loop | `eval/lib/agent.ts`: every MCP tool as an API tool (schemas checked), task instruction plus a short operating prompt, tool results back as text and image blocks, append-only history. Claude Sonnet 5.5 through the official SDK (`eval/lib/models.ts`) with automatic prompt caching (top-level `cache_control`), `effort: medium` and server-side refusal fallback (`fallbacks: "default"`). |
+| Limits | 15 model turns, 45 tool calls, 15 minutes, $1 per episode and a required run cap (`--max-usd`), each checked before every model call against the worst case of that call. |
+| Scoring | upstream binary grading over SSH: score-100 graders in order, the first printing `true` passes. OSWorld-format tasks are not run. |
+| Progress and artifacts | `artifacts/macarena-run-<stamp>/plan.json`, `progress.jsonl` (one line per finished episode; `--resume` skips them and keeps the spend), `summary.md`, and per episode `request-1.json` (exact body), `transcript.jsonl`, `tool-calls.jsonl` (timing, bytes, errors), `images/`, `setup.json`, `grade.json`, `summary.json`. |
+
+### Verified without a VM, a download or model spend
+
+- `bun eval/runner.ts preflight` reports each go/no-go item (on this Mac now: UTM, SSH key,
+  base image, SDK and API credentials missing; capacity 0 of 2 guests in use; 239 GB free).
+- `run` and `prepare-base` refuse without `--approved` / `--approved-vm`.
+- Mock episodes (`bun eval/runner.ts mock`, local provider, scripted model, this checkout's real
+  server and worker, the native fixture), `artifacts/runner-mock-2026-10-16T22-00-41-383Z/`:
+  2/2 `done`, score 1, 8 model turns and 7 tool calls each; the fixture grader passed.
+- `--stop-after 1` then `--resume` finished the second planned episode and carried the spend;
+  resuming that run with `--episodes 3` extended the plan, ran only the third episode (3/3,
+  $0.25 estimated in total).
+- The `never-done` policy stopped at `--max-steps 4` (`step_limit`, graded 0).
+- `--max-usd 0.01` stopped before the first call (`run_cost_cap`, $0 spent).
+- The first request body shows what Sonnet 5.5 would receive: 30 tools (41,982 bytes),
+  `cache_control: {type: "ephemeral"}`, `output_config.effort: "medium"`, the fallback beta.
+
+Not verified: anything involving UTM, SSH into a guest, the MacArena image, the guest's SIP
+state and TCC, the Anthropic SDK call and real usage numbers. These need the approvals below.
+
+### Go/no-go for a real run
+
+Each phase needs the user's go. Commands that start VMs run through the shared lock;
+`--stop-after` keeps each lock hold short so other sessions' suites can run in between.
+
+1. **Read-only check, no approval needed:** `bun eval/runner.ts preflight`.
+2. **Installs and download (approval: ~67 GB for the MacArena suite, 121 GB with the
+   macOSWorld port):**
+
+   ```bash
+   brew install --cask utm && open -a UTM   # creates UTM's container folder; quit UTM afterwards
+   bun add --cwd eval @anthropic-ai/sdk
+   B=https://huggingface.co/buckets/macpaw-research/MacArena/resolve/MacArena.utm
+   D="$HOME/Library/Containers/com.utmapp.UTM/Data/Documents/MacArena.utm"
+   mkdir -p "$D/Data"
+   for f in config.plist screenshot.png Data/AuxiliaryStorage Data/D2182EDC-17EE-4D3C-BB64-EFF39D66D950.img; do curl -L --fail -C - -o "$D/$f" "$B/$f"; done
+   ```
+
+   The macOSWorld port needs `osworld.utm` the same way (54.1 GB, disk
+   `Data/60AA2C8B-33B3-40A2-B899-4E33E4E26661.img`).
+3. **Base image (approval: one UTM VM started; Tart guests must leave a free slot):**
+
+   ```bash
+   lock="$HOME/Library/Application Support/macos-computer-use/e2e-lock.sh"
+   bun eval/runner.ts keygen
+   "$lock" bun eval/runner.ts prepare-base --source MacArena --approved-vm
+   # when prompted, in another terminal: ssh-copy-id -i "$HOME/Library/Application Support/macos-computer-use/eval/ssh/id_ed25519.pub" admin@<guest IP>
+   ```
+
+4. **Pilot (approval: model spend up to $2):**
+
+   ```bash
+   export ANTHROPIC_API_KEY=…
+   bun eval/runner.ts preflight          # every line GO
+   "$lock" bun eval/runner.ts run --suite macarena --limit 3 --max-usd 2 --approved
+   ```
+
+5. **Full MacArena suite (approval: up to $25 for 49 tasks; ~$15 expected with caching):**
+
+   ```bash
+   D=<pilot run dir>    # resuming with the whole suite extends the pilot's plan and keeps its spend
+   for chunk in $(seq 1 10); do
+     "$lock" bun eval/runner.ts run --suite macarena --max-usd 25 --approved --stop-after 5 --resume "$D" || break
+   done
+   ```
+
+   Then `--suite macosworld-port` (151 tasks, ~$47 expected, cap $60) after the second image.
+
+No-go conditions: a NO-GO line in preflight, two macOS guests already running (stop a Tart VM
+yourself; the runner never does), a base built from another commit (prepare it again), or
+spend approaching the approved cap. UTM shows a window for each running VM, so run it when
+windows appearing on this Mac are acceptable.
