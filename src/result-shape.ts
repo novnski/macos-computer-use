@@ -54,8 +54,12 @@ export function trackResultShape(server: McpServer) {
   const singleForm = () =>
     structured === "off" ||
     (structured === "auto" && singleFormClients.includes(client()));
+  // The gateway names its sessions "<outer client> via macos-computer-use-gateway" (consent prompts
+  // show the outer client), or just its own name when the outer client sent none.
+  const viaGateway = () =>
+    client() === gatewayClient || client().endsWith(` via ${gatewayClient}`);
   const imageFiles = () =>
-    images === "file" || (images === "auto" && client() === gatewayClient);
+    images === "file" || (images === "auto" && viaGateway());
   const tools = new Map<string, Tool>();
   const files = new ImageFiles();
   // Text blocks too large for a model: a resource link, or a file for gateway sessions

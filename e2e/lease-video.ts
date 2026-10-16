@@ -831,10 +831,23 @@ try {
         refused.error?.code === "recording_engine_unavailable",
         refused.error,
       );
+    } else {
+      // SCRecordingOutput cannot fill secure fields (docs/features/capture-privacy.md, item 21).
+      const refused = await record({
+        action: "start",
+        app: String(pids.target),
+        windowId: targetWindow,
+        engine: "recording_output",
+        directory: recordings,
+      });
+      check(
+        "recording_output is refused: it cannot fill secure fields",
+        refused.error?.code === "recording_redaction_unsupported",
+        refused.error,
+      );
     }
-    for (const engine of osMajor < 15
-      ? ["asset_writer"]
-      : ["recording_output", "asset_writer"]) {
+    // auto uses the asset writer on every macOS version.
+    for (const engine of ["auto", "asset_writer"]) {
       const started = await record({
         action: "start",
         app: String(pids.target),

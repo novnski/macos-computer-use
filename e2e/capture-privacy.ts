@@ -10,6 +10,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { queryWorker } from "../src/native.js";
@@ -207,6 +208,7 @@ type Result = {
   error?: { code: string; message: string; details?: Json };
   texts: string[];
   images: { data: string; mimeType: string }[];
+  links: Json[];
   meta: Json;
   ms: number;
 };
@@ -249,6 +251,7 @@ async function call(tool: string, args: Record<string, unknown> = {}) {
     error,
     texts,
     images,
+    links: content.filter((item) => item.type === "resource_link"),
     meta,
     ms: Date.now() - started,
   } as Result;
@@ -905,6 +908,14 @@ try {
         recording?.redaction?.maskedFrames >= 1 &&
         recording?.redactions >= 1,
       recording,
+    );
+    const link = stopped.links[0];
+    check(
+      "the stop result links the finished file (resource_link, video/mp4)",
+      !!link &&
+        link.mimeType === "video/mp4" &&
+        link.uri === pathToFileURL(recording?.path ?? "/").href,
+      { link, path: recording?.path },
     );
     if (recording?.state !== "finished") return;
     const perPoint = recording.pixelWidth / windowBox.width;

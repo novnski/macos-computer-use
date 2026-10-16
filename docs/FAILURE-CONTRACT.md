@@ -19,7 +19,13 @@
   of intent ([batch, effects and expectations](features/batch.md)).
 - After every mutation: invalidate old element references. The caller must observe the result.
 - AX traversal stalls/large trees: bound depth, node count, and AX call time; report truncation.
-- App screenshots may contain user data: capture only the exact requested app window.
+- App screenshots may contain user data: capture only the exact requested app window. A display
+  capture draws only windows of apps the session may use; secure fields are filled in every
+  image before it leaves the worker, never-capture apps are refused, and a partial field scan
+  is reported as such ([capture privacy](features/capture-privacy.md)).
+- Progress notifications are bounded per call (rate, count, budget) and never carry app text;
+  large text results are linked, never truncated without a way to read the rest
+  ([protocol](features/protocol.md)).
 - MCP shutdown: dispose the owned session and close its connection; do not terminate a shared native daemon or other agents' processes.
 - Activity timeline: record metadata only (never typed text, values, key names, clipboard contents, error messages or screenshots unless the user turned thumbnails on); a store failure never fails or delays the action; agents read only their own session's entries and cannot clear or export history (docs/features/activity.md).
 - Native E2E permission refusal: save a blocked result, never label it a passing UI test.

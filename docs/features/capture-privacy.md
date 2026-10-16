@@ -129,3 +129,50 @@ Code: `native/CapturePrivacy.swift`, `native/DisplayCapture.swift`, small hooks 
     domain (`…worker.e2e`) and removes it afterwards; the user's domain is never touched.
 
 ## Interfaces
+
+- `macos_screenshot {displayId, scale?, maxLongEdge?, maxPixels?, format?, quality?}`: one
+  display (IDs from `macos_layout`). Exactly one of `app` and `displayId`. The text block
+  carries the usual image metadata (`pixelWidth`/`pixelHeight`, `sourcePixelWidth`/`Height`,
+  `bounds` = the display in global screen points, `pixelsPerPoint`, `capturedAt`, `captureId`),
+  `displayId` (and `windowId: null`), `windows` (each drawn window: `windowId`, `pid`, `app`,
+  `bundleId`, `bounds`, `layer`), `excluded {windows, apps, neverCapture}`, `background`
+  (`#28282C`) and `coordinateSpace: "screen-points"`.
+- Every image (window, display, paired, zoom) reports `redactions` (regions filled),
+  `redactedRegions` (screen points) and `redaction {complete, scanned, ms, source, fill,
+  reason?}`; `source` is `observation` (paired captures) or `scan`. `reason` when incomplete:
+  `node_limit`, `time_limit`, `depth_limit`, `window_not_matched`, `window_not_accessible`,
+  `window_resized`. Zoom reports the regions inside its crop.
+- OCR: `ocr.redactions` (and the existing `ocr.maskedSecureFields`).
+- Recordings: `redactions` (most regions in one frame) and `redaction {maskedFrames,
+  staleFramesSkipped, maxRegions, scans, incompleteScans, currentRegions, fill,
+  lastIncompleteReason?}`; `engine` is always `asset_writer`, and `capabilities.engines`
+  lists only it.
+- Codes: `capture_excluded` (`details.reason`: `password_manager`, `keychain`, `user_list`;
+  `details.app`), `recording_redaction_unsupported`, `display_not_found`
+  (`details.activeDisplayIds`), and `accessibility_permission_required` for captures that
+  could not look for secure fields.
+- `macos_consent`: `neverCapture {defaults: ["password_manager", "keychain"], apps,
+  removedDefaults}`; `classify` rows add `neverCapture` and `neverCaptureReason`.
+- Apps… (menu-bar item): a **Never capture** checkbox in every app row, stored as
+  `neverCapture` in that app's `ConsentApps` row (absent = the default for its category).
+
+## How it works
+
+- **Scan.** `CapturePrivacy.scan` walks the window's AX subtree breadth-first with
+  `AXUIElementCopyMultipleAttributeValues([AXSubrole, AXChildren])` and a 0.25 s messaging
+  timeout per element, collects the frames of `AXSecureTextField` elements, and checks the
+  app's focused element as well. For a window capture the window element is found by its
+  window-server ID (as `windowInfo` does), else by frame.
+- **Fill.** `CapturePrivacy.redact` draws the full-density `CGImage` into a context of the
+  same size and colour space, fills the padded regions with `#787878`, and replaces the
+  frame's image before anything else sees it. Recordings fill the copied `CVPixelBuffer`
+  of each frame (BGRA rows) with the same colour, using masks stored as fractions of the
+  window so a scaled stream maps correctly.
+- **Display capture.** On the main thread: on-screen windows on the display
+  (`CGWindowListCopyWindowInfo`), each owner evaluated once with `Consent.evaluate` (never
+  prompts) and the never-capture list. Then `SCShareableContent` with the same window IDs
+  rechecked against their owning pid, `SCContentFilter(display:including:)`,
+  `SCStreamConfiguration.backgroundColor` = the neutral fill, `ignoreShadowsDisplay`, no
+  cursor, and one `SCScreenshotManager.captureImage`. Each drawn app's AX windows are scanned
+  for secure fields and the result goes through the same encoding and zoom retention as a
+  window capture. The menu-bar item shows the drawn apps as being captured.

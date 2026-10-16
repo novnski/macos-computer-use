@@ -69,3 +69,48 @@ in `e2e/waits.ts`, `e2e/batch.ts` and `e2e/gateway.ts`; links and annotations in
     read-only). The E2E suite lists the tools and checks each hint against a table in the suite.
 
 ## Interfaces
+
+### Progress
+
+- Sent for any tool when the request has `_meta.progressToken`: `{progressToken, progress,
+  total?, message}`. `message` is `"<tool>: <what is happening>, <seconds> s[ of at most <total> s]"`
+  or, for a batch, `"macos_batch: step <n> of <total> (<kind>) running, <seconds> s"`.
+- `total`: steps for `macos_batch`; seconds of budget for `macos_wait` (`timeoutMs`),
+  `js` (`timeout_ms`, default 30 s) and `macos_read_text` (`timeoutMs` + 8 s); omitted otherwise.
+- Timing: nothing in the first second, then ≤ 1 per second until 30 s, ≤ 1 per 5 s after,
+  ≤ 300 per call, none after the call's budget + 10 s (+ an open consent prompt's wait).
+- Worker lines: `{"id": n, "progress": {"done", "total", "kind"}}` before each batch step and
+  after the last; `{"phase": "recognizing text" | "reading document structure"}` in OCR;
+  `{"phase": "finalizing the recording"}` on `macos_record stop`. The server asks for them
+  with `progress: true` only for `batch`, `read_text` and `record`.
+- The gateway relays `progress`, `total` and `message` to the outer client.
+
+### Result links
+
+- `MACOS_COMPUTER_USE_RESULT_LINK_CHARS` (default 60000; `0` disables; otherwise at least
+  24000). Applies to every direct tool's text blocks, never to `js` output (the cell's own).
+- A shortened block: the first ≤ 12,000 characters, ending at a line break, then
+  `…[<shown> of <total> characters shown. The whole text is at <uri> (read it with your client's
+  MCP resource reader); or narrow the request instead: filter "interactive", macos_find,
+  windowId or a lower limit.]`, followed by
+  `{"type": "resource_link", "uri": "macos-computer-use://results/<uuid>", "name": "<tool> result",
+  "mimeType": "text/plain", "size": <bytes>}`.
+- Gateway sessions: `{"resultFile": {"path", "bytes", "expiresInSeconds": 1800}}` instead of the
+  link, in `<gateway dir>/images/<session>/result-….txt` (0600), removed with the session.
+- `macos_record stop`: one `resource_link` per finished recording with its `file://` URL,
+  `video/mp4` and size.
+
+### Annotations
+
+| Tool | readOnly | destructive | idempotent | openWorld | Why |
+| --- | --- | --- | --- | --- | --- |
+| `macos_observe`, `macos_find`, `macos_read_text`, `macos_screenshot`, `macos_zoom`, `macos_wait`, `macos_blockers`, `macos_layout`, `macos_list_apps`, `macos_notifications`, `macos_dock`, `macos_consent`, `macos_permissions`, `macos_feedback`, `macos_activity` | ✓ | | ✓ | | Reads only |
+| `macos_click`, `macos_type_text`, `macos_press_key`, `macos_secondary_action`, `macos_drag`, `macos_menu`, `macos_menu_extras`, `macos_context_menu`, `macos_batch`, `js` | | ✓ | | ✓ | Input that an app can turn into anything (send, delete, buy) |
+| `macos_set_value` | | ✓ | ✓ | ✓ | Same, but the same value twice is the same state |
+| `macos_start_app`, `macos_activate_app`, `macos_select_text`, `macos_move` | | | ✓ | | Launch, focus, selection, hover: nothing lost, repeating changes nothing |
+| `macos_scroll`, `macos_scroll_to` | | | | | A view moves; each call (or page) moves further |
+| `macos_window` | | ✓ | | | `close` can discard a window; local only |
+| `macos_quit_app` | | ✓ | ✓ | | Unsaved work can be lost; a second call finds nothing to quit |
+| `macos_record`, `macos_agent_desk` | | | | | New files, windows moved to a private display |
+| `js_reset`, `turn_ended` | | | ✓ | | Server state only |
+| gateway `session_close` | | ✓ | ✓ | | Discards bindings; a second close finds nothing |

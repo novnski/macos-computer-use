@@ -275,6 +275,13 @@ unattended. Agents can read grants with `macos_consent` but cannot change them.
   system consumes it before any app sees it, and it needs no Input Monitoring permission.
 - **App content is data.** Results carrying window, menu and element titles, notification
   text or OCR start with a notice that these strings are untrusted data, not instructions.
+- **Private pixels.** Secure text fields are filled grey in every screenshot, paired capture,
+  zoom, OCR input, recording and timeline thumbnail before the image leaves the worker
+  (`redactions` counts them). Password managers, Keychain Access and any app the user marks
+  **Never capture** in Apps… are never captured at all. A display capture draws only windows
+  of apps this session may use; the rest, wallpaper included, is a neutral fill. Fields that
+  are not exposed to Accessibility cannot be found
+  ([capture privacy](docs/features/capture-privacy.md)).
 
 See [consent](docs/features/consent.md) for every failure mode and the test-only grant path.
 
@@ -284,6 +291,7 @@ See [consent](docs/features/consent.md) for every failure mode and the test-only
 | --- | --- | --- |
 | `macos_observe`, `macos_find` | Compact text tree by default, `filter: "interactive"`, and element search by role, title, value or text that returns ids for one action | [perception budget](docs/features/perception-budget.md) |
 | `macos_screenshot`, `macos_zoom` | Screenshots sized for every Claude model by default (1568 px, 1.15 MP; PNG or JPEG), and full-density zoom into the last capture without capturing again | [perception budget](docs/features/perception-budget.md) |
+| `macos_screenshot {displayId}` | A whole display for cross-app context, drawing only granted apps' windows; secure fields filled in every capture | [capture privacy](docs/features/capture-privacy.md) |
 | `macos_layout`, `macos_window` | Displays, Spaces, every window and where the user works; move, resize, minimize, full screen, move to a display, all in the background | [topology](docs/features/topology.md) |
 | `macos_wait` | Wait for elements, windows, sheets, apps, visual settle or files instead of polling screenshots | [waits](docs/features/waits.md) |
 | `macos_blockers` | Which modal or system dialog blocks the target; security dialogs are refused | [blockers](docs/features/blockers.md) |
@@ -296,6 +304,11 @@ See [consent](docs/features/consent.md) for every failure mode and the test-only
 | `macos_move`, `macos_context_menu`, `macos_quit_app` | Hover without clicking, background context menus, graceful quit with save prompts reported; `disableSubstitutions`, `mode: "replace"` with an overwrite guard, `target: "focused"` and drag `points` on the existing tools | [native actions](docs/features/native-actions.md) |
 | `macos_consent` | Read-only app consent: always-allowed and denied apps, tiers, session grants, open prompts | [consent](docs/features/consent.md) |
 | `macos_activity` | This session's own entries in the local activity timeline (read-only, metadata only) | [activity](docs/features/activity.md) |
+
+Long calls send MCP progress when the client asks (waits, batches with step counts, OCR,
+recordings, `js`, consent prompts; relayed by the gateway), text results over 60,000
+characters come back as a head plus a `resource_link` (a file through the gateway), and every
+tool's annotations were reviewed ([protocol](docs/features/protocol.md)).
 
 `macos_permissions` also reports Paste from Other Apps, passive Screen Recording
 evidence (including the Remote Desktop pane), the foreground policy and a
@@ -319,6 +332,8 @@ bun run e2e:perception   # image size/zoom, compact observations, find, profiles
 bun e2e/topology.ts    # displays, Spaces, window operations, smart placement (docs/features/topology.md)
 bun e2e/native-actions.ts    # typing safeguards, focused target, hover, drag paths, context menus, quit
 bun e2e/consent.ts     # consent prompts, elicitation, tiers, dangerous input, abort key (docs/features/consent.md)
+bun e2e/capture-privacy.ts   # secure-field fills, never-capture apps, display captures (docs/features/capture-privacy.md)
+bun e2e/protocol.ts    # tool annotations, result links, OCR progress (docs/features/protocol.md)
 bun e2e/chromium-input.ts
 bun e2e/batch.ts       # macos_batch, action effects, expectations (docs/features/batch.md)
 bun e2e/gateway.ts
