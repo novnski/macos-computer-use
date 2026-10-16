@@ -54,7 +54,11 @@ export function trackResultShape(server: McpServer) {
     structured === "off" ||
     (structured === "auto" && singleFormClients.includes(client()));
   const imageFiles = () =>
-    images === "file" || (images === "auto" && client() === gatewayClient);
+    images === "file" ||
+    (images === "auto" &&
+      // The gateway names its session clients "<outer client> via macos-computer-use-gateway".
+      (client() === gatewayClient ||
+        client().endsWith(` via ${gatewayClient}`)));
   const tools = new Map<string, Tool>();
   const files = new ImageFiles();
 

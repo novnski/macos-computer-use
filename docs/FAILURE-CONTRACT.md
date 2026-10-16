@@ -51,6 +51,12 @@ The initial plan and failure inventory are retained in
   input generation and supported AX change notifications around a fresh capture.
 - Reject changed, truncated, failed or timed-out reads. Discard their snapshots;
   do not emit a partial text/image pair or reuse the prior image's coordinates.
+- AppKit builds some accessibility subtrees lazily on the first read and posts no
+  notification (macOS 26+: the full-screen button's tiling group), so a first paired
+  read can see the tree grow. When only elements differ (no input, no notification,
+  same app and windows), read the whole pair once more; that attempt passes every
+  check, nothing from the first is returned, and `captureAttempts` reports it. A
+  rejection names the check that tripped and the changed parts (keys and roles only).
 - Return the captured window's pixel dimensions and point bounds together, so
   resizing cannot silently change the coordinate conversion.
 - Prove the image and AX text agree with native OCR, plus real changing UI,
