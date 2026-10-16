@@ -125,3 +125,19 @@ screenshot when permission exists; clean client/server/worker shutdown.
 - Simultaneous GUI and MCP startup must converge on one worker. A losing process
   must never unlink the socket of a running worker. Only the process holding the
   daemon lock may remove an owned, verified-stale socket.
+
+## E2E socket directories (planned before implementation)
+
+- A Unix socket path longer than 103 bytes (104 with its NUL) cannot be bound; a suite whose
+  socket lives under the checkout's `build/` fails to start its worker in a worktree. Every
+  suite gets its sockets from one helper (`e2e/socket-dir.ts`), which refuses a path that does
+  not fit before anything is launched.
+- The directory is private and per run: created with `mkdtemp` (mode 0700, owned by the
+  user) under `$TMPDIR`, or under `/tmp` when `$TMPDIR` is too deep. Never the user's
+  `~/Library/Caches/macos-computer-use`, where the shared `control.sock` lives; two suites
+  never share a socket or its lock file.
+- The gateway directory is a not-yet-existing child of such a directory, so the gateway
+  creates it with its own private-mode check.
+- The directory is removed when the suite exits. Suites still ask their worker to
+  `shutdown_if_idle` first; a worker still deferring its exit keeps its open socket.
+- No per-suite length checks or fallbacks remain.

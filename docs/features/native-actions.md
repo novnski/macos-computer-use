@@ -167,6 +167,63 @@ scale/zoom, batching and whole-display capture are other pages.
 5. If the menu cannot be opened and used without activating the app or disturbing the
    user, refuse with an explicit code and document the measured limit.
 
+### 8. The default typing path (follow-up, written before implementation)
+
+`macos_type_text` without the new options, `cua.typeText` and plain-text paste use the shared
+`insertText` helper (native/Worker.swift).
+
+1. An Accessibility insert the app answers late is still delivered and applied later. Today
+   the helper falls back at once when `AXSelectedText` returns `kAXErrorCannotComplete`, or
+   returns success while the value read right after is unchanged. The fallback must wait for
+   the insert (0.5 s after success, 3 s after an unanswered request) and confirm by readback
+   that nothing was applied before any other route.
+2. The fallback's own queries (role, settable value) time out too while the app is still
+   busy with the insert; a failed role read must never decide "not a text field, type keys",
+   which types the text a second time when the late insert lands.
+3. A readback that fails (the app is still busy) is unknown, neither a change nor "unchanged":
+   keep waiting until the deadline. An unanswered insert still unconfirmed at the deadline
+   fails with `insert_uncertain` and nothing else is sent.
+4. A field whose value cannot be read cannot be verified: an accepted insert counts as
+   delivered (never followed by keys); an unanswered one is `insert_uncertain`.
+5. Text that leaves the value unchanged (an empty string, a selection replaced by the same
+   text) counts as delivered without waiting.
+6. Chromium accepts `AXSelectedText` without applying it in an inactive window: after 0.5 s
+   without a change the existing confirmed whole-value route still runs, so background
+   typing into Chromium keeps working (0.5 s slower, as the new typing paths already are).
+7. Nothing in the worker may shorten the process-wide AX messaging timeout:
+   `AXUIElementSetMessagingTimeout` on the system-wide element sets it for every request of
+   the worker. The context-menu hit test sets 0.5 s there and never restores it, so after one
+   context menu every later request without its own timeout (inserts included) times out
+   at 0.5 s instead of 6 s.
+8. Regression: the fixture's insertion stall, with the default `type_text` and no options,
+   must leave the text exactly once, both for a stall longer than two messaging timeouts and
+   for a stall after a context menu call.
+
+### 9. Context menus and the user's own input (follow-up, written before implementation)
+
+1. While the target shows our menu, input the user sends to the target is handled by the
+   app's menu tracking: keys move the highlight or choose (Return), Escape closes, a click
+   dismisses or chooses. Measure each with input from another process (the intervention
+   suite's method), never with a private test path.
+2. After external input reached the target during the call, the tool never chooses its
+   `path` item and never returns items as a success: it closes the menu if it is still open
+   and fails with `user_interaction_active` or `user_intervention_requires_observation`.
+3. Input that arrives while the tool waits for the menu to appear: the menu can still appear
+   afterwards (the request was delivered), so the tool closes it and fails the same way.
+4. The user's input may itself choose an item or close the menu. That is the user's action:
+   the tool reports the interruption and whether the menu is closed, never `chosen`.
+5. "Closed" is verified against the menu the tool found (an open context menu is not among
+   the application element's children, measured): the found `AXMenu` and the menu windows
+   the call created, not only `kAXChildren`. Every error path cancels that menu.
+6. The tool's own events (AXShowMenu, the routed right-click, its Escape) never count as user
+   input; another app's input does not interrupt.
+7. The intervention tap holds each external event until the worker services it; while the
+   call blocks in a bounded AX read (0.5 s) the user's event to the target is delayed by up
+   to that read, never dropped.
+8. Whether hardware input meant for the user's own app is captured by a background app's
+   menu tracking cannot be measured without hardware input (it would reach the user's
+   frontmost app): recorded as not verified.
+
 ## API
 
 - `macos_type_text` gains `mode` (`insert` default, `replace`), `overwrite`,

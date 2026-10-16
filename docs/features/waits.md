@@ -106,6 +106,49 @@ never a silent success.
     dirty rects decide only when a frame carries no image. A caret blinking in a
     key window is a real change, so such a window does not settle.
 
+### Requests from the same client during a wait (written before implementation)
+
+Measured before (`docs/features/evaluation.md`): a `macos_click` the same MCP client sent
+200 ms into a pending `macos_wait` was answered only after the wait ended (3.43 s for a 3 s
+timeout), because the wait held the session's one native connection on both sides: the
+server queued every request behind it and the worker read the next line only after it.
+
+30. A request from the same session while its wait is pending is dispatched and answered
+    without waiting for the wait, and the wait can match the effect of that request. The wait
+    stays on the session's own connection (a second connection would be another worker
+    session, with its own observations, consent and intervention owner, so its returned
+    observation could not authorize the session's next action).
+31. Only `wait` runs concurrently. Every other request keeps today's order: one at a time per
+    connection, queued in the client and handled in order by the worker. Two actions of one
+    session never run at once, and an action of another client while one is running is still
+    refused with `action_busy` (waits never take the action lock).
+32. Replies can arrive out of order on one connection. The client matches each reply by its
+    `id`; an unknown id is a protocol error that ends the connection, never delivered to
+    another request.
+33. Replies are written whole: one write lock per connection, so a wait's reply never
+    interleaves with the bytes of another reply.
+34. Disconnect is detected by the connection's reader alone. With requests still being read,
+    a peek on the socket can see the next request's bytes or nothing (`EAGAIN`), neither of
+    which is end of file; the wait's own socket watcher must not run on such a connection.
+    On EOF the reader cancels the connection's waits (no reply), waits for their threads to
+    finish, and only then closes the socket and disposes the session, so no wait thread can
+    use a descriptor that has been closed or reused by another client.
+35. A timeout, cancellation or close that ends the connection rejects every request in flight
+    on it, the wait included, with an explicit error (the one that caused it keeps its own
+    code; a wait ended this way reports `worker_disconnected` or `wait_cancelled`, never a
+    match). Requests of an older connection generation never resolve with a newer
+    connection's replies, and a connection is not closed gracefully while a wait is pending.
+36. Two first requests at once (a wait and a click) share one worker startup and one
+    connection.
+37. The returned observation is the session's. An action that ran during the wait and
+    finished after the wait's final read invalidates it like any other observation of the
+    app, so acting on it is refused (`stale_observation`); the caller observes again.
+38. MCP cancellation and `turn_ended` (`wait_cancel` on a side connection), Stop, Pause,
+    per-app Stop, gateway deadlines and `shutdown_if_idle` refusing during a wait keep working
+    unchanged. The development stdio transport gets the same concurrency (waits on their own
+    thread, whole-line writes to stdout); end of stdin cancels the session's waits.
+39. Concurrent waits stay bounded by the worker-wide limit of 64; one thread per wait.
+
 ## API
 
 MCP tool `macos_wait` (read-only):

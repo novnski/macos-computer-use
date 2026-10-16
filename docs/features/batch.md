@@ -167,6 +167,31 @@ Claude's `app_batch` and OpenAI's `computer_call.actions[]` exist for the same r
 35. In a single tool an unmet expectation is a successful dispatch with
     `expectation: unmet`; it is not an error.
 
+### Native-action preprocessing in steps (follow-up, written before implementation)
+
+After the native-actions merge, single tools run `prepareNativeAction` (native/NativeActions.swift)
+before `act`; batch steps went straight to `actWithEffect`, and the step schema lacked the new
+arguments.
+
+36. Every action step runs the same preprocessing as its single tool, when the step runs
+    (after earlier steps), with the step's one-use authorization.
+37. `target: "focused"` (click, type_text, press_key) acts on the element focused when the
+    step runs and names it in the step result (`focusedTarget`, `resolvedFocus`); no focused
+    element stops the batch with `no_focused_element`, a focused secure field with
+    `secure_field`, before anything is sent for that step. The focused element is not checked
+    against the observation (as in the single tools); an internal "focused" target lives only
+    in the step's authorization.
+38. `target` counts as the step's one target: combined with `elementId`, `textId` or
+    coordinates it refuses the whole batch (`invalid_step`) before anything runs.
+39. `move` steps (hover) run the hover refusal: an AppKit app in the background fails with
+    `hover_requires_foreground` before anything is sent, with `details.help`; the batch stops.
+    Leases stay refused in steps.
+40. Typing options (`mode`, `overwrite`, `disableSubstitutions`, `textRoute`) and drag
+    `points` take the single tools' values; invalid ones refuse the whole batch before the
+    first step. Every drag point must lie inside an observed window, and before the step each
+    point's window must still be at its observed frame (`stale_target`).
+41. A substitution suspension in a step is restored before the next step starts.
+
 ## API
 
 MCP tool `macos_batch`:
