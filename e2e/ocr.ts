@@ -1263,9 +1263,13 @@ try {
     if (processCommand.includes("Desktop Use OCR Probe.app"))
       process.kill(probePid, "SIGTERM");
   }
-  await rm(probeSocket, { force: true }).catch(() => {});
   await control.request("shutdown_if_idle").catch(() => {});
   control.close();
+  // The workers exit without unlinking their private sockets; remove this run's paths.
+  await Bun.sleep(500);
+  for (const path of [socket, probeSocket])
+    for (const file of [path, `${path}.lock`])
+      await rm(file, { force: true }).catch(() => {});
   const result = {
     status,
     passed: status === "passed",
