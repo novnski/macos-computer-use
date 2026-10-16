@@ -176,8 +176,12 @@ verified with OS-delivered external-process input; see
 [F-INTERVENTION](research-map/FOLLOWUPS.md#f-intervention-app-scoped-input-interruption-and-explicit-recovery).
 Physical hardware validation and exact reference timing remain unverified.
 
-Remaining limits from the full audit include paired native state/image coherence,
-native pasteboard-read acknowledgement,
+Native state and screenshots now share one validated request, with OCR, changing-UI,
+multiwindow and resize evidence in
+[F-COHERENCE](research-map/FOLLOWUPS.md#f-coherence-one-validated-native-stateimage-request).
+This validates observable state; it does not claim an atomic OS snapshot.
+
+Remaining limits from the full audit include native pasteboard-read acknowledgement,
 custom reference REPL lexical semantics, provider-dependent content exports and
 browser-native download/file-chooser validation. The reference's host approval,
 lock-screen, optional audio, IAB/MCP Apps and adjacent Calendar/Messages/Skysight

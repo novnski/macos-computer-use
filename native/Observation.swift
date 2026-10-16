@@ -1,0 +1,146 @@
+import AppKit
+import ApplicationServices
+import CryptoKit
+
+/// Short-lived AX notification coverage for a paired read. Apps differ in which notifications
+/// they implement, so before/after tree and window comparisons remain mandatory too.
+final class UIChanges {
+    private static var active: [pid_t: UIChanges] = [:]
+    private let pid: pid_t
+    private var observer: AXObserver?
+    private var registrations: [(AXUIElement, String)] = []
+    private var seen = Set<CFHashCode>()
+    private(set) var generation = 0
+    private(set) var readFailures = 0
+    private(set) var readFailureKinds: [String: Int] = [:]
+    var registrationCount: Int { registrations.count }
+
+    init(pid: pid_t) throws {
+        self.pid = pid
+        var value: AXObserver?
+        let code = AXObserverCreate(pid, { _, _, _, context in
+            guard let context = context else { return }
+            Unmanaged<UIChanges>.fromOpaque(context).takeUnretainedValue().generation += 1
+        }, &value)
+        guard code == .success, let value = value else {
+            try fail("observation_monitor_unavailable", "Cannot monitor accessibility changes during capture (AX \(code.rawValue)); no paired observation was returned.")
+        }
+        observer = value
+        Self.active[pid] = self
+        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(value), .commonModes)
+    }
+    static func validateRead(_ code: AXError, element: AXUIElement, operation: String) {
+        guard !active.isEmpty, [.cannotComplete, .invalidUIElement, .apiDisabled, .failure].contains(code) else { return }
+        // AppKit returns generic failure for an absent optional AXDescription (verified on the
+        // fixture). Transport errors, destroyed elements and failures of substantive reads remain fatal.
+        if code == .failure, operation == kAXDescriptionAttribute { return }
+        var pid: pid_t = 0
+        if AXUIElementGetPid(element, &pid) == .success, let monitor = active[pid] {
+            monitor.readFailures += 1
+            monitor.readFailureKinds["\(operation):\(code.rawValue)", default: 0] += 1
+        }
+    }
+    func watch(_ element: AXUIElement, role: String) {
+        guard seen.insert(CFHash(element)).inserted, let observer = observer else { return }
+        var names = [kAXValueChangedNotification, kAXSelectedTextChangedNotification,
+            kAXTitleChangedNotification, kAXUIElementDestroyedNotification]
+        if role == kAXApplicationRole {
+            names = [kAXMainWindowChangedNotification, kAXFocusedWindowChangedNotification,
+                kAXFocusedUIElementChangedNotification, kAXWindowCreatedNotification, kAXLayoutChangedNotification]
+        } else if role == kAXWindowRole {
+            names += [kAXWindowMovedNotification, kAXWindowResizedNotification, kAXLayoutChangedNotification]
+        }
+        for name in names {
+            if AXObserverAddNotification(observer, element, name as CFString, Unmanaged.passUnretained(self).toOpaque()) == .success {
+                registrations.append((element, name))
+            }
+        }
+    }
+    func stop() {
+        guard let observer = observer else { return }
+        // Releasing AXObserver removes its notification source; avoid one synchronous IPC call
+        // per registration while cleaning up a stalled or terminated application.
+        CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+        self.observer = nil; registrations.removeAll()
+        if Self.active[pid] === self { Self.active.removeValue(forKey: pid) }
+    }
+}
+
+extension Worker {
+    /// A single validated read, not an atomic OS snapshot: the app is never suspended. Reject
+    /// detected changes instead of returning mismatched text, pixels or coordinate transforms.
+    func observeWithScreenshot(_ input: [String: Any]) throws -> [String: Any] {
+        try requireAX()
+        guard CGPreflightScreenCaptureAccess() else {
+            try fail("screen_recording_permission_required", "Screen Recording permission is required for a paired state and screenshot.")
+        }
+        let app = try resolve(string(input, "app"))
+        return try withActionLock {
+            try feedback.begin(app: app.localizedName ?? "App", operation: "capturing state", session: sessionID, pid: app.processIdentifier)
+            defer { feedback.finish() }
+            var accepted = false
+            defer { if !accepted { snapshots = snapshots.filter { $0.value.pid != app.processIdentifier } } }
+            let inputRead = interventions.begin(app, owner: sessionID)
+            guard inputRead.target.available else { try fail("intervention_monitor_unavailable", "App input cannot be monitored, so a paired state and image cannot be validated.") }
+            let windows = windowInfo(app.processIdentifier)
+            guard let selected = (input["windowId"] as? Int) ?? (windows.first?["windowId"] as? Int),
+                  windows.contains(where: { $0["windowId"] as? Int == selected }) else {
+                try fail("wrong_window", "The requested app window is unavailable. Read its current windows before capture.")
+            }
+            captures.onUserStop = { [weak self] in self?.feedback.captureStoppedByUser() }
+            try captures.ensure(selected)
+            let started = Date()
+            let deadline = started.addingTimeInterval(8)
+            let changes = try UIChanges(pid: app.processIdentifier)
+            defer { changes.stop() }
+            var args = input
+            args["app"] = String(app.processIdentifier)
+            args["acknowledgeIntervention"] = false
+            let before = try observe(args, changes: changes, deadline: deadline, captureIndicator: false)
+            let captured = try captures.capture(selected, timeout: deadline.timeIntervalSinceNow)
+            let after = try observe(args, changes: changes, deadline: deadline, captureIndicator: false)
+            interventions.drain()
+            try feedback.check()
+            if isCancelled() { try fail("cancelled", "The client disconnected during capture; no paired observation was returned.") }
+            guard Date() < deadline, changes.readFailures == 0, before["truncated"] as? Bool == false, after["truncated"] as? Bool == false else {
+                try fail("observation_incomplete", "The complete app state could not be validated within the capture budget (AX errors: \(changes.readFailureKinds)). No paired observation was returned; reduce the app's open UI and read again.")
+            }
+            func fingerprint(_ state: [String: Any]) throws -> Data {
+                try JSONSerialization.data(withJSONObject: ["app": state["app"] ?? [:], "elements": state["elements"] ?? [], "windows": state["windows"] ?? []], options: [.sortedKeys])
+            }
+            let beforeBytes = try fingerprint(before)
+            let afterBytes = try fingerprint(after)
+            guard changes.generation == 0, beforeBytes == afterBytes,
+                  let id = after["observationId"] as? String, let snapshot = snapshots[id],
+                  snapshot.interventionToken == inputRead.token,
+                  let currentWindows = after["windows"] as? [[String: Any]],
+                  let window = currentWindows.first(where: { $0["windowId"] as? Int == selected }),
+                  let bounds = window["bounds"] as? [String: Any],
+                  let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary),
+                  captured.pid == app.processIdentifier,
+                  abs(rect.minX - captured.bounds.minX) < 0.5,
+                  abs(rect.minY - captured.bounds.minY) < 0.5,
+                  abs(rect.width - captured.bounds.width) < 0.5,
+                  abs(rect.height - captured.bounds.height) < 0.5 else {
+                try fail("observation_changed", "The app, window, accessibility state or input changed during capture. The image and observation were discarded; read fresh state before acting.")
+            }
+            guard captured.data.count <= 16 * 1024 * 1024 else { try fail("image_too_large", "Screenshot exceeds 16 MiB") }
+            let intervention = interventions.finish(inputRead, owner: sessionID, acknowledge: true)
+            guard intervention["available"] as? Bool == true, intervention["generation"] as? String == inputRead.token, changes.generation == 0 else {
+                try fail("observation_changed", "Input or accessibility state changed while completing capture. Read fresh state before acting.")
+            }
+            var result = after
+            result["intervention"] = intervention
+            result["screenshot"] = ["mimeType": "image/png", "data": captured.data.base64EncodedString(),
+                "windowId": selected, "pixelWidth": captured.pixelWidth, "pixelHeight": captured.pixelHeight,
+                "bounds": rectJSON(captured.bounds), "capturedAt": ISO8601DateFormatter().string(from: captured.capturedAt)]
+            result["coherence"] = ["mode": "validated_before_after", "windowId": selected,
+                "stateHash": SHA256.hash(data: afterBytes).map { String(format: "%02x", $0) }.joined(),
+                "startedAt": ISO8601DateFormatter().string(from: started),
+                "finishedAt": ISO8601DateFormatter().string(from: Date()),
+                "notificationRegistrations": changes.registrationCount, "notificationsDuringCapture": changes.generation]
+            accepted = true
+            return result
+        }
+    }
+}

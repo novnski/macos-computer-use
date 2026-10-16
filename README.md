@@ -120,6 +120,15 @@ usable. The app-scoped monitor uses the existing Accessibility grant, passes eve
 event through unchanged, and retains only event type/source metadata. If it cannot
 run, native input fails closed with `intervention_monitor_unavailable`.
 
+`getScreenshot` and `getAXStateAndScreenshot` use one native request that validates
+the accessibility tree, window geometry and input generation around a fresh capture.
+Pass `windowId` to select a particular app window. Direct MCP callers can use
+`desktop_observe` with `includeScreenshot: true`; its image and observation share
+the same capture metadata. A changing or incomplete tree fails explicitly, and a
+failed capture invalidates previous image coordinates. This checks the observable
+state before and after capture; it does not suspend the app or claim an atomic
+snapshot of app content that Accessibility does not expose.
+
 Call `turn_ended` when the task finishes. MCP does not define a universal agent
 turn-end event: this explicit signal or client shutdown releases task feedback,
 captures and temporary browser tabs. Existing tabs and marked deliverables stay
@@ -150,6 +159,7 @@ bun run e2e:runtime
 bun run e2e
 bun run e2e:native
 bun e2e/intervention.ts
+bun e2e/coherence.ts
 bun e2e/gateway.ts
 bun e2e/executor.ts
 bun run e2e:browser

@@ -158,16 +158,43 @@ server.registerTool(
   {
     title: "Observe app accessibility",
     description:
-      "Read a bounded accessibility tree, element actions, frames, and window IDs. Returns an observation valid for one mutation within 60 seconds. Secure values are redacted. Read again after every action.",
+      "Read a bounded accessibility tree, element actions, frames, and window IDs. includeScreenshot validates the state around one fresh window capture and returns a PNG with matching observation and geometry; changes or truncation fail explicitly. Returns an observation valid for one mutation within 60 seconds. Secure values are redacted. Read again after every action.",
     inputSchema: z.object({
       app,
       limit: z.number().int().min(1).max(2000).default(500),
       depth: z.number().int().min(1).max(30).default(14),
+      includeScreenshot: z.boolean().default(false),
+      windowId: z.number().int().positive().optional(),
     }),
     outputSchema,
     annotations: readOnly,
   },
-  (args) => invoke("observe", args),
+  async (args) => {
+    const result = await invoke(
+      args.includeScreenshot ? "observe_with_screenshot" : "observe",
+      args,
+    );
+    if (
+      result.isError ||
+      !args.includeScreenshot ||
+      !("data" in result.structuredContent)
+    )
+      return result;
+    const { screenshot, ...observation } = result.structuredContent.data;
+    const image = screenshot as {
+      data: string;
+      mimeType: "image/png";
+    } & Record<string, unknown>;
+    const { data, ...metadata } = image;
+    const output = { ok: true, data: { ...observation, screenshot: metadata } };
+    return {
+      structuredContent: output,
+      content: [
+        { type: "text" as const, text: JSON.stringify(output) },
+        { type: "image" as const, data, mimeType: image.mimeType },
+      ],
+    };
+  },
 );
 
 for (const [name, method, description] of [

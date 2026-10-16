@@ -173,9 +173,57 @@ The full native regression also passed on signed build `8d98ded7a7da1899`:
 pointer activity and a Slack-to-ChatGPT foreground switch occurred; it is retained
 as failed evidence. Build, TypeScript/Biome and metadata-map validation passed.
 
+## F-COHERENCE: one validated native state/image request
+
+The reference `tinysky_alt/bind_mac_app.js` reads one `get_app_state` result for
+`getAXStateAndScreenshot`. The independent implementation now sends one
+`observe_with_screenshot` native request from both that method and `getScreenshot`.
+Direct MCP clients use `desktop_observe({includeScreenshot:true, windowId?})`.
+
+`native/Observation.swift` pins the app/window, starts its sharing indicator,
+subscribes to supported accessibility notifications, and compares complete AX
+trees (including text selection), window geometry and input generation before and
+after a fresh ScreenCaptureKit capture. The native action lock prevents another
+agent from mutating native UI during this read. Changed, truncated or failed AX
+reads invalidate the observation; no partial text/image pair is emitted. The
+capture result carries the actual pixel dimensions, point bounds, window ID,
+capture time and a SHA-256 hash of the validated observable state. Accessibility
+errors remain explicit; AppKit's generic failure for an absent optional
+`AXDescription` is treated as absent metadata, not a transport failure.
+
+This is a validated before/after read, not an atomic OS snapshot or application
+suspension. Apps vary in notification support, and content not exposed through
+Accessibility or unreported between-read changes cannot be ruled out. The
+validation has an eight-second traversal/capture budget after stream startup;
+underlying OS calls retain their own timeouts. Read-only failures may be followed
+by a new observation, but no mutation is replayed.
+
+The JavaScript facade retains the image's geometry and observed-state signature.
+A failed capture, a resized window, or changed app state refuses old image
+coordinates until a fresh screenshot succeeds. Text-only refresh cannot silently
+reactivate an invalid image. Missing Screen Recording can still return explicit
+text-only state from `getAXStateAndScreenshot`.
+
+Repeat with `bun run build && bun e2e/coherence.ts`. The harness compiles the real
+fixture and uses native Vision OCR against five saved PNGs. Signed build
+`d71f8415aa793bcc` passed 39 records in
+`artifacts/coherence-1792144862617/result.json`: matching AX/image text, exact
+secondary-window capture, wrong-window and truncated-read refusal, changing-UI
+rejection, discarded stale observation, invalid-coordinate refusal, resize and
+a successful click using the new image coordinates. Early failed runs exposed
+window-publication timing in the test harness and AppKit's optional-description
+error; their artifacts are retained. No assertions were removed.
+
+The same build passed the 77-record native regression in
+`artifacts/e2e-2026-10-16T10-04-07-555Z/result.json` and the 17-record interruption
+suite in `artifacts/intervention-1792145097016/result.json`. A preceding foreground
+regression attempt was correctly interrupted by hardware/system pointer movement
+in the fixture; the unchanged suite passed during a user-confirmed quiet interval.
+Build and TypeScript/Biome checks passed.
+
 ## Remaining limits carried forward
 
-- Paired AX state and screenshot still come from separate observations (`D02`).
+- Native paired reads validate observable AX/window state as described above (`D02`); atomic capture of unexposed app content is not claimed.
 - Physical hardware validation and exact reference timing/event-mask equivalence remain unverified (`D05`, `D06`); the independent interruption/requery flow is implemented above.
 - Pasteboard read acknowledgement and reference UI-settling semantics remain partial (`D07`, `D08`).
 - Host app approval policy, lock/unlock integration, privileged authorization plugin and optional audio remain outside the standalone scope.

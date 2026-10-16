@@ -39,6 +39,9 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     let slider = NSSlider(value: 25, minValue: 0, maxValue: 100, target: nil, action: nil)
     let stepper = NSStepper()
     var clicks = 0
+    var animation: Timer?
+    var animationFrame = 0
+    var secondaryWindow: NSWindow?
     let statePath = CommandLine.arguments.dropFirst().first
     var previous = ""
 
@@ -141,6 +144,25 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
                 case "activate": NSApp.activate(ignoringOtherApps: true)
                 case "focusnone": window.makeFirstResponder(nil)
                 case "focusrich": window.makeFirstResponder(rich)
+                case "animate":
+                    animation?.invalidate(); animation = nil
+                    if parts.dropFirst().first == "on" {
+                        animation = Timer.scheduledTimer(withTimeInterval: 0.01, repeats: true) { [weak self] _ in
+                            guard let self = self else { return }
+                            self.animationFrame += 1; self.status.stringValue = "Frame: \(self.animationFrame)"
+                            NSAccessibility.post(element: self.status, notification: .valueChanged)
+                        }
+                    } else { status.stringValue = "Clicks: \(clicks)" }
+                case "secondwindow":
+                    if secondaryWindow == nil {
+                        let other = NSWindow(contentRect: NSRect(x: 900, y: 150, width: 380, height: 200), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+                        other.isReleasedWhenClosed = false
+                        other.title = "Secondary Coherence Window"
+                        let label = NSTextField(labelWithString: "Secondary Window 73")
+                        label.frame = NSRect(x: 20, y: 80, width: 340, height: 40); label.font = .boldSystemFont(ofSize: 24)
+                        other.contentView?.addSubview(label); secondaryWindow = other; other.orderFront(nil)
+                    }
+                case "closesecond": secondaryWindow?.close(); secondaryWindow = nil
                 default: break
                 }
             }
@@ -149,7 +171,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
         rich.textStorage?.enumerateAttribute(.font, in: NSRange(location: 0, length: rich.textStorage?.length ?? 0)) { value, _, _ in
             if let font = value as? NSFont, font.fontDescriptor.symbolicTraits.contains(.bold) { bold = true }
         }
-        let state: [String: Any] = ["pid": Int(getpid()), "clicks": clicks, "text": field.stringValue, "slider": slider.doubleValue, "stepper": stepper.doubleValue, "scrollY": scroll.contentView.bounds.origin.y, "documentHeight":scroll.documentView?.frame.height ?? 0,"frontmost": NSApp.isActive, "events": receivedEvents, "attemptedBeeps": fixtureBeepCount() + unhandledKeyDowns, "secureLength": secure.stringValue.count, "richText": rich.string, "richHasBold": bold]
+        let state: [String: Any] = ["pid": Int(getpid()), "clicks": clicks, "text": field.stringValue, "slider": slider.doubleValue, "stepper": stepper.doubleValue, "scrollY": scroll.contentView.bounds.origin.y, "documentHeight":scroll.documentView?.frame.height ?? 0,"frontmost": NSApp.isActive, "events": receivedEvents, "attemptedBeeps": fixtureBeepCount() + unhandledKeyDowns, "secureLength": secure.stringValue.count, "richText": rich.string, "richHasBold": bold, "animating": animation != nil, "animationFrame": animationFrame, "secondaryWindow": secondaryWindow != nil]
         if let bytes = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]), let text = String(data: bytes, encoding: .utf8), text != previous {
             try? bytes.write(to: URL(fileURLWithPath: statePath), options: .atomic)
             previous = text

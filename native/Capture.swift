@@ -9,11 +9,21 @@ final class CaptureResult: @unchecked Sendable {
     func get() -> Result<WindowCapture, Error>? { lock.lock(); defer { lock.unlock() }; return stored }
 }
 
+struct CapturedFrame {
+    let data: Data
+    let windowId: Int
+    let pid: pid_t
+    let bounds: CGRect
+    let pixelWidth: Int
+    let pixelHeight: Int
+    let capturedAt: Date
+}
+
 final class ImageResult: @unchecked Sendable {
     private let lock = NSLock()
-    private var stored: Result<Data, Error>?
-    func set(_ value: Result<Data, Error>) { lock.lock(); stored = value; lock.unlock() }
-    func get() -> Result<Data, Error>? { lock.lock(); defer { lock.unlock() }; return stored }
+    private var stored: Result<CapturedFrame, Error>?
+    func set(_ value: Result<CapturedFrame, Error>) { lock.lock(); stored = value; lock.unlock() }
+    func get() -> Result<CapturedFrame, Error>? { lock.lock(); defer { lock.unlock() }; return stored }
 }
 
 /// What ScreenCaptureKit itself last answered. CGPreflightScreenCaptureAccess() reads the stored grant,
@@ -153,6 +163,10 @@ final class CaptureManager {
     /// macOS sharing indicator up for the task; its cached frame can predate the last action and keeps
     /// the size the window had when the stream started.
     func screenshot(_ windowId: Int) throws -> Data {
+        try capture(windowId).data
+    }
+    func capture(_ windowId: Int, timeout: TimeInterval = 8) throws -> CapturedFrame {
+        guard timeout > 0 else { try fail("capture_timeout", "The capture budget was exhausted before a screenshot could start") }
         try? ensure(windowId)
         let result = ImageResult()
         let task = Task.detached {
@@ -168,12 +182,14 @@ final class CaptureManager {
                 configuration.ignoreShadowsSingleWindow = true
                 let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
                 guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { try fail("capture_encode_failed", "Could not encode the window image") }
-                result.set(.success(png))
+                result.set(.success(CapturedFrame(data: png, windowId: windowId,
+                    pid: window.owningApplication?.processID ?? 0, bounds: window.frame,
+                    pixelWidth: image.width, pixelHeight: image.height, capturedAt: Date())))
             } catch { result.set(.failure(error)) }
         }
-        let deadline = Date().addingTimeInterval(8)
+        let deadline = Date().addingTimeInterval(min(8, timeout))
         while result.get() == nil, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
-        guard let completed = result.get() else { task.cancel(); try fail("capture_timeout", "ScreenCaptureKit did not return the window image within 8 seconds") }
+        guard let completed = result.get() else { task.cancel(); try fail("capture_timeout", "ScreenCaptureKit did not return the window image within the capture budget") }
         do { let png = try completed.get(); ScreenCaptureConsent.shared.record(nil); return png }
         catch { ScreenCaptureConsent.shared.record(error); if ScreenCaptureConsent.isDeclined(error) { throw ScreenCaptureConsent.failure }; throw error }
     }

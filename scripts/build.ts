@@ -47,6 +47,7 @@ await run([
   "ApplicationServices",
   "native/Worker.swift",
   "native/Intervention.swift",
+  "native/Observation.swift",
   "native/Feedback.swift",
   "native/Capture.swift",
   "native/Daemon.swift",

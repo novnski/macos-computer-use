@@ -9,6 +9,7 @@ export type Output =
   | { type: "image"; data: string; mimeType: string };
 type Emit = (item: Output) => void;
 type Options = { emit?: boolean; disableDiffing?: boolean };
+type CaptureOptions = Options & { windowId?: number };
 type Vec2 = [number, number];
 type Element = {
   elementId: string;
@@ -37,6 +38,16 @@ type Observation = {
     quietRemainingMs: number;
   };
 };
+type PairedObservation = Observation & {
+  screenshot: {
+    data: string;
+    mimeType: "image/png";
+    windowId: number;
+    pixelWidth: number;
+    pixelHeight: number;
+    bounds: { width: number; height: number };
+  };
+};
 type ClickOptions = {
   mouseButton?: "left" | "right" | "middle" | "l" | "r" | "m";
   clickCount?: number;
@@ -53,8 +64,9 @@ const aliases: Record<string, string> = {
 
 export const documentation = `Computer Use: persistent JavaScript with native macOS apps.
 Start with await cua.getState() or let app = await cua.getApp("App name or bundle ID").
-App methods: getAXState({emit?, disableDiffing?}), getScreenshot({emit?}), getAXStateAndScreenshot(options?), click(elementIndex | [x,y], {mouseButton?, clickCount?, key?, durationMs?}), drag([x,y], [x,y]), scroll(elementIndex | [x,y], direction, pages?), selectText(index,text,{prefix?,suffix?,selectionType?}), setValue(index,value), performSecondaryAction(index,action), typeText(text), pressKey(key,{durationMs?}), paste(text,{format?:"text"|"md"|"html"}).
+App methods: getAXState({emit?, disableDiffing?}), getScreenshot({emit?, windowId?}), getAXStateAndScreenshot({emit?, disableDiffing?, windowId?}), click(elementIndex | [x,y], {mouseButton?, clickCount?, key?, durationMs?}), drag([x,y], [x,y]), scroll(elementIndex | [x,y], direction, pages?), selectText(index,text,{prefix?,suffix?,selectionType?}), setValue(index,value), performSecondaryAction(index,action), typeText(text), pressKey(key,{durationMs?}), paste(text,{format?:"text"|"md"|"html"}).
 Observations emit automatically; pass {emit:false} to read without emitting. Use nodeRepl.write(value) for other output and nodeRepl.emitImage(bytes) for images. Variables persist until js_reset.
+Native screenshot reads validate the app state and exact window around a fresh capture. If the UI changes or the tree is incomplete, no paired image is returned; read again before acting. A failed capture invalidates the previous image's coordinates.
 Input defaults to background delivery: it does not raise the app or warp the real mouse. app.activate() explicitly requests foreground mode. app.background() returns to background delivery without raising or hiding windows.
 Native coordinate inputs use the latest window screenshot's pixels (window-relative points before the first screenshot); use numeric AX indices when available. Refresh the screenshot after resizing a window. Verify with getAXState after acting. App-specific unsupported operations throw; never assume a dispatch completed the user's task.
 The menu-bar item shows active/paused state and lets the user pause or stop. A separate visual cursor is click-through and never captures the hardware pointer.`;
@@ -62,12 +74,15 @@ The menu-bar item shows active/paused state and lets the user pause or stop. A s
 export class NativeApp {
   private observed?: Observation;
   private previousLines?: string[];
+  private requiresFreshState = false;
+  private requiresFreshScreenshot = false;
   private imageSpace?: {
     windowId: number;
     width: number;
     height: number;
     windowWidth: number;
     windowHeight: number;
+    stateSignature: string;
   };
   private delivery: "background" | "foreground" = "background";
 
@@ -86,6 +101,10 @@ export class NativeApp {
   }
   async getAXState(options: Options = {}): Promise<string> {
     const state = await this.observe();
+    this.requiresFreshState = false;
+    return this.formatState(state, options);
+  }
+  private formatState(state: Observation, options: Options): string {
     const lines = state.elements.map(
       (item) =>
         `${"  ".repeat(item.depth)}[${item.elementId}] ${item.role}${item.title ? ` ${JSON.stringify(item.title)}` : ""}${item.description ? ` description=${JSON.stringify(item.description)}` : ""}${item.value ? ` value=${JSON.stringify(item.value)}` : ""}${item.actions.length ? ` actions=${item.actions.join(",")}` : ""}`,
@@ -117,40 +136,64 @@ export class NativeApp {
     if (options.emit !== false) this.emit({ type: "text", text });
     return text;
   }
-  async getScreenshot(options: Options = {}): Promise<Uint8Array> {
-    const state = await this.observe();
-    const result = await this.native("screenshot", {
-      app: this.identity,
-      windowId: state.windows[0]?.windowId,
-    });
-    if (typeof result.data !== "string")
-      throw new Error("Screenshot unavailable");
-    const bytes = new Uint8Array(Buffer.from(result.data, "base64"));
-    const image = Buffer.from(bytes);
-    const window = state.windows.find(
-      (window) => window.windowId === result.windowId,
-    );
-    if (window && image.length >= 24)
+  private async capture(options: CaptureOptions) {
+    try {
+      const state = (await this.native("observe_with_screenshot", {
+        app: this.identity,
+        windowId: options.windowId,
+      })) as unknown as PairedObservation;
+      const result = state.screenshot;
+      if (typeof result?.data !== "string" || result.mimeType !== "image/png")
+        throw new Error("Screenshot unavailable");
+      const image = Buffer.from(result.data, "base64");
+      if (
+        image.length < 24 ||
+        image.readUInt32BE(16) !== result.pixelWidth ||
+        image.readUInt32BE(20) !== result.pixelHeight
+      )
+        throw new Error(
+          "Screenshot geometry does not match its capture metadata",
+        );
+      this.observed = state;
       this.imageSpace = {
-        windowId: window.windowId,
-        width: image.readUInt32BE(16),
-        height: image.readUInt32BE(20),
-        windowWidth: window.bounds.Width,
-        windowHeight: window.bounds.Height,
+        windowId: result.windowId,
+        width: result.pixelWidth,
+        height: result.pixelHeight,
+        windowWidth: result.bounds.width,
+        windowHeight: result.bounds.height,
+        stateSignature: this.stateSignature(state),
       };
+      this.requiresFreshState = false;
+      this.requiresFreshScreenshot = false;
+      return { state, result, bytes: new Uint8Array(image) };
+    } catch (error) {
+      this.requiresFreshState = true;
+      this.requiresFreshScreenshot = this.imageSpace !== undefined;
+      throw error;
+    }
+  }
+  async getScreenshot(options: CaptureOptions = {}): Promise<Uint8Array> {
+    const { result, bytes } = await this.capture(options);
     if (options.emit !== false)
       this.emit({ type: "image", data: result.data, mimeType: "image/png" });
     return bytes;
   }
   async getAXStateAndScreenshot(
-    options: Options = {},
+    options: CaptureOptions = {},
   ): Promise<{ state: string; screenshot?: Uint8Array }> {
-    const state = await this.getAXState(options);
     try {
-      return { state, screenshot: await this.getScreenshot(options) };
+      const captured = await this.capture(options);
+      const state = this.formatState(captured.state, options);
+      if (options.emit !== false)
+        this.emit({
+          type: "image",
+          data: captured.result.data,
+          mimeType: "image/png",
+        });
+      return { state, screenshot: captured.bytes };
     } catch (error) {
       if (String(error).includes("screen_recording_permission_required"))
-        return { state };
+        return { state: await this.getAXState(options) };
       throw error;
     }
   }
@@ -158,6 +201,14 @@ export class NativeApp {
     operation: string,
     args: Record<string, unknown> = {},
   ): Promise<void> {
+    if (this.requiresFreshState)
+      throw new Error(
+        "The last capture was not validated. Read fresh state before acting.",
+      );
+    if (this.requiresFreshScreenshot && (args.relativePoint || args.relativeTo))
+      throw new Error(
+        "The previous screenshot was invalidated. Get a fresh screenshot before coordinate input.",
+      );
     const before = this.observed;
     const current = await this.observe(false);
     const converted = { ...args };
@@ -178,6 +229,13 @@ export class NativeApp {
       )
         throw new Error(
           "Window resized; get a fresh screenshot before coordinate input.",
+        );
+      if (
+        this.imageSpace &&
+        this.imageSpace.stateSignature !== this.stateSignature(current)
+      )
+        throw new Error(
+          "The app state changed since the screenshot. Get a fresh screenshot before coordinate input.",
         );
       const sx = this.imageSpace
         ? this.imageSpace.width / window.bounds.Width
@@ -238,6 +296,9 @@ export class NativeApp {
     if (!Number.isInteger(value))
       throw new TypeError("Expected an integer element index");
     return { elementId: String(value) };
+  }
+  private stateSignature(state: Observation): string {
+    return JSON.stringify([state.app, state.elements, state.windows]);
   }
   click(target: number | Vec2, options: ClickOptions = {}): Promise<void> {
     return this.action("click", {

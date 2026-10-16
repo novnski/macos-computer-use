@@ -15,7 +15,9 @@ func string(_ input: [String: Any], _ key: String) throws -> String {
 }
 func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
     var result: CFTypeRef?
-    return AXUIElementCopyAttributeValue(element, name as CFString, &result) == .success ? result : nil
+    let code = AXUIElementCopyAttributeValue(element, name as CFString, &result)
+    UIChanges.validateRead(code, element: element, operation: name)
+    return code == .success ? result : nil
 }
 func textAttribute(_ element: AXUIElement, _ name: String) -> String {
     guard let value = attribute(element, name) else { return "" }
@@ -25,7 +27,9 @@ func textAttribute(_ element: AXUIElement, _ name: String) -> String {
 }
 func actions(_ element: AXUIElement) -> [String] {
     var result: CFArray?
-    return AXUIElementCopyActionNames(element, &result) == .success ? result as? [String] ?? [] : []
+    let code = AXUIElementCopyActionNames(element, &result)
+    UIChanges.validateRead(code, element: element, operation: "AXActions")
+    return code == .success ? result as? [String] ?? [] : []
 }
 func frame(_ element: AXUIElement) -> CGRect? {
     guard let position = attribute(element, kAXPositionAttribute), let size = attribute(element, kAXSizeAttribute),
@@ -181,7 +185,7 @@ final class Worker {
         windowCache = (pid, Date(), result)
         return result
     }
-    func observe(_ input: [String: Any]) throws -> [String: Any] {
+    func observe(_ input: [String: Any], changes: UIChanges? = nil, deadline: Date? = nil, captureIndicator: Bool = true) throws -> [String: Any] {
         try requireAX()
         let app = try resolve(string(input, "app"))
         try feedback.begin(app: app.localizedName ?? "App", operation: "observing", session: sessionID, pid: app.processIdentifier)
@@ -205,9 +209,9 @@ final class Worker {
         var rows: [[String: Any]] = []
         var seen = Set<CFHashCode>()
         var truncated = false
-        let deadline = Date().addingTimeInterval(15)
+        let traversalDeadline = min(deadline ?? Date().addingTimeInterval(15), Date().addingTimeInterval(15))
         func visit(_ element: AXUIElement, _ depth: Int, _ parent: String?, children override: [AXUIElement]? = nil) {
-            guard Date() < deadline, rows.count < limit, depth <= depthLimit else { truncated = true; return }
+            guard Date() < traversalDeadline, rows.count < limit, depth <= depthLimit else { truncated = true; return }
             let hash = CFHash(element)
             guard seen.insert(hash).inserted else { return }
             let key: String
@@ -218,6 +222,7 @@ final class Worker {
                 stableIDs[app.processIdentifier, default: []].append((element, key))
             }
             let role = textAttribute(element, kAXRoleAttribute)
+            changes?.watch(element, role: role)
             let title = textAttribute(element, kAXTitleAttribute)
             let isSecure = secure(element)
             let value = isSecure ? "[REDACTED]" : textAttribute(element, kAXValueAttribute)
@@ -227,19 +232,26 @@ final class Worker {
             if let bounds = frame(element) { row["bounds"] = rectJSON(bounds) }
             if let enabled = attribute(element, kAXEnabledAttribute) as? Bool { row["enabled"] = enabled }
             if let focused = attribute(element, kAXFocusedAttribute) as? Bool { row["focused"] = focused }
+            if !isSecure, let selection = attribute(element, kAXSelectedTextRangeAttribute), CFGetTypeID(selection) == AXValueGetTypeID() {
+                var range = CFRange()
+                if AXValueGetValue(unsafeBitCast(selection, to: AXValue.self), .cfRange, &range) {
+                    row["selectedTextRange"] = ["location": range.location, "length": range.length]
+                }
+            }
             rows.append(row)
             guard !isSecure else { return }
             for child in override ?? attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] { visit(child, depth + 1, key) }
         }
         visit(root, 0, nil, children: rootChildren)
+        let observedWindows = windowInfo(app.processIdentifier)
         captures.onUserStop = { [weak self] in self?.feedback.captureStoppedByUser() }
-        if CGPreflightScreenCaptureAccess(), let windowId = windowInfo(app.processIdentifier).first?["windowId"] as? Int { try? captures.ensure(windowId) }
+        if captureIndicator, CGPreflightScreenCaptureAccess(), let windowId = observedWindows.first?["windowId"] as? Int { try? captures.ensure(windowId) }
         snapshots = snapshots.filter { $0.value.pid != app.processIdentifier && Date().timeIntervalSince($0.value.created) < maxAge }
         let intervention = interventions.finish(inputRead, owner: sessionID, acknowledge: input["acknowledgeIntervention"] as? Bool ?? true)
         snapshots[id] = Snapshot(id: id, pid: app.processIdentifier, bundle: app.bundleIdentifier ?? "", created: Date(), targets: targets, windows: appWindows.compactMap(frame), interventionToken: inputRead.token)
         let currentElements = Set(targets.keys)
         stableIDs[app.processIdentifier] = stableIDs[app.processIdentifier]?.filter { currentElements.contains($0.1) }
-        return ["observationId": id, "observedAt": ISO8601DateFormatter().string(from: Date()), "app": appJSON(app), "elements": rows, "windows": windowInfo(app.processIdentifier, cached: true), "truncated": truncated, "expiresInSeconds": Int(maxAge), "intervention": intervention]
+        return ["observationId": id, "observedAt": ISO8601DateFormatter().string(from: Date()), "app": appJSON(app), "elements": rows, "windows": observedWindows, "truncated": truncated, "expiresInSeconds": Int(maxAge), "intervention": intervention]
     }
     func validSnapshot(_ input: [String: Any]) throws -> Snapshot {
         try requireAX()
@@ -860,6 +872,7 @@ final class Worker {
             }
             return ["apps": result]
         case "observe": return try observe(input)
+        case "observe_with_screenshot": return try observeWithScreenshot(input)
         case "act": return try act(input)
         case "screenshot": return try screenshot(input)
         case "feedback": return feedback.state().merging(["capturedWindows": captures.count, "interventionMonitors": interventions.status(owner: sessionID)]) { _, new in new }

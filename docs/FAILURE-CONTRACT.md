@@ -36,6 +36,21 @@ The initial plan and failure inventory are retained in
 - OS-delivered external-process tests are labelled separately from physical
   keyboard/mouse evidence. No private test callback may stand in for delivered input.
 
+## Paired state and image cases (planned before implementation)
+
+- Pin the exact app/window and compare the tree, selected ranges, window geometry,
+  input generation and supported AX change notifications around a fresh capture.
+- Reject changed, truncated, failed or timed-out reads. Discard their snapshots;
+  do not emit a partial text/image pair or reuse the prior image's coordinates.
+- Return the captured window's pixel dimensions and point bounds together, so
+  resizing cannot silently change the coordinate conversion.
+- Prove the image and AX text agree with native OCR, plus real changing UI,
+  multiple windows, resize/recovery, and a coordinate click after resize.
+- Retain secure-value redaction. Missing Screen Recording may produce explicit
+  text-only output; it must not be labelled a successful paired capture.
+- Do not claim OS atomicity: app content not exposed to AX and unreported
+  between-read changes cannot be ruled out by a public snapshot API.
+
 E2E scenarios: MCP initialize/discover; permissions; running-app inventory; fixture
 observation; AX button click and readback; stale-reference refusal; text replacement
 and readback; keyboard insertion and readback; invalid app/target refusal; native
