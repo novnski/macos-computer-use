@@ -56,6 +56,15 @@ export class CuaRepl {
           MACOS_COMPUTER_USE_TASK_ID: taskId,
           MACOS_COMPUTER_USE_ARTIFACT_DIR:
             process.env.MACOS_COMPUTER_USE_ARTIFACT_DIR,
+          // Browser features (docs/features/browser.md): the sensitive-site list override, the
+          // isolated profile's browser, and the worker its native host must reach.
+          MACOS_COMPUTER_USE_SENSITIVE_SITES:
+            process.env.MACOS_COMPUTER_USE_SENSITIVE_SITES,
+          MACOS_COMPUTER_USE_CHROME_FOR_TESTING:
+            process.env.MACOS_COMPUTER_USE_CHROME_FOR_TESTING,
+          MACOS_COMPUTER_USE_SOCKET_PATH:
+            process.env.MACOS_COMPUTER_USE_SOCKET_PATH,
+          MACOS_COMPUTER_USE_APP_PATH: process.env.MACOS_COMPUTER_USE_APP_PATH,
         },
       },
     );
