@@ -170,20 +170,26 @@ scale/zoom, batching and whole-display capture are other pages.
 ## API
 
 - `macos_type_text` gains `mode` (`insert` default, `replace`), `overwrite`,
-  `disableSubstitutions`, `target: "focused"` and the diagnostic `textRoute`
-  (`auto`, `accessibility`, `keys`). Results carry `typing` (`route`, `verified`),
+  `disableSubstitutions`, `target: "focused"` and `textRoute` (`auto`, `accessibility`,
+  `keys`, `value`: the whole value with the text at the caret). Results carry `typing`
+  (`route`, `verified`, `corrected`),
   `replaced` (`previousText` up to 500 characters, `previousLength`, `previousTruncated`)
   and `substitutions` (the suspension and its restoration per key). New errors:
   `would_replace_content`, `replace_unsupported`, `replace_selection_failed`,
   `replace_not_confirmed`, `content_changed`, `substitutions_applied`, `ax_insert_unavailable`,
-  `no_focused_element`.
+  `value_route_unavailable`, `insert_uncertain`, `no_focused_element`.
 - `macos_click` and `macos_press_key` accept `target: "focused"`; the result names the element
   in `focusedTarget`.
 - `macos_drag` accepts `points: [{x, y}, ...]` (2–20) instead of `x/y/to_x/to_y`.
-- `macos_move {observationId, elementId | x,y, durationMs?, foreground?: "lease"}`: hover.
-  Returns `hover.appeared` (new app windows such as help tags, with their AX text).
+- `macos_move {observationId, elementId | x,y, durationMs?, foreground?: "lease", pointerRoute?}`:
+  hover. Returns `hover.appeared` (new app windows such as help tags, with their AX text),
+  `hover.help` (the element's tool tip from AX) and `hover.route`. Refused with
+  `hover_requires_foreground` (with `details.help`) for AppKit apps in the background, and
+  `hover_window_not_visible` for windows off screen.
 - `macos_context_menu {observationId, elementId | x,y, method?, path?}`: lists the menu's items,
-  chooses `path` or closes the menu.
+  chooses `path` or closes the menu. Errors: `context_menu_not_shown`,
+  `context_menu_already_open`, `context_menu_stuck`, `menu_item_not_found`,
+  `ambiguous_menu_item`, `menu_item_disabled`.
 - `macos_quit_app {app, force?, timeoutMs?}`: `status: "terminated"`, `method` (`menu`,
   `terminate_request`, `force_terminate`); `quit_blocked` with `details.blockers`, `quit_timeout`,
   `app_is_frontmost`, `app_protected`, `cannot_quit_self`.
@@ -279,6 +285,89 @@ Decisions:
   (its process group became orphaned) and exited without restoring. The owner now ignores
   SIGHUP and restores on EOF.
 
+### Replace and the overwrite guard
+
+- `mode: "replace"` on a field holding "Keep this text" without `overwrite` failed with
+  `would_replace_content`, `details.previousText` = "Keep this text", and the field was
+  unchanged. With `overwrite: true` it returned the same text and the field held the new text
+  (Accessibility route, read back). An empty field needed no `overwrite`.
+- 600 characters of content: `previousText` held the first 500, `previousLength` 600,
+  `previousTruncated` true.
+- A WebKit textarea was replaced and read back the same way.
+- A focused secure field failed with `secure_field`; the error contains no part of its value
+  and the field kept it.
+- Found while measuring: a late `AXSelectedText` insert (the app answered after the worker
+  had moved on) followed by the key fallback typed the text twice ("shortshort"). The new
+  paths wait up to 0.5 s for an accepted insert to show, and an unanswered request waits up
+  to 3 s and then fails with `insert_uncertain` instead of trying another route. The default
+  `type_text` path (no new options) still uses the shared `insertText` helper, which has the
+  same fallback; it is listed as a follow-up below.
+
+### `target: "focused"`
+
+On a focusable canvas without text APIs (`AXLayoutArea`, like a slide canvas):
+`press_key {target: "focused"}` delivered the key and named the canvas in `focusedTarget`;
+`type_text {target: "focused"}` fell back to keys (no AX text insertion there) and the canvas
+received them; `click {target: "focused"}` used the canvas's `AXPress`. With focus on the
+window itself the call failed with `no_focused_element`, and a focused secure field with
+`secure_field`.
+
+### Drag paths
+
+A 5-point path delivered mouse-down at the first point, dragged events through every vertex
+(10 per segment) and mouse-up at the last point, all within 2 pt, with the app inactive. One
+point, 21 points (schema) and a point outside the windows (`outside_app_window`,
+`details.index`) were refused before any input. Background AppKit views must accept the first
+mouse (`acceptsFirstMouse`) to see a drag at all, as for any background click.
+
+### Hover
+
+Per-process mouse-moved events, routed to the window (5 per hover), reached the fixture's
+window (`sendEvent:` saw every one), but none of AppKit's hover machinery ran: no tracking
+area fired, whether `.activeAlways`, `.activeInActiveApp` or `.activeInKeyWindow`; no tool
+tip window appeared after 2.5 s; and WKWebView reported no `mouseover`/`:hover`. AppKit drives
+tracking areas from the window server's cursor, which per-process events never move.
+
+Decisions:
+
+- `macos_move` in the background on an AppKit app fails with `hover_requires_foreground`
+  before anything is sent, with the element's tool tip (`AXHelp`) in `details.help`: the text
+  an agent usually wants from a hover. An explicit `pointerRoute` still sends the events, for
+  custom views that handle `mouseMoved:` themselves.
+- Inside a foreground lease (`foreground: "lease"`, only when the user's policy allows it) the
+  real cursor is warped to the point and the lease restores it afterwards (not verified here,
+  see below).
+- Chromium and Electron apps receive the per-process events (`confirmation: "unverified"`);
+  for web pages the browser tools (`locator.hover()`) are the reliable route.
+
+### Quitting
+
+The fixture quit through its own ⌘Q menu item in the background in about 50 ms
+(`method: "menu"`), with the frontmost app unchanged. A fixture with unsaved changes answered
+the Quit with a "Do you want to save" sheet: the call returned `quit_blocked` with the sheet
+in `details.blockers` (kind `app_sheet`, buttons Save, Don't Save, Cancel), nothing was
+answered and the app kept running. `force: true` then force-quit it. The Dock
+(`app_protected`) and the worker itself (`cannot_quit_self`) were refused before anything
+was sent. A Quit press that the app never answers (it exits inside the request) counts as
+dispatched; the result then depends on the process ending.
+
+### Context menus in the background
+
+| Route | Opened | Items read | Chose | App activated | Pointer moved | Menu on screen |
+| --- | --- | --- | --- | --- | --- | --- |
+| `AXShowMenu` on the element | yes, within ~40–130 ms | yes | `More > Gamma`, `Beta` | no | no | yes: a layer-101 menu window at the element, 64–138 ms in all |
+| Right-click routed to the window (no ⌘) | yes | yes | `Beta` | no | no | yes, at the click point, ~40 ms |
+
+- The open menu is not among the application element's children; it is found by
+  hit-testing the new menu window (`foundBy: "hit_test"`). If no accessible menu appears, a
+  menu window of the app is closed with Escape and the call fails with
+  `context_menu_not_shown`.
+- Every path closes the menu: choosing an item, `AXCancel`, or Escape. A disabled item fails
+  with `menu_item_disabled` after closing it, and no `AXMenu` remained afterwards.
+- The menu window is real and on screen, above other apps, at the target window's position,
+  for the duration of the call (tens of milliseconds). It does not take focus or the pointer.
+  Where it appears for a window on another display, Space or the Agent Desk was not measured.
+
 ## Not verified
 
 - **Chromium and Electron.** Substitutions, hover and context menus were not measured in
@@ -286,9 +375,12 @@ Decisions:
   `e2e/chromium-input.ts`), and foreground steps do not run on the shared development Mac.
   Accessibility insertion reaches Chromium inputs through the existing confirmed fallback, and
   the readback applies there too, but its substitution behaviour is unmeasured.
-- **Foreground-only steps.** Hover through a foreground lease and the `app_is_frontmost`
-  refusal need the fixture in front; they are skipped on this Mac and listed in the artifact's
-  `unverified`.
+- **Foreground-only steps.** Hover through a foreground lease (the warped cursor, tool tips in
+  front) and the `app_is_frontmost` refusal need the fixture in front; they are skipped on this
+  Mac and listed in the artifact's `unverified`.
+- **The shared `insertText` helper.** The default `type_text` path can still fall back to keys
+  after an Accessibility insert the app answers late, typing the text twice; the new options
+  avoid it. Fixing the shared helper is left to a separate change.
 - **Pages and Keynote.** `target: "focused"` was measured on the fixture's canvas (an
   `AXLayoutArea` without text APIs), not on Pages or Keynote, which are not installed here.
 - **Sandboxed apps.** TextEdit, Pages, Notes and most App Store apps are sandboxed, so the
