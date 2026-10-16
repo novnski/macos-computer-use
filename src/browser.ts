@@ -12,6 +12,19 @@ import {
   type Page,
 } from "playwright-core";
 import WebSocket from "ws";
+import { TabCdpClient } from "./browser-cdp.js";
+import { type RawClient, TabDevTools } from "./browser-dev.js";
+import {
+  assertSensitiveAllowed,
+  sensitiveSiteList,
+  sensitiveSiteRule,
+} from "./browser-guard.js";
+import {
+  closeIsolatedBrowsers,
+  launchIsolatedBrowser,
+} from "./browser-isolated.js";
+import { type RecordedAction, TabRecording } from "./browser-recording.js";
+import { rankElements, TabRefs } from "./browser-snapshot.js";
 import { capabilities, TabSurfaces } from "./browser-surfaces.js";
 import { BrowserTransfers } from "./browser-transfers.js";
 import type { Output } from "./cua.js";
@@ -24,6 +37,8 @@ type Endpoint = {
   token: string;
   name: string;
   protocolVersion?: number;
+  /** An isolated managed profile owned by one task (src/browser-isolated.ts). */
+  isolated?: { profile: string; taskId: string };
 };
 type TabInfo = {
   id: string;
@@ -42,9 +57,11 @@ export async function endBrowserTask() {
       rpc(endpoint, "MacOSComputerUse.endTask"),
     ),
   );
+  // Isolated profiles live for one turn: close this task's browsers and delete their profiles.
+  await closeIsolatedBrowsers(taskId).catch(() => 0);
 }
 const doc =
-  "Browser tabs expose getAXState, getScreenshot, getAXStateAndScreenshot, click, drag, scroll, selectText, setValue, performSecondaryAction, paste, pressKey, typeText, goto, back, forward, reload, close, markDeliverable, and markHandoff. Numeric targets come from the latest AX tree. Coordinates are viewport CSS pixels. tab.playwright provides Playwright Page methods and locators, including getByRole/getByText/getByLabel/locator/evaluate; tab.playwright.domSnapshot() returns an ARIA snapshot. Tabs also expose clipboard.read/readText/write/writeText, dom_cua.get_visible_dom/click/double_click/scroll/type/keypress/downloadMedia, cua coordinate controls, getJsDialog(), dev.logs(), capabilities.list/get(), title(), url(), screenshot(), and content exports. Browser objects expose tabs.list/get/new/selected, user.openTabs/claimTab, history, nameSession, and capabilities. Browser actions target the selected tab without activating it unless requested. Read state after actions; never blindly replay uncertain inputs.";
+  "Browser tabs expose getAXState, getScreenshot, getAXStateAndScreenshot, click, drag, scroll, selectText, setValue, performSecondaryAction, paste, pressKey, typeText, goto, back, forward, reload, close, markDeliverable, and markHandoff. Numeric targets come from the latest AX tree. Coordinates are viewport CSS pixels. tab.playwright provides Playwright Page methods and locators, including getByRole/getByText/getByLabel/locator/evaluate; tab.playwright.domSnapshot() returns an ARIA snapshot. Tabs also expose clipboard.read/readText/write/writeText, dom_cua.get_visible_dom/click/double_click/scroll/type/keypress/downloadMedia, cua coordinate controls, getJsDialog(), dev.logs(), capabilities.list/get(), title(), url(), screenshot(), and content exports. tab.snapshot() returns a compact interactive snapshot with refs (@e1) that click/setValue/typeText/pressKey/scroll/drag accept, and diffs it on later calls; tab.find('search box') ranks elements and returns refs with reasons. tab.dev.trace.start/stop and tab.dev.network.start/summary/stop measure performance; tab.recording.start/stop saves a GIF with action overlays. Inputs on sensitive sites (banking, payments, password managers, account security) are refused with sensitive_site_requires_user; reads stay allowed. cua.getBrowser({isolated:true}) opens a fresh logged-out Chrome for Testing profile that is deleted at turn end. Browser objects expose tabs.list/get/new/selected, user.openTabs/claimTab, history, nameSession, and capabilities. Browser actions target the selected tab without activating it unless requested. Read state after actions; never blindly replay uncertain inputs.";
 
 async function endpoints(): Promise<Endpoint[]> {
   const names = await readdir(directory).catch(() => [] as string[]);
@@ -56,6 +73,12 @@ async function endpoints(): Promise<Endpoint[]> {
       if (metadata.uid !== process.getuid?.() || (metadata.mode & 0o077) !== 0)
         continue;
       const value = JSON.parse(await readFile(path, "utf8")) as Endpoint;
+      if (
+        value.isolated &&
+        (typeof value.isolated.profile !== "string" ||
+          typeof value.isolated.taskId !== "string")
+      )
+        continue;
       if (
         !value.id ||
         !Number.isInteger(value.port) ||
@@ -71,6 +94,12 @@ async function endpoints(): Promise<Endpoint[]> {
     }
   }
   return result;
+}
+/** Registered browsers this task may use: the user's, plus isolated ones it owns. */
+async function visibleEndpoints() {
+  return (await endpoints()).filter(
+    (entry) => !entry.isolated || entry.isolated.taskId === taskId,
+  );
 }
 function rpc(
   endpoint: Endpoint,
@@ -310,8 +339,14 @@ class BrowserTab {
   private connecting?: Promise<Connection>;
   private readonly surfaces: TabSurfaces;
   private readonly transfers: BrowserTransfers;
+  private readonly refs: TabRefs;
+  private readonly devtools: TabDevTools;
+  private readonly recorder: TabRecording;
+  private rawClient?: Promise<TabCdpClient>;
+  private rawUsers = 0;
   readonly clipboard: TabSurfaces["clipboard"];
-  readonly dev: TabSurfaces["dev"];
+  readonly dev: TabSurfaces["dev"] & TabDevTools["api"];
+  readonly recording: TabRecording["api"];
   readonly cua: TabSurfaces["cua"];
   readonly dom_cua: TabSurfaces["dom_cua"];
   readonly capabilities: TabSurfaces["capabilities"];
@@ -324,7 +359,7 @@ class BrowserTab {
       method: string,
       params: Record<string, unknown>,
     ) => Promise<unknown>,
-    transferEndpoint: () => Promise<Endpoint>,
+    private readonly transferEndpoint: () => Promise<Endpoint>,
     private readonly scope?: CellScope,
   ) {
     this.id = info.id;
@@ -344,10 +379,36 @@ class BrowserTab {
       (path) => this.emit({ type: "text", text: `Saved media: ${path}` }),
     );
     this.clipboard = this.surfaces.clipboard;
-    this.dev = this.surfaces.dev;
-    this.cua = this.surfaces.cua;
-    this.dom_cua = this.surfaces.dom_cua;
-    this.capabilities = this.surfaces.capabilities;
+    this.refs = new TabRefs(info.id);
+    const raw: RawClient = {
+      acquire: () => this.acquireRaw(),
+      release: () => this.releaseRaw(),
+    };
+    // Traces and recordings use their own extension client: no Playwright page (refused while
+    // paused, which would hide an interruption) and no dialog race; only the cell check applies.
+    const light = async <T>(action: () => Promise<T>) => {
+      this.permit();
+      return action();
+    };
+    this.devtools = new TabDevTools(raw, light, info.id);
+    this.recorder = new TabRecording(raw, light, info.id);
+    this.dev = { ...this.surfaces.dev, ...this.devtools.api };
+    this.recording = this.recorder.api;
+    this.cua = this.guardSurface(this.surfaces.cua, {
+      click: "click",
+      double_click: "double click",
+      move: "pointer move",
+      drag: "drag",
+      keypress: "key press",
+      type: "typing",
+    });
+    this.dom_cua = this.guardSurface(this.surfaces.dom_cua, {
+      click: "click",
+      double_click: "double click",
+      keypress: "key press",
+      type: "typing",
+    });
+    this.capabilities = this.guardCapabilities(this.surfaces.capabilities);
     this.content = this.surfaces.content;
     const guard = playwrightGuard(
       () => this.permit(),
@@ -411,9 +472,17 @@ class BrowserTab {
           "setInputFiles",
           "setFiles",
         ]);
-        return page && typeof key === "string" && actions.has(key)
-          ? this.transfers.ready().then(() => this.dialogAware(page, action))
-          : action();
+        if (!page || typeof key !== "string" || !actions.has(key))
+          return action();
+        const navigation = ["goto", "reload", "goBack", "goForward"].includes(
+          key,
+        );
+        return this.transfers
+          .ready()
+          .then(async () => {
+            if (!navigation) await this.allowPlaywright(page, key, args, owner);
+          })
+          .then(() => this.dialogAware(page, action));
       },
     );
     // Follows the current page, which changes when the connection is re-established. A page from
@@ -704,11 +773,21 @@ class BrowserTab {
       screenshot: await this.getScreenshot(options),
     };
   }
+  private send(session: Connection) {
+    return (method: string, params: Record<string, unknown> = {}) =>
+      session.cdp.send(method as never, params as never) as Promise<
+        Record<string, unknown>
+      >;
+  }
   private async element(
-    { page, cdp }: Connection,
-    index: number,
+    session: Connection,
+    target: number | string,
   ): Promise<ElementHandle<HTMLElement>> {
-    const backendNodeId = this.nodes.get(index);
+    const { page, cdp } = session;
+    const backendNodeId =
+      typeof target === "string"
+        ? await this.refs.resolve(this.send(session), target)
+        : this.nodes.get(target);
     if (!backendNodeId)
       throw new Error(
         "Unknown or non-DOM AX index; call getAXState and select a fresh target.",
@@ -744,8 +823,264 @@ class BrowserTab {
       });
     }
   }
+  /**
+   * Sensitive-site check right before dispatch: the page, plus the target's own frame when the
+   * page embeds a sensitive frame (a payment iframe inside an ordinary shop).
+   */
+  private async allow(
+    session: Connection,
+    action: string,
+    target: { element?: ElementHandle; point?: Vec2; focused?: boolean } = {},
+  ) {
+    const { page } = session;
+    const urls: (string | undefined)[] = [page.url()];
+    const sensitiveFrame = page
+      .frames()
+      .find(
+        (frame) => frame !== page.mainFrame() && sensitiveSiteRule(frame.url()),
+      );
+    if (sensitiveFrame) {
+      if (target.element) urls.push((await target.element.ownerFrame())?.url());
+      else if (target.point) urls.push(await frameUrlAt(page, target.point));
+      else if (target.focused) urls.push(await focusedFrameUrl(page));
+      // The target frame cannot be resolved: treat the action as aimed at that frame.
+      else urls.push(sensitiveFrame.url());
+    }
+    await assertSensitiveAllowed(urls, action, taskId);
+  }
+  private async allowPlaywright(
+    page: Page,
+    key: string,
+    args: unknown[],
+    owner: object,
+  ) {
+    const isFrame =
+      owner !== page && typeof Reflect.get(owner, "childFrames") === "function";
+    const locator =
+      !isFrame &&
+      owner !== page &&
+      typeof Reflect.get(owner, "elementHandle") === "function" &&
+      typeof Reflect.get(owner, "boundingBox") === "function"
+        ? (owner as Locator)
+        : undefined;
+    const pointer =
+      owner === page.mouse && typeof args[0] === "number"
+        ? ([Number(args[0]), Number(args[1])] as Vec2)
+        : undefined;
+    const keyboard = owner === page.keyboard;
+    const urls: (string | undefined)[] = [page.url()];
+    if (isFrame) urls.push((owner as { url(): string }).url());
+    const sensitiveFrame = page
+      .frames()
+      .find(
+        (frame) => frame !== page.mainFrame() && sensitiveSiteRule(frame.url()),
+      );
+    if (sensitiveFrame && !isFrame) {
+      if (locator) {
+        const handle = await locator
+          .elementHandle({ timeout: 2000 })
+          .catch(() => null);
+        urls.push(
+          handle ? (await handle.ownerFrame())?.url() : sensitiveFrame.url(),
+        );
+        await handle?.dispose();
+      } else if (pointer) urls.push(await frameUrlAt(page, pointer));
+      else if (keyboard) urls.push(await focusedFrameUrl(page));
+      else urls.push(sensitiveFrame.url());
+    }
+    await assertSensitiveAllowed(urls, `Playwright ${key}`, taskId);
+    if (!this.recorder.active || !recordedPlaywright.has(key)) return;
+    let point = pointer;
+    if (!point && locator) {
+      const box = await locator
+        .boundingBox({ timeout: 1000 })
+        .catch(() => null);
+      if (box) point = [box.x + box.width / 2, box.y + box.height / 2];
+    }
+    const typed = ["fill", "type", "pressSequentially", "insertText"].includes(
+      key,
+    );
+    let secure = false;
+    if (typed)
+      secure = locator
+        ? await locator
+            .evaluate(
+              (element) =>
+                element instanceof HTMLInputElement &&
+                element.type === "password",
+              undefined,
+              { timeout: 1000 },
+            )
+            .catch(() => false)
+        : await focusedSecure(page);
+    const target = locator ? describeLocator(String(locator)) : "";
+    // Locator and keyboard methods take the text first; page/frame selector methods second.
+    const argument = args[locator || keyboard ? 0 : 1];
+    const value = typeof argument === "string" ? argument : "";
+    this.recorder.record({
+      kind: typed
+        ? "type"
+        : key === "press"
+          ? "key"
+          : key === "wheel"
+            ? "scroll"
+            : "click",
+      label: typed
+        ? `type ${secure ? "***" : JSON.stringify(clipLabel(value))}`
+        : key === "press"
+          ? `press ${value}`
+          : `${key === "dblclick" ? "double click" : key} ${target}`.trim(),
+      ...(point ? { x: point[0], y: point[1] } : {}),
+    });
+  }
+  /** Overlay for a tab-level action while a recording runs (no work otherwise). */
+  private async recordTab(
+    action: RecordedAction,
+    element?: ElementHandle,
+    ref?: number | string,
+  ) {
+    if (!this.recorder.active) return;
+    let { x, y } = action;
+    if (element && x === undefined) {
+      const box = await element.boundingBox().catch(() => null);
+      if (box) {
+        x = box.x + box.width / 2;
+        y = box.y + box.height / 2;
+      }
+    }
+    const name = typeof ref === "string" ? this.refs.describe(ref) : "";
+    this.recorder.record({
+      ...action,
+      label:
+        name && action.kind === "click"
+          ? `${action.label} ${name}`
+          : action.label,
+      ...(x !== undefined ? { x, y } : {}),
+    });
+  }
+  private async isSecure(session: Connection, element?: ElementHandle) {
+    if (!this.recorder.active) return false;
+    return element
+      ? element
+          .evaluate(
+            (node) =>
+              node instanceof HTMLInputElement && node.type === "password",
+          )
+          .catch(() => false)
+      : focusedSecure(session.page);
+  }
+  private async acquireRaw() {
+    this.rawUsers++;
+    try {
+      let client = await this.rawClient?.catch(() => undefined);
+      if (!client || client.closed) {
+        this.rawClient = this.transferEndpoint().then((endpoint) =>
+          TabCdpClient.open(endpoint, this.id, taskId),
+        );
+        client = await this.rawClient;
+      }
+      return client;
+    } catch (error) {
+      this.rawUsers--;
+      this.rawClient = undefined;
+      throw error;
+    }
+  }
+  private async releaseRaw() {
+    this.rawUsers = Math.max(0, this.rawUsers - 1);
+    if (this.rawUsers || !this.rawClient) return;
+    const client = await this.rawClient.catch(() => undefined);
+    if (this.rawUsers) return;
+    this.rawClient = undefined;
+    await client?.close();
+  }
+  /** Coordinate and DOM-node surfaces: input methods pass the sensitive-site check first. */
+  private guardSurface<T extends object>(
+    surface: T,
+    inputs: Record<string, string>,
+  ): T {
+    const keyboard = new Set(["keypress", "type"]);
+    return Object.fromEntries(
+      Object.entries(surface).map(([key, value]) => {
+        const action = inputs[key];
+        if (!action || typeof value !== "function") return [key, value];
+        return [
+          key,
+          async (...args: unknown[]) => {
+            const options = (args[0] ?? {}) as {
+              x?: number;
+              y?: number;
+              path?: { x: number; y: number }[];
+              text?: string;
+              keys?: string[];
+            };
+            const point =
+              typeof options.x === "number" && typeof options.y === "number"
+                ? ([options.x, options.y] as Vec2)
+                : options.path?.[0]
+                  ? ([options.path[0].x, options.path[0].y] as Vec2)
+                  : undefined;
+            await this.guard(async (session) => {
+              await this.allow(
+                session,
+                action,
+                point ? { point } : keyboard.has(key) ? { focused: true } : {},
+              );
+              const end = options.path?.at(-1);
+              await this.recordTab({
+                kind:
+                  key === "drag"
+                    ? "drag"
+                    : key === "type"
+                      ? "type"
+                      : key === "keypress"
+                        ? "key"
+                        : "click",
+                label:
+                  key === "type"
+                    ? `type ${(await this.isSecure(session)) ? "***" : JSON.stringify(clipLabel(options.text ?? ""))}`
+                    : key === "keypress"
+                      ? `press ${(options.keys ?? []).join("+")}`
+                      : action,
+                ...(point ? { x: point[0], y: point[1] } : {}),
+                ...(key === "drag" && end
+                  ? { to: [end.x, end.y] as Vec2 }
+                  : {}),
+              });
+            });
+            return (value as (...a: unknown[]) => unknown).apply(surface, args);
+          },
+        ];
+      }),
+    ) as T;
+  }
+  /** Raw CDP on a sensitive page: only reads pass without consent. */
+  private guardCapabilities(
+    caps: TabSurfaces["capabilities"],
+  ): TabSurfaces["capabilities"] {
+    return {
+      list: () => caps.list(),
+      get: async (id: string) => {
+        const api = await caps.get(id);
+        if (id !== "cdp") return api;
+        const cdp = api as Record<string, unknown> & {
+          send: (...args: unknown[]) => Promise<unknown>;
+        };
+        return {
+          ...cdp,
+          send: async (method: string, ...rest: unknown[]) => {
+            if (!readOnlyCdp.test(String(method)))
+              await this.guard((session) =>
+                this.allow(session, `CDP ${method}`),
+              );
+            return cdp.send(method, ...rest);
+          },
+        };
+      },
+    };
+  }
   async click(
-    target: number | Vec2,
+    target: number | Vec2 | string,
     options: {
       mouseButton?: string;
       clickCount?: number;
@@ -764,47 +1099,94 @@ class BrowserTab {
     const button = buttons[options.mouseButton ?? "left"];
     if (!button) throw new TypeError("Unknown mouse button");
     const key = options.key ? normalizeKey(options.key) : undefined;
+    const label =
+      (options.clickCount ?? 1) > 1
+        ? "double click"
+        : button === "left"
+          ? "click"
+          : `${button} click`;
     return this.guard(async (session) => {
       const { page } = session;
-      if (key) await page.keyboard.down(key);
+      if (Array.isArray(target)) {
+        await this.allow(session, label, { point: target });
+        await this.recordTab({
+          kind: "click",
+          label,
+          x: target[0],
+          y: target[1],
+        });
+      }
+      const element = Array.isArray(target)
+        ? undefined
+        : await this.element(session, target);
       try {
-        if (Array.isArray(target))
-          await page.mouse.click(target[0], target[1], {
-            button,
-            clickCount: options.clickCount,
-            delay: options.durationMs,
-          });
-        else {
-          const element = await this.element(session, target);
-          try {
-            await element.click({
+        if (element) {
+          await this.allow(session, label, { element });
+          await this.recordTab(
+            { kind: "click", label },
+            element,
+            target as string,
+          );
+        }
+        if (key) await page.keyboard.down(key);
+        try {
+          if (Array.isArray(target))
+            await page.mouse.click(target[0], target[1], {
+              button,
+              clickCount: options.clickCount,
+              delay: options.durationMs,
+            });
+          else
+            await element?.click({
               noWaitAfter: this.transfers.pending(),
               button,
               clickCount: options.clickCount,
               delay: options.durationMs,
               timeout: 10000,
             });
-          } finally {
-            await element.dispose();
-          }
+        } finally {
+          if (key) await page.keyboard.up(key).catch(() => {});
         }
       } finally {
-        if (key) await page.keyboard.up(key).catch(() => {});
+        await element?.dispose();
       }
     });
   }
-  async drag(from: Vec2, to: Vec2) {
-    return this.guard(async ({ page }) => {
-      await page.mouse.move(...from);
+  /** Center of an element (ref or AX index) or the point itself, in viewport CSS pixels. */
+  private async point(session: Connection, target: number | string | Vec2) {
+    if (Array.isArray(target)) return target;
+    const element = await this.element(session, target);
+    try {
+      const box = await element.boundingBox();
+      if (!box) throw new Error("Element is not visible");
+      return [box.x + box.width / 2, box.y + box.height / 2] as Vec2;
+    } finally {
+      await element.dispose();
+    }
+  }
+  async drag(from: Vec2 | number | string, to: Vec2 | number | string) {
+    return this.guard(async (session) => {
+      const { page } = session;
+      const start = await this.point(session, from);
+      const end = await this.point(session, to);
+      await this.allow(session, "drag", { point: start });
+      await this.recordTab({
+        kind: "drag",
+        label: "drag",
+        x: start[0],
+        y: start[1],
+        to: end,
+      });
+      await page.mouse.move(...start);
       await page.mouse.down();
       try {
-        await page.mouse.move(...to, { steps: 20 });
+        await page.mouse.move(...end, { steps: 20 });
       } finally {
         await page.mouse.up().catch(() => {});
       }
     });
   }
-  async scroll(target: number | Vec2, direction: string, pages = 1) {
+  async scroll(target: number | Vec2 | string, direction: string, pages = 1) {
     const d =
       ({ u: "up", d: "down", l: "left", r: "right" } as Record<string, string>)[
         direction
@@ -830,6 +1212,13 @@ class BrowserTab {
           await element.dispose();
         }
       }
+      // Scrolling is reading: it stays allowed on sensitive sites.
+      await this.recordTab({
+        kind: "scroll",
+        label: `scroll ${d}`,
+        x: point[0],
+        y: point[1],
+      });
       await session.page.mouse.move(...point);
       await session.page.mouse.wheel(
         d === "left" ? -height * pages : d === "right" ? height * pages : 0,
@@ -837,10 +1226,18 @@ class BrowserTab {
       );
     });
   }
-  async setValue(index: number, value: string) {
+  async setValue(index: number | string, value: string) {
     return this.guard(async (session) => {
       const element = await this.element(session, index);
       try {
+        await this.allow(session, "set value", { element });
+        await this.recordTab(
+          {
+            kind: "type",
+            label: `type ${(await this.isSecure(session, element)) ? "***" : JSON.stringify(clipLabel(value))}`,
+          },
+          element,
+        );
         await element.fill(value, { timeout: 10000 });
       } finally {
         await element.dispose();
@@ -848,13 +1245,15 @@ class BrowserTab {
     });
   }
   async selectText(
-    index: number,
+    index: number | string,
     text: string,
     options: { prefix?: string; suffix?: string; selectionType?: string } = {},
   ) {
     return this.guard(async (session) => {
       const element = await this.element(session, index);
       try {
+        await this.allow(session, "select text", { element });
+        await this.recordTab({ kind: "action", label: "select text" }, element);
         await element.evaluate(
           (element, { text, options }) => {
             if (
@@ -888,41 +1287,57 @@ class BrowserTab {
       }
     });
   }
-  async performSecondaryAction(index: number, action: string) {
+  async performSecondaryAction(index: number | string, action: string) {
     if (action === "AXPress" || action === "press") return this.click(index);
     throw new Error(
       `Browser AX action ${action} is not exposed; use the documented Playwright locator method.`,
     );
   }
-  private async focus(session: Connection, index: number | null) {
-    if (index === null) return;
+  /** Focuses the target (if any) after the sensitive check; returns whether it is secure. */
+  private async focus(
+    session: Connection,
+    index: number | string | null,
+    action: string,
+  ) {
+    if (index === null) {
+      await this.allow(session, action, { focused: true });
+      return this.isSecure(session);
+    }
     const element = await this.element(session, index);
     try {
+      await this.allow(session, action, { element });
+      const secure = await this.isSecure(session, element);
       await element.focus();
+      return secure;
     } finally {
       await element.dispose();
     }
   }
-  async typeText(index: number | null, text: string) {
+  async typeText(index: number | string | null, text: string) {
     return this.guard(async (session) => {
-      await this.focus(session, index);
+      const secure = await this.focus(session, index, "typing");
+      await this.recordTab({
+        kind: "type",
+        label: `type ${secure ? "***" : JSON.stringify(clipLabel(text))}`,
+      });
       await session.page.keyboard.insertText(text);
     });
   }
   async pressKey(
-    index: number | null,
+    index: number | string | null,
     key: string,
     options: { durationMs?: number } = {},
   ) {
     return this.guard(async (session) => {
-      await this.focus(session, index);
+      await this.focus(session, index, "key press");
+      await this.recordTab({ kind: "key", label: `press ${key}` });
       await session.page.keyboard.press(normalizeKey(key), {
         delay: options.durationMs,
       });
     });
   }
   async paste(
-    index: number | null,
+    index: number | string | null,
     text: string,
     options: { format?: string } = {},
   ) {
@@ -931,13 +1346,71 @@ class BrowserTab {
         "Browser markdown paste requires rendering to HTML first",
       );
     return this.guard(async (session) => {
-      await this.focus(session, index);
+      await this.focus(session, index, "paste");
+      await this.recordTab({ kind: "type", label: "paste" });
       if (!options.format || options.format === "text")
         return session.page.keyboard.insertText(text);
       await session.page.evaluate((html) => {
         if (!document.execCommand("insertHTML", false, html))
           throw new Error("The active element does not accept rich HTML paste");
       }, text);
+    });
+  }
+  /**
+   * Compact interactive snapshot with refs (@e1). Later calls in the same document return a diff
+   * unless `diff: false`; output beyond `maxBytes` (default 6000) is saved to a file.
+   */
+  async snapshot(
+    options: {
+      diff?: boolean;
+      maxBytes?: number;
+      headings?: boolean;
+      emit?: boolean;
+    } = {},
+  ): Promise<string> {
+    return this.guard(async (session) => {
+      const result = await this.refs.snapshot(
+        this.send(session),
+        { title: await session.page.title() },
+        options,
+      );
+      if (options.emit !== false)
+        this.emit({ type: "text", text: result.text });
+      return result.text;
+    });
+  }
+  /** Ranks interactive elements for a description (no model call); up to 20 refs with reasons. */
+  async find(query: string, options: { limit?: number; emit?: boolean } = {}) {
+    return this.guard(async (session) => {
+      const read = await this.refs.read(this.send(session));
+      const result = rankElements(read.elements, query, options.limit ?? 20);
+      if (options.emit !== false)
+        this.emit({
+          type: "text",
+          text: result.matches.length
+            ? result.matches
+                .map(
+                  (match) =>
+                    `@${match.ref} ${match.role} ${JSON.stringify(match.name)} (${match.score}: ${match.reasons.join("; ")})`,
+                )
+                .join("\n")
+            : (result.hint ?? "No match."),
+        });
+      return result;
+    });
+  }
+  /** Whether the current page is on the sensitive-site list, and which rule matched. */
+  async sensitiveSite() {
+    return this.guard(async ({ page }) => {
+      const rule = sensitiveSiteRule(page.url());
+      const list = sensitiveSiteList();
+      return {
+        url: page.url(),
+        sensitive: Boolean(rule),
+        ...(rule ? { rule: rule.entry, source: rule.source } : {}),
+        file: list.file,
+        warnings: list.warnings,
+      };
     });
   }
   getJsDialog() {
@@ -1008,6 +1481,64 @@ class BrowserTab {
     });
   }
 }
+/** Playwright methods that get an overlay in a running tab recording. */
+const recordedPlaywright = new Set([
+  "click",
+  "dblclick",
+  "tap",
+  "fill",
+  "type",
+  "press",
+  "pressSequentially",
+  "insertText",
+  "check",
+  "uncheck",
+  "setChecked",
+  "selectOption",
+  "setInputFiles",
+  "wheel",
+]);
+/** CDP methods that only read; anything else on a sensitive page needs consent. */
+const readOnlyCdp =
+  /^(Accessibility\.(get|query)|DOM\.(get|describe|query|resolve|request|push|enable|disable)|DOMSnapshot\.|CSS\.(get|enable|disable)|Page\.(get|capture|navigate|reload|enable|disable)|Log\.|Network\.(get|enable|disable)|Runtime\.(enable|disable|getProperties|releaseObject)|Emulation\.(clear|canEmulate))/;
+const clipLabel = (value: string) =>
+  value.length > 16 ? `${value.slice(0, 15)}…` : value;
+/** Short label for a Playwright locator: its accessible name or text when it has one. */
+function describeLocator(locator: string) {
+  const match =
+    /name:\s*'([^']*)'/.exec(locator) ??
+    /getBy(?:Text|Label|Placeholder|Title|AltText)\('([^']*)'/.exec(locator);
+  return match ? JSON.stringify(clipLabel(match[1])) : "";
+}
+/** URL of the iframe under a viewport point (one level), if the point is on an iframe. */
+async function frameUrlAt(page: Page, point: Vec2) {
+  const handle = await page
+    .evaluateHandle(([x, y]) => document.elementFromPoint(x, y), point)
+    .catch(() => undefined);
+  const element = handle?.asElement();
+  const frame = element ? await element.contentFrame().catch(() => null) : null;
+  await handle?.dispose();
+  return frame?.url();
+}
+/** URL of the iframe holding keyboard focus (one level), if focus is inside an iframe. */
+async function focusedFrameUrl(page: Page) {
+  const handle = await page
+    .evaluateHandle(() => document.activeElement)
+    .catch(() => undefined);
+  const element = handle?.asElement();
+  const frame = element ? await element.contentFrame().catch(() => null) : null;
+  await handle?.dispose();
+  return frame?.url();
+}
+async function focusedSecure(page: Page) {
+  return page
+    .evaluate(
+      () =>
+        document.activeElement instanceof HTMLInputElement &&
+        document.activeElement.type === "password",
+    )
+    .catch(() => false);
+}
 function normalizeKey(key: string): string {
   return key
     .split("+")
@@ -1049,11 +1580,11 @@ export class BrowserAPI {
     if (this.scope && !this.scope.current()) throw new Error(backgroundRefusal);
   }
   async listBrowsers(options: Options = {}) {
-    const items = (await endpoints()).map((entry) => ({
+    const items = (await visibleEndpoints()).map((entry) => ({
       id: entry.id,
       name: entry.name,
       family: "chromium",
-      type: "extension",
+      type: entry.isolated ? "isolated" : "extension",
       metadata: { extensionInstanceId: entry.id },
     }));
     if (options.emit !== false)
@@ -1061,15 +1592,17 @@ export class BrowserAPI {
     return items;
   }
   private async endpoint(id?: string): Promise<Endpoint> {
-    const all = await endpoints();
+    const all = await visibleEndpoints();
+    // An isolated browser is selected only by its exact id: it never shadows the user's Chrome.
     const matches = id
       ? all.filter(
           (entry) =>
             entry.id === id ||
-            entry.name.toLowerCase() === id.toLowerCase() ||
-            (id === "chrome" && entry.name === "Chrome"),
+            (!entry.isolated &&
+              (entry.name.toLowerCase() === id.toLowerCase() ||
+                (id === "chrome" && entry.name === "Chrome"))),
         )
-      : all;
+      : all.filter((entry) => !entry.isolated);
     if (matches.length !== 1)
       throw new Error(
         matches.length
@@ -1083,7 +1616,7 @@ export class BrowserAPI {
   ): Promise<TabInfo[]> {
     const entries = options.browser
       ? [await this.endpoint(options.browser)]
-      : await endpoints();
+      : await visibleEndpoints();
     const result: TabInfo[] = [];
     for (const entry of entries) {
       const data = await rpc(entry, "MacOSComputerUse.listTabs");
@@ -1104,7 +1637,21 @@ export class BrowserAPI {
       this.emit({ type: "text", text: JSON.stringify(result) });
     return result;
   }
+  /** `{isolated: true}` opens this task's isolated managed profile (see isolatedBrowser). */
   async getBrowser(
+    options: {
+      id?: string;
+      extensionInstanceId?: string;
+      url?: string;
+      isolated?: boolean;
+      visible?: boolean;
+    } = {},
+  ) {
+    return options.isolated
+      ? this.isolatedBrowser(options)
+      : this.browserFor(options);
+  }
+  private async browserFor(
     options: { id?: string; extensionInstanceId?: string; url?: string } = {},
   ) {
     let id = options.id ?? options.extensionInstanceId;
@@ -1202,6 +1749,53 @@ export class BrowserAPI {
           },
         },
       }),
+    };
+  }
+  private isolatedLaunch?: Promise<{
+    id: string;
+    close: () => Promise<boolean>;
+  }>;
+  /**
+   * A fresh, logged-out Chrome for Testing profile for this task (one per task, reused until turn
+   * end). Headless only: a visible window would take the user's focus.
+   */
+  private async isolatedBrowser(options: { visible?: boolean }) {
+    if (options.visible)
+      throw new Error(
+        "isolated_visible_unsupported: the isolated browser runs headless; a visible window would take the user's focus",
+      );
+    this.permit();
+    let running = await this.isolatedLaunch?.catch(() => undefined);
+    if (
+      running &&
+      !(await visibleEndpoints()).some((entry) => entry.id === running?.id)
+    )
+      running = undefined;
+    if (!running) {
+      this.isolatedLaunch = launchIsolatedBrowser(taskId, async (profile) => {
+        const entry = (await endpoints()).find(
+          (item) =>
+            item.isolated?.profile === profile &&
+            item.isolated.taskId === taskId,
+        );
+        return entry?.id;
+      }).then((browser) => ({ id: browser.browserId, close: browser.close }));
+      running = await this.isolatedLaunch;
+    }
+    const launched = running;
+    const browser = await this.browserFor({ id: launched.id });
+    return {
+      ...browser,
+      isolated: true,
+      close: async () => {
+        this.permit();
+        if (
+          this.isolatedLaunch &&
+          (await this.isolatedLaunch.catch(() => undefined)) === launched
+        )
+          this.isolatedLaunch = undefined;
+        return launched.close();
+      },
     };
   }
   async getTab(
