@@ -206,7 +206,10 @@ none answers it launches the installed one through the same `NativeWorker` path 
 ### Doctor (src/doctor.ts)
 
 Checks, in order: `runtime`, `node`, `app`, `signature`, `worker`, `accessibility`,
-`screen_recording`, `browsers`, `gateway`, `clients`, `skill`. Each has `status` (`ok`, `warn`,
+`screen_recording`, `consent`, `browsers`, `gateway`, `clients`, `skill`. `consent` reports the
+user's app rules (`settings.enforced`, counts of always-allowed, denied and changed apps, open
+prompts) from the worker's `consent` read and is always `info`: rules off is the default, and
+only the user changes them. Each has `status` (`ok`, `warn`,
 `fail`, `info`, `skip`), a one-line `summary` and `detail`. `fail`/`warn` make the result
 `degraded` (exit 1); a missing app or an unreachable worker makes it `unreachable` (exit 2).
 `accessibility.detail.dockItems` and `screen_recording.detail.captureAttempted` record what

@@ -282,6 +282,52 @@ async function browsersCheck(): Promise<Check> {
   };
 }
 
+/**
+ * The user's app-rules setting (docs/features/consent.md). Information either way: off means the
+ * MCP client's own approval is the only permission layer, which is the default.
+ */
+async function consentCheck(
+  connection: WorkerConnection | undefined,
+): Promise<Check> {
+  const base = { id: "consent", title: "App rules", status: "info" as const };
+  if (!connection)
+    return { ...base, summary: "Not read: no worker connection." };
+  try {
+    const status = await connection.request("consent", {}, 5000);
+    const settings = (status.settings ?? {}) as {
+      enforced?: boolean;
+      promptSeconds?: number;
+    };
+    const count = (key: string) =>
+      Array.isArray(status[key]) ? (status[key] as unknown[]).length : 0;
+    const detail = {
+      enforced: settings.enforced === true,
+      settings,
+      alwaysAllowed: count("alwaysAllowed"),
+      denied: count("denied"),
+      changed: count("changed"),
+      pending: count("pending"),
+      testMode: status.testMode === true,
+    };
+    return {
+      ...base,
+      summary:
+        settings.enforced === true
+          ? `On (settings.enforced true): ${detail.alwaysAllowed} always allowed, ${detail.denied} denied, ${detail.changed} with a changed tier; other apps ask the user${settings.promptSeconds ? ` (prompts wait ${settings.promptSeconds} s)` : ""}.`
+          : "Off (settings.enforced false): the MCP client's own approval is the only permission layer. The user can turn rules on in Apps in the menu-bar item.",
+      detail,
+    };
+  } catch (error) {
+    return {
+      ...base,
+      summary:
+        error instanceof NativeError && error.code === "unknown_method"
+          ? "This worker build does not report app rules."
+          : `Could not read app rules: ${error instanceof Error ? error.message : error}`,
+    };
+  }
+}
+
 async function clientsCheck(): Promise<Check> {
   const rows = await configuredClients();
   const configured = rows.filter((row) => row.configured);
@@ -411,6 +457,7 @@ export async function doctor(
     for (const [id, title] of [
       ["accessibility", "Accessibility"],
       ["screen_recording", "Screen Recording"],
+      ["consent", "App rules"],
     ])
       checks.push({
         id,
@@ -544,6 +591,7 @@ export async function doctor(
             }),
           ),
       );
+    checks.push(await consentCheck(connection));
     connection?.close();
   }
 

@@ -59,6 +59,16 @@ type Check = {
   detail?: Record<string, unknown>;
 };
 type Report = { status: string; exitCode: number; checks: Check[] };
+// Workers that doctor launches get the suites' test-only grants and private activity timeline,
+// like every other suite's worker (e2e/test-worker.ts sets both on import).
+const testWorkerEnv = Object.fromEntries(
+  [
+    "MACOS_COMPUTER_USE_E2E_TEST_GRANTS",
+    "MACOS_COMPUTER_USE_ACTIVITY_DIR",
+  ].flatMap((key) =>
+    process.env[key] ? [[key, process.env[key] as string]] : [],
+  ),
+);
 async function doctor(
   name: string,
   args: string[],
@@ -70,6 +80,7 @@ async function doctor(
       PATH: process.env.PATH ?? "",
       HOME: home,
       MACOS_COMPUTER_USE_GATEWAY_DIR: resolve(home, "gateway"),
+      ...testWorkerEnv,
       ...env,
     },
     stdout: "pipe",
@@ -115,6 +126,21 @@ execFileSync("codesign", [
   ungranted,
 ]);
 
+let cleaned: Promise<void> | undefined;
+/** Stops this suite's workers; also on Ctrl-C or SIGTERM, so no worker is left behind. */
+function cleanup(): Promise<void> {
+  cleaned ??= (async () => {
+    await stopWorker(healthySocket).catch(() => {});
+    await stopWorker(ungrantedSocket).catch(() => {});
+  })();
+  return cleaned;
+}
+for (const signal of ["SIGINT", "SIGTERM"] as const)
+  process.once(signal, () => {
+    void cleanup()
+      .then(() => rm(home, { recursive: true, force: true }))
+      .finally(() => process.exit(130));
+  });
 try {
   // ------------------------------------------------------------- healthy
   const healthy = await doctor("healthy", [], {
@@ -160,6 +186,15 @@ try {
       screen.status === "ok" && screen.detail?.captureAttempted === true,
       screen,
     );
+  const rules = find(healthy.report, "consent");
+  check(
+    "healthy: app rules are reported as information with settings.enforced",
+    rules?.status === "info" &&
+      typeof rules.detail?.enforced === "boolean" &&
+      rules.detail?.testMode === true &&
+      /settings\.enforced (true|false)/.test(rules.summary),
+    rules,
+  );
   check(
     "healthy: optional parts absent in a fresh HOME are informational, not degraded",
     ["browsers", "gateway", "clients", "skill"].every((id) =>
@@ -267,6 +302,7 @@ try {
       MACOS_COMPUTER_USE_APP_PATH: app,
       MACOS_COMPUTER_USE_SOCKET_PATH: healthySocket,
       MACOS_COMPUTER_USE_GATEWAY_DIR: resolve(home, "gateway"),
+      ...testWorkerEnv,
     },
   });
   const human = text.stdout.toString();
@@ -278,8 +314,7 @@ try {
     human,
   );
 } finally {
-  await stopWorker(healthySocket).catch(() => {});
-  await stopWorker(ungrantedSocket).catch(() => {});
+  await cleanup();
   try {
     const focus = assertUserFocusKept(focusAtStart, "doctor suite");
     check("the user's frontmost app was not taken by a test app", true, focus);

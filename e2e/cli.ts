@@ -38,6 +38,17 @@ const socketDir = resolve(homedir(), "Library/Caches/macos-computer-use");
 await mkdir(socketDir, { recursive: true, mode: 0o700 });
 const socket = resolve(socketDir, `cli-${process.pid}.sock`);
 const statePath = resolve(directory, "fixture-state.json");
+// A worker that mcu launches gets the suites' test-only fixture grants and private activity
+// timeline, like every other suite's worker (e2e/test-worker.ts sets both on import). Without
+// them a test worker would ask the user about the fixture and log to the user's history.
+const testWorkerEnv = Object.fromEntries(
+  [
+    "MACOS_COMPUTER_USE_E2E_TEST_GRANTS",
+    "MACOS_COMPUTER_USE_ACTIVITY_DIR",
+  ].flatMap((key) =>
+    process.env[key] ? [[key, process.env[key] as string]] : [],
+  ),
+);
 const focusAtStart = frontmostApp();
 const started = Date.now();
 
@@ -78,6 +89,7 @@ async function mcu(
         HOME: homedir(),
         MACOS_COMPUTER_USE_APP_PATH: app,
         MACOS_COMPUTER_USE_SOCKET_PATH: socket,
+        ...testWorkerEnv,
         ...options.env,
       },
       stdout: "pipe",
@@ -169,6 +181,29 @@ for (const command of [
 
 let fixture: BackgroundApp | undefined;
 let fakeActs = 0;
+let cleaned: Promise<void> | undefined;
+/** Quits the fixture and stops this suite's worker; also on Ctrl-C or SIGTERM, so nothing leaks. */
+function cleanup(): Promise<void> {
+  cleaned ??= (async () => {
+    fixture?.kill();
+    await cp(statePath, resolve(directory, "fixture-state-final.json")).catch(
+      () => {},
+    );
+    const { queryWorker } = await import("../src/native.js");
+    await waitForConsentSettled(() => queryWorker("permissions", socket)).catch(
+      () => {},
+    );
+    await queryWorker("shutdown_if_idle", socket).catch(() => {});
+    await removeStoppedSocket(socket, () =>
+      queryWorker("permissions", socket),
+    ).catch(() => {});
+  })();
+  return cleaned;
+}
+for (const signal of ["SIGINT", "SIGTERM"] as const)
+  process.once(signal, () => {
+    void cleanup().finally(() => process.exit(130));
+  });
 try {
   // ------------------------------------------------------------- usage and reachability
   const usage = await mcu(["click"]);
@@ -215,6 +250,21 @@ try {
       screenRecording: data(permissions).screenRecording,
       bundlePath: data(permissions).bundlePath,
     },
+  );
+  // Doctor reads the app-rules setting from the same worker: it must run with the test-only grants,
+  // so the fixture never raises an approval prompt on the user's screen.
+  const rules = await mcu(["doctor", "--passive", "--no-launch"]);
+  const consent = (
+    (data(rules).checks as {
+      id: string;
+      detail?: Record<string, unknown>;
+    }[]) ?? []
+  ).find((item) => item.id === "consent");
+  check(
+    "the worker mcu launched runs with the suites' test-only grants",
+    consent?.detail?.testMode === true &&
+      typeof consent.detail.enforced === "boolean",
+    consent,
   );
   const accessible = data(permissions).accessibility === true;
   const capturable = data(permissions).screenRecording === true;
@@ -487,14 +537,8 @@ try {
 
     // ----------------------------------------------------------- menu invoke ends the fixture
     const appMenu = items.find((item) => item.depth === 0)?.title;
-    const terminated = mcu([
-      "wait",
-      "--terminated",
-      "--bundle",
-      "dev.novnski.macos-computer-use.fixture",
-      "--timeout",
-      "8000",
-    ]);
+    // The target PID, not the bundle ID: another suite's fixture may share it.
+    const terminated = mcu(["wait", pid, "--terminated", "--timeout", "8000"]);
     await Bun.sleep(800);
     const quit = await mcu(["menu", pid, `${appMenu} > Quit`]);
     const exited = await Promise.race([
@@ -575,18 +619,7 @@ try {
     { exit: lost.exit, error: lost.json.error, acts: fakeActs },
   );
 } finally {
-  fixture?.kill();
-  await cp(statePath, resolve(directory, "fixture-state-final.json")).catch(
-    () => {},
-  );
-  const { queryWorker } = await import("../src/native.js");
-  await waitForConsentSettled(() => queryWorker("permissions", socket)).catch(
-    () => {},
-  );
-  await queryWorker("shutdown_if_idle", socket).catch(() => {});
-  await removeStoppedSocket(socket, () =>
-    queryWorker("permissions", socket),
-  ).catch(() => {});
+  await cleanup();
   try {
     check(
       "the user's frontmost app was not taken by a test app",
