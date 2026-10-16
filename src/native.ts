@@ -372,9 +372,14 @@ export class NativeWorker {
     }
     transport?.close(graceful);
   }
+  /**
+   * `signal` (MCP request cancellation): a request cancelled while queued is never sent; one
+   * cancelled while running ends this connection, which the worker treats as a disconnect.
+   */
   request(
     method: string,
     args: Record<string, unknown> = {},
+    signal?: AbortSignal,
   ): Promise<Record<string, unknown>> {
     const generation = this.generation;
     const cancelled = () =>
@@ -382,8 +387,14 @@ export class NativeWorker {
         "server_closed",
         "Native request cancelled before dispatch because its connection ended. Observe before issuing new actions.",
       );
+    const unsent = () =>
+      new NativeError(
+        "request_cancelled",
+        "The request was cancelled before it was sent; nothing ran.",
+      );
     const operation = this.queue.then(async () => {
       if (generation !== this.generation) throw cancelled();
+      if (signal?.aborted) throw unsent();
       const transport = await this.start();
       if (generation !== this.generation) {
         // Startup may finish after close(). Dispose that unused transport without invalidating
@@ -392,26 +403,47 @@ export class NativeWorker {
         transport.close();
         throw cancelled();
       }
-      return new Promise<Record<string, unknown>>((resolve, reject) => {
-        const id = ++this.nextId;
-        const timer = setTimeout(
-          () =>
-            this.abort(
-              new NativeError(
-                "worker_timeout",
-                "Native request timed out. Mutation outcome is unknown; observe again and do not automatically retry.",
+      if (signal?.aborted) throw unsent();
+      return new Promise<Record<string, unknown>>(
+        (outerResolve, outerReject) => {
+          const id = ++this.nextId;
+          const onAbort = () => {
+            if (this.pending?.id === id)
+              this.abort(
+                new NativeError(
+                  "request_cancelled",
+                  "The request was cancelled while it ran; the worker stops it at its next check. The step in progress has an unknown outcome: observe before acting and never replay.",
+                ),
+              );
+          };
+          signal?.addEventListener("abort", onAbort, { once: true });
+          const resolve = (value: Record<string, unknown>) => {
+            signal?.removeEventListener("abort", onAbort);
+            outerResolve(value);
+          };
+          const reject = (error: unknown) => {
+            signal?.removeEventListener("abort", onAbort);
+            outerReject(error);
+          };
+          const timer = setTimeout(
+            () =>
+              this.abort(
+                new NativeError(
+                  "worker_timeout",
+                  "Native request timed out. Mutation outcome is unknown; observe again and do not automatically retry.",
+                ),
               ),
-            ),
-          nativeRequestTimeout(args),
-        );
-        this.pending = { id, resolve, reject, timer };
-        transport.input.write(
-          `${JSON.stringify({ ...args, id, method })}\n`,
-          (error) => {
-            if (error) this.abort(error);
-          },
-        );
-      });
+            nativeRequestTimeout(args),
+          );
+          this.pending = { id, resolve, reject, timer };
+          transport.input.write(
+            `${JSON.stringify({ ...args, id, method })}\n`,
+            (error) => {
+              if (error) this.abort(error);
+            },
+          );
+        },
+      );
     });
     this.queue = operation.catch(() => {});
     return operation;

@@ -71,12 +71,29 @@ Claude's `app_batch` and OpenAI's `computer_call.actions[]` exist for the same r
 14. Stop using the app, Stop all or Pause from the menu bar ends the batch at the next
     check (every 10 ms during waits) with `app_stopped_by_user` or `operator_paused`;
     an in-flight expectation wait is cancelled; later steps are `not_executed`.
-15. Client disconnect cancels the batch (`cancelled`) the same way. MCP request
-    cancellation does not interrupt a running native batch (bounded by its declared
-    waits); Stop or disconnect do.
+15. Client disconnect cancels the batch (`cancelled`) the same way.
+15a. (After main's cancellation audit, 4acd59c) MCP request cancellation follows the queued
+    work rule: a batch cancelled while queued behind another request of the same server is
+    never sent (`request_cancelled`, nothing ran). A batch cancelled while running closes this
+    server's native connection, which the worker treats as a disconnect: the batch stops at its
+    next check (every 10 ms during waits and settles) and the step in progress has an unknown
+    outcome. Requests queued behind it on that connection are discarded, never dispatched
+    later; the next request opens a new connection.
+15b. The Executor gateway's deadline includes the batch's own budget (declared waits, holds,
+    expectations, a settle cap and margin per step, captures), so a valid long batch is not cut
+    off by the gateway's default native deadline.
 16. The batch never activates the app, moves the real pointer, or changes the user's
     foreground app or Space: steps use the same background routes as the single tools,
     and the focus guard covers the whole batch.
+
+### Result shape
+
+15c. Clients read tool results differently: Claude Code builds the model input from
+    `content`; Codex uses only `structuredContent` when it is present, dropping `content`
+    including images. A batch whose captures were invisible would defeat captures, so
+    `macos_batch` returns no `structuredContent` and declares no output schema (like
+    `macos_screenshot`): `content` holds the complete result as JSON text followed by the
+    capture images, and reads the same in every client and with structured content disabled.
 
 ### Captures
 

@@ -49,6 +49,8 @@ type Result = {
   error?: { code: string; message: string; details?: Json };
   images: { data: string; mimeType: string }[];
   ms: number;
+  /** Whether the result carried structuredContent; macos_batch answers in content only. */
+  structured: boolean;
 };
 type CaseRecord = {
   name: string;
@@ -114,13 +116,14 @@ async function connect(name: string) {
 async function call(
   name: string,
   args: Record<string, unknown> = {},
+  signal?: AbortSignal,
 ): Promise<Result> {
   const started = Date.now();
   let result: Awaited<ReturnType<Client["callTool"]>>;
   try {
     result = await client.callTool(
       { name, arguments: args },
-      { timeout: 240000 },
+      { timeout: 240000, signal },
     );
   } catch (error) {
     // Schema validation can surface as a protocol error instead of a tool result.
@@ -130,6 +133,7 @@ async function call(
       error: { code: "protocol_error", message: String(error) },
       images: [],
       ms: Date.now() - started,
+      structured: false,
     };
   }
   const content = result.content as {
@@ -145,11 +149,18 @@ async function call(
     .filter((item) => item.type === "text")
     .map((item) => item.text)
     .join("\n");
+  // Without structuredContent the first text item carries the whole result as JSON.
+  let parsed = structured;
+  if (!parsed && content[0]?.type === "text") {
+    try {
+      parsed = JSON.parse(content[0].text ?? "");
+    } catch {}
+  }
   return {
-    ok: structured?.ok ?? !result.isError,
-    data: structured?.data ?? {},
+    ok: parsed?.ok ?? !result.isError,
+    data: parsed?.data ?? {},
     error:
-      structured?.error ??
+      parsed?.error ??
       (result.isError ? { code: "tool_error", message: text } : undefined),
     images: content
       .filter((item) => item.type === "image")
@@ -158,6 +169,7 @@ async function call(
         mimeType: item.mimeType ?? "",
       })),
     ms: Date.now() - started,
+    structured: structured !== undefined,
   };
 }
 const ok = (result: Result, label: string) =>
@@ -474,6 +486,12 @@ try {
         finalCapture: true,
       });
       ok(result, "batch");
+      // Content only, so clients that read only structuredContent (Codex) still get the images.
+      assert.equal(
+        result.structured,
+        false,
+        "macos_batch sets no structuredContent",
+      );
       const data = result.data;
       assert.equal(data.status, "completed");
       assert.deepEqual(
@@ -1123,6 +1141,89 @@ try {
     const fresh = await observe();
     assert.equal(fresh.intervention.requiresRequery, false);
     return { error: result.error, ms: result.ms };
+  });
+
+  await run("MCP cancellation stops a running batch", async () => {
+    await reset();
+    const start = await readState();
+    const observation = await observe();
+    const increment = element(observation, "AXButton", "Increment");
+    const controller = new AbortController();
+    const pending = call(
+      "macos_batch",
+      {
+        app: app(),
+        observationId: observation.observationId,
+        steps: [
+          { type: "click", elementId: increment.elementId },
+          { type: "wait", ms: 4000 },
+          { type: "click", elementId: increment.elementId },
+        ],
+      },
+      controller.signal,
+    );
+    await eventually(
+      readState,
+      (value) => value.count === start.count + 1,
+      "first step ran",
+    );
+    await Bun.sleep(300);
+    const cancelledAt = Date.now();
+    controller.abort();
+    const result = await pending;
+    assert.equal(result.ok, false);
+    // Past the wait's end: the third step never ran.
+    await Bun.sleep(4500);
+    assert.equal(
+      (await readState()).count,
+      start.count + 1,
+      "the step after the cancelled wait never ran",
+    );
+    // The server opens a new native connection for the next request.
+    const fresh = await observe();
+    assert.ok(fresh.observationId);
+    return { error: result.error, checkedAfterMs: Date.now() - cancelledAt };
+  });
+
+  await run("a batch cancelled while queued never starts", async () => {
+    await reset();
+    const start = await readState();
+    const observation = await observe();
+    const increment = element(observation, "AXButton", "Increment");
+    // A wait occupies this server's native connection; the batch queues behind it.
+    const blocking = call("macos_wait", {
+      app: app(),
+      timeoutMs: 1500,
+      observe: false,
+      conditions: [
+        { kind: "element", state: "appears", match: { title: "Never shown" } },
+      ],
+    });
+    await Bun.sleep(200);
+    const controller = new AbortController();
+    const queued = call(
+      "macos_batch",
+      {
+        app: app(),
+        observationId: observation.observationId,
+        steps: [{ type: "click", elementId: increment.elementId }],
+      },
+      controller.signal,
+    );
+    await Bun.sleep(200);
+    controller.abort();
+    const [wait, batch] = await Promise.all([blocking, queued]);
+    assert.equal(wait.error?.code, "wait_timeout", JSON.stringify(wait.error));
+    assert.equal(batch.ok, false);
+    await Bun.sleep(800);
+    assert.equal((await readState()).count, start.count, "the batch never ran");
+    // It was never sent, so its observation was not consumed.
+    const single = await call("macos_click", {
+      observationId: observation.observationId,
+      elementId: increment.elementId,
+    });
+    ok(single, "observation still valid");
+    return { wait: wait.error?.code, batch: batch.error };
   });
 
   await run("Stop from the menu during a batch", async () => {

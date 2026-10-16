@@ -14,6 +14,7 @@ import {
 } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod/v4";
+import { batchBudget } from "./batch.js";
 import { nativeRequestTimeout } from "./native.js";
 
 // Executor's short-lived stdio clients use this bridge. Each opaque session ID
@@ -43,6 +44,8 @@ const textResult = (value: unknown): CallToolResult => ({
   content: [{ type: "text", text: JSON.stringify(value) }],
 });
 function toolTimeout(name: string, args: Record<string, unknown> = {}) {
+  if (name === "macos_batch")
+    return nativeRequestTimeout({ timeoutMs: batchBudget(args) });
   return name === "js"
     ? typeof args.timeout_ms === "number" &&
       Number.isFinite(args.timeout_ms) &&

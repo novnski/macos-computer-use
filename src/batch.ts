@@ -204,22 +204,34 @@ function splitImages(data: Json): { data: Json; images: Content[] } {
   };
 }
 
-/** The native request timer covers every declared wait, hold and expectation plus a per-step margin. */
-function budget(args: z.infer<typeof batchInput>): number {
-  let total = 0;
-  for (const item of args.steps) {
-    if (item.type === "wait") total += item.ms;
-    else if (item.type === "capture") total += 15000;
-    else {
+/**
+ * The batch's own budget: every declared wait, hold and expectation, a settle cap and margin per
+ * action step, and captures. The native request timer and the Executor gateway both add it to
+ * their transport overhead (nativeRequestTimeout), so a valid long batch is not cut off. Takes raw
+ * arguments because the gateway forwards them unparsed.
+ */
+export function batchBudget(args: Record<string, unknown>): number {
+  const number = (value: unknown, fallback = 0) =>
+    typeof value === "number" && Number.isFinite(value) && value > 0
+      ? value
+      : fallback;
+  const steps = Array.isArray(args.steps)
+    ? (args.steps as Record<string, unknown>[])
+    : [];
+  let total = args.finalCapture ? 15000 : 0;
+  for (const item of steps) {
+    if (item?.type === "wait") total += number(item.ms);
+    else if (item?.type === "capture") total += 15000;
+    else
       total +=
-        ("durationMs" in item ? (item.durationMs ?? 0) : 0) *
-          ("count" in item ? (item.count ?? 1) : 1) +
-        (item.expect?.timeoutMs ?? 0) +
-        (item.settleMs ?? args.settleMs ?? 1000) +
+        number(item?.durationMs) * number(item?.count, 1) +
+        number(
+          (item?.expect as Record<string, unknown> | undefined)?.timeoutMs,
+        ) +
+        number(item?.settleMs, number(args.settleMs, 1000)) +
         8000;
-    }
   }
-  return total + (args.finalCapture ? 15000 : 0);
+  return total;
 }
 
 export function registerBatchTool(server: McpServer, worker: NativeWorker) {
@@ -229,17 +241,8 @@ export function registerBatchTool(server: McpServer, worker: NativeWorker) {
       title: "Run several actions in one call",
       description: `Run up to 50 steps against one app in order, under one action lock, authorized by one observation: click, set_value, type_text, press_key, scroll, drag (same arguments as the single tools, plus expect), wait {ms} and capture (paired observation and image at that point). Stops at the first error, refusal or unmet expectation; later steps are reported not_executed and nothing is replayed. ${effectDescription} Element IDs and coordinates come from the authorizing observation.`,
       inputSchema: batchInput,
-      outputSchema: z.object({
-        ok: z.boolean(),
-        data: z.record(z.string(), z.unknown()).optional(),
-        error: z
-          .object({
-            code: z.string(),
-            message: z.string(),
-            details: z.record(z.string(), z.unknown()).optional(),
-          })
-          .optional(),
-      }),
+      // No outputSchema or structuredContent (docs/features/batch.md, result shape): Codex shows
+      // the model only structuredContent when it is present, which would hide capture images.
       annotations: {
         readOnlyHint: false,
         destructiveHint: true,
@@ -247,12 +250,13 @@ export function registerBatchTool(server: McpServer, worker: NativeWorker) {
         openWorldHint: true,
       },
     },
-    async (args) => {
+    async (args, ctx: { mcpReq?: { signal?: AbortSignal } }) => {
       try {
-        const raw = await worker.request("batch", {
-          ...args,
-          timeoutMs: budget(args),
-        });
+        const raw = await worker.request(
+          "batch",
+          { ...args, timeoutMs: batchBudget(args) },
+          ctx?.mcpReq?.signal,
+        );
         const { data, images } = splitImages(raw);
         const stopped = data.status === "stopped";
         const output = stopped
@@ -260,7 +264,6 @@ export function registerBatchTool(server: McpServer, worker: NativeWorker) {
           : { ok: true, data };
         return {
           ...(stopped ? { isError: true } : {}),
-          structuredContent: output,
           content: [
             { type: "text" as const, text: JSON.stringify(output) },
             ...images,
@@ -280,7 +283,6 @@ export function registerBatchTool(server: McpServer, worker: NativeWorker) {
         return {
           isError: true,
           content: [{ type: "text" as const, text: JSON.stringify(output) }],
-          structuredContent: output,
         };
       }
     },

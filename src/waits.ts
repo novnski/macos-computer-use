@@ -235,8 +235,9 @@ export class WaitAwareWorker extends NativeWorker {
   override async request(
     method: string,
     args: Record<string, unknown> = {},
+    signal?: AbortSignal,
   ): Promise<Record<string, unknown>> {
-    if (method !== "wait") return super.request(method, args);
+    if (method !== "wait") return super.request(method, args, signal);
     const waitId =
       typeof args.waitId === "string" && args.waitId
         ? args.waitId
