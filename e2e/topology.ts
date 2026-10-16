@@ -8,6 +8,7 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { stageTestWorker } from "./test-worker.js";
 
 type Rect = { x: number; y: number; width: number; height: number };
 type CGBounds = { X: number; Y: number; Width: number; Height: number };
@@ -105,10 +106,12 @@ execFileSync("xcrun", ["swiftc", "e2e/SetupAX.swift", "-o", menuHelper], {
   cwd: root,
 });
 
-process.env.DESKTOP_USE_APP_PATH = resolve(
-  root,
-  "build/Desktop Use Worker.app",
-);
+// One stable worker path keeps the single Screen Recording approval (e2e/test-worker.ts).
+await stageTestWorker(root);
+// Foreground steps (activating the companion app, full screen Space switches, opening the status
+// menu) disturb a user working on this Mac; they run only when explicitly requested.
+const foreground = process.env.DESKTOP_USE_E2E_FOREGROUND === "1";
+const skipped: string[] = [];
 // Unix socket paths are limited to 104 bytes; worktree paths are too long for one.
 process.env.DESKTOP_USE_SOCKET_PATH = resolve(
   homedir(),
@@ -133,19 +136,41 @@ function check(name: string, ok: boolean, detail?: unknown) {
   checks.push({ name, ok, ...(detail === undefined ? {} : { detail }) });
   assert.ok(ok, `${name}: ${JSON.stringify(detail)}`);
 }
+type Output = {
+  ok: boolean;
+  data?: Record<string, unknown>;
+  error?: { code: string; message: string };
+};
 async function call(
   name: string,
   args: Record<string, unknown> = {},
   expectedError?: string,
 ) {
-  const result = await client.callTool({ name, arguments: args });
-  const output = result.structuredContent as
-    | {
-        ok: boolean;
-        data?: Record<string, unknown>;
-        error?: { code: string; message: string };
-      }
-    | undefined;
+  let result = await client.callTool({ name, arguments: args });
+  let output = result.structuredContent as Output | undefined;
+  // The user works on this Mac: their input to a fixture window makes the worker refuse window
+  // operations before any write. Re-read (explicit state read), then retry a bounded number of
+  // times. A refusal after a write ("may already have changed") is never retried.
+  for (
+    let attempt = 0;
+    name === "desktop_window" &&
+    attempt < 6 &&
+    [
+      "user_interaction_active",
+      "user_intervention_requires_observation",
+    ].includes(output?.error?.code ?? "") &&
+    !output?.error?.message.includes("may already have changed");
+    attempt++
+  ) {
+    records.push({ name, args, interventionRefusal: output?.error, attempt });
+    await Bun.sleep(1000);
+    await client.callTool({
+      name,
+      arguments: { app: args.app, operation: "get" },
+    });
+    result = await client.callTool({ name, arguments: args });
+    output = result.structuredContent as Output | undefined;
+  }
   records.push({
     name,
     args,
@@ -217,6 +242,8 @@ let restoreApp: string | undefined;
 let fixturePid = 0;
 let frontPid = 0;
 let workerPid = 0;
+let suiteFrontmostBefore = 0;
+let suiteFrontmostAfter = 0;
 const otherChanges: Record<string, unknown>[] = [];
 try {
   const permissions = await call("desktop_permissions");
@@ -227,20 +254,27 @@ try {
       "Accessibility permission is missing for the build worker; UI verification blocked",
     );
   }
+  suiteFrontmostBefore = Number(permissions.frontmostPid);
   const apps = (await call("desktop_list_apps")).apps as {
     bundleId: string;
     isFrontmost: boolean;
   }[];
   restoreApp = apps.find((item) => item.isFrontmost)?.bundleId;
-  execFileSync("open", ["-g", "-n", frontApp, "--args", frontStatePath]);
+  // Launched without activation; the companion exists only to be made frontmost.
+  if (foreground) {
+    execFileSync("open", ["-g", "-n", frontApp, "--args", frontStatePath]);
+    frontPid = (
+      await until(
+        () => state(frontStatePath),
+        (v) => v.pid > 0 && v.windows?.[0]?.windowNumber > 0,
+        "front fixture started",
+      )
+    ).pid;
+  } else
+    skipped.push(
+      "companion app made frontmost: the user's own frontmost app is kept and must not change",
+    );
   execFileSync("open", ["-g", "-n", fixtureApp, "--args", fixtureStatePath]);
-  frontPid = (
-    await until(
-      () => state(frontStatePath),
-      (v) => v.pid > 0 && v.windows?.[0]?.windowNumber > 0,
-      "front fixture started",
-    )
-  ).pid;
   fixturePid = (
     await until(
       fixtureState,
@@ -252,11 +286,19 @@ try {
     )
   ).pid;
   const app = String(fixturePid);
-  await call("desktop_activate_app", { app: String(frontPid) });
-  await until(
-    () => call("desktop_permissions"),
-    (v) => v.frontmostPid === frontPid,
-    "front fixture is frontmost",
+  if (foreground) {
+    await call("desktop_activate_app", { app: String(frontPid) });
+    await until(
+      () => call("desktop_permissions"),
+      (v) => v.frontmostPid === frontPid,
+      "front fixture is frontmost",
+    );
+  }
+  // The app that must stay frontmost through every window operation.
+  const keptFront = foreground ? frontPid : suiteFrontmostBefore;
+  check(
+    "background launch did not activate the fixture",
+    Number((await call("desktop_permissions")).frontmostPid) === keptFront,
   );
   // AX publishes the windows shortly after the process starts.
   await until(
@@ -358,31 +400,49 @@ try {
       { row, fixture: w },
     );
   }
-  const frontRow = layoutWindows.find(
-    (item) => item.windowId === front.windows[0].windowNumber,
-  );
-  check(
-    "front fixture window is above every topology fixture window",
-    initial.windows.every((w) => {
-      const z = layoutWindows.find(
-        (item) => item.windowId === w.windowNumber,
-      )?.zIndex;
-      return z != null && frontRow?.zIndex != null && frontRow.zIndex < z;
-    }),
-  );
   const user = layout.user as {
     frontmostApp: { pid: number };
-    focusedWindow: { windowId: number; displayId: number; source: string };
+    focusedWindow: {
+      windowId: number;
+      displayId: number;
+      source: string;
+    } | null;
     pointer: { x: number; y: number };
     pointerDisplayId: number | null;
   };
-  check(
-    "user frontmost app and focused window",
-    user.frontmostApp.pid === frontPid &&
-      user.focusedWindow.windowId === front.windows[0].windowNumber &&
-      user.focusedWindow.source === "accessibility",
-    user,
-  );
+  if (foreground) {
+    const front = await state(frontStatePath);
+    const frontRow = layoutWindows.find(
+      (item) => item.windowId === front.windows[0].windowNumber,
+    );
+    check(
+      "front fixture window is above every topology fixture window",
+      initial.windows.every((w) => {
+        const z = layoutWindows.find(
+          (item) => item.windowId === w.windowNumber,
+        )?.zIndex;
+        return z != null && frontRow?.zIndex != null && frontRow.zIndex < z;
+      }),
+    );
+    check(
+      "user frontmost app and focused window",
+      user.frontmostApp.pid === frontPid &&
+        user.focusedWindow?.windowId === front.windows[0].windowNumber &&
+        user.focusedWindow?.source === "accessibility",
+      user,
+    );
+  } else {
+    // The user's own app: its focused window, when it has one, is one of its listed windows.
+    const focusedRow = layoutWindows.find(
+      (item) => item.windowId === user.focusedWindow?.windowId,
+    );
+    check(
+      "user frontmost app and focused window",
+      user.frontmostApp.pid === keptFront &&
+        (user.focusedWindow === null || focusedRow?.pid === keptFront),
+      { user, focusedRow },
+    );
+  }
   const pointerScreen = oracle.screens.find(
     (s) =>
       oracle.pointer.x >= s.frame.x &&
@@ -423,12 +483,12 @@ try {
       window,
     );
   }
-  // Every mutation: front fixture stays frontmost, pointer stays put, other apps' windows keep
-  // their frames (compared with the independent CGWindowList read).
+  // Every mutation: the frontmost app stays frontmost, the target never activates, the pointer
+  // stays put, other apps' windows keep their frames (independent CGWindowList read).
   const ownPids = () => new Set([fixturePid, frontPid, workerPid]);
   async function guarded<T>(label: string, body: () => Promise<T>): Promise<T> {
     let before = await call("desktop_permissions");
-    if (before.frontmostPid !== frontPid) {
+    if (foreground && before.frontmostPid !== frontPid) {
       // A system alert (for example macOS's capture consent) can take focus between steps.
       records.push({ label, refocused: before.frontmostPid });
       await call("desktop_activate_app", { app: String(frontPid) });
@@ -444,8 +504,9 @@ try {
     const after = await call("desktop_permissions");
     const elapsed = (Date.now() - started) / 1000;
     check(
-      `${label}: front fixture stays frontmost`,
-      after.frontmostPid === frontPid,
+      `${label}: frontmost app unchanged`,
+      after.frontmostPid === before.frontmostPid &&
+        after.frontmostPid !== fixturePid,
       {
         before: before.frontmostPid,
         after: after.frontmostPid,
@@ -628,8 +689,10 @@ try {
     ),
   );
   await windowOp({ operation: "set_frame", x: 10 }, "window_required");
+  const foreignWindow = layoutWindows.find((w) => w.pid !== fixturePid);
+  assert.ok(foreignWindow, "another app's window for the ownership refusal");
   await windowOp(
-    { operation: "get", windowId: front.windows[0].windowNumber },
+    { operation: "get", windowId: foreignWindow.windowId },
     "window_not_found",
   );
   await windowOp(
@@ -797,46 +860,51 @@ try {
       : "background app: main window changed, on-screen order unchanged",
   });
 
-  // Full screen in and out.
-  const mainBeforeFull = byTitle(await fixtureState(), "Topology Main").frame;
-  result = await guarded("enter full screen", () =>
-    windowOp({ operation: "enter_full_screen", windowId: main.windowNumber }),
-  );
-  fixture = await until(
-    fixtureState,
-    (s) => byTitle(s, "Topology Main").fullScreen,
-    "fixture full screen",
-    10000,
-  );
-  check(
-    "full screen entered",
-    result.matched && result.after.fullScreen,
-    result,
-  );
-  await windowOp(
-    { operation: "set_frame", windowId: main.windowNumber, x: 10 },
-    "window_full_screen",
-  );
-  result = await guarded("exit full screen", () =>
-    windowOp({ operation: "exit_full_screen", windowId: main.windowNumber }),
-  );
-  fixture = await until(
-    fixtureState,
-    (s) => !byTitle(s, "Topology Main").fullScreen,
-    "fixture windowed",
-    10000,
-  );
-  fixture = await until(
-    fixtureState,
-    (s) => near(byTitle(s, "Topology Main").frame, mainBeforeFull, 2),
-    "frame restored after full screen",
-    5000,
-  );
-  check(
-    "full screen exited",
-    result.matched && !result.after.fullScreen,
-    result,
-  );
+  // Full screen in and out: creates and switches to a new Space on the user's display.
+  if (foreground) {
+    const mainBeforeFull = byTitle(await fixtureState(), "Topology Main").frame;
+    result = await guarded("enter full screen", () =>
+      windowOp({ operation: "enter_full_screen", windowId: main.windowNumber }),
+    );
+    fixture = await until(
+      fixtureState,
+      (s) => byTitle(s, "Topology Main").fullScreen,
+      "fixture full screen",
+      10000,
+    );
+    check(
+      "full screen entered",
+      result.matched && result.after.fullScreen,
+      result,
+    );
+    await windowOp(
+      { operation: "set_frame", windowId: main.windowNumber, x: 10 },
+      "window_full_screen",
+    );
+    result = await guarded("exit full screen", () =>
+      windowOp({ operation: "exit_full_screen", windowId: main.windowNumber }),
+    );
+    fixture = await until(
+      fixtureState,
+      (s) => !byTitle(s, "Topology Main").fullScreen,
+      "fixture windowed",
+      10000,
+    );
+    fixture = await until(
+      fixtureState,
+      (s) => near(byTitle(s, "Topology Main").frame, mainBeforeFull, 2),
+      "frame restored after full screen",
+      5000,
+    );
+    check(
+      "full screen exited",
+      result.matched && !result.after.fullScreen,
+      result,
+    );
+  } else
+    skipped.push(
+      "enter/exit full screen: switches the display to a new Space; set DESKTOP_USE_E2E_FOREGROUND=1",
+    );
   await guarded("full screen unsupported", () =>
     windowOp(
       { operation: "enter_full_screen", windowId: fixed.windowNumber },
@@ -898,71 +966,77 @@ try {
     jsResult,
   );
 
-  // Operator Pause, then per-app Stop, through the isolated worker's real status menu.
-  const pause = JSON.parse(
-    execFileSync(
-      menuHelper,
-      ["menu", String(workerPid), "Pause computer use"],
-      { encoding: "utf8" },
-    ),
-  );
-  check("operator paused from the status menu", pause.ok === true, pause);
-  const beforePause = byTitle(await fixtureState(), "Fixed").frame;
-  await windowOp(
-    {
-      operation: "set_frame",
-      windowId: fixed.windowNumber,
-      x: beforePause.x + 30,
-    },
-    "operator_paused",
-  );
-  await call("desktop_layout", {}, "operator_paused");
-  const resume = JSON.parse(
-    execFileSync(
-      menuHelper,
-      ["menu", String(workerPid), "Resume computer use"],
-      { encoding: "utf8" },
-    ),
-  );
-  check("operator resumed", resume.ok === true, resume);
-  check(
-    "paused window operation changed nothing",
-    near(byTitle(await fixtureState(), "Fixed").frame, beforePause),
-  );
-  const feedback = await control.request("feedback");
-  const target = (feedback.targets as { name: string; pids?: number[] }[]).find(
-    (row) => row.name === "Desktop Use Topology Fixture",
-  );
-  check(
-    "fixture appears in the status menu",
-    Boolean(target),
-    feedback.targets,
-  );
-  const stop = JSON.parse(
-    execFileSync(
-      menuHelper,
-      [
-        "menu",
-        String(workerPid),
-        "Desktop Use Topology Fixture",
-        "Stop using Desktop Use Topology Fixture",
-      ],
-      { encoding: "utf8" },
-    ),
-  );
-  check("operator stopped the fixture app", stop.ok === true, stop);
-  await windowOp(
-    {
-      operation: "set_frame",
-      windowId: fixed.windowNumber,
-      x: beforePause.x + 30,
-    },
-    "app_stopped_by_user",
-  );
-  check(
-    "stopped window operation changed nothing",
-    near(byTitle(await fixtureState(), "Fixed").frame, beforePause),
-  );
+  // Operator Pause, then per-app Stop, through the isolated worker's real status menu. An open
+  // status menu takes keyboard focus from the user.
+  if (foreground) {
+    const pause = JSON.parse(
+      execFileSync(
+        menuHelper,
+        ["menu", String(workerPid), "Pause computer use"],
+        { encoding: "utf8" },
+      ),
+    );
+    check("operator paused from the status menu", pause.ok === true, pause);
+    const beforePause = byTitle(await fixtureState(), "Fixed").frame;
+    await windowOp(
+      {
+        operation: "set_frame",
+        windowId: fixed.windowNumber,
+        x: beforePause.x + 30,
+      },
+      "operator_paused",
+    );
+    await call("desktop_layout", {}, "operator_paused");
+    const resume = JSON.parse(
+      execFileSync(
+        menuHelper,
+        ["menu", String(workerPid), "Resume computer use"],
+        { encoding: "utf8" },
+      ),
+    );
+    check("operator resumed", resume.ok === true, resume);
+    check(
+      "paused window operation changed nothing",
+      near(byTitle(await fixtureState(), "Fixed").frame, beforePause),
+    );
+    const feedback = await control.request("feedback");
+    const target = (
+      feedback.targets as { name: string; pids?: number[] }[]
+    ).find((row) => row.name === "Desktop Use Topology Fixture");
+    check(
+      "fixture appears in the status menu",
+      Boolean(target),
+      feedback.targets,
+    );
+    const stop = JSON.parse(
+      execFileSync(
+        menuHelper,
+        [
+          "menu",
+          String(workerPid),
+          "Desktop Use Topology Fixture",
+          "Stop using Desktop Use Topology Fixture",
+        ],
+        { encoding: "utf8" },
+      ),
+    );
+    check("operator stopped the fixture app", stop.ok === true, stop);
+    await windowOp(
+      {
+        operation: "set_frame",
+        windowId: fixed.windowNumber,
+        x: beforePause.x + 30,
+      },
+      "app_stopped_by_user",
+    );
+    check(
+      "stopped window operation changed nothing",
+      near(byTitle(await fixtureState(), "Fixed").frame, beforePause),
+    );
+  } else
+    skipped.push(
+      "operator Pause and per-app Stop through the status menu: takes keyboard focus; set DESKTOP_USE_E2E_FOREGROUND=1",
+    );
 
   check(
     "no other app window changed during the run",
@@ -978,7 +1052,7 @@ try {
   process.exitCode = 1;
 } finally {
   await client.callTool({ name: "turn_ended", arguments: {} }).catch(() => {});
-  if (restoreApp)
+  if (foreground && restoreApp)
     await client
       .callTool({
         name: "desktop_activate_app",
@@ -995,6 +1069,24 @@ try {
     }).stdout;
     if (command.includes(path)) process.kill(pid, "SIGTERM");
   }
+  // The suite must leave the user's frontmost app exactly as it found it.
+  if (suiteFrontmostBefore) {
+    await Bun.sleep(500);
+    suiteFrontmostAfter = Number(
+      (
+        (
+          await client
+            .callTool({ name: "desktop_permissions", arguments: {} })
+            .catch(() => ({ structuredContent: {} }))
+        ).structuredContent as Output
+      ).data?.frontmostPid ?? 0,
+    );
+    if (suiteFrontmostAfter !== suiteFrontmostBefore && outcome === "passed") {
+      outcome = "failed";
+      failure = `Frontmost app changed during the suite: ${suiteFrontmostBefore} -> ${suiteFrontmostAfter}`;
+      process.exitCode = 1;
+    }
+  }
   await client.close().catch(() => {});
   // Never launches a worker just to stop it.
   await queryWorker(
@@ -1008,6 +1100,9 @@ try {
     observedAt: new Date().toISOString(),
     passedChecks: checks.filter((c) => c.ok).length,
     failedChecks: checks.filter((c) => !c.ok).length,
+    mode: foreground ? "foreground" : "background",
+    frontmost: { before: suiteFrontmostBefore, after: suiteFrontmostAfter },
+    skipped,
     checks,
     otherChanges,
     records,

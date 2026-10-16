@@ -393,12 +393,16 @@ extension Worker {
         if operation == "get" {
             try feedback.begin(app: app.localizedName ?? "App", operation: "observing", session: sessionID, pid: pid)
             defer { feedback.finish() }
+            // An explicit window-state read: after external input it re-authorizes window
+            // operations (each takes a fresh token), never an older observation's element input.
+            let inputRead = interventions.begin(app, owner: sessionID)
             let windows = topologyWindows(pid)
             var result: [String: Any] = ["app": appJSON(app), "windows": windows.map(topologyWindowJSON), "privateApis": TopologyPrivate.status]
             if input["windowId"] != nil {
                 let target = try topologyTarget(app, input)
                 result["window"] = topologyWindowJSON(target)
             }
+            result["intervention"] = interventions.finish(inputRead, owner: sessionID, acknowledge: true)
             return result
         }
         return try withActionLock {

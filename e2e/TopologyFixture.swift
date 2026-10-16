@@ -1,7 +1,7 @@
 // Topology E2E fixture. One binary, three roles:
 //   <state.json>               bundle ...fixture.topology: several windows (identical twins,
 //                              non-resizable, min/max constrained, closable, full-screen capable)
-//   <state.json>               bundle ...fixture.topology.front: one window that stays frontmost
+//   <state.json>               bundle ...fixture.topology.front: one window, made frontmost only in foreground mode
 //   --snapshot                 print an independent CGWindowList/NSScreen/frontmost snapshot
 // The app reports its own windows (NSWindow numbers are CG window IDs) so the E2E can check the
 // worker's AX-to-window mapping against ground truth.
@@ -66,9 +66,8 @@ final class Delegate: NSObject, NSApplicationDelegate {
             NSRect(x: visible.minX + x, y: visible.maxY - yFromTop - height, width: width, height: height)
         }
         if front {
-            let window = make("Topology Front", at(40, 520, 360, 200).insetBy(dx: 0, dy: 0))
-            window.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
+            // Never activates itself; the E2E activates it only in explicit foreground mode.
+            make("Topology Front", at(40, 520, 360, 200)).orderFront(nil)
         } else {
             let main = make("Topology Main", at(60, 40, 480, 300))
             main.collectionBehavior.insert(.fullScreenPrimary)
@@ -94,10 +93,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
     func tick() {
         if let text = try? String(contentsOfFile: statePath + ".cmd", encoding: .utf8), !text.isEmpty {
             try? FileManager.default.removeItem(atPath: statePath + ".cmd")
-            for command in text.split(separator: "\n") {
-                if command == "activate" { NSApp.activate(ignoringOtherApps: true) }
-                if command == "quit" { NSApp.terminate(nil) }
-            }
+            for command in text.split(separator: "\n") where command == "quit" { NSApp.terminate(nil) }
         }
         let ordered = NSApp.orderedWindows.map { $0.windowNumber }
         let state: [String: Any] = [
