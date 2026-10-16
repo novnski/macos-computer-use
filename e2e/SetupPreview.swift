@@ -83,7 +83,7 @@ final class Runner {
             self.rechecks += 1
             // Run-loop timer, like the live check: the harness itself runs inside a main-queue block.
             RunLoop.main.add(Timer(timeInterval: self.recheckDelay, repeats: false) { _ in self.consent = self.consentAfterRecheck; done(self.consent) }, forMode: .common)
-        }, previewLabel: "not live", pasteboard: { [unowned self] in self.paste }, windowTitles: { [unowned self] in self.titles })
+        }, previewLabel: "not live", pasteboard: { [unowned self] in self.paste }, windowTitles: { [unowned self] in self.titles }, browsers: { [ChromiumBrowser.all[0]] })
         UserDefaults.standard.removeObject(forKey: "setupChromeSkipped")
         // Nothing granted yet.
         ax = false; sr = false; chrome = .notConnected
@@ -109,7 +109,7 @@ final class Runner {
         chrome = .notConnected; setup.previewSet(chrome: .notConnected)
         press("Continue")
         shot("06-chrome-not-connected\(suffix)")
-        check("chrome: explicit skip, not default\(suffix)", button("06-chrome-not-connected\(suffix)", "Skip Chrome Setup")?["default"] as? Bool == false && text("06-chrome-not-connected\(suffix)", contains: "Chrome stays disconnected"))
+        check("chrome: explicit skip, not default\(suffix)", button("06-chrome-not-connected\(suffix)", "Skip Browser Setup")?["default"] as? Bool == false && text("06-chrome-not-connected\(suffix)", contains: "Browsers stay disconnected"))
         setup.previewSet(chrome: .checking)
         shot("07-chrome-checking\(suffix)")
         chrome = .bridgeMissing; setup.previewSet(chrome: .bridgeMissing)
@@ -124,9 +124,9 @@ final class Runner {
         chrome = .notConnected; setup.previewSet(chrome: .notConnected, wasConnected: true)
         shot("12-chrome-disconnected\(suffix)")
         check("lost connection is explained\(suffix)", text("12-chrome-disconnected\(suffix)", contains: "Disconnected"))
-        press("Skip Chrome Setup")
+        press("Skip Browser Setup")
         shot("13-ready-chrome-skipped\(suffix)")
-        check("skip is honest\(suffix)", (results["13-ready-chrome-skipped\(suffix)"] as? [String: Any])?["page"] as? String == "ready" && text("13-ready-chrome-skipped\(suffix)", contains: "Chrome is not connected") && text("13-ready-chrome-skipped\(suffix)", contains: "Skipped"))
+        check("skip is honest\(suffix)", (results["13-ready-chrome-skipped\(suffix)"] as? [String: Any])?["page"] as? String == "ready" && text("13-ready-chrome-skipped\(suffix)", contains: "No browser is connected") && text("13-ready-chrome-skipped\(suffix)", contains: "Skipped"))
         // Revoked while the ready page is open: it must leave the ready page.
         set(ax: false, sr: true)
         shot("14-accessibility-turned-off\(suffix)")
@@ -200,7 +200,7 @@ final class Runner {
         shot("24-paste-denied")
         let denied = results["24-paste-denied"] as? [String: Any]
         check("paste row shown on macOS 15.4+", denied?["pasteRow"] as? Bool == true && denied?["pasteboard"] as? String == "always_deny", denied ?? [:])
-        check("paste deny is explained", text("24-paste-denied", contains: "Denied. Formatted paste and Chrome clipboard reads are refused"))
+        check("paste deny is explained", text("24-paste-denied", contains: "Denied. Formatted paste and browser clipboard reads are refused"))
         let requests = setup.pasteSettingsRequests
         press("Open Settings")
         check("paste Open Settings counted, no side effect in preview", setup.pasteSettingsRequests == requests + 1)

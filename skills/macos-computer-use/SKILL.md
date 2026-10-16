@@ -1,0 +1,100 @@
+---
+name: macos-computer-use
+description: Operate native Mac apps and Chromium browser tabs in the background through the macos-computer-use MCP server or the mcu CLI. Use when a task needs a Mac app's UI (Finder, Notes, Settings, any third-party app) or a signed-in browser tab and no API covers it. Covers tool routing, the observe-act-verify loop, waits, error codes and never replaying uncertain actions.
+---
+
+# macOS Computer Use
+
+The `macos-computer-use` MCP server (and the `mcu` CLI over the same worker) reads apps through
+Accessibility, captures single windows, and sends input to a target app in the background
+without taking the user's focus, pointer or Space. The user keeps working while you act.
+
+## 1. Route the task before touching the UI
+
+Pick the first route that can do the job:
+
+1. **An API, CLI or dedicated MCP server** for the service (GitHub, Slack, calendar, a
+   database, `defaults`, `osascript` for scriptable apps, files on disk). It is faster, exact
+   and leaves no trace on screen.
+2. **The browser API** for web pages: `js` with `cua` browser tabs (Playwright locators, DOM,
+   accessibility targets, downloads with SHA-256 readback). Use it for any site, including the
+   user's signed-in sessions, through the extension in Chrome, Edge, Brave, Arc, Vivaldi, Opera
+   or Helium.
+3. **Native tools** (`macos_observe`, `macos_click`, …, or `cua.getApp(...)` in `js`) for Mac
+   apps and for browser chrome the page API cannot reach (permission bubbles, file dialogs).
+
+Do not take screenshots to read text that `macos_observe` or the page API already returns.
+
+## 2. Observe, act, verify
+
+Every native action needs a fresh observation of the same app, and consumes it.
+
+1. `macos_observe {app}` (or `macos_wait` with `observe: true`). Pick an element from the
+   returned list by role and title. Add `includeScreenshot: true` only when the layout or
+   pixels matter; `text: "ocr"` for canvas or image content.
+2. Act once: `macos_click`, `macos_set_value`, `macos_type_text`, `macos_press_key`,
+   `macos_scroll`, `macos_scroll_to`, `macos_menu {action: "invoke"}`, `macos_drag`.
+3. A successful result means **dispatched**, not done. Observe again (or wait for the
+   expected change) and confirm the effect before the next step or before telling the user
+   it worked.
+
+Prefer element IDs over coordinates; prefer `macos_set_value` for whole-field text,
+`macos_menu` for commands with a menu item (it works in the background), and
+`macos_scroll_to` for exact scroll positions. Secure fields are never written or read.
+
+With the CLI each command is one connection, so IDs do not carry between commands: target
+by attributes instead.
+
+```sh
+mcu observe TextEdit --json
+mcu click TextEdit --role AXButton --title "Bold"
+mcu type TextEdit "Hello"            # into the focused field
+mcu key TextEdit cmd+s
+mcu wait TextEdit --window-created --type sheet --timeout 5000
+mcu menu TextEdit "Format > Font > Show Fonts"
+```
+
+## 3. Wait for events instead of sleeping or polling screenshots
+
+`macos_wait {app, conditions, timeoutMs}` blocks until an element appears, disappears, is
+enabled or focused, a value changes, a window or sheet opens or closes, an app launches or
+quits, the window stops changing (`visualSettle`) or a file exists or is stable. It returns a
+fresh observation, ready for the next action. In `js`: `await app.waitFor(condition)`.
+A timeout fails with `wait_timeout`; observe and decide, do not loop blindly.
+
+## 4. Never replay an uncertain action
+
+If an action times out, the connection drops, or the result is ambiguous
+(`worker_timeout`, `worker_disconnected`, `paste_not_confirmed`, `paste_ui_not_settled`,
+the CLI's exit code 3), the action may or may not have happened. **Observe first.** Repeat it
+only if the new observation shows it did not take effect. Never retry a click, keystroke,
+paste, send, purchase or delete automatically.
+
+When the user touches the app you are controlling, your observations are invalidated
+(`user_intervention_requires_observation`). Wait about a second without input, observe, then
+continue from what is actually on screen.
+
+## 5. Error codes and what to do
+
+| Code | Meaning | Do |
+| --- | --- | --- |
+| `stale_observation`, `element_changed`, `unknown_element`, `observation_changed` | The UI moved on | Observe again; pick the element again |
+| `accessibility_permission_required`, `screen_recording_permission_required` | Grant missing | Ask the user to run `mcu doctor` and enable it; do not work around it |
+| `screen_recording_consent_required` | macOS is asking the user to confirm capture | Ask the user to answer the prompt; use observation without screenshots meanwhile |
+| `foreground_blocked_by_policy` | The user's policy forbids activating apps | Stay in the background; ask the user if foreground is really needed |
+| `no_text_focus`, `no_key_focus`, `shortcut_requires_foreground` | Keys would go nowhere | Focus a field (click it or set its value) or use `macos_menu` |
+| `menu_item_disabled` | The app validates the command as unavailable in the background | Use a non-focus route, or ask before activating |
+| `action_busy` | Another session is acting on this app | Wait and observe; do not fight over the app |
+| `app_stopped_by_user`, `operator_paused` | The user stopped or paused computer use | Stop. Ask the user before using that app again |
+| `blocked_by_modal`, `security_dialog_protected` | A dialog blocks the app or is protected | `macos_blockers`; let the user handle security dialogs |
+| `app_not_found`, `ambiguous_app`, `app_terminated` | Wrong or gone target | `macos_list_apps`, then use the exact bundle ID |
+| `outside_app_window`, `invalid_coordinates` | Coordinates miss the observed windows | Use element IDs, or coordinates from the latest observation |
+| `wait_timeout` | Condition did not hold in time | Observe and decide; widen the condition or the timeout once |
+
+## 6. Etiquette
+
+- Work on the user's behalf, in the background. Never activate apps, enter full screen, close
+  windows, send messages, buy, delete or change settings unless the user asked for that action.
+- Call `turn_ended` when the task is done: it hides the cursor and releases temporary tabs.
+- If a tool refuses, report the code and what you will do next instead of guessing.
+- `mcu doctor --json` (exit 0 ok, 1 degraded, 2 unreachable) explains setup problems.

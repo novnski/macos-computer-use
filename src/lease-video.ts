@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
+import { summaryArg, summaryInput } from "./activity.js";
 
 /** Explicit foreground lease options shared by the direct action tools and `cua`. */
 export const leaseInput = {
@@ -8,7 +9,7 @@ export const leaseInput = {
     .literal("lease")
     .optional()
     .describe(
-      'Explicit opt-in foreground lease for this one action, only when background delivery is refused (for example shortcut_requires_foreground or rich_paste_requires_foreground). Waits until the user is idle, brings the app to the front, acts, then restores the previous app, window, focused element and pointer. User input aborts it (user_input_during_lease); a busy user fails it (user_not_idle). The result reports "lease" timings and what was restored. Only possible when the user\'s foreground policy allows it; otherwise foreground_blocked_by_policy.',
+      "Opt-in foreground lease for this one action, only after background delivery was refused (e.g. shortcut_requires_foreground): waits for an idle user, raises the app, acts, restores the previous app, window, focus and pointer. User input aborts it. Refused with foreground_blocked_by_policy unless the user's foreground policy allows it.",
     ),
   leaseIdleMs: z
     .number()
@@ -16,7 +17,7 @@ export const leaseInput = {
     .min(250)
     .max(60000)
     .optional()
-    .describe("Required user idle time before a lease, default 2000."),
+    .describe("User idle time before a lease, default 2000."),
   leaseTimeoutMs: z
     .number()
     .int()
@@ -135,6 +136,7 @@ export function registerLeaseVideoTools(server: McpServer, invoke: Invoke) {
           .describe(
             "auto uses SCRecordingOutput on macOS 15+ and AVAssetWriter on 14.x; asset_writer forces the fallback.",
           ),
+        ...summaryInput,
       }),
       outputSchema,
       annotations: {
@@ -144,7 +146,10 @@ export function registerLeaseVideoTools(server: McpServer, invoke: Invoke) {
         openWorldHint: false,
       },
     },
-    ({ action, app, ...options }) =>
-      invoke("record", recordArgs(action, app, options)),
+    ({ action, app, summary, ...options }) =>
+      invoke("record", {
+        ...recordArgs(action, app, options),
+        ...summaryArg({ summary }),
+      }),
   );
 }

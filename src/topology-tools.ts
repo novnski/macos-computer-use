@@ -1,5 +1,6 @@
 import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
+import { summaryInput } from "./activity.js";
 import { windowOperations } from "./topology.js";
 
 // MCP tools for desktop topology and background window operations
@@ -56,6 +57,7 @@ export function registerTopologyTools(
             .describe(
               "Required for enter/exit_full_screen: the display switches Spaces and macOS activates the app. Only when the user asked.",
             ),
+          ...summaryInput,
         })
         .refine(
           (v) =>

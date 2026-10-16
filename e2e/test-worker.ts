@@ -5,6 +5,16 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
+// Fixture apps need no consent answers in E2E (docs/features/consent.md, "Test-only grants").
+// Set on import, so suites that copy process.env before staging the worker still pass it on.
+process.env.MACOS_COMPUTER_USE_E2E_TEST_GRANTS ??= "1";
+// Test workers keep their activity timeline out of the user's history (docs/features/activity.md).
+// Set on import, so suites that copy process.env before staging still pass it on.
+process.env.MACOS_COMPUTER_USE_ACTIVITY_DIR ??= resolve(
+  homedir(),
+  "Library/Application Support/macos-computer-use/test-worker/activity",
+);
+
 /**
  * Short-lived workers launched from every checkout and worktree build kept raising the Screen
  * Recording "bypass the system private window picker" confirmation, and macOS (replayd logs

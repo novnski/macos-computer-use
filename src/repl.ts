@@ -16,6 +16,7 @@ export class CuaRepl {
     id: number;
     resolve: (result: { content: Output[]; isError?: boolean }) => void;
     timer: ReturnType<typeof setTimeout>;
+    deadline: number;
   };
   constructor(private readonly native: NativeWorker) {}
   private start(): ChildProcess {
@@ -232,21 +233,39 @@ export class CuaRepl {
           const child = this.start();
           const id = ++this.nextId;
           runningId = id;
-          const timer = setTimeout(
-            () =>
-              this.stop(
-                "JavaScript execution timed out. Runtime reset; mutation outcome may be unknown. Do not replay automatically.",
-              ),
-            // Node fires timers above 2^31-1 ms immediately.
-            Math.min(timeout, 2 ** 31 - 1),
-          );
-          this.pending = { id, resolve, timer };
+          const timer = this.cellTimer(timeout);
+          this.pending = { id, resolve, timer, deadline: Date.now() + timeout };
           this.service?.send({ type: "begin", id });
           child.send({ type: "eval", id, code });
         }),
     );
     this.queue = task.catch(() => {});
     return task.finally(() => signal?.removeEventListener("abort", abort));
+  }
+  private cellTimer(ms: number) {
+    return setTimeout(
+      () =>
+        this.stop(
+          "JavaScript execution timed out. Runtime reset; mutation outcome may be unknown. Do not replay automatically.",
+        ),
+      // Node fires timers above 2^31-1 ms immediately.
+      Math.min(ms, 2 ** 31 - 1),
+    );
+  }
+  /**
+   * Time the user spends answering a consent prompt does not count against the running cell's
+   * timeout (src/consent.ts). Returns the function that resumes the remaining time.
+   */
+  suspendTimeout(): () => void {
+    const pending = this.pending;
+    if (!pending) return () => {};
+    clearTimeout(pending.timer);
+    const remaining = Math.max(0, pending.deadline - Date.now());
+    return () => {
+      if (this.pending !== pending) return;
+      pending.deadline = Date.now() + remaining;
+      pending.timer = this.cellTimer(remaining);
+    };
   }
   reset(): { content: Output[]; isError?: boolean } {
     // A new process, so timers and promise chains from earlier cells cannot keep acting. A cell

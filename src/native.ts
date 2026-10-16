@@ -9,6 +9,7 @@ import type { Readable, Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { activityArgs } from "./activity.js";
 
 type Reply = {
   id: number;
@@ -50,6 +51,26 @@ export function workerSocket(): string {
   return resolve(
     process.env.MACOS_COMPUTER_USE_SOCKET_PATH ??
       resolve(homedir(), "Library/Caches/macos-computer-use/control.sock"),
+  );
+}
+/**
+ * The worker bundle a client launches: an explicit override, the bundle this runtime is embedded
+ * in (a release keeps the MCP runtime in Contents/Resources/mcp), ~/Applications, /Applications,
+ * then this checkout's build.
+ */
+export function workerAppPath(): string {
+  if (process.env.MACOS_COMPUTER_USE_APP_PATH)
+    return process.env.MACOS_COMPUTER_USE_APP_PATH;
+  const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
+  const enclosing = root.match(/^(.*\.app)\/Contents\/Resources\/mcp$/)?.[1];
+  const name = "macOS Computer Use Worker.app";
+  return (
+    [
+      enclosing,
+      resolve(homedir(), "Applications", name),
+      resolve("/Applications", name),
+    ].find((path): path is string => !!path && existsSync(path)) ??
+    resolve(root, "build", name)
   );
 }
 /** The build ID recorded in a worker bundle, or undefined for a bundle without one. */
@@ -111,6 +132,15 @@ export function queryWorker(
     });
   });
 }
+/**
+ * E2E suites set MACOS_COMPUTER_USE_E2E_TEST_GRANTS=1 (e2e/test-worker.ts). The worker honors the
+ * flag only on a private transport and only for fixture bundle IDs (docs/features/consent.md).
+ */
+function testGrantFlag(): string[] {
+  return process.env.MACOS_COMPUTER_USE_E2E_TEST_GRANTS === "1"
+    ? ["--e2e-test-grants"]
+    : [];
+}
 export class NativeError extends Error {
   constructor(
     public code: string,
@@ -121,6 +151,8 @@ export class NativeError extends Error {
   }
 }
 export class NativeWorker {
+  /** The MCP client's clientInfo, sent with every request for timeline rows, cursor labels and notices. */
+  clientInfo?: () => { name: string; version?: string } | undefined;
   private transport?: Transport;
   private nextId = 0;
   private queue: Promise<unknown> = Promise.resolve();
@@ -197,16 +229,7 @@ export class NativeWorker {
   }
   private async start(): Promise<Transport> {
     if (this.transport) return this.transport;
-    const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
-    const installedApp = resolve(
-      homedir(),
-      "Applications/macOS Computer Use Worker.app",
-    );
-    const app =
-      process.env.MACOS_COMPUTER_USE_APP_PATH ??
-      (existsSync(installedApp)
-        ? installedApp
-        : resolve(root, "build/macOS Computer Use Worker.app"));
+    const app = workerAppPath();
     const binary = resolve(app, "Contents/MacOS/macos-computer-use-worker");
     if (!existsSync(binary))
       throw new NativeError(
@@ -214,9 +237,13 @@ export class NativeWorker {
         `Run bun run build first. Missing ${binary}`,
       );
     if (process.env.MACOS_COMPUTER_USE_WORKER_MODE === "stdio") {
-      const child = spawn(binary, ["--stdio"], {
-        stdio: ["pipe", "pipe", "pipe"],
-      });
+      const child = spawn(
+        binary,
+        ["--stdio", ...testGrantFlag(), ...activityArgs()],
+        {
+          stdio: ["pipe", "pipe", "pipe"],
+        },
+      );
       child.stderr.on("data", (chunk) => process.stderr.write(chunk));
       const transport = this.install(child.stdin, child.stdout, (graceful) => {
         if (!graceful) {
@@ -305,6 +332,8 @@ export class NativeWorker {
           "--args",
           "--daemon",
           path,
+          ...testGrantFlag(),
+          ...activityArgs(),
         ]);
       }
       const deadline = Date.now() + 10000;
@@ -372,9 +401,14 @@ export class NativeWorker {
     }
     transport?.close(graceful);
   }
+  /**
+   * `signal` (MCP request cancellation): a request cancelled while queued is never sent; one
+   * cancelled while running ends this connection, which the worker treats as a disconnect.
+   */
   request(
     method: string,
     args: Record<string, unknown> = {},
+    signal?: AbortSignal,
   ): Promise<Record<string, unknown>> {
     const generation = this.generation;
     const cancelled = () =>
@@ -382,8 +416,14 @@ export class NativeWorker {
         "server_closed",
         "Native request cancelled before dispatch because its connection ended. Observe before issuing new actions.",
       );
+    const unsent = () =>
+      new NativeError(
+        "request_cancelled",
+        "The request was cancelled before it was sent; nothing ran.",
+      );
     const operation = this.queue.then(async () => {
       if (generation !== this.generation) throw cancelled();
+      if (signal?.aborted) throw unsent();
       const transport = await this.start();
       if (generation !== this.generation) {
         // Startup may finish after close(). Dispose that unused transport without invalidating
@@ -392,26 +432,48 @@ export class NativeWorker {
         transport.close();
         throw cancelled();
       }
-      return new Promise<Record<string, unknown>>((resolve, reject) => {
-        const id = ++this.nextId;
-        const timer = setTimeout(
-          () =>
-            this.abort(
-              new NativeError(
-                "worker_timeout",
-                "Native request timed out. Mutation outcome is unknown; observe again and do not automatically retry.",
+      if (signal?.aborted) throw unsent();
+      return new Promise<Record<string, unknown>>(
+        (outerResolve, outerReject) => {
+          const id = ++this.nextId;
+          const onAbort = () => {
+            if (this.pending?.id === id)
+              this.abort(
+                new NativeError(
+                  "request_cancelled",
+                  "The request was cancelled while it ran; the worker stops it at its next check. The step in progress has an unknown outcome: observe before acting and never replay.",
+                ),
+              );
+          };
+          signal?.addEventListener("abort", onAbort, { once: true });
+          const resolve = (value: Record<string, unknown>) => {
+            signal?.removeEventListener("abort", onAbort);
+            outerResolve(value);
+          };
+          const reject = (error: unknown) => {
+            signal?.removeEventListener("abort", onAbort);
+            outerReject(error);
+          };
+          const timer = setTimeout(
+            () =>
+              this.abort(
+                new NativeError(
+                  "worker_timeout",
+                  "Native request timed out. Mutation outcome is unknown; observe again and do not automatically retry.",
+                ),
               ),
-            ),
-          nativeRequestTimeout(args),
-        );
-        this.pending = { id, resolve, reject, timer };
-        transport.input.write(
-          `${JSON.stringify({ ...args, id, method })}\n`,
-          (error) => {
-            if (error) this.abort(error);
-          },
-        );
-      });
+            nativeRequestTimeout(args),
+          );
+          this.pending = { id, resolve, reject, timer };
+          const client = this.clientInfo?.();
+          transport.input.write(
+            `${JSON.stringify({ ...args, ...(client ? { activityClient: { name: client.name, version: client.version } } : {}), id, method })}\n`,
+            (error) => {
+              if (error) this.abort(error);
+            },
+          );
+        },
+      );
     });
     this.queue = operation.catch(() => {});
     return operation;
