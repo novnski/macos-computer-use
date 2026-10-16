@@ -241,7 +241,10 @@ async function browsersCheck(): Promise<Check> {
       },
     ];
   });
-  const unattributed = connections.filter((row) => !row.browser).length;
+  const isolated = connections.filter((row) => row.isolated).length;
+  const unattributed = connections.filter(
+    (row) => !row.browser && !row.isolated,
+  ).length;
   const connected = rows.filter((row) => row.connected).map((row) => row.name);
   const broken = rows.filter((row) => row.broken).map((row) => row.name);
   const unregistered = rows
@@ -252,6 +255,7 @@ async function browsersCheck(): Promise<Check> {
     launcher,
     browsers: rows,
     unattributedConnections: unattributed,
+    isolatedProfiles: isolated,
   };
   if (rows.length === 0)
     return {
@@ -270,6 +274,8 @@ async function browsersCheck(): Promise<Check> {
       `not registered: ${unregistered.join(", ")} (mcu install-browser)`,
     );
   if (broken.length) parts.push(`broken manifest: ${broken.join(", ")}`);
+  if (isolated)
+    parts.push(`${isolated} isolated managed profile(s) also connected`);
   return {
     ...base,
     status: broken.length
