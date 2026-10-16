@@ -138,6 +138,7 @@ with `action_busy`. See the [ownership and Stop contract](docs/research-map/FOLL
 bun run build
 bun run check
 bun run e2e:runtime
+bun run e2e
 bun run e2e:native
 bun e2e/gateway.ts
 bun e2e/executor.ts
@@ -149,6 +150,7 @@ bun e2e/setup-ui.ts live
 bun e2e/setup-ui.ts chrome
 bun build e2e/target-stop.ts --target node --outfile build/target-stop.mjs --external playwright-core
 node build/target-stop.mjs
+bun e2e/setup-ui.ts consent --installed
 ```
 
 Tests write timestamped JSON results and screenshots under `artifacts/`. Native
@@ -158,8 +160,13 @@ input, feedback lifetime and cleanup. Browser E2E uses an isolated Chrome for
 Testing profile; install that browser through Playwright before running it.
 Lifecycle E2E restarts an idle worker and races GUI startup with two MCP clients;
 it refuses to stop a worker with active tasks.
+Run the UI and fixture suites sequentially: their test controllers share setup
+windows, status menus and the fixture identity. The explicit concurrency suites
+create separate task owners and verify their isolation.
 
 See [parity and verified limits](docs/PARITY.md), [onboarding audit](docs/ONBOARDING-AUDIT.md),
 the [setup UI state contract](docs/SETUP-UI.md),
 [binary research provenance](docs/REVERSE-ENGINEERING.md), and the complete
 [feature and selected-address map](docs/research-map/README.md).
+The [2026-10-16 verification record](docs/VERIFICATION-2026-10-16.md) lists the
+final installed build, connector checks, repeatable evidence and known limits.

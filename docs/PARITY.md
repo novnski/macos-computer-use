@@ -3,6 +3,11 @@
 This project reconstructs the portable desktop/browser computer-use behavior.
 It is not the original app and does not claim byte-for-byte implementation parity.
 
+The latest [verification record](VERIFICATION-2026-10-16.md) covers the installed
+build, direct Claude and Executor calls, concurrent tasks, per-app Stop and the
+capture-consent correction. The [feature/address map](research-map/README.md)
+preserves the complete audited inventory and explicit partial/out-of-scope items.
+
 | Area | Current implementation and evidence |
 | --- | --- |
 | MCP compatibility | `js`, `js_reset`, persistent `cua` API and direct desktop tools; configured Claude MCP reports Connected. |

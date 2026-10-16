@@ -114,6 +114,26 @@ into the shipped native UI classes and does not prove real TCC changes;
 real Chrome profile through missing host, Retry, connection, host exit and recovery.
 See [SETUP-UI.md](../SETUP-UI.md) for the completed UI design and state contract.
 
+The installed-process check also exposed a second permission layer: macOS could
+leave `CGPreflightScreenCaptureAccess()` true while refusing ScreenCaptureKit with
+`SCStreamErrorDomain -3801`. The correction records actual capture outcomes and
+returns `screen_recording_consent_required`; setup distinguishes checking,
+declined, unconfirmed and confirmed capture. It disables completion for the
+unconfirmed/declined states and does not automatically retry a known refusal.
+Plain `desktop_permissions` reads remain passive; metadata separates the stored
+grant from `screenCapture` state and `screenRecordingUsable`. An explicit bounded
+recheck takes a discarded 2×2-pixel screenshot, with audio disabled. Listing
+shareable windows alone was insufficient to prove capture permission.
+
+The corrected state flow passed 64 labelled preview assertions and the native
+live suite. After the normal signed update and idle-worker restart, the installed
+build `6b8e4a9fb3d5851d` passed its real consent check and fixture screenshot in
+`artifacts/setup-ui-consent-2026-10-16T01-08-47-514Z/result.json`. No permission
+setting or macOS prompt was accepted. The declined branch of the new UI was
+covered by injected preview state; it was not re-observed live after replacement
+of the old process. See [the verification record](../VERIFICATION-2026-10-16.md)
+for final activation and connector checks.
+
 ## Remaining limits carried forward
 
 - Paired AX state and screenshot still come from separate observations (`D02`).

@@ -3,14 +3,15 @@
 ## Setup window
 
 Opening Desktop Use Worker directly, choosing **Permissions and setup…** in the menu bar, or a client's
-`request_permissions` shows one window with three pages. Every status comes from a live read; nothing is
-remembered as granted.
+`request_permissions` shows one window with three pages. Accessibility and the stored Screen Recording
+grant are read live. Capture readiness also uses the last real ScreenCaptureKit outcome, with a bounded
+check when appropriate; opening Settings or dragging the app never counts as a grant.
 
 | Page | Shown when | Buttons |
 | --- | --- | --- |
-| Step 1 · Required — Accessibility and Screen Recording | either grant is missing | **Set Up Later** closes. **Continue** is enabled only when both grants read true; the footer names what is still missing. |
+| Step 1 · Required — Accessibility and Screen Recording | a grant is missing or capture is declined/unconfirmed | **Set Up Later** closes. **Continue** stays disabled while a required grant or capture confirmation is missing; the footer explains the current state. |
 | Step 2 · Optional — Google Chrome | after Continue, or **Set Up Chrome…** | **Back**. **Continue** when Chrome is connected; otherwise **Skip Chrome Setup**, which is not the default button and says "Chrome stays disconnected". |
-| Setup complete — summary | both grants are present (also the first page in that case) | **Done** closes. **Back** appears only when you arrived from step 2. |
+| Setup summary | both grants are present; it can initially show “Checking with macOS…” | **Done** stays disabled during the initial check and closes the window after confirmation. A declined/unconfirmed result returns to step 1. **Back** appears only when you arrived from step 2. |
 
 Grants are read every second while the window is open and immediately when the app becomes active.
 A grant turned on elsewhere shows "…is now allowed"; a grant turned off shows "Turned off in System
