@@ -75,9 +75,14 @@ enum ClipboardService {
             RunLoop.current.run(until: Date().addingTimeInterval(0.005))
         }
         try? stdout.fileHandleForReading.close()
-        process.waitUntilExit()
+        // The reply is complete at EOF; never wait unboundedly for the child to exit.
+        let exitDeadline = Date().addingTimeInterval(1)
+        while process.isRunning, Date() < exitDeadline { RunLoop.current.run(until: Date().addingTimeInterval(0.005)) }
+        if process.isRunning { kill(child, SIGKILL) }
         guard let reply = try? JSONSerialization.jsonObject(with: output) as? [String: Any] else {
-            try fail("clipboard_failed", "The clipboard helper exited (\(process.terminationStatus)) without a reply.\(uncertain)")
+            // terminationStatus raises while the process is still running, so read it only after exit.
+            let status = process.isRunning ? "still running" : "status \(process.terminationStatus)"
+            try fail("clipboard_failed", "The clipboard helper ended (\(status)) without a reply.\(uncertain)")
         }
         guard reply["ok"] as? Bool == true, var result = reply["result"] as? [String: Any] else {
             try fail(reply["code"] as? String ?? "clipboard_failed", reply["error"] as? String ?? "Clipboard request failed")
