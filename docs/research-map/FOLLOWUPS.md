@@ -75,6 +75,20 @@ the oversized native message/client crash, 1792147944142 exposed the lost null,
 1792148351712 exposed stalled navigation completion, and 1792149300711 exposed
 late ownership checking. Their failures are not counted as passing verification.
 
+The final native MCP regression also passed all 77 steps in
+`artifacts/e2e-2026-10-16T11-26-49-360Z/result.json` during the user's requested
+quiet interval. The installed worker was updated from `6b8e4a9fb3d5851d` to
+`c85c556c101e2bdb` after confirming it had no active targets; its designated
+requirement and existing Accessibility/Screen Recording grants were preserved.
+A fresh Executor gateway session verified the installed path/build, then closed.
+
+The browser automation policy blocked `chrome://extensions`, so no alternative
+route was used to bypass that restriction. The user reloaded the existing
+extension. Its new live native host reported transfer protocol 2, and a second
+fresh Executor session successfully read the browser's tab inventory. That
+session also closed. The combined evidence is summarized in
+`artifacts/parity-gaps-20261016/final-validation.json`.
+
 ## F-PASTE: consumption, settling and clipboard ownership
 
 Reference functions `1001c3480` (lazy provider delivery acknowledgment, D07) and
