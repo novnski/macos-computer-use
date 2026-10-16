@@ -1,0 +1,220 @@
+// E2E fixture for macos_batch, action effects and expectations (e2e/batch.ts). Every control records
+// what it received, with wall-clock time, in <state> (JSON) so the suite checks real delivery
+// independently of the worker. Commands arrive as files "<state>.cmd.<seq>" (tab-separated).
+import AppKit
+import Foundation
+
+/// Custom-drawn content with no accessibility element: clicks change pixels that AX cannot see.
+final class Canvas: NSView {
+    var dots: [NSPoint] = []
+    weak var fixture: BatchFixture?
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor(calibratedWhite: 0.92, alpha: 1).setFill()
+        bounds.fill()
+        NSColor.systemBlue.setFill()
+        for dot in dots { NSBezierPath(ovalIn: NSRect(x: dot.x - 6, y: dot.y - 6, width: 12, height: 12)).fill() }
+    }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        dots.append(point)
+        needsDisplay = true
+        fixture?.record("canvas_click", ["x": Double(point.x), "y": Double(point.y)])
+    }
+}
+
+/// A solid magenta button: AX sees a button titled "Target"; the suite finds it in images by color.
+final class Swatch: NSView {
+    weak var fixture: BatchFixture?
+    override var intrinsicContentSize: NSSize { NSSize(width: 90, height: 34) }
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor(srgbRed: 1, green: 0, blue: 1, alpha: 1).setFill()
+        bounds.fill()
+    }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        fixture?.record("target_clicked", ["x": Double(point.x), "y": Double(point.y)])
+    }
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .button }
+    override func accessibilityTitle() -> String? { "Target" }
+    override func accessibilityIdentifier() -> String { "batch.target" }
+    override func accessibilityPerformPress() -> Bool { fixture?.record("target_pressed"); return true }
+}
+
+final class BatchFixture: NSObject, NSApplicationDelegate {
+    let statePath = CommandLine.arguments.dropFirst().first ?? ""
+    var window: NSWindow!
+    let stack = NSStackView()
+    let count = NSTextField(labelWithString: "Count: 0")
+    let name = NSTextField(string: "")
+    let canvas = Canvas(frame: NSRect(x: 0, y: 0, width: 240, height: 80))
+    let slider = NSSlider(value: 20, minValue: 0, maxValue: 100, target: nil, action: nil)
+    let scroll = NSTextView.scrollableTextView()
+    var swatch: Swatch?
+    let swatchRow = NSStackView()
+    let spacer = NSView()
+    var spacerWidth: NSLayoutConstraint!
+    var panel: NSWindow?
+    var clicks = 0
+    var events: [[String: Any]] = []
+    var processed = Set<String>()
+    /// Windows open on a display without the pointer, away from where the user is working.
+    lazy var screen: NSScreen? = NSScreen.screens.first { !NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.screens.first
+    var area: NSRect { screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800) }
+
+    func button(_ title: String, _ identifier: String, _ action: Selector) -> NSButton {
+        let button = NSButton(title: title, target: self, action: action)
+        button.setAccessibilityIdentifier(identifier)
+        return button
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let menu = NSMenu()
+        let item = NSMenuItem()
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        item.submenu = appMenu
+        menu.addItem(item)
+        NSApp.mainMenu = menu
+        window = NSWindow(contentRect: NSRect(x: area.minX + 60, y: area.maxY - 620, width: 460, height: 580),
+            styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+        window.title = "Batch Fixture"
+        window.isReleasedWhenClosed = false
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 8
+        stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+        count.setAccessibilityIdentifier("batch.count")
+        name.setAccessibilityIdentifier("batch.name")
+        name.placeholderString = "Name"
+        name.widthAnchor.constraint(equalToConstant: 260).isActive = true
+        slider.setAccessibilityIdentifier("batch.slider")
+        slider.target = self
+        slider.action = #selector(slid)
+        slider.widthAnchor.constraint(equalToConstant: 260).isActive = true
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.widthAnchor.constraint(equalToConstant: 260).isActive = true
+        scroll.heightAnchor.constraint(equalToConstant: 70).isActive = true
+        if let text = scroll.documentView as? NSTextView {
+            text.isEditable = false
+            text.string = (1...80).map { "Line \($0)" }.joined(separator: "\n")
+            text.setAccessibilityIdentifier("batch.lines")
+        }
+        canvas.fixture = self
+        canvas.setAccessibilityElement(false)
+        canvas.translatesAutoresizingMaskIntoConstraints = false
+        canvas.widthAnchor.constraint(equalToConstant: 240).isActive = true
+        canvas.heightAnchor.constraint(equalToConstant: 80).isActive = true
+        // The target sits after a spacer whose width "Shift target" changes.
+        spacer.translatesAutoresizingMaskIntoConstraints = false
+        spacerWidth = spacer.widthAnchor.constraint(equalToConstant: 4)
+        spacerWidth.isActive = true
+        spacer.heightAnchor.constraint(equalToConstant: 10).isActive = true
+        swatchRow.orientation = .horizontal
+        swatchRow.addArrangedSubview(spacer)
+        addSwatch()
+        let buttons = NSStackView(views: [button("Increment", "batch.increment", #selector(increment)),
+                                          button("No-op", "batch.noop", #selector(noop)),
+                                          button("Open panel", "batch.open-panel", #selector(openPanel))])
+        let layout = NSStackView(views: [button("Shift target", "batch.shift", #selector(shift)),
+                                         button("Remove target", "batch.remove", #selector(removeTarget)),
+                                         button("Grow window", "batch.grow", #selector(grow))])
+        for view in [count, buttons, name, layout, swatchRow, slider, canvas, scroll] as [NSView] { stack.addArrangedSubview(view) }
+        window.contentView = stack
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(name)
+        record("launched")
+        if !statePath.isEmpty {
+            let timer = Timer(timeInterval: 0.02, repeats: true) { [weak self] _ in self?.poll() }
+            RunLoop.main.add(timer, forMode: .common)
+        }
+    }
+
+    func addSwatch() {
+        let view = Swatch()
+        view.fixture = self
+        swatchRow.addArrangedSubview(view)
+        swatch = view
+    }
+
+    @objc func increment() { clicks += 1; count.stringValue = "Count: \(clicks)"; record("increment", ["count": clicks]) }
+    @objc func noop() { record("noop") }
+    @objc func slid() { record("slider", ["value": slider.doubleValue]) }
+    @objc func openPanel() {
+        record("open_panel_requested")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            guard let self = self, self.panel == nil else { return }
+            let other = NSWindow(contentRect: NSRect(x: self.area.minX + 540, y: self.area.maxY - 300, width: 280, height: 140),
+                styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            other.title = "Batch Panel"
+            other.isReleasedWhenClosed = false
+            other.orderFront(nil)
+            self.panel = other
+            self.record("panel_opened")
+        }
+    }
+    @objc func shift() { spacerWidth.constant = spacerWidth.constant == 4 ? 84 : 4; window.layoutIfNeeded(); record("shifted", ["spacer": Double(spacerWidth.constant)]) }
+    @objc func removeTarget() { swatch?.removeFromSuperview(); swatch = nil; record("target_removed") }
+    @objc func grow() {
+        var frame = window.frame
+        frame.size.height += 40
+        frame.origin.y -= 40
+        window.setFrame(frame, display: true)
+        record("grown", ["height": Double(frame.height)])
+    }
+
+    func record(_ name: String, _ extra: [String: Any] = [:]) {
+        var entry = extra
+        entry["name"] = name
+        entry["at"] = Date().timeIntervalSince1970 * 1000
+        events.append(entry)
+        guard !statePath.isEmpty else { return }
+        let state: [String: Any] = ["pid": Int(getpid()), "active": NSApp.isActive, "events": events, "count": clicks,
+            "name": self.name.stringValue, "slider": slider.doubleValue, "canvasDots": canvas.dots.count,
+            "panelOpen": panel?.isVisible ?? false, "targetPresent": swatch != nil]
+        if let data = try? JSONSerialization.data(withJSONObject: state) { try? data.write(to: URL(fileURLWithPath: statePath), options: .atomic) }
+    }
+
+    func poll() {
+        let directory = (statePath as NSString).deletingLastPathComponent
+        let prefix = (statePath as NSString).lastPathComponent + ".cmd."
+        let files = ((try? FileManager.default.contentsOfDirectory(atPath: directory)) ?? [])
+            .filter { $0.hasPrefix(prefix) && !processed.contains($0) }
+            .sorted { (Int($0.dropFirst(prefix.count)) ?? 0) < (Int($1.dropFirst(prefix.count)) ?? 0) }
+        for file in files {
+            processed.insert(file)
+            let path = (directory as NSString).appendingPathComponent(file)
+            guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { continue }
+            try? FileManager.default.removeItem(atPath: path)
+            perform(text.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\t").map(String.init))
+        }
+    }
+
+    /// Resets between cases so each starts from the same layout.
+    func perform(_ parts: [String]) {
+        switch parts.first ?? "" {
+        case "reset":
+            panel?.close(); panel = nil
+            if swatch == nil { addSwatch() }
+            spacerWidth.constant = 4
+            name.stringValue = ""
+            slider.doubleValue = 20
+            scroll.documentView?.scroll(.zero)
+            var frame = window.frame
+            if frame.height != 580 { frame.origin.y += frame.height - 580; frame.size.height = 580; window.setFrame(frame, display: true) }
+            window.makeFirstResponder(name)
+            window.layoutIfNeeded()
+            record("reset")
+        case "quit": NSApp.terminate(nil)
+        default: record("unknown_command", ["command": parts.first ?? ""])
+        }
+    }
+}
+
+let app = NSApplication.shared
+app.setActivationPolicy(.regular)
+let delegate = BatchFixture()
+app.delegate = delegate
+app.run()
