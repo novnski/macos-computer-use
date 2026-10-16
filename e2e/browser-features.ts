@@ -199,7 +199,7 @@ const server = createServer((request, response) => {
       return html(form);
     case "/frame-widget":
       return html(
-        '<!doctype html><meta charset="utf-8"><button>Frame action</button><input placeholder="Frame field">',
+        '<!doctype html><meta charset="utf-8"><title>Widget</title><button onclick="document.title=\'Frame clicked\'">Frame action</button><input placeholder="Frame field">',
       );
     case "/article":
       return html(article);
@@ -427,6 +427,16 @@ try {
     assert.match(text, /^frame ".*\/frame-widget"$/m);
     assert.match(text, /^@e\d+ button "Frame action"$/m);
     assert.match(text, /textbox "Email" placeholder="you@example.com"/);
+    // A ref inside a same-process iframe acts on that frame's element.
+    const frameRef = /^@(e\d+) button "Frame action"$/m.exec(
+      text,
+    )?.[1] as string;
+    await formTab.click(frameRef);
+    const widget = pages
+      .get("/form")
+      ?.frames()
+      .find((frame) => frame.url().endsWith("/frame-widget"));
+    assert.equal(await widget?.title(), "Frame clicked");
   });
 
   await check(
@@ -1387,6 +1397,15 @@ try {
       );
       assert.ok(!flow.isError, flow.text);
       assert.match(flow.text, /"name":"Add to cart"/);
+      const nested = await js(
+        `var p = await cua.getTab({url: ${JSON.stringify(`${base}/perf`)}}, {browser: ${JSON.stringify(browserId)}}); await p.dev.network.start(); await p.reload(); await new Promise((r) => setTimeout(r, 1200)); var n = await p.dev.network.stop(); nodeRepl.write('E2E:' + JSON.stringify({requests: n.requests, failed: n.failedCount, recording: await p.recording.status()}))`,
+      );
+      assert.ok(!nested.isError, nested.text);
+      assert.match(nested.text, /"recording":\{"state":"idle"\}/);
+      assert.ok(
+        Number(/"requests":(\d+)/.exec(nested.text)?.[1]) >= 4,
+        nested.text,
+      );
       const refused = await js(
         `var b = await cua.getTab({url: ${JSON.stringify(`${base}/bank`)}}, {browser: ${JSON.stringify(browserId)}}); await b.click([20, 20])`,
       );
