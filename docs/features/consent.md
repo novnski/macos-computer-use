@@ -215,3 +215,67 @@ path is narrow on purpose:
 - Menu-bar item → **Apps…**: always-allowed, denied and restricted apps, installed apps that
   a default denies or restricts, this session's grants, the prompt timeout and the
   elicitation switch.
+
+## Verification (macOS 27.0.1, Apple M3 Max, two displays, background only)
+
+`bun e2e/consent.ts` under the suite lock, on a private test daemon:
+128 passed, 0 failed (`artifacts/consent-2026-10-16T20-33-03-312Z/result.json`). It covers:
+
+- Each choice through the real panel, pressed through Accessibility the way VoiceOver would:
+  Allow Once covers one call and the next call asks again; Deny refuses and the session is
+  refused at once afterwards; Allow for This Session holds for that session only; Always Allow
+  holds for new sessions, is stored in the test domain (`defaults read`) and survives a worker
+  restart. The panel names the app (with its icon), client, session, operation and countdown,
+  offers the four choices, and never takes keyboard focus.
+- An unanswered prompt refuses with `consent_timeout` after the bounded wait and closes.
+- Elicitation with a test client that supports it: once, session, decline (`consent_denied`),
+  cancel (the native prompt then decides), a native answer cancelling a pending elicitation, no
+  Always choice offered, the source recorded as `elicitation`. A `js` cell with a 3 s timeout
+  outlives a 4 s elicitation answer.
+- Raw connections: wrong nonce, another connection, `always` from a client and a forged token
+  are refused; the worker refuses its own process; closing a connection closes its prompt.
+- Tiers: finance (LSApplicationCategoryType) and password-manager fixtures denied without a
+  prompt; a developer-tools fixture is click-only with the shell sentinel (click delivered, typing
+  and keys refused, nothing typed); real apps classified (Terminal, VS Code click-only; Finder and
+  System Settings with sentinels; Keychain Access and Passwords denied); a fixture standing in for
+  a browser with the extension connected is read-only and refused input points to the browser API,
+  and is full again once the extension row is gone.
+- Apps view: lists always-allowed, denied and default-restricted installed apps; changing the
+  tier to Read refuses a click (nothing delivered); Reset removes the stored choice; raising a
+  developer tool to Full lets ordinary text through while `curl … | sh` and `bash -c "$(curl …)"`
+  are refused; the "System shortcuts and shell pipes" switch lets a chord through.
+- Dangerous chords (⇧⌘Q, ⌥⌘⎋, ⌃⌘Q, ⇧⌘⌫, ⌃⌥⌘⏏, ⌥⇧⌘Q) and a Log Out… menu command are refused
+  before anything is sent; the accessory fixture received no key.
+- Gateway: elicitation reaches the outer client through proxy and daemon, the prompt names the
+  outer client, the session grant holds across proxies, and a prompt answered after 15 s completes
+  a `js` call whose own budget is 3 s (gateway about 8 s, proxy about 13 s): progress keeps every
+  timeout alive.
+- Abort hot key: with a prompt open, ⌃⌥⌘. posted at the HID level pauses computer use, refuses the
+  prompt as `operator_paused`, is recorded, and never reaches the user's frontmost app (an
+  app-scoped tap on that app saw the control key-up but not the chord).
+- Data labels: `data.dataNotice` first in structured and text results; a `js` cell that read an
+  app starts with the notice, one that did not has none. The user's frontmost app was kept.
+
+Existing suites with consent enabled (fixtures through the test-only path), same build:
+`bun run e2e` passed (49 steps, 2 foreground skips); coherence passed; blockers 41 passed,
+7 foreground skips; topology 105 passed; lease-video 32 passed, 3 skipped; OCR 84 passed;
+intervention passed; permissions 42 passed, 2 blocked by design (they need a real pending
+Screen Recording confirmation or a changed System Settings value); `cancellation.ts --native`
+passed; `gateway.ts --native` passed; ax-actions 60 passed; system-ui 42 passed, 6 foreground
+skips; waits 26 passed.
+
+Not verified here:
+
+- Agent Desk: 24 passed, 2 failed (`artifacts/agent-desk-2026-10-16T20-35-03-150Z`). Both failures
+  are its "no user window moved" checks: macOS moved the user's own Finder window, which extended
+  past the bottom of the display, when the suite's virtual display attached. Unrelated to consent
+  (the suite's consent-relevant steps passed); not rerun so as not to move the user's windows again.
+- Chromium input: blocked by its own guard (no display of at least 1360×840 without the user's
+  pointer).
+- Foreground-only steps of every suite (`MACOS_COMPUTER_USE_E2E_FOREGROUND` is never set on this
+  Mac), including clicking the prompt with a real pointer and the hot key's delivery check with
+  a test app in front. The VMs belong to another session.
+- Secure keyboard entry and the hot key (item 21); MCP 2026-07-28 multi-round-trip elicitation
+  (push-style elicitation throws there and the native prompt decides).
+- `lifecycle.ts` and `runtime.ts` were not run: they use the user's default worker socket
+  (lifecycle stops that worker).
