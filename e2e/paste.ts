@@ -4,12 +4,22 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { foregroundSkipReason, foregroundTests } from "./focus-guard.js";
 import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
 const dir = resolve(root, `artifacts/paste-${Date.now()}`);
 const fixtureApp = resolve(root, "build/Desktop Use Fixture.app");
 await mkdir(dir, { recursive: true });
+if (!foregroundTests) {
+  // Every step pastes into the frontmost fixture, which would take the user's focus.
+  await writeFile(
+    resolve(dir, "result.json"),
+    JSON.stringify({ outcome: "skipped", reason: foregroundSkipReason }),
+  );
+  console.log(`paste E2E ${foregroundSkipReason}`);
+  process.exit(0);
+}
 for (const [name, args] of [
   [
     "probe",
