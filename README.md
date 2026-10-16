@@ -193,6 +193,12 @@ input, feedback lifetime and cleanup. Browser E2E uses an isolated Chrome for
 Testing profile; install that browser through Playwright before running it.
 Lifecycle E2E restarts an idle worker and races GUI startup with two MCP clients;
 it refuses to stop a worker with active tasks.
+Suites that start the worker copy this checkout's signed build to
+`~/Library/Application Support/desktop-use-mcp/test-worker/` and launch it from
+there. macOS stores the Screen Recording confirmation ("bypass the system private
+window picker") per executable path, so every checkout and worktree shares one
+approval instead of prompting again. Set `DESKTOP_USE_APP_PATH` to test another
+bundle, such as the installed app.
 Run the UI and fixture suites sequentially: their test controllers share setup
 windows, status menus and the fixture identity. The explicit concurrency suites
 create separate task owners and verify their isolation.
