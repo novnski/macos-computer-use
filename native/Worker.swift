@@ -548,18 +548,27 @@ final class Worker {
         defer { _ = try? lease.finish() }
         try lease.checkActive()
         try sessionKey(["cmd", "v"], pid: pid)
-        let deadline = Date().addingTimeInterval(2)
+        // Delivery must be confirmed within 2 s; once it is, a slow app (HTML import on a loaded or
+        // virtual Mac) gets up to 5 s in all for its UI to go quiet.
+        let started = Date()
         var previous = before
         var generation = changes.generation
         var lastChange = Date()
         var changed = false
         var confirmed = false
-        while Date() < deadline {
+        while Date() < started.addingTimeInterval(confirmed ? 5 : 2) {
             RunLoop.current.run(until: Date().addingTimeInterval(0.02))
             try checkAction(); try lease.checkActive()
-            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
-                  let current = attribute(root, kAXFocusedUIElementAttribute), CFEqual(current, focused) else {
-                try fail("paste_focus_changed", "Focus changed during paste; delivery is uncertain. Observe before deciding what to do; do not replay automatically.")
+            let front = NSWorkspace.shared.frontmostApplication
+            let focusedNow = attribute(root, kAXFocusedUIElementAttribute)
+            guard front?.processIdentifier == pid, let current = focusedNow, CFEqual(current, focused) else {
+                // Which check failed, so the caller (and E2E evidence) can tell an app switch from a focus move.
+                let now = focusedNow.flatMap { CFGetTypeID($0) == AXUIElementGetTypeID() ? unsafeBitCast($0, to: AXUIElement.self) : nil }
+                throw Failure(code: "paste_focus_changed", message: "Focus changed during paste; delivery is uncertain. Observe before deciding what to do; do not replay automatically.",
+                              details: ["frontmostPid": Int(front?.processIdentifier ?? 0), "frontmostBundleId": front?.bundleIdentifier ?? "", "targetPid": Int(pid),
+                                        "focusedRole": now.flatMap { textAttribute($0, kAXRoleAttribute) } ?? "none",
+                                        "expectedRole": textAttribute(focused, kAXRoleAttribute) ?? "unknown",
+                                        "elapsedMs": Int(Date().timeIntervalSince(started) * 1000)])
             }
             guard let state = focusedTextState(pid) else { try fail("paste_not_confirmed", "The focused editor became unreadable during paste; do not replay automatically") }
             if state != previous || changes.generation != generation {
@@ -576,8 +585,10 @@ final class Worker {
                     "clipboardRestoration": restored]
             }
         }
-        try fail(confirmed ? "paste_ui_not_settled" : "paste_not_confirmed",
-            confirmed ? "Paste changed the editor, but its UI did not settle within 2 seconds. Observe the result; do not replay automatically." : "A clipboard read and editor change were not both confirmed within 2 seconds. Observe the result; do not replay automatically.")
+        let timing: [String: Any] = ["elapsedMs": Int(Date().timeIntervalSince(started) * 1000), "notifications": changes.generation,
+            "msSinceLastChange": Int(Date().timeIntervalSince(lastChange) * 1000), "editorChanged": changed, "providedTypes": lease.providedTypes.sorted()]
+        if confirmed { throw Failure(code: "paste_ui_not_settled", message: "Paste changed the editor, but its UI did not settle within 5 seconds. Observe the result; do not replay automatically.", details: timing) }
+        throw Failure(code: "paste_not_confirmed", message: "A clipboard read and editor change were not both confirmed within 2 seconds. Observe the result; do not replay automatically.", details: timing)
     }
     /// Markdown inline styles as font traits. AttributedString(markdown:) only records presentation
     /// intents, which RTF drops, so emphasis would otherwise paste as plain text.
@@ -853,9 +864,33 @@ final class Worker {
                 // AppKit smooths and accelerates wheel events, so the distance is approximate (300 px
                 // requested scrolls about 700 px in the fixture). Continuous/phased events posted to a
                 // process were not delivered at all, so they are not used.
-                if input["elementId"] != nil, let bounds = frame(try target(input, state)) { event.location = CGPoint(x: bounds.midX, y: bounds.midY) }
-                else { event.location = try point(input, state) }
+                var hit: AXUIElement?
+                if input["elementId"] != nil { let element = try target(input, state); hit = element; if let bounds = frame(element) { event.location = CGPoint(x: bounds.midX, y: bounds.midY) } }
+                if input["elementId"] == nil || hit.flatMap(frame) == nil {
+                    event.location = try point(input, state)
+                    var found: AXUIElement?
+                    if AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(state.pid), Float(event.location.x), Float(event.location.y), &found) == .success { hit = found }
+                }
+                let area = hit.flatMap(enclosingScrollArea)
+                let before = area.flatMap(scrollGeometry)
                 try routeScroll(event, point: event.location, pid: state.pid)
+                extraResult = ["scroll": ["route": "wheel_event"]]
+                // Some sessions ignore wheel events posted to a process (a macOS virtual machine does;
+                // clicks still arrive). When the area did not move, set its scroll bar through
+                // Accessibility instead: still background, still no pointer or focus change.
+                if let area = area, let before = before {
+                    let after = settledScroll(area, from: before, timeout: 0.5)
+                    if after.signature == before.signature {
+                        let axis = vertical != 0 ? before.vertical : before.horizontal
+                        let distance = Double(vertical != 0 ? (direction == "down" ? amount : -amount) : (direction == "right" ? amount : -amount))
+                        if let value = axis.value, let range = axis.range, range > 0, axis.settable {
+                            let code = try setScrollValue(axis, value + distance / range)
+                            let moved = settledScroll(area, from: before, timeout: 0.6)
+                            extraResult = ["scroll": ["route": "scroll_bar", "wheelEventIgnored": true, "axError": Int(code.rawValue),
+                                                      "moved": moved.signature != before.signature, "after": moved.json]]
+                        } else { extraResult = ["scroll": ["route": "wheel_event", "moved": false, "scrollBarSettable": axis.settable]] }
+                    } else { extraResult = ["scroll": ["route": "wheel_event", "moved": true]] }
+                }
             case "drag":
                 let from = try point(input, state)
                 let to = try point(input, state, prefix: "to_")

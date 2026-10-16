@@ -79,7 +79,7 @@ export function recordArgs(
 }
 
 export const leaseVideoDocumentation = `Foreground policy: the user decides whether apps may come to the front (desktop_permissions foregroundPolicy: never by default, when_idle or always). activate(), formatted paste or shortcuts in front and leases fail with foreground_blocked_by_policy when it does not allow them; prefer background delivery and never try to work around it.
-Foreground lease: pass {foreground:"lease"} to click, drag, scroll, typeText, pressKey or paste only after background delivery was refused. It waits for the user to be idle, activates the app for that one action, restores the previous app, window, focus and pointer, and sets app.lastLease. User input aborts it; never retry a lease automatically.
+Foreground lease: pass {foreground:"lease"} to click, drag, scroll, typeText, pressKey or paste only after background delivery was refused. It waits for the user to be idle, activates the app for that one action, restores the previous app, window, focus and pointer; await app.getLastLease() returns its report. User input aborts it; never retry a lease automatically.
 Session video: await app.record("start", {windowId?, maxDurationMs?, fps?, engine?, directory?}) records one window to an .mp4 (default artifacts/recordings/); app.record("stop", {recordingId?}) finalizes it; app.record("status"). Recordings stop on turn end, Stop and per-app Stop.`;
 
 type Invoke = (

@@ -432,7 +432,7 @@ server.registerTool(
   "desktop_scroll",
   {
     title: "Scroll inside an app",
-    description: `${actionDescription} Scroll by pixels at an observed element or coordinates, in background or foreground mode.`,
+    description: `${actionDescription} Scroll by pixels at an observed element or coordinates, in background or foreground mode. If wheel events do not move an accessible scroll area, its scroll bar is set instead (result scroll.route).`,
     inputSchema: z
       .object({
         observationId,

@@ -254,14 +254,32 @@ extension Worker {
         let prepared = Date()
 
         let handler = VNImageRequestHandler(cgImage: image, options: [:])
-        let box = AsyncResult<[VNRecognizedTextObservation]>()
+        let box = AsyncResult<(observations: [VNRecognizedTextObservation], fallback: String?)>()
         let model = "text-\(options.levelName)"
         let cold = options.level == .accurate && !TextModels.shared.isReady(model)
         DispatchQueue.global(qos: .userInitiated).async {
-            do { try handler.perform([request]); TextModels.shared.markReady(model); box.set(.success(request.results ?? [])) } catch { box.set(.failure(error)) }
+            do { try handler.perform([request]); TextModels.shared.markReady(model); box.set(.success((request.results ?? [], nil))) }
+            catch {
+                // Accurate recognition cannot run on some Macs at all (in a macOS virtual machine
+                // Vision fails at once, even on the CPU); fast recognition still works there.
+                let nsError = error as NSError
+                guard request.recognitionLevel == .accurate,
+                      !(nsError.domain == VNErrorDomain && nsError.code == VNErrorCode.requestCancelled.rawValue) else { return box.set(.failure(error)) }
+                let fast = VNRecognizeTextRequest()
+                fast.recognitionLevel = .fast
+                fast.usesLanguageCorrection = request.usesLanguageCorrection
+                fast.minimumTextHeight = request.minimumTextHeight
+                let fastLanguages = (try? fast.supportedRecognitionLanguages()) ?? []
+                let languages = request.recognitionLanguages.filter(fastLanguages.contains)
+                if !languages.isEmpty { fast.recognitionLanguages = languages }
+                do {
+                    try VNImageRequestHandler(cgImage: image, options: [:]).perform([fast])
+                    box.set(.success((fast.results ?? [], "Accurate recognition failed on this Mac (\(nsError.localizedDescription)); fast recognition was used.")))
+                } catch { box.set(.failure(error)) }
+            }
         }
         let deadline = started.addingTimeInterval(options.timeout)
-        let observations = try awaitRecognition(box, deadline: deadline, cold: cold, cancel: { request.cancel() })
+        let (observations, fallback) = try awaitRecognition(box, deadline: deadline, cold: cold, cancel: { request.cancel() })
         let recognized = Date()
 
         struct Line { let text: String; let confidence: Float; let pixels: CGRect; let candidate: VNRecognizedText }
@@ -342,7 +360,7 @@ extension Worker {
         var timings: [String: Double] = ["pairedCaptureMs": ms(started, captured), "prepareMs": ms(captured, prepared), "recognizeMs": ms(prepared, recognized), "totalMs": ms(started, Date())]
         if let structureMs = structureMs { timings["structureMs"] = (structureMs * 10).rounded() / 10 }
         var ocr: [String: Any] = [
-            "engine": "VNRecognizeTextRequest", "revision": request.revision, "level": options.levelName,
+            "engine": "VNRecognizeTextRequest", "revision": request.revision, "level": fallback == nil ? options.levelName : "fast",
             "languages": languages.isEmpty ? ["automatic"] : languages, "languageCorrection": options.languageCorrection,
             "supportedLanguages": supported, "coordinateSpace": "screen-points",
             "capture": ["windowId": windowId, "bounds": rectJSON(window), "pixelWidth": pixelWidth, "pixelHeight": pixelHeight,
@@ -352,6 +370,7 @@ extension Worker {
             // first-use: this worker process had not completed this model before (macOS may still
             // have it cached; recognizeMs shows whether a compile happened).
             "modelState": cold ? "first-use" : "loaded"]
+        if let fallback = fallback { ocr["levelFallback"] = fallback }
         if options.includeWords { ocr["wordCount"] = words }
         if options.region != nil || options.imageRegion != nil {
             ocr["region"] = roundedRect(geometry.screen(pixels: geometry.crop))

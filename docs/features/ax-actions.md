@@ -89,8 +89,13 @@
 - `press_key` in the background first looks for an enabled menu item with the
   same shortcut (letters, symbols and virtual keys such as arrows). The result
   then carries `route: "menu"` and `menuPath`.
-- `desktop_scroll` (wheel events) is unchanged and remains the fallback for views
-  without accessible scroll areas.
+- `desktop_scroll` sends wheel events. When the target lies in an accessible scroll area that
+  did not move within 0.3 s (a macOS virtual machine ignores wheel events posted to a process,
+  while clicks still arrive), it sets that area's scroll bar by the requested distance instead.
+  The result's `scroll.route` is `wheel_event` or `scroll_bar`; neither moves the pointer.
+- Scroll geometry excludes always-visible (legacy) scroll bars, which appear with a mouse
+  attached or "Show scroll bars: Always": `visibleLength`, `maxOffset` and `visibleRect` use the
+  area minus their thickness. Overlay scroll bars take no space.
 
 ## Experiment and decisions
 

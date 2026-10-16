@@ -608,6 +608,13 @@ export class NativeApp {
       ...leaseArgs(options),
     });
   }
+  /**
+   * The report of the latest foreground lease. A method, not only the `lastLease` property: in the
+   * js tool the app is a service handle, which passes method results but not later property values.
+   */
+  getLastLease(): LeaseReport | undefined {
+    return this.lastLease;
+  }
   /** Session video of one of this app's windows; see desktop_record. */
   record(
     action: "start" | "stop" | "status",

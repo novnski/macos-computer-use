@@ -117,8 +117,9 @@ front (`app.activate()`); in the background it fails with
 `rich_paste_requires_foreground`. Secure fields are never written.
 
 Formatted paste waits for a lazy clipboard-provider read, a change in the same
-focused editor, and 200 ms of quiet editor state/AX notifications, with a two-second
-delivery deadline. A separate clipboard owner preserves every original item/type
+focused editor, and 200 ms of quiet editor state/AX notifications. Delivery must be
+confirmed within two seconds; a confirmed paste then has up to five seconds in all to go
+quiet (a slow HTML import), else it reports `paste_ui_not_settled` with its timing. A separate clipboard owner preserves every original item/type
 in memory and restores on completion, disconnect or worker crash. It preserves a
 concurrent clipboard replacement. Unconfirmed delivery is an error; observe before
 deciding what to do and never replay automatically.

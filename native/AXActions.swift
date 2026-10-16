@@ -73,6 +73,8 @@ struct AXScrollAxis {
 
 struct AXScrollGeometry {
     let frame: CGRect
+    /// The frame minus always-visible scroll bars: what the scroll area actually shows.
+    let visible: CGRect
     let vertical: AXScrollAxis
     let horizontal: AXScrollAxis
     let contentSource: String
@@ -81,7 +83,7 @@ struct AXScrollGeometry {
         var row: [String: Any] = ["frame": rectJSON(frame), "vertical": vertical.json, "horizontal": horizontal.json, "contentSizeSource": contentSource]
         // Document coordinates with the origin at the top-left, accurate to the scroll area's border.
         if let y = vertical.offset ?? (vertical.contentLength != nil ? 0 : nil), let x = horizontal.offset ?? (horizontal.contentLength != nil ? 0 : nil) {
-            row["visibleRect"] = ["x": AXActionSupport.round(x), "y": AXActionSupport.round(y), "width": frame.width, "height": frame.height]
+            row["visibleRect"] = ["x": AXActionSupport.round(x), "y": AXActionSupport.round(y), "width": visible.width, "height": visible.height]
         }
         return row
     }
@@ -113,15 +115,26 @@ extension Worker {
             // A single exposed document element (text view, table) spans the whole document.
             content = document.size; source = kAXContentsAttribute
         }
-        func axis(_ name: String, vertical: Bool) -> AXScrollAxis {
-            let bar = AXActionSupport.element(attribute(area, name))
-            return AXScrollAxis(bar: bar, value: bar.flatMap { (attribute($0, kAXValueAttribute) as? NSNumber)?.doubleValue },
-                                settable: bar.map { AXActionSupport.settable($0, kAXValueAttribute) } ?? false,
-                                contentLength: content.map { Double(vertical ? $0.height : $0.width) },
-                                visibleLength: Double(vertical ? bounds.height : bounds.width))
+        let verticalBar = AXActionSupport.element(attribute(area, kAXVerticalScrollBarAttribute))
+        let horizontalBar = AXActionSupport.element(attribute(area, kAXHorizontalScrollBarAttribute))
+        // Always-visible (legacy) scroll bars take their thickness from the visible area; overlay bars
+        // float above the content. Legacy bars appear with a mouse attached or "Show scroll bars: Always".
+        var visible = bounds
+        if NSScroller.preferredScrollerStyle == .legacy {
+            if let bar = verticalBar.flatMap({ frame($0) }), bar.width > 0, bar.width < 40 {
+                visible.size.width -= bar.width
+                if bar.midX < bounds.midX { visible.origin.x += bar.width }
+            }
+            if let bar = horizontalBar.flatMap({ frame($0) }), bar.height > 0, bar.height < 40 { visible.size.height -= bar.height }
         }
-        return AXScrollGeometry(frame: bounds, vertical: axis(kAXVerticalScrollBarAttribute, vertical: true),
-                                horizontal: axis(kAXHorizontalScrollBarAttribute, vertical: false), contentSource: source)
+        func axis(_ bar: AXUIElement?, vertical: Bool) -> AXScrollAxis {
+            AXScrollAxis(bar: bar, value: bar.flatMap { (attribute($0, kAXValueAttribute) as? NSNumber)?.doubleValue },
+                         settable: bar.map { AXActionSupport.settable($0, kAXValueAttribute) } ?? false,
+                         contentLength: content.map { Double(vertical ? $0.height : $0.width) },
+                         visibleLength: Double(vertical ? visible.height : visible.width))
+        }
+        return AXScrollGeometry(frame: bounds, visible: visible, vertical: axis(verticalBar, vertical: true),
+                                horizontal: axis(horizontalBar, vertical: false), contentSource: source)
     }
     /// Reads until the position stops changing: AppKit applies a scroll-bar value at once but can
     /// animate page scrolling. Returns early once a changed position has been quiet for 90 ms.
@@ -258,7 +271,7 @@ extension Worker {
         }
         guard let start = frame(element) else { try fail("element_frame_unavailable", "The element does not report its frame") }
         guard let before = scrollGeometry(area) else { try fail("scroll_geometry_unavailable", "The scroll area does not report its frame") }
-        if visibleInScrollArea(start, before.frame) {
+        if visibleInScrollArea(start, before.visible) {
             return ["strategy": "none", "alreadyVisible": true, "revealed": true, "attempts": [], "before": before.json, "after": before.json, "elementFrame": rectJSON(start)]
         }
         let order = strategy == "auto" ? ["scroll_to_visible", "make_rect_visible", "scroll_bar"] : [strategy]
@@ -287,8 +300,8 @@ extension Worker {
                     if high > viewHigh { return Double(high - viewHigh) }
                     return 0
                 }
-                let dy = delta(rect.minY, rect.maxY, current.frame.minY, current.frame.maxY)
-                let dx = delta(rect.minX, rect.maxX, current.frame.minX, current.frame.maxX)
+                let dy = delta(rect.minY, rect.maxY, current.visible.minY, current.visible.maxY)
+                let dx = delta(rect.minX, rect.maxX, current.visible.minX, current.visible.maxX)
                 var plan: [(AXScrollAxis, Double)] = []
                 for (axis, distance) in [(current.vertical, dy), (current.horizontal, dx)] where abs(distance) > 0.5 {
                     guard axis.bar != nil, axis.settable, let range = axis.range, range > 0, let value = axis.value else { plan = []; break }
@@ -306,7 +319,7 @@ extension Worker {
             if code == .cannotComplete { try fail("accessibility_error", "\(name) timed out; the position may have changed. Observe again before another action.") }
             let after = settledScroll(area, from: current, watch: element)
             let now = frame(element)
-            let revealed = now.map { visibleInScrollArea($0, after.frame) } ?? false
+            let revealed = now.map { visibleInScrollArea($0, after.visible) } ?? false
             attempts.append(["strategy": name, "available": true, "axError": Int(code.rawValue), "moved": after.signature != current.signature, "revealed": revealed])
             current = after
             if revealed {

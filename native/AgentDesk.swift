@@ -366,6 +366,7 @@ final class AgentDesk {
         transitioning = true
         defer { transitioning = false }
         let usersBefore = Dictionary(uniqueKeysWithValues: onlineDisplays().map { ($0, CGDisplayBounds($0)) })
+        let modesBefore = Dictionary(uniqueKeysWithValues: onlineDisplays().compactMap { id in CGDisplayCopyDisplayMode(id).map { (id, $0) } })
         creationAttempts += 1
         let created: (AnyObject, CGDirectDisplayID)
         do {
@@ -389,9 +390,11 @@ final class AgentDesk {
         }
         let onlineSeconds = Date().timeIntervalSince(started)
         place(users: usersBefore)
+        let modesRestored = restoreModes(modesBefore)
         _ = spin(2) { NSScreen.screens.contains { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == created.1 } }
         let moved = usersBefore.filter { id, bounds in CGDisplayBounds(id) != bounds }.map { ["displayId": Int($0.key), "before": rectJSON($0.value), "after": rectJSON(CGDisplayBounds($0.key))] }
         placement["userDisplaysMoved"] = moved
+        if !modesRestored.isEmpty { placement["userModesRestored"] = modesRestored }
         placement["onlineSeconds"] = onlineSeconds
         placement["sckListsDisplay"] = screenCaptureListsDisplay(created.1)
         createdAt = Date(); creationSucceeded = true; lastCreationError = nil; pointerReported = false
@@ -421,6 +424,26 @@ final class AgentDesk {
         let desk = CGDisplayBounds(displayID)
         placement = ["requestedOrigin": ["x": requestedOrigin.x, "y": requestedOrigin.y], "configureResult": Int(code.rawValue),
             "bounds": rectJSON(desk), "contact": contact(desk, users: Array(users.values))]
+    }
+    /// A new display can make macOS pick another mode for a user's display (a virtual machine's
+    /// display jumped from 1024x768 to its configured 1920x1080). Re-applies each user display's
+    /// mode from before the desk, app-only like the placement, and reports what it restored.
+    private func restoreModes(_ before: [CGDirectDisplayID: CGDisplayMode]) -> [[String: Any]] {
+        func describe(_ mode: CGDisplayMode?) -> String { mode.map { "\($0.width)x\($0.height)@\($0.pixelWidth)x\($0.pixelHeight)" } ?? "none" }
+        let changed = before.filter { id, mode in
+            guard let now = CGDisplayCopyDisplayMode(id) else { return false }
+            return now.width != mode.width || now.height != mode.height || now.pixelWidth != mode.pixelWidth || now.pixelHeight != mode.pixelHeight
+        }
+        guard !changed.isEmpty else { return [] }
+        var config: CGDisplayConfigRef?
+        var code = CGBeginDisplayConfiguration(&config)
+        let found = changed.map { ($0.key, describe(CGDisplayCopyDisplayMode($0.key))) }
+        for (id, mode) in changed where code == .success { code = CGConfigureDisplayWithDisplayMode(config, id, mode, nil) }
+        if code == .success { code = CGCompleteDisplayConfiguration(config, .forAppOnly) } else { CGCancelDisplayConfiguration(config) }
+        _ = spin(2) { changed.allSatisfy { CGDisplayCopyDisplayMode($0.key)?.width == $0.value.width } }
+        return found.map { id, seen in
+            ["displayId": Int(id), "changedTo": seen, "restoredTo": describe(before[id]), "now": describe(CGDisplayCopyDisplayMode(id)), "configureResult": Int(code.rawValue)]
+        }
     }
     /// How the pointer could reach the desk: through a shared edge, or only through one corner point.
     private func contact(_ desk: CGRect, users: [CGRect]) -> [String: Any] {

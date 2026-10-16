@@ -155,6 +155,11 @@ state-change checks. A later screenshot of another capture invalidates text ids.
   flat lines whose centres they contain, so structure entries are clickable through
   those ids. The Swift `RecognizeTextRequest` (15+) is not used: it would add a second
   code path with the same models.
+- **Fast fallback.** In a macOS virtual machine accurate recognition and
+  `RecognizeDocumentsRequest` fail at once (`CRImageReaderError` 9, also on the CPU) while
+  fast recognition works. An accurate read that fails that way is retried once at fast; the
+  result then reports `level: "fast"` and `levelFallback` with the reason, and `structure`
+  is `{available: false, error}` with the flat lines still returned.
 - **Ids.** `t` + 8 hex of SHA-256 over the text and its window-relative position rounded
   to 4 points. The same text at the same place keeps its id across reads; an id never
   moves to different text. Collisions get `-2`, `-3`…

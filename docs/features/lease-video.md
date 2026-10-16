@@ -119,7 +119,9 @@
   `activated`, `previous` (pid, bundle ID, window/element role and identifier only),
   `restored` (`app`, `window`, `element`, `pointer`, `space`), pointer and Space before and
   after, and `timings` (`idleWaitMs`, `activationMs`, `operationMs`, `restoreMs`,
-  `foregroundMs` = activation to restore, `totalMs`). `cua` sets `app.lastLease`.
+  `foregroundMs` = activation to restore, `totalMs`). `await app.getLastLease()` returns the
+  latest report (in the js tool an app is a service handle, so a property set later is not
+  readable there).
   Errors keep their code and append the restoration summary.
 - Policy: `desktop_permissions.foregroundPolicy` = `{mode, idleSeconds, inputIdleSeconds,
   hidIdleTimeAvailable, changeableBy}`; menu-bar "Apps in front" submenu.

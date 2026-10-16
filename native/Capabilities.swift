@@ -51,8 +51,10 @@ enum Capabilities {
     ]
 
     static var osVersion: String {
+        // Same form as sw_vers: a zero patch is omitted (27.0, 27.0.1).
         let version = ProcessInfo.processInfo.operatingSystemVersion
-        return "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
+        let release = "\(version.majorVersion).\(version.minorVersion)"
+        return version.patchVersion == 0 ? release : "\(release).\(version.patchVersion)"
     }
     static func sysctlString(_ name: String) -> String? {
         var size = 0

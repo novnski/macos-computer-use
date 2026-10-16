@@ -206,6 +206,14 @@ final class SessionRecording: NSObject, SCStreamOutput, SCStreamDelegate {
             queue.async { [self] in
                 accepting = false
                 guard let writer = writer, let input = writerInput, writer.status == .writing, let first = firstPTS, let last = lastPTS else {
+                    // A writer that failed after frames were appended is an encoder failure, not a missing frame.
+                    if let failed = self.writer, failed.status == .failed {
+                        let error = failed.error as NSError?
+                        let underlying = (error?.userInfo[NSUnderlyingErrorKey] as? NSError).map { " (\($0.domain) \($0.code))" } ?? ""
+                        failed.cancelWriting()
+                        done.set(.failure(Failure(code: "recording_writer_failed", message: "AVAssetWriter failed while recording: \(error?.localizedDescription ?? "unknown error") [\(error?.domain ?? "") \(error?.code ?? 0)]\(underlying)")))
+                        return
+                    }
                     let detail = self.writer?.error?.localizedDescription ?? "ScreenCaptureKit delivered no complete frame of the window"
                     self.writer?.cancelWriting()
                     done.set(.failure(Failure(code: "recording_no_frames", message: detail)))
