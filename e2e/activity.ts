@@ -29,6 +29,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { signForTests } from "./sign.js";
 import {
   removeStoppedSocket,
   stageTestWorker,
@@ -74,6 +75,9 @@ await copyFile(
   fixtureBinary,
   resolve(fixtureApp, "Contents/MacOS/activity-fixture"),
 );
+// The build's identity, never ad-hoc (e2e/sign.ts).
+signForTests(fixtureApp);
+signForTests(timelineAX);
 const workerApp = await stageTestWorker(root);
 const store = resolve(dir, "store");
 const reduceMotionStore = resolve(dir, "store-reduce-motion");
@@ -1170,6 +1174,7 @@ try {
       "-o",
       menuControl,
     ]);
+    signForTests(menuControl);
     await press(agentA, "Press A", "Acts before Stop");
     const held = own().some(
       (item) => item.type === "PreventUserIdleSystemSleep",
