@@ -1134,6 +1134,36 @@ try {
       (await workerRequest("activity", { operation: "clear" })).ok === false,
   );
 
+  // ---------- the mcu CLI records its own summary ----------
+  const cli = spawnSync(
+    "node",
+    [
+      resolve(root, "dist/cli.js"),
+      "click",
+      fixtureId,
+      "--title",
+      "Press B",
+      "--no-launch",
+      "--summary",
+      "Presses B through mcu",
+    ],
+    {
+      encoding: "utf8",
+      env: { ...process.env, MACOS_COMPUTER_USE_SOCKET_PATH: socket },
+    },
+  );
+  const cliEntry = (await storeEntries()).find(
+    (entry) => entry.summary === "Presses B through mcu",
+  );
+  check(
+    "mcu --summary lands in the timeline under the mcu client",
+    cli.status === 0 &&
+      cliEntry?.client === "mcu" &&
+      cliEntry.operation === "click" &&
+      cliEntry.outcome === "ok",
+    { exit: cli.status, stderr: cli.stderr.slice(-400), entry: cliEntry },
+  );
+
   // ---------- retention by count ----------
   await settings({ maxEntries: 20 });
   for (let step = 0; step < 25; step++) {
