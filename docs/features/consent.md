@@ -1,13 +1,24 @@
 # Consent, app tiers and safety guards
 
-Before the first non-passive operation on an app in a session, the worker asks the user:
+**App rules are off by default.** The MCP client (the user's harness) already asks the user
+before it lets an agent call this server, so the server adds no second approval: every app is
+allowed without prompts, tiers, default denials, the dangerous-input guard or elicitation. This
+follows the user's decision of 2026-10-17 after seeing a prompt during a test run ("I don't want
+to ever have to approve"; "the permission is controlled by the user's harness"). What stays on
+regardless: the abort key, the data labels on app content, and the refusals of the worker's own
+windows, secure fields and security, permission and Gatekeeper dialogs. `macos_consent` reports
+`settings.enforced`.
+
+**With app rules on** (one switch, "Use app rules", in Apps… in the menu-bar item; only the user
+changes it), the worker asks before the first non-passive operation on an app in a session:
 **Deny**, **Allow Once** (this call), **Allow for This Session** or **Always Allow**. The
 worker owns every decision. MCP callers can read grants (`macos_consent`) but have no
 method that writes them. The prompt is the worker's own floating panel, not a system
 privacy (TCC) prompt. When the MCP client supports elicitation, the server offers the same
 request there as well; the worker stays the authority and the native prompt stays up as the
-fallback. Code: `native/Consent*.swift`, `native/DangerousInput.swift`,
-`native/AbortHotkey.swift`, `src/consent.ts`, `src/untrusted.ts`.
+fallback. The failure modes below describe the rules when they are on. Code:
+`native/Consent*.swift`, `native/DangerousInput.swift`, `native/AbortHotkey.swift`,
+`src/consent.ts`, `src/untrusted.ts`.
 
 ## Failure modes, written before implementation
 
@@ -117,8 +128,9 @@ fallback. Code: `native/Consent*.swift`, `native/DangerousInput.swift`,
     tools are covered. Clients read different halves of a result (Claude Code gives the model
     `content`; Codex only `structuredContent` when present; Executor scripts get both), so the
     notice is in both: `structuredContent.data.dataNotice` (the first key of `data`, which every
-    output schema leaves open; the top level is closed) and the same JSON in the text. Results
-    without structured data (errors, image tools) carry it as the first key of their JSON text;
+    output schema leaves open; the top level is closed) and in the text: inside `data` for JSON
+    text, as the first line for compact line text (observations, waits). Results without
+    structured data (errors, image tools) carry it the same way in their text;
     with structured content turned off the text still carries it. Consent codes and messages are
     in both forms already (`{ok:false, error:{code, message, details}}`). JSON stays parseable;
     a `js` cell that did not touch apps gets no notice.
@@ -147,6 +159,18 @@ fallback. Code: `native/Consent*.swift`, `native/DangerousInput.swift`,
     answers `cancel` and the native prompt decides. While a prompt is open the server sends
     progress, which resets the gateway's timeouts, so a pending prompt is never reported as
     an uncertain action outcome. Consent codes reach the caller unchanged.
+
+### Off by default, and tests
+
+26. **A prompt the user did not want.** Rules are off unless the user turns them on in Apps; with
+    them off, `Consent.evaluate` allows every request right after the worker-window check, so no
+    prompt, refusal by rule or elicitation can happen.
+27. **A test prompt on the user's screen.** No suite turns rules on except `e2e/consent.ts`, and
+    only in the test worker's own domain (`…worker.e2e`), which it deletes at start, at the end and
+    on SIGINT/SIGTERM/SIGHUP. A test worker draws its prompts and Apps view fully transparent and
+    passing the pointer through (`Consent.hideFromScreenInTests`); the suite answers them through
+    Accessibility and checks with the window server that they were invisible (alpha 0). A real
+    worker on the default socket never enables test mode.
 
 ## How it works
 
@@ -208,7 +232,8 @@ path is narrow on purpose:
   `tier_click_only`, `tier_read_only`, `browser_api`, `worker_ui`), `consent_timeout`,
   `dangerous_input_blocked` (`details.reason`: `system_chord`, `system_menu_command`,
   `shell_pipe`).
-- `macos_consent {classify?: [bundle IDs]}`: read-only. Always-allowed and denied apps,
+- `macos_consent {classify?: [bundle IDs]}`: read-only; `settings.enforced` says whether app rules
+  are on. Always-allowed and denied apps,
   tier overrides, this session's grants, pending prompts (no nonces), settings, the abort
   hotkey state and, for `classify`, each app's effective category, tier, decision and
   sentinel.
