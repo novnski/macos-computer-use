@@ -236,6 +236,11 @@ final class Worker {
         // Observe the app's windows, not the menu bar: menus (including the system Apple menu's
         // Recent Items) are unrelated user data and exhaust the node budget. Opt in to include them.
         var rootChildren: [AXUIElement] = appWindows
+        // A named window is walked first: another window's slow subtree (an open panel's remote
+        // file browser) can use up the traversal time before later windows are reached.
+        if let wanted = input["windowId"] as? Int, let index = rootChildren.firstIndex(where: { TopologyPrivate.windowID($0) == wanted }), index > 0 {
+            rootChildren.insert(rootChildren.remove(at: index), at: 0)
+        }
         if input["includeMenuBar"] as? Bool == true, let menu = attribute(root, kAXMenuBarAttribute), CFGetTypeID(menu) == AXUIElementGetTypeID() {
             rootChildren.append(unsafeBitCast(menu, to: AXUIElement.self))
         }
