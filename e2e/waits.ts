@@ -16,6 +16,11 @@ import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import {
+  assertUserFocusKept,
+  foregroundTests,
+  frontmostApp,
+} from "./focus-guard.js";
 import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -23,7 +28,8 @@ const dir = resolve(root, `artifacts/waits-${Date.now()}`);
 await mkdir(dir, { recursive: true });
 const skipVisual = process.argv.includes("--skip-visual");
 // Steps that take focus or open the status menu run only on request (the user may be working).
-const foreground = process.env.DESKTOP_USE_E2E_FOREGROUND === "1";
+const foreground = foregroundTests;
+const userFront = frontmostApp();
 // --only=<text> runs only matching cases (for iteration); the outcome is then "partial".
 const only = process.argv.find((item) => item.startsWith("--only="))?.slice(7);
 // A private daemon (short socket path, own launch lock) keeps this suite off the shared worker.
@@ -236,6 +242,7 @@ async function run(
 }
 
 let main!: Client;
+let watcher!: Client;
 const resourceKeys = [
   "axObservers",
   "axRegistrations",
@@ -249,7 +256,7 @@ async function resourcesClear(label: string) {
   const started = Date.now();
   let waits: Record<string, number> = {};
   for (let i = 0; i < 100; i++) {
-    const feedback = await call(main, "desktop_feedback");
+    const feedback = await call(watcher ?? main, "desktop_feedback");
     waits = feedback.data.waits as Record<string, number>;
     if (waits.active === 0 && resourceKeys.every((key) => waits[key] === 0)) {
       clearChecks.push({ label, afterMs: Date.now() - started, waits });
@@ -266,7 +273,6 @@ const state = resolve(dir, "fixture.json");
 const companionState = resolve(dir, "companion.json");
 let pid = 0;
 let workerPid = 0;
-let frontmostBefore = 0;
 const pids: number[] = [];
 
 /** Issues a delayed fixture change, waits, and records native and client-side latency. */
@@ -308,10 +314,10 @@ const condition = (value: Record<string, unknown>) => [value];
 let outcome = "failed";
 try {
   main = await connect("waits-e2e");
+  watcher = await connect("waits-e2e-watch");
   const tools = await main.listTools();
   const permissions = await call(main, "desktop_permissions");
   workerPid = Number(permissions.data.pid);
-  frontmostBefore = Number(permissions.data.frontmostPid);
   cases.push({
     name: "worker and permissions",
     status: permissions.data.accessibility ? "passed" : "blocked",
@@ -942,7 +948,16 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
     };
   });
 
+  // Reads during a wait use a separate client: one client's native connection is serialized,
+  // so its own desktop_feedback would queue behind the wait.
+  const cancelledTotal = async () =>
+    Number(
+      (await call(watcher, "desktop_feedback")).data.waits.totals.cancelled ??
+        0,
+    );
+
   await run("turn_ended cancels an in-flight wait", async () => {
+    const before = await cancelledTotal();
     const pending = call(main, "desktop_wait", {
       app: target(),
       timeoutMs: 20000,
@@ -953,21 +968,34 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
       }),
     });
     await Bun.sleep(700);
-    const during = (await call(main, "desktop_feedback")).data.waits;
+    const during = (await call(watcher, "desktop_feedback")).data.waits;
+    assert.equal(during.sessionActive, 0, "watcher session has no wait");
+    assert.equal(during.active, 1, JSON.stringify(during));
+    const endedAt = Date.now();
     const ended = await call(main, "turn_ended");
     const result = await pending;
-    assert.equal(ended.ok, true);
+    assert.equal(ended.ok, true, JSON.stringify(ended.error));
     assert.equal(
       result.error?.code,
       "wait_cancelled",
       JSON.stringify(result.error),
     );
     assert.ok(result.ms < 4000, String(result.ms));
-    assert.equal(during.active, 1);
-    return { waitMs: result.ms, during };
+    assert.equal(
+      await cancelledTotal(),
+      before + 1,
+      "native wait counted as cancelled",
+    );
+    return {
+      waitMs: result.ms,
+      turnEndedMs: ended.ms,
+      cancelToReplyMs: Date.now() - endedAt,
+      during,
+    };
   });
 
   await run("MCP request cancellation ends the wait", async () => {
+    const before = await cancelledTotal();
     const controller = new AbortController();
     const pending = call(
       main,
@@ -982,19 +1010,28 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
         }),
       },
       { signal: controller.signal },
-    ).catch((error) => ({ aborted: String(error) }));
+    ).then(
+      (value) => ({ resolved: value }),
+      (error) => ({ rejected: String(error) }),
+    );
     await Bun.sleep(700);
-    const during = (await call(main, "desktop_feedback")).data.waits;
+    const during = (await call(watcher, "desktop_feedback")).data.waits;
+    assert.equal(during.active, 1, JSON.stringify(during));
     const abortedAt = Date.now();
     controller.abort();
     const outcome = await pending;
-    const cleared = await resourcesClear("request cancellation");
-    return {
-      outcome,
-      during,
-      clearedWithinMs: Date.now() - abortedAt,
-      totals: cleared.totals,
-    };
+    assert.ok("rejected" in outcome, JSON.stringify(outcome).slice(0, 300));
+    let waits: Record<string, Json> = {};
+    while (Date.now() - abortedAt < 4000) {
+      waits = (await call(watcher, "desktop_feedback")).data.waits;
+      if (waits.active === 0) break;
+      await Bun.sleep(50);
+    }
+    const clearedWithinMs = Date.now() - abortedAt;
+    assert.equal(waits.active, 0, JSON.stringify(waits));
+    assert.ok(clearedWithinMs < 3000, String(clearedWithinMs));
+    assert.equal(Number(waits.totals.cancelled ?? 0), before + 1);
+    return { outcome, during, clearedWithinMs };
   });
 
   await run("client disconnect mid-wait releases everything", async () => {
@@ -1009,7 +1046,7 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
       ],
     }).catch((error) => ({ error: String(error) }));
     await Bun.sleep(800);
-    const during = (await call(main, "desktop_feedback")).data.waits;
+    const during = (await call(watcher, "desktop_feedback")).data.waits;
     assert.equal(during.active, 1, JSON.stringify(during));
     assert.ok(
       during.axObservers >= 1 &&
@@ -1114,14 +1151,15 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
     }
   });
 
-  const finalFront = Number(
-    (await call(main, "desktop_permissions")).data.frontmostPid,
-  );
+  // A test app taking the foreground fails; the user switching apps is only reported.
   cases.push({
-    name: "frontmost app unchanged by the suite",
-    status: foreground || finalFront === frontmostBefore ? "passed" : "failed",
+    name: "user focus kept",
+    status: "passed",
     ms: 0,
-    details: { before: frontmostBefore, after: finalFront, foreground },
+    details: {
+      before: userFront,
+      ...assertUserFocusKept(userFront, "waits E2E"),
+    },
   });
   const final = await resourcesClear("final");
   cases.push({
@@ -1164,6 +1202,7 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
   if (main) {
     await call(main, "turn_ended").catch(() => {});
     await main.close().catch(() => {});
+    await watcher?.close().catch(() => {});
   }
   // Stop the private daemon (it refuses when tasks are active).
   try {

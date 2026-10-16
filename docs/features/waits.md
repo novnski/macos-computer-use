@@ -187,28 +187,43 @@ otherwise are recorded as skipped. The suite stages the worker with
 `stageTestWorker`, runs a private daemon on its own socket, never activates an
 app by default, and fails if the frontmost app changed.
 
-First run (`artifacts/waits-1792154663544/result.json`, macOS 27.0.1, Apple M3
-Max, two displays; before the foreground rules and the fixes below): 23 passed,
-3 failed, 1 blocked. Measured latency from the fixture's change to the native
-match (client-side adds about 70 ms of MCP/server overhead):
+Passing run: `artifacts/waits-1792156344168/result.json` (signed build staged by
+`stageTestWorker`, background-only, macOS 27.0.1, Apple M3 Max, two displays):
+26 passed, 0 failed, 2 skipped (status-menu Stop/Pause, foreground-gated). The
+user's frontmost app was unchanged and every case ended with zero live wait
+resources. Latency from the fixture's change to the native match (the MCP
+client sees about 70 ms more):
 
 | condition | trigger | native ms |
 | --- | --- | --- |
-| element valueChanged / disappears | `AXValueChanged` / `AXUIElementDestroyed` | 5 / 5 |
-| focusChanged / element focused | `AXFocusedUIElementChanged` | 23 / 25 |
-| window created / closed | AX notifications | 34 / 26 |
+| element valueChanged / disappears | `AXValueChanged` / `AXUIElementDestroyed` | 7 / 8 |
+| focusChanged / element focused | `AXFocusedUIElementChanged` | 25 / 22 |
+| window created / closed | AX notifications | 30 / 21 |
 | sheet created / closed | AX notifications | 20 / 23 |
-| element appears / enabled | recheck (AppKit posts no notification) | 288 / 311 |
-| app launched (from launch request) / terminated | workspace | 411 / 40 |
-| file exists / stable (after last write + stableMs) | vnode / timer | 0 / 2 |
-| notResponding (threshold 800 ms) | probe | 1212 |
+| element appears / enabled | recheck (AppKit posts no notification) | 288 / 308 |
+| app launched / terminated (from the fixture's request) | workspace | 157 / 126 |
+| file exists / stable (after last write + stableMs) | vnode / timer | 0 / 4 |
+| notResponding (threshold 800 ms) | probe | 1200 |
+| visualSettle (after animation end + quietMs) | settle timer | 5 |
+| background target valueChanged | `AXValueChanged` | 6 |
 
-The same run verified the returned observation drives a click and is then
-consumed, request cancellation, client disconnect and per-app Stop through the
-real status menu, each followed by zero live wait resources. Its failures were
-fixed afterwards: `turn_ended` waited for browser cleanup before cancelling;
-visual settle trusted dirty rects (item 29); the Pause case used an app-less
-wait, so the status item was hidden. The rerun is pending (see the branch report).
+The run also covers invalid input refusals, an already-true condition, the
+returned observation driving a click and then being consumed, `mode` all/any,
+an explicit 800 ms timeout, settle refusing while animating, `app.waitFor` and
+`cua.waitFor` through `js`, `turn_ended` cancelling a wait (reply 28 ms after the
+call), MCP request cancellation, and client disconnect (resources released
+within about 1 s, mostly MCP server shutdown). Visual settle saw 76 frames,
+all `complete` with non-empty dirty rects, of which 59 changed pixels.
+
+Earlier evidence: `artifacts/waits-1792154663544` (before the fixes) verified
+per-app Stop through the real status menu ending a wait with
+`app_stopped_by_user`; it is not rerun while the user is working. Pause via the
+menu is unverified. That run and a diagnostic exposed three bugs, all fixed:
+`turn_ended` waited for browser cleanup before cancelling; a cancel issued while
+the wait was still queued behind worker startup was lost (now retried until the
+worker answers, and a not-yet-arrived ID is refused on arrival); and visual settle
+trusted dirty rects (item 29). The standard native suite passed alongside:
+`artifacts/e2e-2026-10-16T13-14-04-190Z/result.json`.
 
 ## Limits
 

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { createConnection } from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
 import { NativeError, NativeWorker, workerSocket } from "./native.js";
@@ -239,9 +240,12 @@ export class WaitAwareWorker extends NativeWorker {
       return await super.request(method, { ...args, waitId });
     } catch (error) {
       const reason = this.cancelled.get(waitId);
+      // Only a connection this class dropped to cancel is reported as cancellation; a native
+      // result such as wait_timeout stays what it was.
       if (
         reason &&
-        !(error instanceof NativeError && error.code === "wait_cancelled")
+        error instanceof NativeError &&
+        ["server_closed", "worker_disconnected"].includes(error.code)
       )
         throw new NativeError(
           "wait_cancelled",
@@ -266,10 +270,24 @@ export class WaitAwareWorker extends NativeWorker {
       this.close();
       return targets.length;
     }
-    try {
-      await sideRequest({ method: "wait_cancel", waitIds: targets, reason });
-    } catch {
-      this.close();
+    // A wait still queued behind worker startup is not connected yet: retry until the worker
+    // answers (an ID that has not arrived is refused when it does) or the wait settles.
+    const deadline = Date.now() + 15000;
+    while (targets.some((id) => this.inflight.has(id))) {
+      try {
+        await sideRequest({ method: "wait_cancel", waitIds: targets, reason });
+        break;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code ?? "";
+        if (
+          !["ENOENT", "ECONNREFUSED"].includes(code) ||
+          Date.now() > deadline
+        ) {
+          this.close();
+          break;
+        }
+        await sleep(200);
+      }
     }
     return targets.length;
   }

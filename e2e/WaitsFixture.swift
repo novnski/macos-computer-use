@@ -30,6 +30,9 @@ final class WaitsFixture: NSObject, NSApplicationDelegate {
     var events: [[String: Any]] = []
     var timers: [Timer] = []
     var processed = Set<String>()
+    /// Windows open on a display without the pointer, away from where the user is working.
+    lazy var screen: NSScreen? = NSScreen.screens.first { !NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.screens.first
+    var area: NSRect { screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800) }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let menu = NSMenu()
@@ -39,7 +42,7 @@ final class WaitsFixture: NSObject, NSApplicationDelegate {
         item.submenu = appMenu
         menu.addItem(item)
         NSApp.mainMenu = menu
-        window = NSWindow(contentRect: NSRect(x: isHelper ? 760 : 160, y: 240, width: 520, height: 380),
+        window = NSWindow(contentRect: NSRect(x: area.minX + (isHelper ? 620 : 40), y: area.maxY - 420, width: 520, height: 380),
             styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
         window.title = isHelper ? "Waits Helper" : "Waits Fixture"
         window.isReleasedWhenClosed = false
@@ -82,7 +85,8 @@ final class WaitsFixture: NSObject, NSApplicationDelegate {
     }
     func writeState() {
         guard !statePath.isEmpty else { return }
-        let state: [String: Any] = ["pid": Int(getpid()), "bundleId": Bundle.main.bundleIdentifier ?? "", "active": NSApp.isActive, "events": events]
+        let state: [String: Any] = ["pid": Int(getpid()), "bundleId": Bundle.main.bundleIdentifier ?? "", "active": NSApp.isActive, "events": events,
+            "screens": NSScreen.screens.count, "pointerOnFixtureScreen": screen.map { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? false]
         if let data = try? JSONSerialization.data(withJSONObject: state) { try? data.write(to: URL(fileURLWithPath: statePath), options: .atomic) }
     }
 
@@ -144,7 +148,7 @@ final class WaitsFixture: NSObject, NSApplicationDelegate {
             sheet = nil
             record(name)
         case "open_window":
-            let other = NSWindow(contentRect: NSRect(x: 220, y: 120, width: 300, height: 160), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            let other = NSWindow(contentRect: NSRect(x: area.minX + 80, y: area.maxY - 640, width: 300, height: 160), styleMask: [.titled, .closable], backing: .buffered, defer: false)
             other.title = "Waits Secondary"
             other.isReleasedWhenClosed = false
             other.orderFront(nil)
