@@ -373,6 +373,19 @@ dispatched; the result then depends on the process ending.
   for the duration of the call (tens of milliseconds). It does not take focus or the pointer.
   Where it appears for a window on another display, Space or the Agent Desk was not measured.
 
+### Verification (2026-10-16)
+
+`bun e2e/native-actions.ts` passed 76 of 76 checks on macOS 27.0.1 with
+`MACOS_COMPUTER_USE_E2E_FOREGROUND` unset
+(`artifacts/native-actions-2026-10-16T20-36-29-812Z/result.json`): the substitution matrix
+(5 fields × 3 routes, with and without `disableSubstitutions`), exact restoration after every
+call, after a user change, a worker kill (79 ms) and an owner-plus-worker kill; the overwrite
+guard; focused targets; drag paths; hover measurement and refusal; context menus by
+`AXShowMenu` and right-click; quitting clean and dirty apps. The fixture was never active, the
+user's frontmost app and the hardware pointer were unchanged, and the fixture's preference
+domain was deleted at the end. Two foreground-only steps are listed under `unverified`.
+`bun run e2e` passed on the same build (`artifacts/e2e-2026-10-16T20-38-28-658Z`).
+
 ## Not verified
 
 - **Chromium and Electron.** Substitutions, hover and context menus were not measured in
