@@ -3,8 +3,9 @@
 // - every command is a separate `node dist/cli.js … --json` process, as a shell user runs it
 // - the staged signed test worker runs on a private socket; the first command launches it through
 //   LaunchServices like any client
-// - the fixture is targeted by PID (another suite's fixture may share its bundle ID) and launched
-//   without activation; its own state file is the ground truth for every effect
+// - the fixture is targeted by PID (another suite's fixture may share its bundle ID), signed with
+//   the build's certificate identity, verified, and launched without activation; its own state file
+//   is the ground truth for every effect
 // - a fake worker socket checks that an action whose answer is lost exits 3 and is not retried
 // - a screen watcher (e2e/prompt-watch.ts) proves no permission prompt or worker setup window
 //   appeared and the worker never came to the front
@@ -22,6 +23,7 @@ import {
   launchInBackground,
 } from "./focus-guard.js";
 import { startPromptWatch } from "./prompt-watch.js";
+import { signForLaunch, signingIdentity } from "./signing.js";
 import {
   removeStoppedSocket,
   stageTestWorker,
@@ -152,10 +154,12 @@ type Element = {
   description: string;
 };
 
-// Fixture, compiled like the main native suite.
+// Fixture, compiled like the main native suite but at its own path and signed with the build's
+// certificate identity before launch (e2e/signing.ts): ad-hoc code with com.apple.provenance can
+// make Gatekeeper show an alert. Without a usable identity the fixture is not launched at all.
 const fixtureBundle = resolve(
   root,
-  "build/macOS Computer Use Fixture.app/Contents",
+  "build/cli-fixture/macOS Computer Use Fixture.app/Contents",
 );
 await mkdir(`${fixtureBundle}/MacOS`, { recursive: true });
 await Bun.write(
@@ -163,7 +167,14 @@ await Bun.write(
   `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.novnski.macos-computer-use.fixture</string><key>CFBundleName</key><string>macOS Computer Use Fixture</string><key>CFBundleExecutable</key><string>macos-computer-use-fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
 );
 for (const command of [
-  ["xcrun", "clang", "-c", "e2e/AlertProbe.c", "-o", "build/AlertProbe.o"],
+  [
+    "xcrun",
+    "clang",
+    "-c",
+    "e2e/AlertProbe.c",
+    "-o",
+    "build/cli-fixture/AlertProbe.o",
+  ],
   [
     "xcrun",
     "swiftc",
@@ -172,7 +183,7 @@ for (const command of [
     "-framework",
     "AppKit",
     "e2e/Fixture.swift",
-    "build/AlertProbe.o",
+    "build/cli-fixture/AlertProbe.o",
     "-o",
     `${fixtureBundle}/MacOS/macos-computer-use-fixture`,
   ],
@@ -184,6 +195,14 @@ for (const command of [
   });
   assert.equal(await compile.exited, 0, command.join(" "));
 }
+const identity = signingIdentity();
+const fixtureSignature = identity
+  ? signForLaunch(
+      resolve(fixtureBundle, ".."),
+      "dev.novnski.macos-computer-use.fixture",
+      identity,
+    )
+  : undefined;
 
 let fixture: BackgroundApp | undefined;
 let fakeActs = 0;
@@ -280,22 +299,35 @@ try {
       reason: "the staged test worker has no Accessibility grant",
     });
 
-  fixture = await launchInBackground(
-    resolve(fixtureBundle, ".."),
-    [statePath],
-    async () => {
-      const pid = (await fixtureState()).pid;
-      return typeof pid === "number" ? pid : undefined;
-    },
+  check(
+    "the fixture is signed with the build's certificate identity and verifies before launch",
+    !!fixtureSignature && !/Signature=adhoc/.test(fixtureSignature),
+    fixtureSignature?.match(/^(Identifier|Authority|TeamIdentifier)=.*$/gm),
   );
-  const pid = String(fixture.pid);
+  if (fixtureSignature)
+    fixture = await launchInBackground(
+      resolve(fixtureBundle, ".."),
+      [statePath],
+      async () => {
+        const pid = (await fixtureState()).pid;
+        return typeof pid === "number" ? pid : undefined;
+      },
+    );
+  else
+    blocked.push({
+      check: "fixture commands",
+      reason:
+        "no certificate signing identity: an unsigned fixture could make Gatekeeper show an alert, so it was not launched",
+    });
+  const pid = String(fixture?.pid ?? 0);
 
   const apps = await mcu(["apps"]);
   const listed =
     (data(apps).apps as { pid: number; bundleId: string }[] | undefined) ?? [];
   check(
     "apps lists the fixture by PID",
-    apps.exit === 0 && listed.some((item) => item.pid === fixture?.pid),
+    apps.exit === 0 &&
+      (!fixture || listed.some((item) => item.pid === fixture?.pid)),
   );
   const layout = await mcu(["layout"]);
   check(
@@ -305,7 +337,7 @@ try {
       Array.isArray(data(layout).windows),
   );
 
-  if (accessible) {
+  if (accessible && fixture) {
     const ready = await eventually(
       () => mcu(["observe", pid]),
       (run) =>

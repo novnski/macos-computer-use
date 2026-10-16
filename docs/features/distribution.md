@@ -184,7 +184,7 @@ Each item names the required behavior. Exit codes are part of the contract.
     skips the capture check and makes every Accessibility gate refuse before any AX call. Doctor
     labels the result "simulated by the worker's test-only flag" (`detail.simulated`).
 51. **Proof that nothing appeared.** The doctor and CLI suites watch the screen
-    (e2e/prompt-watch.ts): any window from the permission, security and Gatekeeper agents listed
+    (e2e/prompt-watch.ts, see item 54 for how): any window from the permission, security and Gatekeeper agents listed
     in `ProtectedSystemUI` (native/Blockers.swift), any worker window below the menu-bar layer of
     at least 300×200 points (the 580×520 setup window, the 320×250 Settings helper panel) and the
     worker becoming frontmost fail the suite. The agent cursor (a ~100×55 layer-0 window ordered
@@ -194,6 +194,14 @@ Each item names the required behavior. Exit codes are part of the contract.
     never shows the setup window.
 53. **Suites pass the test-only grant and activity variables to `mcu`.** Otherwise a worker that
     `mcu` launches asks the user about the fixture and logs to the user's history.
+54. **A suite never runs ad-hoc code it compiled.** The first screen watcher was a Swift helper
+    compiled per run (ad-hoc, with `com.apple.provenance`); executing it made Gatekeeper show
+    "could not verify … free of malware" (syspolicyd: `GatekeeperPolicyScanError -67018` for
+    `prompt-watch`). The watcher is now a JavaScript for Automation script run by
+    `/usr/bin/osascript`, an Apple platform binary, so nothing new is executed. The CLI suite's
+    fixture is compiled at its own path (`build/cli-fixture/`), signed with the build's certificate
+    identity (e2e/signing.ts, the same choice as scripts/build.ts) and verified with
+    `codesign --verify --strict` before launch; with no usable identity it is not launched.
 
 ## Contract
 
