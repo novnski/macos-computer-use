@@ -217,9 +217,12 @@ MCP tool `macos_batch`:
 ```
 
 Action steps take the single tools' arguments (`macos_click`, `macos_set_value`,
-`macos_type_text`, `macos_press_key`, `macos_scroll`, `macos_drag`, including `delivery`,
-`textId`, `pointerRoute` and `backgroundModifier`) plus `expect` and `settleMs`; unknown
-arguments are refused. `capture` takes `windowId`, `limit` and `depth`.
+`macos_type_text`, `macos_press_key`, `macos_scroll`, `macos_drag`, and `move` for
+`macos_move`, including `delivery`, `textId`, `pointerRoute`, `backgroundModifier`,
+`target: "focused"`, the typing options `mode`, `overwrite`, `disableSubstitutions` and
+`textRoute`, and drag `points`) plus `expect` and `settleMs`, and run the same pre-act checks
+(items 36-41); unknown arguments and foreground leases are refused. `capture` takes
+`windowId`, `limit` and `depth`.
 
 The result lists every step with `status` (`dispatched`, `waited`, `captured`, `failed`,
 `failed_uncertain` for an action that failed after it began, `not_executed`), its
@@ -263,7 +266,9 @@ disconnect ended it.
 ## Design
 
 - Native: `native/Batch.swift` (`batch`), `native/Effects.swift` (reads, settle, diff and
-  `actWithEffect`, which now wraps every `act`), `native/Expectations.swift`. Dispatch in
+  `actWithEffect`, which now wraps every `act`), `native/Expectations.swift`. Each action step
+  passes `prepareNativeAction` (native/NativeActions.swift) on its one-use authorization before
+  `actWithEffect`, like the single tools. Dispatch in
   `Worker.swift` is two lines; `Target` gained the observed frame.
 - One authorization per step: before each action step the batch re-reads the element
   (role, title, frame, still attached) or the windows under each coordinate (front-to-back

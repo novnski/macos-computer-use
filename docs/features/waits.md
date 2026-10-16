@@ -183,7 +183,7 @@ stay satisfied once seen. A match returns `matchedConditions`, `elapsedMs`,
 resources it used, and (with `app` and `observe`) a fresh `observation`.
 `macos_feedback` reports live counts under `waits` (`active`,
 `axObservers`, `axRegistrations`, `workspaceObservers`, `screenStreams`,
-`fileSources`, `socketSources`) plus lifetime `totals`.
+`fileSources`) plus lifetime `totals`.
 
 JavaScript: `await app.waitFor(conditionOrList, {mode, timeoutMs, recheckMs, observe,
 emit})` adopts the returned observation for the next action;
@@ -193,17 +193,20 @@ defaults to a 30 s timeout: pass a larger `timeout_ms` for long waits.
 ## Design
 
 - Native: `native/Waits.swift`. The daemon (and the stdio development transport)
-  hands `wait`/`wait_cancel` lines to `Waits.response` on the client's own serve
-  thread instead of the main run loop, so two waits never nest and other clients
-  are answered. Setup and teardown hop to the main run loop; evaluation and
-  blocking happen on the serve thread with an `NSCondition`.
+  runs each `wait` line on a thread of its own and keeps reading the connection,
+  so the same client's other requests (handled in order, as before) and other
+  clients are answered while it waits, and two waits never nest. Replies go out
+  whole through the connection's `ReplyWriter` lock (native/Daemon.swift). The
+  reader alone sees end of file: `Waits.endConnection` cancels the connection's
+  waits and returns once their threads finished, then the socket closes.
+  `wait_cancel` is answered inline. Setup and teardown hop to the main run loop;
+  evaluation and blocking happen on the wait's thread with an `NSCondition`.
 - Event sources: one `AXObserver` per wait on the app element (focus, window,
   sheet, created/destroyed, value, title, layout, row count, selected children)
   plus destruction notifications on windows a `closed` condition watches,
   delivered on the main run loop in common modes; `NSWorkspace` launch/terminate
   notifications; one `SCStream` for `visualSettle`; `DispatchSource` vnode
-  watchers on the file and its parent directory; a read source on the client
-  socket for EOF. Frames wake the waiter only on start and rendering transitions:
+  watchers on the file and its parent directory. Frames wake the waiter only on start and rendering transitions:
   the settle deadline is computed.
 - Safety net: re-evaluation every `recheckMs`; the unresponsive probe runs every
   500 ms (or `recheckMs` if lower) on the wait thread.
@@ -218,8 +221,13 @@ defaults to a 30 s timeout: pass a larger `timeout_ms` for long waits.
 - TypeScript: `src/waits.ts` registers `macos_wait`, adds `waitFor` to the
   `cua` API, and `WaitAwareWorker` tracks in-flight wait IDs; MCP request
   cancellation and `turn_ended` send `wait_cancel` on a side connection (an ID
-  that has not arrived yet is refused when it does). The native request timer
-  includes `timeoutMs`.
+  that has not arrived yet is refused when it does). `NativeWorker`
+  (src/native.ts) sends a `wait` without queueing it behind the session's other
+  requests, matches replies by `id`, runs connection startups one at a time, and
+  when one request's timeout or cancellation ends the connection rejects the
+  others in flight with `worker_disconnected`. The development stdio transport
+  still cancels by closing its connection. The native request timer includes
+  `timeoutMs`.
 
 ## Verification
 
@@ -279,3 +287,6 @@ trusted dirty rects (item 29). The standard native suite passed alongside:
 - A wait without a target app does not register a menu row, so the status item
   can be hidden while it runs; Pause/Stop all still cancel it.
 - `shutdown_if_idle` refuses while any client has a wait in progress.
+- Through the Executor gateway, calls of one gateway session stay serialized by the
+  gateway itself (its documented rule), so there a wait still delays that session's
+  next call; the native connection behind it no longer does.
