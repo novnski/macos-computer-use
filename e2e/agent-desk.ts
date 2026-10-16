@@ -9,6 +9,7 @@ import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { stageTestWorker } from "./test-worker.js";
 
 const mode = process.argv.includes("crash") ? "crash" : "normal";
 const root = resolve(import.meta.dir, "..");
@@ -22,7 +23,8 @@ await mkdir(dir, { recursive: true });
 const runtime = resolve(tmpdir(), `dua-${process.pid}`);
 await mkdir(runtime, { recursive: true, mode: 0o700 });
 const socket = resolve(runtime, "w.sock");
-const workerApp = resolve(root, "build/Desktop Use Worker.app");
+// The stable staged copy keeps the one Screen Recording approval (keyed by executable path).
+const workerApp = await stageTestWorker(root);
 const fixtureDir = resolve(root, "build/agent-desk-fixture");
 const binary = resolve(fixtureDir, "agent-desk-fixture");
 const fixtures = {
