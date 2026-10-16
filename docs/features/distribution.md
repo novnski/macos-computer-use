@@ -259,6 +259,21 @@ this launcher). `scripts/install-browser.ts` (`bun run install:browser`) is the 
 
 ## Verification (2026-10-16, macOS 27.0.1, Apple M3 Max, final universal build)
 
+On integration/build-out c71039d (wave 1 merged, app rules off by default), after the fixes in
+cdfc606: installers 59/59 (`artifacts/installers-2026-10-16T22-09-47-380Z`), doctor 15/15
+(`artifacts/doctor-2026-10-16T22-10-02-086Z`, app rules reported as `info`, `settings.enforced`
+false), CLI 30/30 (`artifacts/cli-2026-10-16T22-10-06-377Z`), `bun run e2e` passed with 60 steps
+(`artifacts/e2e-2026-10-16T22-10-30-099Z`). Two suite defects were found there and fixed:
+
+- The CLI and doctor suites spawned `mcu` with a hand-built environment that dropped
+  `MACOS_COMPUTER_USE_E2E_TEST_GRANTS` and `MACOS_COMPUTER_USE_ACTIVITY_DIR`, so the worker `mcu`
+  launched had no test-only fixture grants (consent prompts reached the user's screen while app
+  rules were on by default) and logged to the user's activity history. Both suites now pass the
+  variables through, and the CLI suite asserts the grant through `mcu doctor`.
+- An interrupted CLI run left its fixture running; `wait --terminated --bundle` then waited for
+  that unrelated process too. The check now waits on the fixture's PID, and both suites clean up
+  their fixture and workers on SIGINT and SIGTERM.
+
 After merging main at 4acd59c, the same suites passed again on the merged code: installers 59/59
 (`artifacts/installers-2026-10-16T20-04-27-310Z`), doctor 14/14
 (`artifacts/doctor-2026-10-16T20-04-40-556Z`), CLI 29/29 (`artifacts/cli-2026-10-16T20-04-44-386Z`),
