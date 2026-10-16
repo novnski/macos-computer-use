@@ -261,6 +261,7 @@ focus, Space, pointer or view:
 | `macos_record` | Window video recording as a verifiable artifact | [lease-video](docs/features/lease-video.md) |
 | `macos_agent_desk` | The private agent display | [agent desk](docs/features/agent-desk.md) |
 | `macos_batch` | Several actions in one call under one lock, captures anywhere, stop at the first failure; every action result reports its `effect` and accepts `expect` | [batch](docs/features/batch.md) |
+| `macos_move`, `macos_context_menu`, `macos_quit_app` | Hover without clicking, background context menus, graceful quit with save prompts reported; `disableSubstitutions`, `mode: "replace"` with an overwrite guard, `target: "focused"` and drag `points` on the existing tools | [native actions](docs/features/native-actions.md) |
 
 `macos_permissions` also reports Paste from Other Apps, passive Screen Recording
 evidence (including the Remote Desktop pane), the foreground policy and a
@@ -282,6 +283,7 @@ bun e2e/intervention.ts
 bun e2e/coherence.ts
 bun run e2e:perception   # image size/zoom, compact observations, find, profiles; before/after numbers
 bun e2e/topology.ts    # displays, Spaces, window operations, smart placement (docs/features/topology.md)
+bun e2e/native-actions.ts    # typing safeguards, focused target, hover, drag paths, context menus, quit
 bun e2e/chromium-input.ts
 bun e2e/batch.ts       # macos_batch, action effects, expectations (docs/features/batch.md)
 bun e2e/gateway.ts

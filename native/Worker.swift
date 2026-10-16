@@ -835,7 +835,7 @@ final class Worker {
                 if operation == "click" { try feedback.press() }
             }
             try checkAction()
-            let needsEvents = ["type_text", "press_key", "paste", "scroll", "drag"].contains(operation) || (operation == "click" && !axClick)
+            let needsEvents = ["type_text", "press_key", "paste", "scroll", "drag", "move", "context_menu"].contains(operation) || (operation == "click" && !axClick)
             let wasBackground = NSWorkspace.shared.frontmostApplication?.processIdentifier != state.pid
             let background = input["delivery"] as? String == "background"
             if needsEvents && wasBackground {
@@ -906,11 +906,13 @@ final class Worker {
                 try checkAction()
                 try axCheck(AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, value), "select text")
             case "type_text":
-                try typeText(string(input, "text"), pid: state.pid, foreground: !wasBackground)
+                extraResult = try typeTextAction(input, state, foreground: !wasBackground)
             case "paste": pasteResult = try paste(input, pid: state.pid, foreground: !wasBackground)
             case "press_key":
+                let focus = try pressKeyTarget(input, state)
                 try pressKey(string(input, "key"), state.pid, durationMs: duration, foreground: !wasBackground)
                 extraResult = takeMenuRoute()
+                if let focus = focus { extraResult = (extraResult ?? [:]).merging(focus) { current, _ in current } }
             case "scroll_to": extraResult = try axScrollTo(input, state)
             case "menu_invoke": extraResult = try axInvokeMenu(input, state)
             case "scroll":
@@ -955,9 +957,11 @@ final class Worker {
                         } else { extraResult = ["scroll": ["route": "wheel_event", "moved": false, "scrollBarSettable": axis.settable]] }
                     } else { extraResult = ["scroll": ["route": "wheel_event", "moved": true]] }
                 }
+            case "move": extraResult = try hoverAction(input, state)
+            case "context_menu": extraResult = try contextMenuAction(input, state)
             case "drag":
-                let from = try point(input, state)
-                let to = try point(input, state, prefix: "to_")
+                let path = try dragPath(input, state)
+                let from = path[0], to = path[path.count - 1]
                 var hit: AXUIElement?
                 _ = AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(state.pid), Float(from.x), Float(from.y), &hit)
                 // The hit test can return the slider's knob (AXValueIndicator); look a few parents up.
@@ -976,14 +980,13 @@ final class Worker {
                 var last = from
                 do {
                     defer { try? mouse(last,type:.leftMouseUp,button:.left,count:1,pid:state.pid) }
-                    for step in 1...20 {
-                        let t = Double(step) / 20
-                        last = CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t)
+                    for step in dragSteps(path) {
+                        last = step
                         try mouse(last, type: .leftMouseDragged, button: .left, count: 0, pid: state.pid)
                         try hold(10)
                     }
                 }
-                extraResult = ["drag": ["route": "mouse_events"]]
+                extraResult = ["drag": ["route": "mouse_events", "points": path.count]]
                 // macOS 15 and earlier: AppKit's slider tracking follows the real mouse button, so a drag
                 // posted to the process never moves a slider (clicks still work). When the slider under
                 // the start point did not move, set its value at the end point through Accessibility.
@@ -1005,6 +1008,7 @@ final class Worker {
             }
             var result: [String: Any] = ["status": "dispatched", "operation": operation, "requiresObservation": true, "message": "Input was dispatched. Observe the app to verify its effect; do not replay automatically."]
             if let pasteResult = pasteResult { result["paste"] = pasteResult }
+            if let focus = input["resolvedFocus"] { result["focusedTarget"] = focus }
             if let extraResult = extraResult { result.merge(extraResult) { current, _ in current } }
             if pointer.used { result["pointer"] = pointer.json }
             if let warning = pointerAdvisory(operation, pid: state.pid) { result["warning"] = warning }
@@ -1074,8 +1078,9 @@ final class Worker {
         case "observe_with_screenshot": return try withBlockers(input, observeWithScreenshot(input))
         case "blockers": return try blockers(input)
         // Text targets resolve to coordinates first; an explicit lease then wraps the unchanged act.
-        case "act": return try ForegroundLease.run(self, resolveTextTarget(input)) { try self.actWithEffect($0) }
+        case "act": return try ForegroundLease.run(self, resolveTextTarget(prepareNativeAction(input))) { try self.actWithEffect($0) }
         case "batch": return try batch(input)
+        case "quit_app": return try quitApp(input)
         case "record": return try SessionRecordings.shared.handle(input, worker: self)
         case "read_text": return try readText(input)
         case "screenshot": return try screenshot(input)
@@ -1169,8 +1174,10 @@ enum WorkerMain {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         if CommandLine.arguments.contains("--clipboard-lease") { PasteboardOwner().run(); return }
+        if CommandLine.arguments.contains("--substitution-guard") { SubstitutionGuard.run(); return }
         ScrollerStyle.prime()
         if CommandLine.arguments.contains("--clipboard-child") { ClipboardCore.serve(); return }
+        Substitutions.recoverAbandoned()
         app.delegate = PermissionSetup.shared
         AgentDesk.recoverAtLaunch()
         if let index = CommandLine.arguments.firstIndex(of: "--daemon"), CommandLine.arguments.count > index + 1 {
