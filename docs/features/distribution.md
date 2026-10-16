@@ -256,6 +256,13 @@ this launcher). `scripts/install-browser.ts` (`bun run install:browser`) is the 
 
 ## Verification (2026-10-16, macOS 27.0.1, Apple M3 Max, final universal build)
 
+After merging main at 4acd59c, the same suites passed again on the merged code: installers 59/59
+(`artifacts/installers-2026-10-16T20-04-27-310Z`), doctor 14/14
+(`artifacts/doctor-2026-10-16T20-04-40-556Z`), CLI 29/29 (`artifacts/cli-2026-10-16T20-04-44-386Z`),
+`bun run e2e` passed with 50 steps (`artifacts/e2e-2026-10-16T20-05-04-271Z`), and the release
+preview was rebuilt and verified (`artifacts/release-2026-10-16T20-05-31-424Z`). The tables below
+are the pre-merge run.
+
 | Suite | Result | Artifact |
 | --- | --- | --- |
 | `bun e2e/installers.ts` | 59/59 | `artifacts/installers-2026-10-16T19-58-20-319Z/result.json` |
