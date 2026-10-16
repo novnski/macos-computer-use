@@ -231,3 +231,94 @@ Tasks: `click-increment` (+3 clicks), `set-text` (exact text) and `fixture-pid` 
 contains the fixture's pid; needs no permission). A pass needs the fixture state and at
 least one call to our server. `--print` writes the configs and commands without running
 anything.
+
+## Results (2026-10-16, main at 7f4529b, macOS 27.0.1, Apple M3 Max)
+
+Server and worker sources on this branch are identical to main `7f4529b`; only the
+evaluation files were added. Every number was taken on a shared Mac while other sessions
+were building and testing.
+
+### Call benchmark baseline
+
+`artifacts/bench-main-7f4529b-2026-10-16T19-59-07-983Z/` (10 repetitions after one warm-up,
+1-minute load average 7.5–11.8 on 14 cores, Node 24.14.1, worker build `c8eb182e49ee04e4`).
+Tokens: text at 4 bytes per token; images at the high-resolution Claude estimate.
+
+| Scenario | Median ms | p90 ms | Text bytes | Est. tokens | Notes |
+| --- | --- | --- | --- | --- | --- |
+| `tools/list` | 4.1 | 4.9 | 58,456 | 14,614 | 30 tools; largest `macos_wait` 5.2 KB, `macos_click` 3.6 KB, `macos_observe` 3.5 KB |
+| `macos_permissions` | 1.5 | 2.3 | 3,379 | 845 | first call 486 ms (worker launch) |
+| `macos_list_apps` | 9.3 | 9.5 | 20,235 | 5,059 | grows with the user's running apps |
+| `macos_observe` (limit 500, 50) | 41.3 / 38.1 | 42.3 / 39.8 | 10,841 | 2,711 | 28 elements, 387 bytes per element |
+| `macos_observe` (limit 10) | 38.3 | 43.2 | 3,383 | 846 | 338 bytes per element |
+| `macos_observe includeScreenshot` | 223.9 | 228.2 | 11,296 + PNG | 5,262 | 1360×1344 PNG, 192 KB |
+| `macos_screenshot` | 102.5 | 111.2 | 18 + PNG | 2,443 | 1360×1344 PNG (full Retina), 192 KB; 1,533 tokens at the legacy downscale |
+| `macos_read_text` | 377.6 | 386.5 | 7,619 | 1,905 | an earlier run: first call 34.7 s and 1/10 `observation_changed` |
+| `macos_click` (AXPress) | 302.4 | 306.1 | 190 | 48 | an earlier run: 401 ms |
+| `macos_set_value` | 122.5 | 125.5 | 194 | 49 | |
+| `macos_type_text` (background) | 163.5 | 165.9 | 194 | 49 | |
+| `macos_press_key` (background ⌘A) | 160.5 | 162.0 | 194 | 49 | |
+| `macos_scroll` | 521.1 | 526.4 | 237 | 60 | |
+| `macos_wait` already true / no observation | 78.5 / 23.3 | 90.6 / 27.2 | 11,851 / 929 | 2,963 / 233 | the returned observation is 92 % of the reply |
+| `macos_wait` valueChanged after a click | 49.4 | 52.3 | 949 | 238 | |
+| `js` init (`cua.getApp`) / empty cell | 291.6 / 0.3 | 299.5 / 0.3 | 17,791 / 2 | 4,448 / 1 | init includes API docs and the initial tree |
+
+`structuredContent` duplicates the text content byte for byte for every `invoke()` tool
+(screenshots and `js` return none), so a client that forwards both pays twice.
+
+| 10-step task | MCP calls | Median wall (sum of calls) | Text bytes | Est. tokens | Passed |
+| --- | --- | --- | --- | --- | --- |
+| single tools (5 × observe + action) | 10 | 2,128 ms | 55,283 | 13,824 | 10/10 |
+| one `js` cell | 1 | 2,343 ms | 4 | 1 | 10/10 |
+
+The `js` cell is not faster in tool time (`cua` observes before every action), but it is one
+model turn instead of ten and returns 4 bytes instead of ~55 KB.
+
+Finding: a `macos_click` sent by the same client 200 ms into a pending `macos_wait` is answered
+only after the wait ends (click reply at 3.43 s for a 3 s wait timeout), so a wait cannot
+observe the effect of an action the same session issues concurrently. Act first, then wait
+with `fromValue`.
+
+### Agent smoke
+
+Task `click-increment` (fixture state +3 clicks), one temporary MCP config per CLI.
+
+| CLI | Result | Wall | Model | Our calls | Tokens (input / cached / output) | Cost |
+| --- | --- | --- | --- | --- | --- | --- |
+| claude 2.1.301 | passed | 22.2 s | claude-opus-5-5 | 7 (4 observe, 3 click) | 16 + 29,723 cache write / 183,692 / 734 | $0.289 |
+| codex 0.162.1 | passed on the second run | 26.4 s | default, not reported | 7 (4 observe, 3 click) | 266,495 / 221,056 / 411 | not reported |
+| gemini 0.29.5 | not run: account ineligible (the suite now reports this as skipped) | 8.3 s | – | 0 | – | – |
+| opencode 2.0.29 | failed twice | 241 s (timeout) | OpenCode Console default | 1 observe | 40,523 / 18,432 / 3,045 | $0 |
+
+- codex: the first run refused every click ("the click tool requires approval, but
+  approvals are disabled"): our mutating tools carry `destructiveHint`, which codex gates
+  behind approval. `mcp_servers.mcu.default_tools_approval_mode="approve"` fixed it.
+- gemini: the cached Google login is no longer eligible ("IneligibleTierError: This client
+  is no longer supported for Gemini Code Assist for individuals"). Needs an API key or a
+  migrated account; nothing on our side ran.
+- opencode: version 2 reaches MCP tools through a code-mode `execute` tool. It found our
+  tools and observed the fixture, then its model provider dropped the connection
+  ("Transport: The socket connection was closed unexpectedly") and the CLI stayed alive
+  until the timeout, both times. The suite now ends a run on such an error event.
+- Claude narrowed its later observations itself (`limit: 5`, `depth: 2`); codex re-read the
+  full tree each time, which is why its input is larger.
+
+### Adapter dry run
+
+652 task files loaded with no problems (MacArena `dcdc7d3`: 49 native, 151 macOSWorld port,
+221 OSWorld port; macOSWorld `e2ca833`: 202 + 29 safety). 51 sample actions cover every
+upstream action name: 27 mapped, 7 approximate, 13 unmapped (hover, press/release, F-keys,
+off-display points), 4 control; all 84 produced calls validate against the live schemas.
+Artifact: `artifacts/eval-dryrun-<stamp>/`.
+
+A real run needs approval for:
+
+| Item | Size or cost |
+| --- | --- |
+| MacArena UTM images (Hugging Face bucket `macpaw-research/MacArena`) | 121.0 GB download (MacArena.utm 66.9 GB, osworld.utm 54.1 GB), ~130 GB free disk |
+| UTM | `brew install --cask utm`; at most 2 macOS VMs run at once, so the Tart VMs must be stopped or down to one |
+| Local run, 200 tasks (MacArena native + macOSWorld port) | ~13 h; Claude Sonnet 5.5 ≈ $63 with prompt caching ($204 without), Opus 5.5 ≈ $109 ($409) |
+| Original macOSWorld on AWS (231 tasks incl. safety) | `mac2.metal` Dedicated Host, 24 h minimum, ≈ $0.65/h (verify in the AWS console), ~58 h ≈ $38; Sonnet 5.5 ≈ $73 ($236), Opus 5.5 ≈ $126 ($472) |
+
+Model costs assume 10 steps per task, ~6k new tokens per step and a ~16k-token fixed prefix
+(tools/list + system prompt); `bun eval/adapter.ts plan` recomputes them.
