@@ -252,6 +252,7 @@ async function buildLive() {
     "native/Worker.swift",
     "native/Intervention.swift",
     "native/Observation.swift",
+    "native/PasteboardLease.swift",
     "native/Feedback.swift",
     "native/Capture.swift",
     "native/Daemon.swift",

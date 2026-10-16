@@ -111,6 +111,13 @@ making the app play the alert sound. Formatted (`md`/`html`) paste needs the app
 front (`app.activate()`); in the background it fails with
 `rich_paste_requires_foreground`. Secure fields are never written.
 
+Formatted paste waits for a lazy clipboard-provider read, a change in the same
+focused editor, and 200 ms of quiet editor state/AX notifications, with a two-second
+delivery deadline. A separate clipboard owner preserves every original item/type
+in memory and restores on completion, disconnect or worker crash. It preserves a
+concurrent clipboard replacement. Unconfirmed delivery is an error; observe before
+deciding what to do and never replay automatically.
+
 Using a controlled native app interrupts its current input and invalidates that
 session's observations. Wait for 750 ms without further input in that app, then
 explicitly call `getAXState`, `getScreenshot`, or `desktop_observe` before deciding
@@ -183,6 +190,10 @@ it refuses to stop a worker with active tasks.
 Run the UI and fixture suites sequentially: their test controllers share setup
 windows, status menus and the fixture identity. The explicit concurrency suites
 create separate task owners and verify their isolation.
+
+`bun e2e/paste.ts` exercises rich paste, lazy data requests, delayed handling,
+clipboard ownership, timeouts, disconnect and isolated worker crash recovery.
+Keep input and clipboard quiet while this foreground fixture suite runs.
 
 See [parity and verified limits](docs/PARITY.md), [onboarding audit](docs/ONBOARDING-AUDIT.md),
 the [setup UI state contract](docs/SETUP-UI.md),

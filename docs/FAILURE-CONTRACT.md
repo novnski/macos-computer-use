@@ -56,6 +56,21 @@ observation; AX button click and readback; stale-reference refusal; text replace
 and readback; keyboard insertion and readback; invalid app/target refusal; native
 screenshot when permission exists; clean client/server/worker shutdown.
 
+## Paste lifecycle cases (planned before implementation)
+
+- Snapshot every clipboard item/type before replacement; refuse unreadable or
+  oversized originals and a concurrent clipboard change without clearing them.
+- Keep originals only in a separate clipboard owner's memory. Parent disconnect,
+  crash and deadline must restore them only while that owner still owns the board.
+- Serve promised formats lazily and acknowledge actual data requests. A clipboard
+  watcher reading data is insufficient: require the same focused editor to change.
+- Wait for a bounded quiet interval in supported AX notifications and editor state;
+  check cancellation, Stop, intervention and foreground throughout the wait.
+- Restore on success/error, preserve a concurrent user replacement, and report
+  uncertain delivery or cleanup without replay. Never log clipboard contents.
+- Exercise real AppKit paste with formatting, delayed handling, no handling,
+  asynchronous UI changes, concurrent replacement, disconnect and worker crash.
+
 ## Parity closure regression cases (before implementation)
 
 - A synchronous throw, rejected top-level await, syntax error, or native error must

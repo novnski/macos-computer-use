@@ -4,6 +4,40 @@ These entries supplement the frozen 220-feature ledger. They describe independen
 code and live checks performed on 2026-10-16, not changes to the reference binaries.
 Commands run from the repository root and produce repeatable local artifacts.
 
+## F-PASTE: consumption, settling and clipboard ownership
+
+Reference functions `1001c3480` (lazy provider delivery acknowledgment, D07) and
+`1007058fc` (`waitForUIToSettle`, D08) establish the behaviors being addressed.
+Their exact delays are not claimed. The independent implementation uses public
+`NSPasteboardItemDataProvider` plus AX notifications and focused-editor state.
+
+The signed worker re-execs `--clipboard-lease` as an independent owner. It backs up
+all clipboard item representations in memory before changing anything, refuses
+unreadable/oversized originals, serves promised formats lazily and reports data
+requests without contents. It restores only while its change count still owns the
+board, on parent EOF, completion or a ten-second watchdog. Originals never cross
+the pipe, appear in command arguments, or touch disk. A worker crash is covered;
+simultaneous death of both processes, logout and OS failure cannot be recovered.
+The public pasteboard offers no atomic compare-and-swap against concurrent writers.
+
+The parent requires a data request AND a change in the same focused editor, followed
+by 200 ms without editor-state or supported AX-notification changes. Its two-second
+deadline, Stop/intervention/cancellation and foreground checks bound the wait. A
+clipboard watcher alone cannot establish success. These observations do not prove
+arbitrary application semantics; callers still read back the intended result.
+Errors never replay the shortcut. Plain Accessibility insertion remains separate.
+
+Verification: `bun run build`, `bun run check`, `bun e2e/paste.ts` and the standard
+native MCP suite passed. Focused evidence:
+`artifacts/paste-1792145654560/result.json` (10 records) covers Markdown bold, delayed
+HTML, multi-item/binary clipboard restoration, watcher-only reads, an editor that
+keeps changing, concurrent clipboard replacement, client disconnect, SIGKILL of
+the isolated daemon, guardian exit and fresh-daemon recovery. The earlier failed
+run `paste-1792145626555` exposed a verifier read racing restoration; bounded
+read-only polling now tolerates that transient unavailable representation.
+Native regression evidence: `artifacts/e2e-2026-10-16T10-14-41-514Z/result.json`
+(77 records). Both ran during the user's explicit quiet interval.
+
 ## F-GATEWAY: persistent sessions through per-call stdio launchers
 
 `src/gateway.ts` supplies an opt-in stdio gateway for clients such as Executor

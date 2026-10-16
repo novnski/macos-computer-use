@@ -181,8 +181,13 @@ multiwindow and resize evidence in
 [F-COHERENCE](research-map/FOLLOWUPS.md#f-coherence-one-validated-native-stateimage-request).
 This validates observable state; it does not claim an atomic OS snapshot.
 
-Remaining limits from the full audit include native pasteboard-read acknowledgement,
-custom reference REPL lexical semantics, provider-dependent content exports and
+Native formatted paste now acknowledges lazy data requests, verifies editor changes,
+waits for notification-aware quiet and restores through an independent clipboard
+owner, including worker crash recovery; see
+[F-PASTE](research-map/FOLLOWUPS.md#f-paste-consumption-settling-and-clipboard-ownership).
+
+Remaining limits from the full audit include custom reference REPL lexical semantics,
+provider-dependent content exports and
 browser-native download/file-chooser validation. The reference's host approval,
 lock-screen, optional audio, IAB/MCP Apps and adjacent Calendar/Messages/Skysight
 services are not advertised as portable implementations.

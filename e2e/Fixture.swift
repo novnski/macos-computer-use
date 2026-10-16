@@ -29,12 +29,39 @@ final class DiagnosticWindow: NSWindow {
     }
 }
 
+final class PasteFixtureView: NSTextView {
+    var pasteMode = "normal"
+    var pasteCalls = 0
+    var drip: Timer?
+    override func paste(_ sender: Any?) {
+        pasteCalls += 1
+        if pasteMode == "ignore" { return }
+        if pasteMode == "delayed" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.deliverPaste() }
+        } else { deliverPaste() }
+    }
+    func deliverPaste() {
+        super.paste(nil)
+        if pasteMode == "drip" {
+            var remaining = 30
+            drip?.invalidate()
+            drip = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] timer in
+                guard let self = self else { timer.invalidate(); return }
+                self.textStorage?.append(NSAttributedString(string: "."))
+                NSAccessibility.post(element: self, notification: .valueChanged)
+                remaining -= 1
+                if remaining == 0 { timer.invalidate(); self.drip = nil }
+            }
+        }
+    }
+}
+
 final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     var window: NSWindow!
     let status = NSTextField(labelWithString: "Clicks: 0")
     let field = NSTextField(string: "initial value")
     let secure = NSSecureTextField(string: "")
-    let rich = NSTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 80))
+    let rich = PasteFixtureView(frame: NSRect(x: 0, y: 0, width: 600, height: 80))
     let scroll = NSScrollView()
     let slider = NSSlider(value: 25, minValue: 0, maxValue: 100, target: nil, action: nil)
     let stepper = NSStepper()
@@ -144,6 +171,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
                 case "activate": NSApp.activate(ignoringOtherApps: true)
                 case "focusnone": window.makeFirstResponder(nil)
                 case "focusrich": window.makeFirstResponder(rich)
+                case "pastemode": rich.pasteMode = parts.dropFirst().first ?? "normal"
                 case "animate":
                     animation?.invalidate(); animation = nil
                     if parts.dropFirst().first == "on" {
@@ -172,7 +200,9 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
             if let font = value as? NSFont, font.fontDescriptor.symbolicTraits.contains(.bold) { bold = true }
         }
         let state: [String: Any] = ["pid": Int(getpid()), "clicks": clicks, "text": field.stringValue, "slider": slider.doubleValue, "stepper": stepper.doubleValue, "scrollY": scroll.contentView.bounds.origin.y, "documentHeight":scroll.documentView?.frame.height ?? 0,"frontmost": NSApp.isActive, "events": receivedEvents, "attemptedBeeps": fixtureBeepCount() + unhandledKeyDowns, "secureLength": secure.stringValue.count, "richText": rich.string, "richHasBold": bold, "animating": animation != nil, "animationFrame": animationFrame, "secondaryWindow": secondaryWindow != nil]
-        if let bytes = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]), let text = String(data: bytes, encoding: .utf8), text != previous {
+        var recordedState = state
+        recordedState["pasteMode"] = rich.pasteMode; recordedState["pasteCalls"] = rich.pasteCalls
+        if let bytes = try? JSONSerialization.data(withJSONObject: recordedState, options: [.sortedKeys]), let text = String(data: bytes, encoding: .utf8), text != previous {
             try? bytes.write(to: URL(fileURLWithPath: statePath), options: .atomic)
             previous = text
         }
