@@ -1,10 +1,12 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod/v4";
+import { registerAxActionTools } from "./ax-actions.js";
 import { registerBlockersTool } from "./blockers.js";
 import { endBrowserTask } from "./browser.js";
 import { NativeError, NativeWorker } from "./native.js";
 import { CuaRepl } from "./repl.js";
+import { registerSystemUITools } from "./system-ui.js";
 
 const worker = new NativeWorker();
 const runtime = new CuaRepl(worker);
@@ -155,13 +157,16 @@ server.registerTool(
   {
     title: "List running desktop apps",
     description:
-      "Discover regular macOS apps and exact identities without reading their contents.",
-    inputSchema: z.object({}),
+      "Discover regular macOS apps and exact identities without reading their contents. includeBackground adds accessory (menu-bar) apps and system UI processes, each with kind regular | accessory | system_ui.",
+    inputSchema: z.object({
+      includeBackground: z.boolean().default(false),
+    }),
     outputSchema,
     annotations: readOnly,
   },
-  () => invoke("list_apps"),
+  (args) => invoke("list_apps", args),
 );
+registerSystemUITools(server, invoke);
 
 server.registerTool(
   "desktop_observe",
@@ -386,6 +391,15 @@ server.registerTool(
   },
   (args) => invoke("act", { ...args, operation: "scroll" }),
 );
+registerAxActionTools(server, {
+  invoke,
+  outputSchema,
+  app,
+  observationId,
+  elementId,
+  mutation,
+  actionDescription,
+});
 
 server.registerTool(
   "desktop_drag",

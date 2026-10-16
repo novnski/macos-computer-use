@@ -477,6 +477,14 @@ extension Worker {
             else if let point = coordinate("") { points.append(point); pointer.append(point) }
         case "drag":
             for point in [coordinate(""), coordinate("to_")].compactMap({ $0 }) { points.append(point); pointer.append(point) }
+        case "scroll_to":
+            // Accessibility scrolling (no pointer events); its element arrives as targetElementId.
+            var lookup = input
+            lookup["elementId"] = input["targetElementId"]
+            if lookup["elementId"] != nil { elements.append(try target(lookup, state)) }
+        case "menu_invoke":
+            // A menu command is outside every window: an app-modal session blocks it, a sheet does not.
+            if let menu = blockerElement(blockerRead(AXUIElementCreateApplication(state.pid), kAXMenuBarAttribute)) { elements.append(menu) }
         case "type_text", "press_key", "paste":
             let root = AXUIElementCreateApplication(state.pid)
             if let focused = blockerElement(blockerRead(root, kAXFocusedUIElementAttribute)) ?? blockerElement(blockerRead(root, kAXFocusedWindowAttribute)) { elements.append(focused) }
