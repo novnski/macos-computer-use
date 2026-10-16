@@ -1,0 +1,175 @@
+// Precise Accessibility scrolling and background menu commands (docs/features/ax-actions.md).
+import type { McpServer } from "@modelcontextprotocol/server";
+import { z } from "zod/v4";
+
+type ToolResult = {
+  content: { type: "text"; text: string }[];
+  structuredContent: Record<string, unknown>;
+  isError?: boolean;
+};
+type Annotations = {
+  readOnlyHint: boolean;
+  destructiveHint: boolean;
+  idempotentHint: boolean;
+  openWorldHint: boolean;
+};
+export type AxActionToolContext = {
+  invoke: (
+    method: string,
+    args?: Record<string, unknown>,
+  ) => Promise<ToolResult>;
+  outputSchema: z.ZodType;
+  app: z.ZodString;
+  observationId: z.ZodString;
+  elementId: z.ZodString;
+  mutation: Annotations;
+  actionDescription: string;
+};
+
+export const scrollStrategies = [
+  "auto",
+  "scroll_to_visible",
+  "make_rect_visible",
+  "scroll_bar",
+  "page_action",
+] as const;
+
+export function registerAxActionTools(
+  server: McpServer,
+  context: AxActionToolContext,
+) {
+  const { invoke, outputSchema, app, observationId, elementId, mutation } =
+    context;
+  server.registerTool(
+    "desktop_scroll_to",
+    {
+      title: "Scroll precisely through Accessibility",
+      description: `${context.actionDescription} Accessibility scrolling without wheel events, activation or pointer movement. mode "reveal" scrolls the minimum needed to show elementId; "position" sets the enclosing scroll area's scroll bars to exact fractions (0 = top/left, 1 = bottom/right); "page" moves by one visible extent per page. Returns the scroll bar values and visible rectangle before and after. Use desktop_scroll for apps without accessible scroll areas (approximate).`,
+      inputSchema: z
+        .object({
+          observationId,
+          elementId: elementId.describe(
+            "reveal: the element to bring into view. position/page: the scroll area or any element inside it.",
+          ),
+          mode: z.enum(["reveal", "position", "page"]),
+          vertical: z.number().min(0).max(1).optional(),
+          horizontal: z.number().min(0).max(1).optional(),
+          direction: z.enum(["up", "down", "left", "right"]).optional(),
+          pages: z.number().int().min(1).max(50).optional(),
+          strategy: z
+            .enum(scrollStrategies)
+            .default("auto")
+            .describe(
+              "auto picks AXScrollToVisible, then AppKit's visible-rectangle attribute, then the scroll bar (reveal), or the scroll bar then the page action (page).",
+            ),
+        })
+        .refine(
+          (v) =>
+            v.mode === "reveal" ||
+            (v.mode === "position"
+              ? v.vertical !== undefined || v.horizontal !== undefined
+              : v.direction !== undefined),
+          "position needs vertical and/or horizontal; page needs direction",
+        ),
+      outputSchema,
+      annotations: mutation,
+    },
+    ({ elementId: target, ...args }) =>
+      invoke("act", {
+        ...args,
+        targetElementId: target,
+        operation: "scroll_to",
+      }),
+  );
+  server.registerTool(
+    "desktop_menu",
+    {
+      title: "List or invoke app menu commands",
+      description:
+        'action "list" returns a bounded tree of the app\'s menu bar (path, enabled, shortcut, checked) without opening menus; the Apple menu and Services are omitted. action "invoke" presses one command by exact title path (e.g. ["File","Export…"]) through Accessibility, in the background without activating the app or showing the menu. It consumes the observation and reports dispatched, not verified. A background app validates menus without a key window, so commands that act on its focused content (Copy, Paste, Undo...) report disabled and are refused with menu_item_disabled.',
+      inputSchema: z
+        .object({
+          action: z.enum(["list", "invoke"]),
+          app: app.optional().describe("list: the app to read."),
+          menu: z
+            .string()
+            .min(1)
+            .max(300)
+            .optional()
+            .describe("list: only this top-level menu."),
+          depth: z.number().int().min(1).max(6).optional(),
+          limit: z.number().int().min(1).max(2000).optional(),
+          observationId: observationId
+            .optional()
+            .describe("invoke: fresh desktop_observe ID for the app."),
+          path: z
+            .array(z.string().min(1).max(300))
+            .min(1)
+            .max(8)
+            .optional()
+            .describe("invoke: exact titles from the top-level menu down."),
+        })
+        .refine(
+          (v) =>
+            v.action === "list"
+              ? v.app !== undefined
+              : v.observationId !== undefined && v.path !== undefined,
+          "list needs app; invoke needs observationId and path",
+        ),
+      outputSchema,
+      annotations: mutation,
+    },
+    (args) =>
+      args.action === "list"
+        ? invoke("menu", {
+            app: args.app,
+            menu: args.menu,
+            depth: args.depth,
+            limit: args.limit,
+          })
+        : invoke("act", {
+            observationId: args.observationId,
+            path: args.path,
+            operation: "menu_invoke",
+          }),
+  );
+}
+
+type MenuRow = {
+  path: string[];
+  title: string;
+  depth: number;
+  enabled?: boolean;
+  shortcut?: string;
+  checked?: boolean;
+  hasSubmenu: boolean;
+};
+/** Indented text for cua.getMenu(). */
+export function formatMenu(result: Record<string, unknown>): string {
+  const app = result.app as { name?: string; bundleId?: string } | undefined;
+  const rows = (result.items as MenuRow[] | undefined) ?? [];
+  const lines = rows.map(
+    (row) =>
+      `${"  ".repeat(row.depth)}${row.title}${row.hasSubmenu && row.depth > 0 ? " >" : ""}${row.shortcut ? `  ${row.shortcut}` : ""}${row.checked ? "  [checked]" : ""}${row.enabled === false ? "  [disabled]" : ""}`,
+  );
+  let text = `Menus of ${app?.name ?? "app"} (${app?.bundleId ?? ""})\n${lines.join("\n")}`;
+  if (result.truncated)
+    text += "\n[Menu tree truncated; pass {menu, depth} to narrow it.]";
+  if (typeof result.validation === "string") text += `\n${result.validation}`;
+  return text;
+}
+/** "File > Export…" or ["File", "Export…"] as an exact title path. */
+export function menuPath(path: string | string[]): string[] {
+  const parts = Array.isArray(path)
+    ? path
+    : path.split(">").map((part) => part.trim());
+  if (
+    parts.length === 0 ||
+    parts.length > 8 ||
+    parts.some((part) => typeof part !== "string" || part.length === 0)
+  )
+    throw new TypeError(
+      'Expected a menu path such as "File > Export…" or ["File", "Export…"]',
+    );
+  return parts;
+}
