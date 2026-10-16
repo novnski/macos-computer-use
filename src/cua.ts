@@ -1,6 +1,14 @@
 import { formatMenu, menuPath, type scrollStrategies } from "./ax-actions.js";
 import { type BlockerReport, formatBlockers } from "./blockers.js";
 import { BrowserAPI, type CellScope } from "./browser.js";
+import {
+  type LeaseOptions,
+  type LeaseReport,
+  leaseArgs,
+  leaseVideoDocumentation,
+  type RecordOptions,
+  recordArgs,
+} from "./lease-video.js";
 import { createSystemUI, systemUIDocumentation } from "./system-ui.js";
 import {
   getLayout,
@@ -102,7 +110,7 @@ type ReadTextOptions = CaptureOptions & {
   minTextHeight?: number;
   timeoutMs?: number;
 };
-type ClickOptions = {
+type ClickOptions = LeaseOptions & {
   mouseButton?: "left" | "right" | "middle" | "l" | "r" | "m";
   clickCount?: number;
   key?: string;
@@ -128,7 +136,8 @@ Native coordinate inputs use the latest window screenshot's pixels (window-relat
 The menu-bar item shows active/paused state and lets the user pause or stop. A separate visual cursor is click-through and never captures the hardware pointer.
 ${topologyDocumentation}
 ${systemUIDocumentation}
-${waitDocumentation}`;
+${waitDocumentation}
+${leaseVideoDocumentation}`;
 
 export class NativeApp {
   private observed?: Observation;
@@ -144,6 +153,8 @@ export class NativeApp {
     stateSignature: string;
   };
   private delivery: "background" | "foreground" = "background";
+  /** The last action's foreground lease report, when it was called with {foreground:"lease"}. */
+  lastLease?: LeaseReport;
   private textSpace?: {
     space: NativeApp["imageSpace"];
     points: Map<string, Vec2>;
@@ -471,12 +482,20 @@ export class NativeApp {
         );
       }
     }
-    return await this.native("act", {
+    const result = await this.native("act", {
       ...converted,
       observationId: current.observationId,
       operation,
       delivery: this.delivery,
     });
+    if (args.foreground === "lease" && result.lease) {
+      this.lastLease = result.lease as LeaseReport;
+      this.emit({
+        type: "text",
+        text: `Foreground lease: ${JSON.stringify({ restored: this.lastLease.restored, timings: this.lastLease.timings })}`,
+      });
+    }
+    return result;
   }
   private target(value: number | Vec2): Record<string, unknown> {
     if (Array.isArray(value)) {
@@ -504,15 +523,22 @@ export class NativeApp {
       count: options.clickCount ?? 1,
       key: options.key,
       durationMs: options.durationMs,
+      ...leaseArgs(options),
     });
   }
-  drag(from: Vec2, to: Vec2): Promise<void> {
+  drag(from: Vec2, to: Vec2, options: LeaseOptions = {}): Promise<void> {
     return this.action("drag", {
       ...this.target(from),
       relativeTo: to,
+      ...leaseArgs(options),
     });
   }
-  scroll(target: number | Vec2, direction: string, pages = 1): Promise<void> {
+  scroll(
+    target: number | Vec2,
+    direction: string,
+    pages = 1,
+    options: LeaseOptions = {},
+  ): Promise<void> {
     if (typeof pages !== "number" || !Number.isFinite(pages) || pages <= 0)
       throw new TypeError(
         "macOS scroll accepts a positive page count, not pixels",
@@ -533,6 +559,7 @@ export class NativeApp {
       ...this.target(target),
       direction: normalized,
       amount: Math.max(1, Math.round((dimension ?? 500) * pages)),
+      ...leaseArgs(options),
     });
   }
   selectText(
@@ -558,17 +585,35 @@ export class NativeApp {
   performSecondaryAction(index: number, action: string): Promise<void> {
     return this.action("secondary_action", { ...this.target(index), action });
   }
-  typeText(text: string): Promise<void> {
-    return this.action("type_text", { text });
+  typeText(text: string, options: LeaseOptions = {}): Promise<void> {
+    return this.action("type_text", { text, ...leaseArgs(options) });
   }
-  pressKey(key: string, options: { durationMs?: number } = {}): Promise<void> {
-    return this.action("press_key", { key, durationMs: options.durationMs });
+  pressKey(
+    key: string,
+    options: LeaseOptions & { durationMs?: number } = {},
+  ): Promise<void> {
+    return this.action("press_key", {
+      key,
+      durationMs: options.durationMs,
+      ...leaseArgs(options),
+    });
   }
   paste(
     text: string,
-    options: { format?: "text" | "md" | "html" } = {},
+    options: LeaseOptions & { format?: "text" | "md" | "html" } = {},
   ): Promise<void> {
-    return this.action("paste", { text, format: options.format ?? "text" });
+    return this.action("paste", {
+      text,
+      format: options.format ?? "text",
+      ...leaseArgs(options),
+    });
+  }
+  /** Session video of one of this app's windows; see desktop_record. */
+  record(
+    action: "start" | "stop" | "status",
+    options: RecordOptions = {},
+  ): Promise<Record<string, unknown>> {
+    return this.native("record", recordArgs(action, this.identity, options));
   }
   /** Accessibility scrolling (no wheel events); returns positions before and after. */
   scrollIntoView(

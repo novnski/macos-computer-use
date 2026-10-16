@@ -5,6 +5,7 @@ import { onAgentDesk, registerAgentDeskTools } from "./agent-desk.js";
 import { registerAxActionTools } from "./ax-actions.js";
 import { registerBlockersTool } from "./blockers.js";
 import { endBrowserTask } from "./browser.js";
+import { leaseInput, registerLeaseVideoTools } from "./lease-video.js";
 import { NativeError } from "./native.js";
 import {
   registerTextTools,
@@ -154,7 +155,7 @@ server.registerTool(
   {
     title: "Inspect macOS permissions",
     description:
-      "Read Accessibility, Screen Recording (passive screenAccess), Paste from Other Apps and capability status. Does not prompt, capture or change permissions.",
+      "Read Accessibility, Screen Recording (passive screenAccess), Paste from Other Apps and capability status, and the user's foreground policy (foregroundPolicy: never, when_idle or always; only the user changes it from the menu-bar item). Does not prompt, capture or change permissions.",
     inputSchema: z.object({}),
     outputSchema,
     annotations: readOnly,
@@ -259,7 +260,7 @@ for (const [name, method, description] of [
   [
     "desktop_activate_app",
     "activate_app",
-    "Explicitly bring one running app to the foreground. Changes focus. Observe again before acting.",
+    "Explicitly bring one running app to the foreground. Changes focus. Observe again before acting. Refused with foreground_blocked_by_policy unless the user's foreground policy allows it (default never).",
   ],
 ] as const) {
   server.registerTool(
@@ -296,6 +297,7 @@ server.registerTool(
       .object({
         observationId,
         delivery,
+        ...leaseInput,
         elementId: elementId.optional(),
         textId: z
           .string()
@@ -347,6 +349,7 @@ server.registerTool(
     inputSchema: z.object({
       observationId,
       delivery,
+      ...leaseInput,
       text: z.string().min(1).max(100000),
     }),
     outputSchema,
@@ -363,6 +366,7 @@ server.registerTool(
     inputSchema: z.object({
       observationId,
       delivery,
+      ...leaseInput,
       key: z.string().min(1).max(100),
       durationMs: z.number().int().min(0).max(120000).optional(),
     }),
@@ -418,6 +422,7 @@ server.registerTool(
       .object({
         observationId,
         delivery,
+        ...leaseInput,
         elementId: elementId.optional(),
         x: z.number().finite().optional(),
         y: z.number().finite().optional(),
@@ -452,6 +457,7 @@ server.registerTool(
     inputSchema: z.object({
       observationId,
       delivery,
+      ...leaseInput,
       x: z.number().finite(),
       y: z.number().finite(),
       to_x: z.number().finite(),
@@ -495,6 +501,7 @@ registerTopologyTools(server, invoke, {
   readOnly,
   mutation,
 });
+registerLeaseVideoTools(server, invoke);
 
 server.server.onclose = () => {
   // End the browser task before the runtime (and its CDP connections) goes away, so the

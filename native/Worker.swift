@@ -89,6 +89,7 @@ final class Worker {
             guard let self = self else { return }
             self.captures.stopAll(); self.snapshots.removeAll()
             self.interventions.release(owner: self.sessionID)
+            SessionRecordings.shared.stop(session: self.sessionID, reason: "operator_stop")
             SystemUI.forget(session: self.sessionID)
             Waits.cancel(session: self.sessionID, failure: Failure(code: "operator_paused", message: Waits.pausedMessage))
         }
@@ -97,6 +98,7 @@ final class Worker {
             self.captures.stop(windowIds: Set(self.windowInfo(pid, cached: true).compactMap { $0["windowId"] as? Int }))
             self.snapshots = self.snapshots.filter { $0.value.pid != pid }
             self.interventions.release(owner: self.sessionID, pid: pid)
+            SessionRecordings.shared.stop(session: self.sessionID, pid: pid, reason: "app_stopped_by_user")
             AgentDesk.shared.targetStopped(pid)
             FocusGuard.shared.targetStopped(pid)
             SystemUI.forget(session: self.sessionID, pid: pid)
@@ -107,6 +109,8 @@ final class Worker {
         captures.stopAll(); feedback.endTurn(session: sessionID)
         snapshots.removeAll(); stableIDs.removeAll(); interventions.release(owner: sessionID)
         Placement.stop(session: sessionID)
+        SessionRecordings.shared.stop(session: sessionID, reason: "turn_ended")
+        ForegroundPolicy.shared.restoreActivation(session: sessionID)
         AgentDesk.shared.sessionEnded(sessionID)
         FocusGuard.shared.sessionEnded(sessionID)
         SystemUI.forget(session: sessionID)
@@ -172,10 +176,20 @@ final class Worker {
         for window in attribute(root, kAXWindowsAttribute) as? [AXUIElement] ?? [] { add(window) }
         return result
     }
-    /// macOS attaches a screen-sharing indicator window to captured apps. It is not app content.
+    /// macOS attaches windows to apps that are not app content: a screen-sharing indicator to
+    /// captured apps, and (seen on macOS 27.0.1, appearing some time after launch) an untitled
+    /// AXDialog hosting the "Siri Waveform Orb" button (identifier "siri") in AppKit apps. Both are
+    /// skipped, so a single-window app keeps resolving to one window without an explicit windowId.
     func isSharingIndicator(_ window: AXUIElement) -> Bool {
-        (attribute(window, kAXChildrenAttribute) as? [AXUIElement] ?? []).contains {
+        let children = attribute(window, kAXChildrenAttribute) as? [AXUIElement] ?? []
+        if children.contains(where: {
             textAttribute($0, kAXTitleAttribute) == "WindowSharingSessionButton" || textAttribute($0, kAXIdentifierAttribute) == "WindowSharingSessionButton"
+        }) { return true }
+        guard children.count <= 2, textAttribute(window, kAXSubroleAttribute) == kAXDialogSubrole,
+              textAttribute(window, kAXTitleAttribute).isEmpty else { return false }
+        return children.contains { child in
+            textAttribute(child, kAXIdentifierAttribute) == "siri" ||
+                (attribute(child, kAXChildrenAttribute) as? [AXUIElement] ?? []).prefix(4).contains { textAttribute($0, kAXIdentifierAttribute) == "siri" }
         }
     }
     var windowCache: (pid: pid_t, at: Date, rows: [[String: Any]])?
@@ -514,6 +528,7 @@ final class Worker {
             if format == "text" { try sendText(text, pid: pid); return ["delivery": "keyboard"] }
             try fail("rich_paste_requires_foreground", "Formatted paste is only delivered to the frontmost app. Nothing was pasted. Call app.activate() and retry, or paste plain text.")
         }
+        try ForegroundPolicy.shared.authorizeForegroundInput("formatted paste in front")
         var values: [NSPasteboard.PasteboardType: Data] = [.string: Data(text.utf8)]
         if format == "md" {
             let attributed = try markdownText(text)
@@ -599,6 +614,7 @@ final class Worker {
     /// caller explicitly put in front: synthetic per-process key events are not treated as key
     /// equivalents, so menus never run them (and the unhandled key plays the alert sound).
     func sessionKey(_ parts: [String], pid: pid_t) throws {
+        try ForegroundPolicy.shared.authorizeForegroundInput("keys to the app in front")
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { try fail("foreground_required", "The app is no longer in front; nothing was sent") }
         guard let key = parts.last, let code = keyCodes[key] else { try fail("unsupported_key", "Unsupported key \(parts.last ?? "")") }
         var held: [(CGKeyCode, CGEventFlags)] = []
@@ -693,7 +709,12 @@ final class Worker {
         try checkAction()
         event.postToPid(pid)
     }
+    /// A foreground lease (ForegroundLease.swift) holds the lock from its snapshot to its restore
+    /// and runs the wrapped action inside it; the guard adds its user-input check to every checkpoint.
+    var actionLockHeld = false
+    var actionGuard: (() throws -> Void)?
     func withActionLock<T>(_ body: () throws -> T) throws -> T {
+        if actionLockHeld { return try body() }
         let directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/desktop-use-mcp")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let fd = open(directory.appendingPathComponent("action.lock").path, O_CREAT | O_RDWR | O_NOFOLLOW, 0o600)
@@ -701,11 +722,14 @@ final class Worker {
         defer { close(fd) }
         guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { try fail("action_busy", "Another Desktop Use MCP process is acting. Observe again later.") }
         defer { flock(fd, LOCK_UN) }
+        actionLockHeld = true
+        defer { actionLockHeld = false }
         return try body()
     }
     func checkAction() throws {
         try feedback.check()
         if isCancelled() { try fail("cancelled", "The client disconnected during input; held keys/buttons are being released") }
+        try actionGuard?()
         if let state = actingSnapshot { try interventions.check(pid: state.pid, owner: sessionID, token: state.interventionToken) }
     }
     func act(_ input: [String: Any]) throws -> [String: Any] {
@@ -874,6 +898,11 @@ final class Worker {
             DispatchQueue.main.asyncAfter(deadline:.now()+0.15) { NSApp.terminate(nil) }
             return ["stopping":true]
         case "permissions":
+            if input["foregroundPolicyAdded"] == nil {
+                var plain = input
+                plain["foregroundPolicyAdded"] = true
+                return try handle(plain).merging(["foregroundPolicy": ForegroundPolicy.shared.json]) { current, _ in current }
+            }
             let cursor = CGEvent(source: nil)?.location ?? .zero
             // A plain read never touches ScreenCaptureKit; recheckScreenCapture asks it once, bounded.
             // screenRecording stays the raw stored grant; screenRecordingUsable needs a recorded success.
@@ -902,7 +931,9 @@ final class Worker {
         case "observe": return try withBlockers(input, observe(input))
         case "observe_with_screenshot": return try withBlockers(input, observeWithScreenshot(input))
         case "blockers": return try blockers(input)
-        case "act": return try act(resolveTextTarget(input))
+        // Text targets resolve to coordinates first; an explicit lease then wraps the unchanged act.
+        case "act": return try ForegroundLease.run(self, resolveTextTarget(input)) { try self.act($0) }
+        case "record": return try SessionRecordings.shared.handle(input, worker: self)
         case "read_text": return try readText(input)
         case "screenshot": return try screenshot(input)
         case "desktop_layout": return try desktopLayout(input)
@@ -926,11 +957,13 @@ final class Worker {
             try requireAX()
             let inputRead = interventions.begin(app, owner: sessionID)
             try interventions.check(pid: app.processIdentifier, owner: sessionID, token: inputRead.token)
+            let previousForeground = try ForegroundPolicy.shared.authorizeActivation("desktop_activate_app")
             try feedback.begin(app: app.localizedName ?? "App", operation: "activating", session: sessionID, pid: app.processIdentifier)
             defer { feedback.finish() }
             snapshots = snapshots.filter { $0.value.pid != app.processIdentifier }
             FocusGuard.shared.allowActivation(app.processIdentifier)
             guard app.activate(options: []) else { try fail("activation_failed", "macOS refused activation") }
+            ForegroundPolicy.shared.didActivate(app, previous: previousForeground, session: sessionID)
             return ["status": "dispatched", "app": appJSON(app)]
         case "start_app":
             let identity = try string(input, "app")
@@ -988,6 +1021,7 @@ enum WorkerMain {
       }
     }
     static func main() {
+        if CommandLine.arguments.contains("--version") { print(BuildInfo.json(buildID: buildID)); return }
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         if CommandLine.arguments.contains("--clipboard-lease") { PasteboardOwner().run(); return }

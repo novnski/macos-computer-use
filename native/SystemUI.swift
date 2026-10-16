@@ -340,7 +340,13 @@ extension Worker {
         let operation = input["operation"] as? String ?? "list"
         switch operation {
         case "list": return try listMenuExtras(input)
-        case "open", "select": return try actOnMenuExtra(input, operation: operation)
+        case "open", "select":
+            // Opening the menu starts menu tracking, which takes the user's keyboard and pointer input:
+            // the user's foreground policy decides. The attached_menu route presses without opening.
+            if (input["route"] as? String ?? "open_menu") == "open_menu" {
+                try ForegroundPolicy.shared.authorizeForegroundInput("status-item menu \(operation)")
+            }
+            return try actOnMenuExtra(input, operation: operation)
         default: try fail("unknown_operation", "menu extras operation must be list, open or select")
         }
     }

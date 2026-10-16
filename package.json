@@ -24,7 +24,9 @@
     "e2e:blockers": "bun e2e/blockers.ts",
     "e2e:transfers": "bun build e2e/transfers.ts --target node --outfile build/transfers-e2e.mjs --external playwright-core --external ws && node build/transfers-e2e.mjs",
     "e2e:permissions": "bun e2e/permissions.ts",
-    "e2e:topology": "bun e2e/topology.ts"
+    "e2e:topology": "bun e2e/topology.ts",
+    "e2e:lease-video": "bun e2e/lease-video.ts",
+    "e2e:universal": "bun e2e/universal.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/client": "^2.3.1",

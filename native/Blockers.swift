@@ -357,6 +357,8 @@ extension Worker {
                 guard let element = axList(window.pid).first(where: { blockerFrame($0).map { blockerSameFrame($0, window.bounds) } ?? false }) else { continue }
                 let subrole = blockerText(element, kAXSubroleAttribute)
                 guard blockerRead(element, "AXModal") as? Bool == true || [kAXDialogSubrole, kAXSystemDialogSubrole].contains(subrole) else { continue }
+                // System-attached overlays (sharing indicator, Siri orb dialog) are no one's modal.
+                guard !isSharingIndicator(element) else { continue }
                 result.append(report(window, element: element, kind: "other_process_modal", protected: false, scope: "visual"))
             }
         }
