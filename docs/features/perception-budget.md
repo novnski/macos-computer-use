@@ -157,9 +157,11 @@ before it acts. This feature bounds all three without weakening the paired-read 
     `macos-computer-use-gateway`) images are saved as files and the result carries the path,
     MIME type, byte size and pixel size instead. Clients that render images (Claude Code, Codex
     with structuredContent off) keep inline images.
-53. **The gateway hides the outer client.** Its servers see only the gateway's client name, so
-    the gateway gets a fixed choice: `structuredContent` kept (scripts can read it), images as
-    files. Setting either variable in the gateway's environment overrides it.
+53. **The gateway hides the outer client.** The gateway names each session's client
+    `<outer client> via macos-computer-use-gateway`, so the outer client decides: Codex behind
+    it is single-form, and images become files unless the outer client renders them (Claude
+    Code, Codex). An unknown outer client (Executor's) keeps both forms and gets files. Setting
+    either variable in the gateway's environment overrides it.
 54. **Image files leak or pile up.** Files live in a per-session directory under the gateway
     directory (mode 0700, files 0600, created exclusively). They are removed when the session's
     server exits, files older than 30 minutes are removed on each write, and directories of
@@ -354,7 +356,7 @@ The server therefore shapes results by the `clientInfo.name` of the MCP `initial
 | --- | --- | --- |
 | Codex (`codex-mcp-client`) | dropped: one copy, as `content` with its images | inline |
 | Claude Code (`claude-code`) and any other client | kept | inline |
-| This repository's gateway (`macos-computer-use-gateway`, Executor's route) | kept | saved as files |
+| Through this repository's gateway (`<outer> via macos-computer-use-gateway`) | as for the outer client | inline for Claude Code and Codex; saved as files for any other outer client (Executor) |
 
 `tools/list` comes after `initialize`, so once the client confirms initialization the server
 clears the registered tools' output schemas for a single-form client (the SDK reads them live;
@@ -370,9 +372,10 @@ gateway's environment for every Executor session:
 | `MACOS_COMPUTER_USE_STRUCTURED_CONTENT` | `auto`, `on` (both forms), `off` (content only, no output schemas) | `auto` |
 | `MACOS_COMPUTER_USE_IMAGE_OUTPUT` | `auto`, `inline`, `file` | `auto` |
 
-The gateway cannot see which client is behind it, so it gets a fixed choice: both forms (scripts
-can read `structuredContent`; return `data.content` or `data.structuredContent`, not `data`) and
-image files. An image file result replaces the image block with
+The gateway passes the outer client's name on, so a session behind it is shaped for that client.
+Executor's scripts get both forms (they can read `structuredContent`; return `data.content` or
+`data.structuredContent`, not `data`) and image files. An image file result replaces the image
+block with
 
 ```json
 {"imageFile":{"path":"<gateway dir>/images/<session>/image-….png","mimeType":"image/png","bytes":175445,"width":1078,"height":1066,"expiresInSeconds":1800}}
