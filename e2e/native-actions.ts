@@ -20,6 +20,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { signForTests } from "./sign.js";
 import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -60,7 +61,7 @@ execFileSync(
   ],
   { cwd: root, stdio: "pipe" },
 );
-execFileSync("codesign", ["--force", "--sign", "-", fixtureApp]);
+signForTests(fixtureApp);
 
 type Element = {
   elementId: string;
