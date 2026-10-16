@@ -12,6 +12,7 @@ export const windowOperations = [
   "get",
   "set_frame",
   "move_to_display",
+  "move_to_agent_display",
   "minimize",
   "unminimize",
   "enter_full_screen",
@@ -22,8 +23,8 @@ export const windowOperations = [
 export type WindowOperation = (typeof windowOperations)[number];
 export type WindowTarget = { windowId?: number };
 
-export const topologyDocumentation = `Desktop topology: await cua.getLayout({emit?, limit?}) returns displays (global top-left points, visible frames, scale, arrangement), Spaces per display, all apps' windows (front to back, display and Space membership) and where the user works (frontmost app, focused window, pointer display). Window titles need Screen Recording.
-App window methods (Accessibility, background, never activate the app or move the pointer): getWindows(), setWindowFrame({x?,y?,width?,height?}, {windowId?}), moveWindowToDisplay(displayId, {windowId?}), minimizeWindow(), unminimizeWindow(), enterFullScreen(), exitFullScreen(), raiseWindow(), closeWindow() (AX close button only). Each returns the read-back frame; apps may constrain sizes (matched:false). Pass {windowId} when the app has several windows. Read state again before further input.`;
+export const topologyDocumentation = `Desktop topology: await cua.getLayout({emit?, limit?}) returns displays (global top-left points, visible frames, scale, arrangement), Spaces per display, all apps' windows (front to back, display and Space membership) and where the user works (frontmost app, focused window, pointer display), plus userFocusDisplay and agentDisplay: windows the agent opens go to the agent display (cua.computer.launch_app and getApp place new windows there). Window titles need Screen Recording.
+App window methods (Accessibility, background, never activate the app or move the pointer): getWindows(), setWindowFrame({x?,y?,width?,height?}, {windowId?}), moveWindowToDisplay(displayId, {windowId?}), moveWindowToAgentDisplay({windowId?}) (a display other than the user's focus display), minimizeWindow(), unminimizeWindow(), enterFullScreen(), exitFullScreen(), raiseWindow(), closeWindow() (AX close button only). Each returns the read-back frame; apps may constrain sizes (matched:false). Pass {windowId} when the app has several windows. Read state again before further input.`;
 
 function rect(value: unknown): string {
   const r = value as Rect | null | undefined;
@@ -52,6 +53,10 @@ export function formatLayout(layout: Record<string, unknown>): string {
     lines.push(
       `  [${w.windowId}] ${w.owner}${typeof w.title === "string" && w.title ? ` "${w.title.slice(0, 80)}"` : ""} ${rect(w.bounds)} display ${w.displayId ?? "none"} z ${w.zIndex}`,
     );
+  const placement = (layout.placement ?? {}) as Record<string, unknown>;
+  lines.push(
+    `Placement: user focus display ${layout.userFocusDisplay ?? "unknown"} (${placement.userFocusSource ?? "?"}); agent display ${layout.agentDisplay ?? "none"} (${placement.reason ?? "?"})`,
+  );
   const count = layout.windowCount as Record<string, number> | undefined;
   lines.push(
     `${count?.returned ?? windows.length} of ${count?.total ?? windows.length} windows returned (${count?.onScreen ?? visible.length} on screen)${layout.truncated ? ", truncated" : ""}${layout.titlesAvailable ? "" : "; titles need Screen Recording"}.`,

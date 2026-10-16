@@ -98,6 +98,7 @@ final class Worker {
     func endSession() {
         captures.stopAll(); feedback.endTurn(session: sessionID)
         snapshots.removeAll(); stableIDs.removeAll(); interventions.release(owner: sessionID)
+        Placement.stop(session: sessionID)
     }
     func dispose() { endSession(); feedback.unregisterStop(sessionID) }
     let maxAge: TimeInterval = 60
@@ -931,10 +932,13 @@ final class Worker {
                stopped.contains(where: { ($0["bundleId"] as? String) == bundleId && (($0["sessions"] as? [String]) ?? []).contains(sessionID) }) {
                 try fail("app_stopped_by_user", "The user stopped this app in the current task; no app was launched")
             }
+            let bundleId = Bundle(url: url)?.bundleIdentifier
+            let wasRunning = NSWorkspace.shared.runningApplications.contains { $0.bundleURL?.standardizedFileURL == url.standardizedFileURL || (bundleId != nil && $0.bundleIdentifier == bundleId) }
             let app = try NSWorkspace.shared.launchApplication(at: url, options: [.withoutActivation], configuration: [:])
             try feedback.begin(app: app.localizedName ?? identity, operation: "starting", session: sessionID, pid: app.processIdentifier)
             defer { feedback.finish() }
-            return ["status": "dispatched", "app": appJSON(app)]
+            // Placement.swift: new windows go to the agent display, never the user's focus display.
+            return ["status": "dispatched", "app": appJSON(app), "placement": startPlacement(app, fresh: !wasRunning, input: input)]
         default: try fail("unknown_method", "Unknown native method")
         }
     }

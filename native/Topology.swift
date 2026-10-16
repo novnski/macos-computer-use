@@ -13,7 +13,7 @@ struct TopologyWindow {
 /// Desktop topology reads and background window operations through Accessibility.
 /// Failure modes and the contract: docs/features/topology.md.
 extension Worker {
-    static let windowOperations: Set<String> = ["get", "set_frame", "move_to_display", "minimize", "unminimize",
+    static let windowOperations: Set<String> = ["get", "set_frame", "move_to_display", "move_to_agent_display", "minimize", "unminimize",
                                                 "enter_full_screen", "exit_full_screen", "raise", "close"]
 
     // MARK: Displays
@@ -181,12 +181,17 @@ extension Worker {
             displays[index]["currentSpaceId"] = entry["currentSpaceId"]
             displays[index]["currentSpaceFullScreen"] = entry["currentSpaceFullScreen"]
         }
+        let decision = placementDecision()
+        var placement = decision.json
+        placement["watches"] = placementStatus()
         return [
             "observedAt": ISO8601DateFormatter().string(from: Date()), "coordinateSpace": "global points, top-left origin of the main display",
             "displays": displays, "spaces": spaces, "windows": windows,
             "windowCount": ["total": all.count, "onScreen": visible.count, "returned": windows.count],
             "truncated": all.count > windows.count, "titlesAvailable": CGPreflightScreenCaptureAccess(),
             "user": topologyUser(all, owners: owners, zIndex: zIndex), "privateApis": TopologyPrivate.status,
+            "userFocusDisplay": decision.focusDisplay.map { Int($0) as Any } ?? NSNull(),
+            "agentDisplay": decision.agentDisplay.map { Int($0) as Any } ?? NSNull(), "placement": placement,
         ]
     }
     /// Where the user is working: the frontmost app, its focused window, and the pointer display.
@@ -362,6 +367,25 @@ extension Worker {
             return !overlap.isNull && overlap.width >= min(100, rect.width) && overlap.height >= min(20, rect.height)
         }
     }
+    /// The frame on another display that keeps the window's relative position within the free
+    /// space of the visible frame; shrinks a resizable window that does not fit.
+    func topologyDisplayTarget(_ current: CGRect, _ destination: CGDirectDisplayID, resizable: Bool) -> (frame: CGRect, clamped: Bool, source: CGDirectDisplayID) {
+        let sourceId = topologyDisplay(for: current, in: topologyOwnerDisplays()) ?? CGMainDisplayID()
+        let source = topologyVisibleFrame(sourceId) ?? CGDisplayBounds(sourceId)
+        let visible = topologyVisibleFrame(destination) ?? CGDisplayBounds(destination)
+        var size = current.size
+        var clamped = false
+        if size.width > visible.width || size.height > visible.height {
+            if resizable { size = CGSize(width: min(size.width, visible.width), height: min(size.height, visible.height)) }
+            else { clamped = true }
+        }
+        func fraction(_ offset: CGFloat, _ free: CGFloat) -> CGFloat { free > 0 ? min(max(offset / free, 0), 1) : 0 }
+        let fx = fraction(current.minX - source.minX, source.width - current.width)
+        let fy = fraction(current.minY - source.minY, source.height - current.height)
+        let frame = CGRect(x: visible.minX + fx * max(0, visible.width - size.width),
+                           y: visible.minY + fy * max(0, visible.height - size.height), width: size.width, height: size.height)
+        return (frame, clamped, sourceId)
+    }
     /// Size first, then position, then size again: a window near a display edge can be limited
     /// by the first resize, and AppKit re-applies its constraints after the move.
     func topologyApply(_ element: AXUIElement, _ target: CGRect, size: Bool, move: Bool, check: () throws -> Void, wrote: inout Bool) throws {
@@ -429,7 +453,7 @@ extension Worker {
             }
             do {
                 switch operation {
-                case "set_frame", "move_to_display":
+                case "set_frame", "move_to_display", "move_to_agent_display":
                     if minimized { try fail("window_minimized", "The window is minimized. Unminimize it first; nothing was changed.") }
                     if fullScreen { try fail("window_full_screen", "The window is in full screen. Exit full screen first; nothing was changed.") }
                     guard let current = frame(element) else { try fail("window_frame_unavailable", "The window does not report a frame") }
@@ -443,28 +467,30 @@ extension Worker {
                         guard target.width >= 1, target.height >= 1 else { try fail("invalid_frame", "width and height must be at least 1 point") }
                         result["requested"] = ["x": input["x"] ?? NSNull(), "y": input["y"] ?? NSNull(), "width": input["width"] ?? NSNull(), "height": input["height"] ?? NSNull()]
                     } else {
-                        guard let displayId = input["displayId"] as? Int,
+                        var displayId = input["displayId"] as? Int
+                        if operation == "move_to_agent_display" {
+                            let decision = placementDecision(agentPids: [pid])
+                            result["placement"] = decision.json
+                            guard let agent = decision.agentDisplay else {
+                                try fail("no_agent_display", "There is no display other than the user's focus display (\(decision.reason)); the window stays where it is.")
+                            }
+                            displayId = Int(agent)
+                        }
+                        guard let displayId = displayId,
                               let destination = topologyOwnerDisplays().first(where: { Int($0.id) == displayId }) else {
                             try fail("display_not_found", "Pass an active, non-mirrored displayId from desktop_layout")
                         }
-                        let owners = topologyOwnerDisplays()
-                        let sourceId = topologyDisplay(for: current, in: owners) ?? CGMainDisplayID()
-                        let source = topologyVisibleFrame(sourceId) ?? CGDisplayBounds(sourceId)
-                        let visible = topologyVisibleFrame(destination.id) ?? destination.bounds
-                        var size = current.size
-                        if size.width > visible.width || size.height > visible.height {
-                            if before["resizable"] as? Bool == true { size = CGSize(width: min(size.width, visible.width), height: min(size.height, visible.height)) }
-                            else { clamped = true }
-                        }
-                        // Keep the window's relative position within the free space of the visible frame.
-                        func fraction(_ offset: CGFloat, _ free: CGFloat) -> CGFloat { free > 0 ? min(max(offset / free, 0), 1) : 0 }
-                        let fx = fraction(current.minX - source.minX, source.width - current.width)
-                        let fy = fraction(current.minY - source.minY, source.height - current.height)
-                        target = CGRect(x: visible.minX + fx * max(0, visible.width - size.width),
-                                        y: visible.minY + fy * max(0, visible.height - size.height), width: size.width, height: size.height)
-                        result["sourceDisplayId"] = Int(sourceId)
+                        let placed = topologyDisplayTarget(current, destination.id, resizable: before["resizable"] as? Bool == true)
+                        target = placed.frame
+                        clamped = placed.clamped
+                        result["sourceDisplayId"] = Int(placed.source)
                         result["targetDisplayId"] = displayId
                         result["requested"] = rectJSON(target)
+                        if operation == "move_to_agent_display", Int(placed.source) == displayId,
+                           topologyDisplay(for: current, in: topologyOwnerDisplays()) == destination.id {
+                            result["unchanged"] = true; result["settled"] = true; result["matched"] = true; result["onTargetDisplay"] = true
+                            break
+                        }
                     }
                     let sizeChange = abs(target.width - current.width) > 0.5 || abs(target.height - current.height) > 0.5
                     let moveChange = abs(target.minX - current.minX) > 0.5 || abs(target.minY - current.minY) > 0.5
@@ -483,7 +509,7 @@ extension Worker {
                         if operation == "set_frame" { wanted = wanted.filter { input[$0.key] != nil } }
                         let actual: [String: Double] = ["x": Double(after.minX), "y": Double(after.minY), "width": Double(after.width), "height": Double(after.height)]
                         result["matched"] = wanted.allSatisfy { abs((actual[$0.key] ?? 0) - $0.value) <= 1 }
-                        if operation == "move_to_display" {
+                        if operation != "set_frame" {
                             result["onTargetDisplay"] = topologyDisplay(for: after, in: topologyOwnerDisplays()).map { Int($0) } == result["targetDisplayId"] as? Int
                         }
                     } else { result["matched"] = false }
@@ -561,7 +587,7 @@ extension Worker {
                 let refreshed = topologyWindows(pid).first { $0.windowId != nil && $0.windowId == window.windowId } ?? window
                 let after = topologyWindowJSON(refreshed)
                 result["after"] = after
-                if ["set_frame", "move_to_display"].contains(operation), after["onScreen"] as? Bool == false {
+                if ["set_frame", "move_to_display", "move_to_agent_display"].contains(operation), after["onScreen"] as? Bool == false {
                     result["hiddenSpace"] = true
                     result["warning"] = "The window is now on a Space that is not shown (for example on a display showing a full-screen app). It stays reachable in this session; move it back or let the user switch Spaces."
                 }

@@ -418,6 +418,9 @@ export class NativeApp {
   ) {
     return this.window("set_frame", frame, target);
   }
+  moveWindowToAgentDisplay(target: WindowTarget = {}) {
+    return this.window("move_to_agent_display", {}, target);
+  }
   moveWindowToDisplay(displayId: number, target: WindowTarget = {}) {
     return this.window("move_to_display", { displayId }, target);
   }

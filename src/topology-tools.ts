@@ -39,7 +39,7 @@ export function registerTopologyTools(
     {
       title: "Arrange one app window",
       description:
-        "Read or change one window of a target app through Accessibility, in the background: get, set_frame (any of x/y/width/height in global points), move_to_display (keeps relative position, clamps into the visible frame), minimize, unminimize, enter_full_screen, exit_full_screen, raise (within its app, no activation), close (AX close button; only when the user asked). Returns the read-back frame; apps may constrain it (matched:false). Mutations invalidate observations; never replay after an error or timeout.",
+        "Read or change one window of a target app through Accessibility, in the background: get, set_frame (any of x/y/width/height in global points), move_to_display (keeps relative position, clamps into the visible frame), move_to_agent_display (to a display other than the user's focus display; fails with no_agent_display on one display), minimize, unminimize, enter_full_screen, exit_full_screen, raise (within its app, no activation), close (AX close button; only when the user asked). Returns the read-back frame; apps may constrain it (matched:false). Mutations invalidate observations; never replay after an error or timeout.",
       inputSchema: z
         .object({
           app: shared.app,

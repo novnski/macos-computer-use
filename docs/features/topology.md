@@ -72,7 +72,9 @@ background, without activating the app or moving the pointer.
 14. macOS or the app activates the target during the operation. Detect the frontmost
     change and report `frontmost.changed`; never silently activate another app.
 15. Moving to a display that currently shows a full-screen Space: the window lands on
-    that display's desktop Space and is not visible. Report `onScreen`/`spaces`.
+    that display's desktop Space and is not visible, and leaves `kAXWindows`. Report
+    `hiddenSpace` with a warning; the session keeps the resolved AX element (`match:
+    "retained"`) so it can move the window back.
 16. Moving to a display: unknown display `display_not_found`. A window larger than the
     target visible frame shrinks when resizable; otherwise it is pinned to the visible
     origin and `clamped` is reported.
@@ -83,6 +85,47 @@ background, without activating the app or moving the pointer.
 19. A worker timeout during a transition has an unknown outcome; never replay.
 20. AX writes go only to the target window element; no CG events, so the hardware
     pointer and other apps' windows stay unchanged (E2E compares both).
+21. The user's input reaches the target while a window operation is pending: refused
+    before any write; `get` is an explicit window-state read that re-authorizes window
+    operations (never an older observation's element input).
+
+### Smart placement (written before implementation)
+
+The user works on the *focus display*: the display holding the frontmost app's focused
+window, else the display under the hardware pointer, else the main display. Agent windows
+go to an *agent display*: any other display, preferring the least visible user activity.
+
+1. One display: there is no agent display. Windows stay where they open; nothing is
+   activated or moved (`placement.reason: "single_display"`).
+2. The focus display cannot be determined (no frontmost app, no AX, pointer between
+   displays): fall back to the pointer display, then the main display, and say which.
+3. Several candidates: score visible user activity (pointer present, a full-screen
+   Space shown, share of the visible frame covered by on-screen user windows); agent
+   apps of this session do not count as user activity. Ties are deterministic.
+4. The only candidate shows a full-screen Space (for example the user's video): the
+   window lands on that display's hidden desktop Space. It does not switch Spaces and is
+   reported (`hiddenSpace: true`); it is still captured and reachable in this session.
+5. Never move a user window. `desktop_start_app` moves only windows that appear after
+   it launched the app: every window of a fresh launch, only new windows of an app that
+   was already running. Only standard windows and dialogs move; panels, sheets,
+   minimized and full-screen windows do not.
+6. A window can appear before the AX observer is registered (AX not ready right after
+   launch). A bounded CG scan backs up `kAXWindowCreatedNotification`.
+7. The app repositions a new window after creation (state restoration). Verify after a
+   short settle and re-apply at most once; report what happened.
+8. The user is touching the app, the operator paused, or the app was stopped: do not
+   move; retry only while quiet and within a deadline, then record it as skipped.
+   Per-app Stop and session end stop the watcher and release its observer and tap.
+9. Another native action holds the host lock: defer the move, never interleave.
+10. The app activates itself on launch (R6): not prevented by placement; detected and
+    reported in the watcher status (`activatedItself`).
+11. The focus display changes while the app opens windows: decide per window, keeping
+    the app's previous agent display while it is still not the focus display.
+12. `move_to_agent_display` with no agent display: `no_agent_display`; already there:
+    `unchanged`. Placement decisions are exposed in `desktop_layout` (`userFocusDisplay`,
+    `agentDisplay`, `placement`) so the agent can explain them.
+13. A later private virtual display (Agent Desk) can be plugged in as the preferred
+    agent display; it is used only when present, active and not the focus display.
 
 ## Contract
 

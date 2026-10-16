@@ -198,11 +198,17 @@ server.registerTool(
   },
 );
 
+const startPlacement = z
+  .enum(["agent_display", "none"])
+  .default("agent_display")
+  .describe(
+    "agent_display moves each new window to a display other than the user's focus display; none leaves windows where they open.",
+  );
 for (const [name, method, description] of [
   [
     "desktop_start_app",
     "start_app",
-    "Launch an installed app by bundle ID or absolute path without requesting foreground activation.",
+    "Launch an installed app by bundle ID or absolute path without requesting foreground activation. With several displays, the app's new windows move to the agent display (not the user's focus display; see desktop_layout); placement 'none' keeps them where they open.",
   ],
   [
     "desktop_activate_app",
@@ -215,7 +221,10 @@ for (const [name, method, description] of [
     {
       title: name,
       description,
-      inputSchema: z.object({ app }),
+      inputSchema: z.object({
+        app,
+        ...(method === "start_app" ? { placement: startPlacement } : {}),
+      }),
       outputSchema,
       annotations: mutation,
     },
