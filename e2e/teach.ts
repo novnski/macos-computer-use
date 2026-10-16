@@ -90,7 +90,7 @@ async function closeLeftovers() {
   }
 }
 const run = async (name: string, body: () => Promise<unknown>) => {
-  await run(name, body);
+  await h.run(name, body);
   if (h.cases.at(-1)?.status === "failed") await closeLeftovers();
 };
 

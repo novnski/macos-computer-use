@@ -11,6 +11,7 @@ import ApplicationServices
 //   frame <pid> <identifier>         print the element's frame
 //   windows <pid>                    print the app's on-screen windows (CGWindowList)
 //   axwindows <pid>                  print the app's AX windows with titles and frames
+//   flags <pid> <ms>                 post Ctrl presses to the app for that long (the user is active)
 //   frontmost                        print the frontmost app's pid
 
 func json(_ value: Any) -> Never {
@@ -114,6 +115,23 @@ case "press":
     json(result)
 case "click":
     json(click(pid_t(args[2]) ?? 0, CGPoint(x: Double(args[3]) ?? 0, y: Double(args[4]) ?? 0)))
+case "flags":
+    // Ctrl presses posted to the app for a while, as e2e/ExternalInput.swift does: the user is
+    // using the app. Modifier-only events change no app state.
+    let pid = pid_t(args[2]) ?? 0
+    let end = Date().addingTimeInterval((Double(args[3]) ?? 2000) / 1000)
+    var posted = 0
+    while Date() < end {
+        for down in [true, false] {
+            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 59, keyDown: down) else { continue }
+            event.type = .flagsChanged
+            event.flags = down ? .maskControl : []
+            event.postToPid(pid)
+            posted += 1
+            usleep(50_000)
+        }
+    }
+    json(["posted": posted])
 case "type":
     let pid = pid_t(args[2]) ?? 0
     guard let item = find(pid, args[3]) else { json(["typed": false, "reason": "not found"]) }

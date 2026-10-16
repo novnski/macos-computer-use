@@ -343,6 +343,41 @@ nodeRepl.write(JSON.stringify({result: {saved, secureError}}));`,
   await h.layout("normal");
 
   await h.run(
+    "stops as interrupted when the user is using the app",
+    async () => {
+      await h.reset();
+      const before = (await h.readState()).events.length;
+      const user = Bun.spawn(
+        [resolve(h.dir, "input"), "flags", String(fixturePid), "4000"],
+        { stdout: "pipe" },
+      );
+      await Bun.sleep(400);
+      const report = await replay("interrupted", {
+        name: "Too Early",
+        city: "Busy",
+      });
+      await user.exited;
+      assert.equal(
+        report.status,
+        "interrupted",
+        JSON.stringify(report).slice(0, 1500),
+      );
+      assert.match(
+        report.code,
+        /user_interaction_active|user_intervention_requires_observation/,
+      );
+      assert.equal(report.stoppedAt.id, 1);
+      assert.equal(report.completedSteps, 0);
+      assert.equal((await h.readState()).values.name, "", "nothing was sent");
+      assert.ok(
+        !(await eventsSince(before)).some((event) => event.name === "saved"),
+      );
+      await Bun.sleep(900);
+      return { code: report.code, handoff: report.handoff };
+    },
+  );
+
+  await h.run(
     "records direct tool calls; keepValues:false requires parameters",
     async () => {
       await h.reset();
