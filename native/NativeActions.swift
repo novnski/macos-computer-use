@@ -321,17 +321,27 @@ extension Worker {
         let frontBefore = NSWorkspace.shared.frontmostApplication?.processIdentifier
         snapshots = snapshots.filter { $0.value.pid != pid }
         var report: [String: Any] = ["app": appJSON(app), "forced": force]
+        func checkQuit() throws {
+            try feedback.check()
+            if isCancelled() { try fail("cancelled", "The client disconnected; nothing was sent") }
+        }
         if force {
+            try checkQuit()
             guard app.forceTerminate() else { try fail("quit_refused", "macOS refused to force-quit the app") }
             report["method"] = "force_terminate"
         } else {
-            switch try menuShortcut(["cmd", "q"], pid: pid) {
-            case .pressed(let path): report["method"] = "menu"; report["menuPath"] = path
-            default:
+            // The app's own Quit (⌘Q) menu item. An app that exits inside the AX request never
+            // answers it, so no reply within the short timeout still counts as dispatched.
+            if let (item, path) = findMenuItem(["cmd", "q"], pid: pid), attribute(item, kAXEnabledAttribute) as? Bool != false {
+                AXUIElementSetMessagingTimeout(item, 0.5)
+                try checkQuit()
+                let code = AXUIElementPerformAction(item, kAXPressAction as CFString)
+                if ![.success, .cannotComplete, .invalidUIElement].contains(code) { try axCheck(code, "Quit menu command") }
+                report["method"] = "menu"; report["menuPath"] = path; report["axResult"] = Int(code.rawValue)
+            } else {
                 guard app.terminate() else { try fail("quit_refused", "The app has no enabled Quit command and macOS did not deliver a quit request. Nothing else was tried.") }
                 report["method"] = "terminate_request"
             }
-            _ = takeMenuRoute()
         }
         let started = Date()
         var blockedSince: Date?

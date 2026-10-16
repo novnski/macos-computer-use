@@ -185,11 +185,19 @@ function domainState(): Record<string, unknown> {
 }
 const journals = () =>
   existsSync(journalDir)
-    ? readdirSync(journalDir).filter((name) => name.startsWith(`${domain}-`))
+    ? readdirSync(journalDir).filter(
+        (name) => name.startsWith(`${domain}-`) && name.endsWith(".json"),
+      )
     : [];
+/** Removes the fixture's own preference domain (absent is fine). */
+function deleteFixtureDomain() {
+  try {
+    execFileSync("defaults", ["delete", domain], { stdio: "ignore" });
+  } catch {}
+}
 /** The user's settings for this fixture: everything on, one integer, one key absent. */
 function writeFixturePreferences() {
-  execFileSync("defaults", ["delete", domain], { stdio: "ignore" });
+  deleteFixtureDomain();
   for (const key of watchedKeys.filter(
     (key) =>
       key !== "NSAutomaticPeriodSubstitutionEnabled" &&
@@ -384,6 +392,9 @@ try {
             const found = classify(value);
             const changed = value !== probeText;
             const after = domainState();
+            const context = s.events.find(
+              (event) => event.kind === "insert_context",
+            );
             const row = {
               field,
               route,
@@ -393,6 +404,11 @@ try {
               value,
               ...found,
               typing: reply.data?.typing ?? reply.error?.details?.typing,
+              appSawDuringInsert: context && {
+                viewFlags: context.viewFlags,
+                freshViewFlags: context.freshViewFlags,
+                spellChecker: context.spellChecker,
+              },
               suspension:
                 reply.data?.substitutions ??
                 reply.error?.details?.substitutions,
@@ -1168,7 +1184,7 @@ try {
   await rm(socketDir, { recursive: true, force: true }).catch(() => undefined);
   // The fixture's own preference domain only.
   const leftover = journals();
-  execFileSync("defaults", ["delete", domain], { stdio: "ignore" });
+  deleteFixtureDomain();
   const counts = {
     passed: checks.filter((item) => item.ok).length,
     failed: checks.filter((item) => !item.ok).length,

@@ -231,6 +231,11 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
         return .terminateLater
     }
     func textView(_ textView: NSTextView, shouldChangeTextIn affectedCharRange: NSRange, replacementString: String?) -> Bool {
+        // What the app sees while the insert runs (a suspension is held only during it).
+        record("insert_context", ["view": textView === followView ? "follow" : "explicit", "viewFlags": flags(textView),
+                                  "freshViewFlags": flags(NSTextView(frame: NSRect(x: 0, y: 0, width: 10, height: 10))),
+                                  "spellChecker": ["quote": NSSpellChecker.isAutomaticQuoteSubstitutionEnabled, "dash": NSSpellChecker.isAutomaticDashSubstitutionEnabled,
+                                                   "replacement": NSSpellChecker.isAutomaticTextReplacementEnabled, "spelling": NSSpellChecker.isAutomaticSpellingCorrectionEnabled]])
         if stallNextInsertMs > 0 {
             let ms = stallNextInsertMs
             stallNextInsertMs = 0
