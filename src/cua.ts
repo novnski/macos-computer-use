@@ -20,6 +20,10 @@ import {
   nativeActionsDocumentation,
   type TypeTextOptions,
 } from "./native-actions.js";
+import {
+  createStructuredActions,
+  structuredActionsDocumentation,
+} from "./structured-actions.js";
 import { createSystemUI, systemUIDocumentation } from "./system-ui.js";
 import {
   getLayout,
@@ -171,7 +175,8 @@ ${systemUIDocumentation}
 ${waitDocumentation}
 ${leaseVideoDocumentation}
 ${nativeActionsDocumentation}
-${activityDocumentation}`;
+${activityDocumentation}
+${structuredActionsDocumentation}`;
 
 export class NativeApp {
   private observed?: Observation;
@@ -1122,6 +1127,7 @@ export function createCua(native: NativeCall, emit: Emit, scope?: CellScope) {
     getLayout: (options: { emit?: boolean; limit?: number } = {}) =>
       getLayout(native, emit, options),
     systemUI: createSystemUI(native, emit),
+    ...createStructuredActions(native, emit),
     async waitFor(
       conditions: WaitCondition | WaitCondition[],
       options: WaitOptions & { app?: string } = {},

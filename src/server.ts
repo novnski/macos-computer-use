@@ -39,6 +39,7 @@ import {
 } from "./perception.js";
 import { CuaRepl } from "./repl.js";
 import { trackResultShape } from "./result-shape.js";
+import { registerStructuredActionTools } from "./structured-actions.js";
 import { registerSystemUITools } from "./system-ui.js";
 import { registerTopologyTools } from "./topology-tools.js";
 import { registerWaitTool } from "./waits.js";
@@ -279,6 +280,7 @@ registerBlockersTool(server, invoke, {
   annotations: readOnly,
 });
 registerWaitTool(server, worker);
+registerStructuredActionTools(server, worker, outputSchema);
 
 for (const [name, method, description] of [
   [

@@ -53,6 +53,9 @@ const ungated = new Set([
   "focus_guard",
   "wait_cancel",
   "consent",
+  "shortcuts",
+  "app_actions",
+  "structured_cancel",
 ]);
 const decisions = ["allow_once", "allow_session", "deny"] as const;
 
