@@ -423,6 +423,8 @@ fileprivate final class Condition {
 fileprivate final class SettleStream: NSObject, SCStreamOutput, SCStreamDelegate {
     struct State {
         var frames = 0, changes = 0, idles = 0, others = 0
+        /// Complete frames whose pixels did not change, and dirty-rect metadata seen on complete frames.
+        var unchangedCompletes = 0, dirtyNil = 0, dirtyEmpty = 0, dirtyNonEmpty = 0
         var firstFrameAt: Date?
         var lastChangeAt: Date?
         var lastStatus = "none"
@@ -432,6 +434,7 @@ fileprivate final class SettleStream: NSObject, SCStreamOutput, SCStreamDelegate
     private var current = State()
     private var stream: SCStream?
     private var abandoned = false
+    private var lastHash: UInt64?
     private weak var waiter: Waiter?
     let windowId: Int
     private(set) var startedAt = Date()
@@ -456,6 +459,7 @@ fileprivate final class SettleStream: NSObject, SCStreamOutput, SCStreamDelegate
                 configuration.height = max(2, Int(window.frame.height * scale))
                 configuration.minimumFrameInterval = CMTime(value: 1, timescale: 30)
                 configuration.queueDepth = 3
+                configuration.pixelFormat = kCVPixelFormatType_32BGRA
                 configuration.showsCursor = false
                 configuration.capturesAudio = false
                 let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
@@ -507,7 +511,14 @@ fileprivate final class SettleStream: NSObject, SCStreamOutput, SCStreamDelegate
         case .complete, .started:
             name = status == .started ? "started" : "complete"
             let dirty = info[.dirtyRects] as? [Any]
-            if dirty == nil || dirty?.isEmpty == false || current.firstFrameAt == nil { current.changes += 1; current.lastChangeAt = now }
+            if dirty == nil { current.dirtyNil += 1 } else if dirty!.isEmpty { current.dirtyEmpty += 1 } else { current.dirtyNonEmpty += 1 }
+            // ScreenCaptureKit marked every frame of a static background window complete with dirty
+            // rects on macOS 27 (artifacts/waits-1792155233563), so compare the pixels themselves
+            // (hashed in memory, never stored); dirty rects decide only when no image is attached.
+            let changed: Bool
+            if let hash = SettleStream.hash(sampleBuffer) { changed = hash != lastHash; lastHash = hash }
+            else { changed = dirty == nil || dirty?.isEmpty == false }
+            if changed || current.firstFrameAt == nil { current.changes += 1; current.lastChangeAt = now } else { current.unchangedCompletes += 1 }
         case .idle: name = "idle"; current.idles += 1
         case .blank: name = "blank"; current.others += 1
         case .suspended: name = "suspended"; current.others += 1
@@ -522,6 +533,21 @@ fileprivate final class SettleStream: NSObject, SCStreamOutput, SCStreamDelegate
         current.lastStatus = name
         lock.unlock()
         if wake { waiter?.notify("frame") }
+    }
+    /// FNV-1a over the visible bytes of each row of the (quarter-resolution) BGRA frame.
+    static func hash(_ buffer: CMSampleBuffer) -> UInt64? {
+        guard let pixels = CMSampleBufferGetImageBuffer(buffer), !CVPixelBufferIsPlanar(pixels) else { return nil }
+        CVPixelBufferLockBaseAddress(pixels, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pixels, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(pixels) else { return nil }
+        let rowBytes = CVPixelBufferGetBytesPerRow(pixels)
+        let words = min(rowBytes, CVPixelBufferGetWidth(pixels) * 4) / 8
+        var value: UInt64 = 0xcbf29ce484222325
+        for row in 0..<CVPixelBufferGetHeight(pixels) {
+            let line = base.advanced(by: row * rowBytes).assumingMemoryBound(to: UInt64.self)
+            for index in 0..<words { value = (value ^ line[index]) &* 0x100000001b3 }
+        }
+        return value
     }
     func stream(_ stream: SCStream, didStopWithError error: Error) {
         lock.lock(); current.stopError = (error as NSError).localizedDescription; lock.unlock()
@@ -751,7 +777,7 @@ final class Waiter {
     private func timeoutFailure() -> Failure {
         let summary = conditions.map { condition -> String in
             var text = "[\(condition.index)] \(condition.kind)\(condition.state.isEmpty ? "" : " \(condition.state)"): \(condition.holds ? "held" : "not met")"
-            let keys = ["note", "matches", "frames", "changeFrames", "idleFrames", "otherFrames", "lastStatus", "quietForMs", "exists", "stableForMs", "axError", "probeMs"]
+            let keys = ["note", "matches", "frames", "changeFrames", "idleFrames", "unchangedCompleteFrames", "otherFrames", "lastStatus", "quietForMs", "exists", "stableForMs", "axError", "probeMs"]
             let facts = keys.compactMap { key in condition.detail[key].map { "\(key)=\($0)" } }
             if !facts.isEmpty { text += " (\(facts.joined(separator: ", ")))" }
             return text
@@ -1091,7 +1117,9 @@ final class Waiter {
         guard let stream = settle else { return }
         let state = stream.state
         var detail: [String: Any] = ["windowId": stream.windowId, "frames": state.frames, "changeFrames": state.changes,
-            "idleFrames": state.idles, "otherFrames": state.others, "lastStatus": state.lastStatus, "quietMs": Int(condition.quiet * 1000)]
+            "idleFrames": state.idles, "otherFrames": state.others, "unchangedCompleteFrames": state.unchangedCompletes,
+            "dirtyRects": ["missing": state.dirtyNil, "empty": state.dirtyEmpty, "nonEmpty": state.dirtyNonEmpty],
+            "lastStatus": state.lastStatus, "quietMs": Int(condition.quiet * 1000)]
         if let error = state.stopError { throw Failure(code: "visual_settle_unavailable", message: "The settle stream stopped: \(error)") }
         guard let first = state.firstFrameAt else {
             if now.timeIntervalSince(stream.startedAt) >= 3 {

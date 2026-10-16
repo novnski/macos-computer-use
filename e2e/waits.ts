@@ -16,18 +16,22 @@ import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
 const dir = resolve(root, `artifacts/waits-${Date.now()}`);
 await mkdir(dir, { recursive: true });
 const skipVisual = process.argv.includes("--skip-visual");
+// Steps that take focus or open the status menu run only on request (the user may be working).
+const foreground = process.env.DESKTOP_USE_E2E_FOREGROUND === "1";
 // --only=<text> runs only matching cases (for iteration); the outcome is then "partial".
 const only = process.argv.find((item) => item.startsWith("--only="))?.slice(7);
 // A private daemon (short socket path, own launch lock) keeps this suite off the shared worker.
 const socketDir = await mkdtemp(resolve(tmpdir(), "dw-"));
 const env = {
   ...process.env,
-  DESKTOP_USE_APP_PATH: resolve(root, "build/Desktop Use Worker.app"),
+  // One stable staged path keeps a single Screen Recording approval (e2e/test-worker.ts).
+  DESKTOP_USE_APP_PATH: await stageTestWorker(root),
   DESKTOP_USE_SOCKET_PATH: resolve(socketDir, "w.sock"),
   DESKTOP_USE_WORKER_MODE: "daemon",
 } as Record<string, string>;
@@ -194,6 +198,16 @@ async function run(
   }
   try {
     const details = await body();
+    if (details?.skipped) {
+      cases.push({
+        name,
+        status: "skipped",
+        ms: Date.now() - started,
+        details,
+      });
+      console.log(`SKIPPED ${name}: ${details.skipped}`);
+      return;
+    }
     if (details?.blocked) {
       cases.push({
         name,
@@ -252,6 +266,7 @@ const state = resolve(dir, "fixture.json");
 const companionState = resolve(dir, "companion.json");
 let pid = 0;
 let workerPid = 0;
+let frontmostBefore = 0;
 const pids: number[] = [];
 
 /** Issues a delayed fixture change, waits, and records native and client-side latency. */
@@ -296,6 +311,7 @@ try {
   const tools = await main.listTools();
   const permissions = await call(main, "desktop_permissions");
   workerPid = Number(permissions.data.pid);
+  frontmostBefore = Number(permissions.data.frontmostPid);
   cases.push({
     name: "worker and permissions",
     status: permissions.data.accessibility ? "passed" : "blocked",
@@ -863,78 +879,68 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
     return json;
   });
 
-  await run(
-    "background target while another fixture is frontmost",
-    async () => {
-      const companion = await launchFixture(companionState);
+  await run("background target while another app is frontmost", async () => {
+    // Activation is foreground-only: by default the frontmost app is whatever the user has in
+    // front, untouched; DESKTOP_USE_E2E_FOREGROUND=1 puts a companion fixture in front instead.
+    let companion = 0;
+    if (foreground) {
+      companion = await launchFixture(companionState);
       pids.push(companion);
-      // macOS 14 cooperative activation ignores self-activation from a background app; use
-      // the explicit foreground tool on the companion (never on the target).
       const activated = await call(main, "desktop_activate_app", {
         app: String(companion),
       });
       assert.equal(activated.ok, true, JSON.stringify(activated.error));
-      let frontmost = 0;
-      for (let i = 0; i < 40 && frontmost !== companion; i++) {
-        frontmost = Number(
-          (await call(main, "desktop_permissions")).data.frontmostPid,
-        );
-        await Bun.sleep(75);
-      }
-      if (frontmost !== companion) {
-        await command(companionState, "quit", 0);
-        return {
-          blocked:
-            "companion fixture could not become frontmost (another app or system alert kept focus)",
-          frontmost,
-        };
-      }
-      const { row } = await timed(
-        "background valueChanged",
-        ["set_label", "Status: background", 700],
-        "set_label",
-        {
-          app: target(),
-          conditions: condition({
-            kind: "element",
-            state: "valueChanged",
-            match: { identifier: "waits.status" },
-          }),
-        },
-      );
-      const appears = await timed(
-        "background appears",
-        ["add_button", 700],
-        "add_button",
-        {
-          app: target(),
-          conditions: condition({
-            kind: "element",
-            state: "appears",
-            match: { title: "Ready" },
-          }),
-        },
-      );
-      const after = Number(
-        (await call(main, "desktop_permissions")).data.frontmostPid,
-      );
-      const targetState = await readState(state);
-      assert.equal(after, companion, "the wait must not raise the target");
-      assert.equal(
-        targetState.active,
-        false,
-        "target stayed in the background",
-      );
-      await command(state, "remove_button", 0);
-      await command(companionState, "quit", 0);
-      return {
-        valueChanged: row,
-        appears: appears.row,
-        frontmostDuring: frontmost,
-        frontmostAfter: after,
-      };
-    },
-  );
+      await Bun.sleep(300);
+    }
+    const frontmost = Number(
+      (await call(main, "desktop_permissions")).data.frontmostPid,
+    );
+    assert.notEqual(frontmost, pid, "the target must be in the background");
+    if (foreground) assert.equal(frontmost, companion);
+    const { row } = await timed(
+      "background valueChanged",
+      ["set_label", "Status: background", 700],
+      "set_label",
+      {
+        app: target(),
+        conditions: condition({
+          kind: "element",
+          state: "valueChanged",
+          match: { identifier: "waits.status" },
+        }),
+      },
+    );
+    const appears = await timed(
+      "background appears",
+      ["add_button", 700],
+      "add_button",
+      {
+        app: target(),
+        conditions: condition({
+          kind: "element",
+          state: "appears",
+          match: { title: "Ready" },
+        }),
+      },
+    );
+    const after = Number(
+      (await call(main, "desktop_permissions")).data.frontmostPid,
+    );
+    const targetState = await readState(state);
+    assert.notEqual(after, pid, "the wait must not raise the target");
+    assert.equal(targetState.active, false, "target stayed in the background");
+    await command(state, "remove_button", 0);
+    if (foreground) await command(companionState, "quit", 0);
+    return {
+      valueChanged: row,
+      appears: appears.row,
+      frontmost: foreground
+        ? "companion fixture"
+        : "user app, not activated by the test",
+      frontmostPid: frontmost,
+      frontmostAfter: after,
+    };
+  });
 
   await run("turn_ended cancels an in-flight wait", async () => {
     const pending = call(main, "desktop_wait", {
@@ -1024,6 +1030,10 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
   });
 
   await run("operator per-app Stop cancels the wait", async () => {
+    if (!foreground)
+      return {
+        skipped: "opens the status menu; set DESKTOP_USE_E2E_FOREGROUND=1",
+      };
     // End the main session's task first so the Stop applies to the separate client only.
     await call(main, "turn_ended");
     const other = await connect("waits-e2e-stop");
@@ -1060,6 +1070,10 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
   });
 
   await run("operator Pause cancels the wait", async () => {
+    if (!foreground)
+      return {
+        skipped: "opens the status menu; set DESKTOP_USE_E2E_FOREGROUND=1",
+      };
     const other = await connect("waits-e2e-pause");
     try {
       // A target app makes the session active, so the status item (and Pause) is shown.
@@ -1100,6 +1114,15 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
     }
   });
 
+  const finalFront = Number(
+    (await call(main, "desktop_permissions")).data.frontmostPid,
+  );
+  cases.push({
+    name: "frontmost app unchanged by the suite",
+    status: foreground || finalFront === frontmostBefore ? "passed" : "failed",
+    ms: 0,
+    details: { before: frontmostBefore, after: finalFront, foreground },
+  });
   const final = await resourcesClear("final");
   cases.push({
     name: "final resource counts",

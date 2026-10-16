@@ -206,10 +206,6 @@ final class WaitsFixture: NSObject, NSApplicationDelegate {
             record("hang_start")
             usleep(useconds_t((Double(args.first ?? "") ?? 3000) * 1000))
             record("hang_end")
-        case "activate":
-            NSApp.activate(ignoringOtherApps: true)
-            window.makeKeyAndOrderFront(nil)
-            record(name)
         case "quit":
             NSApp.terminate(nil)
         default:
