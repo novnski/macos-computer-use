@@ -6,7 +6,9 @@ runtime, and Chrome extension. It does not use Codex, ChatGPT, or LUNA at runtim
 ## Install
 
 Requires macOS 14.2+, Xcode command-line tools, Bun, Node 22–25, and a local Apple
-Development or Developer ID signing identity.
+Development or Developer ID signing identity. Every binary targets macOS 14.2. It builds
+with Swift 6.0 (the macOS 15.2 SDK) and later; document-structure OCR needs the macOS 26 SDK
+and the Paste from Other Apps status the macOS 15.4 SDK, and are reported unavailable without them.
 
 ```sh
 bun install

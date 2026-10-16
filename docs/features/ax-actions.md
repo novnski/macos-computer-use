@@ -93,6 +93,15 @@
   did not move within 0.3 s (a macOS virtual machine ignores wheel events posted to a process,
   while clicks still arrive), it sets that area's scroll bar by the requested distance instead.
   The result's `scroll.route` is `wheel_event` or `scroll_bar`; neither moves the pointer.
+- `desktop_drag` sends mouse events. On macOS 15 and earlier AppKit's slider tracking follows
+  the real mouse button, so a drag posted to the process never moves a slider (clicks work).
+  When the start point is on a settable `AXSlider` that did not move, the slider's value is set
+  at the end point's position instead (`drag.route: "slider_value"`).
+- Where AppKit exposes neither `AXContentSize` nor a single document element (macOS 15 and
+  earlier hoist a plain document view's children into `AXContents`), a position scroll
+  measures the document length from how far the content moved per unit of scroll-bar value
+  (two children must agree within 0.5 pt). Later geometry reports `contentSizeSource:
+  "measured_from_scroll"`, so offsets, scroll-bar paging and computed reveal work there.
 - Scroll geometry excludes always-visible (legacy) scroll bars, which appear with a mouse
   attached or "Show scroll bars: Always": `visibleLength`, `maxOffset` and `visibleRect` use the
   area minus their thickness. Overlay scroll bars take no space.
