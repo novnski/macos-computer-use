@@ -1,74 +1,52 @@
-import { createHash } from "node:crypto";
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { resolve } from "node:path";
+// Registers the extension's native host for the installed Chromium browsers (Chrome, Edge, Brave,
+// Arc, Vivaldi, Opera, Helium, …). Same as `mcu install-browser`; flags pass through:
+//   bun scripts/install-browser.ts [--browser ID ...] [--all] [--replace] [--dry-run] [--node PATH]
+import { registerNativeHosts } from "../src/browsers.js";
 
-const root = resolve(import.meta.dir, "..");
-const manifest = JSON.parse(
-  await readFile(resolve(root, "extension/manifest.json"), "utf8"),
+const args = process.argv.slice(2);
+const browsers: string[] = [];
+for (let index = 0; index < args.length; index++)
+  if (args[index] === "--browser") browsers.push(args[++index] ?? "");
+const flag = (name: string) => args.includes(`--${name}`);
+const known = new Set([
+  "--browser",
+  "--all",
+  "--replace",
+  "--dry-run",
+  "--node",
+]);
+const unknown = args.filter(
+  (arg, index) =>
+    arg.startsWith("--") &&
+    !known.has(arg) &&
+    !["--browser", "--node"].includes(args[index - 1] ?? ""),
 );
-const extensionId = [
-  ...createHash("sha256")
-    .update(Buffer.from(manifest.key, "base64"))
-    .digest()
-    .subarray(0, 16),
-]
-  .map((value) => String.fromCharCode(97 + (value >> 4), 97 + (value & 15)))
-  .join("");
-const node = Bun.which("node");
-if (!node) throw new Error("Node.js is required");
-const launcher = resolve(root, "build/browser-native-host");
-const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
-await writeFile(
-  launcher,
-  `#!/bin/sh\nexec ${quote(node)} ${quote(resolve(root, "dist/browser-host.js"))} "$@"\n`,
-  { mode: 0o755 },
-);
-await chmod(launcher, 0o755);
-const directory = resolve(
-  homedir(),
-  "Library/Application Support/Google/Chrome/NativeMessagingHosts",
-);
-await mkdir(directory, { recursive: true });
-const destination = resolve(directory, "dev.novnski.macos_computer_use.json");
-const old = await readFile(destination, "utf8").catch(() => null);
-if (old && JSON.parse(old).path !== launcher)
-  throw new Error(
-    "A different macOS Computer Use native host already exists; refusing to overwrite it.",
-  );
-await writeFile(
-  destination,
-  `${JSON.stringify(
+if (unknown.length) throw new Error(`Unknown option ${unknown.join(", ")}`);
+const nodeIndex = args.indexOf("--node");
+const result = await registerNativeHosts({
+  browsers,
+  all: flag("all"),
+  replace: flag("replace"),
+  dryRun: flag("dry-run"),
+  node: nodeIndex >= 0 ? args[nodeIndex + 1] : undefined,
+});
+const primary = result.results.find((row) => row.browser === "chrome");
+console.log(
+  JSON.stringify(
     {
-      name: "dev.novnski.macos_computer_use",
-      description: "Independent macOS Computer Use MCP browser bridge",
-      path: launcher,
-      type: "stdio",
-      allowed_origins: [`chrome-extension://${extensionId}/`],
+      nativeHost: primary?.manifest ?? result.results[0]?.manifest,
+      extensionId: result.extensionId,
+      loadUnpacked: result.extensionPath,
+      launcher: result.launcher,
+      browsers: result.results.map(({ browser, action, manifest, detail }) => ({
+        browser,
+        action,
+        manifest,
+        ...(detail ? { detail } : {}),
+      })),
     },
     null,
     2,
-  )}\n`,
-  { mode: 0o600 },
+  ),
 );
-const setupDirectory = resolve(
-  homedir(),
-  "Library/Application Support/macOS Computer Use MCP",
-);
-await mkdir(setupDirectory, { recursive: true, mode: 0o700 });
-await writeFile(
-  resolve(setupDirectory, "browser-setup.json"),
-  JSON.stringify({
-    extensionId,
-    extensionPath: resolve(root, "dist/extension"),
-    nativeHost: destination,
-  }),
-  { mode: 0o600 },
-);
-console.log(
-  JSON.stringify({
-    nativeHost: destination,
-    extensionId,
-    loadUnpacked: resolve(root, "dist/extension"),
-  }),
-);
+if (!result.ok) process.exitCode = 1;
