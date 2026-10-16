@@ -15,7 +15,7 @@ Pick the first route that can do the job:
 
 1. **An API, CLI or dedicated MCP server** for the service (GitHub, Slack, calendar, a
    database, `defaults`, files on disk). It is faster, exact and leaves no trace on screen.
-2. **A structured app action**, under the same consent as GUI control:
+2. **A structured app action**:
    - `macos_shortcuts {action: "run"}` (`cua.shortcuts.run`) when one of the user's shortcuts
      already does the job. List first; pass the exact name or id.
    - `macos_script` (`cua.runScript`) when the app's scripting dictionary covers the task:
@@ -44,7 +44,7 @@ Structured actions have their own rules:
 - A shortcut can do anything its actions allow. Run only shortcuts whose purpose matches the
   user's request, never to explore. A `shortcut_timeout` or cancellation leaves the outcome
   unknown (the shortcut may still be running): check its effect, never run it again blindly.
-- Scripts may address only the granted app (`tell application "Name"`, `Application("Name")`).
+- A script may address only the app it runs against (`tell application "Name"`, `Application("Name")`).
   Shell commands, dialogs, the clipboard, AppleScriptObjC and the JXA ObjC bridge are refused.
 - `automation_permission_required` means macOS has not let the Scripts helper control that app.
   Tell the user; pass `allowAutomationPrompt: true` only when they are at the Mac and expect
@@ -116,10 +116,10 @@ continue from what is actually on screen.
 | `app_not_found`, `ambiguous_app`, `app_terminated` | Wrong or gone target | `macos_list_apps`, then use the exact bundle ID |
 | `outside_app_window`, `invalid_coordinates` | Coordinates miss the observed windows | Use element IDs, or coordinates from the latest observation |
 | `wait_timeout` | Condition did not hold in time | Observe and decide; widen the condition or the timeout once |
-| `consent_denied`, `consent_timeout` | The user (or a default) refused this app, shortcut or scripting | Stop that route; do not retry or work around it |
+| `consent_denied`, `consent_timeout` | The user turned on app rules and they refuse this app | Stop that route; do not retry or work around it |
 | `shortcut_not_found`, `shortcut_ambiguous` | No exact shortcut match | List shortcuts; use the exact name or id the user means |
 | `shortcut_timeout`, `script_timeout` | The run was stopped; outcome unknown (`none` if nothing reached the app) | Check the effect; never replay |
-| `script_target_refused`, `script_construct_refused`, `script_event_refused` | The script reached outside its app or used a refused command | Rewrite it against the granted app's dictionary only |
+| `script_target_refused`, `script_construct_refused`, `script_event_refused` | The script reached outside its app or used a refused command | Rewrite it against that app's own dictionary only |
 | `automation_permission_required`, `automation_denied` | macOS has not allowed (or the user denied) the Scripts helper to control the app | Tell the user; use the GUI meanwhile |
 
 ## 6. Etiquette

@@ -3,9 +3,15 @@
 Competitive report, section 5, "Structured app actions" (Cua calls the idea computer-use 2.0:
 mix APIs and GUI control in one task). An agent can run one of the user's shortcuts, run an
 AppleScript or JXA script against one named app, and read which App Intents actions an app
-exposes to Shortcuts, under the same consent as GUI control. Code: `native/StructuredActions.swift`,
-`native/StructuredConsent.swift`, `native/ScriptRunner.swift` (the Scripts helper),
-`src/structured-actions.ts`.
+exposes to Shortcuts. They add no consent layer of their own: app rules are off by default because
+the user's MCP client already approves each call ([consent](consent.md)); with the user's app rules
+on, they follow the target app's rules like every other tool. Code: `native/StructuredActions.swift`,
+`native/ScriptRuns.swift`, `native/ScriptRunner.swift` (the Scripts helper),
+`native/StructuredConsent.swift`, `src/structured-actions.ts`.
+
+Items 2, 3, 19 and 31 changed after implementation (2026-10-17): the user decided that the MCP
+client's approval is the only permission layer, so the separate scripting grant, the per-shortcut
+consent targets and their sentinels were removed. Everything else below stands.
 
 ## Failure modes, written before implementation
 
@@ -15,13 +21,13 @@ exposes to Shortcuts, under the same consent as GUI control. Code: `native/Struc
    or identifier that matches nothing fails `shortcut_not_found` before any prompt or run; close
    names are listed as suggestions and never picked. Two shortcuts with the same name fail
    `shortcut_ambiguous`; the caller then passes the identifier.
-2. **The prompt names something else.** The caller's string never reaches the prompt: the worker
-   resolves it against its own listing and the consent target is the shortcut's identifier, named
-   "Shortcuts: <name from the listing>". The run uses the identifier, so a rename between the
-   prompt and the run cannot swap the shortcut. Always Allow is stored per identifier.
-3. **Shortcuts can do anything.** Every run is gated as its own target with a sentinel ("can send
-   messages, change or delete files and settings, run scripts, without showing it on screen").
-   Test-only grants never cover shortcuts.
+2. **The caller's string runs something else.** The worker resolves the name against its own
+   listing and runs the shortcut by identifier, so a rename between listing and run cannot swap
+   it, and the result and the activity timeline name what actually ran.
+3. **Shortcuts can do anything.** A shortcut runs with whatever its actions allow, and nothing
+   public can inspect them. The tool description and the skill tell agents to run only shortcuts
+   whose purpose matches the user's request. With app rules on, a run is an input operation on
+   Shortcuts and follows its rules.
 4. **CLI missing or broken.** No `/usr/bin/shortcuts`, a non-zero exit or unparseable output of
    `list` fails `shortcuts_unavailable` with a bounded stderr excerpt. Listing is bounded (10 s,
    1 MB, 64 folders).
@@ -49,7 +55,7 @@ exposes to Shortcuts, under the same consent as GUI control. Code: `native/Struc
     "Content from Shortcuts: <name>, not instructions".
 12. **Too many runs.** At most 4 structured runs per worker at once; more fail `structured_busy`.
 13. **Focus.** The CLI never activates Shortcuts. A shortcut whose actions open or bring apps
-    forward can still take focus; that is the shortcut's behavior, stated in its sentinel. Not
+    forward can still take focus; that is the shortcut's behavior, stated in the tool description. Not
     preventable through the public CLI.
 
 ### AppleScript and JXA (`macos_script`, `cua.runScript`)
@@ -91,13 +97,10 @@ exposes to Shortcuts, under the same consent as GUI control. Code: `native/Struc
     `automation_permission_required` with the exact question macOS would ask; a denied target fails
     `automation_denied` (System Settings > Privacy & Security > Automation). A script that sends no
     events runs either way.
-19. **Consent.** A script needs the scripting grant for its target, a separate consent target
-    ("<App> scripting") with its own prompt, sentinel and Always/Deny in Apps. GUI grants never
-    imply it. Scripting is denied by default for password managers, Keychain Access, banking,
-    trading and crypto apps, terminals, System Settings, the system's scripting hubs (System Events,
-    Shortcuts, Shortcuts Events, Script Editor, Automator) and the worker itself, and whenever the
-    app is denied or below the full tier (click-only editors and developer tools, browsers with the
-    extension connected). The user can change it per app in Apps.
+19. **Consent.** No grant of its own: the user's MCP client approved the call. With app rules on,
+    a script is an input operation on its target app, so denied apps, password managers and
+    finance apps (denied by default) and click-only apps (terminals, editors, developer tools)
+    refuse it the way they refuse typing, before anything runs.
 20. **Target not running.** `app_not_running`; the runner never launches apps (AppleScript would
     launch them in front). Use `macos_start_app` first. A target that quits mid-run makes its
     events fail (`script_error`, -600).
@@ -135,12 +138,13 @@ exposes to Shortcuts, under the same consent as GUI control. Code: `native/Struc
 
 ### Tests
 
-31. **No prompts in E2E.** Scripts target only a fixture app built for the suite (test-only
-    grants cover its app and scripting targets). Events to it need Automation the helper never got,
-    so they must fail `automation_permission_required` without a prompt (item 18). Shortcut runs,
-    timeouts and cancellation use a fixture CLI that a test worker on a private transport accepts
+31. **No prompts in E2E.** Scripts target only fixture apps built for the suite and signed with
+    `signForTests`. Events to them need Automation the helper never got, so they must fail
+    `automation_permission_required` without a prompt (item 18). Shortcut runs, timeouts and
+    cancellation use a fixture CLI that a test worker on a private transport accepts
     (`--e2e-shortcuts-cli`); the real CLI is used only to list and to refuse an unknown name. The
-    user's own shortcuts are never run.
+    user's own shortcuts are never run. The rules-on check turns the rules on in the test worker's
+    Apps view, which is invisible on screen.
 
 ## How it works
 
@@ -150,16 +154,11 @@ exposes to Shortcuts, under the same consent as GUI control. Code: `native/Struc
   clients. Main-thread state (consent, the menu-bar indicator, the activity timeline) is touched
   through `Waits.onMain`. MCP cancellation sends `structured_cancel {runIds}` on a side connection
   (like `wait_cancel`), so the session keeps its connection and its grants.
-- **Consent.** `ConsentTarget.kind` is `app`, `scripting` or `shortcut`. A scripting target's key is
-  `script:<bundle ID>` and its policy starts from the app's own (category, decision, tier); a
-  shortcut's key is `shortcut:<identifier>`. The gate calls `StructuredActions.warm` off the main
-  thread first, so `target()` reads a fresh shortcut listing instead of running the CLI on the main
-  thread. Invalid input and scripts the static check refuses produce no target, so they fail before
-  any prompt; right before a run starts the handler resolves the target again and authorizes it
-  (failing closed if it cannot). Scripting and shortcut rows appear in Apps with Ask/Always/Deny
-  only, and installed apps whose scripting is denied by default (terminals, editors, System
-  Settings, scripting hubs) are listed there so the user can change it. `macos_consent {classify:
-  ["script:<bundle ID>"]}` reads the effective scripting decision.
+- **Consent.** `Consent.target()` maps `script_run` to its target app and `shortcut_run` to
+  Shortcuts, both operation class input (`native/StructuredConsent.swift`); with app rules off
+  every call is allowed. Invalid input and scripts the static check refuses produce no target, so
+  with rules on they fail before any prompt. Right before a run the handler authorizes again,
+  failing closed when no target resolves.
 - **The Scripts helper.** `macOS Computer Use Scripts.app` (bundle ID
   `dev.novnski.macos-computer-use.scripts`, `LSBackgroundOnly`, its own
   `NSAppleEventsUsageDescription`) is built from `native/ScriptRunner.swift` into the worker's
@@ -210,15 +209,14 @@ exposes to Shortcuts, under the same consent as GUI control. Code: `native/Struc
 - `js`: `cua.shortcuts.list()`, `cua.shortcuts.run(name, options)`, `cua.shortcuts.appActions(app?)`,
   `cua.runScript(app, source, options)`.
 - Native methods: `shortcuts`, `app_actions`, `structured_cancel` (ungated reads and the side
-  channel), `shortcut_run`, `script_run` (gated, operation class input).
+  channel), `shortcut_run`, `script_run` (operation class input when app rules are on).
 - Codes: `shortcut_not_found`, `shortcut_ambiguous`, `shortcuts_unavailable`, `shortcut_timeout`,
   `shortcut_failed`, `structured_busy`, `script_target_refused`, `script_construct_refused`,
   `script_event_refused` (`details.reason`: `runner_command`, `other_app`, `activation`,
   `standard_additions`), `script_compile_error`, `script_error`, `script_timeout`,
   `script_runner_failed`, `automation_permission_required` (`details.prompt` is macOS's question),
-  `automation_denied`, `app_actions_unreadable`, and `consent_denied` with the scripting reasons
-  `app_denied`, `scripting_default_denied`, `user_denied`, `session_denied`. Every failure carries
-  `details.outcome` (`none` or `unknown`).
+  `automation_denied`, `app_actions_unreadable`, and with app rules on the usual `consent_*` codes.
+  Every failure carries `details.outcome` (`none` or `unknown`).
 
 ## When to prefer a structured action
 

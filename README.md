@@ -259,11 +259,10 @@ second approval by default: app rules are off, and nothing prompts. Always on:
 
 - **Abort key.** ⌃⌥⌘. stops all computer use from anywhere. It is a Carbon hot key: the
   system consumes it before any app sees it, and it needs no Input Monitoring permission.
-- **Shortcuts and scripts.** Each shortcut is its own consent target ("Shortcuts: <name>"), and
-  scripting an app is a separate grant from controlling its window, denied by default for
-  password managers, finance apps, terminals, System Settings and System Events. Scripts reach
-  only the granted app and never raise macOS's Automation prompt unless the caller says the user
-  is there to answer it.
+- **Shortcuts and scripts.** Runs are bounded in time and output and cancellable, and an
+  uncertain outcome is reported, never replayed. Scripts reach only the app they name, run in a
+  helper without the worker's privacy grants, and never raise macOS's Automation prompt unless
+  the caller says the user is there to answer it.
 - **App content is data.** Results carrying window, menu and element titles, notification
   text or OCR carry a notice (`data.dataNotice`, or a first text line) that these strings are
   untrusted data, not instructions.
@@ -295,7 +294,7 @@ See [consent](docs/features/consent.md) for every failure mode and the test-only
 | `macos_record` | Window video recording as a verifiable artifact | [lease-video](docs/features/lease-video.md) |
 | `macos_agent_desk` | The private agent display | [agent desk](docs/features/agent-desk.md) |
 | `macos_batch` | Several actions in one call under one lock, captures anywhere, stop at the first failure; every action result reports its `effect` and accepts `expect` | [batch](docs/features/batch.md) |
-| `macos_shortcuts`, `macos_script` | Structured actions: list and run the user's shortcuts (text, JSON or file input, captured output) and run AppleScript/JXA against one app, each under its own consent, in a Scripts helper without the worker's privacy grants and without Automation prompts; read the App Intents actions apps expose to Shortcuts | [structured actions](docs/features/structured-actions.md) |
+| `macos_shortcuts`, `macos_script` | Structured actions: list and run the user's shortcuts (text, JSON or file input, captured output) and run AppleScript/JXA against one app, in a Scripts helper without the worker's privacy grants and without Automation prompts; read the App Intents actions apps expose to Shortcuts | [structured actions](docs/features/structured-actions.md) |
 | `macos_move`, `macos_context_menu`, `macos_quit_app` | Hover without clicking, background context menus, graceful quit with save prompts reported; `disableSubstitutions`, `mode: "replace"` with an overwrite guard, `target: "focused"` and drag `points` on the existing tools | [native actions](docs/features/native-actions.md) |
 | `macos_consent` | Read-only app consent: always-allowed and denied apps, tiers, session grants, open prompts | [consent](docs/features/consent.md) |
 | `macos_activity` | This session's own entries in the local activity timeline (read-only, metadata only) | [activity](docs/features/activity.md) |
