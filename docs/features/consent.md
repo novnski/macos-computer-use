@@ -181,8 +181,11 @@ path is narrow on purpose:
   whatever the caller passes, and the worker itself stays refused (`worker_ui`).
 - **What else changes.** The test worker reads and writes `dev.novnski.macos-computer-use.worker.e2e`
   instead of the user's domain, so suites never change the user's choices. Fixtures in
-  `dev.novnski.macos-computer-use.consent.*` may declare a category in their Info.plist; every
-  category is at least as restrictive as an unknown app, so this can only add restrictions.
+  `dev.novnski.macos-computer-use.consent.*` may declare a category in their Info.plist, and the
+  worker also reads browser-registry rows from `~/Library/Caches/macos-computer-use/e2e-browsers/`
+  (so a fixture can stand in for a browser with the extension connected). Every category is at
+  least as restrictive as an unknown app and a connected extension only lowers a browser to
+  read-only, so both can only add restrictions; the user's own browser registry is never written.
 - **What a misuse gains.** A process that launches its own test worker could control apps it
   built under the fixture namespace, and loses the user's persistent denials in that worker
   (those apps are asked about again; they are not approved). Launching a worker means running

@@ -5,7 +5,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -31,6 +31,11 @@ const gatewayDir = resolve(sockets, "gw");
 process.env.MACOS_COMPUTER_USE_SOCKET_PATH = socket;
 process.env.MACOS_COMPUTER_USE_WORKER_MODE = "daemon";
 const domain = "dev.novnski.macos-computer-use.worker.e2e";
+const e2eBrowsers = resolve(
+  homedir(),
+  "Library/Caches/macos-computer-use/e2e-browsers",
+);
+const browserRow = resolve(e2eBrowsers, `consent-${process.pid}.json`);
 const userFront = frontmostApp();
 
 type Check = { name: string; ok: boolean; details?: unknown; at: string };
@@ -111,6 +116,12 @@ const roles: Record<string, Role> = {
     name: "Consent Devtools",
     extra:
       "<key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>",
+  },
+  browser: {
+    id: "dev.novnski.macos-computer-use.consent.browser",
+    name: "Consent Browser",
+    extra:
+      "<key>MacOSComputerUseE2EConsentCategory</key><string>browser</string>",
   },
   chords: {
     id: "dev.novnski.macos-computer-use.consent.chords",
@@ -1031,6 +1042,93 @@ try {
     );
   });
 
+  await step(
+    "a browser with the extension connected is pointed to the browser API",
+    async () => {
+      const b = await makeClient("consent-e2e-browser");
+      const classify = async () =>
+        (
+          (await b.call("macos_consent", { classify: [key("browser")] })).data
+            .classified as Record<string, unknown>[]
+        )[0] ?? {};
+      const before = await classify();
+      check(
+        "browser without the extension: full tier",
+        before.category === "browser" &&
+          before.tier === "full" &&
+          before.browserAPI !== true,
+        before,
+      );
+      // The test worker also reads e2e-browsers/; the user's own registry is never written.
+      await mkdir(e2eBrowsers, { recursive: true });
+      const pid = (await fixtureState("browser")).pid;
+      await writeFile(
+        browserRow,
+        JSON.stringify({
+          pid,
+          browserPid: pid,
+          port: 9,
+          token: "0".repeat(64),
+        }),
+      );
+      const connected = await classify();
+      check(
+        "connected extension: read-only with the browser-API sentinel",
+        connected.browserAPI === true &&
+          connected.tier === "read" &&
+          String(connected.sentinel).includes("extension is connected"),
+        connected,
+      );
+      const observed = await answered(
+        b.call("macos_observe", { app: key("browser") }),
+        "Consent Browser",
+        "consent-allow-session",
+      );
+      const text = promptText(observed.window);
+      check(
+        "prompt shows the read-only tier and the warning",
+        text.includes("Browser, read only") &&
+          text.includes("extension is connected"),
+        text,
+      );
+      const button = (
+        observed.result.data.elements as { elementId: string; title: string }[]
+      ).find((element) => element.title === "Press");
+      const click = await b.call("macos_click", {
+        observationId: observed.result.data.observationId,
+        elementId: button?.elementId,
+      });
+      check(
+        "native input is refused and points to the browser API",
+        click.error?.code === "consent_denied" &&
+          click.error.details?.reason === "browser_api" &&
+          click.error.message.includes("cua.getBrowser()"),
+        click.error,
+      );
+      await rm(browserRow, { force: true });
+      const disconnected = await classify();
+      check(
+        "extension gone: full tier again",
+        disconnected.browserAPI !== true && disconnected.tier === "full",
+        disconnected,
+      );
+      const again = await b.call("macos_observe", { app: key("browser") });
+      const button2 = (
+        again.data.elements as { elementId: string; title: string }[]
+      ).find((element) => element.title === "Press");
+      const click2 = await b.call("macos_click", {
+        observationId: again.data.observationId,
+        elementId: button2?.elementId,
+      });
+      await sleep(300);
+      check(
+        "then the click is delivered",
+        click2.ok && (await fixtureState("browser")).presses === 1,
+        click2.error,
+      );
+    },
+  );
+
   await step("shell pipes are refused in apps that run commands", async () => {
     const f = await makeClient("consent-e2e-pipes");
     await queryWorker("consent_open_apps", socket);
@@ -1257,14 +1355,19 @@ try {
         }),
       ),
     ) as { session_id: string };
-    // A native answer after 37 s: longer than the gateway's 35 s call timeout. Progress from the
-    // waiting prompt keeps every timeout alive, so this is not an uncertain outcome.
+    // A js cell with a 3 s budget (the gateway allows the call about 8 s, its proxy about 13 s)
+    // whose prompt is answered after 15 s. Progress from the waiting prompt keeps every timeout
+    // alive and the cell's own timeout is suspended, so this is not an uncertain outcome.
     const started = Date.now();
     const slow = await answered(
       plainProxy.client
         .callTool({
-          name: "macos_observe",
-          arguments: { session_id: other.session_id, app: key("elicit") },
+          name: "js",
+          arguments: {
+            session_id: other.session_id,
+            code: `var app = await cua.getApp(${JSON.stringify(key("elicit"))}); nodeRepl.write("gateway js ok")`,
+            timeout_ms: 3000,
+          },
         })
         .then((result) => ({
           ok: !result.isError,
@@ -1275,12 +1378,14 @@ try {
         })),
       "Consent Elicit",
       "consent-allow-once",
-      37000,
+      15000,
     );
     check(
-      "a prompt answered after 37 s completes through the gateway",
-      slow.result.ok && Date.now() - started > 36000,
-      slow.result.texts[0]?.slice(0, 300),
+      "a prompt answered after 15 s completes a 3 s js call through the gateway",
+      slow.result.ok &&
+        slow.result.texts[0]?.includes("gateway js ok") === true &&
+        Date.now() - started > 14000,
+      { ms: Date.now() - started, text: slow.result.texts[0]?.slice(-300) },
     );
     await plainProxy.client.close();
     execFileSync("node", [resolve(root, "dist/gateway.js"), "--stop"], {
@@ -1354,6 +1459,7 @@ try {
   }
   deleteDomain();
   await rm(sockets, { recursive: true, force: true });
+  await rm(browserRow, { force: true });
   const passed = checks.filter((entry) => entry.ok).length;
   const failed = checks.length - passed;
   await writeFile(

@@ -184,12 +184,15 @@ enum ConsentCategories {
         }
     }
     /// Browsers whose macOS Computer Use extension is connected right now: a live native-host
-    /// helper registered for a browser process of this bundle ID (the browser registry).
-    static func extensionConnected(_ bundleId: String?) -> Bool {
-        guard let bundleId = bundleId, browsers.contains(bundleId) else { return false }
-        let directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/macos-computer-use/browsers")
-        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
-        for file in files.prefix(32) where file.pathExtension == "json" {
+    /// helper registered for a browser process of this bundle ID (the browser registry). A test
+    /// worker also reads `e2e-browsers/`, so a suite can stand in for a connected browser without
+    /// writing into the registry the user's own clients read.
+    static func extensionConnected(_ bundleId: String?, testMode: Bool) -> Bool {
+        guard let bundleId = bundleId else { return false }
+        let cache = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/macos-computer-use")
+        var files = (try? FileManager.default.contentsOfDirectory(at: cache.appendingPathComponent("browsers"), includingPropertiesForKeys: nil)) ?? []
+        if testMode { files += (try? FileManager.default.contentsOfDirectory(at: cache.appendingPathComponent("e2e-browsers"), includingPropertiesForKeys: nil)) ?? [] }
+        for file in files.prefix(64) where file.pathExtension == "json" {
             guard let data = try? Data(contentsOf: file), let row = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                   let pid = row["pid"] as? Int, kill(pid_t(pid), 0) == 0 || errno == EPERM,
                   let browserPid = row["browserPid"] as? Int,

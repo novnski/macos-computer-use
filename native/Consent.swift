@@ -66,7 +66,7 @@ final class Consent: NSObject {
         let row = storedApps[target.key] ?? [:]
         let userDecision = (row["decision"] as? String).flatMap(ConsentStoredDecision.init(rawValue:))
         let userTier = (row["tier"] as? String).flatMap(ConsentTier.init(rawValue:))
-        let browserAPI = category == .browser && ConsentCategories.extensionConnected(target.bundleId)
+        let browserAPI = category == .browser && ConsentCategories.extensionConnected(target.bundleId, testMode: Consent.testMode)
         // A connected extension makes pages reachable through the browser API: native input is refused.
         let baseTier: ConsentTier = browserAPI ? .read : defaultTier
         return ConsentPolicy(target: target, category: category, categorySource: source, defaultDecision: defaultDecision, defaultTier: baseTier,

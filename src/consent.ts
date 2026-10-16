@@ -170,7 +170,7 @@ export class ConsentAwareWorker extends WaitAwareWorker {
         : ` ${pending.app.name} is ${pending.tier === "click" ? "click-only (reading, left clicks, scrolling)" : "read-only"}.`;
     const params = {
       mode: "form" as const,
-      message: `macOS Computer Use: ${pending.client} wants to ${pending.operation} in ${pending.app.name}${pending.app.bundleId ? ` (${pending.app.bundleId})` : ""}.${restricted}${pending.sentinel ? ` Warning: ${pending.sentinel}` : ""} The prompt on the Mac shows the same request and also offers Always Allow.`,
+      message: `macOS Computer Use: ${pending.client} wants to use ${pending.app.name}${pending.app.bundleId ? ` (${pending.app.bundleId})` : ""} to ${pending.operation}.${restricted}${pending.sentinel ? ` Warning: ${pending.sentinel}` : ""} The prompt on the Mac shows the same request and also offers Always Allow.`,
       requestedSchema: {
         type: "object" as const,
         properties: {
