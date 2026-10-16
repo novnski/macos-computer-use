@@ -218,4 +218,4 @@ wait, so the status item was hidden. The rerun is pending (see the branch report
   threshold + 500 ms. No private hang API is used.
 - A wait without a target app does not register a menu row, so the status item
   can be hidden while it runs; Pause/Stop all still cancel it.
-- `shutdown_if_idle` does not consider app-less waits active tasks.
+- `shutdown_if_idle` refuses while any client has a wait in progress.

@@ -863,7 +863,7 @@ final class Worker {
     func handle(_ input: [String: Any]) throws -> [String: Any] {
         switch try string(input, "method") {
         case "shutdown_if_idle":
-            guard !feedback.hasActiveTasks else { try fail("active_sessions", "Finish active computer-use sessions before restarting the worker") }
+            guard !feedback.hasActiveTasks, Waits.activeCount == 0 else { try fail("active_sessions", "Finish active computer-use sessions and waits before restarting the worker") }
             DispatchQueue.main.asyncAfter(deadline:.now()+0.15) { NSApp.terminate(nil) }
             return ["stopping":true]
         case "permissions":

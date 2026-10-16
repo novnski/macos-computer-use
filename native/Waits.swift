@@ -19,6 +19,8 @@ enum Waits {
 
     static func adjust(_ key: String, _ delta: Int) { lock.lock(); live[key, default: 0] += delta; lock.unlock() }
     static func tally(_ key: String) { lock.lock(); totals[key, default: 0] += 1; lock.unlock() }
+    /// Waits in progress on any client; an app-less wait registers no Feedback task.
+    static var activeCount: Int { lock.lock(); defer { lock.unlock() }; return waiters.count }
 
     /// Live wait resources across every client of this worker, for leak checks in desktop_feedback.
     static func status(session: String) -> [String: Any] {
