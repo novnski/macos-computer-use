@@ -388,6 +388,9 @@ guard; focused targets; drag paths; hover measurement and refusal; context menus
 user's frontmost app and the hardware pointer were unchanged, and the fixture's preference
 domain was deleted at the end. Two foreground-only steps are listed under `unverified`.
 `bun run e2e` passed on the same build (`artifacts/e2e-2026-10-16T20-38-28-658Z`).
+After merging integration/build-out (c71039d), both passed again: 76 of 76
+(`artifacts/native-actions-2026-10-16T22-10-53-924Z/result.json`) and `bun run e2e`
+(`artifacts/e2e-2026-10-16T22-12-59-634Z`).
 
 ## Not verified
 
