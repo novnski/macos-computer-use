@@ -174,6 +174,25 @@ Each item names the required behavior. Exit codes are part of the contract.
     skill under `Contents/Resources/mcp`, sealed by the app signature. Nothing writes into
     the bundle after signing (the browser launcher goes to Application Support instead).
 
+### Added after the integration run (2026-10-16), before the fix
+
+50. **A missing-grant test must not use a real ungranted app.** Launching an ad-hoc copy under
+    its own bundle ID made macOS 27 show its "Device Control and Data Access" (Accessibility)
+    dialog on the user's screen. The granted test worker simulates the state instead:
+    `--e2e-simulate-missing-grants` (native/TestSimulation.swift) is honored only together with
+    the test-only grants on a private transport (`Consent.testMode`), reports both grants false,
+    skips the capture check and makes every Accessibility gate refuse before any AX call. Doctor
+    labels the result "simulated by the worker's test-only flag" (`detail.simulated`).
+51. **Proof that nothing appeared.** The doctor and CLI suites watch the screen
+    (e2e/prompt-watch.ts): any window from the permission, security and Gatekeeper agents listed
+    in `ProtectedSystemUI` (native/Blockers.swift), any normal window of the worker (its setup
+    window) and the worker becoming frontmost fail the suite.
+52. **mcu and doctor never open setup or activate.** They never call `request_permissions` or
+    `activate_app`; a worker they start is launched with `open -g` and `--daemon`, a path that
+    never shows the setup window.
+53. **Suites pass the test-only grant and activity variables to `mcu`.** Otherwise a worker that
+    `mcu` launches asks the user about the fixture and logs to the user's history.
+
 ## Contract
 
 ### `mcu` (src/cli.ts)
@@ -213,7 +232,7 @@ only the user changes them. Each has `status` (`ok`, `warn`,
 `fail`, `info`, `skip`), a one-line `summary` and `detail`. `fail`/`warn` make the result
 `degraded` (exit 1); a missing app or an unreachable worker makes it `unreachable` (exit 2).
 `accessibility.detail.dockItems` and `screen_recording.detail.captureAttempted` record what
-was actually probed.
+was actually probed; `detail.simulated` marks a test worker's simulated missing grants.
 
 ### Installers
 
@@ -302,6 +321,8 @@ are the pre-merge run.
   neither. `--no-launch` on an unused socket exited 2 and left no socket; a missing app exited 2
   without launching. An ad-hoc copy under its own bundle ID (never granted) was reachable, failed
   Accessibility and Screen Recording, was reported ad-hoc, attempted no capture, and exited 1.
+  (That copy was later found to raise macOS 27's Accessibility dialog and was replaced by the
+  simulation in item 50.)
 - **CLI** drove the native fixture by PID in separate `mcu` processes: background click, `set`,
   secure-field refusal, click-to-focus + `cmd+a` + Unicode `type`, scroll by `--nth`, a wait that
   ended on another command's click, a wait timeout, menu listing, a screenshot (PNG of the window,

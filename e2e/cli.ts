@@ -6,6 +6,8 @@
 // - the fixture is targeted by PID (another suite's fixture may share its bundle ID) and launched
 //   without activation; its own state file is the ground truth for every effect
 // - a fake worker socket checks that an action whose answer is lost exits 3 and is not retried
+// - a screen watcher (e2e/prompt-watch.ts) proves no permission prompt or worker setup window
+//   appeared and the worker never came to the front
 // Writes artifacts/cli-<time>/result.json, the CLI's screenshot and the fixture state.
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
@@ -19,6 +21,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { startPromptWatch } from "./prompt-watch.js";
 import {
   removeStoppedSocket,
   stageTestWorker,
@@ -50,6 +53,9 @@ const testWorkerEnv = Object.fromEntries(
   ),
 );
 const focusAtStart = frontmostApp();
+const watch = await startPromptWatch(root, [
+  "dev.novnski.macos-computer-use.worker",
+]);
 const started = Date.now();
 
 const checks: { check: string; passed: boolean; detail?: unknown }[] = [];
@@ -620,6 +626,27 @@ try {
   );
 } finally {
   await cleanup();
+  const seen = await watch.stop();
+  await writeFile(
+    resolve(directory, "prompt-watch.json"),
+    `${JSON.stringify(seen, null, 2)}\n`,
+  );
+  check("the screen watcher ran for the whole suite", seen.started);
+  check(
+    "no permission, security or Gatekeeper window appeared (system agents from ProtectedSystemUI)",
+    seen.prompts.length === 0,
+    seen.prompts,
+  );
+  check(
+    "the worker opened no setup or other normal window",
+    seen.normalWindows.length === 0,
+    seen.normalWindows,
+  );
+  check(
+    "the worker never became the frontmost app",
+    seen.frontmost.length === 0,
+    seen.frontmost,
+  );
   try {
     check(
       "the user's frontmost app was not taken by a test app",

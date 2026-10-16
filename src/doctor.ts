@@ -486,14 +486,18 @@ export async function doctor(
       connection = await WorkerConnection.connect();
     } catch {}
     // Accessibility: the live trust flag, then a real read of another process.
+    // An E2E worker can pretend both grants are missing (native/TestSimulation.swift); say so.
+    const simulated =
+      status.testSimulation === "missing_grants"
+        ? " [simulated by the worker's test-only flag]"
+        : "";
     if (status.accessibility !== true)
       checks.push({
         id: "accessibility",
         title: "Accessibility",
         status: "fail",
-        summary:
-          "Not allowed for macOS Computer Use Worker. Open the worker app (setup) or System Settings > Privacy & Security > Accessibility.",
-        detail: { trusted: false },
+        summary: `Not allowed for macOS Computer Use Worker. Open the worker app (setup) or System Settings > Privacy & Security > Accessibility.${simulated}`,
+        detail: { trusted: false, simulated: !!simulated },
       });
     else if (options.passive || !connection)
       checks.push({
@@ -536,9 +540,12 @@ export async function doctor(
         id: "screen_recording",
         title: "Screen Recording",
         status: "fail",
-        summary:
-          "Not allowed. Open the worker app (setup) or System Settings > Privacy & Security > Screen & System Audio Recording. No capture was attempted.",
-        detail: { stored: false, captureAttempted: false },
+        summary: `Not allowed. Open the worker app (setup) or System Settings > Privacy & Security > Screen & System Audio Recording. No capture was attempted.${simulated}`,
+        detail: {
+          stored: false,
+          captureAttempted: false,
+          simulated: !!simulated,
+        },
       });
     else if (options.passive || !connection)
       checks.push({
