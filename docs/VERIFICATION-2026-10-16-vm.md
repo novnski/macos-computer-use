@@ -89,6 +89,14 @@ windows ignored it passed (`artifacts/topology-2026-10-16T18-03-38-569Z`, 104 ch
 - macOS 14's `lsappinfo front` prints a short ASN that `lsappinfo info` rejects, and macOS 14
   leaves no app in front after a fixture quits; the suites and runner handle both.
 
+## After the rename (49865c3)
+
+The project was then renamed to macOS Computer Use (`macos_*` tools, bundle ID
+`dev.novnski.macos-computer-use.worker`). `prepare` granted the new identity in fresh guests
+and every suite passed again: macOS 27 23/23 (`artifacts/vm/mcu-macos-27/2026-10-16T18-23-03-499Z`),
+macOS 14 23/23 (`artifacts/vm/mcu-macos-14/2026-10-16T18-23-48-360Z`). The host suites need the
+new worker to be granted Accessibility and Screen Recording once before they can run there.
+
 ## Not verified
 
 - Real (non-VM) Macs on macOS 14, 15 and 26, Intel hardware and the x86_64 slice.
