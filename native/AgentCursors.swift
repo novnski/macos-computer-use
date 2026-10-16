@@ -172,8 +172,10 @@ final class AgentCursors {
     }
     static func wallpaperColor() -> NSColor? {
         guard let screen = NSScreen.main, let url = NSWorkspace.shared.desktopImageURL(for: screen) else { return nil }
-        // Only system wallpapers: a picture in the user's folders could raise a Files and Folders prompt.
-        guard url.path.hasPrefix("/System/") || url.path.hasPrefix("/Library/"),
+        // Only system wallpapers (built in or downloaded by macOS): a picture in the user's folders
+        // could raise a Files and Folders prompt.
+        let downloaded = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/com.apple.mobileAssetDesktop/").path
+        guard url.path.hasPrefix("/System/") || url.path.hasPrefix("/Library/") || url.path.hasPrefix(downloaded),
               let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 64] as CFDictionary) else { return nil }
         var pixel = [UInt8](repeating: 0, count: 4)

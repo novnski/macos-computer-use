@@ -212,7 +212,7 @@ showing a save panel.
 
 `native/Presence.swift` runs the presence notices:
 
-- **Start notice.** "<client> is using <app> · Stop from the menu bar", shown for 4 s at the top
+- **Start notice.** "<client> is using <app> · Stop all computer use in the menu bar", shown for 4 s at the top
   center of the display with the pointer.
 - **Finish notice.** "<client> finished using <apps>", shown for 2.5 s.
 - **Stop hint.** `Presence.stopShortcut` is the hook for the abort-hotkey branch. After both

@@ -195,7 +195,7 @@ focus, Space, pointer or view:
   [permissions](docs/features/permissions.md).
 - **Presence and history.** Each session has its own colored cursor labeled with
   the client's name. The first action of a task on an app shows a short,
-  non-activating notice ("Claude Code is using TextEdit · Stop from the menu bar").
+  non-activating notice ("Claude Code is using TextEdit · Stop all computer use in the menu bar").
   Every action is recorded in a local, metadata-only Activity Timeline (menu-bar
   item), and mutating tools accept a `summary` line for it. The Mac does not
   idle-sleep while a task is active. See [activity](docs/features/activity.md).

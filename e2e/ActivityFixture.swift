@@ -2,7 +2,7 @@
 // Two windows ("Activity A", "Activity B"), each with a field and a button, open on a display
 // without the pointer. Commands arrive as "<state>.cmd.<seq>" files: "cover" orders a third
 // window over window A without activating the app, "uncover" closes it, "front" orders A and B in
-// front again. `--window-list` prints
+// front of other windows (briefly, for the coverage check) and "back" behind them again. `--window-list` prints
 // the on-screen window list front to back (metadata only, no Screen Recording needed).
 import AppKit
 import Foundation
@@ -51,9 +51,7 @@ final class ActivityFixture: NSObject, NSApplicationDelegate {
             stack.alignment = .leading
             stack.edgeInsets = NSEdgeInsets(top: 24, left: 24, bottom: 24, right: 24)
             window.contentView = stack
-            // In front of other windows on the display without the pointer, without activating the app,
-            // so the cursors' coverage starts from an uncovered target.
-            window.orderFrontRegardless()
+            window.orderFront(nil)
             windows.append(window)
             fields.append(field)
         }
@@ -82,7 +80,10 @@ final class ActivityFixture: NSObject, NSApplicationDelegate {
             case "uncover":
                 cover?.orderOut(nil); cover = nil
             case "front":
+                // In front of other windows without activating the app, only for the coverage check.
                 for window in windows { window.orderFrontRegardless() }
+            case "back":
+                for window in windows { window.orderBack(nil) }
             default: break
             }
             write()

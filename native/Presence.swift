@@ -16,7 +16,7 @@ final class Presence {
     /// The global stop shortcut's symbol once one is registered (the abort hotkey branch sets this);
     /// until then the notice points to the menu-bar item's Stop.
     static var stopShortcut: () -> String? = { nil }
-    static var stopHint: String { stopShortcut().map { "\($0) to stop" } ?? "Stop from the menu bar" }
+    static var stopHint: String { stopShortcut().map { "\($0) to stop" } ?? "Stop all computer use in the menu bar" }
 
     private struct Notice {
         let id: Int

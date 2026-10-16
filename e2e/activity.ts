@@ -23,6 +23,8 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import {
   assertUserFocusKept,
+  foregroundSkipReason,
+  foregroundTests,
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
@@ -493,8 +495,6 @@ try {
     throw new Error("blocked: the test worker has no Accessibility permission");
 
   // ---------- two sessions, two cursors ----------
-  await fixtureCommand("front");
-  await sleep(300);
   const clickA = await press(
     agentA,
     "Press A",
@@ -605,7 +605,7 @@ try {
   );
   check(
     "stop hint uses the menu wording until a global shortcut exists",
-    both.presence.stopHint === "Stop from the menu bar" ||
+    both.presence.stopHint === "Stop all computer use in the menu bar" ||
       /to stop$/.test(both.presence.stopHint),
     both.presence.stopHint,
   );
@@ -687,6 +687,8 @@ try {
       },
     );
   }
+  // Back behind the user's windows: the fixture was in front only for the coverage check.
+  await fixtureCommand("back");
 
   // ---------- timeline content, secrets and file modes ----------
   let state = await observe(agentA);
@@ -1134,6 +1136,51 @@ try {
       !listed.includes("Retention step 0"),
     { file: retained.length, listed: listed.length },
   );
+
+  // ---------- Stop releases the assertion (opens the status-item menu: foreground runs only) ----------
+  if (!foregroundTests)
+    blocked.push({
+      check: "Stop all computer use releases the assertion",
+      reason: `${foregroundSkipReason} (presses the status-item menu, whose tracking receives the user's input)`,
+    });
+  else {
+    const menuControl = resolve(root, "build/MenuControl");
+    execFileSync("xcrun", [
+      "swiftc",
+      "-swift-version",
+      "5",
+      "-framework",
+      "AppKit",
+      resolve(root, "e2e/MenuControl.swift"),
+      "-o",
+      menuControl,
+    ]);
+    await press(agentA, "Press A", "Acts before Stop");
+    const held = own().some(
+      (item) => item.type === "PreventUserIdleSystemSleep",
+    );
+    const menu = (title: string) =>
+      JSON.parse(
+        spawnSync(menuControl, [title, String(workerPid)], {
+          encoding: "utf8",
+        }).stdout || "{}",
+      ) as { pressed?: boolean };
+    const stopped = menu("Stop all computer use");
+    const releasedByStop = await until(
+      () => own(),
+      (value) => value.length === 0,
+      4000,
+    );
+    const resumed = menu("Resume computer use");
+    check(
+      "Stop all computer use releases the assertion",
+      held &&
+        stopped.pressed === true &&
+        releasedByStop.ok &&
+        resumed.pressed === true,
+      { held, stopped, resumed, after: releasedByStop.value },
+    );
+  }
 
   // ---------- a crashed worker holds no assertion ----------
   await press(agentA, "Press A", "Acts before the crash test");
