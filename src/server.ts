@@ -288,6 +288,19 @@ const delivery = z
   .describe(
     "Background sends input to the target PID without raising it or moving the real pointer. Foreground requires explicit activation first.",
   );
+// Coordinate pointer overrides; auto picks per app type (docs/features/chromium-input.md).
+const pointerRoute = z
+  .enum(["auto", "pid", "skylight", "skylight_primer"])
+  .default("auto")
+  .describe(
+    "Coordinate pointer route. auto selects per app type (Chromium/Electron or AppKit); explicit values are diagnostic overrides.",
+  );
+const backgroundModifier = z
+  .enum(["auto", "command", "none"])
+  .default("auto")
+  .describe(
+    "Whether a background coordinate click carries ⌘. auto selects per app type; ⌘ changes click meaning in many apps.",
+  );
 server.registerTool(
   "desktop_click",
   {
@@ -311,6 +324,8 @@ server.registerTool(
         count: z.number().int().min(1).max(3).default(1),
         key: z.string().optional(),
         durationMs: z.number().int().min(0).max(120000).optional(),
+        pointerRoute,
+        backgroundModifier,
       })
       .refine(
         (v) =>
@@ -462,6 +477,8 @@ server.registerTool(
       y: z.number().finite(),
       to_x: z.number().finite(),
       to_y: z.number().finite(),
+      pointerRoute,
+      backgroundModifier,
     }),
     outputSchema,
     annotations: mutation,

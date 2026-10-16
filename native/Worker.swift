@@ -83,6 +83,7 @@ final class Worker {
     /// Window elements this session resolved (Topology.swift), by window ID. kAXWindows omits a
     /// window on a Space that is not shown, so one moved there stays reachable.
     var topologyElements: [Int: AXUIElement] = [:]
+    var pointer = PointerPlan()
     init(feedback: Feedback = Feedback()) {
         self.feedback = feedback; sessionID = UUID().uuidString
         feedback.registerStop(sessionID) { [weak self] in
@@ -229,8 +230,8 @@ final class Worker {
         let inputRead = interventions.begin(app, owner: sessionID)
         let root = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(root, 1)
-        // Electron exposes its web accessibility tree only after an assistive client requests it.
-        _ = AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        // Electron and Chrome expose their web accessibility trees only after an assistive client requests it.
+        enableWebAccessibility(root, pid: app.processIdentifier)
         let appWindows = axWindows(app.processIdentifier)
         // Observe the app's windows, not the menu bar: menus (including the system Apple menu's
         // Recent Items) are unrelated user data and exhaust the node budget. Opt in to include them.
@@ -662,6 +663,7 @@ final class Worker {
         let windows = windowInfo(pid, cached: true)
         let window = modalAwareWindow(containing: point, in: windows) ?? windows.first
         let windowId = window?["windowId"] as? Int ?? 0
+        try primePointerIfNeeded(type, pid: pid, window: window)
         guard let cocoaType = NSEvent.EventType(rawValue: UInt(type.rawValue)),
               let event = NSEvent.mouseEvent(with: cocoaType, location: point, modifierFlags: [],
                   timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: windowId,
@@ -671,7 +673,9 @@ final class Worker {
         event.location = point
         event.setIntegerValueField(.mouseEventButtonNumber, value: Int64(button.rawValue))
         event.setIntegerValueField(.mouseEventSubtype, value: 3)
-        if NSWorkspace.shared.frontmostApplication?.processIdentifier != pid { event.flags.insert(.maskCommand) }
+        // ⌘ is off by default: it changes the click's meaning (list toggle, link in a new tab) and was
+        // not needed to keep background apps inactive (PointerRoute.swift, docs/features/chromium-input.md).
+        if pointer.backgroundCommand, NSWorkspace.shared.frontmostApplication?.processIdentifier != pid { event.flags.insert(.maskCommand) }
         event.setIntegerValueField(.mouseEventClickState, value: Int64(count))
         if windowId != 0 {
             event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(windowId))
@@ -684,7 +688,7 @@ final class Worker {
                 } else { try fail("window_routing_unavailable", "macOS does not expose CGEventSetWindowLocation; precise background input is unavailable") }
             }
         }
-        event.postToPid(pid)
+        try postPointer(event, pid: pid)
     }
     func windowLocal(_ point: CGPoint, bounds: CGRect, pid: pid_t) -> CGPoint {
         // CGEventSetWindowLocation uses top-left coordinates. AppKit performs
@@ -740,6 +744,8 @@ final class Worker {
             try checkAction()
             let operation = try string(input, "operation")
             try enforceBlockers(state, input, operation: operation)
+            pointer = try pointerPlan(input, pid: state.pid)
+            defer { pointer = PointerPlan() }
             var pasteResult: [String: Any]?
             var extraResult: [String: Any]?
             let duration = input["durationMs"] as? Double ?? 0
@@ -867,6 +873,8 @@ final class Worker {
             var result: [String: Any] = ["status": "dispatched", "operation": operation, "requiresObservation": true, "message": "Input was dispatched. Observe the app to verify its effect; do not replay automatically."]
             if let pasteResult = pasteResult { result["paste"] = pasteResult }
             if let extraResult = extraResult { result.merge(extraResult) { current, _ in current } }
+            if pointer.used { result["pointer"] = pointer.json }
+            if let warning = pointerAdvisory(operation, pid: state.pid) { result["warning"] = warning }
             return result
         }
     }
@@ -914,7 +922,7 @@ final class Worker {
             }
             let consent = ScreenCaptureConsent.shared
             let privacy = PrivacyStatus.report().merging(["capabilities": Capabilities.report(), "clipboardIdentity": ClipboardService.json(), "consentKeepAlive": ConsentKeepAlive.json()]) { current, _ in current }
-            return privacy.merging(["accessibility": AXIsProcessTrusted(), "screenRecording": CGPreflightScreenCaptureAccess(), "screenCapture": consent.json, "screenRecordingUsable": CGPreflightScreenCaptureAccess() && consent.state == .ok && !consent.checking, "platform": "macOS", "runtime": "independent-swift", "bundlePath":Bundle.main.bundlePath,"buildId":WorkerMain.buildID, "pid": Int(getpid()), "hardwarePointer": ["x": cursor.x, "y": cursor.y], "frontmostPid": Int(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0), "modifierFlags": Int(CGEventSource.flagsState(.combinedSessionState).rawValue & 0x1e0000), "secondsSinceUserPointerMove": CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .mouseMoved)]) { _, base in base }
+            return privacy.merging(["accessibility": AXIsProcessTrusted(), "screenRecording": CGPreflightScreenCaptureAccess(), "screenCapture": consent.json, "screenRecordingUsable": CGPreflightScreenCaptureAccess() && consent.state == .ok && !consent.checking, "platform": "macOS", "runtime": "independent-swift", "bundlePath":Bundle.main.bundlePath,"buildId":WorkerMain.buildID, "pid": Int(getpid()), "hardwarePointer": ["x": cursor.x, "y": cursor.y], "frontmostPid": Int(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0), "modifierFlags": Int(CGEventSource.flagsState(.combinedSessionState).rawValue & 0x1e0000), "secondsSinceUserPointerMove": CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .mouseMoved), "pointerInput": PointerPolicy.capability]) { _, base in base }
         case "capabilities": return Capabilities.report()
         case "clipboard": return try ClipboardService.handle(input)
         case "list_apps":

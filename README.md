@@ -173,6 +173,7 @@ bun run e2e:native
 bun e2e/intervention.ts
 bun e2e/coherence.ts
 bun e2e/topology.ts    # displays, Spaces, window operations, smart placement (docs/features/topology.md)
+bun e2e/chromium-input.ts
 bun e2e/gateway.ts
 bun e2e/executor.ts
 bun run e2e:browser
@@ -222,6 +223,10 @@ worker; use `DESKTOP_USE_E2E_HEADED=1 bun run e2e:browser` for a visible run.
 `bun e2e/paste.ts` exercises rich paste, lazy data requests, delayed handling,
 clipboard ownership, timeouts, disconnect and isolated worker crash recovery.
 Keep input and clipboard quiet while this foreground fixture suite runs.
+
+`bun e2e/chromium-input.ts` measures background pointer routes and the old ⌘-click
+behavior against an AppKit list fixture and, with `DESKTOP_USE_E2E_FOREGROUND=1`,
+Chrome for Testing. See [Chromium-safe pointer input](docs/features/chromium-input.md).
 
 See [parity and verified limits](docs/PARITY.md), [onboarding audit](docs/ONBOARDING-AUDIT.md),
 the [setup UI state contract](docs/SETUP-UI.md),
