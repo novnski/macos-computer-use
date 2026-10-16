@@ -145,3 +145,91 @@ Recommendations 9 and 10, the presence items of section 4 and keep-awake from se
 42. **Privacy in `pmset`.** Any local user can read the assertion name, so it is generic
     ("macOS Computer Use: computer-use task active") and never names apps or summaries.
 43. **Creation failure.** It is reported in `macos_feedback.keepAwake.error`, and actions proceed.
+
+## Behavior
+
+### Summaries
+
+`src/activity.ts` defines `summaryInput`, one schema fragment spread into every mutating tool:
+`macos_click`, `macos_set_value`, `macos_type_text`, `macos_press_key`, `macos_secondary_action`,
+`macos_select_text`, `macos_scroll`, `macos_drag`, `macos_scroll_to`, `macos_menu`,
+`macos_start_app`, `macos_activate_app`, `macos_window`, `macos_menu_extras`, `macos_record` and
+`macos_agent_desk`. Branches that add tools spread the same fragment. In `cua`, every app action
+takes `{summary}` in its options: `click`, `drag`, `scroll`, `typeText`, `pressKey`, `paste` and
+`selectText`, plus a new last options argument for `setValue`, `performSecondaryAction`,
+`invokeMenu`, `scrollPage` and `activate`. Window methods take it in their `{windowId}` target, and
+`record` takes it in its options.
+
+### Timeline store
+
+- Location: `~/Library/Application Support/macos-computer-use/activity/`, holding
+  `timeline.jsonl`, `timeline.lock`, `settings.json`, `thumbnails/` and, in E2E only,
+  `export.json`.
+- `--activity-dir <path>` changes the location on a private transport only.
+  `MACOS_COMPUTER_USE_ACTIVITY_DIR` makes the MCP server pass that flag, and
+  `e2e/test-worker.ts` sets it for every suite.
+- Entry fields: `id`, `time`, `t` (epoch ms), `session`, `client`, `app`, `bundleId`, `pid`,
+  `method`, `operation`, `summary`, `outcome` (`ok` or `error`), `error` (code), `effect` (kind),
+  `durationMs` and `thumbnail`. Nothing else is written.
+- The worker records in `ActivityRecorder.run`, which wraps `worker.handle` in
+  `WorkerMain.response`. The same layer answers `activity` (`list` and `status`) and
+  `keep_awake`, so the method switch in `Worker.dispatch` is unchanged.
+- The worker refuses to resolve its own process as a target (`invalid_target`).
+
+### Timeline window and options
+
+The menu-bar item has **Activity Timeline…** and an **Activity Options** submenu:
+
+- **Save Window Thumbnails** (off by default). Turning it off deletes the saved thumbnails.
+- **Let Agents Keep the Display On** (off by default).
+
+The window has session and app filters, a count, **Export JSON…** (a save panel; it exports the
+shown rows) and **Clear History…** (asks for confirmation first). Its footer states the retention
+and the directory. A test worker also accepts `activity` operations `open_window`,
+`filter_window`, `window_state` and `close_window`. They open the window behind every other
+window, without activation. Export then writes `export.json` in the test directory instead of
+showing a save panel.
+
+### Cursors
+
+`native/AgentCursors.swift` keeps one panel per session:
+
+- **Color.** The first session's color is derived from a system wallpaper, or else it is the
+  accent color. Later sessions take palette colors, and each live cursor holds a distinct color.
+- **Label.** A pill shows the client name, truncated to 24 characters.
+- **Movement.** The cursor follows an eased path with a slight arc over 12 steps. Under Reduce
+  Motion it takes one step.
+- **Thinking.** Between actions, a breathing ring and a 1.5 pt bob (a static ring under Reduce
+  Motion).
+- **Coverage.** A 30 Hz timer runs only while a cursor is shown. It checks coverage every 0.25 s
+  and re-orders the cursor above its target when the user raised the target. After 30 s without
+  an action, the cursor hides.
+- **State.** `macos_feedback.cursorVisible` and `cursorWindowId` now describe the calling
+  session's cursor. `cursors` lists every cursor: session, label, color, panel window ID, target
+  window, visible, alpha, covered, motion, last move steps.
+
+### Presence
+
+`native/Presence.swift` runs the presence notices:
+
+- **Start notice.** "<client> is using <app> · Stop from the menu bar", shown for 4 s at the top
+  center of the display with the pointer.
+- **Finish notice.** "<client> finished using <apps>", shown for 2.5 s.
+- **Stop hint.** `Presence.stopShortcut` is the hook for the abort-hotkey branch. After both
+  branches merge, set it to return `AbortHotkey.shared.symbol` while the hotkey is registered, and
+  the hint becomes "⌃⌥⌘. to stop".
+- **State.** `macos_feedback.presence` reports the visible and recent notices, the stop hint and
+  the announced apps per session.
+
+### Keep-awake
+
+`KeepAwake` holds `PreventUserIdleSystemSleep` named "macOS Computer Use: computer-use task
+active" while any task is active and computer use is not paused.
+
+- The assertion is released when the last task ends, on Stop or Pause, and after 15 minutes
+  without a request or an active wait. The idle limit is
+  `MACOS_COMPUTER_USE_E2E_KEEP_AWAKE_IDLE_S` in E2E.
+- `cua.keepDisplayAwake(true)` (worker `keep_awake {display: true}`) also holds
+  `PreventUserIdleDisplaySleep` for the session's task, but only while the menu policy allows it.
+  Otherwise it fails with `display_awake_not_allowed`.
+- `macos_feedback.keepAwake` reports the state.

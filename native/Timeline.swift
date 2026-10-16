@@ -140,7 +140,10 @@ final class ActivityStore: @unchecked Sendable {
         if current != settingsSignature {
             settingsSignature = current
             let data = try? Data(contentsOf: settingsFile)
+            let previous = cachedSettings
             cachedSettings = data.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }.map(ActivitySettings.init) ?? ActivitySettings()
+            // Turning thumbnails off deletes the saved ones, however the setting changed.
+            if previous.thumbnails && !cachedSettings.thumbnails { deleteThumbnails() }
         }
         return cachedSettings
     }

@@ -13,7 +13,7 @@ export const summaryInput = {
     .max(200)
     .optional()
     .describe(
-      'One short line for the user\'s activity timeline, e.g. "Sends the reply to Alex". Never typed text or secrets.',
+      'User-facing line for the activity timeline, e.g. "Sends the reply". No secrets.',
     ),
 };
 export type SummaryOption = { summary?: string };
