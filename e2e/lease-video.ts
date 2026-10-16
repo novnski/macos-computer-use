@@ -832,12 +832,17 @@ try {
         action: "stop",
         recordingId: recording?.recordingId,
       });
-      // Diagnostics: windows the worker resolves right after a recording ends.
-      steps.push({
-        windowsAfterStop: (
-          await call("desktop_observe", { app: String(pids.target) })
-        ).data.windows,
-      });
+      // macOS 27 adds an untitled "Siri Waveform Orb" dialog window to AppKit apps some time after
+      // launch; it must not count as an app window, or calls without windowId fail.
+      const windowsAfterStop = (
+        await call("desktop_observe", { app: String(pids.target) })
+      ).data.windows as { windowId: number }[];
+      check(
+        `${engine}: the single-window target still resolves to one window`,
+        windowsAfterStop.length === 1 &&
+          windowsAfterStop[0]?.windowId === targetWindow,
+        windowsAfterStop,
+      );
       const media = verifyFile(
         engine,
         stopped.data.recording as Recording | undefined,
@@ -855,10 +860,10 @@ try {
       );
     }
     // Duration bound.
+    // Without windowId: the app's one window is chosen.
     const bounded = await record({
       action: "start",
       app: String(pids.target),
-      windowId: targetWindow,
       engine: "asset_writer",
       directory: recordings,
       maxDurationMs: 1500,
@@ -881,11 +886,7 @@ try {
     );
     verifyFile("max_duration", boundedDone, [1.2, 2.3]);
     // turn_ended, default directory (artifacts/recordings under the server's working directory).
-    const turn = await record({
-      action: "start",
-      app: String(pids.target),
-      windowId: targetWindow,
-    });
+    const turn = await record({ action: "start", app: String(pids.target) });
     const turnId = (turn.data.recording as Recording | undefined)?.recordingId;
     await Bun.sleep(1500);
     await call("turn_ended");

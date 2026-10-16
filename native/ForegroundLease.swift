@@ -122,6 +122,9 @@ enum ForegroundLease {
         // Fail fast on an expired observation or a missing process before waiting for the user.
         let snapshot = try worker.validSnapshot(input)
         guard let target = worker.runningApplication(snapshot.pid), !target.isTerminated else { try fail("app_terminated", "Observed process no longer exists") }
+        // Never bring a protected or modal-blocked target to the front (Blockers.swift); the wrapped
+        // act checks again after activation.
+        try worker.enforceBlockers(snapshot, input, operation: try string(input, "operation"))
         let name = target.localizedName ?? snapshot.bundle
         var report: [String: Any] = ["mode": "lease", "idleThresholdMs": ms(idleRequired), "idleTimeoutMs": ms(options.timeout),
             "foregroundPolicy": ForegroundPolicy.shared.mode.rawValue]

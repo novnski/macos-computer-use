@@ -6,6 +6,8 @@ import Darwin
 struct Failure: Error {
     let code: String
     let message: String
+    /// Optional structured context (JSON types only), returned as error.details.
+    var details: [String: Any]? = nil
 }
 
 func fail(_ code: String, _ message: String) throws -> Never { throw Failure(code: code, message: message) }
@@ -85,6 +87,7 @@ final class Worker {
             self.captures.stopAll(); self.snapshots.removeAll()
             self.interventions.release(owner: self.sessionID)
             SessionRecordings.shared.stop(session: self.sessionID, reason: "operator_stop")
+            SystemUI.forget(session: self.sessionID)
         }
         feedback.registerTargetStop(sessionID) { [weak self] pid in
             guard let self = self, let pid = pid else { return }
@@ -92,6 +95,7 @@ final class Worker {
             self.snapshots = self.snapshots.filter { $0.value.pid != pid }
             self.interventions.release(owner: self.sessionID, pid: pid)
             SessionRecordings.shared.stop(session: self.sessionID, pid: pid, reason: "app_stopped_by_user")
+            SystemUI.forget(session: self.sessionID, pid: pid)
         }
     }
     func endSession() {
@@ -99,6 +103,7 @@ final class Worker {
         snapshots.removeAll(); stableIDs.removeAll(); interventions.release(owner: sessionID)
         SessionRecordings.shared.stop(session: sessionID, reason: "turn_ended")
         ForegroundPolicy.shared.restoreActivation(session: sessionID)
+        SystemUI.forget(session: sessionID)
     }
     func dispose() { endSession(); feedback.unregisterStop(sessionID) }
     let maxAge: TimeInterval = 60
@@ -113,13 +118,14 @@ final class Worker {
     func runningApplication(_ pid: pid_t) -> NSRunningApplication? {
         NSRunningApplication(processIdentifier: pid) ?? NSWorkspace.shared.runningApplications.first { $0.processIdentifier == pid }
     }
-    func resolve(_ identity: String) throws -> NSRunningApplication {
+    func resolve(_ identity: String, allowProtected: Bool = false) throws -> NSRunningApplication {
         let found = NSWorkspace.shared.runningApplications.filter {
             $0.bundleIdentifier == identity || $0.localizedName == identity || $0.bundleURL?.path == identity || String($0.processIdentifier) == identity
         }
         guard found.count == 1, let app = found.first, !app.isTerminated else {
             try fail(found.isEmpty ? "app_not_running" : "ambiguous_app", "Expected one running app matching \(identity); found \(found.count). Use an exact bundle ID or PID from desktop_list_apps.")
         }
+        if !allowProtected { try refuseProtectedTarget(app.processIdentifier, bundleId: app.bundleIdentifier) }
         return app
     }
     func appJSON(_ app: NSRunningApplication) -> [String: Any] {
@@ -160,10 +166,20 @@ final class Worker {
         for window in attribute(root, kAXWindowsAttribute) as? [AXUIElement] ?? [] { add(window) }
         return result
     }
-    /// macOS attaches a screen-sharing indicator window to captured apps. It is not app content.
+    /// macOS attaches windows to apps that are not app content: a screen-sharing indicator to
+    /// captured apps, and (seen on macOS 27.0.1, appearing some time after launch) an untitled
+    /// AXDialog hosting the "Siri Waveform Orb" button (identifier "siri") in AppKit apps. Both are
+    /// skipped, so a single-window app keeps resolving to one window without an explicit windowId.
     func isSharingIndicator(_ window: AXUIElement) -> Bool {
-        (attribute(window, kAXChildrenAttribute) as? [AXUIElement] ?? []).contains {
+        let children = attribute(window, kAXChildrenAttribute) as? [AXUIElement] ?? []
+        if children.contains(where: {
             textAttribute($0, kAXTitleAttribute) == "WindowSharingSessionButton" || textAttribute($0, kAXIdentifierAttribute) == "WindowSharingSessionButton"
+        }) { return true }
+        guard children.count <= 2, textAttribute(window, kAXSubroleAttribute) == kAXDialogSubrole,
+              textAttribute(window, kAXTitleAttribute).isEmpty else { return false }
+        return children.contains { child in
+            textAttribute(child, kAXIdentifierAttribute) == "siri" ||
+                (attribute(child, kAXChildrenAttribute) as? [AXUIElement] ?? []).prefix(4).contains { textAttribute($0, kAXIdentifierAttribute) == "siri" }
         }
     }
     var windowCache: (pid: pid_t, at: Date, rows: [[String: Any]])?
@@ -368,9 +384,19 @@ final class Worker {
         if foreground { try sessionKey(parts, pid: pid); return }
         // Key events posted to a background process are never treated as key equivalents: a
         // shortcut without a menu command, or any key with nothing focused, only plays the alert sound.
-        let shortcut = !Set(parts.dropLast()).isDisjoint(with: ["cmd", "command", "meta", "super", "ctrl", "control"]) && !editingKeys.contains(last)
+        // A matching menu command runs through AXPress (AppKit gives menus precedence over key
+        // bindings, so this also covers ⌘/⌃ chords of editing keys); see docs/features/ax-actions.md.
+        let commandChord = !Set(parts.dropLast()).isDisjoint(with: ["cmd", "command", "meta", "super", "ctrl", "control"])
+        let shortcut = commandChord && !editingKeys.contains(last)
+        if commandChord, useMenu {
+            switch try menuShortcut(parts, pid: pid) {
+            case .pressed: return
+            case .disabled(let path) where shortcut:
+                try fail("shortcut_disabled", "\(key) is \(path.joined(separator: " > ")), which the app reports disabled; nothing was sent. A background app validates menus without a key window, so commands that act on its focused content stay disabled until it is in front; activate the app if the command should be available.")
+            default: break
+            }
+        }
         if shortcut {
-            if useMenu, try menuShortcut(parts, pid: pid) { return }
             try fail("shortcut_requires_foreground", "No menu command matches \(key), and a background app would only play the alert sound for it. Nothing was sent; activate the app to use app-specific shortcuts.")
         }
         guard focusedElement(pid) != nil else { try fail("no_key_focus", "Nothing in the app has keyboard focus, so the key would only play the alert sound. Nothing was sent; click or focus a control first.") }
@@ -419,37 +445,7 @@ final class Worker {
         if !foreground, try insertText(text, into: element) { return }
         try sendText(text, pid: pid)
     }
-    func findMenuItem(_ parts: [String], pid: pid_t) -> AXUIElement? {
-        guard parts.count > 1, let key = parts.last, key.count == 1 else { return nil }
-        let root = AXUIElementCreateApplication(pid)
-        guard let value = attribute(root, kAXMenuBarAttribute), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
-        let menu = unsafeBitCast(value, to: AXUIElement.self)
-        let modifiers = Set(parts.dropLast())
-        var mask = 0
-        if modifiers.contains("shift") { mask |= 1 }
-        if !modifiers.isDisjoint(with: ["alt", "option"]) { mask |= 2 }
-        if !modifiers.isDisjoint(with: ["ctrl", "control"]) { mask |= 4 }
-        if modifiers.isDisjoint(with: ["cmd", "command", "meta", "super"]) { mask |= 8 }
-        var budget = 500
-        func find(_ element: AXUIElement) -> AXUIElement? {
-            budget -= 1
-            guard budget >= 0 else { return nil }
-            if textAttribute(element, kAXMenuItemCmdCharAttribute).lowercased() == key,
-               (attribute(element, kAXMenuItemCmdModifiersAttribute) as? NSNumber)?.intValue == mask { return element }
-            for child in attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] {
-                if let found = find(child) { return found }
-            }
-            return nil
-        }
-        return find(menu)
-    }
-    func menuShortcut(_ parts: [String], pid: pid_t) throws -> Bool {
-        guard let match = findMenuItem(parts, pid: pid) else { return false }
-        guard attribute(match, kAXEnabledAttribute) as? Bool != false else { try fail("shortcut_disabled", "The app reports this menu command disabled; nothing was sent. A background app only updates its menus while active, so activate the app if the command should be available.") }
-        try checkAction()
-        try axCheck(AXUIElementPerformAction(match, kAXPressAction as CFString), "menu shortcut")
-        return true
-    }
+    // findMenuItem/menuShortcut live in AXActions.swift.
     func sendText(_ text: String, pid: pid_t) throws {
         // Partition by Unicode scalars so a chunk never cuts a surrogate pair.
         var chunks: [[UInt16]] = []
@@ -648,10 +644,7 @@ final class Worker {
     func mouse(_ point: CGPoint, type: CGEventType, button: CGMouseButton, count: Int, pid: pid_t, flags: CGEventFlags = []) throws {
         if ![CGEventType.leftMouseUp, .rightMouseUp, .otherMouseUp].contains(type) { try checkAction() }
         let windows = windowInfo(pid, cached: true)
-        let window = windows.first { row in
-            guard let bounds = row["bounds"] as? [String: Any], let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { return false }
-            return rect.contains(point)
-        } ?? windows.first
+        let window = modalAwareWindow(containing: point, in: windows) ?? windows.first
         let windowId = window?["windowId"] as? Int ?? 0
         guard let cocoaType = NSEvent.EventType(rawValue: UInt(type.rawValue)),
               let event = NSEvent.mouseEvent(with: cocoaType, location: point, modifierFlags: [],
@@ -684,10 +677,7 @@ final class Worker {
     }
     func routeScroll(_ event: CGEvent, point: CGPoint, pid: pid_t) throws {
         let windows = windowInfo(pid, cached: true)
-        let window = windows.first { row in
-            guard let bounds = row["bounds"] as? [String: Any], let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { return false }
-            return rect.contains(point)
-        } ?? windows.first
+        let window = modalAwareWindow(containing: point, in: windows) ?? windows.first
         guard let window = window, let id = window["windowId"] as? Int,
               let bounds = window["bounds"] as? [String: Any], let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { try fail("window_not_found", "No window for scroll delivery") }
         event.location = point
@@ -733,7 +723,9 @@ final class Worker {
             defer { actingSnapshot = nil }
             try checkAction()
             let operation = try string(input, "operation")
+            try enforceBlockers(state, input, operation: operation)
             var pasteResult: [String: Any]?
+            var extraResult: [String: Any]?
             let duration = input["durationMs"] as? Double ?? 0
             guard duration.isFinite, duration >= 0, duration <= 120000 else { try fail("invalid_duration", "durationMs must be between 0 and 120000") }
             let specialClick = (input["button"] as? String ?? "left") != "left" || (input["count"] as? Int ?? 1) != 1 || input["key"] != nil || duration > 0
@@ -818,6 +810,9 @@ final class Worker {
             case "paste": pasteResult = try paste(input, pid: state.pid, foreground: !wasBackground)
             case "press_key":
                 try pressKey(string(input, "key"), state.pid, durationMs: duration, foreground: !wasBackground)
+                extraResult = takeMenuRoute()
+            case "scroll_to": extraResult = try axScrollTo(input, state)
+            case "menu_invoke": extraResult = try axInvokeMenu(input, state)
             case "scroll":
                 let direction = try string(input, "direction")
                 let amount = Int32(min(max(input["amount"] as? Int ?? 300, 1), 3000))
@@ -851,6 +846,7 @@ final class Worker {
             }
             var result: [String: Any] = ["status": "dispatched", "operation": operation, "requiresObservation": true, "message": "Input was dispatched. Observe the app to verify its effect; do not replay automatically."]
             if let pasteResult = pasteResult { result["paste"] = pasteResult }
+            if let extraResult = extraResult { result.merge(extraResult) { current, _ in current } }
             return result
         }
     }
@@ -896,6 +892,7 @@ final class Worker {
             let consent = ScreenCaptureConsent.shared
             return ["accessibility": AXIsProcessTrusted(), "screenRecording": CGPreflightScreenCaptureAccess(), "screenCapture": consent.json, "screenRecordingUsable": CGPreflightScreenCaptureAccess() && consent.state == .ok && !consent.checking, "platform": "macOS", "runtime": "independent-swift", "bundlePath":Bundle.main.bundlePath,"buildId":WorkerMain.buildID, "pid": Int(getpid()), "hardwarePointer": ["x": cursor.x, "y": cursor.y], "frontmostPid": Int(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0), "modifierFlags": Int(CGEventSource.flagsState(.combinedSessionState).rawValue & 0x1e0000), "secondsSinceUserPointerMove": CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .mouseMoved)]
         case "list_apps":
+            if input["includeBackground"] as? Bool == true { return listAppsIncludingBackground() }
             let running = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
             var result = running.map(appJSON)
             let paths = Set(running.compactMap { $0.bundleURL?.path })
@@ -904,11 +901,18 @@ final class Worker {
                 result.append(["pid":0,"bundleId":bundle?.bundleIdentifier ?? url.path,"name":bundle?.object(forInfoDictionaryKey:"CFBundleDisplayName") as? String ?? url.deletingPathExtension().lastPathComponent,"path":url.path,"isRunning":false,"isFrontmost":false])
             }
             return ["apps": result]
-        case "observe": return try observe(input)
-        case "observe_with_screenshot": return try observeWithScreenshot(input)
-        case "act": return try ForegroundLease.run(self, input) { try self.act($0) }
+        case "menu": return try axListMenus(input)
+        case "observe": return try withBlockers(input, observe(input))
+        case "observe_with_screenshot": return try withBlockers(input, observeWithScreenshot(input))
+        case "blockers": return try blockers(input)
+        // Text targets resolve to coordinates first; an explicit lease then wraps the unchanged act.
+        case "act": return try ForegroundLease.run(self, resolveTextTarget(input)) { try self.act($0) }
         case "record": return try SessionRecordings.shared.handle(input, worker: self)
+        case "read_text": return try readText(input)
         case "screenshot": return try screenshot(input)
+        case "menu_extras": return try menuExtras(input)
+        case "notifications": return try notifications(input)
+        case "dock_items": return try dockItems(input)
         case "feedback": return feedback.state().merging(["capturedWindows": captures.count, "interventionMonitors": interventions.status(owner: sessionID)]) { _, new in new }
         case "browser_activity":
             let name = input["name"] as? String ?? "Browser"
@@ -963,7 +967,9 @@ enum WorkerMain {
             id = input["id"] ?? NSNull()
             result = ["id": id, "ok": true, "result": try worker.handle(input)]
         } catch let error as Failure {
-            result = ["id": id, "ok": false, "error": ["code": error.code, "message": error.message]]
+            var failure: [String: Any] = ["code": error.code, "message": error.message]
+            if let details = error.details, JSONSerialization.isValidJSONObject(details) { failure["details"] = details }
+            result = ["id": id, "ok": false, "error": failure]
         } catch {
             result = ["id": id, "ok": false, "error": ["code": "native_error", "message": String(describing: error)]]
         }

@@ -1,0 +1,544 @@
+import AppKit
+import ApplicationServices
+import Darwin
+import Foundation
+
+// Blocking modal UI: detection (read-only) and input protection. See docs/features/blockers.md.
+// Detection uses only CGWindowListCopyWindowInfo and AX attribute reads. It never performs AX
+// actions or attribute writes, activates or orders windows, captures pixels, or installs input
+// monitors on another process.
+
+/// Processes that present security, permission, Gatekeeper or system alert UI. Desktop Use never
+/// observes, captures, activates or sends input to them; their on-screen windows are reported as
+/// blockers that the agent may not dismiss.
+/// Provenance: bundle IDs and executable names were read from the installed bundles and running
+/// processes on macOS 27.0.1 (26A434), Apple M3 Max. Which agent shows a given prompt varies by
+/// release (TCC prompts have moved between UserNotificationCenter, universalAccessAuthWarn and
+/// AuthorizationPromptService), so every known one is listed.
+enum ProtectedSystemUI {
+    static let kinds: [String: String] = [
+        "com.apple.SecurityAgent": "system_security",
+        "com.apple.LocalAuthentication.UIAgent": "system_security", // coreautha: Touch ID / password
+        "com.apple.LocalAuthenticationRemoteService": "system_security",
+        "com.apple.security.Keychain-Circle-Notification": "system_security",
+        "com.apple.EscrowSecurityAlert": "system_security",
+        "com.apple.NetAuthAgent": "system_security",
+        "com.apple.accessibility.universalAccessAuthWarn": "system_permission",
+        "com.apple.tcc.AuthorizationPromptService": "system_permission",
+        "com.apple.CoreLocationAgent": "system_permission",
+        "com.apple.screencaptureui": "system_permission", // ScreenCaptureKit picker and capture consent
+        "com.apple.UserNotificationCenter": "system_alert", // CFUserNotification alerts, older TCC prompts
+        "com.apple.coreservices.uiagent": "system_gatekeeper", // "downloaded from the Internet"
+        "com.apple.XProtectFramework.XProtect": "system_gatekeeper",
+    ]
+    /// Executable names for processes NSRunningApplication reports without the expected bundle ID.
+    static let executables: [String: String] = [
+        "SecurityAgent": "com.apple.SecurityAgent", "coreautha": "com.apple.LocalAuthentication.UIAgent",
+        "LocalAuthenticationRemoteService": "com.apple.LocalAuthenticationRemoteService",
+        "universalAccessAuthWarn": "com.apple.accessibility.universalAccessAuthWarn",
+        "AuthorizationPromptService": "com.apple.tcc.AuthorizationPromptService",
+        "UserNotificationCenter": "com.apple.UserNotificationCenter",
+        "CoreServicesUIAgent": "com.apple.coreservices.uiagent", "XProtect": "com.apple.XProtectFramework.XProtect",
+        "screencaptureui": "com.apple.screencaptureui", "CoreLocationAgent": "com.apple.CoreLocationAgent",
+        "EscrowSecurityAlert": "com.apple.EscrowSecurityAlert", "NetAuthAgent": "com.apple.NetAuthAgent",
+    ]
+    static let systemSettings = "com.apple.systempreferences"
+    /// Additional bundle IDs to treat as security UI (comma separated). It can only add protection.
+    static let extraProtected: Set<String> = Set((ProcessInfo.processInfo.environment["DESKTOP_USE_EXTRA_PROTECTED_BUNDLE_IDS"] ?? "")
+        .split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
+
+    static func executableName(_ pid: pid_t) -> String {
+        var buffer = [CChar](repeating: 0, count: 4096)
+        guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return "" }
+        return (String(cString: buffer) as NSString).lastPathComponent
+    }
+    static func identity(_ pid: pid_t) -> (bundleId: String, name: String) {
+        let app = NSRunningApplication(processIdentifier: pid)
+        let executable = executableName(pid)
+        return (app?.bundleIdentifier ?? executables[executable] ?? "", app?.localizedName ?? executable)
+    }
+    /// The blocker kind of protected system UI, or nil for an ordinary process.
+    static func protectedKind(bundleId: String, pid: pid_t? = nil) -> String? {
+        if let kind = kinds[bundleId] { return kind }
+        if extraProtected.contains(bundleId) { return "system_security" }
+        if let pid = pid, let bundle = executables[executableName(pid)] { return kinds[bundle] }
+        return nil
+    }
+    static func permissionWording(_ text: String) -> Bool {
+        text.range(of: "would like to|wants to|access|allow|permission|privacy", options: [.regularExpression, .caseInsensitive]) != nil
+    }
+}
+
+fileprivate func blockerRead(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+    var value: CFTypeRef?
+    return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+}
+fileprivate func blockerText(_ element: AXUIElement, _ name: String) -> String {
+    guard let value = blockerRead(element, name) else { return "" }
+    if let value = value as? String { return value }
+    if let value = value as? NSNumber { return value.stringValue }
+    return ""
+}
+fileprivate func blockerElement(_ value: CFTypeRef?) -> AXUIElement? {
+    guard let value = value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+    return unsafeBitCast(value, to: AXUIElement.self)
+}
+fileprivate func blockerFrame(_ element: AXUIElement) -> CGRect? {
+    guard let position = blockerRead(element, kAXPositionAttribute), let size = blockerRead(element, kAXSizeAttribute),
+          CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() else { return nil }
+    var point = CGPoint.zero
+    var dimensions = CGSize.zero
+    guard AXValueGetValue(unsafeBitCast(position, to: AXValue.self), .cgPoint, &point),
+          AXValueGetValue(unsafeBitCast(size, to: AXValue.self), .cgSize, &dimensions) else { return nil }
+    return CGRect(origin: point, size: dimensions)
+}
+fileprivate func blockerSameFrame(_ a: CGRect, _ b: CGRect) -> Bool {
+    abs(a.minX - b.minX) < 2 && abs(a.minY - b.minY) < 2 && abs(a.width - b.width) < 2 && abs(a.height - b.height) < 2
+}
+
+/// Static text and button titles of one blocker. Content containers (file lists, tables, web
+/// areas) and every text input are skipped, so user data and secure values are never read.
+struct BlockerSummary {
+    var texts: [String] = []
+    var buttons: [(title: String, element: AXUIElement)] = []
+    var textInputs = 0
+    var contentViews = 0
+    var secure = false
+    var remotePid: pid_t?
+    var truncated = false
+
+    init() {}
+    init(_ root: AXUIElement, pid: pid_t, title: String, deadline: Date) {
+        let content: Set<String> = [kAXScrollAreaRole, kAXOutlineRole, kAXTableRole, kAXBrowserRole, kAXListRole, kAXRowRole,
+            kAXCellRole, kAXColumnRole, "AXWebArea", "AXCollection", kAXMenuRole, kAXMenuBarRole]
+        let inputs: Set<String> = [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole]
+        let windowControls: Set<String> = [kAXCloseButtonSubrole, kAXMinimizeButtonSubrole, kAXZoomButtonSubrole,
+            kAXFullScreenButtonSubrole, kAXToolbarButtonSubrole]
+        var budget = 300
+        let stop = min(deadline, Date().addingTimeInterval(0.75))
+        func visit(_ element: AXUIElement, _ depth: Int) {
+            budget -= 1
+            guard budget > 0, depth <= 10, Date() < stop else { truncated = true; return }
+            var elementPid: pid_t = 0
+            if remotePid == nil, AXUIElementGetPid(element, &elementPid) == .success, elementPid != pid { remotePid = elementPid }
+            let role = blockerText(element, kAXRoleAttribute)
+            let subrole = blockerText(element, kAXSubroleAttribute)
+            if subrole == kAXSecureTextFieldSubrole { secure = true; textInputs += 1; return }
+            if inputs.contains(role) { textInputs += 1; return }
+            if content.contains(role) { contentViews += 1; return }
+            if depth > 0, role == kAXSheetRole { return } // reported as its own blocker
+            if role == kAXStaticTextRole {
+                let text = blockerText(element, kAXValueAttribute).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty, text != title, texts.count < 8, !texts.contains(text) { texts.append(String(text.prefix(300))) }
+                return
+            }
+            if role == kAXButtonRole {
+                let label = blockerText(element, kAXTitleAttribute).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !windowControls.contains(subrole), !label.isEmpty, buttons.count < 12 { buttons.append((String(label.prefix(80)), element)) }
+                return
+            }
+            if [kAXPopUpButtonRole, kAXMenuButtonRole].contains(role) { return }
+            for child in blockerRead(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] { visit(child, depth + 1) }
+        }
+        visit(root, 0)
+    }
+}
+
+/// One detected blocker: its JSON report plus the AX references used for input decisions.
+struct ModalBlocker {
+    var info: [String: Any]
+    let element: AXUIElement?
+    let parent: AXUIElement?
+    let frame: CGRect?
+    let parentFrame: CGRect?
+    /// "app" (app-modal), "window" (sheet on parent), "system", "visual" or "none" (non-modal).
+    let scope: String
+    let isProtected: Bool
+    let buttons: [(title: String, element: AXUIElement)]
+}
+
+struct BlockerScreenWindow {
+    let id: Int
+    let pid: pid_t
+    let layer: Int
+    let bounds: CGRect
+    let name: String
+    let alpha: Double
+    let order: Int
+}
+
+extension Worker {
+    /// On-screen windows, front to back. Window names need Screen Recording; they may be empty.
+    func blockerScreenWindows() -> [BlockerScreenWindow] {
+        let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        return rows.enumerated().compactMap { index, row in
+            guard let pid = row[kCGWindowOwnerPID as String] as? Int, let id = row[kCGWindowNumber as String] as? Int,
+                  let dictionary = row[kCGWindowBounds as String] as? [String: Any],
+                  let bounds = CGRect(dictionaryRepresentation: dictionary as CFDictionary) else { return nil }
+            return BlockerScreenWindow(id: id, pid: pid_t(pid), layer: row[kCGWindowLayer as String] as? Int ?? 0, bounds: bounds,
+                name: row[kCGWindowName as String] as? String ?? "", alpha: (row[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1, order: index)
+        }
+    }
+    /// All of a process's windows (every Space) for frame-to-windowId matching.
+    func blockerWindowRows(_ pid: pid_t) -> [(id: Int, bounds: CGRect)] {
+        (CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []).compactMap { row in
+            guard (row[kCGWindowOwnerPID as String] as? Int) == Int(pid), let id = row[kCGWindowNumber as String] as? Int,
+                  let dictionary = row[kCGWindowBounds as String] as? [String: Any],
+                  let bounds = CGRect(dictionaryRepresentation: dictionary as CFDictionary) else { return nil }
+            return (id, bounds)
+        }
+    }
+
+    /// Sheets, app-modal windows and dialogs of one app, from its own accessibility tree.
+    /// `detailed: false` reads only what input decisions need (no text, no window IDs).
+    func appModalBlockers(_ pid: pid_t, detailed: Bool, deadline: Date) -> [ModalBlocker] {
+        let identity = ProtectedSystemUI.identity(pid)
+        let settings = identity.bundleId == ProtectedSystemUI.systemSettings
+        let rows = detailed ? blockerWindowRows(pid) : []
+        func windowId(_ frame: CGRect?) -> Int? { frame.flatMap { frame in rows.first { blockerSameFrame($0.bounds, frame) }?.id } }
+        var result: [ModalBlocker] = []
+        func add(_ element: AXUIElement, parent: AXUIElement?, sheet: Bool, modal: Bool) {
+            guard !result.contains(where: { $0.element.map { CFEqual($0, element) } ?? false }) else { return }
+            let frame = blockerFrame(element)
+            let parentFrame = parent.flatMap(blockerFrame)
+            let scope = sheet ? "window" : modal ? "app" : "none"
+            let isProtected = settings && sheet
+            guard detailed else {
+                result.append(ModalBlocker(info: [:], element: element, parent: parent, frame: frame, parentFrame: parentFrame, scope: scope, isProtected: isProtected, buttons: []))
+                return
+            }
+            let role = blockerText(element, kAXRoleAttribute)
+            let subrole = blockerText(element, kAXSubroleAttribute)
+            let title = blockerText(element, kAXTitleAttribute)
+            let identifier = blockerText(element, kAXIdentifierAttribute)
+            let summary = BlockerSummary(element, pid: pid, title: title, deadline: deadline)
+            let remote = summary.remotePid.map { (pid: $0, bundleId: ProtectedSystemUI.identity($0).bundleId) }
+            let defaultButton = blockerElement(blockerRead(element, kAXDefaultButtonAttribute))
+            let style: String
+            if identifier.hasSuffix("-panel") || remote?.bundleId.hasPrefix("com.apple.appkit.xpc.") == true { style = "panel" }
+            // NSAlert: untitled, only text and buttons, and always a default (Return) button.
+            else if title.isEmpty, defaultButton != nil, summary.textInputs == 0, summary.contentViews == 0, !summary.buttons.isEmpty, !summary.texts.isEmpty { style = "alert" }
+            else { style = "custom" }
+            let kind: String
+            if isProtected { kind = "system_permission" }
+            else if sheet { kind = "app_sheet" }
+            else if style == "alert" { kind = "app_alert" }
+            else if style == "panel" || title.isEmpty { kind = "app_dialog" }
+            else { kind = "app_modal_window" }
+            var texts = summary.texts
+            var displayTitle = title
+            if displayTitle.isEmpty, style == "alert", !texts.isEmpty { displayTitle = texts.removeFirst() }
+            var info: [String: Any] = [
+                "kind": kind, "scope": scope, "style": style, "ownerBundleId": identity.bundleId, "ownerPid": Int(pid),
+                "ownerName": identity.name, "windowId": windowId(frame) ?? NSNull(), "title": String(displayTitle.prefix(200)),
+                "message": String(texts.joined(separator: "\n").prefix(600)), "buttons": summary.buttons.map { $0.title },
+                "blocksTarget": sheet || modal, "agentMayDismiss": !isProtected, "protected": isProtected,
+                "reason": sheet ? "sheet_on_window" : modal ? "app_modal" : "non_modal_dialog",
+                "role": role, "subrole": subrole, "hasSecureField": summary.secure, "textTruncated": summary.truncated,
+            ]
+            if let frame = frame { info["bounds"] = rectJSON(frame) }
+            if let parentId = windowId(parentFrame) { info["parentWindowId"] = parentId }
+            if let button = defaultButton { info["defaultButton"] = String(blockerText(button, kAXTitleAttribute).prefix(80)) }
+            if let button = blockerElement(blockerRead(element, kAXCancelButtonAttribute)) { info["cancelButton"] = String(blockerText(button, kAXTitleAttribute).prefix(80)) }
+            if let remote = remote { info["remoteService"] = ["pid": Int(remote.pid), "bundleId": remote.bundleId] }
+            result.append(ModalBlocker(info: info, element: element, parent: parent, frame: frame, parentFrame: parentFrame, scope: scope, isProtected: isProtected, buttons: summary.buttons))
+        }
+        for window in axWindows(pid) {
+            guard Date() < deadline else { break }
+            let role = blockerText(window, kAXRoleAttribute)
+            // AXFocusedWindow returns the sheet itself while one is attached.
+            if role == kAXSheetRole { add(window, parent: blockerElement(blockerRead(window, kAXParentAttribute)), sheet: true, modal: false); continue }
+            let subrole = blockerText(window, kAXSubroleAttribute)
+            if blockerRead(window, "AXModal") as? Bool == true { add(window, parent: nil, sheet: false, modal: true) }
+            else if [kAXDialogSubrole, kAXSystemDialogSubrole].contains(subrole),
+                    blockerRead(window, kAXDefaultButtonAttribute) != nil || blockerRead(window, kAXCancelButtonAttribute) != nil {
+                add(window, parent: nil, sheet: false, modal: false)
+            }
+            for child in blockerRead(window, kAXChildrenAttribute) as? [AXUIElement] ?? [] where blockerText(child, kAXRoleAttribute) == kAXSheetRole {
+                add(child, parent: window, sheet: true, modal: false)
+            }
+        }
+        return result
+    }
+
+    /// Security/permission/Gatekeeper windows on screen, System Settings sheets, and other
+    /// processes' modal dialogs that sit above the target's windows.
+    func systemModalBlockers(target: NSRunningApplication?, deadline: Date) -> [ModalBlocker] {
+        let windows = blockerScreenWindows()
+        let targetPid = target?.processIdentifier
+        // A protected target (for example an agent asking about SecurityAgent) is listed itself.
+        let targetProtected = target.map { ProtectedSystemUI.protectedKind(bundleId: $0.bundleIdentifier ?? "", pid: $0.processIdentifier) != nil } ?? false
+        let targetWindows = windows.filter { $0.pid == targetPid }
+        var identities: [pid_t: (bundleId: String, name: String)] = [:]
+        func who(_ pid: pid_t) -> (bundleId: String, name: String) {
+            if let known = identities[pid] { return known }
+            let found = ProtectedSystemUI.identity(pid); identities[pid] = found; return found
+        }
+        var axCache: [pid_t: [AXUIElement]] = [:]
+        func axList(_ pid: pid_t) -> [AXUIElement] {
+            if let cached = axCache[pid] { return cached }
+            let root = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(root, 0.5)
+            var list = blockerRead(root, kAXWindowsAttribute) as? [AXUIElement] ?? []
+            if let focused = blockerElement(blockerRead(root, kAXFocusedWindowAttribute)), !list.contains(where: { CFEqual($0, focused) }) { list.append(focused) }
+            axCache[pid] = list
+            return list
+        }
+        func covers(_ window: BlockerScreenWindow) -> Bool {
+            targetWindows.contains { $0.order > window.order && $0.bounds.intersects(window.bounds) }
+        }
+        func relation(_ window: BlockerScreenWindow, _ text: String) -> (blocks: Bool, reason: String) {
+            guard let target = target else { return (false, "on_screen") }
+            if window.pid == target.processIdentifier { return (true, "target_is_system_ui") }
+            if covers(window) { return (true, "covers_target_window") }
+            let name = target.localizedName ?? ""
+            if name.count >= 3, text.localizedCaseInsensitiveContains(name) { return (true, "names_target") }
+            if let bundle = target.bundleIdentifier, text.contains(bundle) { return (true, "names_target") }
+            return (false, "on_screen")
+        }
+        func report(_ window: BlockerScreenWindow, element: AXUIElement?, kind: String, protected: Bool, scope: String, parent: AXUIElement? = nil) -> ModalBlocker {
+            let identity = who(window.pid)
+            let axTitle = element.map { blockerText($0, kAXTitleAttribute) } ?? ""
+            let title = axTitle.isEmpty ? window.name : axTitle
+            let summary = element.map { BlockerSummary($0, pid: window.pid, title: title, deadline: deadline) } ?? BlockerSummary()
+            var texts = summary.texts
+            var displayTitle = title
+            if displayTitle.isEmpty, !texts.isEmpty { displayTitle = texts.removeFirst() }
+            let message = String(texts.joined(separator: "\n").prefix(600))
+            var resolvedKind = kind
+            if identity.bundleId == "com.apple.UserNotificationCenter", ProtectedSystemUI.permissionWording(displayTitle + "\n" + message) { resolvedKind = "system_permission" }
+            var (blocks, reason) = relation(window, displayTitle + "\n" + message)
+            if !protected, reason == "covers_target_window" { blocks = false; reason = "occludes_target_window" }
+            var info: [String: Any] = [
+                "kind": resolvedKind, "scope": scope, "ownerBundleId": identity.bundleId, "ownerPid": Int(window.pid),
+                "ownerName": identity.name, "windowId": window.id, "title": String(displayTitle.prefix(200)), "message": message,
+                "buttons": summary.buttons.map { $0.title }, "blocksTarget": blocks, "agentMayDismiss": !protected,
+                "protected": protected, "reason": reason, "bounds": rectJSON(window.bounds), "layer": window.layer,
+                "readable": element != nil, "hasSecureField": summary.secure, "textTruncated": summary.truncated,
+            ]
+            if let element = element {
+                info["role"] = blockerText(element, kAXRoleAttribute); info["subrole"] = blockerText(element, kAXSubroleAttribute)
+                if let button = blockerElement(blockerRead(element, kAXDefaultButtonAttribute)) { info["defaultButton"] = String(blockerText(button, kAXTitleAttribute).prefix(80)) }
+                if let button = blockerElement(blockerRead(element, kAXCancelButtonAttribute)) { info["cancelButton"] = String(blockerText(button, kAXTitleAttribute).prefix(80)) }
+            }
+            return ModalBlocker(info: info, element: element, parent: parent, frame: window.bounds, parentFrame: parent.flatMap(blockerFrame), scope: scope, isProtected: protected, buttons: summary.buttons)
+        }
+        var result: [ModalBlocker] = []
+        var settingsChecked = Set<pid_t>()
+        var othersChecked = Set<pid_t>()
+        for window in windows where window.alpha > 0.01 && window.bounds.width >= 40 && window.bounds.height >= 40 && window.pid != getpid() && (window.pid != targetPid || targetProtected) {
+            guard Date() < deadline else { break }
+            let identity = who(window.pid)
+            if let kind = ProtectedSystemUI.protectedKind(bundleId: identity.bundleId, pid: window.pid) {
+                let element = axList(window.pid).first { blockerFrame($0).map { blockerSameFrame($0, window.bounds) } ?? false }
+                result.append(report(window, element: element, kind: kind, protected: true, scope: "system"))
+            } else if identity.bundleId == ProtectedSystemUI.systemSettings {
+                // System Settings sheets are permission decisions (for example Quit & Reopen).
+                guard settingsChecked.insert(window.pid).inserted else { continue }
+                let settingsWindows = windows.filter { $0.pid == window.pid }
+                var sheets: [(AXUIElement, AXUIElement?)] = []
+                for candidate in axList(window.pid) {
+                    if blockerText(candidate, kAXRoleAttribute) == kAXSheetRole { sheets.append((candidate, blockerElement(blockerRead(candidate, kAXParentAttribute)))); continue }
+                    for child in blockerRead(candidate, kAXChildrenAttribute) as? [AXUIElement] ?? [] where blockerText(child, kAXRoleAttribute) == kAXSheetRole {
+                        sheets.append((child, candidate))
+                    }
+                }
+                var seen: [AXUIElement] = []
+                for (sheet, parent) in sheets where !seen.contains(where: { CFEqual($0, sheet) }) {
+                    seen.append(sheet)
+                    guard let frame = blockerFrame(sheet) else { continue }
+                    let row = settingsWindows.first { blockerSameFrame($0.bounds, frame) }
+                        ?? BlockerScreenWindow(id: 0, pid: window.pid, layer: 0, bounds: frame, name: "", alpha: 1, order: window.order)
+                    result.append(report(row, element: sheet, kind: "system_permission", protected: true, scope: "system", parent: parent))
+                }
+            } else if target != nil, (0...8).contains(window.layer), covers(window), othersChecked.contains(window.pid) || othersChecked.count < 4 {
+                // Layers 0-8: normal, floating and modal-panel windows of other apps above the target.
+                othersChecked.insert(window.pid)
+                guard let element = axList(window.pid).first(where: { blockerFrame($0).map { blockerSameFrame($0, window.bounds) } ?? false }) else { continue }
+                let subrole = blockerText(element, kAXSubroleAttribute)
+                guard blockerRead(element, "AXModal") as? Bool == true || [kAXDialogSubrole, kAXSystemDialogSubrole].contains(subrole) else { continue }
+                // System-attached overlays (sharing indicator, Siri orb dialog) are no one's modal.
+                guard !isSharingIndicator(element) else { continue }
+                result.append(report(window, element: element, kind: "other_process_modal", protected: false, scope: "visual"))
+            }
+        }
+        return result
+    }
+
+    /// The complete report for a target (or only system UI without one). With an observation's
+    /// targets, each blocker lists the element IDs of its buttons in that observation.
+    func blockerList(target: NSRunningApplication?, targets: [String: Target]? = nil) -> [[String: Any]] {
+        let deadline = Date().addingTimeInterval(4)
+        var blockers: [ModalBlocker] = []
+        if let target = target, ProtectedSystemUI.protectedKind(bundleId: target.bundleIdentifier ?? "", pid: target.processIdentifier) == nil {
+            blockers += appModalBlockers(target.processIdentifier, detailed: true, deadline: deadline)
+        }
+        blockers += systemModalBlockers(target: target, deadline: deadline)
+        return blockers.map { blocker in
+            var info = blocker.info
+            if let targets = targets {
+                info["buttonElementIds"] = blocker.buttons.compactMap { button in targets.first { CFEqual($0.value.element, button.element) }?.key }
+            }
+            return info
+        }
+    }
+
+    /// Native method `blockers`: read-only, never raises or focuses anything.
+    func blockers(_ input: [String: Any]) throws -> [String: Any] {
+        try requireAX()
+        var target: NSRunningApplication?
+        if let identity = input["app"] as? String, !identity.isEmpty { target = try resolve(identity, allowProtected: true) }
+        let observed = target.map { ProtectedSystemUI.protectedKind(bundleId: $0.bundleIdentifier ?? "", pid: $0.processIdentifier) == nil } ?? false
+        if observed, let app = target {
+            try feedback.begin(app: app.localizedName ?? "App", operation: "checking blockers", session: sessionID, pid: app.processIdentifier)
+        }
+        defer { if observed { feedback.finish() } }
+        let list = blockerList(target: target)
+        return ["target": target.map(appJSON) ?? NSNull(), "blockers": list, "blocked": list.contains { $0["blocksTarget"] as? Bool == true },
+            "checkedAt": ISO8601DateFormatter().string(from: Date()), "windowNamesReadable": CGPreflightScreenCaptureAccess()]
+    }
+
+    /// `includeBlockers` on an observation: the same report, with the observation's button IDs.
+    func withBlockers(_ input: [String: Any], _ result: [String: Any]) -> [String: Any] {
+        guard input["includeBlockers"] as? Bool == true, let id = result["observationId"] as? String,
+              let snapshot = snapshots[id], let app = runningApplication(snapshot.pid) else { return result }
+        var output = result
+        output["blockers"] = blockerList(target: app, targets: snapshot.targets)
+        return output
+    }
+
+    func refuseProtectedTarget(_ pid: pid_t, bundleId: String? = nil) throws {
+        let identity = ProtectedSystemUI.identity(pid)
+        let bundle = bundleId.flatMap { $0.isEmpty ? nil : $0 } ?? identity.bundleId
+        guard let kind = ProtectedSystemUI.protectedKind(bundleId: bundle, pid: pid) else { return }
+        throw Failure(code: "security_dialog_protected",
+            message: "\(identity.name) (\(bundle)) presents security, permission or Gatekeeper UI (\(kind)). Desktop Use never observes, captures, activates or sends input to it. Nothing was sent; ask the user to answer it. desktop_blockers reports its text and buttons.",
+            details: ["owner": ["pid": Int(pid), "bundleId": bundle, "name": identity.name], "kind": kind])
+    }
+
+    /// The protected window under a pointer location, if it sits above the target's window there
+    /// (or the target has no on-screen window at that point).
+    func protectedWindow(at point: CGPoint, above pid: pid_t) -> (window: BlockerScreenWindow, kind: String, bundleId: String, name: String)? {
+        for window in blockerScreenWindows() where window.alpha > 0.01 && window.bounds.contains(point) {
+            if window.pid == pid { return nil }
+            let identity = ProtectedSystemUI.identity(window.pid)
+            if let kind = ProtectedSystemUI.protectedKind(bundleId: identity.bundleId, pid: window.pid) { return (window, kind, identity.bundleId, identity.name) }
+        }
+        return nil
+    }
+
+    /// The app window that receives pointer input at a point: the frontmost on-screen window
+    /// containing it (a sheet or alert above its parent), else the first containing window.
+    /// `windows` are rows from windowInfo(pid).
+    func modalAwareWindow(containing point: CGPoint, in windows: [[String: Any]]) -> [String: Any]? {
+        let containing = windows.filter { row in
+            guard let bounds = row["bounds"] as? [String: Any], let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { return false }
+            return rect.contains(point)
+        }
+        guard containing.count > 1 else { return containing.first }
+        let order = blockerScreenWindows().map { $0.id }
+        return containing.min { a, b in
+            (order.firstIndex(of: a["windowId"] as? Int ?? -1) ?? Int.max) < (order.firstIndex(of: b["windowId"] as? Int ?? -1) ?? Int.max)
+        }
+    }
+
+    fileprivate func blockerAncestors(_ element: AXUIElement) -> [AXUIElement] {
+        var chain = [element]
+        var current = element
+        while chain.count < 64, let parent = blockerElement(blockerRead(current, kAXParentAttribute)) {
+            chain.append(parent); current = parent
+        }
+        return chain
+    }
+
+    /// Called by `act` before anything is dispatched. Refuses protected targets and pointer input
+    /// over protected windows (`security_dialog_protected`), and input into a window blocked by an
+    /// app-modal window or a sheet (`blocked_by_modal`). Actions on the blocker itself proceed.
+    func enforceBlockers(_ state: Snapshot, _ input: [String: Any], operation: String) throws {
+        try refuseProtectedTarget(state.pid, bundleId: state.bundle)
+        var elements: [AXUIElement] = []
+        var points: [CGPoint] = []
+        var pointer: [CGPoint] = []
+        let element = input["elementId"] != nil ? try target(input, state) : nil
+        func center(_ element: AXUIElement) -> CGPoint? { frame(element).map { CGPoint(x: $0.midX, y: $0.midY) } }
+        func coordinate(_ prefix: String) -> CGPoint? {
+            guard let x = input[prefix + "x"] as? Double, let y = input[prefix + "y"] as? Double, x.isFinite, y.isFinite else { return nil }
+            return CGPoint(x: x, y: y)
+        }
+        switch operation {
+        case "click":
+            let special = (input["button"] as? String ?? "left") != "left" || (input["count"] as? Int ?? 1) != 1 || input["key"] != nil || (input["durationMs"] as? Double ?? 0) > 0
+            if let element = element {
+                elements.append(element)
+                if special || !actions(element).contains(kAXPressAction), let point = center(element) { pointer.append(point) }
+            } else if let point = coordinate("") { points.append(point); pointer.append(point) }
+        case "secondary_action", "set_value", "select_text":
+            if let element = element { elements.append(element) }
+        case "scroll":
+            if let element = element { elements.append(element); if let point = center(element) { pointer.append(point) } }
+            else if let point = coordinate("") { points.append(point); pointer.append(point) }
+        case "drag":
+            for point in [coordinate(""), coordinate("to_")].compactMap({ $0 }) { points.append(point); pointer.append(point) }
+        case "scroll_to":
+            // Accessibility scrolling (no pointer events); its element arrives as targetElementId.
+            var lookup = input
+            lookup["elementId"] = input["targetElementId"]
+            if lookup["elementId"] != nil { elements.append(try target(lookup, state)) }
+        case "menu_invoke":
+            // A menu command is outside every window: an app-modal session blocks it, a sheet does not.
+            if let menu = blockerElement(blockerRead(AXUIElementCreateApplication(state.pid), kAXMenuBarAttribute)) { elements.append(menu) }
+        case "type_text", "press_key", "paste":
+            let root = AXUIElementCreateApplication(state.pid)
+            if let focused = blockerElement(blockerRead(root, kAXFocusedUIElementAttribute)) ?? blockerElement(blockerRead(root, kAXFocusedWindowAttribute)) { elements.append(focused) }
+        default: break
+        }
+        for point in pointer {
+            if let hit = protectedWindow(at: point, above: state.pid) {
+                throw Failure(code: "security_dialog_protected",
+                    message: "The point (\(Int(point.x)), \(Int(point.y))) lies in a \(hit.kind) window of \(hit.name) (\(hit.bundleId)) above the target. Nothing was sent; ask the user to answer that dialog.",
+                    details: ["owner": ["pid": Int(hit.window.pid), "bundleId": hit.bundleId, "name": hit.name], "kind": hit.kind, "windowId": hit.window.id, "bounds": rectJSON(hit.window.bounds)])
+            }
+        }
+        let found = appModalBlockers(state.pid, detailed: false, deadline: Date().addingTimeInterval(1.5))
+        guard found.contains(where: { $0.scope != "none" }) else { return }
+        let appModal = found.filter { $0.scope == "app" }
+        var blocking: [AXUIElement] = []
+        var protectedHit = false
+        func note(_ blocker: ModalBlocker) { if let element = blocker.element, !blocking.contains(where: { CFEqual($0, element) }) { blocking.append(element) } }
+        for element in elements {
+            let chain = blockerAncestors(element)
+            func inside(_ blocker: ModalBlocker) -> Bool { blocker.element.map { item in chain.contains { CFEqual($0, item) } } ?? false }
+            if found.contains(where: { $0.isProtected && inside($0) }) { protectedHit = true }
+            if !appModal.isEmpty, !appModal.contains(where: inside) { appModal.forEach(note) }
+            for blocker in found where blocker.scope == "window" {
+                if let parent = blocker.parent, chain.contains(where: { CFEqual($0, parent) }), !inside(blocker) { note(blocker) }
+            }
+        }
+        for point in points {
+            func inside(_ blocker: ModalBlocker) -> Bool { blocker.frame?.contains(point) ?? false }
+            if found.contains(where: { $0.isProtected && inside($0) }) { protectedHit = true }
+            if !appModal.isEmpty, !appModal.contains(where: inside) { appModal.forEach(note) }
+            for blocker in found where blocker.scope == "window" {
+                if blocker.parentFrame?.contains(point) == true, !inside(blocker) { note(blocker) }
+            }
+        }
+        if protectedHit {
+            let identity = ProtectedSystemUI.identity(state.pid)
+            throw Failure(code: "security_dialog_protected",
+                message: "The target is a System Settings sheet, which asks for a permission decision. Nothing was sent; ask the user to answer it.",
+                details: ["owner": ["pid": Int(state.pid), "bundleId": identity.bundleId, "name": identity.name], "kind": "system_permission"])
+        }
+        guard !blocking.isEmpty else { return }
+        let detailed = appModalBlockers(state.pid, detailed: true, deadline: Date().addingTimeInterval(3))
+        let reports = detailed.filter { item in item.element.map { element in blocking.contains { CFEqual($0, element) } } ?? false }.map { $0.info }
+        let names = reports.map { report -> String in
+            let title = (report["title"] as? String).flatMap { $0.isEmpty ? nil : "\"\($0)\"" } ?? "(untitled)"
+            let buttons = (report["buttons"] as? [String] ?? []).joined(separator: ", ")
+            return "\(report["kind"] as? String ?? "modal") \(title)\(buttons.isEmpty ? "" : " (buttons: \(buttons))")"
+        }
+        let app = runningApplication(state.pid).map(appJSON) ?? ["pid": Int(state.pid), "bundleId": state.bundle]
+        throw Failure(code: "blocked_by_modal",
+            message: "The target is blocked by \(names.isEmpty ? "a modal window" : names.joined(separator: "; ")). Nothing was sent. Act on the blocker's own controls (error.details.blockers, desktop_blockers or desktop_observe includeBlockers), or ask the user.",
+            details: ["blockers": reports, "target": app])
+    }
+}
