@@ -1,143 +1,107 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
 import { NativeError, type NativeWorker } from "./native.js";
+import { waitCondition } from "./waits.js";
 
 /** macos_batch, action effects and expectations: see docs/features/batch.md. */
 
-// Published compactly and checked in full by the worker before anything is sent: an unknown
-// key, a wrong form or type, a secure field's value, or an invalid wait condition is refused
-// with invalid_expectation (native/Expectations.swift; macos_batch parses every step's first).
-// The detailed zod form repeated ~1.1 KB in every action tool and every macos_batch step.
+// Schemas stay small (failure mode 15d): Codex drops the whole server when one tool's schema is
+// too large. The worker enforces which fields each step type accepts and validates `expect.wait`.
+// Schemas stay small (failure mode 15d): Codex drops the whole server when one tool's schema is
+// too large. Ranges, lengths and which fields each step type accepts are enforced by the worker
+// (invalid_step / invalid_expectation), not repeated here.
 export const expectSchema = z
-  .looseObject({})
+  .object({
+    elementId: z.string().optional(),
+    value: z.string().optional(),
+    title: z.string().optional(),
+    state: z.enum(["exists", "gone"]).optional(),
+    exact: z.boolean().optional(),
+    window: z
+      .object({
+        title: z.string().optional(),
+        type: z.enum(["any", "window", "sheet", "dialog"]).optional(),
+      })
+      .optional(),
+    wait: z.looseObject({}).optional(),
+    timeoutMs: z.number().optional(),
+  })
   .describe(
-    "Checked after the action: met, unmet or timeout (a batch stops on anything but met). One of {elementId, value?, title?, state?: exists|gone, exact?} for an element of the authorizing observation (exact defaults to true), {window: {title?, type?: any|window|sheet|dialog, exact?}} for a window or sheet new since the action, or {wait: <macos_wait condition>} whose edges count from before it; timeoutMs 0-10000, 0 checks once after settling.",
+    "Checked after the action; one of: elementId with value/title/state, window (new since the action), wait (a macos_wait condition). timeoutMs 0 (default) checks once: met|unmet; more (max 10000) waits: met|timeout.",
   );
 
-/** Shared by every native action tool. */
+/** Shared by every native action tool and batch step. */
 export const actionOptions = {
   expect: expectSchema.optional(),
   settleMs: z
     .number()
-    .int()
-    .min(0)
-    .max(5000)
     .optional()
     .describe(
-      "ms for the app to settle before the effect is read; default 1000.",
+      "Max wait (0-5000 ms) for the app to go quiet before the effect is read.",
     ),
+  effect: z
+    .literal("full")
+    .optional()
+    .describe("Return the effect's change details too."),
 };
 
 export const effectDescription =
-  "The result's effect {kind: changed | no_visible_change | unknown, summary} is a bounded accessibility diff after a short settle: an observed change, not proof of intent.";
+  "Results carry effect {kind: changed|no_visible_change|unknown, summary}: an observed accessibility change after a short settle, not proof of intent.";
 
-const point = z.number().finite();
-const elementId = z.string().min(1).max(20);
-const delivery = z.enum(["background", "foreground"]).optional();
-const pointerRoute = z
-  .enum(["auto", "pid", "skylight", "skylight_primer"])
-  .optional();
-const backgroundModifier = z.enum(["auto", "command", "none"]).optional();
-// Steps refer to the action tools' expect instead of repeating its description.
-const action = {
-  delivery,
-  expect: z
-    .looseObject({})
-    .optional()
-    .describe("As expect on the action tools."),
-  settleMs: z.number().int().min(0).max(5000).optional(),
-};
-const step = z.discriminatedUnion("type", [
-  z.strictObject({
-    type: z.literal("click"),
-    elementId: elementId.optional(),
-    textId: z.string().min(1).max(64).optional(),
-    x: point.optional(),
-    y: point.optional(),
-    button: z.enum(["left", "right", "middle"]).optional(),
-    count: z.number().int().min(1).max(3).optional(),
-    key: z.string().min(1).max(100).optional(),
-    durationMs: z.number().int().min(0).max(120000).optional(),
-    pointerRoute,
-    backgroundModifier,
-    ...action,
-  }),
-  z.strictObject({
-    type: z.literal("set_value"),
-    elementId,
-    text: z.string().max(100000),
-    ...action,
-  }),
-  z.strictObject({
-    type: z.literal("type_text"),
-    text: z.string().min(1).max(100000),
-    ...action,
-  }),
-  z.strictObject({
-    type: z.literal("press_key"),
-    key: z.string().min(1).max(100),
-    durationMs: z.number().int().min(0).max(120000).optional(),
-    ...action,
-  }),
-  z.strictObject({
-    type: z.literal("scroll"),
-    elementId: elementId.optional(),
-    textId: z.string().min(1).max(64).optional(),
-    x: point.optional(),
-    y: point.optional(),
-    direction: z.enum(["up", "down", "left", "right"]),
-    amount: z.number().int().min(1).max(3000).optional(),
-    ...action,
-  }),
-  z.strictObject({
-    type: z.literal("drag"),
-    x: point,
-    y: point,
-    to_x: point,
-    to_y: point,
-    pointerRoute,
-    backgroundModifier,
-    ...action,
-  }),
-  z.strictObject({
-    type: z.literal("wait"),
-    ms: z.number().int().min(0).max(10000),
-  }),
-  z.strictObject({
-    type: z.literal("capture"),
-    windowId: z.number().int().positive().optional(),
-    limit: z.number().int().min(1).max(2000).optional(),
-    depth: z.number().int().min(1).max(30).optional(),
-  }),
-]);
-const captureOptions = z.object({
-  windowId: z.number().int().positive().optional(),
-  limit: z.number().int().min(1).max(2000).optional(),
-  depth: z.number().int().min(1).max(30).optional(),
+const number = z.number().optional();
+const text = z.string().optional();
+const step = z.strictObject({
+  type: z.enum([
+    "click",
+    "set_value",
+    "type_text",
+    "press_key",
+    "scroll",
+    "drag",
+    "wait",
+    "capture",
+  ]),
+  elementId: text,
+  textId: text,
+  x: number,
+  y: number,
+  to_x: number,
+  to_y: number,
+  text,
+  key: text,
+  button: z.enum(["left", "right", "middle"]).optional(),
+  count: number,
+  durationMs: number,
+  direction: z.enum(["up", "down", "left", "right"]).optional(),
+  amount: number,
+  ms: number,
+  windowId: number,
+  limit: number,
+  depth: number,
+  delivery: z.enum(["background", "foreground"]).optional(),
+  pointerRoute: text,
+  backgroundModifier: text,
+  ...actionOptions,
 });
 export const batchInput = z.object({
-  app: z.string().min(1).max(1024).describe("The observed app."),
+  app: z.string(),
   observationId: z
     .string()
-    .length(36)
     .describe(
-      "Authorizes the whole batch and is consumed by it. Each step is re-checked against it: a moved or vanished target stops the batch (stale_target).",
+      "Authorizes and is consumed by the whole batch; each step is re-checked against it (stale_target).",
     ),
-  windowId: z
-    .number()
-    .int()
-    .positive()
-    .optional()
-    .describe("Coordinates must lie in this window; default capture window."),
-  steps: z.array(step).min(1).max(50),
-  finalCapture: z
-    .union([z.boolean(), captureOptions])
-    .optional()
+  windowId: number,
+  steps: z
+    .array(step)
+    .min(1)
+    .max(50)
     .describe(
-      "Paired observation and image after the last step; its observation authorizes one following action.",
+      "Each step takes its single tool's arguments: click, set_value, type_text, press_key, scroll, drag (+expect, settleMs, effect), wait {ms <= 10000}, capture {windowId, limit, depth}.",
     ),
-  delivery: delivery.describe("Default delivery for action steps."),
+  finalCapture: z.boolean().optional(),
+  delivery: z.enum(["background", "foreground"]).optional(),
   settleMs: actionOptions.settleMs,
+  effect: actionOptions.effect,
 });
 
 type Json = Record<string, unknown>;
@@ -206,7 +170,7 @@ export function registerBatchTool(server: McpServer, worker: NativeWorker) {
     "macos_batch",
     {
       title: "Run several actions in one call",
-      description: `Run up to 50 steps against one app in order, under one action lock, authorized by one observation: click, set_value, type_text, press_key, scroll, drag (same arguments as the single tools, plus expect), wait {ms} and capture (paired observation and image at that point). Stops at the first error, refusal or unmet expectation; later steps are reported not_executed and nothing is replayed. ${effectDescription} Element IDs and coordinates come from the authorizing observation.`,
+      description: `Run up to 50 steps against one app in order under one action lock, authorized by one observation. capture returns a paired observation and image; finalCapture's observation authorizes one next action. Stops at the first error, refusal or unmet expectation (later steps not_executed, never replayed). ${effectDescription}`,
       inputSchema: batchInput,
       // No outputSchema or structuredContent (docs/features/batch.md, result shape): Codex shows
       // the model only structuredContent when it is present, which would hide capture images.

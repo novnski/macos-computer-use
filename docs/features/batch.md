@@ -97,6 +97,21 @@ Claude's `app_batch` and OpenAI's `computer_call.actions[]` exist for the same r
     `macos_screenshot`): `content` holds the complete result as JSON text followed by the
     capture images, and reads the same in every client and with structured content disabled.
 
+### Schema and reply size (found by eval-bench on the integration trunk)
+
+15d. Codex dropped the whole MCP server ("tools aren't available") because the batch input
+    schema was 29,178 bytes: a discriminated union repeating each tool's fields, and `expect`
+    embedding every `macos_wait` condition. `expect` also added about 4 KB to each of the ten
+    action tools. The batch step is now one flat object (`type` plus shared optional fields)
+    and `expect.wait` is a plain object; the worker enforces which fields each step type
+    accepts (`invalid_step` names the stray field) and validates the wait condition
+    (`invalid_expectation`), so nothing is accepted silently. Budget: the batch input schema
+    under 3 KB, `expect`/`settleMs`/`effect` under 1 KB per action tool.
+15e. Effect reports made action replies 3–5 times larger. The default effect is
+    `{kind, summary}` with a one-line summary (at most 160 characters); the change lists, read
+    times and notification counts (`details`) are returned only with `effect: "full"` or when
+    the action has an `expect`.
+
 ### Captures
 
 17. A `capture` step returns the paired observation and image using the existing
@@ -122,6 +137,16 @@ Claude's `app_batch` and OpenAI's `computer_call.actions[]` exist for the same r
 22. Settle after dispatch: wait until no accessibility notification arrived for 120 ms
     (at least 80 ms after dispatch), capped by `settleMs` (default 1000, 0–5000). A cap
     reached while notifications still arrive is reported (`settled: false`).
+22a. (Revised after eval-bench measured replies 160–190 ms slower) The settle is adaptive: it
+    returns once no notification arrived for 40 ms, at least 30 ms after dispatch, and keeps
+    waiting while notifications continue (up to `settleMs`). The fixed 80 ms minimum and 120 ms
+    quiet window were spent on every action that changed nothing. Risk: an app that takes longer
+    than that to process posted input reads as unchanged. Mitigations: posted pointer and key
+    input already spends at least 50–60 ms inside the action (button hold, synthetic
+    activation), AX actions change state synchronously, and `expect` with `timeoutMs` or a
+    larger `settleMs` waits longer when the caller knows the app is slow. The reads skip the
+    separate value request for container roles that carry no value, and each read still
+    stays within its 250 ms budget.
 23. Apps differ in the notifications they post (AppKit posts none for enabled changes);
     the diff of the two reads decides, notifications only pace the settle. Notifications
     that announced a change the reads cannot show (reverted, or outside the bounded read)
