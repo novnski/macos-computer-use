@@ -199,6 +199,12 @@ there. macOS stores the Screen Recording confirmation ("bypass the system privat
 window picker") per executable path, so every checkout and worktree shares one
 approval instead of prompting again. Set `DESKTOP_USE_APP_PATH` to test another
 bundle, such as the installed app.
+Suites never take the user's focus by default: fixtures launch through
+LaunchServices without activation, and steps that activate apps, enter full
+screen (which switches Spaces), paste in front, open visible browsers or setup
+windows are reported as skipped. Set `DESKTOP_USE_E2E_FOREGROUND=1` to run them,
+for example in a VM or while nobody is using the Mac. A test app that takes the
+foreground fails the suite; the user switching apps is only recorded.
 Run the UI and fixture suites sequentially: their test controllers share setup
 windows, status menus and the fixture identity. The explicit concurrency suites
 create separate task owners and verify their isolation.
