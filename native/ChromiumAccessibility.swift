@@ -3,6 +3,8 @@ import Foundation
 
 /// Processes already asked for their web accessibility tree through AXEnhancedUserInterface.
 private var enhancedInterfaceRequested = Set<pid_t>()
+/// What each Chromium-family process answered (docs/features/marks.md, Electron).
+private var webAccessibilityAnswers: [pid_t: [String: Any]] = [:]
 
 extension Worker {
     /// Asks a Chromium-family app to publish its web accessibility tree.
@@ -16,9 +18,15 @@ extension Worker {
     /// changes AppKit window behavior (animated AX-driven moves) in other apps.
     func enableWebAccessibility(_ root: AXUIElement, pid: pid_t) {
         let manual = AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue)
-        guard manual != .success, !enhancedInterfaceRequested.contains(pid),
-              PointerPolicy.kind(runningApplication(pid)) == .chromium else { return }
+        guard PointerPolicy.kind(runningApplication(pid)) == .chromium else { return }
+        var answer: [String: Any] = webAccessibilityAnswers[pid] ?? ["firstRequestedAt": ISO8601DateFormatter().string(from: Date())]
+        answer["manualAccessibility"] = manual == .success ? "accepted" : "refused (AXError \(manual.rawValue))"
+        defer { webAccessibilityAnswers[pid] = answer }
+        guard manual != .success, !enhancedInterfaceRequested.contains(pid) else { return }
         enhancedInterfaceRequested.insert(pid)
-        _ = AXUIElementSetAttributeValue(root, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+        let enhanced = AXUIElementSetAttributeValue(root, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+        answer["enhancedUserInterface"] = "requested (AXError \(enhanced.rawValue))"
     }
+    /// The Chromium-family answer to the requests above, or nil for other apps.
+    func webAccessibilityStatus(_ pid: pid_t) -> [String: Any]? { webAccessibilityAnswers[pid] }
 }

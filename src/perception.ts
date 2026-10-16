@@ -3,6 +3,14 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
 import { type BlockerReport, formatBlockers } from "./blockers.js";
+import {
+  type AXQualityData,
+  axQualityLine,
+  type Distraction,
+  distractionLines,
+  type MarksData,
+  marksLines,
+} from "./marks.js";
 
 /** Returned-image options. The worker scales and encodes; captures stay at full density. */
 export const imageFields = {
@@ -123,6 +131,9 @@ export type ObservationData = {
     blankCapture?: boolean;
     structure?: unknown;
   };
+  axQuality?: AXQualityData;
+  marks?: MarksData;
+  distractions?: Distraction[];
 };
 
 // Elements an agent can act on directly. Windows and sheets stay as anchors so the filtered
@@ -246,6 +257,8 @@ function headerLines(data: ObservationData): string[] {
     );
   }
   if (data.blockers) lines.push(formatBlockers(data.blockers));
+  if (data.distractions) lines.push(...distractionLines(data.distractions));
+  if (data.axQuality) lines.push(axQualityLine(data.axQuality));
   return lines;
 }
 function statusLines(data: ObservationData): string[] {
@@ -308,6 +321,7 @@ export function observationText(
   } else for (const element of all) lines.push(elementLine(element));
   lines.push(...statusLines(data));
   if (data.ocr) lines.push(...ocrLines(data.ocr));
+  if (data.marks) lines.push(...marksLines(data.marks));
   return lines.join("\n");
 }
 
