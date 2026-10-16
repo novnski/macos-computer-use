@@ -170,9 +170,37 @@ before it acts. This feature bounds all three without weakening the paired-read 
     plainly and the agent captures again.
 57. **Unknown values** of either variable stop the server.
 
+### Lean default profile and the tool budget (written before making `core` the default)
+
+58. **The catalog grows with every feature.** After the wave-1 and wave-2 merges `tools/list` was
+    40 tools and 151 KB (~37.8k tokens), and a three-click agent task cost twice as much. The
+    default profile becomes `core`: the tools an agent needs on every task, with everything
+    else reachable through `js` (the `cua` API) or `MACOS_COMPUTER_USE_TOOL_PROFILE=full`.
+59. **A tool missing from the default is called.** The SDK answers with its unknown-tool error;
+    the `core` description of `js` says that `cua` reaches every other capability, and
+    `full` restores the whole catalog.
+60. **Suites and scripts that exercise every tool break.** The shared test harness
+    (`e2e/test-worker.ts`) sets `full` unless a profile is given, so suites keep their coverage,
+    and benchmarks or agent smoke runs measure the default by passing `core` explicitly.
+61. **A shared fragment silently multiplies.** The `expect` option embedded the whole
+    `macos_wait` condition union in every action tool and six times in `macos_batch`. Shared
+    fragments are written once and kept small; `expect.wait` is typed by its `kind` and checked
+    in full by the worker, which refuses an invalid condition with `invalid_expectation` before
+    anything is sent.
+62. **Shorter text loses safety guidance.** Keep "dispatched, not verified", "never replay",
+    the foreground policy and secure-field rules; the budget check does not judge wording, the
+    E2E description checks do.
+63. **The budget regresses unnoticed.** `bun run check` runs `scripts/check-tool-budget.ts`: it
+    starts the server from source, lists tools for every profile, and fails when a profile or a
+    single tool exceeds its cap, printing the largest tools. It never starts the native worker,
+    so it needs no lock and no permissions.
+64. **The check measures something clients do not see.** It counts the whole `tools/list` JSON
+    (what eval-bench reports) and, separately, the model-facing part (name, description, input
+    schema); the caps apply to the wire size, which is the larger.
+
 ### Measurement
 
-58. **Numbers without a baseline.** The E2E suite measures the same steps against an optional
+65. **Numbers without a baseline.** The E2E suite measures the same steps against an optional
     baseline build and against the current build, and records content bytes,
     `structuredContent` bytes, image bytes, image pixels, estimated tokens and wall time per call.
 
@@ -265,20 +293,44 @@ value or description) as case-insensitive substrings, optionally `interactive`. 
 `total`, `searched`, `truncated` and up to `limit` matches with the window or sheet they
 are in, plus the new `observationId` for the next action.
 
-## Tool profiles
+## Tool profiles and the tool budget
 
 `MACOS_COMPUTER_USE_TOOL_PROFILE` is read at server start:
 
-| Profile | Tools |
-| --- | --- |
-| `full` (default) | All 32 |
-| `core` | `turn_ended`, `macos_list_apps`, `macos_start_app`, `macos_observe`, `macos_find`, `macos_screenshot`, `macos_zoom`, `macos_click`, `macos_set_value`, `macos_type_text`, `macos_press_key`, `macos_scroll`, `macos_drag`, `macos_menu`, `macos_wait` |
-| `js-only` | `js`, `js_reset`, `turn_ended` |
+| Profile | Tools | `tools/list` |
+| --- | --- | --- |
+| `core` (default) | `js`, `js_reset`, `turn_ended`, `macos_list_apps`, `macos_start_app`, `macos_observe`, `macos_find`, `macos_screenshot`, `macos_zoom`, `macos_click`, `macos_type_text`, `macos_press_key`, `macos_scroll`, `macos_drag`, `macos_menu`, `macos_wait`, `macos_batch` | 17 tools, 42.9 KB (~10.7k tokens) |
+| `full` | every tool | 40 tools, 88.1 KB |
+| `js-only` | `js`, `js_reset`, `turn_ended` | 1.8 KB |
 
-The gateway starts servers with its own environment, so set the profile where the gateway
-starts. The longest descriptions (`macos_wait`, `macos_observe`, `macos_click`,
-`macos_read_text`, and the foreground-lease option repeated in five action tools) are
-shorter, and `observationId` is checked by length instead of a 250-character UUID pattern.
+Everything outside `core` stays reachable through `js` (the `cua` API), whose description says
+so, or through `full`. `macos_set_value` is left out because `macos_type_text` covers it
+(`mode: "replace"`, `textRoute: "value"`). The E2E harness (`e2e/test-worker.ts`) selects `full`
+unless a run names a profile, so suites keep exercising every tool; benchmarks and agent smoke
+runs pass `core` to measure what agents get. The gateway starts servers with its own
+environment, so set the profile where the gateway starts.
+
+Shared schema fragments are written once and kept small, because every action tool repeats
+them. `expect` (on every action tool and every `macos_batch` step) is published as an object
+documented in one sentence; the worker checks it in full and refuses a bad one with
+`invalid_expectation` before anything is sent (native/Expectations.swift), so the detailed zod
+form, which embedded the whole `macos_wait` condition union (~3.9 KB per copy), is gone. The same
+applies to `macos_observe`'s `ocr` (parsed by the handler) and `image` options (checked by the
+worker) and to `macos_wait`'s `focusChanged.match`. Lease, settle, summary, focused-target,
+typing and drag-path descriptions are shorter, and every `observationId` is checked by length
+instead of a 250-character UUID pattern.
+
+`bun run check` runs `scripts/check-tool-budget.ts`, which starts the server from source for
+every profile (about a second, no native worker), lists its tools, and fails when the default
+or `core` exceeds 45,000 bytes of `tools/list` JSON, `full` 95,000 or `js-only` 2,500, when any
+tool exceeds 4,000 bytes (named caps: `macos_batch` 7,000, `macos_teach` 6,500, `macos_wait`
+5,000), or when a profile publishes other tools than it declares. `--report` lists every tool.
+
+| `tools/list` | Before (main 7f4529b) | Integration ac728f0+ | This branch |
+| --- | --- | --- | --- |
+| default | 30 tools, 58.4 KB | 40 tools, 151.1 KB | `core`: 17 tools, 42.9 KB |
+| `full` | — | 40 tools, 151.1 KB | 40 tools, 88.1 KB |
+| largest tool | `macos_wait` 5.2 KB | `macos_batch` 30.0 KB | `macos_batch` 6.2 KB |
 
 ## What each client hands the model
 

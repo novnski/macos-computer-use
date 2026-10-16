@@ -95,10 +95,11 @@ The native app launches independently at its installed path, so its permissions
 are not inherited from the agent. `MACOS_COMPUTER_USE_APP_PATH` can select another bundle
 for development. `MACOS_COMPUTER_USE_WORKER_MODE=stdio` is a development-only transport.
 
-`MACOS_COMPUTER_USE_TOOL_PROFILE` chooses the published tools: `full` (default, 32
-tools), `core` (15 tools for observe, find, act, screenshot, zoom, menu and wait; about
-60 % of the schema) or `js-only` (`js`, `js_reset`, `turn_ended`). An unknown value stops
-the server. Results are shaped for the connected client: Codex gets each result once as
+`MACOS_COMPUTER_USE_TOOL_PROFILE` chooses the published tools: `core` (default: 17 tools for
+observe, find, act, batch, screenshot, zoom, menu, wait and `js`; ~43 KB of schema), `full` (all
+40 tools) or `js-only` (`js`, `js_reset`, `turn_ended`). Everything else stays reachable through
+`js` (the `cua` API). An unknown value stops the server; `bun run check` keeps each profile
+within its budget. Results are shaped for the connected client: Codex gets each result once as
 `content` with its images (it would otherwise see only `structuredContent`), and sessions of
 the gateway (Executor) get images as private files with a path instead of inline base64.
 `MACOS_COMPUTER_USE_STRUCTURED_CONTENT` (`auto`, `on`, `off`) and
