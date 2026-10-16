@@ -520,6 +520,29 @@ try {
       "self_target_refused",
     );
 
+  // Turn end invalidates lists like observations.
+  {
+    const list = await fixtureItems(fixtureId);
+    const count = (await fixtureState()).selections.length;
+    await ok("turn_ended");
+    await refused(
+      "a list taken before turn end is refused",
+      "desktop_menu_extras",
+      {
+        operation: "select",
+        listId: list.listId,
+        itemId: list.menu?.itemId,
+        path: ["Record Beta"],
+        route: "attached_menu",
+      },
+      "stale_observation",
+    );
+    expect(
+      "the refused post-turn select pressed nothing",
+      (await fixtureState()).selections.length === count,
+    );
+  }
+
   // A status item without a menu: AXPress runs its button action (no menu tracking).
   {
     const list = await fixtureItems(fixtureId);

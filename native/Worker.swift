@@ -84,17 +84,20 @@ final class Worker {
             guard let self = self else { return }
             self.captures.stopAll(); self.snapshots.removeAll()
             self.interventions.release(owner: self.sessionID)
+            SystemUI.forget(session: self.sessionID)
         }
         feedback.registerTargetStop(sessionID) { [weak self] pid in
             guard let self = self, let pid = pid else { return }
             self.captures.stop(windowIds: Set(self.windowInfo(pid, cached: true).compactMap { $0["windowId"] as? Int }))
             self.snapshots = self.snapshots.filter { $0.value.pid != pid }
             self.interventions.release(owner: self.sessionID, pid: pid)
+            SystemUI.forget(session: self.sessionID, pid: pid)
         }
     }
     func endSession() {
         captures.stopAll(); feedback.endTurn(session: sessionID)
         snapshots.removeAll(); stableIDs.removeAll(); interventions.release(owner: sessionID)
+        SystemUI.forget(session: sessionID)
     }
     func dispose() { endSession(); feedback.unregisterStop(sessionID) }
     let maxAge: TimeInterval = 60

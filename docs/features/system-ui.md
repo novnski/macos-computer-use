@@ -25,7 +25,8 @@ Enumeration
 
 Acting on one status item
 
-- Stale, consumed, foreign or expired list: refuse with `stale_observation`; one action consumes the
+- Stale, consumed, foreign or expired list, or one taken before Stop, Pause, a stopped owner or turn
+  end: refuse with `stale_observation`; one action consumes the
   list. A changed element (title/description/role/identifier differ) is refused with
   `element_changed`.
 - Opening a status-item menu starts menu tracking inside the owner process. While it is open the

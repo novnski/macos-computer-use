@@ -76,6 +76,10 @@ enum SystemUI {
     }
     /// Menu-extra lists by ID. Every access is on the main thread (worker requests run there).
     static var lists: [String: ExtraList] = [:]
+    /// Stop, Pause, a stopped owner and turn end invalidate a session's lists like its observations.
+    static func forget(session: String, pid: pid_t? = nil) {
+        lists = lists.filter { $0.value.session != session || (pid != nil && !$0.value.items.values.contains { $0.pid == pid }) }
+    }
 
     static func kind(_ app: NSRunningApplication) -> String? {
         if systemBundles.contains(app.bundleIdentifier ?? "") { return "system_ui" }
