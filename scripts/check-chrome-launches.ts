@@ -8,8 +8,9 @@ const root = resolve(import.meta.dir, "..");
 const directories = ["src", "e2e", "scripts", "eval", "extension"];
 const required = ["--use-mock-keychain", "--password-store=basic"];
 // A file launches a browser when it names one and starts processes or Playwright browsers.
+// Electron is Chromium: its fixture reads the same keychain item unless launched with the flags.
 const names =
-  /Google Chrome for Testing|Chromium\.app|chrome-mac|ms-playwright/;
+  /Google Chrome for Testing|Chromium\.app|chrome-mac|ms-playwright|Electron\.app|buildElectronFixture/;
 const launches =
   /\b(spawn|execFile|execFileSync|spawnSync|Bun\.spawn)\s*\(|["']open["']|\.launch\(|launchPersistentContext\(/;
 

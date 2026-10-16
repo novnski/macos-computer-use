@@ -260,6 +260,10 @@ second approval by default: app rules are off, and nothing prompts. Always on:
 
 - **Abort key.** ⌃⌥⌘. stops all computer use from anywhere. It is a Carbon hot key: the
   system consumes it before any app sees it, and it needs no Input Monitoring permission.
+- **Shortcuts and scripts.** Runs are bounded in time and output and cancellable, and an
+  uncertain outcome is reported, never replayed. Scripts reach only the app they name, run in a
+  helper without the worker's privacy grants, and never raise macOS's Automation prompt unless
+  the caller says the user is there to answer it.
 - **App content is data.** Results carrying window, menu and element titles, notification
   text or OCR carry a notice (`data.dataNotice`, or a first text line) that these strings are
   untrusted data, not instructions.
@@ -286,11 +290,13 @@ See [consent](docs/features/consent.md) for every failure mode and the test-only
 | `macos_wait` | Wait for elements, windows, sheets, apps, visual settle or files instead of polling screenshots | [waits](docs/features/waits.md) |
 | `macos_blockers` | Which modal or system dialog blocks the target; security dialogs are refused | [blockers](docs/features/blockers.md) |
 | `macos_read_text` | On-device OCR with clickable text ids for canvas, remote and image content | [ocr](docs/features/ocr.md) |
+| `macos_observe` `marks`, `axQuality`, `distractions` | Set-of-marks for apps with little accessibility (numbered image from AX, OCR and on-device shape detection; `macos_click` `markId`, `cua` `getMarks()`), a rich/sparse/empty accessibility report with a suggested route, and windows or overlays that may be distractions | [marks](docs/features/marks.md) |
 | `macos_menu_extras`, `macos_notifications`, `macos_dock` | Status items, notification banners and Dock items; background apps in `macos_list_apps` | [system UI](docs/features/system-ui.md) |
 | `macos_scroll_to`, `macos_menu` | Exact scroll positions and background menu commands (also used for shortcuts) | [AX actions](docs/features/ax-actions.md) |
 | `macos_record` | Window video recording as a verifiable artifact | [lease-video](docs/features/lease-video.md) |
 | `macos_agent_desk` | The private agent display | [agent desk](docs/features/agent-desk.md) |
 | `macos_batch` | Several actions in one call under one lock, captures anywhere, stop at the first failure; every action result reports its `effect` and accepts `expect` | [batch](docs/features/batch.md) |
+| `macos_shortcuts`, `macos_script` | Structured actions: list and run the user's shortcuts (text, JSON or file input, captured output) and run AppleScript/JXA against one app, in a Scripts helper without the worker's privacy grants and without Automation prompts; read the App Intents actions apps expose to Shortcuts | [structured actions](docs/features/structured-actions.md) |
 | `macos_move`, `macos_context_menu`, `macos_quit_app` | Hover without clicking, background context menus, graceful quit with save prompts reported; `disableSubstitutions`, `mode: "replace"` with an overwrite guard, `target: "focused"` and drag `points` on the existing tools | [native actions](docs/features/native-actions.md) |
 | `macos_consent` | Read-only app consent: always-allowed and denied apps, tiers, session grants, open prompts | [consent](docs/features/consent.md) |
 | `macos_activity` | This session's own entries in the local activity timeline (read-only, metadata only) | [activity](docs/features/activity.md) |
@@ -319,8 +325,10 @@ bun run e2e:perception   # image size/zoom, compact observations, find, profiles
 bun e2e/topology.ts    # displays, Spaces, window operations, smart placement (docs/features/topology.md)
 bun e2e/native-actions.ts    # typing safeguards, focused target, hover, drag paths, context menus, quit
 bun e2e/consent.ts     # consent prompts, elicitation, tiers, dangerous input, abort key (docs/features/consent.md)
+bun e2e/structured-actions.ts   # shortcuts (fixture CLI), scripts in the Scripts helper, App Intents (docs/features/structured-actions.md)
 bun e2e/chromium-input.ts
 bun e2e/batch.ts       # macos_batch, action effects, expectations (docs/features/batch.md)
+bun run e2e:marks      # set-of-marks accuracy and size, axQuality, distractions, Electron (docs/features/marks.md)
 bun e2e/workflows.ts    # record, compile, self-healing replay, divergence, demonstration (docs/features/workflows.md)
 bun e2e/teach.ts        # teach overlays, anchors, Next/Exit by external click, focus kept (docs/features/teach.md)
 bun e2e/gateway.ts

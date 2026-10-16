@@ -89,6 +89,8 @@ struct ActivityDraft {
     let operation: String
     let pid: pid_t?
     let identity: String?
+    /// A caller's own name for the target ("Shortcuts: <name>"), used when there is no app.
+    let label: String?
     let summary: String?
     let started: Date
     let ended: Date
@@ -302,7 +304,7 @@ final class ActivityStore: @unchecked Sendable {
             if let bundleId = result["bundleId"] as? String, !bundleId.isEmpty { entry["bundleId"] = bundleId }
             if let pid = result["pid"] as? Int { entry["pid"] = pid }
         } else {
-            entry["app"] = ActivityStore.clean(draft.identity ?? "macOS Computer Use", limit: 120)
+            entry["app"] = ActivityStore.clean(draft.label ?? draft.identity ?? "macOS Computer Use", limit: 120)
             if let pid = draft.pid { entry["pid"] = Int(pid) }
         }
         if let summary = draft.summary {
@@ -500,8 +502,9 @@ enum ActivityRecorder {
     }
     /// The activity layer around the worker's request handling: answers `activity` and `keep_awake`
     /// and records every other action's outcome. On the action thread it only reads a few values
-    /// and enqueues a draft; everything else happens on the store's queue after the reply.
-    static func run(_ worker: Worker, _ input: [String: Any], _ body: () throws -> [String: Any]) throws -> [String: Any] {
+    /// and enqueues a draft; everything else happens on the store's queue after the reply. A caller
+    /// that ran the action elsewhere (structured runs) passes its own start time.
+    static func run(_ worker: Worker, _ input: [String: Any], started: Date = Date(), _ body: () throws -> [String: Any]) throws -> [String: Any] {
         let method = input["method"] as? String ?? ""
         SessionClients.shared.note(worker.sessionID, input)
         if method == "activity" { return try activity(worker, input) }
@@ -509,10 +512,9 @@ enum ActivityRecorder {
         guard !ActivityLaunch.activityOff, let operation = operation(method, input) else { return try body() }
         // An action consumes its observation: take its pid now (a dictionary lookup).
         let pid = (input["observationId"] as? String).flatMap { worker.snapshots[$0]?.pid }
-        let started = Date()
         func finish(_ outcome: String, error: String? = nil, result: [String: Any]? = nil) {
             let draft = ActivityDraft(session: worker.sessionID, client: SessionClients.shared.name(worker.sessionID), method: method, operation: operation,
-                                      pid: pid, identity: input["app"] as? String, summary: input["summary"] as? String, started: started, ended: Date(),
+                                      pid: pid, identity: input["app"] as? String, label: input["activityLabel"] as? String, summary: input["summary"] as? String, started: started, ended: Date(),
                                       outcome: outcome, error: error, effect: (result?["effect"] as? [String: Any])?["kind"] as? String,
                                       resultApp: result?["app"] as? [String: Any], steps: result?["stepsTotal"] as? Int, stepsCompleted: result?["stepsCompleted"] as? Int)
             let store = ActivityStore.shared
