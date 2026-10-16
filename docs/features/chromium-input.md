@@ -347,8 +347,8 @@ logged every scroll event it received.
   "up" after 4acd59c (`artifacts/vm/mcu-macos-27/2026-10-16T19-17-53-967Z`, e2e
   `fixture-state.json`), and +300 for "down" before it
   (`artifacts/vm/du-macos-14/2026-10-16T17-16-21-541Z`). Chrome got DOM `deltaY: -300` for a
-  posted +300 (`artifacts/vm/mcu-macos-27/2026-10-16T19-05-24-403Z`). NSScrollView ignores these
-  unsmoothed events, so the AppKit fixture only moved through the scroll-bar fallback.
+  posted +300 (`artifacts/vm/mcu-macos-27/2026-10-16T19-05-24-403Z`). The guest has no
+  `com.apple.swipescrolldirection` value, so the preference reads as on there.
 
 ### Adopted mechanism (`native/WheelDirection.swift`)
 
@@ -374,3 +374,47 @@ logged every scroll event it received.
   The `moved` flag is gone, so a wrong-way scroll is never reported as moved.
 - Chromium web scrollers expose no scroll-bar value here, so Chrome scrolls report
   `direction: "unverified"`. Their direction comes from the measured session sign.
+
+### Verification (2026-10-16)
+
+This Mac, natural scrolling on, background delivery, worker `inverted: true, source: measured`:
+- `bun run e2e` passed (`artifacts/e2e-2026-10-16T21-45-12-084Z`; with the details below also
+  `artifacts/e2e-2026-10-16T21-08-50-982Z`). The AppKit text area moved from y 600 / x 300 the
+  requested way through the wheel itself (`route: wheel_event`, `direction: requested`): down to
+  947, up to 253, right to 647, left to 0. Each received 13–14 smoothed events, all pointing
+  the requested way. The forced wrong-way wheel went up (delivered 0, −27, −40, −44). The
+  result was `wheel: "opposite"`, `route: "scroll_bar"`, `direction: "requested"`, and the
+  area ended at y 750: the start plus the requested 150.
+- Before the fix, the same requests on 4acd59c went the other way in all four directions (the
+  probe table above).
+- The first run with the self-probe failed the wheel-sign check. The fixture's train began
+  with the probe's remainder (+11), so the probe's train is now drained
+  (`artifacts/e2e-2026-10-16T20-57-47-572Z`).
+- `bun e2e/chromium-input.ts` was `blocked` here: only the built-in display was connected, and
+  the suite needs a second display without the pointer (`artifacts/chromium-input-2026-10-16T21-45-32-081Z`).
+
+macOS 27 VM (`mcu-macos-27`; all VMs were stopped and the run held the E2E lock),
+`artifacts/vm/mcu-macos-27/2026-10-16T21-46-29-509Z`. The worker reported `inverted: false,
+source: measured` while the preference read as on, the case the pre-4acd59c code got wrong:
+- `native` passed (`e2e-2026-10-16T21-46-35-450Z`). Background and foreground, each direction
+  moved exactly 150 px through one unsmoothed wheel event with the requested sign. The forced
+  wrong-way wheel was repaired as on this Mac.
+- `chromium-input`, filtered to `scroll$`, passed 5/5: Chrome background, foreground and
+  occluded, and the AppKit scroller in the background and foreground. Each went down, up,
+  right and left from mid-document; one DOM/AppKit wheel event of 300 px each, all with the
+  requested sign. Chrome reports `direction: "unverified"` (no scroll-bar value).
+- An earlier unfiltered VM run (`artifacts/vm/mcu-macos-27/2026-10-16T21-13-37-045Z`) stopped
+  making progress after `chromium/background/skylight/command/right_click`, before any scroll
+  row. The guest agent stopped answering and the VM was stopped. Its `native` failure was a
+  harness bug since fixed: the wrong-way test's second worker invalidated the main session's
+  observation.
+
+### Not verified
+- Natural scrolling off on a Mac (the user's setting was not changed). The worker measures
+  rather than assumes, so it should send the plain sign there; no run shows it.
+- Chrome on this Mac with the new code (the suite was blocked; the evidence for inversion in
+  Chrome on this Mac is the 12:48 matrix run with the old preference-based sign).
+- Electron apps, other macOS releases on real hardware, Intel, and macOS 14/15/26 VMs for this change.
+- What makes a session invert (a pointing device with scroll acceleration attached is a
+  guess); the worker measures the effect, not the cause.
+

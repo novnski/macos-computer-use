@@ -90,8 +90,8 @@
   same shortcut (letters, symbols and virtual keys such as arrows). The result
   then carries `route: "menu"` and `menuPath`.
 - `macos_scroll` sends wheel events. When the target lies in an accessible scroll area that
-  did not move within 0.3 s (a macOS virtual machine ignores wheel events posted to a process,
-  while clicks still arrive), or that moved away from the requested end, it sets that area's
+  did not move within 0.3 s (earlier macOS VM runs saw wheel events posted to a process
+  ignored while clicks still arrived), or that moved away from the requested end, it sets that area's
   scroll bar to the starting position plus the requested distance instead. The result's
   `scroll.route` is `wheel_event` or `scroll_bar`; neither moves the pointer. `scroll.direction`
   is what the scroll bar showed afterwards: `requested`, `opposite`, `none` (no movement, for
