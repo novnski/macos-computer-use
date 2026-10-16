@@ -61,6 +61,12 @@ execFileSync(
   { cwd: root, stdio: "pipe" },
 );
 execFileSync("codesign", ["--force", "--sign", "-", fixtureApp]);
+// Input from another process, as e2e/intervention.ts sends it (never hardware input).
+const injector = resolve(dir, "external-input");
+execFileSync("xcrun", ["swiftc", "e2e/ExternalInput.swift", "-o", injector], {
+  cwd: root,
+  stdio: "pipe",
+});
 
 type Element = {
   elementId: string;
@@ -116,6 +122,7 @@ const substitutionTable: Record<string, unknown>[] = [];
 const hoverTable: Record<string, unknown>[] = [];
 const contextMenuTable: Record<string, unknown>[] = [];
 const typingRows: Record<string, unknown>[] = [];
+const menuInputTable: Record<string, unknown>[] = [];
 const unverified: string[] = [];
 // --only=<text>: run only the checks whose name contains it (the fixture setup always runs).
 const only = process.argv.find((item) => item.startsWith("--only="))?.slice(7);
@@ -1132,6 +1139,100 @@ try {
   );
   await focusKept("default typing");
 
+  // ---- 9. The user's own input while our context menu is open (section 9 of the doc) ----
+  // The fixture holds its next menu for 1 s, before it shows or while it tracks, and another
+  // process sends input to the fixture 300 ms into the call.
+  const interruptions = [
+    "user_interaction_active",
+    "user_intervention_requires_observation",
+  ];
+  const menuWithUserInput = async (
+    stall: "before" | "during",
+    input: string[],
+    path?: string[],
+  ) => {
+    await fixtureCommand("clear");
+    // An earlier case's interruption needs its quiet period before the next explicit read.
+    await Bun.sleep(900);
+    const o = await observe();
+    const target = find(o, "Context target");
+    const pad = center(find(o, "Drag pad"));
+    const args =
+      input[0] === "click" ? ["click", String(pad.x), String(pad.y)] : input;
+    await fixtureCommand(`menu-stall ${stall} 1000`);
+    const t = await fixtureTime();
+    const pending = call("macos_context_menu", {
+      observationId: o.observationId,
+      elementId: target.elementId,
+      ...(path ? { path } : {}),
+    });
+    await Bun.sleep(300);
+    execFileSync(injector, [String(fixture?.pid), ...args]);
+    const reply = await pending;
+    await Bun.sleep(1500);
+    const events = await eventsSince(t, [
+      "menu_open",
+      "menu_close",
+      "menu_choose",
+      "menu_stall",
+      "drag_down",
+    ]);
+    await Bun.sleep(800);
+    const after = await observe();
+    const row = {
+      stall,
+      input: input.join(" "),
+      path: path ?? null,
+      reply: reply.ok
+        ? { ok: true, contextMenu: reply.data?.contextMenu }
+        : reply.error,
+      fixtureEvents: events.map((event) => [
+        event.kind,
+        event.item ?? event.phase ?? null,
+      ]),
+      menuOpenAfter: after.elements.some((item) => item.role === "AXMenu"),
+    };
+    menuInputTable.push(row);
+    assert.equal(reply.ok, false, `never a success: ${JSON.stringify(row)}`);
+    assert.ok(
+      interruptions.includes(String(reply.error?.code)),
+      JSON.stringify(row),
+    );
+    const report = reply.error?.details?.contextMenu as
+      | { closed?: boolean; chosen?: unknown }
+      | undefined;
+    assert.equal(report?.closed, true, JSON.stringify(row));
+    assert.equal(report?.chosen, null, JSON.stringify(row));
+    if (path)
+      assert.ok(
+        !events.some(
+          (event) => event.kind === "menu_choose" && event.item === path.at(-1),
+        ),
+        `our item was chosen: ${JSON.stringify(row)}`,
+      );
+    assert.equal(
+      events.filter((event) => event.kind === "menu_open").length,
+      events.filter((event) => event.kind === "menu_close").length,
+      `menu left open: ${JSON.stringify(row)}`,
+    );
+    assert.equal(row.menuOpenAfter, false, JSON.stringify(row));
+    return row;
+  };
+  for (const [stall, input, path] of [
+    ["before", ["control"], ["Beta"]],
+    ["before", ["escape"], ["Beta"]],
+    ["before", ["down-return"], ["Beta"]],
+    ["before", ["click"], ["Beta"]],
+    ["during", ["control"], ["Beta"]],
+    ["during", ["down-return"], ["Beta"]],
+    ["during", ["control"], undefined],
+  ] as const)
+    await check(
+      `context menu with the user's ${input.join(" ")} ${stall === "before" ? "before it shows" : "while it is open"}${path ? "" : " (list only)"}`,
+      () => menuWithUserInput(stall, [...input], path && [...path]),
+    );
+  await focusKept("context menus and user input");
+
   // ---- 8. Quit ----
   const quitInstance = async (which: "quit-clean" | "quit-dirty") => {
     const path = resolve(dir, `${which}-state.json`);
@@ -1315,6 +1416,7 @@ try {
         hoverTable,
         contextMenuTable,
         typingRows,
+        menuInputTable,
         leftoverJournals: leftover,
         checks,
         calls,

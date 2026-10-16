@@ -504,6 +504,10 @@ extension Worker {
 
     // MARK: Context menus
 
+    /// Failures that end a context-menu call early: the user's input, Stop, Pause, a disconnect.
+    static let menuInterruptions: Set<String> = ["user_interaction_active", "user_intervention_requires_observation", "intervention_monitor_unavailable",
+                                                 "operator_paused", "app_stopped_by_user", "cancelled"]
+
     /// An open context menu of the app: an AXMenu child of the application element.
     func openContextMenu(_ pid: pid_t) -> AXUIElement? {
         let root = AXUIElementCreateApplication(pid)
@@ -570,6 +574,62 @@ extension Worker {
         let pointerBefore = CGEvent(source: nil)?.location ?? .zero
         let before = Set(screenWindows(state.pid).compactMap { $0[kCGWindowNumber as String] as? Int })
         let opened = Date()
+        // Menu windows this call created. An open context menu is not among the application
+        // element's children (measured), so these and the found AXMenu decide whether it is open.
+        func popups() -> [[String: Any]] {
+            screenWindows(state.pid).filter { !before.contains($0[kCGWindowNumber as String] as? Int ?? -1) && ($0[kCGWindowLayer as String] as? Int ?? 0) > 0 }
+        }
+        func visible() -> Bool { openContextMenu(state.pid) != nil || !popups().isEmpty }
+        func findMenu(_ probes: inout [[String: Any]]) -> AXUIElement? {
+            if let menu = openContextMenu(state.pid) { return menu }
+            for row in popups() {
+                guard let bounds = (row[kCGWindowBounds as String] as? [String: Any]).flatMap({ CGRect(dictionaryRepresentation: $0 as CFDictionary) }) else { continue }
+                let (found, probe) = menuAt(bounds, pid: state.pid)
+                if probes.count < 6 { probes.append(probe) }
+                if let found = found { return found }
+            }
+            return nil
+        }
+        /// Closes the menu: AXCancel on it (after `grace`, in which a chosen item closes it itself),
+        /// then Escape to the app. Cleanup of this call's own menu, so it is sent after a Stop or
+        /// the user's input too. Returns whether the menu is gone.
+        func closeMenu(_ menu: AXUIElement?, grace: TimeInterval) -> (closed: Bool, error: String?) {
+            var error: String?
+            let start = Date()
+            while visible(), Date().timeIntervalSince(start) < 1 {
+                if Date().timeIntervalSince(start) >= grace, let menu = menu ?? openContextMenu(state.pid) {
+                    let code = AXUIElementPerformAction(menu, kAXCancelAction as CFString)
+                    if code != .success { error = "AXCancel error \(code.rawValue)" }
+                }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+            }
+            if visible() {
+                for down in [true, false] { CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: down)?.postToPid(state.pid) }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            }
+            return (!visible(), error)
+        }
+        /// The user's input, Stop or a disconnect during the call (docs section 9): nothing more is
+        /// chosen; the menu is closed, also one that appears only now (the request was delivered).
+        func interrupted(_ error: Error, menu: AXUIElement?, chosen: [String]?) -> Error {
+            guard let failure = error as? Failure else { _ = closeMenu(menu, grace: 0); return error }
+            var found = menu
+            var probes: [[String: Any]] = []
+            while found == nil, Date() < opened.addingTimeInterval(1.5) {
+                found = findMenu(&probes)
+                if found == nil, !popups().isEmpty { break }
+                if found == nil { RunLoop.current.run(until: Date().addingTimeInterval(0.03)) }
+            }
+            let seen = found != nil || !popups().isEmpty
+            let result = closeMenu(found, grace: 0)
+            var details = failure.details ?? [:]
+            details["contextMenu"] = ["menuSeen": seen, "closed": result.closed, "chosen": chosen ?? NSNull(), "closeError": result.error ?? NSNull(),
+                                      "elapsedMs": Int(Date().timeIntervalSince(opened) * 1000),
+                                      "frontmostChanged": NSWorkspace.shared.frontmostApplication?.processIdentifier != frontBefore]
+            guard Worker.menuInterruptions.contains(failure.code) else { return Failure(code: failure.code, message: failure.message, details: details) }
+            let outcome = chosen.map { "\($0.joined(separator: " > ")) was chosen before the interruption" } ?? "nothing was chosen"
+            return Failure(code: failure.code, message: "\(failure.message) The context menu \(result.closed ? "was closed" : "may still be open"); \(outcome).", details: details)
+        }
         if useShowMenu, let element = element {
             // The app may run the menu inside its AX handler; do not wait for that to return.
             AXUIElementSetMessagingTimeout(element, 0.3)
@@ -585,26 +645,21 @@ extension Worker {
         }
         var menu: AXUIElement?
         var probes: [[String: Any]] = []
-        while menu == nil, Date().timeIntervalSince(opened) < 1.5 {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.03))
-            menu = openContextMenu(state.pid)
-            if menu == nil {
-                let popups = screenWindows(state.pid).filter { !before.contains($0[kCGWindowNumber as String] as? Int ?? -1) && ($0[kCGWindowLayer as String] as? Int ?? 0) > 0 }
-                for row in popups {
-                    guard let bounds = (row[kCGWindowBounds as String] as? [String: Any]).flatMap({ CGRect(dictionaryRepresentation: $0 as CFDictionary) }) else { continue }
-                    let (found, probe) = menuAt(bounds, pid: state.pid)
-                    if probes.count < 6 { probes.append(probe) }
-                    if let found = found { menu = found; break }
-                }
+        do {
+            while menu == nil, Date().timeIntervalSince(opened) < 1.5 {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.03))
+                // The user's input since the call began ends it, before the menu is used.
+                try checkAction()
+                menu = findMenu(&probes)
             }
-        }
+        } catch { throw interrupted(error, menu: nil, chosen: nil) }
         guard let open = menu else {
             // A menu window without an AX menu would leave the app in tracking: end it with Escape.
-            let popups = screenWindows(state.pid).filter { !before.contains($0[kCGWindowNumber as String] as? Int ?? -1) && ($0[kCGWindowLayer as String] as? Int ?? 0) > 0 }
-            if !popups.isEmpty { try? keyEvent(53, true, [], state.pid); try? keyEvent(53, false, [], state.pid) }
+            let shown = popups()
+            let closing = closeMenu(nil, grace: 0)
             throw Failure(code: "context_menu_not_shown", message: "No accessible context menu appeared within 1.5 s; the app ignores this request in the background or has no menu there. Observe before another action.",
                           details: ["method": useShowMenu ? "show_menu" : "right_click", "frontmostChanged": NSWorkspace.shared.frontmostApplication?.processIdentifier != frontBefore,
-                                    "popupWindows": popups.map(windowJSON), "escapeSent": !popups.isEmpty, "axProbes": probes])
+                                    "popupWindows": shown.map(windowJSON), "escapeSent": !shown.isEmpty, "closed": closing.closed, "axProbes": probes])
         }
         let shownMs = Int(Date().timeIntervalSince(opened) * 1000)
         let foundBy = probes.isEmpty ? "application_children" : "hit_test"
@@ -612,9 +667,9 @@ extension Worker {
         var budget = 400
         let items = menuItems(open, budget: &budget)
         var chosen: [String]?
-        var closeError: String?
-        // Close in every path: choose the item, or cancel the menu.
         do {
+            // Input while the menu was open or its items were read: no items as a success.
+            try checkAction()
             if let path = path, !path.isEmpty {
                 var level = open
                 var item: AXUIElement?
@@ -637,30 +692,17 @@ extension Worker {
                 try axCheck(AXUIElementPerformAction(target, kAXPressAction as CFString), "choose context menu item")
                 chosen = path
             }
-        } catch {
-            if openContextMenu(state.pid) != nil { _ = AXUIElementPerformAction(open, kAXCancelAction as CFString) }
-            throw error
-        }
-        let closeStart = Date()
-        while openContextMenu(state.pid) != nil, Date().timeIntervalSince(closeStart) < 1 {
-            if chosen == nil || Date().timeIntervalSince(closeStart) > 0.3 {
-                let code = AXUIElementPerformAction(open, kAXCancelAction as CFString)
-                if code != .success { closeError = "AXCancel error \(code.rawValue)" }
-            }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
-        }
-        if openContextMenu(state.pid) != nil {
-            // Escape to the app ends menu tracking when AXCancel did not.
-            try? keyEvent(53, true, [], state.pid); try? keyEvent(53, false, [], state.pid)
-            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-        }
-        let closed = openContextMenu(state.pid) == nil
+        } catch { throw interrupted(error, menu: open, chosen: nil) }
+        // Close in every path: a chosen item closes the menu itself; otherwise cancel it.
+        let closing = closeMenu(open, grace: chosen == nil ? 0 : 0.3)
+        // Input that arrived while the menu was closing still makes the call an interruption.
+        do { try checkAction() } catch { throw interrupted(error, menu: open, chosen: chosen) }
         let pointerAfter = CGEvent(source: nil)?.location ?? .zero
-        let report: [String: Any] = ["method": useShowMenu ? "show_menu" : "right_click", "items": items, "chosen": chosen ?? NSNull(), "closed": closed,
+        let report: [String: Any] = ["method": useShowMenu ? "show_menu" : "right_click", "items": items, "chosen": chosen ?? NSNull(), "closed": closing.closed,
                                      "openMs": Int(Date().timeIntervalSince(opened) * 1000), "shownAfterMs": shownMs, "foundBy": foundBy, "menuWindows": menuWindows,
                                      "frontmostChanged": NSWorkspace.shared.frontmostApplication?.processIdentifier != frontBefore,
-                                     "pointerMoved": pointerAfter != pointerBefore, "closeError": closeError ?? NSNull()]
-        guard closed else {
+                                     "pointerMoved": pointerAfter != pointerBefore, "closeError": closing.error ?? NSNull()]
+        guard closing.closed else {
             throw Failure(code: "context_menu_stuck", message: "The context menu did not close; the app may stay in menu tracking. Observe it; ask the user if it stays open.", details: report)
         }
         return ["contextMenu": report]
