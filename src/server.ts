@@ -3,6 +3,11 @@ import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod/v4";
 import { endBrowserTask } from "./browser.js";
 import { NativeError, NativeWorker } from "./native.js";
+import {
+  registerTextTools,
+  textIdDescription,
+  textOptionsSchema,
+} from "./ocr.js";
 import { CuaRepl } from "./repl.js";
 
 const worker = new NativeWorker();
@@ -158,21 +163,34 @@ server.registerTool(
   {
     title: "Observe app accessibility",
     description:
-      "Read a bounded accessibility tree, element actions, frames, and window IDs. includeScreenshot validates the state around one fresh window capture and returns a PNG with matching observation and geometry; changes or truncation fail explicitly. Returns an observation valid for one mutation within 60 seconds. Secure values are redacted. Read again after every action.",
+      "Read a bounded accessibility tree, element actions, frames, and window IDs. includeScreenshot validates the state around one fresh window capture and returns a PNG with matching observation and geometry; changes or truncation fail explicitly. text: 'ocr' adds on-device OCR lines from that capture (options in ocr, see desktop_read_text) whose ids desktop_click accepts as textId. Returns an observation valid for one mutation within 60 seconds. Secure values are redacted. Read again after every action.",
     inputSchema: z.object({
       app,
       limit: z.number().int().min(1).max(2000).default(500),
       depth: z.number().int().min(1).max(30).default(14),
       includeScreenshot: z.boolean().default(false),
       windowId: z.number().int().positive().optional(),
+      text: z.enum(["none", "ocr"]).default("none"),
+      ocr: textOptionsSchema.optional(),
     }),
     outputSchema,
     annotations: readOnly,
   },
   async (args) => {
+    const { text, ocr, ...observe } = args;
     const result = await invoke(
-      args.includeScreenshot ? "observe_with_screenshot" : "observe",
-      args,
+      text === "ocr"
+        ? "read_text"
+        : args.includeScreenshot
+          ? "observe_with_screenshot"
+          : "observe",
+      text === "ocr"
+        ? {
+            ...observe,
+            ...textOptionsSchema.parse(ocr ?? {}),
+            includeObservation: true,
+          }
+        : observe,
     );
     if (
       result.isError ||
@@ -196,6 +214,8 @@ server.registerTool(
     };
   },
 );
+
+registerTextTools(server, { invoke, app, outputSchema, annotations: readOnly });
 
 for (const [name, method, description] of [
   [
@@ -240,6 +260,12 @@ server.registerTool(
         observationId,
         delivery,
         elementId: elementId.optional(),
+        textId: z
+          .string()
+          .min(1)
+          .max(64)
+          .optional()
+          .describe(textIdDescription),
         x: z.number().finite().optional(),
         y: z.number().finite().optional(),
         button: z.enum(["left", "right", "middle"]).default("left"),
@@ -249,8 +275,10 @@ server.registerTool(
       })
       .refine(
         (v) =>
-          v.elementId !== undefined || (v.x !== undefined && v.y !== undefined),
-        "Supply elementId or x and y",
+          v.elementId !== undefined ||
+          v.textId !== undefined ||
+          (v.x !== undefined && v.y !== undefined),
+        "Supply elementId, textId, or x and y",
       ),
     outputSchema,
     annotations: mutation,

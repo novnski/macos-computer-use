@@ -887,7 +887,8 @@ final class Worker {
             return ["apps": result]
         case "observe": return try observe(input)
         case "observe_with_screenshot": return try observeWithScreenshot(input)
-        case "act": return try act(input)
+        case "act": return try act(resolveTextTarget(input))
+        case "read_text": return try readText(input)
         case "screenshot": return try screenshot(input)
         case "feedback": return feedback.state().merging(["capturedWindows": captures.count, "interventionMonitors": interventions.status(owner: sessionID)]) { _, new in new }
         case "browser_activity":
