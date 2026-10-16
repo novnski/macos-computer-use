@@ -167,7 +167,7 @@ method switch.
   right of its camera housing, so it was visible (`likelyHidden: false`).
 - Only about 90 pt of margin remained. A few more menu extras would push the item behind the
   housing, where macOS hides it silently.
-- The external display showed it.
+- The external display has no housing. Whether the item was visible there was not inspected.
 
 ### Clipboard requests (`tab.clipboard.*`)
 
