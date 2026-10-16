@@ -461,6 +461,10 @@ export class NativeWorker {
       if (generation !== this.generation) throw cancelled();
       if (signal?.aborted) throw unsent();
       const transport = await this.connection(generation, cancelled);
+      // A close in the microtask since the connection resolved must not leave this request
+      // pending on a connection that no longer delivers replies.
+      if (generation !== this.generation || this.transport !== transport)
+        throw cancelled();
       if (signal?.aborted) throw unsent();
       return new Promise<Record<string, unknown>>(
         (outerResolve, outerReject) => {
