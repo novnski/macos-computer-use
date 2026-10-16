@@ -6,8 +6,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -20,6 +20,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { socketPath } from "./socket-dir.js";
 import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -28,8 +29,7 @@ const dir = resolve(
   `artifacts/native-actions-${new Date().toISOString().replace(/[:.]/g, "-")}`,
 );
 await mkdir(dir, { recursive: true });
-const socketDir = await mkdtemp(resolve(tmpdir(), "nat-"));
-const socket = resolve(socketDir, "w.sock");
+const socket = socketPath();
 const workerApp = await stageTestWorker(root);
 const fixtureApp = resolve(root, "build/Native Actions Fixture.app");
 const domain = "dev.novnski.macos-computer-use.fixture.native-actions";
@@ -1230,7 +1230,6 @@ try {
     (error) => String(error),
   );
   await Bun.sleep(300);
-  await rm(socketDir, { recursive: true, force: true }).catch(() => undefined);
   // The fixture's own preference domain only.
   const leftover = journals();
   deleteFixtureDomain();

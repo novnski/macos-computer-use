@@ -9,7 +9,6 @@
 // Writes artifacts/system-ui-<timestamp>/result.json.
 import { spawnSync } from "node:child_process";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -20,6 +19,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { socketPath } from "./socket-dir.js";
 import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -73,12 +73,8 @@ for (const [source, output] of [
 }
 
 process.env.MACOS_COMPUTER_USE_APP_PATH = await stageTestWorker(root);
-// A private worker socket. Unix socket paths are limited to 104 bytes, which a worktree's build
-// directory can exceed, so it lives in the shared cache directory under a unique name.
-process.env.MACOS_COMPUTER_USE_SOCKET_PATH = resolve(
-  homedir(),
-  `Library/Caches/macos-computer-use/sysui-e2e-${process.pid}.sock`,
-);
+// A private worker socket.
+process.env.MACOS_COMPUTER_USE_SOCKET_PATH = socketPath();
 process.env.MACOS_COMPUTER_USE_WORKER_MODE = "daemon";
 const { NativeWorker, queryWorker } = await import("../src/native.js");
 const control = new NativeWorker();

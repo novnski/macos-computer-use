@@ -13,7 +13,7 @@
 // keys) runs a subset.
 import assert from "node:assert/strict";
 
-import { mkdir, readdir, readFile, rm } from "node:fs/promises";
+import { mkdir, readdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -28,18 +28,14 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { socketPath } from "./socket-dir.js";
 import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const dir = resolve(root, `artifacts/chromium-input-${stamp}`);
 await mkdir(dir, { recursive: true });
-// Unix socket paths are limited to 104 bytes; worktree paths are too long for build/.
-const socketDir = resolve(
-  homedir(),
-  `Library/Caches/macos-computer-use/chromium-input-${process.pid}`,
-);
-const socket = resolve(socketDir, "w.sock");
+const socket = socketPath();
 // One stable worker path for every E2E suite keeps a single Screen Recording approval.
 const workerApp = await stageTestWorker(root);
 
@@ -488,7 +484,6 @@ const originalFront: FrontmostApp = frontmostApp();
 suiteFront.before = originalFront;
 try {
   // ---- MCP server with the staged build worker, before anything is launched ----
-  await mkdir(socketDir, { recursive: true, mode: 0o700 });
   const env = Object.fromEntries(
     Object.entries({
       ...process.env,
@@ -1294,7 +1289,6 @@ try {
   await cover.quit().catch(() => {});
   await client?.close().catch(() => {});
   await queryWorker("shutdown_if_idle", socket).catch(() => {});
-  await rm(socketDir, { recursive: true, force: true }).catch(() => {});
   const summary: Record<
     string,
     { pass: number; total: number; skipped: number }

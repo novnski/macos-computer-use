@@ -13,8 +13,8 @@
 // --only <scenario or prefix,...>, --out <dir>, --env KEY=VALUE (repeatable; passed to the server,
 // e.g. --env MACOS_COMPUTER_USE_STRUCTURED_CONTENT=off for a separate configuration).
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile } from "node:fs/promises";
-import { loadavg, tmpdir } from "node:os";
+import { mkdir, readFile } from "node:fs/promises";
+import { loadavg } from "node:os";
 import { basename, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -28,6 +28,7 @@ import {
   type RunningFixture,
   startFixture,
 } from "./native-fixture.js";
+import { socketPath } from "./socket-dir.js";
 import {
   removeStoppedSocket,
   stageTestWorker,
@@ -681,8 +682,7 @@ const directory = resolve(
 await mkdir(directory, { recursive: true });
 
 const { bundleBuildId, queryWorker } = await import("../src/native.js");
-const socketDir = await mkdtemp(resolve(tmpdir(), "bn-"));
-const socket = resolve(socketDir, "w.sock");
+const socket = socketPath();
 const appPath = schemaOnly
   ? resolve(checkout, "build/macOS Computer Use Worker.app")
   : await stageTestWorker(checkout);

@@ -6,15 +6,7 @@
 // Flags: --only=<case text> runs matching cases (outcome "partial").
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import {
-  mkdir,
-  mkdtemp,
-  readFile,
-  rename,
-  rm,
-  writeFile,
-} from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { inflateSync } from "node:zlib";
 import { Client } from "@modelcontextprotocol/client";
@@ -25,6 +17,7 @@ import {
   foregroundTests,
   frontmostApp,
 } from "./focus-guard.js";
+import { socketPath } from "./socket-dir.js";
 import { stageTestWorker, waitForConsentSettled } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -32,12 +25,11 @@ const dir = resolve(root, `artifacts/batch-${Date.now()}`);
 await mkdir(dir, { recursive: true });
 const only = process.argv.find((item) => item.startsWith("--only="))?.slice(7);
 const userFront = frontmostApp();
-// A private daemon (short socket path, own launch lock) keeps this suite off the shared worker.
-const socketDir = await mkdtemp(resolve(tmpdir(), "bw-"));
+// A private daemon (own socket and launch lock) keeps this suite off the shared worker.
 const env = {
   ...process.env,
   MACOS_COMPUTER_USE_APP_PATH: await stageTestWorker(root),
-  MACOS_COMPUTER_USE_SOCKET_PATH: resolve(socketDir, "w.sock"),
+  MACOS_COMPUTER_USE_SOCKET_PATH: socketPath(),
   MACOS_COMPUTER_USE_WORKER_MODE: "daemon",
 } as Record<string, string>;
 
@@ -1409,7 +1401,6 @@ try {
       error: String(error),
     });
   }
-  await rm(socketDir, { recursive: true, force: true }).catch(() => {});
   const counts = {
     passed: cases.filter((item) => item.status === "passed").length,
     failed: cases.filter((item) => item.status === "failed").length,

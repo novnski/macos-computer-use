@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { chromium } from "playwright-core";
+import { socketPath } from "./socket-dir.js";
 import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -33,10 +34,7 @@ for (const path of [
 ])
   await mkdir(path, { recursive: true });
 process.env.MACOS_COMPUTER_USE_APP_PATH = await stageTestWorker(root);
-process.env.MACOS_COMPUTER_USE_SOCKET_PATH = resolve(
-  root,
-  `build/t-${process.pid}.sock`,
-);
+process.env.MACOS_COMPUTER_USE_SOCKET_PATH = socketPath();
 process.env.MACOS_COMPUTER_USE_WORKER_MODE = "daemon";
 process.env.MACOS_COMPUTER_USE_ARTIFACT_DIR = downloads;
 const { NativeWorker } = await import("../src/native.js");

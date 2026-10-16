@@ -4,8 +4,7 @@
 // uses no screenshots. Writes artifacts/ax-actions-<timestamp>/result.json.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -18,6 +17,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { socketPath } from "./socket-dir.js";
 import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -26,9 +26,8 @@ const dir = resolve(
   `artifacts/ax-actions-${new Date().toISOString().replace(/[:.]/g, "-")}`,
 );
 await mkdir(dir, { recursive: true });
-// A private worker: its own socket and launch lock (worktree paths exceed the 104-byte socket limit).
-const socketDir = await mkdtemp(resolve(tmpdir(), "axa-"));
-const socket = resolve(socketDir, "w.sock");
+// A private worker: its own socket and launch lock.
+const socket = socketPath();
 // One stable executable path keeps the user's single Screen Recording approval (e2e/test-worker.ts).
 const workerApp = await stageTestWorker(root);
 const fixtureApp = resolve(root, "build/AX Actions Fixture.app");
@@ -1028,7 +1027,6 @@ nodeRepl.write("AXA" + JSON.stringify({ position, reveal, page, menu, invoked })
     (error) => String(error),
   );
   await Bun.sleep(300);
-  await rm(socketDir, { recursive: true, force: true }).catch(() => undefined);
   const counts = {
     passed: checks.filter((item) => item.ok).length,
     failed: checks.filter((item) => !item.ok).length,

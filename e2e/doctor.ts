@@ -14,9 +14,10 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { assertUserFocusKept, frontmostApp } from "./focus-guard.js";
+import { socketPath } from "./socket-dir.js";
 import {
   removeStoppedSocket,
   stageTestWorker,
@@ -33,11 +34,9 @@ const directory = resolve(
 await mkdir(directory, { recursive: true });
 const app = await stageTestWorker(root);
 const home = realpathSync(await mkdtemp(resolve(tmpdir(), "mcu-doctor-")));
-const sockets = homedir() + "/Library/Caches/macos-computer-use";
-await mkdir(sockets, { recursive: true, mode: 0o700 });
-const healthySocket = resolve(sockets, `d-${process.pid}.sock`);
-const ungrantedSocket = resolve(sockets, `u-${process.pid}.sock`);
-const unusedSocket = resolve(sockets, `x-${process.pid}.sock`);
+const healthySocket = socketPath("d.sock");
+const ungrantedSocket = socketPath("u.sock");
+const unusedSocket = socketPath("x.sock");
 const focusAtStart = frontmostApp();
 const started = Date.now();
 

@@ -13,11 +13,11 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
-import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { assertUserFocusKept, frontmostApp } from "./focus-guard.js";
+import { socketPath } from "./socket-dir.js";
 import { removeStoppedSocket, stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -29,10 +29,7 @@ await mkdir(directory, { recursive: true });
 assert.ok(existsSync(resolve(root, "dist/server.js")), "Run bun run build");
 // One stable per-user path for every checkout's E2E worker (one capture approval).
 const app = await stageTestWorker(root);
-const socket = resolve(
-  homedir(),
-  `Library/Caches/macos-computer-use/p-${process.pid}.sock`,
-);
+const socket = socketPath();
 assert.ok(existsSync(app), "Run bun run build");
 
 const focusAtStart = frontmostApp();

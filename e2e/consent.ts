@@ -3,9 +3,9 @@
 // worker's own panel. Nothing activates an app; fixtures launch in the background. The worker
 // runs as a private test daemon whose consent store is its own defaults domain (…worker.e2e).
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -16,6 +16,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { gatewayDir as gatewayDirectory, socketPath } from "./socket-dir.js";
 import { removeStoppedSocket, stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -23,11 +24,9 @@ await stageTestWorker(root);
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const directory = resolve(root, `artifacts/consent-${stamp}`);
 await mkdir(directory, { recursive: true });
-// Unix socket paths must fit in sockaddr_un (104 bytes); worktree build paths do not. A private
-// 0700 directory under the temporary folder holds the worker and gateway sockets.
-const sockets = mkdtempSync(resolve(tmpdir(), "mcu-consent-"));
-const socket = resolve(sockets, "w.sock");
-const gatewayDir = resolve(sockets, "gw");
+// This run's private worker and gateway sockets (e2e/socket-dir.ts).
+const socket = socketPath();
+const gatewayDir = gatewayDirectory();
 process.env.MACOS_COMPUTER_USE_SOCKET_PATH = socket;
 process.env.MACOS_COMPUTER_USE_WORKER_MODE = "daemon";
 const domain = "dev.novnski.macos-computer-use.worker.e2e";
@@ -1466,7 +1465,6 @@ try {
     } catch {}
   }
   deleteDomain();
-  await rm(sockets, { recursive: true, force: true });
   await rm(browserRow, { force: true });
   const passed = checks.filter((entry) => entry.ok).length;
   const failed = checks.length - passed;

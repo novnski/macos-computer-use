@@ -4,7 +4,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -13,6 +12,7 @@ import {
   type FrontmostApp,
   frontmostApp,
 } from "./focus-guard.js";
+import { socketPath } from "./socket-dir.js";
 import { stageTestWorker } from "./test-worker.js";
 
 type Rect = { x: number; y: number; width: number; height: number };
@@ -128,11 +128,7 @@ await stageTestWorker(root);
 // menu) disturb a user working on this Mac; they run only when explicitly requested.
 const foreground = process.env.MACOS_COMPUTER_USE_E2E_FOREGROUND === "1";
 const skipped: string[] = [];
-// Unix socket paths are limited to 104 bytes; worktree paths are too long for one.
-process.env.MACOS_COMPUTER_USE_SOCKET_PATH = resolve(
-  homedir(),
-  `Library/Caches/macos-computer-use/topology-${process.pid}.sock`,
-);
+process.env.MACOS_COMPUTER_USE_SOCKET_PATH = socketPath();
 process.env.MACOS_COMPUTER_USE_WORKER_MODE = "daemon";
 const { NativeWorker, queryWorker } = await import("../src/native.js");
 const control = new NativeWorker();
