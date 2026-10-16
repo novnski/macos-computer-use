@@ -2,10 +2,11 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod/v4";
 import { endBrowserTask } from "./browser.js";
-import { NativeError, NativeWorker } from "./native.js";
+import { NativeError } from "./native.js";
 import { CuaRepl } from "./repl.js";
+import { registerWaitTool, WaitAwareWorker } from "./waits.js";
 
-const worker = new NativeWorker();
+const worker = new WaitAwareWorker();
 const runtime = new CuaRepl(worker);
 const server = new McpServer({ name: "desktop-use-mcp", version: "0.1.0" });
 const outputSchema = z.object({
@@ -111,6 +112,8 @@ server.registerTool(
     annotations: { ...readOnly, readOnlyHint: false },
   },
   async () => {
+    // First: a wait blocks the native connection that turn_ended itself needs.
+    await worker.cancelWaits("turn_ended");
     await endBrowserTask();
     return invoke("turn_ended");
   },
@@ -196,6 +199,8 @@ server.registerTool(
     };
   },
 );
+
+registerWaitTool(server, worker);
 
 for (const [name, method, description] of [
   [

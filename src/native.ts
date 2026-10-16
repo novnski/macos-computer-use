@@ -345,7 +345,9 @@ export class NativeWorker {
             ),
           Math.max(
             60000,
-            (Number(args.durationMs) || 0) * (Number(args.count) || 1) + 30000,
+            (Number(args.durationMs) || 0) * (Number(args.count) || 1) +
+              (Number(args.timeoutMs) || 0) +
+              30000,
           ),
         );
         this.pending = { id, resolve, reject, timer };

@@ -1,4 +1,11 @@
 import { BrowserAPI, type CellScope } from "./browser.js";
+import {
+  describeWait,
+  runWait,
+  type WaitCondition,
+  type WaitOptions,
+  waitDocumentation,
+} from "./waits.js";
 
 export type NativeCall = (
   method: string,
@@ -69,7 +76,8 @@ Observations emit automatically; pass {emit:false} to read without emitting. Use
 Native screenshot reads validate the app state and exact window around a fresh capture. If the UI changes or the tree is incomplete, no paired image is returned; read again before acting. A failed capture invalidates the previous image's coordinates.
 Input defaults to background delivery: it does not raise the app or warp the real mouse. app.activate() explicitly requests foreground mode. app.background() returns to background delivery without raising or hiding windows.
 Native coordinate inputs use the latest window screenshot's pixels (window-relative points before the first screenshot); use numeric AX indices when available. Refresh the screenshot after resizing a window. Verify with getAXState after acting. App-specific unsupported operations throw; never assume a dispatch completed the user's task.
-The menu-bar item shows active/paused state and lets the user pause or stop. A separate visual cursor is click-through and never captures the hardware pointer.`;
+The menu-bar item shows active/paused state and lets the user pause or stop. A separate visual cursor is click-through and never captures the hardware pointer.
+${waitDocumentation}`;
 
 export class NativeApp {
   private observed?: Observation;
@@ -381,6 +389,30 @@ export class NativeApp {
   background(): void {
     this.delivery = "background";
   }
+  /** Event-driven wait on this app; a match refreshes the state used by the next action. */
+  async waitFor(
+    conditions: WaitCondition | WaitCondition[],
+    options: WaitOptions = {},
+  ) {
+    const { observation, ...result } = await runWait(
+      this.native,
+      this.identity,
+      conditions,
+      options,
+    );
+    if (options.emit !== false)
+      this.emit({ type: "text", text: describeWait({ ...result }) });
+    if (observation) {
+      this.observed = observation as unknown as Observation;
+      this.requiresFreshState = false;
+      this.formatState(this.observed, { emit: options.emit });
+    }
+    return {
+      ...result,
+      observationId: (observation as Observation | null | undefined)
+        ?.observationId,
+    };
+  }
 }
 
 export function createCua(native: NativeCall, emit: Emit, scope?: CellScope) {
@@ -456,6 +488,16 @@ export function createCua(native: NativeCall, emit: Emit, scope?: CellScope) {
       emit({ type: "text", text: documentation });
     },
     listApps,
+    async waitFor(
+      conditions: WaitCondition | WaitCondition[],
+      options: WaitOptions & { app?: string } = {},
+    ) {
+      const { app, ...rest } = options;
+      const result = await runWait(native, app, conditions, rest);
+      if (options.emit !== false)
+        emit({ type: "text", text: describeWait(result) });
+      return result;
+    },
     async getApp(identity: string) {
       if (typeof identity !== "string")
         throw new TypeError(

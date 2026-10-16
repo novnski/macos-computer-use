@@ -84,12 +84,14 @@ final class Worker {
             guard let self = self else { return }
             self.captures.stopAll(); self.snapshots.removeAll()
             self.interventions.release(owner: self.sessionID)
+            Waits.cancel(session: self.sessionID, failure: Failure(code: "operator_paused", message: Waits.pausedMessage))
         }
         feedback.registerTargetStop(sessionID) { [weak self] pid in
             guard let self = self, let pid = pid else { return }
             self.captures.stop(windowIds: Set(self.windowInfo(pid, cached: true).compactMap { $0["windowId"] as? Int }))
             self.snapshots = self.snapshots.filter { $0.value.pid != pid }
             self.interventions.release(owner: self.sessionID, pid: pid)
+            Waits.cancel(session: self.sessionID, pid: pid, failure: Failure(code: "app_stopped_by_user", message: "The user stopped computer use in this app from the menu bar during the wait. Do not retry it in this task; ask the user before using it again."))
         }
     }
     func endSession() {
@@ -889,7 +891,7 @@ final class Worker {
         case "observe_with_screenshot": return try observeWithScreenshot(input)
         case "act": return try act(input)
         case "screenshot": return try screenshot(input)
-        case "feedback": return feedback.state().merging(["capturedWindows": captures.count, "interventionMonitors": interventions.status(owner: sessionID)]) { _, new in new }
+        case "feedback": return feedback.state().merging(["capturedWindows": captures.count, "interventionMonitors": interventions.status(owner: sessionID), "waits": Waits.status(session: sessionID)]) { _, new in new }
         case "browser_activity":
             let name = input["name"] as? String ?? "Browser"
             try feedback.begin(app:name,operation:"browser",session:sessionID,pid:Int32(input["app"] as? String ?? ""),taskId:input["taskId"] as? String)
@@ -973,7 +975,7 @@ enum WorkerMain {
         let worker = Worker()
         DispatchQueue.global(qos: .userInitiated).async {
             while let line = readLine() {
-                let data = DispatchQueue.main.sync { response(line, worker: worker) }
+                let data = Waits.response(line, worker: worker, client: nil) ?? DispatchQueue.main.sync { response(line, worker: worker) }
                 FileHandle.standardOutput.write(data); FileHandle.standardOutput.write(Data([10]))
             }
             DispatchQueue.main.async { app.terminate(nil) }
