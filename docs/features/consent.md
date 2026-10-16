@@ -243,8 +243,17 @@ path is narrow on purpose:
 
 ## Verification (macOS 27.0.1, Apple M3 Max, two displays, background only)
 
-`bun e2e/consent.ts` under the suite lock, on a private test daemon:
-128 passed, 0 failed (`artifacts/consent-2026-10-16T20-33-03-312Z/result.json`). It covers:
+`bun e2e/consent.ts` under the suite lock, on a private test daemon, after merging
+`integration/build-out` (c71039d): 143 passed, 0 failed
+(`artifacts/consent-2026-10-16T22-16-13-283Z/result.json`). It covers:
+
+- App rules off (the default, `settings.enforced: false`): a new app, finance and password-manager
+  fixtures are allowed without a prompt, typing into a developer tool and a system chord are not
+  refused, a client that supports elicitation is never asked, no prompt opens and no grant is
+  recorded; the worker's own windows are still refused (`invalid_target`).
+- The suite then turns the rules on with the Apps view's "Use app rules" switch, in the test
+  domain only. The test worker's Apps view and prompts were fully transparent in the window
+  server (alpha 0) while the suite answered them through Accessibility.
 
 - Each choice through the real panel, pressed through Accessibility the way VoiceOver would:
   Allow Once covers one call and the next call asks again; Deny refuses and the session is
@@ -278,8 +287,14 @@ path is narrow on purpose:
 - Abort hot key: with a prompt open, ⌃⌥⌘. posted at the HID level pauses computer use, refuses the
   prompt as `operator_paused`, is recorded, and never reaches the user's frontmost app (an
   app-scoped tap on that app saw the control key-up but not the chord).
-- Data labels: `data.dataNotice` first in structured and text results; a `js` cell that read an
-  app starts with the notice, one that did not has none. The user's frontmost app was kept.
+- Data labels: `data.dataNotice` first in structured results, a first notice line in compact
+  observation text and the notice first inside `data` in JSON text; a `js` cell that read an app
+  starts with the notice, one that did not has none. The user's frontmost app was kept.
+
+After the merge, the same build also passed `bun run e2e`, `cancellation.ts --native`,
+`gateway.ts --native` and system-ui (42 passed, 6 foreground skips); no fixture process from this
+checkout was left running and the test domain was empty afterwards. The results below the next
+paragraph are from the pre-merge build.
 
 Existing suites with consent enabled (fixtures through the test-only path), same build:
 `bun run e2e` passed (49 steps, 2 foreground skips); coherence passed; blockers 41 passed,
