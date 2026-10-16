@@ -80,6 +80,7 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
         let window = NSWindow(contentRect: onScreen(700, 400, 240, 150), styleMask: [.titled], backing: .buffered, defer: false)
         window.title = "Guard Dialog"
         window.isReleasedWhenClosed = false
+        // check-test-fixtures: the protected stand-in must sit above the target like a real system prompt.
         window.level = .floating
         // Shaped like a system prompt for AX (dialog, modal) without running a modal session.
         window.setAccessibilitySubrole(.dialog)

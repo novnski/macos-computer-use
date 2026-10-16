@@ -16,6 +16,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { signForTests } from "./sign.js";
 import {
   endFixtureProcesses,
   removeStoppedSocket,
@@ -168,7 +169,7 @@ for (const [role, spec] of Object.entries(roles)) {
     `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${spec.id}</string><key>CFBundleName</key><string>${spec.name}</string><key>CFBundleExecutable</key><string>consent-fixture</string><key>CFBundlePackageType</key><string>APPL</string><key>NSHighResolutionCapable</key><true/>${spec.extra ?? ""}</dict></plist>`,
   );
   execFileSync("cp", [binary, resolve(app, "Contents/MacOS/consent-fixture")]);
-  execFileSync("codesign", ["--force", "--sign", "-", app]);
+  signForTests(app);
   await rm(statePath(role), { force: true });
   apps[role] = await launchInBackground(app, [statePath(role)], async () =>
     existsSync(statePath(role)) ? (await fixtureState(role)).pid : undefined,
