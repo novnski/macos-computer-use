@@ -20,6 +20,7 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { foregroundSkipReason, foregroundTests } from "./focus-guard.js";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const mode = process.argv[2] ?? "preview";
@@ -28,6 +29,15 @@ const artifacts = resolve(
   `artifacts/setup-ui-${mode}-${new Date().toISOString().replace(/[:.]/g, "-")}`,
 );
 await mkdir(artifacts, { recursive: true });
+if (!foregroundTests) {
+  // Setup windows, System Settings and visible Chrome take the user's focus in every mode.
+  await Bun.write(
+    resolve(artifacts, "result.json"),
+    JSON.stringify({ mode, outcome: "skipped", reason: foregroundSkipReason }),
+  );
+  console.log(`setup-ui ${mode} ${foregroundSkipReason}`);
+  process.exit(0);
+}
 
 async function run(cmd: string[], options: { allowFailure?: boolean } = {}) {
   const child = Bun.spawn(cmd, { cwd: root, stdout: "pipe", stderr: "pipe" });

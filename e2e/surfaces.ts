@@ -10,6 +10,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { chromium } from "playwright-core";
 import { BrowserAPI } from "../src/browser";
 import { queryWorker } from "../src/native";
+import { foregroundTests } from "./focus-guard.js";
 import { stageTestWorker } from "./test-worker.js";
 
 // Failure contracts: research/feature-audit-20261015/IMPLEMENTATION-PLAN.md.
@@ -96,7 +97,8 @@ const context = await chromium.launchPersistentContext(
       versions[0],
       "chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
     ),
-    headless: false,
+    // A visible Chrome window would take the user's focus.
+    headless: !foregroundTests,
     viewport: null,
     args: [
       `--disable-extensions-except=${resolve(root, "dist/extension")}`,
