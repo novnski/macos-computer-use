@@ -429,13 +429,7 @@ extension Worker {
     /// force-quits unless `force` is true.
     func quitApp(_ input: [String: Any]) throws -> [String: Any] {
         try requireAX()
-        let identity = try string(input, "app")
-        // resolve() refuses the worker's own process as a target; quitting it gets its own code.
-        let own = NSRunningApplication.current
-        if [String(own.processIdentifier), own.bundleIdentifier, own.localizedName, own.bundleURL?.path].contains(identity) {
-            try fail("cannot_quit_self", "macOS Computer Use cannot quit its own worker. Nothing was sent.")
-        }
-        let app = try resolve(identity)
+        let app = try resolve(string(input, "app"))
         let pid = app.processIdentifier
         let bundle = app.bundleIdentifier ?? ""
         guard pid != getpid(), bundle != Bundle.main.bundleIdentifier else { try fail("cannot_quit_self", "macOS Computer Use cannot quit its own worker. Nothing was sent.") }

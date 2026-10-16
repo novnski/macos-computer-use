@@ -125,6 +125,8 @@ const hoverTable: Record<string, unknown>[] = [];
 const contextMenuTable: Record<string, unknown>[] = [];
 const typingRows: Record<string, unknown>[] = [];
 const menuInputTable: Record<string, unknown>[] = [];
+/** The user's own input that interrupted a section-7 menu case (the case then ran once more). */
+const hardwareInterruptions: Record<string, unknown>[] = [];
 const unverified: string[] = [];
 // --only=<text>: run only the checks whose name contains it (the fixture setup always runs).
 const only = process.argv.find((item) => item.startsWith("--only="))?.slice(7);
@@ -983,14 +985,15 @@ try {
     "user_intervention_requires_observation",
   ];
   class UserInterrupted extends Error {}
-  const hardwareInterruptions: Record<string, unknown>[] = [];
   const notInterrupted = (reply: Reply, label: string) => {
     const report = reply.error?.details?.contextMenu as
       | { inputSource?: string }
       | undefined;
+    // Hardware input during the call, or a refusal before the menu opened because such input
+    // is still inside its quiet period (no menu report then).
     if (
       interruptions.includes(String(reply.error?.code)) &&
-      report?.inputSource === "hardware_or_system"
+      (report === undefined || report.inputSource === "hardware_or_system")
     ) {
       hardwareInterruptions.push({ label, report });
       throw new UserInterrupted(JSON.stringify(report));
@@ -1004,7 +1007,7 @@ try {
         return await body();
       } catch (error) {
         if (!(error instanceof UserInterrupted)) throw error;
-        await Bun.sleep(900);
+        await Bun.sleep(1500);
         return { interruptedByUserInput: error.message, retry: await body() };
       }
     };
@@ -1090,26 +1093,33 @@ try {
       return row;
     }),
   );
-  await check("context menu refuses a disabled item and closes", async () => {
-    const o = await observe();
-    const target = find(o, "Context target");
-    await refused(
-      "macos_context_menu",
-      {
-        observationId: o.observationId,
-        elementId: target.elementId,
-        path: ["Disabled"],
-      },
-      "menu_item_disabled",
-    );
-    await Bun.sleep(300);
-    const o2 = await observe();
-    assert.equal(
-      o2.elements.some((item) => item.role === "AXMenu"),
-      false,
-    );
-    return "closed";
-  });
+  await check(
+    "context menu refuses a disabled item and closes",
+    onceMoreIfUser(async () => {
+      const o = await observe();
+      const target = find(o, "Context target");
+      const reply = notInterrupted(
+        await call("macos_context_menu", {
+          observationId: o.observationId,
+          elementId: target.elementId,
+          path: ["Disabled"],
+        }),
+        "context menu refuses a disabled item and closes",
+      );
+      assert.equal(
+        reply.error?.code,
+        "menu_item_disabled",
+        JSON.stringify(reply),
+      );
+      await Bun.sleep(300);
+      const o2 = await observe();
+      assert.equal(
+        o2.elements.some((item) => item.role === "AXMenu"),
+        false,
+      );
+      return "closed";
+    }),
+  );
   await check(
     "context menu by right-click",
     onceMoreIfUser(async () => {
@@ -1470,6 +1480,7 @@ try {
         contextMenuTable,
         typingRows,
         menuInputTable,
+        hardwareInterruptions,
         leftoverJournals: leftover,
         checks,
         calls,
