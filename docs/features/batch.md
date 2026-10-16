@@ -78,7 +78,9 @@ Claude's `app_batch` and OpenAI's `computer_call.actions[]` exist for the same r
     server's native connection, which the worker treats as a disconnect: the batch stops at its
     next check (every 10 ms during waits and settles) and the step in progress has an unknown
     outcome. Requests queued behind it on that connection are discarded, never dispatched
-    later; the next request opens a new connection.
+    later; the next request opens a new connection. Every wrapper around the native worker
+    (consent, waits) forwards the signal. Through the Executor gateway, a requesting client
+    that disconnects cancels the session's running call the same way.
 15b. The Executor gateway's deadline includes the batch's own budget (declared waits, holds,
     expectations, a settle cap and margin per step, captures), so a valid long batch is not cut
     off by the gateway's default native deadline.
@@ -318,6 +320,21 @@ records, `artifacts/gateway-1792183832897`) from a copy with a short gateway dir
 (`artifacts/e2e-2026-10-16T20-54-57-041Z`). The first `bun run e2e` after the merge failed at a
 held-key secure-field step with `user_interaction_active` (external input reached the fixture
 1 ms before the check); the rerun passed unchanged.
+
+On the integration branch (c71039d: token cost and result shaping, consent, native actions,
+the scroll-direction hotfix and others), two cancellation cases failed
+(`artifacts/batch-1792187329079` in the integration worktree): `ConsentAwareWorker.request`
+dropped the cancellation signal, so a cancelled batch kept running or started later. With the
+signal forwarded, and the gateway daemon cancelling a running call when its client disconnects:
+`artifacts/batch-1792188804959/result.json`, 14 passed, 0 failed, 1 skipped, including a new
+case that cancels a running batch through `dist/gateway.js`. Built without the gateway change,
+that case failed (`artifacts/batch-1792189314076`: the step after the cancelled wait ran). On
+the same build `bun run e2e:cancellation` (`artifacts/cancellation-1792188866730`),
+`bun e2e/waits.ts` 26 passed (`artifacts/waits-1792188872231`), the gateway suite 42 records
+(`artifacts/gateway-1792188913749`) and `bun run e2e`
+(`artifacts/e2e-2026-10-16T22-15-43-155Z`) passed. Effects now read the hotfix's scroll
+`direction` (`none` gives `no_visible_change`; `opposite` is named in the summary) instead of
+the removed `moved`.
 
 Wall time for the same 6 steps (2 clicks of Increment, 2 of No-op, type_text, press_key):
 

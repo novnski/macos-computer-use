@@ -488,7 +488,13 @@ export function hostState(spec: BrowserSpec, launcher: string, id: string) {
 
 /** Live extension connections from the browser helpers' registry files. */
 export async function liveConnections(): Promise<
-  { browserPid: number; browser?: string; executable?: string }[]
+  {
+    browserPid: number;
+    browser?: string;
+    executable?: string;
+    /** A managed isolated profile (src/browser-isolated.ts), not one of the user's browsers. */
+    isolated?: boolean;
+  }[]
 > {
   const directory = resolve(
     homedir(),
@@ -500,8 +506,12 @@ export async function liveConnections(): Promise<
   } catch {
     return [];
   }
-  const out: { browserPid: number; browser?: string; executable?: string }[] =
-    [];
+  const out: {
+    browserPid: number;
+    browser?: string;
+    executable?: string;
+    isolated?: boolean;
+  }[] = [];
   for (const name of names.slice(0, 16)) {
     let row: Record<string, unknown>;
     try {
@@ -545,6 +555,10 @@ export async function liveConnections(): Promise<
     const spec = executable
       ? browserSpecs.find((item) => executable?.includes(`/${item.app}/`))
       : undefined;
+    if (row.isolated) {
+      out.push({ browserPid, executable, isolated: true });
+      continue;
+    }
     out.push({ browserPid, browser: spec?.id, executable });
   }
   return out;

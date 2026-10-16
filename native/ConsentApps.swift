@@ -29,7 +29,10 @@ final class ConsentApps: NSObject, NSWindowDelegate {
         if activate {
             NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
-        } else { window.orderFrontRegardless() }
+        } else {
+            Consent.hideFromScreenInTests(window)
+            window.orderFrontRegardless()
+        }
     }
 
     private func build() {
@@ -39,9 +42,12 @@ final class ConsentApps: NSObject, NSWindowDelegate {
         window.delegate = self
         window.setAccessibilityIdentifier("consent-apps")
         window.minSize = NSSize(width: 600, height: 380)
-        let intro = NSTextField(wrappingLabelWithString: "Choose which apps agents may use. Agents can read this list but never change it. New apps ask first; denied apps are refused without asking.")
+        let intro = NSTextField(wrappingLabelWithString: "Your MCP client approves each use of macOS Computer Use, so app rules are off by default. Turn them on to be asked about new apps, deny apps and limit tiers. Agents can read these rules but never change them.")
         intro.font = .systemFont(ofSize: 12)
         intro.textColor = .secondaryLabelColor
+        let ask = NSButton(checkboxWithTitle: "Use app rules: ask before new apps, deny apps, limit tiers, guard system shortcuts", target: self, action: #selector(toggleAsk(_:)))
+        ask.setAccessibilityIdentifier("consent-setting-enforced")
+        ask.state = Consent.shared.enforced ? .on : .off
         let elicitation = NSButton(checkboxWithTitle: "Accept answers from the agent's app (MCP elicitation) for Allow Once, Allow for This Session and Deny", target: self, action: #selector(toggleElicitation(_:)))
         elicitation.setAccessibilityIdentifier("consent-setting-elicitation")
         elicitation.state = Consent.shared.acceptsElicitation ? .on : .off
@@ -64,7 +70,7 @@ final class ConsentApps: NSObject, NSWindowDelegate {
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
         scroll.documentView = document
-        let stack = NSStackView(views: [intro, elicitation, settings, hotkey, scroll])
+        let stack = NSStackView(views: [intro, ask, elicitation, settings, hotkey, scroll])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
@@ -87,6 +93,7 @@ final class ConsentApps: NSObject, NSWindowDelegate {
         self.window = window
         self.timeoutControl = timeout
         self.elicitationBox = elicitation
+        self.askBox = ask
         observer = NotificationCenter.default.addObserver(forName: Consent.changed, object: nil, queue: .main) { [weak self] _ in
             // After the control's own action returns: reload replaces every row.
             DispatchQueue.main.async { if self?.window?.isVisible == true { self?.reload() } }
@@ -94,6 +101,7 @@ final class ConsentApps: NSObject, NSWindowDelegate {
     }
     private var timeoutControl: NSSegmentedControl?
     private var elicitationBox: NSButton?
+    private var askBox: NSButton?
     private let timeouts: [Double] = [30, 60, 120, 300]
 
     // MARK: Rows
@@ -123,6 +131,7 @@ final class ConsentApps: NSObject, NSWindowDelegate {
         let consent = Consent.shared
         timeoutControl?.selectedSegment = timeouts.firstIndex(of: consent.promptSeconds) ?? 1
         elicitationBox?.state = consent.acceptsElicitation ? .on : .off
+        askBox?.state = consent.enforced ? .on : .off
         var policies: [String: ConsentPolicy] = [:]
         for (key, row) in consent.storedApps { policies[key] = consent.policy(.of(key: key, name: row["name"] as? String)) }
         for target in installedDefaults() where policies[target.key] == nil { policies[target.key] = consent.policy(target) }
@@ -267,6 +276,7 @@ final class ConsentApps: NSObject, NSWindowDelegate {
         guard let parts = sender.identifier?.rawValue.split(separator: "\n", maxSplits: 1).map(String.init), parts.count == 2 else { return }
         Consent.shared.revoke(session: parts[0], key: parts[1])
     }
+    @objc private func toggleAsk(_ sender: NSButton) { Consent.shared.write(Consent.enforcedKey, sender.state == .on) }
     @objc private func toggleElicitation(_ sender: NSButton) { Consent.shared.write(Consent.elicitationKey, sender.state == .on) }
     @objc private func changeTimeout(_ sender: NSSegmentedControl) {
         Consent.shared.write(Consent.promptSecondsKey, timeouts[max(0, min(timeouts.count - 1, sender.selectedSegment))])

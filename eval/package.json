@@ -1,0 +1,9 @@
+{
+  "name": "macos-computer-use-eval",
+  "private": true,
+  "type": "module",
+  "description": "Live MacArena runner dependencies (kept apart from the server's package.json)",
+  "dependencies": {
+    "@anthropic-ai/sdk": "0.135.0"
+  }
+}

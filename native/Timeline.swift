@@ -353,7 +353,8 @@ final class ActivityStore: @unchecked Sendable {
 enum ActivityRecorder {
     /// Methods that only read or report. Everything else is an action, including methods added later.
     static let reads: Set<String> = ["observe", "observe_with_screenshot", "screenshot", "read_text", "blockers", "menu", "notifications", "dock_items",
-                                     "macos_layout", "wait", "activity", "keep_awake", "find", "zoom", "consent", "consent_wait"]
+                                     "macos_layout", "wait", "activity", "keep_awake", "find", "zoom", "consent", "consent_wait",
+                                     "workflow_describe", "workflow_resolve"]
     /// The recorded operation, or nil for a read.
     static func operation(_ method: String, _ input: [String: Any]) -> String? {
         if MandatoryFeedback.passive.contains(method) || reads.contains(method) { return nil }

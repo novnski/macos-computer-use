@@ -1,5 +1,6 @@
 // AppKit fixture for e2e/chromium-input.ts: a multiple-selection NSTableView, a link-style
-// button whose meaning changes with ⌘ (like "open in new tab"), and a plain button. A second
+// button whose meaning changes with ⌘ (like "open in new tab"), a plain button, and a document
+// scroller for wheel-direction cases. A second
 // instance (argv[2] = "cover") provides a window that covers the Chrome window for the occlusion
 // cases. It never activates itself and never enters full screen; the test launches it with
 // `open -g -n`. State is written to argv[1]; commands are read from argv[1] + ".cmd".
@@ -7,8 +8,14 @@ import AppKit
 import Foundation
 
 var mouseEvents: [[String: Any]] = []
+var wheelEvents: [[String: Any]] = []
 final class RecordingWindow: NSWindow {
     override func sendEvent(_ event: NSEvent) {
+        // What AppKit delivered: negative scrollingDelta scrolls toward the end (down/right).
+        if event.type == .scrollWheel {
+            wheelEvents.append(["deltaX": event.scrollingDeltaX, "deltaY": event.scrollingDeltaY, "inverted": event.isDirectionInvertedFromDevice])
+            wheelEvents = Array(wheelEvents.suffix(60))
+        }
         if [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp].contains(event.type) {
             mouseEvents.append(["type": Int(event.type.rawValue), "command": event.modifierFlags.contains(.command),
                                 "x": event.locationInWindow.x, "y": event.locationInWindow.y,
@@ -24,6 +31,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTableViewDataSource, NST
     let role = CommandLine.arguments.dropFirst(2).first ?? "target"
     var window: NSWindow!
     let table = NSTableView()
+    let scroller = NSScrollView()
     var presses: [[String: Any]] = []
     var links: [[String: Any]] = []
     var previous = ""
@@ -60,6 +68,20 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTableViewDataSource, NST
         press.frame = NSRect(x: 220, y: 110, width: 140, height: 32)
         press.autoresizingMask = [.minYMargin]
         content.addSubview(press)
+        // Taller and wider than its area, so all four wheel directions can move from the middle.
+        scroller.frame = NSRect(x: 20, y: 12, width: 380, height: 88)
+        scroller.hasVerticalScroller = true
+        scroller.hasHorizontalScroller = true
+        scroller.borderType = .bezelBorder
+        scroller.autoresizingMask = [.minYMargin]
+        scroller.setAccessibilityLabel("Fixture scroller")
+        let document = NSTextView(frame: NSRect(x: 0, y: 0, width: 1400, height: 1800))
+        document.isEditable = false
+        document.minSize = document.frame.size
+        document.textContainer?.containerSize = NSSize(width: 1400, height: CGFloat.greatestFiniteMagnitude)
+        document.string = (1...80).map { "Scroller row \($0)" }.joined(separator: "\n")
+        scroller.documentView = document
+        content.addSubview(scroller)
         // argv[3] = "x y width height" (top-left screen coordinates): shown there at launch as the
         // app's key window, without activating the app. With only orderFront (at launch or later),
         // AX listed no windows for this never-active app (kAXWindows empty, main window -25212).
@@ -105,7 +127,12 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTableViewDataSource, NST
                 case "select":
                     if parts.count > 1, parts[1] != "none" { table.selectRowIndexes(IndexSet(parts[1].split(separator: ",").compactMap { Int($0) }), byExtendingSelection: false) }
                     else { table.deselectAll(nil) }
-                case "reset": presses = []; links = []; mouseEvents = []
+                // Document top-left coordinates of the scroller's visible area.
+                case "scroll":
+                    scroller.contentView.scroll(to: NSPoint(x: Double(parts.dropFirst().first ?? "") ?? 0, y: Double(parts.dropFirst(2).first ?? "") ?? 0))
+                    scroller.reflectScrolledClipView(scroller.contentView)
+                    wheelEvents = []
+                case "reset": presses = []; links = []; mouseEvents = []; wheelEvents = []
                 case "quit": NSApp.terminate(nil)
                 default: break
                 }
@@ -124,7 +151,8 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTableViewDataSource, NST
             "pointer": ["x": pointer.x, "y": height - pointer.y],
             "windowNumber": window.windowNumber, "visible": window.isVisible, "activations": activations, "screens": screens, "zOrder": Array(order),
             "frame": ["x": frame.minX, "y": height - frame.maxY, "width": frame.width, "height": frame.height],
-            "selection": Array(table.selectedRowIndexes), "presses": presses, "links": links, "mouse": mouseEvents]
+            "selection": Array(table.selectedRowIndexes), "presses": presses, "links": links, "mouse": mouseEvents,
+            "scroll": ["x": scroller.contentView.bounds.origin.x, "y": scroller.contentView.bounds.origin.y], "wheel": wheelEvents]
         if let bytes = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]), let text = String(data: bytes, encoding: .utf8), text != previous {
             try? bytes.write(to: URL(fileURLWithPath: statePath), options: .atomic)
             previous = text

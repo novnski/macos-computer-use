@@ -85,6 +85,8 @@ type FixtureState = {
   presses: { command: boolean }[];
   links: { command: boolean; meaning: string }[];
   mouse: { type: number; command: boolean; clickCount: number }[];
+  scroll: { x: number; y: number };
+  wheel: { deltaX: number; deltaY: number; inverted: boolean }[];
   windowNumber: number;
   screens: Rect[];
   zOrder: number[];
@@ -388,18 +390,17 @@ function plan(): Case[] {
           { app, placement, route: "auto", modifier: "auto", action, skip },
           true,
         );
-      if (app === "chromium")
-        add(
-          {
-            app,
-            placement,
-            route: "auto",
-            modifier: "auto",
-            action: "scroll",
-            skip,
-          },
-          true,
-        );
+      add(
+        {
+          app,
+          placement,
+          route: "auto",
+          modifier: "auto",
+          action: "scroll",
+          skip,
+        },
+        true,
+      );
     }
   }
   for (const route of ["pid", "skylight_primer"] as Route[])
@@ -443,6 +444,7 @@ const appkitLabels: Record<string, string> = {
   list_select: "Row 3",
   right_click: "Row 2",
   double_click: "Row 4",
+  scroll: "Fixture scroller",
 };
 const preferredRoles: Record<string, string[]> = {
   button_click: ["AXButton"],
@@ -806,6 +808,49 @@ try {
       };
     return {};
   }
+  // Wheel-direction cases start mid-document, so a wheel sent the wrong way can move and is
+  // caught. From the top, a wrong-way "down" cannot move, and AppKit's scroll-bar fallback hid
+  // the inverted wheel (4acd59c; docs/features/chromium-input.md, "Scroll direction").
+  const scrollStart = { x: 400, y: 600 };
+  /** The scroller's position in document top-left coordinates. */
+  const scrollerPosition = async (app: AppType) =>
+    app === "chromium"
+      ? evaluate<{ x: number; y: number }>(
+          "({ x: scroller.scrollLeft, y: scroller.scrollTop })",
+        )
+      : (await target.state()).scroll;
+  /** Wheel deltas the target received, positive toward the end (down/right). */
+  const wheelTowardEnd = async (app: AppType) =>
+    app === "chromium"
+      ? (
+          await evaluate<{ type: string; deltaX: number; deltaY: number }[]>(
+            "window.__state().log",
+          )
+        )
+          .filter((item) => item.type === "wheel")
+          .map((item) => ({ x: item.deltaX, y: item.deltaY }))
+      : // AppKit delivers negative scrollingDelta toward the end.
+        (await target.state()).wheel.map((item) => ({
+          x: -item.deltaX,
+          y: -item.deltaY,
+        }));
+  async function placeScroller(app: AppType) {
+    if (app === "chromium")
+      await evaluate(
+        `(window.__reset(), scroller.scrollLeft = ${scrollStart.x}, scroller.scrollTop = ${scrollStart.y}, true)`,
+      );
+    else await target.command(`scroll ${scrollStart.x} ${scrollStart.y}`);
+    assert.ok(
+      await eventually(
+        () => scrollerPosition(app),
+        (position) =>
+          Math.abs(position.x - scrollStart.x) < 1 &&
+          Math.abs(position.y - scrollStart.y) < 1,
+        3000,
+      ),
+      "scroller placed mid-document",
+    );
+  }
   async function reset(c: Case) {
     if (c.app === "chromium") {
       await closeExtraTabs();
@@ -825,6 +870,7 @@ try {
         3000,
       );
     }
+    if (c.action === "scroll") await placeScroller(c.app);
   }
   type Effect = {
     received: boolean;
@@ -945,11 +991,15 @@ try {
               received: downs.length > 0,
               meaningOk: on("dblclick", id).length === 1 && !commandSeen,
             };
+          // "down" from mid-document: the position and every DOM wheel delta point down.
           case "scroll":
             return {
               detail,
-              received: state.scrollTop > 0,
-              meaningOk: state.scrollTop > 0,
+              received:
+                detail.wheel.length > 0 || state.scrollTop !== scrollStart.y,
+              meaningOk:
+                state.scrollTop > scrollStart.y &&
+                detail.wheel.every((item) => (item.deltaY ?? 0) >= 0),
             };
         }
       };
@@ -1018,6 +1068,18 @@ try {
             detail,
           };
         }
+        // "down" from mid-document: the position moves down and AppKit received no wheel
+        // pointing up (negative scrollingDeltaY scrolls toward the end).
+        case "scroll":
+          return {
+            received:
+              state.wheel.length > 0 || state.scroll.y !== scrollStart.y,
+            meaningOk:
+              state.scroll.y > scrollStart.y &&
+              state.wheel.every((item) => item.deltaY <= 0),
+            commandSeen,
+            detail: { ...detail, scroll: state.scroll, wheel: state.wheel },
+          };
         default:
           return { received: false, meaningOk: false, detail };
       }
@@ -1113,18 +1175,20 @@ try {
       if (result.data.selection) row.selectionRoute = result.data.selection;
       if (result.data.warning) row.warning = result.data.warning;
       Object.assign(row, await effect(c));
-      // Failure inventory: down/right inverted by applying a physical-device preference to
-      // synthetic deltas; up/left reversed; scrolling moves the real pointer or changes focus.
-      // Each reverse/other-axis action uses a fresh observation and independent DOM readback.
+      // Failure inventory (docs/features/chromium-input.md, "Scroll direction"): a wheel inverted
+      // by natural scrolling on one Mac and not another, per axis; a wrong-way scroll reported as
+      // moved; scrolling moves the real pointer or changes focus. Each direction starts
+      // mid-document with a fresh observation, an independent position readback and the sign of
+      // every wheel delta the target received.
       if (c.action === "scroll" && row.meaningOk === true) {
         const directions: unknown[] = [];
         row.scrollDirections = directions;
-        for (const [direction, property, sign] of [
-          ["up", "scrollTop", -1],
-          ["right", "scrollLeft", 1],
-          ["left", "scrollLeft", -1],
+        for (const [direction, axis, sign] of [
+          ["up", "y", -1],
+          ["right", "x", 1],
+          ["left", "x", -1],
         ] as const) {
-          const beforePosition = await evaluate<number>(`scroller.${property}`);
+          await placeScroller(c.app);
           const fresh = await observeApp(c.app);
           const scrollTarget = locate(fresh, label, c.action);
           assert.ok(scrollTarget?.bounds);
@@ -1137,19 +1201,37 @@ try {
             amount: 300,
           });
           assert.ok(dispatch.ok, JSON.stringify(dispatch.error));
-          const afterPosition = await eventually(
-            () => evaluate<number>(`scroller.${property}`),
-            (value) => (value - beforePosition) * sign > 0,
+          const moved = await eventually(
+            () => scrollerPosition(c.app),
+            (position) => (position[axis] - scrollStart[axis]) * sign > 0,
             1500,
           );
+          // AppKit smooths one wheel event over about 250 ms; read once the tail has arrived.
+          await Bun.sleep(400);
+          const settled = await scrollerPosition(c.app);
+          const wheel = await wheelTowardEnd(c.app);
           directions.push({
             direction,
-            before: beforePosition,
-            after: afterPosition,
+            before: scrollStart[axis],
+            after: settled[axis],
+            scroll: dispatch.data?.scroll,
+            wheel: wheel.slice(0, 4),
+            wheelEvents: wheel.length,
           });
           assert.ok(
-            afterPosition !== undefined,
-            `native ${direction} moves ${property} in the requested direction`,
+            moved !== undefined &&
+              (settled[axis] - scrollStart[axis]) * sign > 0,
+            `native ${direction} moves the ${c.app} scroller ${direction}`,
+          );
+          assert.ok(
+            wheel.every((item) => item[axis] * sign >= 0),
+            `every ${c.app} wheel delta points ${direction}`,
+          );
+          assert.notEqual(
+            (dispatch.data?.scroll as { direction?: string } | undefined)
+              ?.direction,
+            "opposite",
+            `${direction} is never reported as moved the opposite way`,
           );
         }
       }

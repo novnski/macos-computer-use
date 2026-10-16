@@ -71,6 +71,7 @@ export class ConsentAwareWorker extends WaitAwareWorker {
   override async request(
     method: string,
     args: Record<string, unknown> = {},
+    signal?: AbortSignal,
   ): Promise<Record<string, unknown>> {
     if (method === "consent_wait" || method === "consent_answer")
       throw new NativeError(
@@ -88,7 +89,8 @@ export class ConsentAwareWorker extends WaitAwareWorker {
         ? store
         : activeJs[0];
     if (context && readsAppContent(method)) context.readApps = true;
-    if (ungated.has(method)) return super.request(method, clean);
+    // The MCP cancellation signal (macos_batch) must reach the native request on every path.
+    if (ungated.has(method)) return super.request(method, clean, signal);
     const client = this.server?.server.getClientVersion();
     const timeout = Number(process.env.MACOS_COMPUTER_USE_CONSENT_TIMEOUT_MS);
     const tagged: Record<string, unknown> = {
@@ -101,17 +103,17 @@ export class ConsentAwareWorker extends WaitAwareWorker {
       ...(timeout >= 1000 ? { consentTimeoutMs: timeout } : {}),
     };
     try {
-      return await super.request(method, tagged);
+      return await super.request(method, tagged, signal);
     } catch (error) {
       if (!(error instanceof NativeError) || error.code !== "consent_pending")
         throw error;
       await this.settle(error.details as unknown as Pending, context);
       const { requestId, nonce } = error.details as unknown as Pending;
-      return super.request(method, {
-        ...tagged,
-        consentRequestId: requestId,
-        consentNonce: nonce,
-      });
+      return super.request(
+        method,
+        { ...tagged, consentRequestId: requestId, consentNonce: nonce },
+        signal,
+      );
     }
   }
 
@@ -262,7 +264,7 @@ export function registerConsentTool(
     {
       title: "Read app consent",
       description:
-        "Read-only: which apps the user always allows or denies, tier restrictions, this session's grants, open consent prompts and the abort hotkey. Only the user changes these, in Apps in the menu-bar item. Pass classify (bundle IDs) to see each app's category, tier, decision and warning before using it.",
+        "Read-only. App rules are off by default (settings.enforced false): the MCP client's own approval is the only permission layer, and every app is allowed. When the user turns rules on in Apps in the menu-bar item, this lists always-allowed and denied apps, tiers, this session's grants and open prompts. Pass classify (bundle IDs) to see each app's category, tier and decision.",
       inputSchema: z.object({
         classify: z.array(z.string().min(1).max(255)).max(50).optional(),
       }),
