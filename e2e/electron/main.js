@@ -11,6 +11,12 @@ const path = require("node:path");
 
 const statePath = process.argv.find((arg) => arg.endsWith(".json"));
 const above = process.argv.find((arg) => arg.startsWith("--above="))?.slice(8);
+// --at=x,y: a screen area the suite found free of the user's frontmost app's windows.
+const at = process.argv
+  .find((arg) => arg.startsWith("--at="))
+  ?.slice(5)
+  .split(",")
+  .map(Number);
 // No keychain prompt and no files in the user's Application Support: e2e/marks.ts also passes
 // --use-mock-keychain --password-store=basic on the command line. safeStorage is never used.
 app.commandLine.appendSwitch("use-mock-keychain");
@@ -56,8 +62,8 @@ app.whenReady().then(() => {
       ? (displays.find((item) => !inside(cursor, item.bounds)) ?? displays[0])
       : displays[0];
   const window = new BrowserWindow({
-    x: display.workArea.x + 90,
-    y: display.workArea.y + 90,
+    x: at ? at[0] : display.workArea.x + 90,
+    y: at ? at[1] : display.workArea.y + 90,
     width: 900,
     height: 620,
     show: false,

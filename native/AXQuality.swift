@@ -12,8 +12,8 @@ import Foundation
 /// - text: static text and headings with content;
 /// - coverage: share of the content area (below the title bar) covered by frames of controls, text
 ///   and images, on a 24 × 24 grid; containers count only through their children;
-/// - opaque: the largest content element without readable descendants (a canvas, a GL view, an
-///   empty group) as a share of the window.
+/// - opaque: the largest content element without readable descendants and with no readable element
+///   inside its frame (a canvas, a GL view, an empty group) as a share of the window.
 ///
 /// Levels: empty — no interactive and no text elements; sparse — fewer than 3 labeled controls plus
 /// text elements, an opaque element of 40 % or more, or coverage under 5 %; rich — otherwise.
@@ -77,6 +77,12 @@ enum AXQuality {
             let own = interactive(row) || isText(row) || ((row["role"] as? String) == kAXImageRole && !text(row).isEmpty)
             readable[id] = own || (children[id] ?? []).contains { readable[$0] == true }
         }
+        // Centres of readable elements anywhere in the window: an empty container drawn over or beside
+        // them (Chromium adds full-size empty groups) hides nothing.
+        let readableCentres: [CGPoint] = content.compactMap { row in
+            guard interactive(row) || isText(row), let frame = rect(row) else { return nil }
+            return CGPoint(x: frame.midX, y: frame.midY)
+        }
         let contentArea = CGRect(x: window.minX, y: window.minY + 28, width: window.width, height: max(1, window.height - 28))
         let columns = 24, gridRows = 24
         var covered = Array(repeating: false, count: columns * gridRows)
@@ -93,7 +99,7 @@ enum AXQuality {
             if isText(row) { textCount += 1 }
             guard let frame = rect(row)?.intersection(window), !frame.isNull else { continue }
             if containerRoles.contains(role) {
-                if readable[id] != true {
+                if readable[id] != true, !readableCentres.contains(where: { frame.contains($0) }) {
                     let share = Double(frame.width * frame.height) / windowArea
                     if share > opaque { opaque = share; opaqueFrame = frame }
                 }

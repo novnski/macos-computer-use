@@ -18,6 +18,9 @@ struct DetectedMark {
     var elementId: String?
     var confidence: Double?
     var priority: Double
+    /// An AX control (button, field…) owns the shapes and text inside it; an AX image or group with a
+    /// click handler (a web <canvas>) does not: controls drawn inside it keep their own marks.
+    var absorbs = false
 }
 
 /// An accessibility element of the captured window, in window points.
@@ -232,7 +235,9 @@ enum MarkDetector {
             for element in ax where element.interactive {
                 let rect = element.rect.intersection(window)
                 guard !rect.isNull, rect.width >= 4, rect.height >= 4, area(rect) < windowArea * 0.6 else { continue }
-                marks.append(DetectedMark(rect: rect, kind: kind(role: element.role), label: element.label, sources: ["ax"], elementId: element.elementId, priority: 3))
+                let kind = kind(role: element.role)
+                marks.append(DetectedMark(rect: rect, kind: kind, label: element.label, sources: ["ax"], elementId: element.elementId, priority: 3,
+                                          absorbs: !["control", "image", "row"].contains(kind)))
             }
         }
         let axText = options.useAX ? ax.filter { !$0.interactive }.map { $0.rect } : []
@@ -304,7 +309,7 @@ enum MarkDetector {
             let touchesX = r.minX <= 2 || r.maxX >= windowSize.width - 2, touchesY = r.minY <= 2 || r.maxY >= windowSize.height - 2
             if touchesX, touchesY, r.width <= 32, r.height <= 32 { continue }
             // Already an accessibility mark: add the source, keep AX bounds and id.
-            if let axIndex = marks.firstIndex(where: { iou($0.rect, shape.rect) >= 0.5 || contains($0.rect, shape.rect, slack: 3) }) {
+            if let axIndex = marks.firstIndex(where: { iou($0.rect, shape.rect) >= 0.5 || ($0.absorbs && contains($0.rect, shape.rect, slack: 3)) }) {
                 marks[axIndex].sources.formUnion(shape.sources)
                 continue
             }
@@ -314,7 +319,8 @@ enum MarkDetector {
         var textMarks: [DetectedMark] = []
         for line in lines {
             let point = center(line.rect)
-            if let axIndex = marks.firstIndex(where: { $0.rect.contains(point) }) {
+            let insideShape = shapeMarks.contains { contains($0.rect, line.rect, slack: 4) }
+            if let axIndex = marks.firstIndex(where: { $0.rect.contains(point) && ($0.absorbs || !insideShape) }) {
                 if marks[axIndex].label.isEmpty { marks[axIndex].label = line.text }
                 marks[axIndex].sources.insert("text")
                 continue

@@ -273,19 +273,21 @@ final class CoverView: NSView {
 let fixtureNotice = "macOS Computer Use test fixture \u{2014} not a real alert"
 let targetWindow: Int? = ["popup", "cover"].contains(mode) ? arguments.dropFirst(2).first.flatMap { Int($0) } : nil
 
-/// On-screen windows at the normal level, front to back.
-func screenOrder() -> [(id: Int, pid: Int, owner: String, alpha: Double)] {
+/// On-screen windows at the normal level, front to back (bounds in global top-left points).
+func screenOrder() -> [(id: Int, pid: Int, owner: String, alpha: Double, bounds: CGRect)] {
     (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []).compactMap { row in
-        guard (row[kCGWindowLayer as String] as? Int) == 0, let id = row[kCGWindowNumber as String] as? Int, let pid = row[kCGWindowOwnerPID as String] as? Int else { return nil }
-        return (id, pid, row[kCGWindowOwnerName as String] as? String ?? "", (row[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1)
+        guard (row[kCGWindowLayer as String] as? Int) == 0, let id = row[kCGWindowNumber as String] as? Int, let pid = row[kCGWindowOwnerPID as String] as? Int,
+              let dictionary = row[kCGWindowBounds as String] as? [String: Any], let bounds = CGRect(dictionaryRepresentation: dictionary as CFDictionary) else { return nil }
+        return (id, pid, row[kCGWindowOwnerName as String] as? String ?? "", (row[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1, bounds)
     }
 }
-/// Whether a window sits in front of every window of the user's frontmost app (another process).
+/// Whether a window covers any part of a window of the user's frontmost app (another process):
+/// it overlaps one that sits behind it in the window list.
 func aheadOfUser(_ windowId: Int) -> Bool {
     guard let front = NSWorkspace.shared.frontmostApplication?.processIdentifier, front != getpid() else { return false }
     let order = screenOrder()
-    guard let mine = order.firstIndex(where: { $0.id == windowId }), let theirs = order.firstIndex(where: { $0.pid == Int(front) }) else { return false }
-    return mine < theirs
+    guard let mine = order.firstIndex(where: { $0.id == windowId }) else { return false }
+    return order.enumerated().contains { index, window in index > mine && window.pid == Int(front) && window.bounds.intersects(order[mine].bounds) }
 }
 var placements: [[String: Any]] = []
 /// Orders a window in at the normal level without ever showing it in front of the user's frontmost
@@ -448,8 +450,13 @@ if mode == "render" {
 }
 if mode == "window-order" {
     let front = NSWorkspace.shared.frontmostApplication
-    let rows = screenOrder().map { ["id": $0.id, "pid": $0.pid, "owner": $0.owner, "alpha": $0.alpha] as [String: Any] }
-    let report: [String: Any] = ["frontmostPid": Int(front?.processIdentifier ?? 0), "frontmostBundleId": front?.bundleIdentifier ?? "", "windows": rows]
+    func json(_ rect: CGRect) -> [String: Double] { ["x": Double(rect.minX), "y": Double(rect.minY), "width": Double(rect.width), "height": Double(rect.height)] }
+    let rows = screenOrder().map { ["id": $0.id, "pid": $0.pid, "owner": $0.owner, "alpha": $0.alpha, "bounds": json($0.bounds)] as [String: Any] }
+    let screens = NSScreen.screens.map { screen -> [String: Any] in
+        let visible = screen.visibleFrame
+        return ["frame": topLeft(screen.frame), "visible": ["x": Double(visible.minX), "y": Double(primaryHeight - visible.maxY), "width": Double(visible.width), "height": Double(visible.height)]]
+    }
+    let report: [String: Any] = ["frontmostPid": Int(front?.processIdentifier ?? 0), "frontmostBundleId": front?.bundleIdentifier ?? "", "windows": rows, "screens": screens]
     if let data = try? JSONSerialization.data(withJSONObject: report, options: [.sortedKeys]) { FileHandle.standardOutput.write(data) }
     exit(0)
 }
