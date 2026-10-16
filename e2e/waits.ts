@@ -1139,14 +1139,19 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
       }
       const result = await pending;
       const resumed = pressMenu("Resume computer use");
-      const feedback = (await call(main, "desktop_feedback")).data;
+      // The menu press returns before the worker's main thread applies it.
+      let feedback = (await call(main, "desktop_feedback")).data;
+      for (let i = 0; i < 30 && feedback.paused !== false; i++) {
+        await Bun.sleep(100);
+        feedback = (await call(main, "desktop_feedback")).data;
+      }
       assert.equal(
         result.error?.code,
         "operator_paused",
         JSON.stringify(result.error ?? result.data),
       );
       assert.equal(resumed.ok, true, JSON.stringify(resumed));
-      assert.equal(feedback.paused, false);
+      assert.equal(feedback.paused, false, "Resume took effect");
       return { waitMs: result.ms };
     } finally {
       await other.close();

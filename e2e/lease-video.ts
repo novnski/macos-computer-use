@@ -517,7 +517,7 @@ try {
     const pointerB = await pointer();
     const targetB = await state("target");
     const pasted = await js(
-      `for (let i = 0; i < 12; i++) { const s = await target.getAXState({emit:false, disableDiffing:true}); if (!s.includes("External input interrupted")) break; await new Promise((r) => setTimeout(r, 800)); } try { await target.paste("**Lease bold** plain tail", {format:"md", foreground:"lease"}); nodeRepl.write("RESULT:" + JSON.stringify(target.lastLease)); } catch (error) { nodeRepl.write("ERROR:" + error.message); }`,
+      `for (let i = 0; i < 12; i++) { const s = await target.getAXState({emit:false, disableDiffing:true}); if (!s.includes("External input interrupted")) break; await new Promise((r) => setTimeout(r, 800)); } try { await target.paste("**Lease bold** plain tail", {format:"md", foreground:"lease"}); nodeRepl.write("RESULT:" + JSON.stringify(await target.getLastLease())); } catch (error) { nodeRepl.write("ERROR:" + error.message); }`,
     );
     const leaseText = pasted.match(/RESULT:(\{.*\})/s)?.[1];
     check(
@@ -916,6 +916,7 @@ try {
       });
       const appStopId = (appStop.data.recording as Recording | undefined)
         ?.recordingId;
+      const appStopStarted = Date.now();
       await Bun.sleep(1500);
       const menu = spawnSync(
         menuHelper,
@@ -942,14 +943,19 @@ try {
             ).find((row) => row.recordingId === appStopId),
           (row) => ["finished", "failed"].includes(row?.state ?? ""),
           "per-app stop",
-          6000,
+          // Finalizing may take up to the worker's 8 s finish timeout.
+          12000,
         ).catch(() => undefined);
         check(
           "per-app Stop stops the recording",
           appStopDone?.stopReason === "app_stopped_by_user",
           appStopDone,
         );
-        verifyFile("per-app Stop", appStopDone, [1.0, 4.0]);
+        // The file lasts from start to the Stop, which opening the menu delays on a slow Mac.
+        verifyFile("per-app Stop", appStopDone, [
+          1.0,
+          (Date.now() - appStopStarted) / 1000 + 0.5,
+        ]);
       }
     }
     await call("turn_ended");
@@ -1035,6 +1041,18 @@ try {
     } else if (stopAll.ok !== true)
       blocked("operator Stop stops the recording", stopAll);
     else {
+      // Stop all also pauses computer use, which refuses every call (status too) until Resume.
+      await Bun.sleep(1000);
+      const resumed = JSON.parse(
+        spawnSync(
+          menuHelper,
+          ["menu", String(freshPid), "Resume computer use"],
+          {
+            encoding: "utf8",
+          },
+        ).stdout || "{}",
+      );
+      steps.push({ resumeAfterOperatorStop: resumed });
       const operatorDone = await until(
         async () =>
           (
@@ -1042,7 +1060,7 @@ try {
           ).find((row) => row.recordingId === operatorId),
         (row) => ["finished", "failed"].includes(row?.state ?? ""),
         "operator stop",
-        6000,
+        12000,
       ).catch(() => undefined);
       check(
         "operator Stop stops the recording",

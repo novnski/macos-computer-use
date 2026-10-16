@@ -81,6 +81,7 @@ type Ocr = {
   engine: string;
   revision: number;
   level: string;
+  levelFallback?: string;
   languages: string[];
   supportedLanguages: string[];
   coordinateSpace: string;
@@ -464,7 +465,24 @@ try {
     lines: ocr.lineCount,
     rows: accurateRows,
   };
+  // Where Vision cannot run accurate recognition at all (a macOS virtual machine), the worker
+  // falls back to fast recognition and says so; accurate-only quality checks are then skipped.
+  const fellBack = typeof ocr.levelFallback === "string";
+  check(
+    "accurate request reports accurate, or the fast fallback",
+    fellBack ? ocr.level === "fast" : ocr.level === "accurate",
+    { level: ocr.level, levelFallback: ocr.levelFallback },
+  );
+  if (fellBack)
+    records.push({
+      accurateUnavailable: ocr.levelFallback,
+      skipped: "accurate recognition quality and document structure checks",
+    });
   for (const row of accurateRows) {
+    if (fellBack) {
+      if (!row.found) records.push({ fastFallbackMissed: row });
+      continue;
+    }
     check(`accurate recognizes ${row.key}`, row.found, row);
     if (row.coordinateOk !== undefined)
       check(
@@ -539,7 +557,13 @@ try {
     title: structure?.title?.text,
     error: structure?.error,
   };
-  if (major >= 26) {
+  if (major >= 26 && fellBack)
+    check(
+      "document structure degrades to flat lines where Vision cannot run it",
+      structure?.available === false && typeof structure?.error === "string",
+      summary.structure,
+    );
+  else if (major >= 26) {
     check(
       "document structure is available on macOS 26+",
       structure?.available === true,

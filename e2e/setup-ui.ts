@@ -88,6 +88,7 @@ async function preview() {
     "native/Feedback.swift",
     "native/Capture.swift",
     "native/PrivacyStatus.swift",
+    "native/ForegroundPolicy.swift",
     "e2e/SetupPreview.swift",
     "-o",
     `${bundle}/MacOS/setup-preview`,

@@ -564,12 +564,14 @@ try {
       ((increment.bounds.y + increment.bounds.height / 2 - currentWindow.Y) *
         dimensions.height) /
       currentWindow.Height;
+    // Background steps above press Increment too; count from here.
+    const clicksBefore = Number((await fixtureState()).clicks);
     await call("js", {
       code: `await app.click([${pixelX},${pixelY}],{durationMs:120}); await app.getAXState();`,
     });
     await eventually(
       fixtureState,
-      (value) => value.clicks === 2,
+      (value) => Number(value.clicks) === clicksBefore + 1,
       "screenshot-coordinate timed click",
     );
     await call("js", {
@@ -577,7 +579,7 @@ try {
     });
     await eventually(
       fixtureState,
-      (value) => value.clicks === 3,
+      (value) => Number(value.clicks) === clicksBefore + 2,
       "held-modifier click",
     );
     state = await observe();

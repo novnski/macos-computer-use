@@ -43,7 +43,8 @@ final class PasteFixtureView: NSTextView {
     func deliverPaste() {
         super.paste(nil)
         if pasteMode == "drip" {
-            var remaining = 30
+            // Longer than the worker's 5 s settle limit, so the paste is refused as never quiet.
+            var remaining = 80
             drip?.invalidate()
             drip = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] timer in
                 guard let self = self else { timer.invalidate(); return }

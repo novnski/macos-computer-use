@@ -11,6 +11,14 @@ struct Failure: Error {
 }
 func fail(_ code: String, _ message: String) throws -> Never { throw Failure(code: code, message: message) }
 
+// Stand-ins for the worker parts the shipped Feedback.swift and ForegroundPolicy.swift call.
+final class FocusGuard {
+    static let shared = FocusGuard()
+    func noteTarget(pids: Set<pid_t>, bundleId: String?, name: String, session: String, operation: String, feedback: Feedback) {}
+    func allowActivation(_ pid: pid_t, seconds: TimeInterval = 3) {}
+}
+enum ForegroundLease { static var userIdle: TimeInterval { 3600 } }
+
 final class Runner {
     let out: URL
     var ax = false

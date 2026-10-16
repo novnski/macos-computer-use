@@ -520,11 +520,19 @@ try {
   async function guarded<T>(
     label: string,
     body: () => Promise<T>,
-    options: { spaces?: boolean } = {},
+    // spaceSwitch: full screen with allowSpaceSwitch, which changes the Space and the frontmost app.
+    options: {
+      spaces?: boolean;
+      targetActivates?: boolean;
+      spaceSwitch?: boolean;
+    } = {},
   ): Promise<T> {
     let before = await call("desktop_permissions");
     const focusBefore = frontmostApp();
-    const spacesBefore = options.spaces === false ? "" : await currentSpaces();
+    const spacesBefore =
+      options.spaces === false || options.spaceSwitch
+        ? ""
+        : await currentSpaces();
     if (foreground && before.frontmostPid !== frontPid) {
       // A system alert (for example macOS's capture consent) can take focus between steps.
       records.push({ label, refocused: before.frontmostPid });
@@ -542,27 +550,40 @@ try {
     const elapsed = (Date.now() - started) / 1000;
     // Foreground mode owns the front; in the background the user may switch apps themselves
     // (assertUserFocusKept below fails only when a test app took the focus).
-    check(
-      `${label}: ${foreground ? "front fixture stays frontmost" : "no fixture became frontmost"}`,
-      foreground
-        ? after.frontmostPid === frontPid
-        : ![fixturePid, placementPid].includes(Number(after.frontmostPid)),
-      {
-        before: before.frontmostPid,
-        after: after.frontmostPid,
-      },
-    );
-    check(
-      `${label}: target app never activated`,
-      (await fixtureState()).active === false,
-    );
-    try {
-      const kept = assertUserFocusKept(focusBefore, label);
-      if (kept.userSwitched) records.push({ label, userSwitchedApps: kept });
-    } catch (error) {
-      check(`${label}: user focus kept`, false, String(error));
+    // Entering full screen switches to the new Space, and macOS then makes the target frontmost.
+    if (options.targetActivates)
+      check(
+        `${label}: the target became frontmost on its new Space`,
+        after.frontmostPid === fixturePid,
+        { before: before.frontmostPid, after: after.frontmostPid },
+      );
+    else {
+      check(
+        `${label}: ${foreground ? "front fixture stays frontmost" : "no fixture became frontmost"}`,
+        options.spaceSwitch
+          ? [frontPid, fixturePid].includes(Number(after.frontmostPid))
+          : foreground
+            ? after.frontmostPid === frontPid
+            : ![fixturePid, placementPid].includes(Number(after.frontmostPid)),
+        {
+          before: before.frontmostPid,
+          after: after.frontmostPid,
+        },
+      );
+      if (!options.spaceSwitch)
+        check(
+          `${label}: target app never activated`,
+          (await fixtureState()).active === false,
+        );
     }
-    if (options.spaces !== false)
+    if (!options.spaceSwitch)
+      try {
+        const kept = assertUserFocusKept(focusBefore, label);
+        if (kept.userSwitched) records.push({ label, userSwitchedApps: kept });
+      } catch (error) {
+        check(`${label}: user focus kept`, false, String(error));
+      }
+    if (options.spaces !== false && !options.spaceSwitch)
       check(
         `${label}: no display switched Spaces`,
         (await currentSpaces()) === spacesBefore,
@@ -1117,12 +1138,15 @@ try {
   // Full screen in and out: creates and switches to a new Space on the user's display.
   if (foreground) {
     const mainBeforeFull = byTitle(await fixtureState(), "Topology Main").frame;
-    result = await guarded("enter full screen", () =>
-      windowOp({
-        operation: "enter_full_screen",
-        windowId: main.windowNumber,
-        allowSpaceSwitch: true,
-      }),
+    result = await guarded(
+      "enter full screen",
+      () =>
+        windowOp({
+          operation: "enter_full_screen",
+          windowId: main.windowNumber,
+          allowSpaceSwitch: true,
+        }),
+      { targetActivates: true, spaceSwitch: true },
     );
     fixture = await until(
       fixtureState,
@@ -1139,12 +1163,15 @@ try {
       { operation: "set_frame", windowId: main.windowNumber, x: 10 },
       "window_full_screen",
     );
-    result = await guarded("exit full screen", () =>
-      windowOp({
-        operation: "exit_full_screen",
-        windowId: main.windowNumber,
-        allowSpaceSwitch: true,
-      }),
+    result = await guarded(
+      "exit full screen",
+      () =>
+        windowOp({
+          operation: "exit_full_screen",
+          windowId: main.windowNumber,
+          allowSpaceSwitch: true,
+        }),
+      { spaceSwitch: true },
     );
     fixture = await until(
       fixtureState,

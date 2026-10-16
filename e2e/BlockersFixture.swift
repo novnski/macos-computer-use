@@ -269,6 +269,7 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
             "modalWindow": NSApp.modalWindow?.title ?? "", "attachedSheet": main.attachedSheet?.title ?? "",
             "mainWindowNumber": main.windowNumber, "secondWindowNumber": second.windowNumber, "active": NSApp.isActive,
             "activations": activations, "screen": NSStringFromRect(screen.frame), "avoidsPointer": avoidsPointer,
+            "screens": NSScreen.screens.count,
         ]
         if let bytes = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]),
            let text = String(data: bytes, encoding: .utf8), text != previous {

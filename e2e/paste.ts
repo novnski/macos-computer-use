@@ -250,7 +250,7 @@ try {
     "paste_ui_not_settled",
   );
   await unchanged();
-  await Bun.sleep(700);
+  await Bun.sleep(1800); // the drip runs 6.4 s, past the refusal at 5 s
   record("Changing UI refused within deadline and clipboard restored");
 
   await mode("ignore");

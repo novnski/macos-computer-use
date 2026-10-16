@@ -350,13 +350,20 @@ try {
   const placement = (await state()) as unknown as {
     screen?: string;
     avoidsPointer?: boolean;
+    screens?: number;
   };
   opportunistic.fixtureScreen = placement;
-  check(
-    "placement: fixture windows are on a display without the pointer",
-    placement.avoidsPointer === true,
-    placement,
-  );
+  if ((placement.screens ?? 2) > 1)
+    check(
+      "placement: fixture windows are on a display without the pointer",
+      placement.avoidsPointer === true,
+      placement,
+    );
+  else
+    skipped.push({
+      name: "placement: fixture windows are on a display without the pointer",
+      reason: "only one display is connected",
+    });
   await until(
     () => observe().catch(() => ({ elements: [] }) as unknown as Observation),
     (value) => value.elements.some((item) => item.title === "Main Action"),
