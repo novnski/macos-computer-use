@@ -638,9 +638,9 @@ try {
     seen.prompts,
   );
   check(
-    "the worker opened no setup or other normal window",
-    seen.normalWindows.length === 0,
-    seen.normalWindows,
+    "the worker opened no setup or helper window (below the menu bar, 300×200 or larger)",
+    seen.setupWindows.length === 0,
+    seen.setupWindows,
   );
   check(
     "the worker never became the frontmost app",

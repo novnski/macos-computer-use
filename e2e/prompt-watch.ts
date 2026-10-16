@@ -20,14 +20,22 @@ export type PromptWatch = {
   stop(): Promise<{
     /** Windows of permission/security agents: any one of these reached the user's screen. */
     prompts: WatchedWindow[];
-    /** Normal windows (layer 0) of watched apps, such as the worker's setup window. */
-    normalWindows: WatchedWindow[];
-    /** Other new windows of watched apps (status item, cursor), for the record. */
+    /**
+     * Windows of watched apps below the menu-bar layer and at least 300×200 points: the worker's
+     * setup window or its Settings helper panel. The agent cursor is also a layer-0 window (ordered
+     * just above the target window) but about 100×55, so it is listed with the other windows.
+     */
+    setupWindows: WatchedWindow[];
+    /** Other new windows of watched apps (agent cursor, menu-bar item), for the record. */
     otherWindows: WatchedWindow[];
     frontmost: { bundleId: string; at: string }[];
     started: boolean;
   }>;
 };
+
+// Setup is a 580×520 normal window; its Settings helper a 320×250 floating panel (layer 3).
+const setupLike = (row: WatchedWindow) =>
+  row.layer < 20 && row.width >= 300 && row.height >= 200;
 
 export async function startPromptWatch(
   root: string,
@@ -103,11 +111,11 @@ export async function startPromptWatch(
       return {
         started: rows.some((row) => row.event === "started"),
         prompts: windows.filter((row) => row.kind === "protected"),
-        normalWindows: windows.filter(
-          (row) => row.kind === "watched" && row.layer === 0,
+        setupWindows: windows.filter(
+          (row) => row.kind === "watched" && setupLike(row),
         ),
         otherWindows: windows.filter(
-          (row) => row.kind === "watched" && row.layer !== 0,
+          (row) => row.kind === "watched" && !setupLike(row),
         ),
         frontmost: rows
           .filter((row) => row.event === "frontmost")

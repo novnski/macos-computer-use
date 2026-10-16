@@ -185,8 +185,10 @@ Each item names the required behavior. Exit codes are part of the contract.
     labels the result "simulated by the worker's test-only flag" (`detail.simulated`).
 51. **Proof that nothing appeared.** The doctor and CLI suites watch the screen
     (e2e/prompt-watch.ts): any window from the permission, security and Gatekeeper agents listed
-    in `ProtectedSystemUI` (native/Blockers.swift), any normal window of the worker (its setup
-    window) and the worker becoming frontmost fail the suite.
+    in `ProtectedSystemUI` (native/Blockers.swift), any worker window below the menu-bar layer of
+    at least 300×200 points (the 580×520 setup window, the 320×250 Settings helper panel) and the
+    worker becoming frontmost fail the suite. The agent cursor (a ~100×55 layer-0 window ordered
+    just above its target) and the menu-bar item are designed feedback and only recorded.
 52. **mcu and doctor never open setup or activate.** They never call `request_permissions` or
     `activate_app`; a worker they start is launched with `open -g` and `--daemon`, a path that
     never shows the setup window.
