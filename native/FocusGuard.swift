@@ -41,8 +41,9 @@ final class FocusGuard {
     /// Only activations and Space switches this soon after the worker dispatched a launch, input
     /// or AX action to the target (or while one is in flight) can be the agent's doing.
     static let agentCausalSeconds: TimeInterval = 3
-    /// Operations that only read an app; they cannot make it activate itself.
-    static let readOperations: Set<String> = ["observing", "capturing", "capturing state", "reading menus", "checking blockers", "reading text"]
+    /// Operations that only read an app; they cannot make it activate itself. A wait can last up to
+    /// two minutes, and the user switching to the app meanwhile must not be undone.
+    static let readOperations: Set<String> = ["observing", "capturing", "capturing state", "reading menus", "checking blockers", "reading text", "waiting"]
     /// Return, keypad Enter and Space: confirming a launcher (Spotlight, Raycast, Alfred,
     /// Terminal `open -a`) or a dialog.
     static let confirmKeys: [CGKeyCode] = [36, 76, 49]

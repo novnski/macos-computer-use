@@ -91,7 +91,8 @@ final class NativeDaemon {
             while let newline = pending.firstIndex(of: 10) {
                 let line = String(decoding: pending[..<newline], as: UTF8.self)
                 pending.removeSubrange(...newline)
-                let output = onMain { WorkerMain.response(line, worker: worker) } + Data([10])
+                // Waits block this client's thread, not the main run loop (native/Waits.swift).
+                let output = (Waits.response(line, worker: worker, client: client) ?? onMain { WorkerMain.response(line, worker: worker) }) + Data([10])
                 let written = output.withUnsafeBytes { pointer -> Bool in
                     guard let base = pointer.baseAddress else { return false }
                     var offset = 0
