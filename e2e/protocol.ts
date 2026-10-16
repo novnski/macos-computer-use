@@ -183,6 +183,9 @@ const expected: Record<string, [boolean, boolean, boolean, boolean]> = {
   // Teach steps and workflow replays run actions; workflow delete removes files.
   macos_teach: [false, true, false, true],
   macos_workflow: [false, true, false, true],
+  // Shortcuts and AppleScript/JXA can do anything the user's automation can.
+  macos_shortcuts: [false, true, false, true],
+  macos_script: [false, true, false, true],
 };
 
 const records: Record<string, unknown> = {};
