@@ -166,3 +166,42 @@ scale/zoom, batching and whole-display capture are other pages.
 4. The menu's items are read through AX of the target only and bounded.
 5. If the menu cannot be opened and used without activating the app or disturbing the
    user, refuse with an explicit code and document the measured limit.
+
+## API
+
+- `macos_type_text` gains `mode` (`insert` default, `replace`), `overwrite`,
+  `disableSubstitutions`, `target: "focused"` and the diagnostic `textRoute`
+  (`auto`, `accessibility`, `keys`). Results carry `typing` (`route`, `verified`),
+  `replaced` (`previousText` up to 500 characters, `previousLength`, `previousTruncated`)
+  and `substitutions` (the suspension and its restoration per key). New errors:
+  `would_replace_content`, `replace_unsupported`, `replace_selection_failed`,
+  `replace_not_confirmed`, `content_changed`, `substitutions_applied`, `ax_insert_unavailable`,
+  `no_focused_element`.
+- `macos_click` and `macos_press_key` accept `target: "focused"`; the result names the element
+  in `focusedTarget`.
+- `macos_drag` accepts `points: [{x, y}, ...]` (2–20) instead of `x/y/to_x/to_y`.
+- `macos_move {observationId, elementId | x,y, durationMs?, foreground?: "lease"}`: hover.
+  Returns `hover.appeared` (new app windows such as help tags, with their AX text).
+- `macos_context_menu {observationId, elementId | x,y, method?, path?}`: lists the menu's items,
+  chooses `path` or closes the menu.
+- `macos_quit_app {app, force?, timeoutMs?}`: `status: "terminated"`, `method` (`menu`,
+  `terminate_request`, `force_terminate`); `quit_blocked` with `details.blockers`, `quit_timeout`,
+  `app_is_frontmost`, `app_protected`, `cannot_quit_self`.
+- cua: `typeText(text, {mode, overwrite, disableSubstitutions, target})`, `click({focused: true})`,
+  `pressKey(key, {target: "focused"})`, `drag([[x,y], ...])`, `hover(target, {durationMs})`,
+  `contextMenu(target, {path})`, `quit({force, timeoutMs})`.
+
+### How the suspension is owned
+
+1. The worker starts `--substitution-guard` (the same signed binary) and sends it the app's
+   bundle ID. Sandboxed apps and apps without a bundle ID are skipped and reported.
+2. The owner first restores any abandoned journal, then reads each key's exact app-domain
+   value, writes the journal (`~/Library/Application Support/macos-computer-use/substitutions/
+   <domain>-<owner pid>.json`, mode 0600, keys and prior values only), then writes `false` and
+   reports `ready`.
+3. The worker inserts and reads back, then closes the pipe. The owner restores each key that
+   still holds `false` (absent keys are removed, any stored value comes back as it was), deletes
+   the journal and reports per key `restored`, `preserved_user_change` or `restore_failed`.
+4. If the worker dies, the owner sees EOF and restores at once. If the owner dies too, its
+   journal stays; the next worker launch, or the next suspension, restores it. A journal whose
+   owner is alive with the same start time is never touched.
