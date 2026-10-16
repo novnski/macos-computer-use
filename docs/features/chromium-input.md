@@ -213,25 +213,56 @@ Findings:
 
 ## Current suite (`e2e/chromium-input.ts`)
 
-The user keeps working while it runs, so:
-- It never activates an app or enters full screen. Chrome for Testing and the fixtures
-  start with `open -g -n`.
-- It fails if any test app is frontmost right after launch, and if the frontmost app
-  differs at the end.
-- Foreground cases and the ⌘-click Chrome link case run only with
-  `DESKTOP_USE_E2E_FOREGROUND=1`; otherwise they are recorded as skipped.
-- The cover window for occlusion uses `orderFrontRegardless` (no activation).
-- Test windows go on the largest secondary display when there is one.
-- Chrome's PID comes from CDP `SystemInfo.getProcessInfo`, and the target is always
-  addressed by PID, never by bundle ID.
-- Results are read over raw CDP `Runtime.evaluate`. The page is a `file://` URL, because
-  Chrome's network service got `ERR_ADDRESS_INVALID` for loopback inside the command sandbox.
-- A case disturbed by real user activity (pointer moved, another app brought forward,
-  intervention monitor) is recorded and retried once.
+The user keeps working while it runs, so it follows `e2e/focus-guard.ts`:
+- **No activation, no full screen.** It never activates an app or enters full screen.
+  The fixtures start with `open -g -n` (`launchInBackground`). It fails if a test app
+  holds the foreground after launch or at the end (`assertUserFocusKept`); a user
+  switching apps is reported, not failed.
+- **Displays.** The worker is staged by `stageTestWorker`. Test windows go only on a
+  display that does not contain the pointer (`NSEvent.mouseLocation`). With no such
+  display of at least 1360×840, the run is `blocked`.
+- **Chromium column needs `DESKTOP_USE_E2E_FOREGROUND=1`.** Chrome for Testing took the
+  foreground from the user's app when launched with `open -g -n` and a startup window
+  (`artifacts/chromium-input-2026-10-16T13-06-48-362Z`, failed at the launch assertion).
+  Chrome activates itself when it shows a browser window, and native pointer input
+  needs a real window, so headless is not an option. In that mode Chrome starts with
+  `--no-startup-window`, and the page window is created with CDP `Target.createTarget`
+  (`newWindow`, `background`) and `Browser.setWindowBounds`. Whether that window also
+  takes the foreground is not verified. The Chromium evidence is the matrix above.
+- **Other skips.** Foreground cases, and the ⌘-click Chrome link case (measured to
+  activate Chrome), also need `DESKTOP_USE_E2E_FOREGROUND=1`. Otherwise they are
+  recorded as skipped.
+- **AppKit target window.** The target fixture is shown at launch as its app's key
+  window (`makeKeyAndOrderFront`, no activation). With only `orderFront`, AX listed no
+  windows for this never-active app (`kAXWindows` empty, main window -25212), so
+  `desktop_observe` saw no controls.
+- **Cover window.** The cover window for occlusion uses `orderFrontRegardless` (no activation).
+- **Addressing.** Chrome's PID comes from CDP `SystemInfo.getProcessInfo`, and targets
+  are always addressed by PID.
+- **Reading results.** Page results are read over raw CDP `Runtime.evaluate`. The page is
+  a `file://` URL, because Chrome's network service got `ERR_ADDRESS_INVALID` for loopback
+  inside the command sandbox.
+- **User activity.** A case disturbed by real user activity (pointer moved, another app
+  brought forward, intervention monitor) is recorded and retried once.
+
+Latest background-only run: `artifacts/chromium-input-2026-10-16T13-20-48-355Z`, outcome
+`passed`.
+- 148 rows: 112 skipped (the Chromium column and foreground cases), 36 run, 21 pass.
+- All 15 non-passing rows are the AppKit ⌘ measurement rows: delivered with ⌘, wrong meaning.
+- The adopted policy rows passed 5/5. Every pointer-route `none` row passed for `pid`,
+  `skylight` and `skylight_primer`, and so did AXPress.
+- Frontmost app, hardware pointer and target activation were unchanged in all 36 rows.
+- The target window reported `onScreen: false` throughout: the display without the
+  pointer was showing another Space. These AppKit rows therefore also cover delivery to
+  a window off the current Space. The z-order check reported `unknown`, since off-screen
+  windows have no on-screen order.
 
 ## Not verified
 - macOS 14.2–26, Intel, and any real Electron app. The bundle detection covers Electron,
   but no Electron fixture was run.
 - Whether `SLEventPostToPid` differs from `CGEventPostToPid` on older releases.
+- The Chromium column under the focus-guard rules, which needs `DESKTOP_USE_E2E_FOREGROUND=1`.
+  This includes whether Chrome's CDP-created background window takes the foreground.
 - The `chromium_window_hidden` warning path under the current no-full-screen suite.
+- The z-order raise check against an on-screen target.
 - Drag in Chromium, and canvas or game apps.

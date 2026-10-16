@@ -658,8 +658,8 @@ final class Worker {
         event.location = point
         event.setIntegerValueField(.mouseEventButtonNumber, value: Int64(button.rawValue))
         event.setIntegerValueField(.mouseEventSubtype, value: 3)
-        // ⌘ keeps AppKit from activating a background app on click, but changes the click's meaning
-        // (list toggle, open link in new tab); the per-app-type policy is in PointerRoute.swift.
+        // ⌘ is off by default: it changes the click's meaning (list toggle, link in a new tab) and was
+        // not needed to keep background apps inactive (PointerRoute.swift, docs/features/chromium-input.md).
         if pointer.backgroundCommand, NSWorkspace.shared.frontmostApplication?.processIdentifier != pid { event.flags.insert(.maskCommand) }
         event.setIntegerValueField(.mouseEventClickState, value: Int64(count))
         if windowId != 0 {

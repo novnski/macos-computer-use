@@ -1,6 +1,6 @@
 // AppKit fixture for e2e/chromium-input.ts: a multiple-selection NSTableView, a link-style
-// button whose meaning changes with ⌘ (like "open in new tab"), and a plain button. A second,
-// initially hidden instance provides a window that covers the Chrome window for the occlusion
+// button whose meaning changes with ⌘ (like "open in new tab"), and a plain button. A second
+// instance (argv[2] = "cover") provides a window that covers the Chrome window for the occlusion
 // cases. It never activates itself and never enters full screen; the test launches it with
 // `open -g -n`. State is written to argv[1]; commands are read from argv[1] + ".cmd".
 import AppKit
@@ -21,7 +21,7 @@ final class RecordingWindow: NSWindow {
 
 final class Fixture: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTableViewDelegate {
     let statePath = CommandLine.arguments.dropFirst().first ?? ""
-    let startHidden = CommandLine.arguments.dropFirst(2).first == "hidden"
+    let role = CommandLine.arguments.dropFirst(2).first ?? "target"
     var window: NSWindow!
     let table = NSTableView()
     var presses: [[String: Any]] = []
@@ -32,7 +32,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTableViewDataSource, NST
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         window = RecordingWindow(contentRect: NSRect(x: 900, y: 200, width: 420, height: 420), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-        window.title = startHidden ? "Chromium Input Cover" : "Chromium Input Fixture"
+        window.title = role == "cover" ? "Chromium Input Cover" : "Chromium Input Fixture"
         window.isReleasedWhenClosed = false
         let content = window.contentView!
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("name"))
@@ -60,8 +60,14 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTableViewDataSource, NST
         press.frame = NSRect(x: 220, y: 110, width: 140, height: 32)
         press.autoresizingMask = [.minYMargin]
         content.addSubview(press)
-        // Shown without activating the app (launched in the background).
-        if !startHidden { window.orderFront(nil) }
+        // argv[3] = "x y width height" (top-left screen coordinates): shown there at launch as the
+        // app's key window, without activating the app. With only orderFront (at launch or later),
+        // AX listed no windows for this never-active app (kAXWindows empty, main window -25212).
+        // Without argv[3] the window stays hidden until "cover".
+        if let placement = CommandLine.arguments.dropFirst(3).first, let rect = frame(placement.split(separator: " ").map(String.init)) {
+            window.setFrame(rect, display: false)
+            window.makeKeyAndOrderFront(nil)
+        }
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.activations += 1 }
         Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in self?.tick() }
     }
@@ -95,6 +101,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTableViewDataSource, NST
                 // Cover another window: in front of its level without activating this app.
                 case "cover": if let rect = frame(Array(parts.dropFirst())) { window.setFrame(rect, display: true); window.orderFrontRegardless() }
                 case "hide": window.orderOut(nil)
+                case "show": window.orderFront(nil)
                 case "select":
                     if parts.count > 1, parts[1] != "none" { table.selectRowIndexes(IndexSet(parts[1].split(separator: ",").compactMap { Int($0) }), byExtendingSelection: false) }
                     else { table.deselectAll(nil) }
@@ -109,8 +116,12 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTableViewDataSource, NST
         // Screens in top-left coordinates and the global front-to-back order of on-screen windows,
         // so the test can detect a target window raised without activation.
         let screens = NSScreen.screens.map { ["x": $0.frame.minX, "y": height - $0.frame.maxY, "width": $0.frame.width, "height": $0.frame.height] }
-        let order = (NSWindow.windowNumbers(options: [.allApplications]) ?? []).prefix(80).map { $0.intValue }
+        // CGWindowList spans every display; NSWindow.windowNumbers omitted this window on the secondary one.
+        let order = ((CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]]) ?? [])
+            .filter { ($0[kCGWindowLayer as String] as? Int) == 0 }.compactMap { $0[kCGWindowNumber as String] as? Int }.prefix(120)
+        let pointer = NSEvent.mouseLocation
         let state: [String: Any] = ["pid": Int(getpid()), "frontmost": NSApp.isActive, "keyWindow": window.isKeyWindow,
+            "pointer": ["x": pointer.x, "y": height - pointer.y],
             "windowNumber": window.windowNumber, "visible": window.isVisible, "activations": activations, "screens": screens, "zOrder": Array(order),
             "frame": ["x": frame.minX, "y": height - frame.maxY, "width": frame.width, "height": frame.height],
             "selection": Array(table.selectedRowIndexes), "presses": presses, "links": links, "mouse": mouseEvents]

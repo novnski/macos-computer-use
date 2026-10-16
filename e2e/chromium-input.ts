@@ -12,7 +12,7 @@
 // original app) and are otherwise recorded as skipped. DESKTOP_USE_E2E_FILTER (a regex over case
 // keys) runs a subset.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+
 import { mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
@@ -20,6 +20,14 @@ import { pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { queryWorker } from "../src/native.js";
+import {
+  assertUserFocusKept,
+  type FrontmostApp,
+  foregroundSkipReason,
+  foregroundTests,
+  frontmostApp,
+  launchInBackground,
+} from "./focus-guard.js";
 import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -34,7 +42,7 @@ const socketDir = resolve(
 const socket = resolve(socketDir, "w.sock");
 // One stable worker path for every E2E suite keeps a single Screen Recording approval.
 const workerApp = await stageTestWorker(root);
-const foregroundAllowed = process.env.DESKTOP_USE_E2E_FOREGROUND === "1";
+
 const filter = process.env.DESKTOP_USE_E2E_FILTER
   ? new RegExp(process.env.DESKTOP_USE_E2E_FILTER)
   : undefined;
@@ -80,20 +88,25 @@ type FixtureState = {
   windowNumber: number;
   screens: Rect[];
   zOrder: number[];
+  pointer: { x: number; y: number };
 };
 class Fixture {
   pid = 0;
-  constructor(readonly path: string) {}
-  /** Launches without activation; the fixture itself never activates. */
-  launch(hidden = false) {
-    execFileSync("/usr/bin/open", [
-      "-g",
-      "-n",
+  constructor(
+    readonly path: string,
+    readonly role: "target" | "cover",
+  ) {}
+  /** Launches without activation (shown at frame, else hidden); it never activates itself. */
+  async launch(frame?: string) {
+    const app = await launchInBackground(
       fixtureApp,
-      "--args",
-      this.path,
-      ...(hidden ? ["hidden"] : []),
-    ]);
+      [this.path, this.role, ...(frame ? [frame] : [])],
+      async () => {
+        const state = await this.state();
+        return Array.isArray(state.screens) ? state.pid : undefined;
+      },
+    );
+    this.pid = app.pid;
   }
   async state(): Promise<FixtureState> {
     return JSON.parse(await readFile(this.path, "utf8"));
@@ -306,19 +319,28 @@ const appkitPointer: Action[] = [
   "double_click",
 ];
 const eventRoutes: Route[] = ["pid", "skylight", "skylight_primer"];
-const foregroundSkip =
-  "activates an app; runs only with DESKTOP_USE_E2E_FOREGROUND=1";
+const foregroundSkip = foregroundSkipReason;
+// Chrome activates itself when it shows a browser window, even when launched with `open -g -n`
+// (artifacts/chromium-input-2026-10-16T13-06-48-362Z), so its visible-window column runs only
+// when taking the foreground is allowed. Earlier measurements are in docs/features/chromium-input.md.
+const chromiumSkip = foregroundTests
+  ? undefined
+  : `Chrome for Testing takes the foreground when it shows a window (measured); ${foregroundSkipReason}`;
 function plan(): Case[] {
   const cases: Case[] = [];
   const add = (c: Omit<Case, "asserted">, asserted = false) => {
-    const item = { ...c, asserted };
+    const item = {
+      ...c,
+      skip: c.skip ?? (c.app === "chromium" ? chromiumSkip : undefined),
+      asserted,
+    };
     if (!filter || filter.test(key(item))) cases.push(item);
   };
   for (const app of ["chromium", "appkit"] as AppType[]) {
     const actions = app === "chromium" ? chromiumPointer : appkitPointer;
     for (const placement of ["background", "foreground"] as Placement[]) {
       const skip =
-        placement === "foreground" && !foregroundAllowed
+        placement === "foreground" && !foregroundTests
           ? foregroundSkip
           : undefined;
       const modifiers: Modifier[] =
@@ -331,8 +353,8 @@ function plan(): Case[] {
               app === "chromium" &&
               modifier === "command" &&
               action === "link_click" &&
-              !foregroundAllowed
-                ? "⌘-click on a link activates Chrome; runs only with DESKTOP_USE_E2E_FOREGROUND=1"
+              !foregroundTests
+                ? `⌘-click on a link activates Chrome (measured); ${foregroundSkipReason}`
                 : undefined;
             add({
               app,
@@ -451,8 +473,8 @@ function locate(observation: Observation, label: string, action: Action) {
 let chromePid = 0;
 let pageCdp: Cdp | undefined;
 let browserCdp: Cdp | undefined;
-const target = new Fixture(resolve(dir, "appkit-target.json"));
-const cover = new Fixture(resolve(dir, "cover.json"));
+const target = new Fixture(resolve(dir, "appkit-target.json"), "target");
+const cover = new Fixture(resolve(dir, "cover.json"), "cover");
 const records: Record<string, unknown>[] = [];
 const rows: Record<string, unknown>[] = [];
 const screenshots: string[] = [];
@@ -460,9 +482,10 @@ const interference: Record<string, unknown>[] = [];
 let outcome = "failed";
 let failure: string | undefined;
 let capability: unknown;
-const suiteFront: { before?: unknown; afterLaunch?: unknown; after?: unknown } =
-  {};
-let originalFront: { pid: number; bundleId?: string } | undefined;
+const suiteFront: Record<string, unknown> = {};
+// Read from LaunchServices before anything starts; nothing here may take it from the user.
+const originalFront: FrontmostApp = frontmostApp();
+suiteFront.before = originalFront;
 try {
   // ---- MCP server with the staged build worker, before anything is launched ----
   await mkdir(socketDir, { recursive: true, mode: 0o700 });
@@ -485,7 +508,7 @@ try {
   );
   const permissions = await must("desktop_permissions");
   capability = permissions.pointerInput;
-  records.push({ permissions, foregroundAllowed });
+  records.push({ permissions, foregroundTests });
   if (permissions.accessibility !== true) {
     outcome = "blocked";
     throw new Error(
@@ -493,115 +516,44 @@ try {
     );
   }
   assert.ok(capability, "desktop_permissions reports pointerInput capability");
-  const frontApp = async () => {
-    const apps = (await must("desktop_list_apps")).apps as {
-      pid: number;
-      bundleId: string;
-      isFrontmost: boolean;
-    }[];
-    const front = apps.find((item) => item.isFrontmost);
-    return { pid: front?.pid ?? 0, bundleId: front?.bundleId };
-  };
-  originalFront = await frontApp();
-  suiteFront.before = originalFront;
-
-  // ---- fixtures and Chrome for Testing, all launched without activation ----
-  target.launch();
-  cover.launch(true);
-  for (const fixture of [target, cover]) {
-    const state = await eventually(
-      () => fixture.state(),
-      (value) => typeof value.pid === "number" && Array.isArray(value.screens),
-      15000,
+  // ---- fixtures and Chrome for Testing, all launched hidden or without activation ----
+  // The cover instance starts hidden and reports the displays and the pointer location.
+  await cover.launch();
+  // Test windows go on a display without the pointer, away from where the user is working.
+  const placement = await cover.state();
+  const inside = (screen: Rect, point: { x: number; y: number }) =>
+    point.x >= screen.x &&
+    point.x < screen.x + screen.width &&
+    point.y >= screen.y &&
+    point.y < screen.y + screen.height;
+  const stage = placement.screens
+    .filter((screen) => !inside(screen, placement.pointer))
+    .filter((screen) => screen.width >= 1360 && screen.height >= 840)
+    .sort((a, b) => b.width * b.height - a.width * a.height)[0];
+  records.push({
+    screens: placement.screens,
+    pointer: placement.pointer,
+    stage,
+  });
+  if (!stage) {
+    outcome = "blocked";
+    throw new Error(
+      "No display of at least 1360x840 without the pointer: background verification blocked (windows would appear where the user works)",
     );
-    assert.ok(state, "fixture started");
-    fixture.pid = state.pid;
   }
-  // Prefer a large secondary display so test windows stay off the user's main work area.
-  const screens = (await target.state()).screens;
-  const stage =
-    screens
-      .slice(1)
-      .filter((screen) => screen.width >= 1400 && screen.height >= 900)
-      .sort((a, b) => b.width * b.height - a.width * a.height)[0] ?? screens[0];
   const chromeAt = {
     x: Math.round(stage.x + 40),
     y: Math.round(stage.y + 60),
   };
   const targetFrame = `${Math.round(stage.x + 900)} ${Math.round(stage.y + 60)} 420 420`;
-  records.push({ screens, stage, chromeAt, targetFrame });
-  await target.command(`frame ${targetFrame}`);
+  records.push({ chromeAt, targetFrame });
+  await target.launch(targetFrame);
+  suiteFront.afterFixtures = assertUserFocusKept(
+    originalFront,
+    "fixture launch",
+  );
 
-  const cache = resolve(homedir(), "Library/Caches/ms-playwright");
-  const versions = (await readdir(cache))
-    .filter((name) => /^chromium-\d+$/.test(name))
-    .sort((a, b) => Number(b.split("-")[1]) - Number(a.split("-")[1]));
-  assert.ok(
-    versions[0],
-    "Chrome for Testing is not installed in Playwright's cache",
-  );
-  const chromeApp = resolve(
-    cache,
-    versions[0],
-    "chrome-mac-arm64/Google Chrome for Testing.app",
-  );
-  // A fresh temporary profile; never the user's Chrome or profile.
-  const profile = resolve(dir, "profile");
-  execFileSync("/usr/bin/open", [
-    "-g",
-    "-n",
-    "-a",
-    chromeApp,
-    "--args",
-    `--user-data-dir=${profile}`,
-    "--no-first-run",
-    "--no-default-browser-check",
-    "--use-mock-keychain",
-    "--password-store=basic",
-    "--remote-debugging-port=0",
-    `--window-position=${chromeAt.x},${chromeAt.y}`,
-    "--window-size=840,720",
-    pageUrl,
-  ]);
-  const portText = await eventually(
-    () => readFile(resolve(profile, "DevToolsActivePort"), "utf8"),
-    (text) => /^\d+/.test(text),
-    20000,
-  );
-  assert.ok(portText, "Chrome did not publish its DevTools port");
-  const devtools = `http://127.0.0.1:${portText.split("\n")[0]}`;
-  const version = (await (await fetch(`${devtools}/json/version`)).json()) as {
-    webSocketDebuggerUrl: string;
-    Browser: string;
-  };
-  browserCdp = await Cdp.open(version.webSocketDebuggerUrl);
-  const processes = await browserCdp.send<{
-    processInfo: { type: string; id: number }[];
-  }>("SystemInfo.getProcessInfo");
-  chromePid =
-    processes.processInfo.find((item) => item.type === "browser")?.id ?? 0;
-  assert.ok(chromePid > 0, "Chrome browser process id");
-  const pageTarget = await eventually(
-    async () =>
-      (
-        (await (await fetch(`${devtools}/json/list`)).json()) as {
-          id: string;
-          type: string;
-          url: string;
-          webSocketDebuggerUrl: string;
-        }[]
-      ).find((item) => item.type === "page" && item.url.startsWith(pageUrl)),
-    (item) => item !== undefined,
-    15000,
-  );
-  assert.ok(pageTarget, "fixture page target");
-  pageCdp = await Cdp.open(pageTarget.webSocketDebuggerUrl);
-  records.push({
-    chrome: version.Browser,
-    chromePid,
-    executable: chromeApp,
-    profile,
-  });
+  let pageTargetId = "";
   const evaluate = async <T>(expression: string): Promise<T> => {
     assert.ok(pageCdp);
     const result = await pageCdp.send<{
@@ -612,19 +564,114 @@ try {
       throw new Error(JSON.stringify(result.exceptionDetails));
     return result.result.value;
   };
-  await eventually(
-    () => evaluate<boolean>("typeof window.__state === 'function'"),
-    (ready) => ready,
-    15000,
-  );
-  // Launching must not have changed the user's frontmost app.
-  await Bun.sleep(1500);
-  suiteFront.afterLaunch = await frontApp();
+  if (!chromiumSkip) {
+    const cache = resolve(homedir(), "Library/Caches/ms-playwright");
+    const versions = (await readdir(cache))
+      .filter((name) => /^chromium-\d+$/.test(name))
+      .sort((a, b) => Number(b.split("-")[1]) - Number(a.split("-")[1]));
+    assert.ok(
+      versions[0],
+      "Chrome for Testing is not installed in Playwright's cache",
+    );
+    const chromeApp = resolve(
+      cache,
+      versions[0],
+      "chrome-mac-arm64/Google Chrome for Testing.app",
+    );
+    // A fresh temporary profile; never the user's Chrome or profile.
+    const profile = resolve(dir, "profile");
+    // Native pointer input needs a real window, so Chrome cannot run headless here. Chrome
+    // activates itself when it shows a startup window even after `open -g` (measured:
+    // artifacts/chromium-input-2026-10-16T13-06-48-362Z), so it starts with no window, through
+    // LaunchServices without activation, and the page window is created over CDP in the background.
+    let devtools = "";
+    let version = { webSocketDebuggerUrl: "", Browser: "" };
+    const chrome = await launchInBackground(
+      chromeApp,
+      [
+        `--user-data-dir=${profile}`,
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--use-mock-keychain",
+        "--password-store=basic",
+        "--remote-debugging-port=0",
+        "--no-startup-window",
+      ],
+      async () => {
+        const port = (
+          await readFile(resolve(profile, "DevToolsActivePort"), "utf8")
+        ).split("\n")[0];
+        if (!/^\d+$/.test(port)) return undefined;
+        devtools = `http://127.0.0.1:${port}`;
+        version = (await (await fetch(`${devtools}/json/version`)).json()) as {
+          webSocketDebuggerUrl: string;
+          Browser: string;
+        };
+        browserCdp ??= await Cdp.open(version.webSocketDebuggerUrl);
+        const processes = await browserCdp.send<{
+          processInfo: { type: string; id: number }[];
+        }>("SystemInfo.getProcessInfo");
+        return processes.processInfo.find((item) => item.type === "browser")
+          ?.id;
+      },
+      20000,
+    );
+    chromePid = chrome.pid;
+    assert.ok(browserCdp, "Chrome DevTools connection");
+    suiteFront.afterChromeProcess = assertUserFocusKept(
+      originalFront,
+      "Chrome for Testing process launch",
+    );
+    const bounds = {
+      left: chromeAt.x,
+      top: chromeAt.y,
+      width: 840,
+      height: 720,
+    };
+    const created = await browserCdp.send<{ targetId: string }>(
+      "Target.createTarget",
+      { url: pageUrl, newWindow: true, background: true, ...bounds },
+    );
+    const { windowId } = await browserCdp.send<{ windowId: number }>(
+      "Browser.getWindowForTarget",
+      { targetId: created.targetId },
+    );
+    await browserCdp.send("Browser.setWindowBounds", { windowId, bounds });
+    const pageTarget = await eventually(
+      async () =>
+        (
+          (await (await fetch(`${devtools}/json/list`)).json()) as {
+            id: string;
+            type: string;
+            url: string;
+            webSocketDebuggerUrl: string;
+          }[]
+        ).find((item) => item.id === created.targetId),
+      (item) => item !== undefined,
+      15000,
+    );
+    assert.ok(pageTarget, "fixture page target");
+    pageTargetId = pageTarget.id;
+    pageCdp = await Cdp.open(pageTarget.webSocketDebuggerUrl);
+    records.push({
+      chrome: version.Browser,
+      chromePid,
+      executable: chromeApp,
+      profile,
+    });
+    await eventually(
+      () => evaluate<boolean>("typeof window.__state === 'function'"),
+      (ready) => ready,
+      15000,
+    );
+    // Launching must not have taken the user's foreground (throws if a test app is in front).
+    await Bun.sleep(1500);
+    suiteFront.afterChromeLaunch = assertUserFocusKept(
+      originalFront,
+      "Chrome for Testing launch",
+    );
+  } else records.push({ chromium: chromiumSkip });
   const testPids = () => [chromePid, target.pid, cover.pid];
-  assert.ok(
-    !testPids().includes((suiteFront.afterLaunch as { pid: number }).pid),
-    `a test app took the foreground at launch: ${JSON.stringify(suiteFront.afterLaunch)}`,
-  );
   const pageTabs = async () => {
     assert.ok(browserCdp);
     const { targetInfos } = await browserCdp.send<{
@@ -635,7 +682,7 @@ try {
   const closeExtraTabs = async () => {
     assert.ok(browserCdp);
     for (const tab of await pageTabs())
-      if (tab.targetId !== pageTarget.id)
+      if (tab.targetId !== pageTargetId)
         await browserCdp
           .send("Target.closeTarget", { targetId: tab.targetId })
           .catch(() => {});
@@ -674,8 +721,9 @@ try {
     assert.ok(found, `${app} accessibility tree exposes ${ready}`);
     return found;
   };
-  const chromeWindow = (await observeApp("chromium", "Probe button")).windows[0]
-    .bounds;
+  const chromeWindow = chromiumSkip
+    ? { X: 0, Y: 0, Width: 0, Height: 0 }
+    : (await observeApp("chromium", "Probe button")).windows[0].bounds;
   records.push({ chromeWindow });
   await observeApp("appkit", "Row 3");
 
@@ -684,7 +732,7 @@ try {
   // after a quiet period and asking once more is not a replay of an uncertain action.
   async function activate(app: string) {
     assert.ok(
-      foregroundAllowed,
+      foregroundTests,
       "activation is gated by DESKTOP_USE_E2E_FOREGROUND=1",
     );
     let result = await call("desktop_activate_app", { app });
@@ -1019,8 +1067,8 @@ try {
       const element = locate(observation, label, c.action);
       assert.ok(element, `${label} not found in ${c.app} observation`);
       row.element = { role: element.role, bounds: element.bounds };
-      if (c.app === "chromium")
-        row.chromeOnScreen = observation.windows[0]?.onScreen;
+      // kCGWindowIsOnscreen: false when the window is on a Space the display is not showing.
+      row.windowOnScreen = observation.windows[0]?.onScreen;
       if (
         c.action === "ax_show_menu" &&
         !element.actions.includes("AXShowMenu")
@@ -1029,11 +1077,10 @@ try {
         return row;
       }
       const before = await must("desktop_permissions");
-      const windowId =
-        c.app === "appkit"
-          ? (await target.state()).windowNumber
-          : observation.windows[0].windowId;
+      // The CG window id from the observation (NSWindow.windowNumber did not match CGWindowList).
+      const windowId = observation.windows[0].windowId;
       const orderBefore = (await target.state()).zOrder;
+      row.windowId = windowId;
       const activationsBefore = (await target.state()).activations;
       const actStarted = Date.now();
       const result = await perform(c, observation, element);
@@ -1132,9 +1179,8 @@ try {
       } else records.push({ screenshot: c.placement, error: shot.error });
     }
   }
-  if (foregroundAllowed && originalFront?.bundleId)
+  if (foregroundTests && originalFront.bundleId)
     await activate(originalFront.bundleId);
-  suiteFront.after = await frontApp();
   const asserted = rows.filter((row) => row.asserted === true && !row.skipped);
   const failedAsserted = asserted.filter((row) => row.pass !== true);
   records.push({
@@ -1148,14 +1194,14 @@ try {
     `adopted policy failed: ${failedAsserted.map((row) => row.key).join(", ")}`,
   );
   assert.ok(
-    !rows.some((row) => row.frontTakenByTest === true && row.asserted),
-    "an adopted-policy action brought a test app to the front",
+    !rows.some((row) => row.frontTakenByTest === true),
+    `a pointer action brought a test app to the front: ${rows
+      .filter((row) => row.frontTakenByTest === true)
+      .map((row) => row.key)
+      .join(", ")}`,
   );
-  assert.equal(
-    (suiteFront.after as { pid: number }).pid,
-    originalFront.pid,
-    `the frontmost app changed during the suite: ${JSON.stringify(suiteFront)}`,
-  );
+  // Throws when a test app holds the foreground; the user switching apps is reported.
+  suiteFront.after = assertUserFocusKept(originalFront, "suite end");
   outcome = "passed";
 } catch (error) {
   failure =
@@ -1202,7 +1248,7 @@ try {
     zOrderRaised: row.zOrderRaised,
     pointerMoved: row.pointerMoved,
     visibility: row.visibility,
-    chromeOnScreen: row.chromeOnScreen,
+    windowOnScreen: row.windowOnScreen,
     retriedAfterInterference: row.retriedAfterInterference,
   }));
   await Bun.write(
@@ -1213,7 +1259,7 @@ try {
         failure,
         observedAt: new Date().toISOString(),
         machine: "macOS 27.0.1 (26A434), Apple M3 Max, two displays",
-        foregroundAllowed,
+        foregroundTests,
         frontmost: suiteFront,
         capability,
         summary,
