@@ -193,12 +193,16 @@ function windowOrder() {
     execFileSync(binary, ["--window-order"], { encoding: "utf8" }),
   ) as { frontmostPid: number; windows: { id: number; pid: number }[] };
 }
-async function observe(includeBlockers = false): Promise<Observation> {
+async function observe(
+  includeBlockers = false,
+  windowId?: number,
+): Promise<Observation> {
   // Open panels expose a large file browser; read the whole app, not the default 500 nodes.
   const result = await call("desktop_observe", {
     app: fixtureId,
     includeBlockers,
     limit: 2000,
+    ...(windowId ? { windowId } : {}),
   });
   if (!result.ok) throw new Error(JSON.stringify(result.error));
   return result.data as unknown as Observation;
@@ -236,7 +240,19 @@ async function present(name: string, kind: string) {
   };
 }
 async function clickElement(title: string, expectError?: string) {
-  const observation = await observe();
+  // The fixture's own buttons are read from their window: a focused open panel's file browser
+  // can fill the 2000-node observation before the other windows are reached.
+  const fixtureWindows = (await state()) as unknown as {
+    mainWindowNumber?: number;
+    secondWindowNumber?: number;
+  };
+  const windowId =
+    title === "Second Action"
+      ? fixtureWindows.secondWindowNumber
+      : title === "Main Action"
+        ? fixtureWindows.mainWindowNumber
+        : undefined;
+  const observation = await observe(false, windowId);
   const target = button(observation, title);
   const result = await call("desktop_click", {
     observationId: observation.observationId,

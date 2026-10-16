@@ -117,9 +117,10 @@ front (`app.activate()`); in the background it fails with
 `rich_paste_requires_foreground`. Secure fields are never written.
 
 Formatted paste waits for a lazy clipboard-provider read, a change in the same
-focused editor, and 200 ms of quiet editor state/AX notifications. Delivery must be
-confirmed within two seconds; a confirmed paste then has up to five seconds in all to go
-quiet (a slow HTML import), else it reports `paste_ui_not_settled` with its timing. A separate clipboard owner preserves every original item/type
+focused editor, and 200 ms of quiet editor state/AX notifications. Without a data request
+it gives up after two seconds; once the app has requested the data it has up to five
+seconds in all to change the editor and go quiet (a slow HTML import), else it reports
+`paste_not_confirmed` or `paste_ui_not_settled` with its timing. A separate clipboard owner preserves every original item/type
 in memory and restores on completion, disconnect or worker crash. It preserves a
 concurrent clipboard replacement. Unconfirmed delivery is an error; observe before
 deciding what to do and never replay automatically.
@@ -255,6 +256,22 @@ screen (which switches Spaces), paste in front, open visible browsers or setup
 windows are reported as skipped. Set `DESKTOP_USE_E2E_FOREGROUND=1` to run them,
 for example in a VM or while nobody is using the Mac. A test app that takes the
 foreground fails the suite; the user switching apps is only recorded.
+
+`scripts/vm-e2e.ts` runs every suite with foreground steps in a [Tart](https://tart.run)
+macOS guest (Cirrus Labs base images: SIP off, passwordless sudo, guest agent). Build on the
+host first; nothing is signed or downloaded in the guest:
+
+```bash
+tart clone ghcr.io/cirruslabs/macos-tahoe-base:latest du-macos-26
+tart set du-macos-26 --cpu 6 --memory 12288 --display 1920x1080
+bun scripts/vm-e2e.ts prepare du-macos-26   # copy checkout and tools, grant worker and Terminal
+bun scripts/vm-e2e.ts run du-macos-26       # every suite; or name suites after the VM
+```
+
+`prepare` grants the staged worker and Terminal in the guest's own TCC database and approves
+the monthly screen-capture alert there, so no clicks are needed. The guest runs without
+clipboard sharing, and results land in `artifacts/vm/<vm>/<stamp>/` (`summary.json`, one log
+per suite, the guest's artifacts).
 Run the UI and fixture suites sequentially: their test controllers share setup
 windows, status menus and the fixture identity. The explicit concurrency suites
 create separate task owners and verify their isolation.

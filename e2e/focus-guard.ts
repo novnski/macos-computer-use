@@ -21,9 +21,12 @@ export function frontmostApp(): FrontmostApp {
   const pid = execFileSync("lsappinfo", ["info", "-only", "pid", asn], {
     encoding: "utf8",
   });
+  // macOS 27 prints bundleID="…" and pid = 1; macOS 26 and earlier "CFBundleIdentifier"="…" and "pid"=1.
   return {
-    bundleId: bundle.match(/bundleID="([^"]*)"/)?.[1] ?? "",
-    pid: Number(pid.match(/pid = (\d+)/)?.[1] ?? 0),
+    bundleId:
+      bundle.match(/(?:bundleID|"CFBundleIdentifier")\s*=\s*"([^"]*)"/)?.[1] ??
+      "",
+    pid: Number(pid.match(/"?pid"?\s*=\s*(\d+)/)?.[1] ?? 0),
   };
 }
 

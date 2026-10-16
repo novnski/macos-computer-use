@@ -180,9 +180,21 @@ type FixtureReport = {
 async function fixture(launch: "launchservices" | "direct") {
   const out = resolve(directory, `fixture-${launch}.json`);
   await rm(out, { force: true });
-  if (launch === "launchservices")
-    await run(["/usr/bin/open", "-W", "-n", "-g", fixtureApp, "--args", out]);
-  else
+  if (launch === "launchservices") {
+    // Not open -W: the fixture can exit before open starts watching it ("Unable to block on
+    // applications", seen on macOS 26). Wait for its report instead.
+    await run(["/usr/bin/open", "-n", "-g", fixtureApp, "--args", out]);
+    const deadline = Date.now() + 20000;
+    while (true) {
+      const text = await readFile(out, "utf8").catch(() => "");
+      try {
+        return JSON.parse(text) as FixtureReport;
+      } catch {}
+      if (Date.now() > deadline)
+        throw new Error("The LaunchServices fixture wrote no report");
+      await Bun.sleep(100);
+    }
+  } else
     await run([resolve(fixtureApp, "Contents/MacOS/permissions-fixture"), out]);
   return JSON.parse(await readFile(out, "utf8")) as FixtureReport;
 }

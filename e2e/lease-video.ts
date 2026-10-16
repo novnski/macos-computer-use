@@ -565,9 +565,19 @@ try {
         lease.timings?.foregroundMs > 0,
       lease,
     );
+    // Restoration completes right after the paste returns; types only in evidence, never contents.
+    const restoredClipboard = await until(
+      async () => clipboard("read") as typeof owned,
+      (value) => JSON.stringify(value) === JSON.stringify(owned),
+      "clipboard restored",
+      2000,
+    ).catch(() => clipboard("read") as typeof owned);
     check(
       "clipboard restored after leased paste",
-      JSON.stringify(clipboard("read")) === JSON.stringify(owned),
+      JSON.stringify(restoredClipboard) === JSON.stringify(owned),
+      (restoredClipboard?.items ?? []).map((item) =>
+        item.entries.map((entry) => entry.mimeType),
+      ),
     );
 
     // C. Lease: key equivalent without a menu item (direct tool); the target warps the pointer

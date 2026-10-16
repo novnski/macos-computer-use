@@ -894,7 +894,20 @@ try {
 
       const released = await desk("release", { app: fixtures.windows.id });
       collect(released);
-      const afterRelease = probe();
+      // CGWindowList can trail the app's own frame by a moment on a slow Mac.
+      const afterRelease = (
+        await eventually(
+          async () => probe(),
+          (p) =>
+            same(windowById(p, wNumber)?.bounds, originalFrame) &&
+            (!appeared ||
+              same(
+                p.windows.find((w) => w.id === escaped?.number)?.bounds,
+                appeared.frame,
+              )),
+          2000,
+        )
+      ).value;
       check(
         "released window is back at its original frame",
         same(windowById(afterRelease, wNumber)?.bounds, originalFrame),
@@ -921,12 +934,24 @@ try {
         disabled.data.destroyed === true,
         disabled,
       );
+      const afterDisable = (
+        await eventually(
+          async () => probe(),
+          (p) =>
+            !!activatorOriginal &&
+            same(windowById(p, aNumber)?.bounds, activatorOriginal.frame),
+          2000,
+        )
+      ).value;
       check(
         "launched app's window restored to where it opened",
         !!activatorOriginal &&
-          same(windowById(probe(), aNumber)?.bounds, activatorOriginal.frame),
+          same(
+            windowById(afterDisable, aNumber)?.bounds,
+            activatorOriginal.frame,
+          ),
         {
-          now: windowById(probe(), aNumber)?.bounds,
+          now: windowById(afterDisable, aNumber)?.bounds,
           opened: activatorOriginal?.frame,
         },
       );
