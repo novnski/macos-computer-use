@@ -312,6 +312,9 @@ final class FocusGuard {
                 "method": method, "keyWindowRestored": keyRestored, "previousWindowOnScreen": windowOnScreen,
                 "revertMs": Int(Date().timeIntervalSince(started) * 1000)]) { _, new in new }
             emit(type, target, fields)
+            // The revert is done: a target activating itself again from here on (an app retrying
+            // through another API) is a new incident, reverted again within the loop limit.
+            if front { incidentUntil = Date(); incident = nil }
         }
         later(0.25) { verify(0) }
     }

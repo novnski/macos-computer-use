@@ -548,8 +548,9 @@ final class Worker {
         defer { _ = try? lease.finish() }
         try lease.checkActive()
         try sessionKey(["cmd", "v"], pid: pid)
-        // Delivery must be confirmed within 2 s; once it is, a slow app (HTML import on a loaded or
-        // virtual Mac) gets up to 5 s in all for its UI to go quiet.
+        // Without a data request delivery must be confirmed within 2 s. Once the app has requested
+        // the data, a slow app (an HTML import on a loaded or virtual Mac) gets up to 5 s in all to
+        // change the editor and go quiet.
         let started = Date()
         var busyReads = 0
         var previous = before
@@ -557,7 +558,7 @@ final class Worker {
         var lastChange = Date()
         var changed = false
         var confirmed = false
-        while Date() < started.addingTimeInterval(confirmed ? 5 : 2) {
+        while Date() < started.addingTimeInterval(lease.providedTypes.isEmpty ? 2 : 5) {
             RunLoop.current.run(until: Date().addingTimeInterval(0.02))
             try checkAction(); try lease.checkActive()
             let front = NSWorkspace.shared.frontmostApplication
@@ -596,7 +597,7 @@ final class Worker {
             "msSinceLastChange": Int(Date().timeIntervalSince(lastChange) * 1000), "editorChanged": changed, "providedTypes": lease.providedTypes.sorted(),
             "busyReads": busyReads]
         if confirmed { throw Failure(code: "paste_ui_not_settled", message: "Paste changed the editor, but its UI did not settle within 5 seconds. Observe the result; do not replay automatically.", details: timing) }
-        throw Failure(code: "paste_not_confirmed", message: "A clipboard read and editor change were not both confirmed within 2 seconds. Observe the result; do not replay automatically.", details: timing)
+        throw Failure(code: "paste_not_confirmed", message: "A clipboard read and editor change were not both confirmed within \(lease.providedTypes.isEmpty ? 2 : 5) seconds. Observe the result; do not replay automatically.", details: timing)
     }
     /// Markdown inline styles as font traits. AttributedString(markdown:) only records presentation
     /// intents, which RTF drops, so emphasis would otherwise paste as plain text.
@@ -1076,7 +1077,7 @@ enum WorkerMain {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         if CommandLine.arguments.contains("--clipboard-lease") { PasteboardOwner().run(); return }
-        _ = ScrollerStyle.launched
+        ScrollerStyle.prime()
         if CommandLine.arguments.contains("--clipboard-child") { ClipboardCore.serve(); return }
         app.delegate = PermissionSetup.shared
         AgentDesk.recoverAtLaunch()

@@ -71,13 +71,19 @@ struct AXScrollAxis {
     }
 }
 
-/// The user's scroll-bar style. AppKit reports overlay until it has learned the attached pointing
-/// devices, about a second after launch (seen in macOS 26 and 27 VMs with a mouse: overlay, then
-/// legacy), so a worker that just started waits for that before trusting the value.
+/// The user's scroll-bar style. AppKit looks it up only when it is first read and answers overlay
+/// until the lookup returns about a second later (macOS 26 and 27 VMs with a mouse: overlay, then
+/// legacy). The worker reads it once at launch and trusts it only 1.5 s after that first read.
 enum ScrollerStyle {
-    static let launched = Date()
+    private static var firstRead: Date?
+    static func prime() {
+        guard firstRead == nil else { return }
+        _ = NSScroller.preferredScrollerStyle
+        firstRead = Date()
+    }
     static var preferred: NSScroller.Style {
-        let settled = launched.addingTimeInterval(1.5)
+        prime()
+        let settled = (firstRead ?? Date()).addingTimeInterval(1.5)
         while Date() < settled { RunLoop.current.run(until: min(settled, Date().addingTimeInterval(0.05))) }
         return NSScroller.preferredScrollerStyle
     }
