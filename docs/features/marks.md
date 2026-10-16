@@ -397,6 +397,6 @@ that calls `MarkDetection.swift`; not committed): 25/25 at accurate level, 24/25
 - **The cold accurate-model path** (`textLevel: "fast"` with `textLevelReason`): the test worker's
   model was already compiled; the fallback is covered by source inspection only.
 
-The first runs of this suite on 2026-10-16 (runs 1–2, 22:35Z) showed the fake pop-up and the in-app
-lookalike as floating panels above the user's apps, without a test label. That is fixed (failure
+The first run of this suite that reached the fixtures (2026-10-16, 22:35Z) showed the fake pop-up
+and the in-app lookalike as floating panels above the user's apps, without a test label. That is fixed (failure
 mode 54) and every later run recorded the window order; runs 6–8 had no violation.
