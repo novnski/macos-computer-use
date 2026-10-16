@@ -13,7 +13,7 @@ enum MandatoryFeedback {
     static let selfReporting: Set<String> = ["observe", "observe_with_screenshot", "act", "screenshot", "browser_activity", "activate_app", "start_app", "menu", "blockers", "read_text"]
     /// Wrapped calls that only read. Their frames use a read operation so the focus guard never
     /// treats them as the agent acting on an app (which would let it undo the user's own switch).
-    static let readMethods: Set<String> = ["notifications", "dock_items"]
+    static let readMethods: Set<String> = ["notifications", "dock_items", "zoom"]
     static func operation(_ method: String, _ input: [String: Any]) -> String {
         if readMethods.contains(method) { return FocusGuard.readingOperation }
         if method == "menu_extras", (input["operation"] as? String ?? "list") == "list" { return FocusGuard.readingOperation }

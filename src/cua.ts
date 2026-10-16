@@ -1,6 +1,7 @@
 import { formatMenu, menuPath, type scrollStrategies } from "./ax-actions.js";
 import { type BlockerReport, formatBlockers } from "./blockers.js";
 import { BrowserAPI, type CellScope } from "./browser.js";
+import { validateImage } from "./images.js";
 import {
   type LeaseOptions,
   type LeaseReport,
@@ -34,7 +35,23 @@ export type Output =
   | { type: "image"; data: string; mimeType: string };
 type Emit = (item: Output) => void;
 type Options = { emit?: boolean; disableDiffing?: boolean };
-type CaptureOptions = Options & { windowId?: number };
+/** Returned-image options (docs/features/perception-budget.md); the worker keeps full density. */
+type ImageOptions = {
+  scale?: number;
+  maxLongEdge?: number;
+  maxPixels?: number;
+  format?: "png" | "jpeg";
+  quality?: number;
+};
+type CaptureOptions = Options & ImageOptions & { windowId?: number };
+function imageOptions(options: ImageOptions): ImageOptions | undefined {
+  const picked = Object.fromEntries(
+    (["scale", "maxLongEdge", "maxPixels", "format", "quality"] as const)
+      .filter((key) => options[key] !== undefined)
+      .map((key) => [key, options[key]]),
+  );
+  return Object.keys(picked).length ? (picked as ImageOptions) : undefined;
+}
 type Vec2 = [number, number];
 type Element = {
   elementId: string;
@@ -66,7 +83,7 @@ type Observation = {
 type PairedObservation = Observation & {
   screenshot: {
     data: string;
-    mimeType: "image/png";
+    mimeType: "image/png" | "image/jpeg";
     windowId: number;
     pixelWidth: number;
     pixelHeight: number;
@@ -82,6 +99,9 @@ type TextObservation = Observation & {
       bounds: Box;
       pixelWidth: number;
       pixelHeight: number;
+      /** The pixel space of the request's image options (the app's screenshot space). */
+      imageWidth?: number;
+      imageHeight?: number;
     };
     lines: {
       id: string;
@@ -126,12 +146,13 @@ const aliases: Record<string, string> = {
 
 export const documentation = `Computer Use: persistent JavaScript with native macOS apps.
 Start with await cua.getState() or let app = await cua.getApp("App name or bundle ID").
-App methods: getAXState({emit?, disableDiffing?}), getScreenshot({emit?, windowId?}), getAXStateAndScreenshot({emit?, disableDiffing?, windowId?}), readText({emit?, windowId?, level?, languages?, languageCorrection?, minConfidence?, region?, includeWords?, structure?, maxLines?}), click(elementIndex | [x,y] | textId, {mouseButton?, clickCount?, key?, durationMs?}), drag([x,y], [x,y]), scroll(elementIndex | [x,y], direction, pages?), selectText(index,text,{prefix?,suffix?,selectionType?}), setValue(index,value), performSecondaryAction(index,action), typeText(text), pressKey(key,{durationMs?}), paste(text,{format?:"text"|"md"|"html"}), getBlockers({emit?}) (sheets, alerts, modal windows and security/permission dialogs; actions on a blocked window throw blocked_by_modal, security UI throws security_dialog_protected and must be left to the user).
+App methods: getAXState({emit?, disableDiffing?}), getScreenshot({emit?, windowId?, ...image}), getAXStateAndScreenshot({emit?, disableDiffing?, windowId?, ...image}), zoom([x,y,w,h], {emit?, ...image}), readText({emit?, windowId?, level?, languages?, languageCorrection?, minConfidence?, region?, includeWords?, structure?, maxLines?}), click(elementIndex | [x,y] | textId, {mouseButton?, clickCount?, key?, durationMs?}), drag([x,y], [x,y]), scroll(elementIndex | [x,y], direction, pages?), selectText(index,text,{prefix?,suffix?,selectionType?}), setValue(index,value), performSecondaryAction(index,action), typeText(text), pressKey(key,{durationMs?}), paste(text,{format?:"text"|"md"|"html"}), getBlockers({emit?}) (sheets, alerts, modal windows and security/permission dialogs; actions on a blocked window throw blocked_by_modal, security UI throws security_dialog_protected and must be left to the user).
 Precise scrolling without wheel events: scrollIntoView(index), scrollTo(index, {vertical?, horizontal?}) with 0-1 fractions, scrollPage(index, direction, pages?); each returns the positions before and after. Menus: getMenu({menu?, depth?}) lists commands with shortcuts and enabled state; invokeMenu("File > Export…") presses one in the background. Background apps report window commands (Copy, Paste, Undo) disabled; pressKey uses a matching enabled menu command.
 Observations emit automatically; pass {emit:false} to read without emitting. Use nodeRepl.write(value) for other output and nodeRepl.emitImage(bytes) for images. Variables persist until js_reset.
 Native screenshot reads validate the app state and exact window around a fresh capture. If the UI changes or the tree is incomplete, no paired image is returned; read again before acting. A failed capture invalidates the previous image's coordinates.
+Image options (...image): {maxLongEdge?, maxPixels?, scale?, format?:"png"|"jpeg", quality?}; defaults 1568 px long edge, 1.15 MP, PNG, which every Claude model accepts unchanged. zoom([x,y,w,h]) returns that region of the last screenshot (in its pixels) at up to full density without capturing again; it does not change the coordinate space.
 Input defaults to background delivery: it does not raise the app or warp the real mouse. app.activate() explicitly requests foreground mode. app.background() returns to background delivery without raising or hiding windows.
-readText() runs on-device Vision OCR on a validated window capture (no image is emitted) and returns lines with ids and bounds in that capture's screenshot pixels; click(line.id) clicks its centre. OCR can misread, so verify with a fresh read.
+readText() runs on-device Vision OCR on a validated full-density window capture (no image is emitted) and returns lines with ids and bounds in the pixels of the app's screenshots (same size options); click(line.id) clicks its centre. OCR can misread, so verify with a fresh read.
 Native coordinate inputs use the latest window screenshot's pixels (window-relative points before the first screenshot); use numeric AX indices when available. Refresh the screenshot after resizing a window. Verify with getAXState after acting. App-specific unsupported operations throw; never assume a dispatch completed the user's task.
 The menu-bar item shows active/paused state and lets the user pause or stop. A separate visual cursor is click-through and never captures the hardware pointer.
 ${topologyDocumentation}
@@ -152,6 +173,8 @@ export class NativeApp {
     windowHeight: number;
     stateSignature: string;
   };
+  /** The latest screenshot's image options: readText reports in the same pixel space. */
+  private imageOptions?: ImageOptions;
   private delivery: "background" | "foreground" = "background";
   /** The last action's foreground lease report, when it was called with {foreground:"lease"}. */
   lastLease?: LeaseReport;
@@ -212,23 +235,33 @@ export class NativeApp {
   }
   private async capture(options: CaptureOptions) {
     try {
+      const requested = imageOptions(options);
       const state = (await this.native("observe_with_screenshot", {
         app: this.identity,
         windowId: options.windowId,
+        ...(requested ? { image: requested } : {}),
       })) as unknown as PairedObservation;
       const result = state.screenshot;
-      if (typeof result?.data !== "string" || result.mimeType !== "image/png")
+      if (
+        typeof result?.data !== "string" ||
+        (result.mimeType !== "image/png" && result.mimeType !== "image/jpeg")
+      )
         throw new Error("Screenshot unavailable");
       const image = Buffer.from(result.data, "base64");
+      let info: ReturnType<typeof validateImage> | undefined;
+      try {
+        info = validateImage(image);
+      } catch {}
       if (
-        image.length < 24 ||
-        image.readUInt32BE(16) !== result.pixelWidth ||
-        image.readUInt32BE(20) !== result.pixelHeight
+        info?.mimeType !== result.mimeType ||
+        info.width !== result.pixelWidth ||
+        info.height !== result.pixelHeight
       )
         throw new Error(
           "Screenshot geometry does not match its capture metadata",
         );
       this.observed = state;
+      this.imageOptions = requested;
       this.imageSpace = {
         windowId: result.windowId,
         width: result.pixelWidth,
@@ -249,7 +282,11 @@ export class NativeApp {
   async getScreenshot(options: CaptureOptions = {}): Promise<Uint8Array> {
     const { result, bytes } = await this.capture(options);
     if (options.emit !== false)
-      this.emit({ type: "image", data: result.data, mimeType: "image/png" });
+      this.emit({
+        type: "image",
+        data: result.data,
+        mimeType: result.mimeType,
+      });
     return bytes;
   }
   async getAXStateAndScreenshot(
@@ -262,7 +299,7 @@ export class NativeApp {
         this.emit({
           type: "image",
           data: captured.result.data,
-          mimeType: "image/png",
+          mimeType: captured.result.mimeType,
         });
       return { state, screenshot: captured.bytes };
     } catch (error) {
@@ -285,6 +322,7 @@ export class NativeApp {
         ...recognition,
         app: this.identity,
         windowId,
+        ...(this.imageOptions ? { image: this.imageOptions } : {}),
         ...(region
           ? {
               imageRegion: {
@@ -303,13 +341,16 @@ export class NativeApp {
       throw error;
     }
     const capture = state.ocr.capture;
-    const sx = capture.pixelWidth / capture.bounds.width;
-    const sy = capture.pixelHeight / capture.bounds.height;
+    // Same pixel space as this app's screenshots, so coordinates never switch scale silently.
+    const width = capture.imageWidth ?? capture.pixelWidth;
+    const height = capture.imageHeight ?? capture.pixelHeight;
+    const sx = width / capture.bounds.width;
+    const sy = height / capture.bounds.height;
     this.observed = state;
     this.imageSpace = {
       windowId: capture.windowId,
-      width: capture.pixelWidth,
-      height: capture.pixelHeight,
+      width,
+      height,
       windowWidth: capture.bounds.width,
       windowHeight: capture.bounds.height,
       stateSignature: this.stateSignature(state),
@@ -379,6 +420,54 @@ export class NativeApp {
       });
     }
     return result;
+  }
+  /** A region of the last screenshot (in its pixels) at up to full density; never captures. */
+  async zoom(
+    region: [number, number, number, number],
+    options: ImageOptions & { emit?: boolean } = {},
+  ): Promise<Uint8Array> {
+    if (
+      !Array.isArray(region) ||
+      region.length !== 4 ||
+      !region.every(Number.isFinite)
+    )
+      throw new TypeError(
+        "Expected [x, y, width, height] in screenshot pixels",
+      );
+    if (!this.imageSpace)
+      throw new Error(
+        "No screenshot to zoom into. Call getScreenshot() first.",
+      );
+    const requested = imageOptions(options);
+    const result = await this.native("zoom", {
+      windowId: this.imageSpace.windowId,
+      imageRegion: {
+        x: region[0],
+        y: region[1],
+        width: region[2],
+        height: region[3],
+      },
+      imageSize: {
+        width: this.imageSpace.width,
+        height: this.imageSpace.height,
+      },
+      ...(requested ? { image: requested } : {}),
+    });
+    if (typeof result.data !== "string" || typeof result.mimeType !== "string")
+      throw new Error("Zoom image unavailable");
+    if (options.emit !== false) {
+      this.emit({
+        type: "image",
+        data: result.data,
+        mimeType: result.mimeType,
+      });
+      if (result.actedSince)
+        this.emit({
+          type: "text",
+          text: "[Zoomed pixels predate the last action; take a new screenshot before relying on them.]",
+        });
+    }
+    return new Uint8Array(Buffer.from(result.data, "base64"));
   }
   private textPoint(id: string): Vec2 {
     const point = this.textSpace?.points.get(id);

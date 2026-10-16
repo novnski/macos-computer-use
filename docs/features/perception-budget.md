@@ -1,0 +1,282 @@
+# Perception budget: screenshot size, zoom, compact observations, tool profiles
+
+An agent pays for every screenshot pixel, every observation character and every tool schema
+before it acts. This feature bounds all three without weakening the paired-read contract:
+
+- Screenshots are downscaled to a client-safe size by default and can be requested as JPEG.
+- `macos_zoom` returns part of the last screenshot at full pixel density without capturing again.
+- `macos_observe` returns a compact text tree by default, can show only interactive elements,
+  and `macos_find` searches a fresh observation for matching elements.
+- `MACOS_COMPUTER_USE_TOOL_PROFILE` publishes a smaller tool set, and the longest tool
+  descriptions are shorter.
+
+## Failure modes (written before implementation)
+
+### Screenshot size and format
+
+1. **Default image too large for the client.** The Claude API refuses images over its long-edge
+   limit and downscales anything above its pixel budget. Default to at most 1568 px on the long
+   edge and 1.15 megapixels, which every current Claude model accepts unchanged. Round down so
+   both limits hold exactly, never by a pixel over.
+2. **Invalid options** (`scale` outside 0.1–1, non-integer or out-of-range `maxLongEdge` or
+   `maxPixels`, unknown `format`, `quality` outside 1–100). Refuse with `invalid_input` before
+   any capture. The native worker validates too, because `cua` calls reach it without zod.
+3. **Tiny or degenerate windows.** Never upscale (the scale factor is at most 1) and never
+   produce a zero-pixel side (at least 1 px).
+4. **Extreme aspect ratios** (a 4000 × 20 px strip). The long-edge limit wins; the short side
+   keeps at least 1 px.
+5. **Scaled pixels mistaken for screen points or full-density pixels.** Every image reports the
+   returned `pixelWidth`/`pixelHeight`, the window `bounds` in screen points, the
+   `sourcePixelWidth`/`sourcePixelHeight` it was scaled from and `pixelsPerPoint`. `cua` maps
+   coordinates through the returned size, so its existing `imageSpace` checks (window moved,
+   resized, state changed) apply unchanged.
+6. **`cua` text reads and screenshots in different pixel spaces.** `readText()` reports bounds
+   in the same scaled space as the app's last screenshot options, so an agent never switches
+   scale silently between `getScreenshot()` and `readText()`.
+7. **Transparent window corners.** JPEG has no alpha, and scaled PNGs drop it to compress
+   better: composite onto white before encoding instead of leaving black corners.
+8. **Lossy JPEG hides small text.** PNG stays the default; `macos_zoom` is the route to detail.
+9. **OCR accuracy drops with downscaling.** OCR always runs on the full-density capture, never
+   on the encoded output, whatever image options the caller chose.
+10. **Encoding fails.** Fail with `capture_encode_failed`; a paired observation is discarded
+    like any other failed paired read, so no observation without its image survives.
+11. **Output still above 16 MiB** (a huge `maxLongEdge` with PNG). `image_too_large`, as before.
+12. **A recording of the window is running.** The frame comes from the recording, as before,
+    and goes through the same scaling and encoding.
+13. **Validation order.** Scaling happens after the before/after AX validation, so the paired
+    read still proves the image and the tree describe the same state.
+
+### Zoom
+
+14. **Nothing captured yet** in this session (or the session ended, or the user pressed Stop).
+    Refuse with `no_capture`. Never capture implicitly: that would be a different image.
+15. **Region invalid.** Non-finite, empty, or not intersecting the capture: `invalid_region`.
+    A region partly outside is clipped, and the clipped region is reported.
+16. **Ambiguous region.** Exactly one of `region` (screen points) and `imageRegion` (pixels of
+    the last returned image) is required; both or neither is `invalid_input`.
+17. **Wrong window.** If `windowId` is given and the last capture shows another window, refuse
+    with `capture_mismatch` instead of returning someone else's pixels.
+18. **Stale pixels.** The zoom shows the stored frame. The result carries `capturedAt`, `ageMs`
+    and `actedSince` (an action was dispatched in this session after the capture), so the
+    agent knows to capture again before relying on it.
+19. **Zoom pixels used as click coordinates.** Zooming does not change any coordinate space:
+    direct tools keep screen points and `cua` keeps the last screenshot's pixels. The result
+    reports the region in both.
+20. **Large zoom regions.** The same size budget applies, so a whole-window zoom is downscaled
+    to fit; `pixelsPerPoint` says how dense the result is.
+21. **Memory and privacy.** Only the last image-returning capture of a session is retained.
+    `turn_ended`, the session ending and the user's Stop release it. Text reads (OCR) do not
+    replace it, because they return no image whose pixel space a zoom could refer to.
+22. **Session isolation.** One worker session per connection: a session can only zoom its own
+    capture, also through the daemon and the gateway.
+
+### Compact observations
+
+23. **Ids from a compact or filtered view must still be valid targets.** Formatting and
+    filtering are presentation only; the native observation keeps every target it read.
+24. **The compact form drops information agents need.** Text lines keep the element id, role,
+    title, description, value, actions, rounded bounds in screen points, and `disabled`,
+    `focused` and `secure` flags. Default-valued fields are omitted, not lost.
+25. **Values break the line format** (newlines, quotes). Strings are JSON-quoted. Values longer
+    than 500 characters are cut with an explicit `…(+N chars)` marker; `format: "json"` and
+    `structuredContent` carry the full value.
+26. **Programmatic clients depend on the full JSON.** Only `content` (what models read) becomes
+    compact. `structuredContent` keeps the full contract that clients and E2E suites parse.
+27. **Clients that forward `structuredContent` to the model** gain nothing from the text form.
+    Measure and document both sizes rather than assume.
+28. **The interactive filter hides context** (a label beside a field). Windows and sheets stay
+    as anchors, and controls keep their own title and description; use `filter: "all"` when
+    surrounding labels matter.
+29. **Truncation and intervention status lost in text.** The text form ends with explicit
+    lines for a truncated tree, an unavailable input monitor and external input that requires
+    a re-read, as `cua.getAXState()` already does.
+30. **Secure values.** Already redacted by the worker; the compact form cannot reveal more.
+
+### Element search (`macos_find`)
+
+31. **No criteria.** At least one of `role`, `title`, `value`, `text` is required:
+    `invalid_input`.
+32. **No matches** is a result, not an error: `matches: []`, `total: 0`, plus the fresh
+    `observationId`.
+33. **Too many matches.** Return at most `limit` (default 20, max 200) and report `total`.
+34. **The searched tree was truncated** (node budget or time). Report `truncated: true` so
+    "not found" is not read as "absent".
+35. **Role spelling.** `button`, `Button` and `AXButton` all match `AXButton`; text matching is
+    a case-insensitive substring.
+36. **Secure fields.** Their value is `[REDACTED]` before matching, so a search cannot probe a
+    secret character by character.
+37. **Freshness.** The search makes a new observation; its ids follow the usual rules (one
+    mutation, 60 seconds, replaced by the next observation of that app).
+
+### Tool profiles and descriptions
+
+38. **Unknown profile.** The server refuses to start and says which values are valid; it never
+    falls back to `full` silently.
+39. **A hidden tool is called.** The MCP SDK answers with its normal unknown-tool error.
+40. **Lifecycle hooks.** `turn_ended` is published in every profile.
+41. **`js-only` loses capabilities.** It publishes `js`, `js_reset` and `turn_ended`; the `cua`
+    API reaches everything the direct tools do.
+42. **Gateway.** The gateway daemon starts servers with its own environment, so the profile is
+    the one in effect when the gateway started.
+43. **Shorter descriptions lose safety guidance.** Keep "dispatched, not verified", "never
+    replay after errors", the foreground policy and the secure-field rules in the shortened
+    text.
+
+### Measurement
+
+44. **Numbers without a baseline.** The E2E suite measures the same steps against an optional
+    baseline build and against the current build, and records content bytes,
+    `structuredContent` bytes, image bytes, image pixels, estimated tokens and wall time per call.
+
+## Returned images
+
+`macos_screenshot`, `macos_zoom` and the `cua` methods `getScreenshot()`,
+`getAXStateAndScreenshot()` and `zoom()` take these options (flat); `macos_observe` takes
+them as `image` next to `includeScreenshot`:
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `maxLongEdge` | 1568 | Longest side in pixels (64–8192) |
+| `maxPixels` | 1150000 | Width × height limit (4096–40000000) |
+| `scale` | 1 | Extra factor after both limits (0.1–1) |
+| `format` | `png` | `png` or `jpeg` |
+| `quality` | 80 | JPEG quality (1–100) |
+
+The size is `floor(source × min(1, maxLongEdge / longEdge, √(maxPixels / area)) × scale)`
+per side, at least 1 px and never larger than the capture. The defaults are what every
+current Claude model accepts without resizing; 2026 models accept `maxLongEdge: 2576` with
+`maxPixels: 3750000`. Scaled images and JPEGs are opaque (window corners on white); PNG is
+lossless and stays the default because small UI text survives it.
+
+Every image reports `pixelWidth`/`pixelHeight` (what was returned), `sourcePixelWidth` /
+`sourcePixelHeight` (the capture), `bounds` (the window in screen points), `pixelsPerPoint`,
+`capturedAt` and `captureId`. A pixel maps to screen points as
+`x = bounds.x + px / pixelsPerPoint`, `y = bounds.y + py / pixelsPerPoint`, which is the space
+of `macos_click`, `macos_scroll` and `macos_drag` coordinates. `cua` maps its `[x, y]`
+arguments through the last image's returned size, and `readText()` reports bounds in the
+same scaled space, so `cua` coordinates always mean "pixels of the image I last saw".
+
+OCR (`macos_read_text`, `text: "ocr"`, `readText()`) always reads the full-density capture,
+whatever the image options.
+
+## Zoom
+
+`macos_zoom` crops the last image this session returned (`macos_screenshot`, or
+`macos_observe` with `includeScreenshot`) from the full-density capture the worker kept, and
+returns it at up to full density under the same size limits. It never captures. Give the
+region as `region` (screen points) or `imageRegion` (pixels of that last image); the result
+repeats the clipped region in both spaces plus `sourceRegion` (capture pixels).
+
+The result says how old the pixels are: `capturedAt`, `ageMs`, and `actedSince`, which is
+true once this session dispatched an input or window action after the capture. Zooming
+changes no coordinate space: clicks still use screen points (direct tools) or the last
+screenshot's pixels (`cua`). `turn_ended`, the session ending and the user's Stop release the
+kept capture; text reads never replace it.
+
+```js
+const shot = await app.getScreenshot();            // 1568 px at most
+const detail = await app.zoom([400, 120, 160, 40]); // that area at Retina density
+```
+
+## Observations
+
+`macos_observe` returns the same observation as before; only the `content` block the model
+reads changes. `structuredContent` keeps the full JSON for programmatic clients.
+
+- `format: "text"` (default): one line per element, indented by depth.
+
+  ```
+  macOS Computer Use Fixture (dev.novnski.macos-computer-use.fixture, pid 40969) observationId=E349F5F0-…: one action within 60 s
+  window 48645 "macOS Computer Use MCP E2E" @140,325 680x672
+  [0] AXApplication "macOS Computer Use Fixture"
+    [1] AXWindow "macOS Computer Use MCP E2E" actions=AXRaise @140,325 680x672
+      [3] AXButton "Increment" actions=AXPress @163,436 132x34
+      [4] AXStaticText value="Clicks: 2" @321,441 248x27 selection=0+0
+      [5] AXTextField desc="Fixture text" value="initial value" actions=AXShowMenu,AXConfirm @163,494 602x34 focused selection=0+13
+      [6] AXTextField desc="Fixture secret" value="[REDACTED]" actions=AXShowMenu,AXConfirm @163,538 602x30 secure
+  ```
+
+  Strings are JSON-quoted; values over 500 characters end with `…(+N chars)`. Flags appear only
+  when they differ from the default: `disabled`, `focused`, `secure`, `selection=loc+len`.
+- `format: "json"`: the JSON form without default-valued fields (`depth`, empty strings,
+  empty `actions`, `enabled: true`, `focused: false`, `secure: false`); `parent` keeps the
+  structure.
+- `filter: "interactive"`: buttons, fields, menus, rows, links and other controls, anything
+  with a press-like action or focus, plus windows and sheets as anchors. Applies to
+  `structuredContent` too; ids stay valid because the worker's observation is unchanged.
+
+`macos_find` makes a fresh observation (up to 2000 elements, depth 30) and returns only
+matches: `role` (exact, `AX` prefix and case optional), `title`, `value` and `text` (title,
+value or description) as case-insensitive substrings, optionally `interactive`. It returns
+`total`, `searched`, `truncated` and up to `limit` matches with the window or sheet they
+are in, plus the new `observationId` for the next action.
+
+## Tool profiles
+
+`MACOS_COMPUTER_USE_TOOL_PROFILE` is read at server start:
+
+| Profile | Tools |
+| --- | --- |
+| `full` (default) | All 32 |
+| `core` | `turn_ended`, `macos_list_apps`, `macos_start_app`, `macos_observe`, `macos_find`, `macos_screenshot`, `macos_zoom`, `macos_click`, `macos_set_value`, `macos_type_text`, `macos_press_key`, `macos_scroll`, `macos_drag`, `macos_menu`, `macos_wait` |
+| `js-only` | `js`, `js_reset`, `turn_ended` |
+
+The gateway starts servers with its own environment, so set the profile where the gateway
+starts. The longest descriptions (`macos_wait`, `macos_observe`, `macos_click`,
+`macos_read_text`, and the foreground-lease option repeated in five action tools) are
+shorter, and `observationId` is checked by length instead of a 250-character UUID pattern.
+
+## Measurements
+
+`bun run e2e:perception` runs the same steps against a baseline build and this one, three
+times each (median wall time from MCP request to reply, Apple silicon, Retina display), and
+writes `results.json`, `summary.md`, the images and the text samples to
+`artifacts/perception-<time>/`. Run of 2026-10-16 (`perception-2026-10-16T19-50-01-490Z`,
+baseline 7f4529b):
+
+| Call | Before | After |
+| --- | --- | --- |
+| `macos_observe`, 28-element fixture | 10,845 B JSON, 64 ms | 2,802 B text (−74 %), 79 ms |
+| same, `filter: "interactive"` | — | 2,062 B (−81 %) |
+| same, `format: "json"` | — | 8,734 B (−19 %) |
+| `macos_find` for one button | (whole tree) | 280 B (−97 %), 85 ms |
+| `macos_screenshot`, 680×640 pt window | 1360×1344 px, 196 KB, ~2,440 image tokens, 164 ms | 1078×1066 px, 188 KB, ~1,530 tokens (−37 %), 176 ms |
+| `macos_screenshot`, 1280×800 pt window | 2560×1664 px, 250 KB, ~5,680 tokens, 164 ms | 1330×864 px, 117 KB (−53 %), ~1,530 tokens (−73 %), 165 ms |
+| same, `format: "jpeg"` | — | 107 KB, 147 ms |
+| `macos_observe` + screenshot, 680×640 pt | 207 KB, ~5,260 tokens, 316 ms | 191 KB, ~2,260 tokens (−57 %), 336 ms |
+| `macos_zoom` of one label | — | 160×54 px at 2 px/pt, 5.5 KB, 10 ms |
+| `tools/list`, model-facing (`full`) | 30 tools, 41,545 B (~10.4k tokens) | 32 tools, 41,199 B |
+| `tools/list`, `core` / `js-only` | — | 24,803 B (−40 %) / 1,419 B (−97 %) |
+| `tools/list`, whole JSON on the wire | 58,446 B | `full` 58,888 B, `core` 32,924 B |
+
+"Model-facing" counts what a client turns into tool definitions (name, description, input
+schema); the rest of the wire JSON is output schemas and annotations. Tokens are estimates:
+text at four characters per token, images at width × height / 750. The
+API downsizes images above its limits, so the "before" image costs are upper bounds; the
+default size also keeps the pixels the model reasons about identical to the pixels the
+coordinates refer to. Scaling adds ~10–20 ms to small captures and saves encoding time on
+large ones. The observation wall time rose by ~15 ms in this run; it was not investigated.
+
+The suite also showed why zoom exists: at the default size Vision read the label
+"Clicks: 0" as "Clicks: O", while the full-density zoom of the same capture read it
+correctly.
+
+## Verification
+
+`bun run e2e:perception` (optionally with `MACOS_COMPUTER_USE_BASELINE=<checkout with dist/ and
+build/macOS Computer Use Worker.app>`) checks, against the AppKit fixture:
+
+- the default image fits 1568 px and 1.15 MP, matches its metadata, and a large window is
+  actually downscaled; JPEG and full-density options work; invalid options are refused;
+- Vision finds the button's text in the scaled image where its AX bounds map, and a click at
+  that image pixel (converted with `pixelsPerPoint`) presses the button, through both
+  `macos_click` and `cua` `click([x, y])`; `cua` `readText()` reports the same pixel space;
+- zoom returns the region at full density from the same `captureId`, readable by OCR, in
+  screen-point and image-pixel forms; after an action it still shows the old pixels and
+  reports `actedSince`; ambiguous, outside, other-window and capture-less requests are refused;
+- the text form lists ids that `macos_click` accepts, `structuredContent` keeps every field,
+  the interactive filter drops static text, the JSON form drops default-valued fields, and
+  OCR lines appear in text form;
+- `macos_find` matches substrings and roles, honours `limit`, and reports no match as a result;
+- each profile publishes exactly its tools, an unknown profile stops the server, and the
+  shortened action descriptions keep the dispatched-not-verified and lease-policy text.

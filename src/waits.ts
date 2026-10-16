@@ -84,17 +84,17 @@ const match = z
       .boolean()
       .optional()
       .describe(
-        "Exact equality for title/identifier/value/description (default substring). Role and subrole are always exact.",
+        "Exact instead of substring; role and subrole are always exact.",
       ),
   })
-  .describe("Accessibility element filter; every given field must match.");
+  .describe("Every given field must match.");
 export const waitCondition = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("element"),
     state: z
       .enum(["appears", "disappears", "enabled", "focused", "valueChanged"])
       .describe(
-        "appears/disappears/enabled/focused hold while true (including at the start); valueChanged latches once the first match differs from its starting value or fromValue.",
+        "valueChanged latches on the first change from the start value or fromValue; the others hold while true.",
       ),
     match,
     fromValue: z.string().max(100000).optional(),
@@ -103,7 +103,7 @@ export const waitCondition = z.discriminatedUnion("kind", [
     kind: z.literal("window"),
     event: z
       .enum(["created", "closed"])
-      .describe("Relative to the wait start; closed needs one open at start."),
+      .describe("Since the wait started; closed needs one open then."),
     type: z.enum(["any", "window", "sheet", "dialog"]).optional(),
     title: text(4000).optional(),
     exact: z.boolean().optional(),
@@ -116,9 +116,7 @@ export const waitCondition = z.discriminatedUnion("kind", [
     kind: z.literal("app"),
     event: z
       .enum(["launched", "terminated", "notResponding"])
-      .describe(
-        "launched: a new process with bundleId; terminated: no process of bundleId (or the target app) remains; notResponding: one AX request to the target exceeds thresholdMs.",
-      ),
+      .describe("notResponding: one AX request exceeds thresholdMs."),
     bundleId: text(1024).optional(),
     thresholdMs: z.number().int().min(250).max(10000).optional(),
   }),
@@ -130,16 +128,12 @@ export const waitCondition = z.discriminatedUnion("kind", [
       .min(100)
       .max(10000)
       .optional()
-      .describe(
-        "No changed ScreenCaptureKit frame for this long (default 500).",
-      ),
+      .describe("No changed frame for this long (default 500)."),
     windowId: z.number().int().positive().optional(),
   }),
   z.object({
     kind: z.literal("file"),
-    path: text(1024).describe(
-      "Absolute path; only stat/vnode events, never read.",
-    ),
+    path: text(1024).describe("Absolute path; never read."),
     state: z.enum(["exists", "stable"]),
     stableMs: z.number().int().min(100).max(60000).optional(),
   }),
@@ -151,7 +145,7 @@ export const waitInput = z.object({
     .max(1024)
     .optional()
     .describe(
-      "Target app (exact bundle ID, name, PID or .app path). Required for element, window, focusChanged, notResponding and visualSettle conditions.",
+      "Required for element, window, focusChanged, notResponding and visualSettle.",
     ),
   conditions: z.array(waitCondition).min(1).max(16),
   mode: z.enum(["any", "all"]).default("any"),
@@ -162,11 +156,11 @@ export const waitInput = z.object({
     .min(250)
     .max(5000)
     .default(1000)
-    .describe("Low-frequency safety-net re-evaluation between events."),
+    .describe("Safety-net re-evaluation interval."),
   observe: z
     .boolean()
     .default(true)
-    .describe("Return a fresh observation of the target app after a match."),
+    .describe("Return a fresh observation after a match."),
   limit: z.number().int().min(1).max(2000).optional(),
   depth: z.number().int().min(1).max(30).optional(),
 });
@@ -331,7 +325,7 @@ export function registerWaitTool(server: McpServer, worker: WaitAwareWorker) {
     {
       title: "Wait for a UI, app, visual or file condition",
       description:
-        "Block until conditions hold (mode any/all) or timeoutMs elapses (default 10000, max 120000). Event-driven: accessibility notifications, app launch/quit, ScreenCaptureKit frame status and file events, plus a low-frequency recheck. Returns the matched condition indices, elapsed time and trigger; with app and observe (default) it also returns a fresh observation valid for one action. Timeout fails with wait_timeout. Read-only: never sends input.",
+        "Block until conditions hold (mode any/all) or timeoutMs passes (default 10000, max 120000). Event-driven (AX notifications, app launch/quit, frames, file events) with a periodic recheck. Returns the matched indices, elapsed time and trigger, and with app and observe a fresh observation for one action. Timeout fails with wait_timeout. Never sends input.",
       inputSchema: waitInput,
       outputSchema,
       annotations: {

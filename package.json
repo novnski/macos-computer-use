@@ -26,7 +26,8 @@
     "e2e:permissions": "bun e2e/permissions.ts",
     "e2e:topology": "bun e2e/topology.ts",
     "e2e:lease-video": "bun e2e/lease-video.ts",
-    "e2e:universal": "bun e2e/universal.ts"
+    "e2e:universal": "bun e2e/universal.ts",
+    "e2e:perception": "bun e2e/perception.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/client": "^2.3.1",

@@ -181,6 +181,7 @@ extension Worker {
     func readText(_ input: [String: Any]) throws -> [String: Any] {
         let started = Date()
         let options = try TextReadOptions(input)
+        let imageOptions = try ImageOutputOptions(input["image"])
         // OCR has nothing to read without pixels: refuse before the paired AX read starts.
         guard CGPreflightScreenCaptureAccess() else {
             try fail("screen_recording_permission_required", "Screen Recording permission is required to read text from a window. Enable Screen & System Audio Recording for macOS Computer Use Worker, then restart this MCP server.")
@@ -204,7 +205,8 @@ extension Worker {
         // failures, window selection and AX/geometry/input validation are shared, not re-implemented.
         var args = input
         args.removeValue(forKey: "method")
-        var paired = try observeWithScreenshot(args)
+        var frame: CapturedFrame?
+        var paired = try observeWithScreenshot(args) { frame = $0 }
         let captured = Date()
         guard let observationId = paired["observationId"] as? String,
               let shot = paired["screenshot"] as? [String: Any],
@@ -212,10 +214,7 @@ extension Worker {
               let pixelWidth = shot["pixelWidth"] as? Int, let pixelHeight = shot["pixelHeight"] as? Int,
               let boundsRow = shot["bounds"] as? [String: Double],
               let x = boundsRow["x"], let y = boundsRow["y"], let width = boundsRow["width"], let height = boundsRow["height"], width > 0, height > 0,
-              let encoded = shot["data"] as? String, let png = Data(base64Encoded: encoded),
-              let source = CGImageSourceCreateWithData(png as CFData, nil),
-              let decoded = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary),
-              decoded.width == pixelWidth, decoded.height == pixelHeight else {
+              let decoded = frame?.image, decoded.width == pixelWidth, decoded.height == pixelHeight else {
             snapshots.removeValue(forKey: paired["observationId"] as? String ?? "")
             try fail("capture_decode_failed", "The validated window capture could not be decoded for text recognition. Read again.")
         }
@@ -230,8 +229,13 @@ extension Worker {
         defer { feedback.finish() }
 
         let full = CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight)
+        // imageRegion is in the pixels of the image the caller's `image` options produce for this
+        // capture (what cua's getScreenshot returns), not in full-density capture pixels.
+        let imageSize = imageOptions.size(pixelWidth, pixelHeight)
+        let fx = CGFloat(pixelWidth) / CGFloat(imageSize.width), fy = CGFloat(pixelHeight) / CGFloat(imageSize.height)
         if let region = options.region ?? options.imageRegion {
-            let pixels = (options.region != nil ? geometry.pixels(screen: region) : region).integral.intersection(full)
+            let pixels = (options.region != nil ? geometry.pixels(screen: region)
+                : CGRect(x: region.minX * fx, y: region.minY * fy, width: region.width * fx, height: region.height * fy)).integral.intersection(full)
             guard !pixels.isNull, pixels.width >= 1, pixels.height >= 1 else {
                 try fail("invalid_region", "The region does not intersect the captured window \(windowId) at \(roundedRect(window)).")
             }
@@ -369,7 +373,9 @@ extension Worker {
             "languages": languages.isEmpty ? ["automatic"] : languages, "languageCorrection": options.languageCorrection,
             "supportedLanguages": supported, "coordinateSpace": "screen-points",
             "capture": ["windowId": windowId, "bounds": rectJSON(window), "pixelWidth": pixelWidth, "pixelHeight": pixelHeight,
-                        "scale": (Double(geometry.scaleX) * 1000).rounded() / 1000, "capturedAt": shot["capturedAt"] ?? ""],
+                        "scale": (Double(geometry.scaleX) * 1000).rounded() / 1000, "capturedAt": shot["capturedAt"] ?? "",
+                        // The returned-image size the request's `image` options give this capture (cua's pixel space).
+                        "imageWidth": imageSize.width, "imageHeight": imageSize.height],
             "lines": lines, "lineCount": lines.count, "recognizedLines": ordered.count, "belowMinConfidence": lowConfidence,
             "chars": chars, "truncated": truncated, "blankCapture": blank, "maskedSecureFields": secureFrames.count, "timings": timings,
             // first-use: this worker process had not completed this model before (macOS may still
@@ -379,10 +385,13 @@ extension Worker {
         if options.includeWords { ocr["wordCount"] = words }
         if options.region != nil || options.imageRegion != nil {
             ocr["region"] = roundedRect(geometry.screen(pixels: geometry.crop))
-            ocr["imageRegion"] = rectJSON(geometry.crop)
+            let crop = geometry.crop
+            ocr["imageRegion"] = roundedRect(CGRect(x: crop.minX / fx, y: crop.minY / fy, width: crop.width / fx, height: crop.height / fy))
         }
         if let structure = structure { ocr["structure"] = structure }
-        if input["includeScreenshot"] as? Bool != true { paired.removeValue(forKey: "screenshot") }
+        // The OCR capture was not encoded; encode it only when the caller also wants the image.
+        if input["includeScreenshot"] as? Bool == true, let frame = frame { paired["screenshot"] = try returnImage(frame, options: imageOptions) }
+        else { paired.removeValue(forKey: "screenshot") }
         if input["includeObservation"] as? Bool != true {
             paired["elementCount"] = (paired["elements"] as? [Any])?.count ?? 0
             paired.removeValue(forKey: "elements")
