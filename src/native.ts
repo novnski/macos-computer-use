@@ -9,6 +9,7 @@ import type { Readable, Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { activityArgs } from "./activity.js";
 
 type Reply = {
   id: number;
@@ -121,6 +122,8 @@ export class NativeError extends Error {
   }
 }
 export class NativeWorker {
+  /** The MCP client's clientInfo, sent with every request for timeline rows, cursor labels and notices. */
+  clientInfo?: () => { name: string; version?: string } | undefined;
   private transport?: Transport;
   private nextId = 0;
   private queue: Promise<unknown> = Promise.resolve();
@@ -214,7 +217,7 @@ export class NativeWorker {
         `Run bun run build first. Missing ${binary}`,
       );
     if (process.env.MACOS_COMPUTER_USE_WORKER_MODE === "stdio") {
-      const child = spawn(binary, ["--stdio"], {
+      const child = spawn(binary, ["--stdio", ...activityArgs()], {
         stdio: ["pipe", "pipe", "pipe"],
       });
       child.stderr.on("data", (chunk) => process.stderr.write(chunk));
@@ -305,6 +308,7 @@ export class NativeWorker {
           "--args",
           "--daemon",
           path,
+          ...activityArgs(),
         ]);
       }
       const deadline = Date.now() + 10000;
@@ -405,8 +409,9 @@ export class NativeWorker {
           nativeRequestTimeout(args),
         );
         this.pending = { id, resolve, reject, timer };
+        const client = this.clientInfo?.();
         transport.input.write(
-          `${JSON.stringify({ ...args, id, method })}\n`,
+          `${JSON.stringify({ ...args, ...(client ? { activityClient: { name: client.name, version: client.version } } : {}), id, method })}\n`,
           (error) => {
             if (error) this.abort(error);
           },

@@ -1,6 +1,7 @@
 // Precise Accessibility scrolling and background menu commands (docs/features/ax-actions.md).
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
+import { summaryInput } from "./activity.js";
 
 type ToolResult = {
   content: { type: "text"; text: string }[];
@@ -62,6 +63,7 @@ export function registerAxActionTools(
             .describe(
               "auto picks AXScrollToVisible, then AppKit's visible-rectangle attribute, then the scroll bar (reveal), or the scroll bar then the page action (page).",
             ),
+          ...summaryInput,
         })
         .refine(
           (v) =>
@@ -108,6 +110,7 @@ export function registerAxActionTools(
             .max(8)
             .optional()
             .describe("invoke: exact titles from the top-level menu down."),
+          ...summaryInput,
         })
         .refine(
           (v) =>
@@ -131,6 +134,7 @@ export function registerAxActionTools(
             observationId: args.observationId,
             path: args.path,
             operation: "menu_invoke",
+            summary: args.summary,
           }),
   );
 }

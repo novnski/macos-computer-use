@@ -1,3 +1,8 @@
+import {
+  activityDocumentation,
+  type SummaryOption,
+  summaryArg,
+} from "./activity.js";
 import { formatMenu, menuPath, type scrollStrategies } from "./ax-actions.js";
 import { type BlockerReport, formatBlockers } from "./blockers.js";
 import { BrowserAPI, type CellScope } from "./browser.js";
@@ -110,7 +115,8 @@ type ReadTextOptions = CaptureOptions & {
   minTextHeight?: number;
   timeoutMs?: number;
 };
-type ClickOptions = LeaseOptions & {
+type ActionOptions = LeaseOptions & SummaryOption;
+type ClickOptions = ActionOptions & {
   mouseButton?: "left" | "right" | "middle" | "l" | "r" | "m";
   clickCount?: number;
   key?: string;
@@ -137,7 +143,8 @@ The menu-bar item shows active/paused state and lets the user pause or stop. A s
 ${topologyDocumentation}
 ${systemUIDocumentation}
 ${waitDocumentation}
-${leaseVideoDocumentation}`;
+${leaseVideoDocumentation}
+${activityDocumentation}`;
 
 export class NativeApp {
   private observed?: Observation;
@@ -524,20 +531,22 @@ export class NativeApp {
       key: options.key,
       durationMs: options.durationMs,
       ...leaseArgs(options),
+      ...summaryArg(options),
     });
   }
-  drag(from: Vec2, to: Vec2, options: LeaseOptions = {}): Promise<void> {
+  drag(from: Vec2, to: Vec2, options: ActionOptions = {}): Promise<void> {
     return this.action("drag", {
       ...this.target(from),
       relativeTo: to,
       ...leaseArgs(options),
+      ...summaryArg(options),
     });
   }
   scroll(
     target: number | Vec2,
     direction: string,
     pages = 1,
-    options: LeaseOptions = {},
+    options: ActionOptions = {},
   ): Promise<void> {
     if (typeof pages !== "number" || !Number.isFinite(pages) || pages <= 0)
       throw new TypeError(
@@ -560,12 +569,13 @@ export class NativeApp {
       direction: normalized,
       amount: Math.max(1, Math.round((dimension ?? 500) * pages)),
       ...leaseArgs(options),
+      ...summaryArg(options),
     });
   }
   selectText(
     index: number,
     text: string,
-    options: {
+    options: SummaryOption & {
       prefix?: string;
       suffix?: string;
       selectionType?: "text" | "cursor_before" | "cursor_after";
@@ -577,35 +587,58 @@ export class NativeApp {
       prefix: options.prefix,
       suffix: options.suffix,
       selection: options.selectionType ?? "text",
+      ...summaryArg(options),
     });
   }
-  setValue(index: number, value: string): Promise<void> {
-    return this.action("set_value", { ...this.target(index), text: value });
+  setValue(
+    index: number,
+    value: string,
+    options: SummaryOption = {},
+  ): Promise<void> {
+    return this.action("set_value", {
+      ...this.target(index),
+      text: value,
+      ...summaryArg(options),
+    });
   }
-  performSecondaryAction(index: number, action: string): Promise<void> {
-    return this.action("secondary_action", { ...this.target(index), action });
+  performSecondaryAction(
+    index: number,
+    action: string,
+    options: SummaryOption = {},
+  ): Promise<void> {
+    return this.action("secondary_action", {
+      ...this.target(index),
+      action,
+      ...summaryArg(options),
+    });
   }
-  typeText(text: string, options: LeaseOptions = {}): Promise<void> {
-    return this.action("type_text", { text, ...leaseArgs(options) });
+  typeText(text: string, options: ActionOptions = {}): Promise<void> {
+    return this.action("type_text", {
+      text,
+      ...leaseArgs(options),
+      ...summaryArg(options),
+    });
   }
   pressKey(
     key: string,
-    options: LeaseOptions & { durationMs?: number } = {},
+    options: ActionOptions & { durationMs?: number } = {},
   ): Promise<void> {
     return this.action("press_key", {
       key,
       durationMs: options.durationMs,
       ...leaseArgs(options),
+      ...summaryArg(options),
     });
   }
   paste(
     text: string,
-    options: LeaseOptions & { format?: "text" | "md" | "html" } = {},
+    options: ActionOptions & { format?: "text" | "md" | "html" } = {},
   ): Promise<void> {
     return this.action("paste", {
       text,
       format: options.format ?? "text",
       ...leaseArgs(options),
+      ...summaryArg(options),
     });
   }
   /**
@@ -618,20 +651,26 @@ export class NativeApp {
   /** Session video of one of this app's windows; see macos_record. */
   record(
     action: "start" | "stop" | "status",
-    options: RecordOptions = {},
+    options: RecordOptions & SummaryOption = {},
   ): Promise<Record<string, unknown>> {
-    return this.native("record", recordArgs(action, this.identity, options));
+    const { summary, ...rest } = options;
+    return this.native("record", {
+      ...recordArgs(action, this.identity, rest),
+      ...summaryArg({ summary }),
+    });
   }
   /** Accessibility scrolling (no wheel events); returns positions before and after. */
   scrollIntoView(
     index: number,
-    options: { strategy?: (typeof scrollStrategies)[number] } = {},
+    options: SummaryOption & {
+      strategy?: (typeof scrollStrategies)[number];
+    } = {},
   ): Promise<Record<string, unknown>> {
     return this.preciseScroll(index, { mode: "reveal", ...options });
   }
   scrollTo(
     index: number,
-    position: { vertical?: number; horizontal?: number },
+    position: SummaryOption & { vertical?: number; horizontal?: number },
   ): Promise<Record<string, unknown>> {
     return this.preciseScroll(index, { mode: "position", ...position });
   }
@@ -639,11 +678,13 @@ export class NativeApp {
     index: number,
     direction: string,
     pages = 1,
+    options: SummaryOption = {},
   ): Promise<Record<string, unknown>> {
     return this.preciseScroll(index, {
       mode: "page",
       direction: aliases[direction] ?? direction,
       pages,
+      ...summaryArg(options),
     });
   }
   private async preciseScroll(
@@ -670,9 +711,13 @@ export class NativeApp {
     if (options.emit !== false) this.emit({ type: "text", text });
     return text;
   }
-  async invokeMenu(path: string | string[]): Promise<Record<string, unknown>> {
+  async invokeMenu(
+    path: string | string[],
+    options: SummaryOption = {},
+  ): Promise<Record<string, unknown>> {
     const result = await this.actionResult("menu_invoke", {
       path: menuPath(path),
+      ...summaryArg(options),
     });
     return result.menu as Record<string, unknown>;
   }
@@ -685,8 +730,11 @@ export class NativeApp {
       this.emit({ type: "text", text: formatBlockers(report) });
     return report.blockers;
   }
-  async activate(): Promise<void> {
-    await this.native("activate_app", { app: this.identity });
+  async activate(options: SummaryOption = {}): Promise<void> {
+    await this.native("activate_app", {
+      app: this.identity,
+      ...summaryArg(options),
+    });
     this.delivery = "foreground";
   }
   background(): void {
@@ -719,9 +767,12 @@ export class NativeApp {
   private async window(
     operation: WindowOperation,
     args: Record<string, unknown> = {},
-    target: WindowTarget = {},
+    target: WindowTarget & SummaryOption = {},
   ): Promise<Record<string, unknown>> {
-    const request = windowRequest(this.identity, operation, args, target);
+    const request = {
+      ...windowRequest(this.identity, operation, args, target),
+      ...summaryArg(target),
+    };
     try {
       return await this.native("window", request);
     } finally {
@@ -741,20 +792,23 @@ export class NativeApp {
   }
   setWindowFrame(
     frame: { x?: number; y?: number; width?: number; height?: number },
-    target: WindowTarget = {},
+    target: WindowTarget & SummaryOption = {},
   ) {
     return this.window("set_frame", frame, target);
   }
-  moveWindowToAgentDisplay(target: WindowTarget = {}) {
+  moveWindowToAgentDisplay(target: WindowTarget & SummaryOption = {}) {
     return this.window("move_to_agent_display", {}, target);
   }
-  moveWindowToDisplay(displayId: number, target: WindowTarget = {}) {
+  moveWindowToDisplay(
+    displayId: number,
+    target: WindowTarget & SummaryOption = {},
+  ) {
     return this.window("move_to_display", { displayId }, target);
   }
-  minimizeWindow(target: WindowTarget = {}) {
+  minimizeWindow(target: WindowTarget & SummaryOption = {}) {
     return this.window("minimize", {}, target);
   }
-  unminimizeWindow(target: WindowTarget = {}) {
+  unminimizeWindow(target: WindowTarget & SummaryOption = {}) {
     return this.window("unminimize", {}, target);
   }
   enterFullScreen(target: WindowTarget & { allowSpaceSwitch?: boolean } = {}) {
@@ -771,10 +825,10 @@ export class NativeApp {
       target,
     );
   }
-  raiseWindow(target: WindowTarget = {}) {
+  raiseWindow(target: WindowTarget & SummaryOption = {}) {
     return this.window("raise", {}, target);
   }
-  closeWindow(target: WindowTarget = {}) {
+  closeWindow(target: WindowTarget & SummaryOption = {}) {
     return this.window("close", {}, target);
   }
 }
@@ -878,6 +932,20 @@ export function createCua(native: NativeCall, emit: Emit, scope?: CellScope) {
     },
     async initialize() {
       return this.getState();
+    },
+    /** This session's own recent activity timeline entries (metadata only). */
+    async getActivity(options: { limit?: number; emit?: boolean } = {}) {
+      const result = await native("activity", {
+        operation: "list",
+        limit: options.limit ?? 50,
+      });
+      if (options.emit !== false)
+        emit({ type: "text", text: JSON.stringify(result.entries) });
+      return result.entries as Record<string, unknown>[];
+    },
+    /** Keep the display on for the current task, only when the user's menu policy allows it. */
+    keepDisplayAwake(on = true) {
+      return native("keep_awake", { display: on });
     },
     async rewriteDocumentation() {
       emit({ type: "text", text: documentation });

@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod/v4";
+import { registerActivityTool, summaryInput } from "./activity.js";
 import { onAgentDesk, registerAgentDeskTools } from "./agent-desk.js";
 import { registerAxActionTools } from "./ax-actions.js";
 import { registerBlockersTool } from "./blockers.js";
@@ -20,6 +21,7 @@ import { registerWaitTool, WaitAwareWorker } from "./waits.js";
 const worker = new WaitAwareWorker();
 const runtime = new CuaRepl(worker);
 const server = new McpServer({ name: "macos-computer-use", version: "0.1.0" });
+worker.clientInfo = () => server.server.getClientVersion();
 const outputSchema = z.object({
   ok: z.boolean(),
   data: z.record(z.string(), z.unknown()).optional(),
@@ -141,7 +143,8 @@ server.registerTool(
   "macos_feedback",
   {
     title: "Read control feedback",
-    description: "Read cursor visibility and menu-bar pause/activity state.",
+    description:
+      "Read cursor visibility (this session's and every session's cursor), menu-bar pause/activity state, presence notices, the keep-awake assertion and activity timeline status.",
     inputSchema: z.object({}),
     outputSchema,
     annotations: readOnly,
@@ -161,6 +164,7 @@ server.registerTool(
   },
   () => invoke("permissions"),
 );
+registerActivityTool(server, invoke, outputSchema);
 
 server.registerTool(
   "macos_list_apps",
@@ -275,8 +279,13 @@ for (const [name, method, description] of [
       description,
       inputSchema:
         method === "start_app"
-          ? z.object({ app, onAgentDesk, placement: startPlacement })
-          : z.object({ app }),
+          ? z.object({
+              app,
+              onAgentDesk,
+              placement: startPlacement,
+              ...summaryInput,
+            })
+          : z.object({ app, ...summaryInput }),
       outputSchema,
       annotations: mutation,
     },
@@ -331,6 +340,7 @@ server.registerTool(
         durationMs: z.number().int().min(0).max(120000).optional(),
         pointerRoute,
         backgroundModifier,
+        ...summaryInput,
       })
       .refine(
         (v) =>
@@ -354,6 +364,7 @@ server.registerTool(
       observationId,
       elementId,
       text: z.string().max(100000),
+      ...summaryInput,
     }),
     outputSchema,
     annotations: mutation,
@@ -371,6 +382,7 @@ server.registerTool(
       delivery,
       ...leaseInput,
       text: z.string().min(1).max(100000),
+      ...summaryInput,
     }),
     outputSchema,
     annotations: mutation,
@@ -389,6 +401,7 @@ server.registerTool(
       ...leaseInput,
       key: z.string().min(1).max(100),
       durationMs: z.number().int().min(0).max(120000).optional(),
+      ...summaryInput,
     }),
     outputSchema,
     annotations: mutation,
@@ -405,6 +418,7 @@ server.registerTool(
       observationId,
       elementId,
       action: z.string().min(1).max(100),
+      ...summaryInput,
     }),
     outputSchema,
     annotations: mutation,
@@ -426,6 +440,7 @@ server.registerTool(
       selection: z
         .enum(["text", "cursor_before", "cursor_after"])
         .default("text"),
+      ...summaryInput,
     }),
     outputSchema,
     annotations: mutation,
@@ -448,6 +463,7 @@ server.registerTool(
         y: z.number().finite().optional(),
         direction: z.enum(["up", "down", "left", "right"]),
         amount: z.number().int().min(1).max(3000).default(300),
+        ...summaryInput,
       })
       .refine(
         (v) =>
@@ -484,6 +500,7 @@ server.registerTool(
       to_y: z.number().finite(),
       pointerRoute,
       backgroundModifier,
+      ...summaryInput,
     }),
     outputSchema,
     annotations: mutation,
