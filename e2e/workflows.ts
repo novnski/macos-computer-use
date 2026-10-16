@@ -172,7 +172,32 @@ nodeRepl.write(JSON.stringify({result: {saved, secureError}}));`,
       assert.equal(state.values.status, "Archived");
       assert.equal(state.values.passwordLength, 0);
       assert.deepEqual(report.unverifiedSteps, []);
-      return { strategies: strategies(report), ms: report.durationMs };
+      // Every replayed action is in the activity timeline with its step's summary, never the value.
+      const activity = await h.call(main, "macos_activity", { limit: 60 });
+      const lines = ((activity.data.entries ?? []) as Json[]).map((entry) =>
+        String(entry.summary ?? ""),
+      );
+      assert.ok(
+        lines.some(
+          (line) =>
+            line.startsWith('Set text field "Name"') &&
+            line.includes("{{name}}"),
+        ),
+        JSON.stringify(lines.slice(0, 12)),
+      );
+      assert.ok(
+        !lines.some((line) => line.includes("Grace Hopper")),
+        "no typed value in the timeline",
+      );
+      assert.ok(
+        (report.steps as Json[]).some((step) => step.effect),
+        "step rows report the action effect",
+      );
+      return {
+        strategies: strategies(report),
+        ms: report.durationMs,
+        timeline: lines.slice(0, 6),
+      };
     },
   );
 
