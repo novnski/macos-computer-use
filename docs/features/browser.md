@@ -267,14 +267,21 @@ image content is added, so clients that read only `content` (Claude Code) or onl
 
 ## Verification (2026-10-17)
 
+Run on this branch merged with `integration/build-out` at `ec313e4` (merge `2a3056f`), through
+the shared E2E lock, after `bun run build` and `bun run check`:
+
 | Suite | Result | Artifact |
 | --- | --- | --- |
-| `bun run e2e:browser-features` | 32 passed, 0 failed, 0 skipped (includes Pause from the menu); also 32/32 in the batch run at 21:58Z | `artifacts/browser-features-2026-10-16T22-02-19-320Z/` |
-| `bun run e2e:browser` | passed | `artifacts/browser-2026-10-16T21-59-35-856Z/` |
-| `bun run e2e:surfaces` | passed | `artifacts/surfaces-1792188005665/` |
-| `bun run e2e:transfers` | passed, 39 steps | `artifacts/transfers-1792188012127/` |
-| `bun run e2e:browser-host` | passed | `artifacts/browser-host-1792188032490/` |
+| `bun run e2e:browser-features` | 32 passed, 0 failed, 0 skipped (includes Pause from the menu) | `artifacts/browser-features-2026-10-16T22-46-13-680Z/` |
+| `bun run e2e:browser` | passed | `artifacts/browser-2026-10-16T22-46-57-116Z/` |
+| `bun run e2e:surfaces` | passed | `artifacts/surfaces-1792190838675/` |
+| `bun run e2e:transfers` | passed, 39 steps | `artifacts/transfers-1792190846286/` |
+| `bun run e2e:browser-host` | passed | `artifacts/browser-host-1792190869460/` |
+| `bun run e2e` | passed | `artifacts/e2e-2026-10-16T22-47-49-711Z/` |
 | `bun run e2e:target-stop` | skipped by design (takes the user's focus) | — |
+
+The same set also passed on the previous trunk (`c71039d`) and, without the trunk, on this
+branch alone (browser-features 32/32 twice).
 
 The browser-features suite checks, among others: refs and diffs, stale/unknown refs after
 in-place change, removal and reload, the byte budget file, an iframe ref click, `find` on
