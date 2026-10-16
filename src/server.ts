@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod/v4";
 import { endBrowserTask } from "./browser.js";
+import { leaseInput, registerLeaseVideoTools } from "./lease-video.js";
 import { NativeError, NativeWorker } from "./native.js";
 import { CuaRepl } from "./repl.js";
 
@@ -239,6 +240,7 @@ server.registerTool(
       .object({
         observationId,
         delivery,
+        ...leaseInput,
         elementId: elementId.optional(),
         x: z.number().finite().optional(),
         y: z.number().finite().optional(),
@@ -282,6 +284,7 @@ server.registerTool(
     inputSchema: z.object({
       observationId,
       delivery,
+      ...leaseInput,
       text: z.string().min(1).max(100000),
     }),
     outputSchema,
@@ -298,6 +301,7 @@ server.registerTool(
     inputSchema: z.object({
       observationId,
       delivery,
+      ...leaseInput,
       key: z.string().min(1).max(100),
       durationMs: z.number().int().min(0).max(120000).optional(),
     }),
@@ -353,6 +357,7 @@ server.registerTool(
       .object({
         observationId,
         delivery,
+        ...leaseInput,
         elementId: elementId.optional(),
         x: z.number().finite().optional(),
         y: z.number().finite().optional(),
@@ -378,6 +383,7 @@ server.registerTool(
     inputSchema: z.object({
       observationId,
       delivery,
+      ...leaseInput,
       x: z.number().finite(),
       y: z.number().finite(),
       to_x: z.number().finite(),
@@ -414,6 +420,8 @@ server.registerTool(
     };
   },
 );
+
+registerLeaseVideoTools(server, invoke);
 
 server.server.onclose = () => {
   // End the browser task before the runtime (and its CDP connections) goes away, so the

@@ -84,17 +84,20 @@ final class Worker {
             guard let self = self else { return }
             self.captures.stopAll(); self.snapshots.removeAll()
             self.interventions.release(owner: self.sessionID)
+            SessionRecordings.shared.stop(session: self.sessionID, reason: "operator_stop")
         }
         feedback.registerTargetStop(sessionID) { [weak self] pid in
             guard let self = self, let pid = pid else { return }
             self.captures.stop(windowIds: Set(self.windowInfo(pid, cached: true).compactMap { $0["windowId"] as? Int }))
             self.snapshots = self.snapshots.filter { $0.value.pid != pid }
             self.interventions.release(owner: self.sessionID, pid: pid)
+            SessionRecordings.shared.stop(session: self.sessionID, pid: pid, reason: "app_stopped_by_user")
         }
     }
     func endSession() {
         captures.stopAll(); feedback.endTurn(session: sessionID)
         snapshots.removeAll(); stableIDs.removeAll(); interventions.release(owner: sessionID)
+        SessionRecordings.shared.stop(session: sessionID, reason: "turn_ended")
     }
     func dispose() { endSession(); feedback.unregisterStop(sessionID) }
     let maxAge: TimeInterval = 60
@@ -697,7 +700,12 @@ final class Worker {
         try checkAction()
         event.postToPid(pid)
     }
+    /// A foreground lease (ForegroundLease.swift) holds the lock from its snapshot to its restore
+    /// and runs the wrapped action inside it; the guard adds its user-input check to every checkpoint.
+    var actionLockHeld = false
+    var actionGuard: (() throws -> Void)?
     func withActionLock<T>(_ body: () throws -> T) throws -> T {
+        if actionLockHeld { return try body() }
         let directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/desktop-use-mcp")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let fd = open(directory.appendingPathComponent("action.lock").path, O_CREAT | O_RDWR | O_NOFOLLOW, 0o600)
@@ -705,11 +713,14 @@ final class Worker {
         defer { close(fd) }
         guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { try fail("action_busy", "Another Desktop Use MCP process is acting. Observe again later.") }
         defer { flock(fd, LOCK_UN) }
+        actionLockHeld = true
+        defer { actionLockHeld = false }
         return try body()
     }
     func checkAction() throws {
         try feedback.check()
         if isCancelled() { try fail("cancelled", "The client disconnected during input; held keys/buttons are being released") }
+        try actionGuard?()
         if let state = actingSnapshot { try interventions.check(pid: state.pid, owner: sessionID, token: state.interventionToken) }
     }
     func act(_ input: [String: Any]) throws -> [String: Any] {
@@ -887,7 +898,8 @@ final class Worker {
             return ["apps": result]
         case "observe": return try observe(input)
         case "observe_with_screenshot": return try observeWithScreenshot(input)
-        case "act": return try act(input)
+        case "act": return try ForegroundLease.run(self, input) { try self.act($0) }
+        case "record": return try SessionRecordings.shared.handle(input, worker: self)
         case "screenshot": return try screenshot(input)
         case "feedback": return feedback.state().merging(["capturedWindows": captures.count, "interventionMonitors": interventions.status(owner: sessionID)]) { _, new in new }
         case "browser_activity":

@@ -1,0 +1,149 @@
+import { resolve } from "node:path";
+import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
+import { z } from "zod/v4";
+
+/** Explicit foreground lease options shared by the direct action tools and `cua`. */
+export const leaseInput = {
+  foreground: z
+    .literal("lease")
+    .optional()
+    .describe(
+      'Explicit opt-in foreground lease for this one action, only when background delivery is refused (for example shortcut_requires_foreground or rich_paste_requires_foreground). Waits until the user is idle, brings the app to the front, acts, then restores the previous app, window, focused element and pointer. User input aborts it (user_input_during_lease); a busy user fails it (user_not_idle). The result reports "lease" timings and what was restored.',
+    ),
+  leaseIdleMs: z
+    .number()
+    .int()
+    .min(250)
+    .max(60000)
+    .optional()
+    .describe("Required user idle time before a lease, default 2000."),
+  leaseTimeoutMs: z
+    .number()
+    .int()
+    .min(0)
+    .max(30000)
+    .optional()
+    .describe("Longest wait for the user to become idle, default 15000."),
+};
+export type LeaseOptions = {
+  foreground?: "lease";
+  leaseIdleMs?: number;
+  leaseTimeoutMs?: number;
+};
+export type LeaseReport = {
+  activated: boolean;
+  reason?: string;
+  restored?: Record<string, string>;
+  timings?: Record<string, number>;
+} & Record<string, unknown>;
+
+/** Native lease arguments from cua options; nothing unless the caller asked for a lease. */
+export function leaseArgs(options: LeaseOptions = {}): Record<string, unknown> {
+  if (options.foreground === undefined) return {};
+  if (options.foreground !== "lease")
+    throw new TypeError('foreground accepts only "lease"');
+  return {
+    foreground: "lease",
+    leaseIdleMs: options.leaseIdleMs,
+    leaseTimeoutMs: options.leaseTimeoutMs,
+  };
+}
+
+export type RecordOptions = {
+  windowId?: number;
+  recordingId?: string;
+  directory?: string;
+  maxDurationMs?: number;
+  maxBytes?: number;
+  fps?: number;
+  engine?: "auto" | "recording_output" | "asset_writer";
+};
+/** The worker runs elsewhere: resolve the output directory against this process's directory. */
+export function recordArgs(
+  action: "start" | "stop" | "status",
+  app: string | undefined,
+  options: RecordOptions = {},
+): Record<string, unknown> {
+  if (!["start", "stop", "status"].includes(action))
+    throw new TypeError("record action must be start, stop or status");
+  if (action !== "start") return { action, recordingId: options.recordingId };
+  return {
+    ...options,
+    action,
+    app,
+    directory: resolve(
+      process.cwd(),
+      options.directory ?? "artifacts/recordings",
+    ),
+  };
+}
+
+export const leaseVideoDocumentation = `Foreground lease: pass {foreground:"lease"} to click, drag, scroll, typeText, pressKey or paste only after background delivery was refused. It waits for the user to be idle, activates the app for that one action, restores the previous app, window, focus and pointer, and sets app.lastLease. User input aborts it; never retry a lease automatically.
+Session video: await app.record("start", {windowId?, maxDurationMs?, fps?, engine?, directory?}) records one window to an .mp4 (default artifacts/recordings/); app.record("stop", {recordingId?}) finalizes it; app.record("status"). Recordings stop on turn end, Stop and per-app Stop.`;
+
+type Invoke = (
+  method: string,
+  args?: Record<string, unknown>,
+) => Promise<CallToolResult>;
+const outputSchema = z.object({
+  ok: z.boolean(),
+  data: z.record(z.string(), z.unknown()).optional(),
+  error: z.object({ code: z.string(), message: z.string() }).optional(),
+});
+
+export function registerLeaseVideoTools(server: McpServer, invoke: Invoke) {
+  server.registerTool(
+    "desktop_record",
+    {
+      title: "Record one app window",
+      description:
+        "Record one exact app window to an .mp4 with ScreenCaptureKit (start), finalize it (stop), or list this session's recordings and engines (status). Requires Screen Recording permission. Bounded by maxDurationMs (default 300000) and maxBytes (default 512 MiB); stops on turn_ended, menu-bar Stop or per-app Stop. The file is renamed from .partial.mp4 to .mp4 only when complete.",
+      inputSchema: z.object({
+        action: z.enum(["start", "stop", "status"]),
+        app: z
+          .string()
+          .min(1)
+          .max(1024)
+          .optional()
+          .describe("Required for start: exact bundle ID, name, PID or path."),
+        windowId: z.number().int().positive().optional(),
+        recordingId: z
+          .string()
+          .max(64)
+          .optional()
+          .describe("For stop: one recording; omit to stop all of yours."),
+        directory: z
+          .string()
+          .min(1)
+          .max(1024)
+          .optional()
+          .describe(
+            "Output directory, resolved against the MCP server's working directory. Default artifacts/recordings.",
+          ),
+        maxDurationMs: z.number().int().min(500).max(1800000).optional(),
+        maxBytes: z
+          .number()
+          .int()
+          .min(65536)
+          .max(4 * 1024 * 1024 * 1024)
+          .optional(),
+        fps: z.number().int().min(1).max(30).optional(),
+        engine: z
+          .enum(["auto", "recording_output", "asset_writer"])
+          .optional()
+          .describe(
+            "auto uses SCRecordingOutput on macOS 15+ and AVAssetWriter on 14.x; asset_writer forces the fallback.",
+          ),
+      }),
+      outputSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
+    },
+    ({ action, app, ...options }) =>
+      invoke("record", recordArgs(action, app, options)),
+  );
+}
