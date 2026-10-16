@@ -20,6 +20,7 @@ import {
   launchInBackground,
 } from "./focus-guard.js";
 import { buildFixture, startFixture } from "./native-fixture.js";
+import { startPromptWatch } from "./prompt-watch.js";
 import { signForTests } from "./sign.js";
 import { stageTestWorker } from "./test-worker.js";
 
@@ -420,6 +421,11 @@ let blockedReason: string | undefined;
 const summary: Record<string, unknown> = {};
 const unverified: { step: string; reason: string }[] = [];
 const focusAtStart = frontmostApp();
+// Proof that the run showed the user no permission, security or Gatekeeper window and no worker
+// setup window (e2e/prompt-watch.ts); started before any fixture launches.
+const watch = await startPromptWatch(root, [
+  "dev.novnski.macos-computer-use.worker",
+]);
 const boardStatePath = resolve(dir, "board.json");
 const readBoard = () => readJSON<BoardState>(boardStatePath);
 
@@ -1485,7 +1491,35 @@ try {
     passed: leftovers.length === 0,
     ...(leftovers.length ? { detail: leftovers } : {}),
   });
-  if (leftovers.length && status === "passed") status = "failed";
+  const seen = await watch.stop();
+  await writeFile(
+    resolve(dir, "prompt-watch.json"),
+    `${JSON.stringify(seen, null, 2)}\n`,
+  );
+  checks.push(
+    {
+      name: "the screen watcher ran for the whole suite",
+      passed: seen.started,
+    },
+    {
+      name: "no permission, security or Gatekeeper window appeared (system agents from ProtectedSystemUI)",
+      passed: seen.prompts.length === 0,
+      ...(seen.prompts.length ? { detail: seen.prompts } : {}),
+    },
+    {
+      name: "no worker setup window appeared",
+      passed: seen.setupWindows.length === 0,
+      ...(seen.setupWindows.length ? { detail: seen.setupWindows } : {}),
+    },
+  );
+  if (
+    status === "passed" &&
+    (leftovers.length ||
+      !seen.started ||
+      seen.prompts.length ||
+      seen.setupWindows.length)
+  )
+    status = "failed";
   summary.windowOrder = {
     rule: "no fixture window in front of the user's frontmost app's front window (on-screen list, normal level)",
     checks: windowOrderChecks.length,
