@@ -50,7 +50,7 @@ final class Consent: NSObject {
         change(&row)
         if let name = name { row["name"] = name }
         if let path = path { row["path"] = path }
-        let meaningful = row.keys.contains { ["decision", "tier", "dangerousInput"].contains($0) }
+        let meaningful = row.keys.contains { ["decision", "tier", "dangerousInput", "neverCapture"].contains($0) }
         apps[key] = meaningful ? row : nil
         write(Consent.appsKey, apps)
     }
@@ -72,7 +72,7 @@ final class Consent: NSObject {
         return ConsentPolicy(target: target, category: category, categorySource: source, defaultDecision: defaultDecision, defaultTier: baseTier,
                              decision: userDecision ?? defaultDecision, tier: userTier ?? baseTier,
                              dangerousInputAllowed: row["dangerousInput"] as? Bool ?? false, browserAPI: browserAPI,
-                             userChanged: userDecision != nil || userTier != nil || row["dangerousInput"] != nil)
+                             userChanged: userDecision != nil || userTier != nil || row["dangerousInput"] != nil || row["neverCapture"] != nil)
     }
 
     // MARK: Session state (main thread)
@@ -358,8 +358,9 @@ final class Consent: NSObject {
         let session = worker.sessionID
         var always: [[String: Any]] = [], denied: [[String: Any]] = [], restricted: [[String: Any]] = []
         for (key, row) in storedApps.sorted(by: { $0.key < $1.key }) {
-            let entry: [String: Any] = ["key": key, "name": row["name"] as? String ?? key, "decision": row["decision"] as? String ?? "ask", "tier": row["tier"] as? String ?? NSNull(),
+            var entry: [String: Any] = ["key": key, "name": row["name"] as? String ?? key, "decision": row["decision"] as? String ?? "ask", "tier": row["tier"] as? String ?? NSNull(),
                                         "dangerousInputAllowed": row["dangerousInput"] as? Bool ?? false]
+            if let never = row["neverCapture"] as? Bool { entry["neverCapture"] = never }
             switch row["decision"] as? String {
             case "always": always.append(entry)
             case "deny": denied.append(entry)
@@ -375,6 +376,9 @@ final class Consent: NSObject {
             "pending": pending.map { $0.json(includeSession: $0.session == session) },
             "settings": ["promptSeconds": Int(promptSeconds), "acceptElicitation": acceptsElicitation, "domain": domain],
             "abortHotkey": AbortHotkey.shared.json,
+            "neverCapture": ["defaults": ["password_manager", "keychain"],
+                             "apps": storedApps.filter { $0.value["neverCapture"] as? Bool == true }.keys.sorted(),
+                             "removedDefaults": storedApps.filter { $0.value["neverCapture"] as? Bool == false }.keys.sorted()],
             "testMode": Consent.testMode,
             "changeableBy": "the user, in Apps in the macOS Computer Use menu-bar item; callers can only read",
         ]
@@ -385,6 +389,9 @@ final class Consent: NSObject {
                     ?? ConsentTarget(key: id, bundleId: id, name: id, pid: nil, url: nil)
                 var row = policy(target).json
                 row["installed"] = target.url != nil
+                let never = CapturePrivacy.exclusion(target)
+                row["neverCapture"] = never != nil
+                if let never = never { row["neverCaptureReason"] = never }
                 return row
             }
         }

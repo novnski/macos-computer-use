@@ -59,6 +59,7 @@ extension Worker {
             for step in steps {
                 var record: [String: Any] = ["index": step.index, "type": step.type]
                 guard stop == nil else { record["status"] = "not_executed"; records.append(record); continue }
+                progress.report(["done": records.count, "total": steps.count, "kind": step.type])
                 let stepStarted = Date()
                 actingSnapshot = authority
                 do {
@@ -114,6 +115,7 @@ extension Worker {
                 records.append(record)
             }
             actingSnapshot = nil
+            progress.report(["done": records.count, "total": steps.count])
             var result: [String: Any] = ["status": stop == nil ? "completed" : "stopped", "app": appJSON(app),
                 "stepsTotal": steps.count, "stepsCompleted": records.filter { ["dispatched", "waited", "captured"].contains($0["status"] as? String ?? "") }.count]
             if let stop = stop {

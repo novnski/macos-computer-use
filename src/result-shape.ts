@@ -9,6 +9,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { validateImage } from "./images.js";
+import { ResultLinks } from "./result-links.js";
 
 /** Clients that hand the model only structuredContent when it is present. */
 export const singleFormClients = ["codex-mcp-client"];
@@ -57,6 +58,9 @@ export function trackResultShape(server: McpServer) {
     images === "file" || (images === "auto" && client() === gatewayClient);
   const tools = new Map<string, Tool>();
   const files = new ImageFiles();
+  // Text blocks too large for a model: a resource link, or a file for gateway sessions
+  // (docs/features/protocol.md, items 10–13).
+  const links = new ResultLinks(server);
 
   // tools/list follows initialize: once the client is known, a single-form client is listed
   // without output schemas (the SDK reads them live, so no list_changed is needed).
@@ -84,6 +88,11 @@ export function trackResultShape(server: McpServer) {
         );
       shaped = { ...shaped, content };
     }
+    shaped = (await links.apply(
+      name,
+      shaped,
+      imageFiles() ? (text) => files.saveText(text) : undefined,
+    )) as Result;
     // Only for tools without a published schema: the SDK rejects a schema without the field.
     if (
       singleForm() &&
@@ -135,6 +144,30 @@ class ImageFiles {
   private count = 0;
   private ready = false;
 
+  /** A large text result for a gateway session, in the same private directory as its images. */
+  async saveText(text: string) {
+    await mkdir(this.directory, { recursive: true, mode: 0o700 });
+    this.onExit();
+    const path = resolve(
+      this.directory,
+      `result-${Date.now()}-${++this.count}.txt`,
+    );
+    await writeFile(path, text, { mode: 0o600, flag: "wx" });
+    void this.sweep();
+    return {
+      path,
+      bytes: Buffer.byteLength(text),
+      expiresInSeconds: imageTtlMs / 1000,
+    };
+  }
+  private onExit() {
+    if (this.ready) return;
+    process.once("exit", () => {
+      rmSync(this.directory, { recursive: true, force: true });
+    });
+    this.ready = true;
+  }
+
   async save(item: Content): Promise<Content[]> {
     const bytes = Buffer.from(item.data ?? "", "base64");
     const mimeType = item.mimeType ?? "application/octet-stream";
@@ -147,12 +180,7 @@ class ImageFiles {
       // Every time: another session's sweep may have removed this directory once its files
       // expired.
       await mkdir(this.directory, { recursive: true, mode: 0o700 });
-      if (!this.ready) {
-        process.once("exit", () => {
-          rmSync(this.directory, { recursive: true, force: true });
-        });
-        this.ready = true;
-      }
+      this.onExit();
       const extension =
         { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif" }[
           mimeType

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { McpServer, ServerContext } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
 import { NativeError } from "./native.js";
+import { progressFor } from "./progress.js";
 import { labelResult, readsAppContent } from "./untrusted.js";
 import { WaitAwareWorker } from "./waits.js";
 
@@ -120,23 +121,13 @@ export class ConsentAwareWorker extends WaitAwareWorker {
       context?.tool === "js" ? this.runtime?.suspendTimeout() : undefined;
     const abort = new AbortController();
     const ctx = context?.ctx;
-    const progressToken = ctx?.mcpReq._meta?.progressToken;
-    let step = 0;
-    const progress =
-      progressToken === undefined
-        ? undefined
-        : setInterval(() => {
-            void ctx?.mcpReq
-              .notify({
-                method: "notifications/progress",
-                params: {
-                  progressToken,
-                  progress: ++step,
-                  message: `Waiting for the user to answer the consent prompt for ${pending.app.name}`,
-                },
-              })
-              .catch(() => {});
-          }, 3000);
+    // The call's own reporter keeps progress going (and the gateway's timeouts alive) while the
+    // prompt is open; its bounded wait extends the reporter's budget (protocol.md, item 5).
+    const progress = progressFor(ctx);
+    progress?.waiting(
+      "waiting for the user to answer a consent prompt",
+      pending.expiresInMs + 5000,
+    );
     try {
       if (
         pending.elicitation &&
@@ -154,7 +145,7 @@ export class ConsentAwareWorker extends WaitAwareWorker {
       }
     } finally {
       abort.abort();
-      if (progress) clearInterval(progress);
+      progress?.waiting(undefined);
       resume?.();
     }
   }

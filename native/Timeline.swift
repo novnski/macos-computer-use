@@ -313,7 +313,7 @@ final class ActivityStore: @unchecked Sendable {
     private var capturing: Set<Int> = []
     /// A low-resolution JPEG of the exact target window, taken shortly after the action without
     /// delaying its reply. One capture per window at a time; a busy window is skipped.
-    func captureThumbnail(windowId: Int, entryId: String) {
+    func captureThumbnail(windowId: Int, entryId: String, pid: pid_t) {
         guard !capturing.contains(windowId), CGPreflightScreenCaptureAccess() else { return }
         capturing.insert(windowId)
         let destination = thumbnailURL(entryId)
@@ -331,9 +331,13 @@ final class ActivityStore: @unchecked Sendable {
                     configuration.showsCursor = false
                     configuration.ignoreShadowsSingleWindow = true
                     let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
-                    guard let jpeg = NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.6]) else { return }
+                    let bounds = window.frame
                     DispatchQueue.main.async {
                         guard let self = self, self.settings.thumbnails, self.entries.contains(where: { $0["id"] as? String == entryId }) else { return }
+                        // Secure fields are filled like in every other capture (capture-privacy.md, item 18).
+                        let raw = CapturedFrame(image: image, windowId: windowId, pid: pid, bounds: bounds, pixelWidth: image.width, pixelHeight: image.height, capturedAt: Date())
+                        guard CapturePrivacy.exclusion(pid: pid) == nil, let filled = try? CapturePrivacy.redactWindow(raw),
+                              let jpeg = NSBitmapImageRep(cgImage: filled.image).representation(using: .jpeg, properties: [.compressionFactor: 0.6]) else { return }
                         try? self.locked { try self.writeExport(jpeg, to: destination) }
                         NotificationCenter.default.post(name: ActivityStore.didChange, object: nil)
                     }
@@ -402,13 +406,13 @@ enum ActivityRecorder {
             }
             let store = ActivityStore.shared
             var window: Int?
-            if store.settings.thumbnails, let pid = (entry["pid"] as? Int).map(pid_t.init) {
+            if store.settings.thumbnails, let pid = (entry["pid"] as? Int).map(pid_t.init), CapturePrivacy.exclusion(pid: pid) == nil, AXIsProcessTrusted() {
                 window = Feedback.current?.cursorTarget(session: worker.sessionID, pid: pid)
                     ?? worker.windowInfo(pid, cached: true).first(where: { $0["onScreen"] as? Bool == true })?["windowId"] as? Int
                 if window != nil { entry["thumbnail"] = true }
             }
             store.record(entry)
-            if let window = window, let id = entry["id"] as? String { store.captureThumbnail(windowId: window, entryId: id) }
+            if let window = window, let id = entry["id"] as? String, let pid = (entry["pid"] as? Int).map(pid_t.init) { store.captureThumbnail(windowId: window, entryId: id, pid: pid) }
         }
         do {
             let result = try body()

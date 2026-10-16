@@ -161,7 +161,13 @@ export function registerNativeActionTools(
           "Supply elementId, or x and y",
         ),
       outputSchema,
-      annotations: { ...mutation, destructiveHint: false },
+      // Hovering again at the same point changes nothing more.
+      annotations: {
+        ...mutation,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
     },
     (args) => invoke("act", { ...args, operation: "move" }),
   );
@@ -213,7 +219,8 @@ export function registerNativeActionTools(
         timeoutMs: z.number().int().min(500).max(30000).default(5000),
       }),
       outputSchema,
-      annotations: mutation,
+      // Quitting may lose unsaved work; a second call finds nothing to quit.
+      annotations: { ...mutation, idempotentHint: true, openWorldHint: false },
     },
     (args) => invoke("quit_app", { ...args, protectedPids: ancestorPids() }),
   );

@@ -78,6 +78,7 @@ extension Worker {
             try fail("screen_recording_permission_required", "Screen Recording permission is required for a paired state and screenshot.")
         }
         let app = try resolve(string(input, "app"))
+        try CapturePrivacy.refuseExcluded(app)
         return try withActionLock {
             try feedback.begin(app: app.localizedName ?? "App", operation: "capturing state", session: sessionID, pid: app.processIdentifier)
             defer { feedback.finish() }
@@ -133,12 +134,15 @@ extension Worker {
             }
             var result = after
             result["intervention"] = intervention
+            // The validated after-observation names every secure field in the image (capture-privacy.md, item 15).
+            let redacted = try CapturePrivacy.redact(captured, CapturePrivacy.fromObservation(after["elements"] as? [[String: Any]] ?? []))
             if let deliver = deliver {
-                deliver(captured)
+                deliver(redacted)
                 result["screenshot"] = ["windowId": selected, "pixelWidth": captured.pixelWidth, "pixelHeight": captured.pixelHeight,
                     "bounds": rectJSON(captured.bounds), "capturedAt": ISO8601DateFormatter().string(from: captured.capturedAt)]
+                    .merging(CapturePrivacy.json(redacted)) { _, new in new }
             } else {
-                result["screenshot"] = try returnImage(captured, options: imageOptions)
+                result["screenshot"] = try returnImage(redacted, options: imageOptions)
             }
             result["coherence"] = ["mode": "validated_before_after", "windowId": selected,
                 "stateHash": SHA256.hash(data: afterBytes).map { String(format: "%02x", $0) }.joined(),

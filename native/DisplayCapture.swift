@@ -1,0 +1,133 @@
+import AppKit
+import ScreenCaptureKit
+
+/// `macos_screenshot {displayId}`: one display, drawing only the windows of apps this session may
+/// use (docs/features/capture-privacy.md, items 1–13). Windows are chosen, never excluded: the
+/// ScreenCaptureKit filter lists the exact windows to draw, and everything else is a neutral fill.
+final class DisplayCaptureResult: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: Result<(CGImage, [Int: CGRect]), Error>?
+    func set(_ value: Result<(CGImage, [Int: CGRect]), Error>) { lock.lock(); if stored == nil { stored = value }; lock.unlock() }
+    func get() -> Result<(CGImage, [Int: CGRect]), Error>? { lock.lock(); defer { lock.unlock() }; return stored }
+}
+
+extension Worker {
+    func activeDisplays() -> [CGDirectDisplayID] {
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return [] }
+        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        guard CGGetActiveDisplayList(count, &ids, &count) == .success else { return [] }
+        return Array(ids.prefix(Int(count)))
+    }
+
+    func displayScreenshot(_ input: [String: Any]) throws -> [String: Any] {
+        let options = try ImageOutputOptions(input["image"])
+        if let app = input["app"] as? String, !app.isEmpty { try fail("invalid_input", "Pass either app (one window) or displayId (one display), not both") }
+        if input["windowId"] != nil, !(input["windowId"] is NSNull) { try fail("invalid_input", "windowId selects a window of app; a display capture takes displayId only") }
+        guard let number = input["displayId"] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+              number.doubleValue.rounded() == number.doubleValue, number.doubleValue > 0, number.doubleValue <= Double(UInt32.max) else {
+            try fail("invalid_input", "displayId must be a display ID from macos_layout")
+        }
+        let displayID = CGDirectDisplayID(number.uint32Value)
+        let active = activeDisplays()
+        guard active.contains(displayID) else {
+            throw Failure(code: "display_not_found", message: "Display \(displayID) is not active. Use a displayId from macos_layout.",
+                          details: ["activeDisplayIds": active.map { Int($0) }])
+        }
+        guard CGPreflightScreenCaptureAccess() else { try fail("screen_recording_permission_required", "Enable Screen & System Audio Recording permission for macOS Computer Use Worker, then restart this MCP server.") }
+        try CapturePrivacy.requireAccessibility("A display capture")
+        let displayBounds = CGDisplayBounds(displayID)
+
+        // Which windows to draw: on screen, on this display, owned by an app this session may capture.
+        let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        var decisions: [pid_t: (allowed: Bool, neverCapture: Bool)] = [:]
+        var drawn: [(id: Int, pid: pid_t, bounds: CGRect, layer: Int)] = []
+        var excludedWindows = 0, neverCaptureWindows = 0
+        var apps: [pid_t: NSRunningApplication] = [:]
+        for row in rows {
+            guard let owner = row[kCGWindowOwnerPID as String] as? Int, let id = row[kCGWindowNumber as String] as? Int,
+                  let rect = (row[kCGWindowBounds as String] as? [String: Any]).flatMap({ CGRect(dictionaryRepresentation: $0 as CFDictionary) }),
+                  rect.intersects(displayBounds), rect.width > 0, rect.height > 0,
+                  (row[kCGWindowAlpha as String] as? Double ?? 1) > 0 else { continue }
+            let pid = pid_t(owner)
+            if decisions[pid] == nil {
+                var allowed = false, never = false
+                if pid != getpid(), let app = runningApplication(pid), !app.isTerminated {
+                    let target = ConsentTarget.of(app)
+                    if CapturePrivacy.exclusion(target) != nil { never = true }
+                    else if case .allow = Consent.shared.evaluate(self, "screenshot", input, target) { allowed = true; apps[pid] = app }
+                }
+                decisions[pid] = (allowed, never)
+            }
+            let decision = decisions[pid]!
+            if decision.allowed { drawn.append((id, pid, rect, row[kCGWindowLayer as String] as? Int ?? 0)) }
+            else { excludedWindows += 1; if decision.neverCapture { neverCaptureWindows += 1 } }
+        }
+        let excludedApps = decisions.values.filter { !$0.allowed }.count
+        let pids = Array(Set(drawn.map { $0.pid })).sorted()
+        for pid in pids { try feedback.begin(app: apps[pid]?.localizedName ?? "App", operation: "capturing", session: sessionID, pid: pid) }
+        defer { for _ in pids { feedback.finish() } }
+
+        let wanted = Set(drawn.map { UInt32($0.id) })
+        let result = DisplayCaptureResult()
+        let started = Date()
+        let task = Task.detached {
+            do {
+                let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+                guard let display = content.displays.first(where: { $0.displayID == displayID }) else { try fail("display_not_found", "Display \(displayID) is unavailable to ScreenCaptureKit") }
+                // The window list is rechecked against the owner chosen above, so a reused window ID never
+                // brings in another app's window.
+                let windows = content.windows.filter { window in
+                    wanted.contains(window.windowID) && pids.contains(window.owningApplication?.processID ?? -1)
+                }
+                let filter = SCContentFilter(display: display, including: windows)
+                let configuration = SCStreamConfiguration()
+                let scale = CGFloat(filter.pointPixelScale)
+                configuration.width = max(1, Int(CGFloat(display.width) * scale))
+                configuration.height = max(1, Int(CGFloat(display.height) * scale))
+                configuration.showsCursor = false
+                configuration.capturesAudio = false
+                configuration.backgroundColor = CapturePrivacy.background
+                configuration.ignoreShadowsDisplay = true
+                let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+                var frames: [Int: CGRect] = [:]
+                for window in windows { frames[Int(window.windowID)] = window.frame }
+                result.set(.success((image, frames)))
+            } catch { result.set(.failure(error)) }
+        }
+        let deadline = Date().addingTimeInterval(8)
+        while result.get() == nil, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
+        guard let completed = result.get() else { task.cancel(); try fail("capture_timeout", "ScreenCaptureKit did not return the display image within 8 seconds") }
+        let image: CGImage, captured: [Int: CGRect]
+        do { (image, captured) = try completed.get(); ScreenCaptureConsent.shared.record(nil) }
+        catch { ScreenCaptureConsent.shared.record(error); if ScreenCaptureConsent.isDeclined(error) { throw ScreenCaptureConsent.failure }; throw error }
+        try feedback.check()
+
+        // Secure fields of every drawn app, from its AX windows (sheets are children of their window).
+        var scan = CapturePrivacy.Scan()
+        scan.started = started
+        let scanDeadline = Date().addingTimeInterval(CapturePrivacy.timeLimit * 2)
+        for pid in pids where drawn.contains(where: { $0.pid == pid && $0.layer == 0 }) {
+            let windows = CapturePrivacy.axWindows(pid).filter { CapturePrivacy.rawFrame($0)?.intersects(displayBounds) ?? true }
+            if windows.isEmpty { scan.incomplete("window_not_accessible"); continue }
+            var own = CapturePrivacy.Scan()
+            CapturePrivacy.scan(pid: pid, roots: windows, deadline: min(scanDeadline, Date().addingTimeInterval(CapturePrivacy.timeLimit)), into: &own)
+            scan.regions += own.regions
+            scan.scanned += own.scanned
+            if let reason = own.reason { scan.incomplete(reason) }
+        }
+        scan.finished = Date()
+        let listed = drawn.filter { captured[$0.id] != nil }
+        let frame = CapturedFrame(image: image, windowId: 0, pid: 0, bounds: displayBounds, pixelWidth: image.width, pixelHeight: image.height,
+                                  capturedAt: Date(), displayId: Int(displayID), pids: pids,
+                                  extra: ["windows": listed.map { window -> [String: Any] in
+                                            let app = apps[window.pid]
+                                            return ["windowId": window.id, "pid": Int(window.pid), "app": app?.localizedName ?? "", "bundleId": app?.bundleIdentifier ?? "",
+                                                    "bounds": roundedRect(captured[window.id] ?? window.bounds), "layer": window.layer]
+                                          },
+                                          "excluded": ["windows": excludedWindows + (drawn.count - listed.count), "apps": excludedApps, "neverCapture": neverCaptureWindows],
+                                          "background": CapturePrivacy.backgroundHex,
+                                          "coordinateSpace": "screen-points"])
+        return try returnImage(CapturePrivacy.redact(frame, scan), options: options)
+    }
+}

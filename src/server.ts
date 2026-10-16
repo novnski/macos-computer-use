@@ -37,6 +37,7 @@ import {
   trackToolProfile,
   withoutImageOptions,
 } from "./perception.js";
+import { currentProgress, installProgress } from "./progress.js";
 import { CuaRepl } from "./repl.js";
 import { trackResultShape } from "./result-shape.js";
 import { registerSystemUITools } from "./system-ui.js";
@@ -53,6 +54,22 @@ const applyToolProfile = trackToolProfile(server);
 // Installed last, so its wrapper is outermost at registration and runs inside the shaping:
 // consent context and data labels apply to the raw result before it is shaped per client.
 installConsent(server, worker, runtime);
+// Progress for calls whose client passed a token (docs/features/protocol.md); the worker's step
+// lines reach the reporter of the call that made the request.
+installProgress(server);
+worker.progressSink = () => {
+  const progress = currentProgress();
+  if (!progress) return undefined;
+  return (value) => {
+    if (typeof value.done === "number" && typeof value.total === "number")
+      progress.steps(
+        value.done,
+        value.total,
+        typeof value.kind === "string" ? value.kind : undefined,
+      );
+    else if (typeof value.phase === "string") progress.waiting(value.phase);
+  };
+};
 worker.clientInfo = () => server.server.getClientVersion();
 const outputSchema = z.object({
   ok: z.boolean(),
@@ -123,6 +140,13 @@ const mutation = {
   idempotentHint: false,
   openWorldHint: true,
 };
+/** Changes only what the user sees (focus, selection, scroll position, pointer); repeatable. */
+const localChange = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+};
 
 server.registerTool(
   "js",
@@ -147,7 +171,13 @@ server.registerTool(
     description:
       "Reset the persistent JavaScript runtime. Bindings are discarded. Apps and tabs remain open. The next js call initializes the cua API again.",
     inputSchema: z.object({}),
-    annotations: { ...mutation, destructiveHint: false, openWorldHint: false },
+    // Resetting twice leaves the same fresh runtime (docs/features/protocol.md, item 15).
+    annotations: {
+      ...mutation,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
   },
   async () => {
     return runtime.reset();
@@ -307,7 +337,8 @@ for (const [name, method, description] of [
             })
           : z.object({ app, ...summaryInput }),
       outputSchema,
-      annotations: mutation,
+      // Launching or raising an app adds nothing it cannot undo, and repeating it changes nothing.
+      annotations: localChange,
     },
     (args) => invoke(method, args),
   );
@@ -387,7 +418,8 @@ server.registerTool(
       ...summaryInput,
     }),
     outputSchema,
-    annotations: mutation,
+    // The same value set twice is the same state.
+    annotations: { ...mutation, idempotentHint: true },
   },
   (args) => invoke("act", { ...args, operation: "set_value" }),
 );
@@ -469,7 +501,7 @@ server.registerTool(
       ...summaryInput,
     }),
     outputSchema,
-    annotations: mutation,
+    annotations: localChange,
   },
   (args) => invoke("act", { ...args, operation: "select_text" }),
 );
@@ -498,7 +530,8 @@ server.registerTool(
         "Supply elementId or x and y",
       ),
     outputSchema,
-    annotations: mutation,
+    // Scrolling moves a view; it changes no content, but each call scrolls further.
+    annotations: { ...localChange, idempotentHint: false },
   },
   (args) => invoke("act", { ...args, operation: "scroll" }),
 );
@@ -554,14 +587,25 @@ registerNativeActionTools(server, {
 server.registerTool(
   "macos_screenshot",
   {
-    title: "Capture one app window",
+    title: "Capture an app window or a display",
     description:
-      "Capture one app window as an image (Screen Recording required). Defaults fit every Claude model: 1568 px long edge, 1.15 MP, PNG; 2026 models accept maxLongEdge 2576 with maxPixels 3750000. The text block gives windowId, returned and source pixel sizes, bounds in screen points and pixelsPerPoint (screen x = bounds.x + px / pixelsPerPoint). macos_zoom reads details of this capture without capturing again.",
-    inputSchema: z.object({
-      app,
-      windowId: z.number().int().positive().optional(),
-      ...imageFields,
-    }),
+      "Capture one app window (app, windowId?) or one display (displayId from macos_layout) as an image (Screen Recording required). A display capture draws only windows of apps this session may use under consent; everything else, including the wallpaper, is a neutral fill, and its text lists the drawn windows. Secure text fields are filled grey in every capture (redactions counts them); never-capture apps (password managers by default) are refused. Defaults fit every Claude model: 1568 px long edge, 1.15 MP, PNG; 2026 models accept maxLongEdge 2576 with maxPixels 3750000. The text block gives returned and source pixel sizes, bounds in screen points and pixelsPerPoint (screen x = bounds.x + px / pixelsPerPoint). macos_zoom reads details of this capture without capturing again.",
+    inputSchema: z
+      .object({
+        app: app.optional(),
+        windowId: z.number().int().positive().optional(),
+        displayId: z
+          .number()
+          .int()
+          .positive()
+          .optional()
+          .describe("A display from macos_layout instead of app."),
+        ...imageFields,
+      })
+      .refine(
+        (v) => (v.app === undefined) !== (v.displayId === undefined),
+        "Supply exactly one of app or displayId",
+      ),
     annotations: readOnly,
   },
   async (args) => {

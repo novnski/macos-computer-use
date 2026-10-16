@@ -90,6 +90,8 @@ final class Worker {
     var lastCapture: RetainedCapture?
     /// Counts input and window actions so a zoom can report that the app may have changed since.
     var actionGeneration = 0
+    /// Progress lines for the current request (WorkerProgress.swift).
+    let progress = WorkerProgress()
     init(feedback: Feedback = Feedback()) {
         self.feedback = feedback; sessionID = UUID().uuidString
         feedback.registerStop(sessionID) { [weak self] in
@@ -305,7 +307,7 @@ final class Worker {
         visit(root, 0, nil, children: rootChildren)
         let observedWindows = windowInfo(app.processIdentifier)
         captures.onUserStop = { [weak self] in self?.feedback.captureStoppedByUser() }
-        if captureIndicator, CGPreflightScreenCaptureAccess(), let windowId = observedWindows.first?["windowId"] as? Int { try? captures.ensure(windowId) }
+        if captureIndicator, CGPreflightScreenCaptureAccess(), CapturePrivacy.exclusion(.of(app)) == nil, let windowId = observedWindows.first?["windowId"] as? Int { try? captures.ensure(windowId) }
         snapshots = snapshots.filter { $0.value.pid != app.processIdentifier && Date().timeIntervalSince($0.value.created) < maxAge }
         let intervention = interventions.finish(inputRead, owner: sessionID, acknowledge: input["acknowledgeIntervention"] as? Bool ?? true)
         snapshots[id] = Snapshot(id: id, pid: app.processIdentifier, bundle: app.bundleIdentifier ?? "", created: Date(), targets: targets, windows: appWindows.compactMap(frame), interventionToken: inputRead.token)
@@ -1018,9 +1020,12 @@ final class Worker {
         }
     }
     func screenshot(_ input: [String: Any]) throws -> [String: Any] {
+        if input["displayId"] != nil, !(input["displayId"] is NSNull) { return try displayScreenshot(input) }
         let options = try ImageOutputOptions(input["image"])
         guard CGPreflightScreenCaptureAccess() else { try fail("screen_recording_permission_required", "Enable Screen & System Audio Recording permission for the launching app or macOS Computer Use Worker, then restart this MCP server.") }
         let app = try resolve(string(input, "app"))
+        try CapturePrivacy.refuseExcluded(app)
+        try CapturePrivacy.requireAccessibility("A screenshot")
         try feedback.begin(app: app.localizedName ?? "App", operation: "capturing", session: sessionID, pid: app.processIdentifier)
         defer { feedback.finish() }
         let windows = windowInfo(app.processIdentifier)
@@ -1032,7 +1037,7 @@ final class Worker {
             guard windows.count == 1, let only = windows.first?["windowId"] as? Int else { try fail("window_required", "Select one exact windowId from macos_observe") }
             selected = only
         }
-        return try returnImage(captures.capture(selected), options: options)
+        return try returnImage(CapturePrivacy.redactWindow(captures.capture(selected)), options: options)
     }
     /// Method dispatch; requests enter through handle() (MandatoryFeedback.swift), which keeps the
     /// menu-bar indicator visible around every non-passive method.
@@ -1097,7 +1102,7 @@ final class Worker {
             let name = input["name"] as? String ?? "Browser"
             try feedback.begin(app:name,operation:"browser",session:sessionID,pid:Int32(input["app"] as? String ?? ""),taskId:input["taskId"] as? String)
             defer { feedback.finish() }
-            if CGPreflightScreenCaptureAccess(), let identity=input["app"] as? String, let app=try? resolve(identity), let windowId=windowInfo(app.processIdentifier).first?["windowId"] as? Int { try captures.ensure(windowId) }
+            if CGPreflightScreenCaptureAccess(), let identity=input["app"] as? String, let app=try? resolve(identity), CapturePrivacy.exclusion(.of(app)) == nil, let windowId=windowInfo(app.processIdentifier).first?["windowId"] as? Int { try captures.ensure(windowId) }
             return ["active":true,"capturedWindows":captures.count]
         case "turn_ended": endSession(); return ["ok": true]
         case "request_permissions":
@@ -1160,6 +1165,8 @@ enum WorkerMain {
             guard line.utf8.count <= ClipboardService.lineLimit, let data = line.data(using: .utf8), let input = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   line.utf8.count <= 1_000_000 || input["method"] as? String == "clipboard" else { try fail("invalid_request", "Expected one JSON object under 1 MB") }
             id = input["id"] ?? NSNull()
+            worker.progress.begin(input)
+            defer { worker.progress.end() }
             result = ["id": id, "ok": true, "result": FocusGuard.shared.annotate(AgentDesk.shared.annotate(try ActivityRecorder.run(worker, input) { try worker.handle(input) }, method: input["method"] as? String, session: worker.sessionID), method: input["method"] as? String, session: worker.sessionID)]
         } catch let error as Failure {
             var failure: [String: Any] = ["code": error.code, "message": error.message]
@@ -1203,6 +1210,7 @@ enum WorkerMain {
             return
         }
         let worker = Worker()
+        worker.progress.write = { data in FileHandle.standardOutput.write(data) }
         DispatchQueue.global(qos: .userInitiated).async {
             while let received = readLine() {
                 let (refused, line) = Consent.gate(received, worker: worker, client: nil)
