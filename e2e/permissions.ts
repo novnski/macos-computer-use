@@ -5,7 +5,10 @@
 // - clipboard requests go straight to the worker's clipboard method
 // - an ungranted fixture app (dev.novnski.desktop-use.fixture.permissions) provides an
 //   independent symbol probe and the passive status for a second identity
-// Writes artifacts/permissions-<time>/result.json. Clipboard contents never reach the artifacts.
+// Background only: nothing is activated, the fixture launches with `open -g`, and the suite fails
+// if the frontmost app changed. Clipboard contents never reach the artifacts; the original is
+// restored unless someone else replaced the clipboard meanwhile.
+// Writes artifacts/permissions-<time>/result.json.
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -14,6 +17,7 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
 const directory = resolve(
@@ -21,12 +25,13 @@ const directory = resolve(
   `artifacts/permissions-${new Date().toISOString().replace(/[:.]/g, "-")}`,
 );
 await mkdir(directory, { recursive: true });
-const app = resolve(root, "build/Desktop Use Worker.app");
+assert.ok(existsSync(resolve(root, "dist/server.js")), "Run bun run build");
+// One stable per-user path for every checkout's E2E worker (one capture approval).
+const app = await stageTestWorker(root);
 const socket = resolve(
   homedir(),
   `Library/Caches/desktop-use-mcp/p-${process.pid}.sock`,
 );
-assert.ok(existsSync(resolve(root, "dist/server.js")), "Run bun run build");
 assert.ok(existsSync(app), "Run bun run build");
 
 const checks: { check: string; passed: boolean; detail?: unknown }[] = [];
@@ -153,6 +158,10 @@ const evidence: Record<string, unknown> = {
 };
 let original: unknown;
 let originalSaved = false;
+/** The last text this suite put on the clipboard; restore only while it is still there. */
+let ours: string | undefined;
+let frontmostBefore: number | undefined;
+let callPermissions: (() => Promise<Record<string, unknown>>) | undefined;
 try {
   await buildFixture();
   await client.connect(
@@ -178,7 +187,9 @@ try {
     assert.notEqual(result.isError, true, JSON.stringify(result.content));
     return (result.structuredContent as { data: Record<string, unknown> }).data;
   };
+  callPermissions = call;
   const first = await call();
+  frontmostBefore = first.frontmostPid as number;
   const second = await call();
   const workerPid = first.pid as number;
   evidence.workerPid = workerPid;
@@ -488,6 +499,7 @@ try {
       operation: "writeText",
       text: token,
     });
+    if (write.ok) ours = token;
     const read = await workerRequest("clipboard", { operation: "readText" });
     const identity = read.result?.identity as {
       workerPid: number;
@@ -533,6 +545,7 @@ try {
         },
       ],
     });
+    if (typed.ok) ours = "typed plain";
     const typedRead = await workerRequest("clipboard", { operation: "read" });
     const entries =
       ((typedRead.result?.items as {
@@ -556,6 +569,7 @@ try {
       operation: "writeText",
       text: large,
     });
+    if (largeWrite.ok) ours = large;
     const largeRead = await workerRequest("clipboard", {
       operation: "readText",
     });
@@ -621,34 +635,57 @@ try {
     reason:
       "Requires setting Paste from Other Apps to Deny in System Settings; not changed by tests.",
   });
-  outcome = checks.every((item) => item.passed) ? "passed" : "failed";
 } catch (error) {
   failure =
     error instanceof Error ? (error.stack ?? error.message) : String(error);
 } finally {
   if (originalSaved) {
-    const items = original as unknown[] | undefined;
-    const restore = items?.length
-      ? await workerRequest("clipboard", { operation: "write", items }).catch(
-          (error) => ({
-            ok: false,
-            error: { code: "restore", message: String(error) },
-          }),
-        )
-      : await workerRequest("clipboard", {
-          operation: "writeText",
-          text: "",
-        }).catch((error) => ({
-          ok: false,
-          error: { code: "restore", message: String(error) },
-        }));
-    check(
-      "original clipboard restored",
-      restore.ok === true,
-      restore.ok ? undefined : restore.error,
-    );
-    if (!restore.ok) outcome = "failed";
+    // Someone else (the user) may have copied something meanwhile: keep theirs.
+    const current = await workerRequest("clipboard", {
+      operation: "readText",
+    }).catch(() => undefined);
+    if (current?.ok && current.result?.text !== ours)
+      check("clipboard changed by someone else; left as is", true);
+    else {
+      const items = original as unknown[] | undefined;
+      const restore = await workerRequest(
+        "clipboard",
+        items?.length
+          ? { operation: "write", items }
+          : { operation: "writeText", text: "" },
+      ).catch((error) => ({
+        ok: false,
+        error: { code: "restore", message: String(error) },
+      }));
+      check(
+        "original clipboard restored",
+        restore.ok === true,
+        restore.ok ? undefined : restore.error,
+      );
+    }
   }
+  // Background-only suite: the frontmost app must be the same as when it started.
+  if (frontmostBefore !== undefined && callPermissions) {
+    const after = await callPermissions().catch(() => undefined);
+    const frontmostAfter = after?.frontmostPid as number | undefined;
+    const name = async (pid?: number) =>
+      pid
+        ? await run(["ps", "-o", "comm=", "-p", String(pid)]).catch(() => "?")
+        : "?";
+    evidence.frontmost = {
+      before: { pid: frontmostBefore, app: await name(frontmostBefore) },
+      after: { pid: frontmostAfter, app: await name(frontmostAfter) },
+    };
+    check(
+      "frontmost app unchanged by the suite",
+      frontmostAfter === frontmostBefore,
+      evidence.frontmost,
+    );
+  }
+  outcome =
+    !failure && checks.length > 0 && checks.every((item) => item.passed)
+      ? "passed"
+      : "failed";
   await client.close().catch(() => {});
   await workerRequest("shutdown_if_idle").catch(() => {});
   const failed = checks.filter((item) => !item.passed);

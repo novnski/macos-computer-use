@@ -10,6 +10,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { chromium } from "playwright-core";
 import { BrowserAPI } from "../src/browser";
 import { queryWorker } from "../src/native";
+import { stageTestWorker } from "./test-worker.js";
 
 // Failure contracts: research/feature-audit-20261015/IMPLEMENTATION-PLAN.md.
 // This runs through MCP, its evaluator, the separate service, native host, extension and Chrome.
@@ -24,10 +25,8 @@ const socket = resolve(
   homedir(),
   `Library/Caches/desktop-use-mcp/s-${process.pid}.sock`,
 );
-process.env.DESKTOP_USE_APP_PATH = resolve(
-  root,
-  "build/Desktop Use Worker.app",
-);
+// The worker launches from the shared stable test path (one capture approval for all checkouts).
+process.env.DESKTOP_USE_APP_PATH = await stageTestWorker(root);
 process.env.DESKTOP_USE_SOCKET_PATH = socket;
 process.env.DESKTOP_USE_WORKER_MODE = "daemon";
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
