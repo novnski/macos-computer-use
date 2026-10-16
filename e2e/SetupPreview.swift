@@ -9,12 +9,18 @@ struct Failure: Error {
     let code: String
     let message: String
 }
+func fail(_ code: String, _ message: String) throws -> Never { throw Failure(code: code, message: message) }
 
 final class Runner {
     let out: URL
     var ax = false
     var sr = false
     var chrome: ChromeStatus = .notConnected
+    /// What the injected ScreenCaptureKit reports now, and what a recheck will report.
+    var consent = ScreenCaptureConsent.Snapshot(state: .ok, unconfirmed: false)
+    var consentAfterRecheck = ScreenCaptureConsent.Snapshot(state: .ok, unconfirmed: false)
+    var recheckDelay: TimeInterval = 0.4
+    var rechecks = 0
     var results: [String: Any] = [:]
     var checks: [[String: Any]] = []
     init(out: URL) { self.out = out }
@@ -53,7 +59,11 @@ final class Runner {
 
     func runSetup(appearance: NSAppearance.Name, suffix: String) {
         NSApp.appearance = NSAppearance(named: appearance)
-        setup.environment = SetupEnvironment(accessibility: { [unowned self] in self.ax }, screenRecording: { [unowned self] in self.sr }, chrome: { [unowned self] in self.chrome }, previewLabel: "not live")
+        setup.environment = SetupEnvironment(accessibility: { [unowned self] in self.ax }, screenRecording: { [unowned self] in self.sr }, chrome: { [unowned self] in self.chrome }, screenCapture: { [unowned self] in self.consent }, recheckScreenCapture: { [unowned self] done in
+            self.rechecks += 1
+            // Run-loop timer, like the live check: the harness itself runs inside a main-queue block.
+            RunLoop.main.add(Timer(timeInterval: self.recheckDelay, repeats: false) { _ in self.consent = self.consentAfterRecheck; done(self.consent) }, forMode: .common)
+        }, previewLabel: "not live")
         UserDefaults.standard.removeObject(forKey: "setupChromeSkipped")
         // Nothing granted yet.
         ax = false; sr = false; chrome = .notConnected
@@ -113,8 +123,52 @@ final class Runner {
         press("Done")
         check("done closes\(suffix)", setup.window?.isVisible == false)
         // Reopening with everything granted lands on the ready summary.
-        setup.show(); pump(0.4)
+        setup.show(); pump(0.6)
         check("reopen when ready shows summary\(suffix)", setup.page == .ready)
+        setup.window?.close(); pump(0.2)
+        let declined = ScreenCaptureConsent.Snapshot(state: .declined, unconfirmed: false)
+        let confirmed = ScreenCaptureConsent.Snapshot(state: .ok, unconfirmed: false)
+        // The opening check is still out: no transient "ready", Done stays off.
+        consent = ScreenCaptureConsent.Snapshot(state: .unknown, unconfirmed: false); consentAfterRecheck = confirmed; recheckDelay = 2
+        UserDefaults.standard.removeObject(forKey: "setupChromeSkipped")
+        let opened = rechecks
+        setup.show(); pump(0.3)
+        shot("16-screen-capture-checking\(suffix)")
+        check("opening check pending keeps Done off\(suffix)", rechecks == opened + 1 && (results["16-screen-capture-checking\(suffix)"] as? [String: Any])?["screenState"] as? String == "checking" && button("16-screen-capture-checking\(suffix)", "Done")?["enabled"] as? Bool == false, results["16-screen-capture-checking\(suffix)"] ?? [:])
+        pump(2.2)
+        check("confirmed opening check enables Done\(suffix)", setup.readback()["screenState"] as? String == "ok" && (setup.readback()["items"] as? [[String: Any]] ?? []).contains { $0["button"] as? String == "Done" && $0["enabled"] as? Bool == true })
+        setup.window?.close(); pump(0.2)
+        // Granted per CGPreflight, ScreenCaptureKit already refused (userDeclined): opening shows the
+        // instruction and does not retry the known refusal by itself.
+        consent = declined; consentAfterRecheck = declined; recheckDelay = 0.4
+        let before = rechecks
+        setup.show(); pump(0.5)
+        shot("17-screen-recording-confirmation-pending\(suffix)")
+        let pending = results["17-screen-recording-confirmation-pending\(suffix)"] as? [String: Any]
+        check("known refusal is not retried on open\(suffix)", rechecks == before, rechecks - before)
+        check("preflight true + capture declined is not ready\(suffix)", pending?["page"] as? String == "permissions" && pending?["screenRecording"] as? Bool == true && pending?["screenCapture"] as? String == "declined" && button("17-screen-recording-confirmation-pending\(suffix)", "Continue")?["enabled"] as? Bool == false, pending ?? [:])
+        check("pending confirmation is explained\(suffix)", text("17-screen-recording-confirmation-pending\(suffix)", contains: "Choose Allow in its Screen Recording prompt") && text("17-screen-recording-confirmation-pending\(suffix)", contains: "Confirm Screen Recording to continue") && button("17-screen-recording-confirmation-pending\(suffix)", "Check Again") != nil)
+        for _ in 0..<5 { setup.refresh() }
+        pump(1.2)
+        check("refresh never calls ScreenCaptureKit\(suffix)", rechecks == before, rechecks - before)
+        press("Check Again")
+        check("recheck shows progress\(suffix)", (setup.readback()["items"] as? [[String: Any]] ?? []).contains { $0["text"] as? String == "Checking with macOS…" })
+        pump(0.6)
+        shot("18-screen-recording-still-pending\(suffix)")
+        check("recheck still declined stays blocked\(suffix)", rechecks == before + 1 && text("18-screen-recording-still-pending\(suffix)", contains: "Checked just now") && button("18-screen-recording-still-pending\(suffix)", "Continue")?["enabled"] as? Bool == false)
+        // A check that times out is not a confirmation.
+        consentAfterRecheck = ScreenCaptureConsent.Snapshot(state: .unknown, unconfirmed: true)
+        consent = consentAfterRecheck; setup.refresh(); pump(0.2)
+        shot("19-screen-capture-unconfirmed\(suffix)")
+        check("timed-out check is not success\(suffix)", text("19-screen-capture-unconfirmed\(suffix)", contains: "did not answer the screen capture check") && button("19-screen-capture-unconfirmed\(suffix)", "Continue")?["enabled"] as? Bool == false && !text("19-screen-capture-unconfirmed\(suffix)", contains: "Allowed\n"))
+        consentAfterRecheck = confirmed
+        press("Check Again"); pump(0.7)
+        shot("20-screen-recording-confirmed\(suffix)")
+        check("confirmed capture restores Continue\(suffix)", button("20-screen-recording-confirmed\(suffix)", "Continue")?["enabled"] as? Bool == true && (results["20-screen-recording-confirmed\(suffix)"] as? [String: Any])?["screenState"] as? String == "ok")
+        // A missing grant stays "Not allowed", never "confirmation pending".
+        consent = declined; set(ax: true, sr: false)
+        check("missing grant is not shown as pending confirmation\(suffix)", !(setup.readback()["items"] as? [[String: Any]] ?? []).contains { ($0["text"] as? String)?.contains("asking you to confirm") == true })
+        consent = confirmed; set(ax: true, sr: true)
         setup.window?.close(); pump(0.2)
     }
 

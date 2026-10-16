@@ -805,7 +805,16 @@ final class Worker {
             return ["stopping":true]
         case "permissions":
             let cursor = CGEvent(source: nil)?.location ?? .zero
-            return ["accessibility": AXIsProcessTrusted(), "screenRecording": CGPreflightScreenCaptureAccess(), "platform": "macOS", "runtime": "independent-swift", "bundlePath":Bundle.main.bundlePath,"buildId":WorkerMain.buildID, "pid": Int(getpid()), "hardwarePointer": ["x": cursor.x, "y": cursor.y], "frontmostPid": Int(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0), "modifierFlags": Int(CGEventSource.flagsState(.combinedSessionState).rawValue & 0x1e0000), "secondsSinceUserPointerMove": CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .mouseMoved)]
+            // A plain read never touches ScreenCaptureKit; recheckScreenCapture asks it once, bounded.
+            // screenRecording stays the raw stored grant; screenRecordingUsable needs a recorded success.
+            if input["recheckScreenCapture"] as? Bool == true {
+                var done = false
+                ScreenCaptureConsent.shared.recheck { _ in done = true }
+                let deadline = Date().addingTimeInterval(5)
+                while !done, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
+            }
+            let consent = ScreenCaptureConsent.shared
+            return ["accessibility": AXIsProcessTrusted(), "screenRecording": CGPreflightScreenCaptureAccess(), "screenCapture": consent.json, "screenRecordingUsable": CGPreflightScreenCaptureAccess() && consent.state == .ok && !consent.checking, "platform": "macOS", "runtime": "independent-swift", "bundlePath":Bundle.main.bundlePath,"buildId":WorkerMain.buildID, "pid": Int(getpid()), "hardwarePointer": ["x": cursor.x, "y": cursor.y], "frontmostPid": Int(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0), "modifierFlags": Int(CGEventSource.flagsState(.combinedSessionState).rawValue & 0x1e0000), "secondsSinceUserPointerMove": CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .mouseMoved)]
         case "list_apps":
             let running = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
             var result = running.map(appJSON)
@@ -828,7 +837,7 @@ final class Worker {
         case "turn_ended": endSession(); return ["ok": true]
         case "request_permissions":
             PermissionSetup.shared.show()
-            return ["accessibility": AXIsProcessTrusted(), "screenRecording": CGPreflightScreenCaptureAccess(), "setupWindowShown": true]
+            return ["accessibility": AXIsProcessTrusted(), "screenRecording": CGPreflightScreenCaptureAccess(), "screenCapture": ScreenCaptureConsent.shared.json, "setupWindowShown": true]
         case "activate_app":
             let app = try resolve(string(input, "app"))
             try feedback.begin(app: app.localizedName ?? "App", operation: "activating", session: sessionID, pid: app.processIdentifier)

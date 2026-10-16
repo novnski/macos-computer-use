@@ -30,6 +30,24 @@ Per-permission states:
   reopens, and no public API reads the switch itself. **Reopen App** quits and reopens Desktop Use
   Worker; it is disabled while computer use has active tasks.
 
+### Screen Recording confirmation
+
+macOS can keep the stored Screen Recording grant (`CGPreflightScreenCaptureAccess` stays true) while it
+asks the user to confirm again ("…requesting to bypass the system private window picker…"). Until the
+user answers, ScreenCaptureKit refuses capture with `userDeclined`; listing shareable content still
+succeeds, so only a real capture shows the refusal.
+
+- Every real capture (window stream for the sharing indicator, screenshot) records ScreenCaptureKit's
+  answer. A refusal fails the call with `screen_recording_consent_required` and guidance for the agent.
+- Setup reads that recorded answer every second without calling ScreenCaptureKit. When the window
+  opens it runs one check (a 2×2-pixel display screenshot, discarded, no audio, no stream) unless a
+  confirmation happened in the last minute or a refusal is already known. A known refusal is retried
+  only by **Check Again** or by a real capture.
+- While that check is out the row shows "Checking with macOS…" and Done/Continue stay off. A refusal
+  shows "macOS is asking you to confirm. Choose Allow in its Screen Recording prompt, then check again"
+  with **Check Again** and **Open Settings**. A check that times out or fails for another reason says
+  macOS did not answer; it never counts as confirmation. Setup never answers the macOS prompt.
+
 Chrome states, from the most specific cause: checking, Google Chrome not installed, bridge not installed
 (`bun run install:browser`), Chrome not open, not connected (load the extension), connected, and
 disconnected after having been connected. Background checks run every two seconds without disabling
@@ -58,6 +76,12 @@ The menu-bar item appears while computer use is active or paused.
 `desktop_feedback` (`feedback` on the native socket) returns `targets`, `stoppedTargets` and the live
 `menu` for verification.
 
+`desktop_permissions` (`permissions`) keeps `screenRecording` as the raw stored grant and adds
+`screenCapture` (`state`: `unknown`, `ok` or `declined`; `lastOutcome`: `ok`, `declined`, `timeout` or
+`error`; `checking`, `checkedAt`, `declinedSince`, `detail`) and `screenRecordingUsable`, which is true
+only when the grant is present and the last recorded capture or check succeeded. A plain read never calls
+ScreenCaptureKit; `{"recheckScreenCapture": true}` on the native socket runs the bounded check first.
+
 ## Chrome page
 
 The extension popup and options page show one specific state from the background connection: checking,
@@ -73,6 +97,8 @@ same way.
 bun e2e/setup-ui.ts preview   # PREVIEW: injected states in the shipped classes, light and dark
 bun e2e/setup-ui.ts live      # LIVE: signed build on its own socket, real grants, Accessibility presses
 bun e2e/setup-ui.ts chrome    # stubbed page states, then a real extension and native host in Chrome for Testing
+bun e2e/setup-ui.ts consent   # LIVE: current ScreenCaptureKit answer on a separate build (add --installed
+                              # to read the installed worker without restarting it)
 ```
 
 Results and screenshots are written to `artifacts/setup-ui-<mode>-<time>/`. Preview images carry a

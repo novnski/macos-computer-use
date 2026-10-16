@@ -44,6 +44,11 @@ struct SetupEnvironment {
     var accessibility: () -> Bool = { AXIsProcessTrusted() }
     var screenRecording: () -> Bool = { CGPreflightScreenCaptureAccess() }
     var chrome: () async -> ChromeStatus = { await PermissionSetup.probeChrome() }
+    /// What ScreenCaptureKit last answered; reading it never calls ScreenCaptureKit.
+    var screenCapture: () -> ScreenCaptureConsent.Snapshot = { ScreenCaptureConsent.shared.snapshot }
+    /// One bounded ScreenCaptureKit query, run only when the window opens (and no refusal is known)
+    /// or when the user asks.
+    var recheckScreenCapture: (@escaping (ScreenCaptureConsent.Snapshot) -> Void) -> Void = { ScreenCaptureConsent.shared.recheck(completion: $0) }
     var previewLabel: String?
 }
 
@@ -127,6 +132,7 @@ private final class StatusRow: NSView {
         action.title = title ?? ""
         action.keyEquivalent = ""
         action.bezelColor = primary ? .controlAccentColor : nil
+        action.isEnabled = true
         layoutText()
     }
 }
@@ -145,6 +151,10 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
     private var history: [Page] = []
     private var granted = [false, false]
     private var lastGranted: [Bool]?
+    private var consent = ScreenCaptureConsent.Snapshot(state: .unknown, unconfirmed: false)
+    private var rechecking = false
+    private var recheckedAt: Date?
+    private var probedAt: Date?
     private(set) var chrome: ChromeStatus = .checking
     private var wasConnected = false
     private var chromeCheckedAt: Date?
@@ -192,7 +202,20 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
         get { UserDefaults.standard.bool(forKey: "setupChromeSkipped") }
         set { UserDefaults.standard.set(newValue, forKey: "setupChromeSkipped") }
     }
-    private var ready: Bool { granted[0] && granted[1] }
+    /// Screen Recording as the user experiences it. The stored grant alone is not enough: macOS can
+    /// hold ScreenCaptureKit behind a pending confirmation, and an unanswered check proves nothing.
+    enum ScreenState: String { case missing, checking, declined, unconfirmed, ok }
+    private var screen: ScreenState {
+        if !granted[1] { return .missing }
+        if consent.state == .declined { return .declined }
+        if rechecking && consent.state != .ok { return .checking }
+        if consent.unconfirmed { return .unconfirmed }
+        return .ok
+    }
+    private var confirmationPending: Bool { screen == .declined || screen == .unconfirmed }
+    /// Known not ready: leaves the summary and keeps Continue/Done off.
+    private var blocked: Bool { !granted[0] || [.missing, .declined, .unconfirmed].contains(screen) }
+    private var ready: Bool { !blocked && screen != .checking }
     private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { show(); return true }
@@ -202,11 +225,16 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
         if window == nil { build() }
         granted = [environment.accessibility(), environment.screenRecording()]
         lastGranted = granted
+        consent = environment.screenCapture()
         if opening {
             notice = nil; rowErrors = [:]; history = []; revoked = []
             if case .connected = chrome {} else { chrome = .checking }
             // Chrome is optional and checked asynchronously; the summary shows its live state.
-            page = ready ? .ready : .permissions
+            // One ScreenCaptureKit check per opening (skipped within a minute of a confirmation), never
+            // from the poll, and none when a refusal is already known: only Check Again or real capture retries.
+            let confirmedRecently = consent.state == .ok && probedAt.map { Date().timeIntervalSince($0) < 60 } == true
+            if granted[1], consent.state != .declined, !confirmedRecently { probedAt = Date(); recheckScreenCapture(requested: false) }
+            page = blocked ? .permissions : .ready
         }
         render(animated: false)
         window?.makeKeyAndOrderFront(nil)
@@ -446,7 +474,22 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
             let name = names[index]
             row.secondary.isHidden = true
             let unanswered = returnedWithoutGrant.contains(index) || pending[index] != nil && !waiting(index)
-            if granted[index] {
+            if index == 1 && screen == .checking {
+                row.set(.waiting, "Checking with macOS…")
+                row.button(nil)
+            } else if index == 1 && confirmationPending {
+                // CGPreflight says granted, yet ScreenCaptureKit refused or did not answer.
+                let checked = recheckedAt.map { Date().timeIntervalSince($0) < 4 } == true ? " Checked just now." : ""
+                if rechecking { row.set(.waiting, "Checking with macOS…") }
+                else if screen == .declined { row.set(.warning, "macOS is asking you to confirm. Choose Allow in its Screen Recording prompt, then check again.\(checked)") }
+                else { row.set(.warning, "Allowed in System Settings, but macOS did not answer the screen capture check.\(checked)") }
+                row.button("Check Again", primary: true)
+                row.action.isEnabled = !rechecking
+                row.secondary.isHidden = false
+                row.secondary.title = "Open Settings"
+                row.secondary.isEnabled = true
+                row.secondary.toolTip = "Privacy & Security › Screen & System Audio Recording"
+            } else if granted[index] {
                 row.set(.ok, "Allowed")
                 row.button(nil)
             } else if let error = rowErrors[index] {
@@ -473,6 +516,7 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
                 row.set(.neutral, "Not allowed")
                 row.button("Turn On…", primary: !granted[0] && index == 0 || granted[0] && index == 1)
             }
+            row.layoutText()
             row.action.setAccessibilityLabel("\(name): \(row.action.title)")
         }
         dragHelp.isHidden = ready
@@ -503,7 +547,9 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
     }
     private func renderSummary() {
         for index in 0..<2 {
-            summary[index].set(granted[index] ? .ok : .warning, granted[index] ? "Allowed" : "Turned off")
+            if index == 1 && screen == .checking { summary[index].set(.waiting, "Checking with macOS…") }
+            else if index == 1 && confirmationPending { summary[index].set(.warning, "Waiting for your confirmation") }
+            else { summary[index].set(granted[index] ? .ok : .warning, granted[index] ? "Allowed" : "Turned off") }
             summary[index].button(nil)
         }
     }
@@ -519,7 +565,12 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
             primary.isEnabled = ready
             if !ready {
                 footerHint.isHidden = false
-                footerHint.stringValue = granted[0] || granted[1] ? "Turn on \(granted[0] ? names[1] : names[0]) to continue" : "Turn on both to continue"
+                var missing: [String] = []
+                if !granted[0] { missing.append("turn on Accessibility") }
+                if !granted[1] { missing.append("turn on Screen Recording") } else if confirmationPending { missing.append("confirm Screen Recording") }
+                if missing.isEmpty && screen == .checking { missing.append("wait for the Screen Recording check") }
+                let hint = !granted[0] && !granted[1] ? "turn on both" : missing.joined(separator: " and ")
+                footerHint.stringValue = hint.prefix(1).uppercased() + hint.dropFirst() + " to continue"
             }
         case .chrome:
             leading.title = "Back"
@@ -536,6 +587,9 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
             leading.title = "Back"
             leading.isHidden = history.isEmpty
             primary.title = "Done"
+            // Never a transient "ready" while the opening check is still out.
+            primary.isEnabled = ready
+            if screen == .checking { footerHint.isHidden = false; footerHint.stringValue = "Checking Screen Recording with macOS…" }
         }
         primary.setAccessibilityLabel(primary.title)
     }
@@ -556,8 +610,27 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
         }
     }
     @objc private func goToChrome() { show(page: .chrome) }
-    @objc private func rowAction(_ sender: NSButton) { request(sender.tag, source: sender) }
-    @objc private func rowSecondary(_ sender: NSButton) { if sender.tag == 1 { relaunch() } }
+    @objc private func rowAction(_ sender: NSButton) {
+        if sender.tag == 1 && granted[1] && confirmationPending { recheckScreenCapture(requested: true) } else { request(sender.tag, source: sender) }
+    }
+    @objc private func rowSecondary(_ sender: NSButton) {
+        guard sender.tag == 1 else { return }
+        if sender.title == "Open Settings" { if !preview, let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchors[1])") { NSWorkspace.shared.open(url) } }
+        else { relaunch() }
+    }
+    /// Asks ScreenCaptureKit once (bounded) whether capture is allowed now. It never answers or
+    /// bypasses the macOS prompt; the result comes only from ScreenCaptureKit's own reply.
+    private func recheckScreenCapture(requested: Bool) {
+        guard !rechecking else { return }
+        rechecking = true
+        if requested { render(animated: true) }
+        environment.recheckScreenCapture { [weak self] _ in
+            guard let self = self else { return }
+            self.rechecking = false
+            if requested { self.recheckedAt = Date() }
+            self.refresh()
+        }
+    }
     /// Shows the native prompt and the matching Privacy pane. This never counts as a grant: the row
     /// changes only when the live check returns true.
     func request(_ index: Int, source: NSView?) {
@@ -639,7 +712,14 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
             }
         }
         granted = now
-        if !ready && page != .permissions { history = []; page = .permissions }
+        let consentNow = environment.screenCapture()
+        if consentNow != consent {
+            if consentNow.state == .declined && consent.state != .declined && granted[1] { notice = ("macOS is asking to confirm Screen Recording for Desktop Use Worker. Answer its prompt to keep using Desktop Use.", .warning) }
+            else if consent.state == .declined && consentNow.state == .ok { notice = ("Screen Recording works again.", .ok) }
+            else if consent.unconfirmed && consentNow.state == .ok { notice = ("macOS confirmed Screen Recording.", .ok) }
+            consent = consentNow
+        }
+        if blocked && page != .permissions { history = []; page = .permissions }
         lastGranted = now
         render(animated: true)
         if let permission = accessoryPermission, granted[permission] { returnToSetup() }
@@ -793,7 +873,7 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
         }
         var items: [[String: Any]] = []
         if let root = window?.contentView { walk(root, &items) }
-        return ["page": page.rawValue, "accessibility": granted[0], "screenRecording": granted[1], "chrome": String(describing: chrome), "windowVisible": window?.isVisible == true, "helperVisible": accessory?.isVisible == true, "items": items]
+        return ["page": page.rawValue, "accessibility": granted[0], "screenRecording": granted[1], "screenCapture": consent.state.rawValue, "screenState": screen.rawValue, "chrome": String(describing: chrome), "windowVisible": window?.isVisible == true, "helperVisible": accessory?.isVisible == true, "items": items]
     }
     /// Preview-only: the user came back from Settings without a grant.
     func previewMarkReturned(_ index: Int) { pending[index] = nil; returnedWithoutGrant.insert(index); render(animated: false) }

@@ -69,6 +69,7 @@ async function preview() {
     "ApplicationServices",
     "native/Permissions.swift",
     "native/Feedback.swift",
+    "native/Capture.swift",
     "e2e/SetupPreview.swift",
     "-o",
     `${bundle}/MacOS/setup-preview`,
@@ -223,7 +224,8 @@ async function waitFor<T>(
   return value;
 }
 
-async function live() {
+/** A signed build of the current native sources plus the fixture and AX helper. */
+async function buildLive() {
   const directory = resolve(root, "build/claude-ui/live");
   const app = resolve(directory, "Desktop Use Worker.app");
   const contents = resolve(app, "Contents");
@@ -303,12 +305,20 @@ async function live() {
     resolve(fixture, "MacOS/desktop-use-fixture"),
   ]);
   step("built signed worker, fixture and AX helper", { app });
-
+  return { directory, app };
+}
+/** Starts the build on its own daemon socket, so the installed worker is never restarted. */
+async function startLive(directory: string, app: string) {
   const socket = resolve(directory, "control.sock");
   await rm(socket, { force: true });
   await run(["open", "-n", "-g", app, "--args", "--daemon", socket]);
   for (let i = 0; i < 50 && !existsSync(socket); i++) await sleep(100);
-  const control = await Session.open(socket);
+  return { socket, control: await Session.open(socket) };
+}
+
+async function live() {
+  const { directory, app } = await buildLive();
+  const { socket, control } = await startLive(directory, app);
   const sessions: Session[] = [control];
   let workerPid = 0;
   let fixturePid = 0;
@@ -1078,7 +1088,241 @@ async function chromePage() {
   assert.equal(failed.length, 0);
 }
 
+/**
+ * LIVE record of Screen Recording consent as ScreenCaptureKit reports it now. It never answers the
+ * macOS prompt. It reads status, asks ScreenCaptureKit once on request, opens setup, presses Check
+ * Again once when capture is refused, and takes one real fixture screenshot, then checks that setup,
+ * metadata and errors agree with that answer. `--installed` targets the installed worker's socket
+ * without building, restarting or stopping it.
+ */
+async function consentLive() {
+  const installed = process.argv.includes("--installed");
+  const directory = resolve(root, "build/claude-ui/live");
+  let socket = resolve(
+    homedir(),
+    "Library/Caches/desktop-use-mcp/control.sock",
+  );
+  let control: Session;
+  if (installed) {
+    await run([
+      "xcrun",
+      "swiftc",
+      "-O",
+      "-framework",
+      "AppKit",
+      "e2e/SetupAX.swift",
+      "-o",
+      resolve(root, "build/claude-ui/SetupAX"),
+    ]);
+    control = await Session.open(socket);
+  } else {
+    const built = await buildLive();
+    ({ socket, control } = await startLive(built.directory, built.app));
+  }
+  const failures: string[] = [];
+  let workerPid = 0;
+  let fixturePid = 0;
+  type Capture = {
+    state: string;
+    lastOutcome?: string;
+    checkedAt?: string;
+    checking: boolean;
+  };
+  try {
+    const plain = await control.ok("permissions");
+    workerPid = Number(plain.pid);
+    const again = await control.ok("permissions");
+    assert.deepEqual(
+      again.screenCapture,
+      plain.screenCapture,
+      "a plain status read never queries ScreenCaptureKit",
+    );
+    const plainCapture = plain.screenCapture as Capture;
+    assert.equal(
+      plain.screenRecordingUsable,
+      plain.screenRecording === true &&
+        plainCapture.state === "ok" &&
+        !plainCapture.checking,
+      "usable needs a recorded success",
+    );
+    step("plain permissions read", {
+      buildId: plain.buildId,
+      pid: workerPid,
+      screenRecording: plain.screenRecording,
+      screenCapture: plainCapture,
+      screenRecordingUsable: plain.screenRecordingUsable,
+    });
+    const checked = await control.ok("permissions", {
+      recheckScreenCapture: true,
+    });
+    const capture = checked.screenCapture as Capture;
+    step("explicit bounded recheck", {
+      screenRecording: checked.screenRecording,
+      screenCapture: capture,
+      screenRecordingUsable: checked.screenRecordingUsable,
+    });
+    assert.ok(["ok", "declined", "unknown"].includes(capture.state));
+    assert.equal(
+      checked.screenRecordingUsable,
+      checked.screenRecording === true && capture.state === "ok",
+      "usable only after a successful check",
+    );
+    if (capture.state === "unknown")
+      assert.ok(
+        ["timeout", "error"].includes(capture.lastOutcome ?? ""),
+        "unknown after a check names its outcome",
+      );
+    await control.ok("request_permissions");
+    await waitFor(
+      () => ax("dump", String(workerPid)),
+      (value) => texts(value).some((item) => item.text === "Accessibility"),
+    );
+    await sleep(capture.state === "declined" ? 400 : 1500);
+    const items = texts(await ax("dump", String(workerPid)));
+    await windowShot(workerPid, "Set up Desktop Use", "consent-01-setup");
+    const instruction = items.some((item) =>
+      item.text?.startsWith("macOS is asking you to confirm"),
+    );
+    const finish = items.find(
+      (item) => item.button === "Continue" || item.button === "Done",
+    );
+    if (capture.state === "declined") {
+      assert.ok(instruction, "declined capture shows the instruction");
+      assert.equal(
+        finish?.enabled,
+        false,
+        "Continue/Done stay off while macOS waits",
+      );
+      const afterOpen = await control.ok("permissions");
+      assert.equal(
+        (afterOpen.screenCapture as Capture).checkedAt,
+        capture.checkedAt,
+        "opening setup did not retry the known refusal",
+      );
+      assert.equal(
+        (await ax("press", String(workerPid), "Check Again")).ok,
+        true,
+      );
+      const rechecked = await waitFor(
+        () => control.ok("permissions"),
+        (state) =>
+          !(state.screenCapture as Capture).checking &&
+          (state.screenCapture as Capture).checkedAt !== capture.checkedAt,
+        8000,
+      );
+      await sleep(300);
+      await windowShot(
+        workerPid,
+        "Set up Desktop Use",
+        "consent-02-after-check-again",
+      );
+      step("setup shows pending confirmation; Check Again asked once", {
+        items: texts(await ax("dump", String(workerPid))),
+        screenCapture: rechecked.screenCapture,
+        screenRecordingUsable: rechecked.screenRecordingUsable,
+      });
+    } else if (capture.state === "ok") {
+      assert.ok(!instruction);
+      assert.equal(finish?.enabled, true, "a confirmed capture allows Done");
+      step("setup shows a confirmed capture", { items });
+    } else {
+      assert.equal(
+        finish?.enabled,
+        false,
+        "an unanswered check does not allow Done",
+      );
+      step("setup shows an unanswered check", { items });
+    }
+    // One real capture of the fixture: a refusal must come back as the stable code.
+    await run([
+      "open",
+      "-n",
+      "-g",
+      resolve(directory, "Desktop Use Fixture.app"),
+    ]);
+    await sleep(1500);
+    fixturePid = Number(
+      (
+        await run(["pgrep", "-f", `${directory}/Desktop Use Fixture.app`], {
+          allowFailure: true,
+        })
+      ).out.split("\n")[0],
+    );
+    const session = await Session.open(socket);
+    const observed = await session.request("observe", {
+      app: String(fixturePid),
+      depth: 2,
+      limit: 5,
+    });
+    const windowId = (
+      observed.result?.windows as { windowId: number }[] | undefined
+    )?.[0]?.windowId;
+    const shot = await session.request("screenshot", {
+      app: String(fixturePid),
+      windowId,
+    });
+    const after = await control.ok("permissions");
+    await session.request("turn_ended").catch(() => {});
+    session.close();
+    if (capture.state === "declined")
+      assert.equal(
+        shot.error?.code,
+        "screen_recording_consent_required",
+        JSON.stringify(shot.error),
+      );
+    if (shot.ok)
+      assert.equal(
+        (after.screenCapture as Capture).state,
+        "ok",
+        "a real capture records success",
+      );
+    step("real fixture screenshot", {
+      ok: shot.ok,
+      error: shot.error,
+      screenCapture: after.screenCapture,
+      screenRecordingUsable: after.screenRecordingUsable,
+    });
+    assert.equal((await ax("close", String(workerPid))).ok, true);
+  } catch (error) {
+    failures.push(String(error instanceof Error ? error.stack : error));
+  } finally {
+    if (fixturePid) process.kill(fixturePid, "SIGTERM");
+    if (!installed) {
+      await control.request("shutdown_if_idle").catch(() => {});
+      await sleep(800);
+      try {
+        process.kill(workerPid, 0);
+        process.kill(workerPid, "SIGTERM");
+      } catch {}
+    }
+    control.close();
+  }
+  const result = {
+    mode: "consent",
+    target: installed ? "installed worker" : "separate build",
+    label:
+      "LIVE — current ScreenCaptureKit consent; the macOS prompt is never answered by this test",
+    outcome: failures.length ? "failed" : "passed",
+    failures,
+    steps,
+  };
+  await writeFile(
+    resolve(artifacts, "result.json"),
+    JSON.stringify(result, null, 2),
+  );
+  console.log(
+    JSON.stringify({
+      mode: "consent",
+      outcome: result.outcome,
+      failures,
+      artifacts,
+    }),
+  );
+  assert.equal(failures.length, 0);
+}
+
 if (mode === "preview") await preview();
+else if (mode === "consent") await consentLive();
 else if (mode === "live") await live();
 else if (mode === "chrome") await chromePage();
 else throw new Error(`Unknown mode ${mode}`);

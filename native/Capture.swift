@@ -16,6 +16,86 @@ final class ImageResult: @unchecked Sendable {
     func get() -> Result<Data, Error>? { lock.lock(); defer { lock.unlock() }; return stored }
 }
 
+/// What ScreenCaptureKit itself last answered. CGPreflightScreenCaptureAccess() reads the stored grant,
+/// which stays true while macOS shows its periodic confirmation ("…requesting to bypass the system
+/// private window picker…"); until the user answers it ScreenCaptureKit refuses with userDeclined.
+/// Only real capture calls and explicit rechecks update this; nothing polls ScreenCaptureKit.
+final class ScreenCaptureConsent {
+    static let shared = ScreenCaptureConsent()
+    enum State: String { case unknown, ok, declined }
+    struct Snapshot: Equatable {
+        var state: State
+        /// The last check ended without an answer (timeout or an unrelated error): not a confirmation.
+        var unconfirmed: Bool
+    }
+    private(set) var state: State = .unknown
+    /// "ok", "declined", "timeout" or "error" for the most recent capture call or check.
+    private(set) var lastOutcome: String?
+    private(set) var declinedSince: Date?
+    private(set) var checkedAt: Date?
+    private(set) var detail: String?
+    private(set) var checking = false
+    private var waiting: [(Snapshot) -> Void] = []
+    var snapshot: Snapshot { Snapshot(state: state, unconfirmed: state != .ok && (lastOutcome == "timeout" || lastOutcome == "error")) }
+    static func isDeclined(_ error: Error) -> Bool {
+        let error = error as NSError
+        return error.domain == SCStreamErrorDomain && error.code == SCStreamError.Code.userDeclined.rawValue
+    }
+    static let failure = Failure(code: "screen_recording_consent_required", message: "macOS is asking the user to confirm Screen Recording for Desktop Use Worker (\"bypass the system private window picker\"). Ask the user to answer that prompt or check System Settings > Privacy & Security > Screen & System Audio Recording; do not retry capture until they have.")
+    /// Records a ScreenCaptureKit outcome (nil = success) on the main thread. Other errors (window
+    /// gone, encoding) say nothing about consent and do not change the state.
+    func record(_ error: Error?) {
+        checkedAt = Date()
+        guard let error = error else { state = .ok; lastOutcome = "ok"; declinedSince = nil; detail = nil; return }
+        guard ScreenCaptureConsent.isDeclined(error) else { lastOutcome = "error"; detail = (error as NSError).localizedDescription; return }
+        if state != .declined { declinedSince = Date() }
+        state = .declined; lastOutcome = "declined"; detail = (error as NSError).localizedDescription
+    }
+    /// One bounded check through the call macOS actually gates: listing shareable content still
+    /// succeeds while the confirmation is pending, so this takes a single 2×2-pixel screenshot of the
+    /// main display and discards it. Never a stream. Concurrent requests share the running check.
+    /// A timeout leaves the state unchanged and is reported as "timeout", never as success. Completion
+    /// runs through the main run loop, so callers that wait by spinning it are answered.
+    func recheck(timeout: TimeInterval = 4, completion: @escaping (Snapshot) -> Void) {
+        guard CGPreflightScreenCaptureAccess() else { completion(snapshot); return }
+        waiting.append(completion)
+        if checking { return }
+        checking = true
+        var finished = false
+        let finish: (Error?, Bool) -> Void = { [weak self] error, timedOut in
+            guard let self = self, !finished else { return }
+            finished = true
+            if timedOut { self.checkedAt = Date(); self.lastOutcome = "timeout" } else { self.record(error) }
+            self.checking = false
+            let callbacks = self.waiting; self.waiting = []
+            for callback in callbacks { callback(self.snapshot) }
+        }
+        let onMain: (@escaping () -> Void) -> Void = { body in RunLoop.main.perform(inModes: [.common], block: body); CFRunLoopWakeUp(CFRunLoopGetMain()) }
+        Task.detached {
+            do {
+                let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+                guard let display = content.displays.first else { throw Failure(code: "no_display", message: "No display is available to ScreenCaptureKit") }
+                let configuration = SCStreamConfiguration()
+                configuration.width = 2; configuration.height = 2; configuration.showsCursor = false; configuration.capturesAudio = false
+                _ = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: display, excludingWindows: []), configuration: configuration)
+                onMain { finish(nil, false) }
+            }
+            catch { onMain { finish(error, false) } }
+        }
+        let timer = Timer(timeInterval: timeout, repeats: false) { _ in finish(nil, true) }
+        RunLoop.main.add(timer, forMode: .common)
+    }
+    var json: [String: Any] {
+        var row: [String: Any] = ["state": state.rawValue, "checking": checking, "unconfirmed": snapshot.unconfirmed]
+        let format = ISO8601DateFormatter()
+        if let outcome = lastOutcome { row["lastOutcome"] = outcome }
+        if let since = declinedSince { row["declinedSince"] = format.string(from: since) }
+        if let checked = checkedAt { row["checkedAt"] = format.string(from: checked) }
+        if let detail = detail { row["detail"] = detail }
+        return row
+    }
+}
+
 final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     var stream: SCStream?
     var onStop: ((Bool) -> Void)?
@@ -66,7 +146,8 @@ final class CaptureManager {
         let deadline = Date().addingTimeInterval(12)
         while result.get() == nil, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
         guard let completed = result.get() else { task.cancel(); try fail("capture_timeout", "ScreenCaptureKit did not start within 12 seconds") }
-        sessions[windowId] = try completed.get()
+        do { sessions[windowId] = try completed.get(); ScreenCaptureConsent.shared.record(nil) }
+        catch { ScreenCaptureConsent.shared.record(error); if ScreenCaptureConsent.isDeclined(error) { throw ScreenCaptureConsent.failure }; throw error }
     }
     /// Captures the window's current pixels at its current size. The long-lived stream only keeps the
     /// macOS sharing indicator up for the task; its cached frame can predate the last action and keeps
@@ -93,7 +174,8 @@ final class CaptureManager {
         let deadline = Date().addingTimeInterval(8)
         while result.get() == nil, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
         guard let completed = result.get() else { task.cancel(); try fail("capture_timeout", "ScreenCaptureKit did not return the window image within 8 seconds") }
-        return try completed.get()
+        do { let png = try completed.get(); ScreenCaptureConsent.shared.record(nil); return png }
+        catch { ScreenCaptureConsent.shared.record(error); if ScreenCaptureConsent.isDeclined(error) { throw ScreenCaptureConsent.failure }; throw error }
     }
     func stopAll() {
         stop(windowIds: Set(sessions.keys))
