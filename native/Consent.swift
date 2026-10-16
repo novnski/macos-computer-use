@@ -146,7 +146,7 @@ final class Consent: NSObject {
         case "agent_desk":
             return ["move", "release"].contains(input["action"] as? String ?? "status") ? running("app") : nil
         case "shortcut_run": return StructuredConsent.shortcutTarget(input)
-        case "script_run": return running("app").map(StructuredConsent.scriptingTarget)
+        case "script_run": return StructuredConsent.scriptTarget(worker, input)
         default:
             return running("app")
         }

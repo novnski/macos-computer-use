@@ -133,13 +133,25 @@ enum StructuredActions {
     private static func recorded(_ worker: Worker, _ input: [String: Any], _ body: () throws -> [String: Any]) throws -> [String: Any] {
         let started = Date()
         let outcome = Result { try body() }
-        return try Waits.onMain { try ActivityRecorder.run(worker, input, started: started) { try outcome.get() } }
+        // The timeline names a shortcut run by the worker's own listing, also when the run failed.
+        var entry = input
+        entry["activityLabel"] = nil
+        if input["method"] as? String == "shortcut_run", let shortcut = try? ShortcutsCLI.resolve(input, refresh: false) {
+            entry["activityLabel"] = "Shortcuts: \(shortcut.name)"
+        }
+        return try Waits.onMain { try ActivityRecorder.run(worker, entry, started: started) { try outcome.get() } }
     }
 
     /// Consent for exactly the target the run uses, on the main thread right before it starts
     /// (the gate asked; this accepts only a grant or the gate's token, like `authorize` before dispatch).
     static func authorize(_ worker: Worker, _ input: [String: Any]) throws {
-        try Waits.onMain { try Consent.shared.authorize(worker, input) }
+        try Waits.onMain {
+            // Fail closed: a run whose consent target cannot be resolved here never starts.
+            guard let method = input["method"] as? String, Consent.shared.target(worker, method, input) != nil else {
+                throw Failure(code: "consent_required", message: "The run's consent target could not be resolved. Nothing ran; try again.", details: ["outcome": "none"])
+            }
+            try Consent.shared.authorize(worker, input)
+        }
     }
     /// Registers the target in the menu (so per-app Stop reaches the run) and refuses a paused
     /// worker or a target the user stopped for this session.
@@ -377,28 +389,34 @@ enum ShortcutsCLI {
 
     // MARK: Run
 
-    static func run(_ input: [String: Any], worker: Worker) throws -> [String: Any] {
-        let timeout = try StructuredActions.milliseconds(input, "timeoutMs", default: 30000, range: 1000...300_000)
-        let maxOutput = try StructuredActions.milliseconds(input, "maxOutputBytes", default: 65536, range: 1024...1_048_576)
-        // Input and output checks first: a bad request fails before the shortcut is resolved or asked about.
+    struct Request {
+        var timeout = 30000, maxOutput = 65536
+        var text: String?, jsonData: Data?, files: [String]?
+        var outputPath: URL?, outputType: String?
+    }
+    /// Input and output checks: a bad request fails before the shortcut is resolved or asked about.
+    static func validate(_ input: [String: Any]) throws -> Request {
+        var request = Request()
+        request.timeout = try StructuredActions.milliseconds(input, "timeoutMs", default: 30000, range: 1000...300_000)
+        request.maxOutput = try StructuredActions.milliseconds(input, "maxOutputBytes", default: 65536, range: 1024...1_048_576)
         let text = input["text"] as? String
         let json = input["json"]
         let files = input["files"] as? [String]
         let given = [text != nil, json != nil, files != nil].filter { $0 }.count
         guard given <= 1 else { try fail("invalid_input", "Pass at most one of text, json and files") }
         if let text = text, text.utf8.count > 1 << 20 { try fail("invalid_input", "text is limited to 1 MB") }
-        var jsonData: Data?
+        request.text = text
         if let json = json {
             if let string = json as? String {
                 guard let data = string.data(using: .utf8), data.count <= 1 << 20, (try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])) != nil else {
                     try fail("invalid_input", "json must be valid JSON text of at most 1 MB")
                 }
-                jsonData = data
+                request.jsonData = data
             } else {
                 guard JSONSerialization.isValidJSONObject(["value": json]), let data = try? JSONSerialization.data(withJSONObject: json, options: [.fragmentsAllowed]), data.count <= 1 << 20 else {
                     try fail("invalid_input", "json must be a JSON value of at most 1 MB")
                 }
-                jsonData = data
+                request.jsonData = data
             }
         }
         if let files = files {
@@ -409,8 +427,8 @@ enum ShortcutsCLI {
                     try fail("invalid_input", "Every file must be an absolute path to an existing regular file: \(file)")
                 }
             }
+            request.files = files
         }
-        var outputPath: URL?
         if let path = input["outputPath"] as? String {
             let url = URL(fileURLWithPath: path).standardizedFileURL
             var directory: ObjCBool = false
@@ -418,12 +436,22 @@ enum ShortcutsCLI {
                   FileManager.default.fileExists(atPath: url.deletingLastPathComponent().path, isDirectory: &directory), directory.boolValue else {
                 try fail("invalid_input", "outputPath must be an absolute path that does not exist yet, in an existing folder")
             }
-            outputPath = url
+            request.outputPath = url
         }
-        let outputType = input["outputType"] as? String
-        if let outputType = outputType, outputType.isEmpty || outputType.count > 200 || outputType.contains(where: { $0.isWhitespace }) {
-            try fail("invalid_input", "outputType must be a Uniform Type Identifier such as public.plain-text")
+        if let outputType = input["outputType"] as? String {
+            if outputType.isEmpty || outputType.count > 200 || outputType.contains(where: { $0.isWhitespace }) {
+                try fail("invalid_input", "outputType must be a Uniform Type Identifier such as public.plain-text")
+            }
+            request.outputType = outputType
         }
+        return request
+    }
+
+    static func run(_ input: [String: Any], worker: Worker) throws -> [String: Any] {
+        let request = try validate(input)
+        let timeout = request.timeout, maxOutput = request.maxOutput
+        let text = request.text, jsonData = request.jsonData, files = request.files
+        let outputPath = request.outputPath, outputType = request.outputType
 
         let shortcut = try resolve(input, refresh: true)
         try StructuredActions.authorize(worker, input)

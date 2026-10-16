@@ -87,6 +87,7 @@ final class Run {
         var payload = body
         payload["grants"] = grants
         payload["runnerBundleId"] = Bundle.main.bundleIdentifier ?? NSNull()
+        payload["runnerPath"] = Bundle.main.bundlePath
         payload["automation"] = ["status": automation, "prompted": prompted, "target": targetName]
         payload["events"] = ["delivered": delivered, "refused": refused, "addressTypes": addressTypes.sorted()]
         if !logs.isEmpty { payload["logs"] = ["lines": logs, "truncated": logsTruncated] }

@@ -1,6 +1,8 @@
 import AppKit
+import CryptoKit
 import Darwin
 import Foundation
+import Security
 
 /// The app a script may address, read on the main thread when the request starts.
 struct ScriptTarget {
@@ -247,6 +249,8 @@ enum ScriptCheck {
             index += 1
         }
 
+        // Refused names first, so a refused construct is reported as such even next to a target.
+        if let denied = tokens.first(where: { $0.kind == .identifier && deniedIdentifiers.contains($0.text) }) { throw construct(denied.text, denied.offset) }
         var brackets: [String] = []
         for (position, token) in tokens.enumerated() {
             let previous = position > 0 ? tokens[position - 1] : nil
@@ -299,10 +303,54 @@ enum ScriptCheck {
 /// AppleScript/JXA in the Scripts helper (docs/features/structured-actions.md, items 14-26).
 enum ScriptRuns {
     static let helperName = "macOS Computer Use Scripts.app"
-    static var helperURL: URL { Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/\(helperName)") }
+    static var embeddedHelperURL: URL { Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/\(helperName)") }
+    private static let helperLock = NSLock()
+    private static let helperFiles = ["Contents/Info.plist", "Contents/MacOS/macos-computer-use-scripts", "Contents/_CodeSignature/CodeResources"]
+
+    /// The helper the worker launches. macOS attributes Screen Recording to the containing app for
+    /// an app nested in another app's bundle: the helper inside the worker bundle reports the
+    /// worker's grant, while the same signed bundle anywhere else reports none (measured on macOS
+    /// 27.0; Accessibility is not attributed that way). Scripts therefore run from a copy outside
+    /// the worker bundle, kept identical to the embedded one and checked for a valid signature.
+    static func preparedHelper() throws -> URL {
+        let embedded = embeddedHelperURL
+        guard FileManager.default.fileExists(atPath: embedded.appendingPathComponent("Contents/Info.plist").path) else {
+            throw Failure(code: "script_runner_failed", message: "The Scripts helper is missing from this worker build (\(embedded.path)). Nothing ran.", details: ["outcome": "none"])
+        }
+        let key = SHA256.hash(data: Data(Bundle.main.bundleURL.standardizedFileURL.path.utf8)).prefix(6).map { String(format: "%02x", $0) }.joined()
+        let base = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/macos-computer-use/scripts-helper/\(key)")
+        let copy = base.appendingPathComponent(helperName)
+        helperLock.lock()
+        defer { helperLock.unlock() }
+        if !identical(embedded, copy) {
+            do {
+                try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                let incoming = base.appendingPathComponent("incoming-\(UUID().uuidString).app")
+                try FileManager.default.copyItem(at: embedded, to: incoming)
+                try? FileManager.default.removeItem(at: copy)
+                try FileManager.default.moveItem(at: incoming, to: copy)
+            } catch {
+                throw Failure(code: "script_runner_failed", message: "Could not prepare the Scripts helper outside the worker bundle: \(error.localizedDescription). Nothing ran.", details: ["outcome": "none"])
+            }
+        }
+        var code: SecStaticCode?
+        guard identical(embedded, copy), SecStaticCodeCreateWithPath(copy as CFURL, [], &code) == errSecSuccess, let code = code,
+              SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSCheckAllArchitectures), nil) == errSecSuccess else {
+            throw Failure(code: "script_runner_failed", message: "The Scripts helper copy at \(copy.path) is not an intact signed copy of the embedded helper. Nothing ran.", details: ["outcome": "none"])
+        }
+        return copy
+    }
+    private static func identical(_ a: URL, _ b: URL) -> Bool {
+        helperFiles.allSatisfy { file in
+            guard let x = StructuredActions.sha256(a.appendingPathComponent(file)), let y = StructuredActions.sha256(b.appendingPathComponent(file)) else { return false }
+            return x == y
+        }
+    }
     static let languages = ["applescript": "AppleScript", "javascript": "JavaScript"]
 
-    static func run(_ input: [String: Any], worker: Worker) throws -> [String: Any] {
+    struct Request { let language: String, languageName: String, source: String, timeout: Int, maxOutput: Int, allowPrompt: Bool }
+    /// Input checks and the static check: a bad or refused script fails before any prompt.
+    static func validate(_ input: [String: Any], _ target: ScriptTarget) throws -> Request {
         let language = (input["language"] as? String) ?? "applescript"
         guard let languageName = languages[language] else { try fail("invalid_input", "language must be applescript or javascript") }
         guard let source = input["script"] as? String, !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, source.utf8.count <= 65536 else {
@@ -310,26 +358,30 @@ enum ScriptRuns {
         }
         let timeout = try StructuredActions.milliseconds(input, "timeoutMs", default: 10000, range: 100...120_000)
         let maxOutput = try StructuredActions.milliseconds(input, "maxOutputBytes", default: 65536, range: 1024...1_048_576)
-        let allowPrompt = input["allowAutomationPrompt"] as? Bool == true
+        try ScriptCheck.check(language, source, target)
+        return Request(language: language, languageName: languageName, source: source, timeout: timeout, maxOutput: maxOutput,
+                       allowPrompt: input["allowAutomationPrompt"] as? Bool == true)
+    }
+
+    static func run(_ input: [String: Any], worker: Worker) throws -> [String: Any] {
         guard let identity = input["app"] as? String, !identity.isEmpty else { try fail("invalid_input", "Missing app") }
         let target = try Waits.onMain { ScriptTarget(try worker.resolve(identity)) }
-        try ScriptCheck.check(language, source, target)
+        let request = try validate(input, target)
+        let language = request.language, languageName = request.languageName, source = request.source
+        let timeout = request.timeout, maxOutput = request.maxOutput, allowPrompt = request.allowPrompt
         try StructuredActions.authorize(worker, input)
         let run = try StructuredActions.register(input, session: worker.sessionID)
         defer { StructuredActions.unregister(run) }
         try StructuredActions.announce(worker, name: target.name, pid: target.pid, operation: "running script", taskId: input["taskId"] as? String)
         let guardian = StructuredActions.Guard(run: run, worker: worker, feedbackKey: target.bundleId, bundleId: target.bundleId)
 
-        let helper = helperURL
-        guard FileManager.default.fileExists(atPath: helper.appendingPathComponent("Contents/Info.plist").path) else {
-            throw Failure(code: "script_runner_failed", message: "The Scripts helper is missing from this worker build (\(helper.path)). Nothing ran.", details: ["outcome": "none"])
-        }
+        let helper = try preparedHelper()
         let caches = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/macos-computer-use/scripts")
         let directory = try StructuredActions.privateDirectory(caches, prefix: "run")
         defer { try? FileManager.default.removeItem(at: directory) }
-        let request: [String: Any] = ["language": languageName, "source": source, "targetPid": Int(target.pid), "targetBundleId": target.bundleId ?? "",
+        let payload: [String: Any] = ["language": languageName, "source": source, "targetPid": Int(target.pid), "targetBundleId": target.bundleId ?? "",
                                       "targetName": target.name, "timeoutMs": timeout, "maxOutputBytes": maxOutput, "allowAutomationPrompt": allowPrompt]
-        try StructuredActions.writePrivate(try JSONSerialization.data(withJSONObject: request), to: directory.appendingPathComponent("request.json"))
+        try StructuredActions.writePrivate(try JSONSerialization.data(withJSONObject: payload), to: directory.appendingPathComponent("request.json"))
 
         // LaunchServices makes the helper its own responsible process: it does not inherit the
         // worker's Accessibility or Screen Recording grants (item 17).
@@ -376,7 +428,7 @@ enum ScriptRuns {
         guard size > 0, size <= 8 << 20, let data = try? Data(contentsOf: response), let reply = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
             throw Failure(code: "script_runner_failed", message: "The Scripts helper ended without a reply. Its outcome is \(outcome).", details: ["outcome": outcome, "app": target.json])
         }
-        var runner: [String: Any] = ["grants": reply["grants"] ?? NSNull(), "bundleId": reply["runnerBundleId"] ?? NSNull()]
+        var runner: [String: Any] = ["grants": reply["grants"] ?? NSNull(), "bundleId": reply["runnerBundleId"] ?? NSNull(), "path": reply["runnerPath"] ?? NSNull()]
         if let pid = runnerPid { runner["pid"] = Int(pid) }
         var shared: [String: Any] = ["app": target.json, "language": language, "automation": reply["automation"] ?? NSNull(), "events": reply["events"] ?? NSNull(),
                                      "runner": runner, "elapsedMs": Int(Date().timeIntervalSince(started) * 1000)]

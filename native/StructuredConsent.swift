@@ -30,8 +30,16 @@ enum StructuredConsent {
     /// The consent target of a `shortcut_run` request, from the worker's own listing (never from the
     /// caller's string). Nil when the shortcut is unknown: the request then fails before any prompt.
     static func shortcutTarget(_ input: [String: Any]) -> ConsentTarget? {
-        guard let resolved = try? ShortcutsCLI.resolve(input, refresh: false) else { return nil }
+        guard (try? ShortcutsCLI.validate(input)) != nil, let resolved = try? ShortcutsCLI.resolve(input, refresh: false) else { return nil }
         return shortcutTarget(id: resolved.id, name: resolved.name)
+    }
+    /// The consent target of a `script_run` request, or nil when the request is invalid or the static
+    /// check refuses the script: it then fails before any prompt with the same error.
+    static func scriptTarget(_ worker: Worker, _ input: [String: Any]) -> ConsentTarget? {
+        guard let identity = input["app"] as? String, !identity.isEmpty, let app = try? worker.resolve(identity, allowProtected: true),
+              ProtectedSystemUI.protectedKind(bundleId: app.bundleIdentifier ?? "", pid: app.processIdentifier) == nil,
+              (try? ScriptRuns.validate(input, ScriptTarget(app))) != nil else { return nil }
+        return scriptingTarget(ConsentTarget.of(app))
     }
     /// Targets of stored keys (Apps view rows, `classify`).
     static func target(key: String, name: String?) -> ConsentTarget? {
