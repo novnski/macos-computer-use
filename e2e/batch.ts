@@ -6,6 +6,7 @@
 // Flags: --only=<case text> runs matching cases (outcome "partial").
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync } from "node:fs";
 import {
   mkdir,
   mkdtemp,
@@ -1224,6 +1225,101 @@ try {
     });
     ok(single, "observation still valid");
     return { wait: wait.error?.code, batch: batch.error };
+  });
+
+  await run("gateway: cancelling a running batch stops it", async () => {
+    await reset();
+    const start = await readState();
+    // Executor's path: every call is a fresh stdio client of dist/gateway.js, which keeps the
+    // session's server in its daemon. A short private directory keeps the socket path valid.
+    const gatewayEnv = {
+      ...env,
+      MACOS_COMPUTER_USE_GATEWAY_DIR: resolve(
+        mkdtempSync(resolve(tmpdir(), "mcu-bgw-")),
+        "gw",
+      ),
+    };
+    const gatewayCall = async (
+      name: string,
+      args: Record<string, unknown>,
+      signal?: AbortSignal,
+    ) => {
+      const front = new Client({ name: "batch-gateway-e2e", version: "1" });
+      await front.connect(
+        new StdioClientTransport({
+          command: "node",
+          args: [resolve(root, "dist/gateway.js")],
+          env: gatewayEnv,
+          stderr: "pipe",
+        }),
+      );
+      try {
+        return await front.callTool(
+          { name, arguments: args },
+          { timeout: 120000, signal },
+        );
+      } finally {
+        await front.close().catch(() => {});
+      }
+    };
+    const text = (result: Json) =>
+      (result.content as { type: string; text?: string }[])
+        .filter((item) => item.type === "text")
+        .map((item) => item.text)
+        .join("\n");
+    let sessionId = "";
+    try {
+      const opened = await gatewayCall("session_open", {});
+      sessionId = JSON.parse(text(opened)).session_id;
+      const observed = await gatewayCall("macos_observe", {
+        session_id: sessionId,
+        app: app(),
+      });
+      // Element IDs belong to the gateway session's own server: read them from its observation.
+      const observation = (observed.structuredContent as Json)?.data;
+      assert.ok(observation?.observationId, text(observed).slice(0, 300));
+      const observationId = observation.observationId;
+      const increment = element(observation, "AXButton", "Increment");
+      const controller = new AbortController();
+      const pending = gatewayCall(
+        "macos_batch",
+        {
+          session_id: sessionId,
+          app: app(),
+          observationId,
+          steps: [
+            { type: "click", elementId: increment.elementId },
+            { type: "wait", ms: 4000 },
+            { type: "click", elementId: increment.elementId },
+          ],
+        },
+        controller.signal,
+      ).catch((error) => error);
+      await eventually(
+        readState,
+        (value) => value.count === start.count + 1,
+        "first step ran through the gateway",
+      );
+      await Bun.sleep(300);
+      controller.abort();
+      await pending;
+      await Bun.sleep(4500);
+      assert.equal(
+        (await readState()).count,
+        start.count + 1,
+        "the step after the cancelled wait never ran",
+      );
+      return { sessionId };
+    } finally {
+      if (sessionId)
+        await gatewayCall("session_close", { session_id: sessionId }).catch(
+          () => {},
+        );
+      spawnSync("node", [resolve(root, "dist/gateway.js"), "--stop"], {
+        env: gatewayEnv,
+        timeout: 10000,
+      });
+    }
   });
 
   await run("Stop from the menu during a batch", async () => {
