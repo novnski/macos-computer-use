@@ -1,19 +1,26 @@
 // Chromium/Electron-safe background pointer input and the ⌘-click question.
 // Repeat: bun run build && lockf -t 5400 -k ~/Library/Caches/desktop-use-mcp/e2e-suite.lock bun e2e/chromium-input.ts
+//
 // Drives Chrome for Testing (Playwright's installed copy, fresh profile) and an AppKit list fixture
-// only through the desktop_* MCP tools. Page results are read over raw CDP Runtime.evaluate (no
+// only through the desktop_* MCP tools; page results are read over raw CDP Runtime.evaluate (no
 // input or emulation domains). Writes artifacts/chromium-input-<timestamp>/result.json with the
-// route × app type × placement × action matrix. DESKTOP_USE_E2E_FILTER (regex over case keys)
-// runs a subset; DESKTOP_USE_E2E_SKIP_SPACES=1 skips the other-Space placement.
+// route × app type × placement × action matrix.
+//
+// The user keeps working while this runs: nothing is ever activated or put in full screen.
+// Chrome and the fixtures start with `open -g -n`; the suite fails if the frontmost app changes.
+// Foreground cases need DESKTOP_USE_E2E_FOREGROUND=1 (they activate the targets, then restore the
+// original app) and are otherwise recorded as skipped. DESKTOP_USE_E2E_FILTER (a regex over case
+// keys) runs a subset.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdir, readdir, readFile, rm } from "node:fs/promises";
-
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { queryWorker } from "../src/native.js";
+import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
@@ -25,19 +32,21 @@ const socketDir = resolve(
   `Library/Caches/desktop-use-mcp/chromium-input-${process.pid}`,
 );
 const socket = resolve(socketDir, "w.sock");
-const workerApp = resolve(root, "build/Desktop Use Worker.app");
+// One stable worker path for every E2E suite keeps a single Screen Recording approval.
+const workerApp = await stageTestWorker(root);
+const foregroundAllowed = process.env.DESKTOP_USE_E2E_FOREGROUND === "1";
 const filter = process.env.DESKTOP_USE_E2E_FILTER
   ? new RegExp(process.env.DESKTOP_USE_E2E_FILTER)
   : undefined;
 
 // ---------- AppKit fixture ----------
-const fixtureBundle = resolve(
+const fixtureApp = resolve(
   root,
-  "build/Desktop Use Chromium Input Fixture.app/Contents",
+  "build/Desktop Use Chromium Input Fixture.app",
 );
-await mkdir(`${fixtureBundle}/MacOS`, { recursive: true });
+await mkdir(`${fixtureApp}/Contents/MacOS`, { recursive: true });
 await Bun.write(
-  `${fixtureBundle}/Info.plist`,
+  `${fixtureApp}/Contents/Info.plist`,
   `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.novnski.desktop-use.fixture.chromium-input</string><key>CFBundleName</key><string>Chromium Input Fixture</string><key>CFBundleExecutable</key><string>chromium-input-fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
 );
 const compile = Bun.spawn(
@@ -50,46 +59,61 @@ const compile = Bun.spawn(
     "AppKit",
     "e2e/ChromiumInputFixture.swift",
     "-o",
-    `${fixtureBundle}/MacOS/chromium-input-fixture`,
+    `${fixtureApp}/Contents/MacOS/chromium-input-fixture`,
   ],
   { cwd: root, stdout: "inherit", stderr: "inherit" },
 );
 assert.equal(await compile.exited, 0, "fixture compile");
 
+type Rect = { x: number; y: number; width: number; height: number };
 type FixtureState = {
   pid: number;
   frontmost: boolean;
   keyWindow: boolean;
+  visible: boolean;
   activations: number;
-  fullScreen: boolean;
-  frame: { x: number; y: number; width: number; height: number };
+  frame: Rect;
   selection: number[];
   presses: { command: boolean }[];
   links: { command: boolean; meaning: string }[];
   mouse: { type: number; command: boolean; clickCount: number }[];
   windowNumber: number;
-  screens: { x: number; y: number; width: number; height: number }[];
+  screens: Rect[];
   zOrder: number[];
 };
 class Fixture {
-  process: ReturnType<typeof Bun.spawn>;
-  constructor(readonly path: string) {
-    this.process = Bun.spawn(
-      [`${fixtureBundle}/MacOS/chromium-input-fixture`, path],
-      { cwd: root, stdout: "ignore", stderr: "ignore" },
-    );
+  pid = 0;
+  constructor(readonly path: string) {}
+  /** Launches without activation; the fixture itself never activates. */
+  launch(hidden = false) {
+    execFileSync("/usr/bin/open", [
+      "-g",
+      "-n",
+      fixtureApp,
+      "--args",
+      this.path,
+      ...(hidden ? ["hidden"] : []),
+    ]);
   }
   async state(): Promise<FixtureState> {
-    const file = Bun.file(this.path);
-    return (await file.exists())
-      ? await file.json().catch(() => ({}) as FixtureState)
-      : ({} as FixtureState);
+    return JSON.parse(await readFile(this.path, "utf8"));
   }
   command(text: string) {
     return Bun.write(`${this.path}.cmd`, text);
   }
-  get pid() {
-    return this.process.pid;
+  async quit() {
+    if (!this.pid) return;
+    await this.command("quit");
+    for (let i = 0; i < 30 && alive(this.pid); i++) await Bun.sleep(100);
+    if (alive(this.pid)) process.kill(this.pid, "SIGKILL");
+  }
+}
+function alive(pid: number) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -183,7 +207,6 @@ class Cdp {
 }
 
 // ---------- MCP client ----------
-const records: Record<string, unknown>[] = [];
 let client: Client | undefined;
 async function call(name: string, args: Record<string, unknown> = {}) {
   assert.ok(client);
@@ -214,13 +237,14 @@ type Element = {
   value: string;
   description: string;
   actions: string[];
-  bounds?: { x: number; y: number; width: number; height: number };
+  bounds?: Rect;
 };
 type Observation = {
   observationId: string;
   elements: Element[];
   windows: {
     windowId: number;
+    onScreen?: boolean;
     bounds: { X: number; Y: number; Width: number; Height: number };
   }[];
 };
@@ -241,7 +265,7 @@ async function eventually<T>(
 
 // ---------- matrix ----------
 type AppType = "chromium" | "appkit";
-type Placement = "foreground" | "background" | "occluded" | "other_space";
+type Placement = "foreground" | "background" | "occluded";
 type Route = "ax" | "auto" | "pid" | "skylight" | "skylight_primer";
 type Modifier = "auto" | "command" | "none";
 type Action =
@@ -261,9 +285,11 @@ type Case = {
   modifier: Modifier;
   action: Action;
   asserted: boolean;
+  skip?: string;
 };
-const key = (c: Case) =>
-  `${c.app}/${c.placement}/${c.route}/${c.modifier}/${c.action}`;
+const key = (
+  c: Pick<Case, "app" | "placement" | "route" | "modifier" | "action">,
+) => `${c.app}/${c.placement}/${c.route}/${c.modifier}/${c.action}`;
 const chromiumPointer: Action[] = [
   "button_click",
   "link_click",
@@ -280,6 +306,8 @@ const appkitPointer: Action[] = [
   "double_click",
 ];
 const eventRoutes: Route[] = ["pid", "skylight", "skylight_primer"];
+const foregroundSkip =
+  "activates an app; runs only with DESKTOP_USE_E2E_FOREGROUND=1";
 function plan(): Case[] {
   const cases: Case[] = [];
   const add = (c: Omit<Case, "asserted">, asserted = false) => {
@@ -288,52 +316,90 @@ function plan(): Case[] {
   };
   for (const app of ["chromium", "appkit"] as AppType[]) {
     const actions = app === "chromium" ? chromiumPointer : appkitPointer;
-    for (const placement of ["foreground", "background"] as Placement[]) {
+    for (const placement of ["background", "foreground"] as Placement[]) {
+      const skip =
+        placement === "foreground" && !foregroundAllowed
+          ? foregroundSkip
+          : undefined;
       const modifiers: Modifier[] =
         placement === "foreground" ? ["none"] : ["command", "none"];
       for (const route of eventRoutes)
         for (const modifier of modifiers)
-          for (const action of actions)
-            add({ app, placement, route, modifier, action });
+          for (const action of actions) {
+            // Measured: a ⌘-click on a Chrome link opens a tab and Chrome takes the foreground.
+            const raises =
+              app === "chromium" &&
+              modifier === "command" &&
+              action === "link_click" &&
+              !foregroundAllowed
+                ? "⌘-click on a link activates Chrome; runs only with DESKTOP_USE_E2E_FOREGROUND=1"
+                : undefined;
+            add({
+              app,
+              placement,
+              route,
+              modifier,
+              action,
+              skip: skip ?? raises,
+            });
+          }
       add({
         app,
         placement,
         route: "ax",
         modifier: "auto",
         action: "ax_press",
+        skip,
       });
-      if (app === "chromium") {
+      if (app === "chromium")
         add({
           app,
           placement,
           route: "ax",
           modifier: "auto",
           action: "ax_show_menu",
+          skip,
         });
-      }
       // The adopted policy: these rows are asserted.
       for (const action of actions)
-        add({ app, placement, route: "auto", modifier: "auto", action }, true);
+        add(
+          { app, placement, route: "auto", modifier: "auto", action, skip },
+          true,
+        );
       if (app === "chromium")
         add(
-          { app, placement, route: "auto", modifier: "auto", action: "scroll" },
+          {
+            app,
+            placement,
+            route: "auto",
+            modifier: "auto",
+            action: "scroll",
+            skip,
+          },
           true,
         );
     }
   }
-  const hidden: Placement[] = ["occluded"];
-  if (process.env.DESKTOP_USE_E2E_SKIP_SPACES !== "1")
-    hidden.push("other_space");
-  for (const placement of hidden) {
-    for (const route of ["pid", "skylight_primer"] as Route[])
-      for (const action of chromiumPointer)
-        add({ app: "chromium", placement, route, modifier: "none", action });
-    for (const action of [...chromiumPointer, "scroll"] as Action[])
-      add(
-        { app: "chromium", placement, route: "auto", modifier: "auto", action },
-        true,
-      );
-  }
+  for (const route of ["pid", "skylight_primer"] as Route[])
+    for (const action of chromiumPointer)
+      add({
+        app: "chromium",
+        placement: "occluded",
+        route,
+        modifier: "none",
+        action,
+      });
+  for (const action of [...chromiumPointer, "scroll"] as Action[])
+    add(
+      {
+        app: "chromium",
+        placement: "occluded",
+        route: "auto",
+        modifier: "auto",
+        action,
+      },
+      true,
+    );
   return cases;
 }
 
@@ -355,7 +421,6 @@ const appkitLabels: Record<string, string> = {
   list_select: "Row 3",
   right_click: "Row 2",
   double_click: "Row 4",
-  scroll: "Row 1",
 };
 const preferredRoles: Record<string, string[]> = {
   button_click: ["AXButton"],
@@ -383,138 +448,23 @@ function locate(observation: Observation, label: string, action: Action) {
   );
 }
 
-let chrome: ReturnType<typeof Bun.spawn> | undefined;
+let chromePid = 0;
 let pageCdp: Cdp | undefined;
 let browserCdp: Cdp | undefined;
-let target: Fixture | undefined;
-let front: Fixture | undefined;
-let restoreApp: string | undefined;
+const target = new Fixture(resolve(dir, "appkit-target.json"));
+const cover = new Fixture(resolve(dir, "cover.json"));
+const records: Record<string, unknown>[] = [];
 const rows: Record<string, unknown>[] = [];
 const screenshots: string[] = [];
+const interference: Record<string, unknown>[] = [];
 let outcome = "failed";
 let failure: string | undefined;
 let capability: unknown;
-let arrangement = "";
+const suiteFront: { before?: unknown; afterLaunch?: unknown; after?: unknown } =
+  {};
+let originalFront: { pid: number; bundleId?: string } | undefined;
 try {
-  target = new Fixture(resolve(dir, "appkit-target.json"));
-  front = new Fixture(resolve(dir, "front.json"));
-  for (const fixture of [target, front])
-    assert.ok(
-      await eventually(
-        () => fixture.state(),
-        (state) =>
-          typeof state.pid === "number" && Array.isArray(state.screens),
-      ),
-      "fixture started",
-    );
-  // Prefer a large secondary display so test windows stay off the user's main work area.
-  const screens = (await target.state()).screens;
-  const stage =
-    screens
-      .slice(1)
-      .filter((screen) => screen.width >= 1400 && screen.height >= 900)
-      .sort((a, b) => b.width * b.height - a.width * a.height)[0] ?? screens[0];
-  const at = (x: number, y: number, width: number, height: number) =>
-    `frame ${Math.round(stage.x + x)} ${Math.round(stage.y + y)} ${width} ${height}`;
-  const layout = {
-    chrome: { x: Math.round(stage.x + 40), y: Math.round(stage.y + 60) },
-    target: at(900, 60, 420, 420),
-    front: at(900, 520, 420, 300),
-  };
-  records.push({ screens, stage, layout });
-  await target.command(layout.target);
-  await front.command(layout.front);
-  // ---- start Chrome for Testing with a fresh temporary profile (never the user's Chrome) ----
-  const cache = resolve(homedir(), "Library/Caches/ms-playwright");
-  const versions = (await readdir(cache))
-    .filter((name) => /^chromium-\d+$/.test(name))
-    .sort((a, b) => Number(b.split("-")[1]) - Number(a.split("-")[1]));
-  assert.ok(
-    versions[0],
-    "Chrome for Testing is not installed in Playwright's cache",
-  );
-  const chromeApp = resolve(
-    cache,
-    versions[0],
-    "chrome-mac-arm64/Google Chrome for Testing.app",
-  );
-  const profile = resolve(dir, "profile");
-  chrome = Bun.spawn(
-    [
-      `${chromeApp}/Contents/MacOS/Google Chrome for Testing`,
-      `--user-data-dir=${profile}`,
-      "--no-first-run",
-      "--no-default-browser-check",
-      "--use-mock-keychain",
-      "--password-store=basic",
-      "--remote-debugging-port=0",
-      `--window-position=${layout.chrome.x},${layout.chrome.y}`,
-      "--window-size=840,720",
-      pageUrl,
-    ],
-    { stdout: "ignore", stderr: "ignore" },
-  );
-  const portPath = resolve(profile, "DevToolsActivePort");
-  const portText = await eventually(
-    () => readFile(portPath, "utf8").catch(() => ""),
-    (text) => /^\d+/.test(text),
-    20000,
-  );
-  assert.ok(portText, "Chrome did not publish its DevTools port");
-  const devtools = `http://127.0.0.1:${portText.split("\n")[0]}`;
-  const pageTarget = await eventually(
-    async () =>
-      (
-        (await (await fetch(`${devtools}/json/list`)).json()) as {
-          id: string;
-          type: string;
-          url: string;
-          webSocketDebuggerUrl: string;
-        }[]
-      ).find((item) => item.type === "page" && item.url.startsWith(pageUrl)),
-    (item) => item !== undefined,
-    15000,
-  );
-  assert.ok(pageTarget, "fixture page target");
-  pageCdp = await Cdp.open(pageTarget.webSocketDebuggerUrl);
-  const version = (await (await fetch(`${devtools}/json/version`)).json()) as {
-    webSocketDebuggerUrl: string;
-    Browser: string;
-  };
-  browserCdp = await Cdp.open(version.webSocketDebuggerUrl);
-  records.push({ chrome: version.Browser, executable: chromeApp, profile });
-  const evaluate = async <T>(expression: string): Promise<T> => {
-    assert.ok(pageCdp);
-    const result = await pageCdp.send<{
-      result: { value: T };
-      exceptionDetails?: unknown;
-    }>("Runtime.evaluate", { expression, returnByValue: true });
-    if (result.exceptionDetails)
-      throw new Error(JSON.stringify(result.exceptionDetails));
-    return result.result.value;
-  };
-  await eventually(
-    () => evaluate<boolean>("typeof window.__state === 'function'"),
-    (ready) => ready,
-    15000,
-  );
-  const pageTabs = async () => {
-    assert.ok(browserCdp);
-    const { targetInfos } = await browserCdp.send<{
-      targetInfos: { targetId: string; type: string; url: string }[];
-    }>("Target.getTargets");
-    return targetInfos.filter((item) => item.type === "page");
-  };
-  const closeExtraTabs = async () => {
-    assert.ok(browserCdp);
-    for (const tab of await pageTabs())
-      if (tab.targetId !== pageTarget.id)
-        await browserCdp
-          .send("Target.closeTarget", { targetId: tab.targetId })
-          .catch(() => {});
-  };
-
-  // ---- MCP server with an isolated build worker ----
+  // ---- MCP server with the staged build worker, before anything is launched ----
   await mkdir(socketDir, { recursive: true, mode: 0o700 });
   const env = Object.fromEntries(
     Object.entries({
@@ -535,7 +485,7 @@ try {
   );
   const permissions = await must("desktop_permissions");
   capability = permissions.pointerInput;
-  records.push({ permissions });
+  records.push({ permissions, foregroundAllowed });
   if (permissions.accessibility !== true) {
     outcome = "blocked";
     throw new Error(
@@ -543,18 +493,155 @@ try {
     );
   }
   assert.ok(capability, "desktop_permissions reports pointerInput capability");
-  const apps = (await must("desktop_list_apps")).apps as {
-    bundleId: string;
-    isFrontmost: boolean;
-  }[];
-  restoreApp = apps.find((item) => item.isFrontmost)?.bundleId;
-
-  const chromePid = String(chrome.pid);
-  const ids = {
-    chromium: chromePid,
-    appkit: String(target.pid),
-    front: String(front.pid),
+  const frontApp = async () => {
+    const apps = (await must("desktop_list_apps")).apps as {
+      pid: number;
+      bundleId: string;
+      isFrontmost: boolean;
+    }[];
+    const front = apps.find((item) => item.isFrontmost);
+    return { pid: front?.pid ?? 0, bundleId: front?.bundleId };
   };
+  originalFront = await frontApp();
+  suiteFront.before = originalFront;
+
+  // ---- fixtures and Chrome for Testing, all launched without activation ----
+  target.launch();
+  cover.launch(true);
+  for (const fixture of [target, cover]) {
+    const state = await eventually(
+      () => fixture.state(),
+      (value) => typeof value.pid === "number" && Array.isArray(value.screens),
+      15000,
+    );
+    assert.ok(state, "fixture started");
+    fixture.pid = state.pid;
+  }
+  // Prefer a large secondary display so test windows stay off the user's main work area.
+  const screens = (await target.state()).screens;
+  const stage =
+    screens
+      .slice(1)
+      .filter((screen) => screen.width >= 1400 && screen.height >= 900)
+      .sort((a, b) => b.width * b.height - a.width * a.height)[0] ?? screens[0];
+  const chromeAt = {
+    x: Math.round(stage.x + 40),
+    y: Math.round(stage.y + 60),
+  };
+  const targetFrame = `${Math.round(stage.x + 900)} ${Math.round(stage.y + 60)} 420 420`;
+  records.push({ screens, stage, chromeAt, targetFrame });
+  await target.command(`frame ${targetFrame}`);
+
+  const cache = resolve(homedir(), "Library/Caches/ms-playwright");
+  const versions = (await readdir(cache))
+    .filter((name) => /^chromium-\d+$/.test(name))
+    .sort((a, b) => Number(b.split("-")[1]) - Number(a.split("-")[1]));
+  assert.ok(
+    versions[0],
+    "Chrome for Testing is not installed in Playwright's cache",
+  );
+  const chromeApp = resolve(
+    cache,
+    versions[0],
+    "chrome-mac-arm64/Google Chrome for Testing.app",
+  );
+  // A fresh temporary profile; never the user's Chrome or profile.
+  const profile = resolve(dir, "profile");
+  execFileSync("/usr/bin/open", [
+    "-g",
+    "-n",
+    "-a",
+    chromeApp,
+    "--args",
+    `--user-data-dir=${profile}`,
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--use-mock-keychain",
+    "--password-store=basic",
+    "--remote-debugging-port=0",
+    `--window-position=${chromeAt.x},${chromeAt.y}`,
+    "--window-size=840,720",
+    pageUrl,
+  ]);
+  const portText = await eventually(
+    () => readFile(resolve(profile, "DevToolsActivePort"), "utf8"),
+    (text) => /^\d+/.test(text),
+    20000,
+  );
+  assert.ok(portText, "Chrome did not publish its DevTools port");
+  const devtools = `http://127.0.0.1:${portText.split("\n")[0]}`;
+  const version = (await (await fetch(`${devtools}/json/version`)).json()) as {
+    webSocketDebuggerUrl: string;
+    Browser: string;
+  };
+  browserCdp = await Cdp.open(version.webSocketDebuggerUrl);
+  const processes = await browserCdp.send<{
+    processInfo: { type: string; id: number }[];
+  }>("SystemInfo.getProcessInfo");
+  chromePid =
+    processes.processInfo.find((item) => item.type === "browser")?.id ?? 0;
+  assert.ok(chromePid > 0, "Chrome browser process id");
+  const pageTarget = await eventually(
+    async () =>
+      (
+        (await (await fetch(`${devtools}/json/list`)).json()) as {
+          id: string;
+          type: string;
+          url: string;
+          webSocketDebuggerUrl: string;
+        }[]
+      ).find((item) => item.type === "page" && item.url.startsWith(pageUrl)),
+    (item) => item !== undefined,
+    15000,
+  );
+  assert.ok(pageTarget, "fixture page target");
+  pageCdp = await Cdp.open(pageTarget.webSocketDebuggerUrl);
+  records.push({
+    chrome: version.Browser,
+    chromePid,
+    executable: chromeApp,
+    profile,
+  });
+  const evaluate = async <T>(expression: string): Promise<T> => {
+    assert.ok(pageCdp);
+    const result = await pageCdp.send<{
+      result: { value: T };
+      exceptionDetails?: unknown;
+    }>("Runtime.evaluate", { expression, returnByValue: true });
+    if (result.exceptionDetails)
+      throw new Error(JSON.stringify(result.exceptionDetails));
+    return result.result.value;
+  };
+  await eventually(
+    () => evaluate<boolean>("typeof window.__state === 'function'"),
+    (ready) => ready,
+    15000,
+  );
+  // Launching must not have changed the user's frontmost app.
+  await Bun.sleep(1500);
+  suiteFront.afterLaunch = await frontApp();
+  const testPids = () => [chromePid, target.pid, cover.pid];
+  assert.ok(
+    !testPids().includes((suiteFront.afterLaunch as { pid: number }).pid),
+    `a test app took the foreground at launch: ${JSON.stringify(suiteFront.afterLaunch)}`,
+  );
+  const pageTabs = async () => {
+    assert.ok(browserCdp);
+    const { targetInfos } = await browserCdp.send<{
+      targetInfos: { targetId: string; type: string; url: string }[];
+    }>("Target.getTargets");
+    return targetInfos.filter((item) => item.type === "page");
+  };
+  const closeExtraTabs = async () => {
+    assert.ok(browserCdp);
+    for (const tab of await pageTabs())
+      if (tab.targetId !== pageTarget.id)
+        await browserCdp
+          .send("Target.closeTarget", { targetId: tab.targetId })
+          .catch(() => {});
+  };
+
+  const ids = { chromium: String(chromePid), appkit: String(target.pid) };
   const observeApp = async (app: AppType, ready?: string) => {
     const read = async () =>
       (await must("desktop_observe", {
@@ -571,33 +658,35 @@ try {
         ),
       20000,
     );
-    if (!found) {
-      const last = await call("desktop_observe", {
-        app: ids[app],
-        depth: 30,
-        limit: 2000,
-      });
+    if (!found)
       await Bun.write(
         resolve(dir, `unready-${app}-observation.json`),
-        JSON.stringify(last, null, 2),
+        JSON.stringify(
+          await call("desktop_observe", {
+            app: ids[app],
+            depth: 30,
+            limit: 2000,
+          }),
+          null,
+          2,
+        ),
       );
-    }
     assert.ok(found, `${app} accessibility tree exposes ${ready}`);
     return found;
   };
-  const chromeObservation = await observeApp("chromium", "Probe button");
-  const chromeWindow = chromeObservation.windows[0].bounds;
+  const chromeWindow = (await observeApp("chromium", "Probe button")).windows[0]
+    .bounds;
   records.push({ chromeWindow });
   await observeApp("appkit", "Row 3");
 
-  const frontmostPid = async () =>
-    Number((await must("desktop_permissions")).frontmostPid);
-  const interference: Record<string, unknown>[] = [];
-  records.push({ interference });
   // Real user input in a controlled app requires a fresh observation before the next action
   // (docs/FAILURE-CONTRACT.md). Activation fails before doing anything in that case, so observing
   // after a quiet period and asking once more is not a replay of an uncertain action.
   async function activate(app: string) {
+    assert.ok(
+      foregroundAllowed,
+      "activation is gated by DESKTOP_USE_E2E_FOREGROUND=1",
+    );
     let result = await call("desktop_activate_app", { app });
     if (result.error?.code === "user_intervention_requires_observation") {
       interference.push({
@@ -614,59 +703,42 @@ try {
       `desktop_activate_app: ${JSON.stringify(result.error)}`,
     );
   }
+  let covered = false;
   async function establish(c: Case) {
-    if (c.placement === "other_space") {
-      if (arrangement !== "other_space") {
-        await activate(ids.front);
-        await front?.command("fullscreen");
-        await eventually(
-          async () => (await front?.state())?.fullScreen === true,
-          (value) => value,
-        );
-        await Bun.sleep(1500);
-        arrangement = "other_space";
-      }
-    } else {
-      if (arrangement === "other_space") {
-        await front?.command("fullscreen");
-        await eventually(
-          async () => (await front?.state())?.fullScreen === false,
-          (value) => value,
-        );
-        await Bun.sleep(1500);
-        arrangement = "";
-      }
-      const wanted =
-        c.placement === "occluded"
-          ? `frame ${chromeWindow.X - 20} ${chromeWindow.Y - 20} ${chromeWindow.Width + 40} ${chromeWindow.Height + 40}`
-          : layout.front;
-      if (arrangement !== wanted) {
-        await front?.command(wanted);
-        await Bun.sleep(400);
-        arrangement = wanted;
-      }
+    const coverWanted = c.placement === "occluded";
+    if (coverWanted !== covered) {
+      // The cover window is ordered in front of Chrome without activating its app.
+      await cover.command(
+        coverWanted
+          ? `cover ${chromeWindow.X} ${chromeWindow.Y} ${chromeWindow.Width} ${chromeWindow.Height}`
+          : "hide",
+      );
+      await Bun.sleep(600);
+      covered = coverWanted;
     }
-    const expected =
-      c.placement === "foreground" ? Number(ids[c.app]) : Number(ids.front);
-    if ((await frontmostPid()) !== expected) {
-      await activate(c.placement === "foreground" ? ids[c.app] : ids.front);
+    const frontmost = Number((await must("desktop_permissions")).frontmostPid);
+    if (c.placement === "foreground") {
+      if (frontmost !== Number(ids[c.app])) {
+        await activate(ids[c.app]);
+        assert.ok(
+          await eventually(
+            async () =>
+              Number((await must("desktop_permissions")).frontmostPid),
+            (pid) => pid === Number(ids[c.app]),
+          ),
+          "foreground placement",
+        );
+        await Bun.sleep(300);
+      }
+    } else
       assert.ok(
-        await eventually(frontmostPid, (pid) => pid === expected),
-        `placement ${c.placement}: expected frontmost ${expected}`,
+        !testPids().includes(frontmost),
+        `background placement, but test process ${frontmost} is frontmost`,
       );
-      await Bun.sleep(300);
-    }
-    if (c.app === "chromium" && c.placement === "occluded") {
-      // Chromium marks a fully covered window occluded after a short delay.
-      const vis = await eventually(
-        () => evaluate<string>("document.visibilityState"),
-        (value) => value === "hidden",
-        3000,
-      );
+    if (c.app === "chromium" && c.placement !== "foreground")
       return {
-        visibility: vis ?? (await evaluate<string>("document.visibilityState")),
+        visibility: await evaluate<string>("document.visibilityState"),
       };
-    }
     return {};
   }
   async function reset(c: Case) {
@@ -674,15 +746,15 @@ try {
       await closeExtraTabs();
       await evaluate("window.__reset()");
     } else {
-      await target?.command(
+      await target.command(
         `reset\nselect ${c.action === "list_select" ? "0" : "none"}`,
       );
       await eventually(
-        async () => (await target?.state()) as FixtureState,
+        () => target.state(),
         (state) =>
-          state.presses?.length === 0 &&
-          state.links?.length === 0 &&
-          state.mouse?.length === 0 &&
+          state.presses.length === 0 &&
+          state.links.length === 0 &&
+          state.mouse.length === 0 &&
           JSON.stringify(state.selection) ===
             (c.action === "list_select" ? "[0]" : "[]"),
         3000,
@@ -722,7 +794,13 @@ try {
         const state = await evaluate<PageState>("window.__state()");
         return { state, tabs: (await pageTabs()).length };
       };
-      const judge = ({ state, tabs }: { state: PageState; tabs: number }) => {
+      const judge = ({
+        state,
+        tabs,
+      }: {
+        state: PageState;
+        tabs: number;
+      }): Effect => {
         const on = (type: string, id: string) =>
           state.log.filter((item) => item.type === type && item.id === id);
         const id = {
@@ -742,7 +820,7 @@ try {
           (item) => item.id === id && item.meta,
         );
         const activation = clicks.concat(downs).some((item) => item.active);
-        const compact = {
+        const detail = {
           ...state,
           tabs,
           log: state.log.map(
@@ -750,40 +828,33 @@ try {
               `${item.type}#${item.id}:b${item.button}${item.meta ? "+meta" : ""}:d${item.detail}${item.active ? ":ua" : ""}${item.focus ? ":focus" : ""}:${item.vis}`,
           ),
         };
+        const base = { commandSeen, userActivation: activation, detail };
         switch (c.action) {
           case "button_click":
           case "ax_press":
             return {
+              ...base,
               received: clicks.length > 0,
               meaningOk: clicks.length === 1 && !commandSeen,
-              commandSeen,
-              userActivation: activation,
-              detail: compact,
             };
           case "link_click":
             return {
+              ...base,
               received: clicks.length > 0,
               meaningOk:
                 clicks.length === 1 && state.hash === "#linked" && tabs === 1,
-              commandSeen,
-              userActivation: activation,
-              detail: compact,
             };
           case "list_select":
             return {
+              ...base,
               received: clicks.length > 0,
               meaningOk: JSON.stringify(state.selection) === '["o3"]',
-              commandSeen,
-              userActivation: activation,
-              detail: compact,
             };
           case "input_focus":
             return {
+              ...base,
               received: downs.length > 0,
               meaningOk: downs.length > 0 && state.active === "text",
-              commandSeen,
-              userActivation: activation,
-              detail: compact,
             };
           case "right_click":
           case "ax_show_menu": {
@@ -791,30 +862,24 @@ try {
             const coerced =
               clicks.length > 0 || downs.some((item) => item.button === 0);
             return {
+              ...base,
               received:
                 menus.length > 0 || downs.length > 0 || clicks.length > 0,
               meaningOk: menus.length === 1 && !coerced && !commandSeen,
-              commandSeen,
               coercedToLeft: coerced,
-              userActivation: activation,
-              detail: compact,
             };
           }
-          case "double_click": {
-            const doubles = on("dblclick", id);
+          case "double_click":
             return {
+              ...base,
               received: downs.length > 0,
-              meaningOk: doubles.length === 1 && !commandSeen,
-              commandSeen,
-              userActivation: activation,
-              detail: compact,
+              meaningOk: on("dblclick", id).length === 1 && !commandSeen,
             };
-          }
           case "scroll":
             return {
+              detail,
               received: state.scrollTop > 0,
               meaningOk: state.scrollTop > 0,
-              detail: compact,
             };
         }
       };
@@ -835,7 +900,7 @@ try {
         frontmost: state.frontmost,
         keyWindow: state.keyWindow,
       };
-      const commandSeen = (state.mouse ?? []).some((item) => item.command);
+      const commandSeen = state.mouse.some((item) => item.command);
       switch (c.action) {
         case "button_click":
         case "ax_press":
@@ -888,12 +953,12 @@ try {
       }
     };
     const settled = await eventually(
-      async () => (await target?.state()) as FixtureState,
+      () => target.state(),
       (state) => judge(state).meaningOk,
       1500,
     );
     await Bun.sleep(150);
-    return judge(settled ?? ((await target?.state()) as FixtureState));
+    return judge(settled ?? (await target.state()));
   }
   async function perform(c: Case, observation: Observation, element: Element) {
     const center = {
@@ -932,16 +997,17 @@ try {
         return call("desktop_click", { ...base, ...center });
     }
   }
-
-  const cases = plan();
-  records.push({ plannedCases: cases.length });
-  // Is the target window in front of the user's (front fixture) window in the global order?
-  const ahead = (state: FixtureState | undefined, windowId: number) => {
-    const order = state?.zOrder ?? [];
-    const mine = order.indexOf(windowId);
-    const user = order.indexOf(state?.windowNumber ?? -1);
-    return mine >= 0 && user >= 0 ? mine < user : undefined;
+  /** Windows in front of the target before the action that are behind it afterwards. */
+  const overtaken = (before: number[], after: number[], windowId: number) => {
+    const ahead = before.slice(0, Math.max(before.indexOf(windowId), 0));
+    const mine = after.indexOf(windowId);
+    if (before.indexOf(windowId) < 0 || mine < 0) return "unknown";
+    return ahead.filter((id) => {
+      const index = after.indexOf(id);
+      return index >= 0 && index > mine;
+    });
   };
+
   async function runOnce(c: Case) {
     const started = Date.now();
     const row: Record<string, unknown> = { key: key(c), ...c };
@@ -953,6 +1019,8 @@ try {
       const element = locate(observation, label, c.action);
       assert.ok(element, `${label} not found in ${c.app} observation`);
       row.element = { role: element.role, bounds: element.bounds };
+      if (c.app === "chromium")
+        row.chromeOnScreen = observation.windows[0]?.onScreen;
       if (
         c.action === "ax_show_menu" &&
         !element.actions.includes("AXShowMenu")
@@ -961,43 +1029,42 @@ try {
         return row;
       }
       const before = await must("desktop_permissions");
-      const targetBefore =
-        c.app === "appkit" ? await target?.state() : undefined;
       const windowId =
         c.app === "appkit"
-          ? Number(targetBefore?.windowNumber)
+          ? (await target.state()).windowNumber
           : observation.windows[0].windowId;
-      const aheadBefore = ahead(await front?.state(), windowId);
+      const orderBefore = (await target.state()).zOrder;
+      const activationsBefore = (await target.state()).activations;
       const actStarted = Date.now();
       const result = await perform(c, observation, element);
       row.dispatch = result.ok ? "dispatched" : result.error?.code;
       if (!result.ok) row.error = result.error;
       row.pointer = result.data.pointer;
+      if (result.data.warning) row.warning = result.data.warning;
       Object.assign(row, await effect(c));
       row.latencyMs = Date.now() - actStarted;
       const after = await must("desktop_permissions");
-      const targetAfter =
-        c.app === "appkit" ? await target?.state() : undefined;
-      const userMoved =
-        Number(after.secondsSinceUserPointerMove) <
-        (Date.now() - actStarted) / 1000;
+      const targetAfter = await target.state();
       row.frontmostBefore = before.frontmostPid;
       row.frontmostAfter = after.frontmostPid;
       row.frontChanged = before.frontmostPid !== after.frontmostPid;
+      row.frontTakenByTest =
+        row.frontChanged === true &&
+        testPids().includes(Number(after.frontmostPid)) &&
+        c.placement !== "foreground";
+      const userMoved =
+        Number(after.secondsSinceUserPointerMove) <
+        (Date.now() - actStarted) / 1000;
       row.pointerMoved = userMoved
         ? "user-moved"
         : JSON.stringify(before.hardwarePointer) !==
           JSON.stringify(after.hardwarePointer);
-      if (c.app === "appkit" && targetBefore && targetAfter)
-        row.targetActivated =
-          targetAfter.activations > targetBefore.activations ||
-          (!targetBefore.frontmost && targetAfter.frontmost);
-      if (c.placement !== "foreground" && c.placement !== "other_space") {
-        const aheadAfter = ahead(await front?.state(), windowId);
+      if (c.app === "appkit")
+        row.targetActivated = targetAfter.activations > activationsBefore;
+      if (c.placement !== "foreground") {
+        const passed = overtaken(orderBefore, targetAfter.zOrder, windowId);
         row.zOrderRaised =
-          aheadBefore === undefined || aheadAfter === undefined
-            ? "unknown"
-            : !aheadBefore && aheadAfter;
+          passed === "unknown" ? "unknown" : passed.length > 0 ? passed : false;
       }
       row.pass =
         result.ok &&
@@ -1006,7 +1073,9 @@ try {
         row.frontChanged === false &&
         row.pointerMoved !== true &&
         row.targetActivated !== true &&
-        row.zOrderRaised !== true;
+        (row.zOrderRaised === false ||
+          row.zOrderRaised === "unknown" ||
+          row.zOrderRaised === undefined);
     } catch (error) {
       row.pass = false;
       row.harnessError = error instanceof Error ? error.message : String(error);
@@ -1014,14 +1083,24 @@ try {
     row.elapsedMs = Date.now() - started;
     return row;
   }
+
+  const cases = plan();
+  records.push({ plannedCases: cases.length, interference });
   for (const c of cases) {
+    if (c.skip) {
+      rows.push({ key: key(c), ...c, skipped: c.skip });
+      continue;
+    }
     let row = await runOnce(c);
-    // Physical user input during a case (pointer moved, or the intervention monitor reported
-    // input in a controlled app) makes that attempt inconclusive: record it and run the case
-    // once more from a fresh observation. Never retried for a clean failure.
+    // Physical user activity during a case (pointer moved, another app brought to the front, or
+    // input in a controlled app reported by the intervention monitor) makes that attempt
+    // inconclusive: record it and run the case once more from a fresh observation. A clean
+    // failure is never retried, and a test app taking the foreground is a failure.
     const interfered =
       row.pass !== true &&
+      row.frontTakenByTest !== true &&
       (row.pointerMoved === "user-moved" ||
+        (row.frontChanged === true && c.placement !== "foreground") ||
         /intervention/.test(
           `${row.harnessError ?? ""} ${JSON.stringify(row.error ?? "")}`,
         ));
@@ -1050,17 +1129,13 @@ try {
         const file = resolve(dir, `chromium-${c.placement}.png`);
         await Bun.write(file, Buffer.from(image.data, "base64"));
         screenshots.push(file);
-      }
+      } else records.push({ screenshot: c.placement, error: shot.error });
     }
   }
-  if (arrangement === "other_space") {
-    await front.command("fullscreen");
-    await eventually(
-      async () => (await front?.state())?.fullScreen === false,
-      (value) => value,
-    );
-  }
-  const asserted = rows.filter((row) => row.asserted === true);
+  if (foregroundAllowed && originalFront?.bundleId)
+    await activate(originalFront.bundleId);
+  suiteFront.after = await frontApp();
+  const asserted = rows.filter((row) => row.asserted === true && !row.skipped);
   const failedAsserted = asserted.filter((row) => row.pass !== true);
   records.push({
     asserted: asserted.length,
@@ -1072,6 +1147,15 @@ try {
     0,
     `adopted policy failed: ${failedAsserted.map((row) => row.key).join(", ")}`,
   );
+  assert.ok(
+    !rows.some((row) => row.frontTakenByTest === true && row.asserted),
+    "an adopted-policy action brought a test app to the front",
+  );
+  assert.equal(
+    (suiteFront.after as { pid: number }).pid,
+    originalFront.pid,
+    `the frontmost app changed during the suite: ${JSON.stringify(suiteFront)}`,
+  );
   outcome = "passed";
 } catch (error) {
   failure =
@@ -1079,30 +1163,33 @@ try {
   console.error(failure);
   if (outcome !== "blocked") process.exitCode = 1;
 } finally {
-  if (restoreApp && client)
-    await call("desktop_activate_app", { app: restoreApp }).catch(() => {});
-  await client?.close().catch(() => {});
-  await queryWorker("shutdown_if_idle", socket).catch(() => {});
+  await browserCdp?.send("Browser.close").catch(() => {});
   pageCdp?.close();
   browserCdp?.close();
-  chrome?.kill();
-  target?.process.kill();
-  front?.process.kill();
-  await Promise.race([chrome?.exited, Bun.sleep(5000)]);
-  if (chrome && chrome.exitCode === null) chrome.kill("SIGKILL");
-
+  for (let i = 0; i < 50 && chromePid && alive(chromePid); i++)
+    await Bun.sleep(100);
+  if (chromePid && alive(chromePid)) process.kill(chromePid, "SIGKILL");
+  await target.quit().catch(() => {});
+  await cover.quit().catch(() => {});
+  await client?.close().catch(() => {});
+  await queryWorker("shutdown_if_idle", socket).catch(() => {});
   await rm(socketDir, { recursive: true, force: true }).catch(() => {});
-  const summary: Record<string, { pass: number; total: number }> = {};
+  const summary: Record<
+    string,
+    { pass: number; total: number; skipped: number }
+  > = {};
   for (const row of rows) {
     const group = `${row.app}/${row.placement}/${row.route}/${row.modifier}`;
-    summary[group] ??= { pass: 0, total: 0 };
-    summary[group].total += 1;
+    summary[group] ??= { pass: 0, total: 0, skipped: 0 };
+    if (row.skipped) summary[group].skipped += 1;
+    else summary[group].total += 1;
     if (row.pass === true) summary[group].pass += 1;
   }
   const matrix = rows.map((row) => ({
     key: row.key,
     asserted: row.asserted,
     pass: row.pass,
+    skipped: row.skipped,
     dispatch: row.dispatch,
     received: row.received,
     meaningOk: row.meaningOk,
@@ -1110,10 +1197,13 @@ try {
     coercedToLeft: row.coercedToLeft,
     userActivation: row.userActivation,
     frontChanged: row.frontChanged,
+    frontTakenByTest: row.frontTakenByTest,
     targetActivated: row.targetActivated,
+    zOrderRaised: row.zOrderRaised,
     pointerMoved: row.pointerMoved,
     visibility: row.visibility,
-    skipped: row.skipped,
+    chromeOnScreen: row.chromeOnScreen,
+    retriedAfterInterference: row.retriedAfterInterference,
   }));
   await Bun.write(
     resolve(dir, "result.json"),
@@ -1123,6 +1213,8 @@ try {
         failure,
         observedAt: new Date().toISOString(),
         machine: "macOS 27.0.1 (26A434), Apple M3 Max, two displays",
+        foregroundAllowed,
+        frontmost: suiteFront,
         capability,
         summary,
         matrix,
@@ -1139,6 +1231,7 @@ try {
       outcome,
       artifact: dir,
       rows: rows.length,
+      skipped: rows.filter((row) => row.skipped).length,
       passed: rows.filter((row) => row.pass === true).length,
     }),
   );

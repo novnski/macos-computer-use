@@ -160,6 +160,15 @@ extension Worker {
         }
         usleep(8_000)
     }
+    /// Chromium kept delivering clicks to a window on another Space (renderer hidden) but did not
+    /// apply wheel scrolling there (artifacts/chromium-input-2026-10-16T12-48-32-668Z). The event is
+    /// still dispatched; the caller is told the outcome is unlikely so it can observe or use AX.
+    func pointerAdvisory(_ operation: String, pid: pid_t) -> String? {
+        guard operation == "scroll", PointerPolicy.kind(runningApplication(pid)) == .chromium else { return nil }
+        let windows = windowInfo(pid, cached: true)
+        guard !windows.isEmpty, !windows.contains(where: { $0["onScreen"] as? Bool == true }) else { return nil }
+        return "chromium_window_hidden: the window is not on the current Space, and Chromium did not apply wheel scrolling to a hidden renderer in testing. Observe the result; prefer an Accessibility action or keyboard scrolling."
+    }
     func setWindowLocation(_ event: CGEvent, _ point: CGPoint) throws {
         typealias SetWindowLocation = @convention(c) (CGEvent, CGPoint) -> Void
         guard let handle = dlopen(nil, RTLD_LAZY) else { try fail("window_routing_unavailable", "Cannot load macOS event routing") }

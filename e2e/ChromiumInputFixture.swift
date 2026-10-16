@@ -1,7 +1,8 @@
 // AppKit fixture for e2e/chromium-input.ts: a multiple-selection NSTableView, a link-style
-// button whose meaning changes with ⌘ (like "open in new tab"), and a plain button. A second
-// instance plays the user's frontmost app (optionally covering the Chrome window).
-// State is written to argv[1]; commands are read from argv[1] + ".cmd".
+// button whose meaning changes with ⌘ (like "open in new tab"), and a plain button. A second,
+// initially hidden instance provides a window that covers the Chrome window for the occlusion
+// cases. It never activates itself and never enters full screen; the test launches it with
+// `open -g -n`. State is written to argv[1]; commands are read from argv[1] + ".cmd".
 import AppKit
 import Foundation
 
@@ -20,18 +21,18 @@ final class RecordingWindow: NSWindow {
 
 final class Fixture: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTableViewDelegate {
     let statePath = CommandLine.arguments.dropFirst().first ?? ""
+    let startHidden = CommandLine.arguments.dropFirst(2).first == "hidden"
     var window: NSWindow!
     let table = NSTableView()
     var presses: [[String: Any]] = []
     var links: [[String: Any]] = []
-    var rightClicks = 0
     var previous = ""
     var activations = 0
     let rows = ["Row 1", "Row 2", "Row 3", "Row 4", "Row 5"]
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         window = RecordingWindow(contentRect: NSRect(x: 900, y: 200, width: 420, height: 420), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-        window.title = "Chromium Input Fixture"
+        window.title = startHidden ? "Chromium Input Cover" : "Chromium Input Fixture"
         window.isReleasedWhenClosed = false
         let content = window.contentView!
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("name"))
@@ -59,7 +60,8 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTableViewDataSource, NST
         press.frame = NSRect(x: 220, y: 110, width: 140, height: 32)
         press.autoresizingMask = [.minYMargin]
         content.addSubview(press)
-        window.makeKeyAndOrderFront(nil)
+        // Shown without activating the app (launched in the background).
+        if !startHidden { window.orderFront(nil) }
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.activations += 1 }
         Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in self?.tick() }
     }
@@ -76,39 +78,42 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTableViewDataSource, NST
     // Real apps open a link in a new background tab/window when ⌘ is held.
     @objc func openLink() { var entry = modifiers(); entry["meaning"] = (entry["command"] as? Bool == true) ? "open_in_new_tab" : "open"; links.append(entry) }
     @objc func pressed() { presses.append(modifiers()) }
-    override init() { super.init() }
+    /// Top-left screen coordinates (like CGWindow bounds) to an AppKit frame.
+    func frame(_ parts: [String]) -> NSRect? {
+        let values = parts.compactMap(Double.init)
+        guard values.count == 4 else { return nil }
+        let height = NSScreen.screens.first?.frame.height ?? 0
+        return NSRect(x: values[0], y: height - values[1] - values[3], width: values[2], height: values[3])
+    }
     func tick() {
         if let text = try? String(contentsOfFile: statePath + ".cmd", encoding: .utf8), !text.isEmpty {
             try? FileManager.default.removeItem(atPath: statePath + ".cmd")
             for line in text.split(separator: "\n") {
                 let parts = line.split(separator: " ").map(String.init)
                 switch parts.first {
-                case "activate": NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil)
-                case "frame" where parts.count == 5:
-                    // Top-left screen coordinates, like CGWindow bounds.
-                    let values = parts.dropFirst().compactMap(Double.init)
-                    let height = NSScreen.screens.first?.frame.height ?? 0
-                    window.setFrame(NSRect(x: values[0], y: height - values[1] - values[3], width: values[2], height: values[3]), display: true)
+                case "frame": if let rect = frame(Array(parts.dropFirst())) { window.setFrame(rect, display: true) }
+                // Cover another window: in front of its level without activating this app.
+                case "cover": if let rect = frame(Array(parts.dropFirst())) { window.setFrame(rect, display: true); window.orderFrontRegardless() }
+                case "hide": window.orderOut(nil)
                 case "select":
                     if parts.count > 1, parts[1] != "none" { table.selectRowIndexes(IndexSet(parts[1].split(separator: ",").compactMap { Int($0) }), byExtendingSelection: false) }
                     else { table.deselectAll(nil) }
-                case "reset": presses = []; links = []; mouseEvents = []; rightClicks = 0
-                case "fullscreen": window.collectionBehavior.insert(.fullScreenPrimary); window.toggleFullScreen(nil)
+                case "reset": presses = []; links = []; mouseEvents = []
+                case "quit": NSApp.terminate(nil)
                 default: break
                 }
             }
         }
         let frame = window.frame
         let height = NSScreen.screens.first?.frame.height ?? 0
-        // Screens in top-left coordinates (like CGWindow bounds) and the global front-to-back
-        // order of on-screen windows, so the test can detect a target window raised without activation.
+        // Screens in top-left coordinates and the global front-to-back order of on-screen windows,
+        // so the test can detect a target window raised without activation.
         let screens = NSScreen.screens.map { ["x": $0.frame.minX, "y": height - $0.frame.maxY, "width": $0.frame.width, "height": $0.frame.height] }
-        let order = (NSWindow.windowNumbers(options: [.allApplications]) ?? []).prefix(60).map { $0.intValue }
+        let order = (NSWindow.windowNumbers(options: [.allApplications]) ?? []).prefix(80).map { $0.intValue }
         let state: [String: Any] = ["pid": Int(getpid()), "frontmost": NSApp.isActive, "keyWindow": window.isKeyWindow,
-            "windowNumber": window.windowNumber, "activations": activations, "screens": screens, "zOrder": Array(order),
+            "windowNumber": window.windowNumber, "visible": window.isVisible, "activations": activations, "screens": screens, "zOrder": Array(order),
             "frame": ["x": frame.minX, "y": height - frame.maxY, "width": frame.width, "height": frame.height],
-            "selection": Array(table.selectedRowIndexes), "presses": presses, "links": links, "mouse": mouseEvents,
-            "fullScreen": window.styleMask.contains(.fullScreen)]
+            "selection": Array(table.selectedRowIndexes), "presses": presses, "links": links, "mouse": mouseEvents]
         if let bytes = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]), let text = String(data: bytes, encoding: .utf8), text != previous {
             try? bytes.write(to: URL(fileURLWithPath: statePath), options: .atomic)
             previous = text

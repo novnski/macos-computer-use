@@ -104,3 +104,134 @@ on web content may be coerced to left-clicks.
     case; reset page state through CDP between cases.
 31. Driving the user's own Chrome (`com.google.Chrome`) by bundle ID: the target is
     always addressed by the test browser's PID.
+
+## Evidence (macOS 27.0.1 26A434, Apple M3 Max, two displays; Chrome for Testing 153.0.8010.12)
+
+Only verified on this Mac. Nothing here has been run on macOS 14, 15 or 26.
+
+### SkyLight and CoreGraphics are one function here
+`dlsym` resolves `CGEventPostToPid` and `SLEventPostToPid` to the same address
+(0x197278a2c in this boot), and `CGEventSetWindowLocation` is likewise
+`SLEventSetWindowLocation`. The worker reports this as
+`desktop_permissions.pointerInput.skylight.aliasesCGEventPostToPid: true`. So "pid vs
+SkyLight" cannot differ on 27.0.1. Cua's report (Chromium drops `postToPid`) either
+applies to releases where the two functions differ, or to events built without the
+fields this worker already sets (subtype 3, click state, window-under-pointer ids,
+window-local location).
+
+### Chromium needs the enhanced-interface flag for web AX
+Chrome for Testing 153 rejects `AXManualAccessibility` (`kAXErrorAttributeUnsupported`,
+-25205). Its `AXWebArea` appears about 2 s after `AXEnhancedUserInterface` is set, even
+though that call reports `kAXErrorNotImplemented` (-25208). Setting it again on every
+observation kept the web tree from ever appearing (each set seems to restart Chrome's
+delay), so the worker now requests it once per process, and only for apps detected as
+Chromium (`native/ChromiumAccessibility.swift`). Without this, AX element ids never
+reached web content in Chrome.
+
+### Matrix
+Artifacts:
+- `artifacts/chromium-input-2026-10-16T12-38-22-422Z`: first 18-row Chromium `pid` subset.
+- `artifacts/chromium-input-2026-10-16T12-39-51-644Z`: first full matrix. Its occluded and
+  other-Space rows were broken by real user input.
+- `artifacts/chromium-input-2026-10-16T12-48-32-668Z`: full matrix, 167 rows, 135 pass;
+  every failure is explained below.
+
+These three runs predate the no-activation rule. They placed targets with
+`desktop_activate_app` on the test apps, and the other-Space column put a fixture window
+in full screen. The current suite no longer does either; see "Current suite".
+
+Cells: `pass` means delivered, correct meaning, frontmost app, hardware pointer and
+target z-order unchanged, and the AppKit target not activated. `meta` means delivered
+with ⌘/`metaKey`, so the meaning is wrong. `+front` means the frontmost app also changed.
+
+| app | placement | route | ⌘ | button | link | list select | input focus | right | double | scroll | AXPress | AXShowMenu |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| chromium | foreground | pid / skylight / skylight_primer | none | pass | pass | pass | pass | pass | pass | | | |
+| chromium | foreground | ax / auto | auto | pass | pass | pass | pass | pass | pass | pass | pass | pass |
+| chromium | background | pid / skylight / skylight_primer | command (old default) | meta | meta+front | meta (toggles) | pass | meta | meta | | | |
+| chromium | background | pid / skylight / skylight_primer | none | pass | pass | pass | pass | pass | pass | | | |
+| chromium | background | ax / auto | auto | pass | pass | pass | pass | pass | pass | pass | pass | pass |
+| chromium | occluded (fully covered) | pid / skylight_primer / auto | none | pass | pass | pass | pass | pass | pass | pass | | |
+| chromium | other Space (renderer hidden) | pid / skylight_primer / auto | none | pass | pass | pass | pass | pass | pass | not applied | | |
+| appkit | foreground | pid / skylight / skylight_primer / auto | none | pass | pass | pass | | pass | pass | | pass | |
+| appkit | background | pid / skylight / skylight_primer | command (old default) | meta | meta (new tab) | meta (toggles) | | meta | meta | | | |
+| appkit | background | pid / skylight / skylight_primer / auto | none | pass | pass¹ | pass | | pass | pass | | pass | |
+
+¹ One `skylight/none/link_click` attempt saw the frontmost app change to pid 62200, a
+non-test app (the user), while the fixture itself was not activated. Every other
+front change in that run went to pid 62200 too, except the three ⌘ link rows.
+
+Findings:
+- **Delivery.** All three routes delivered every Chromium and AppKit pointer action,
+  in front, behind, fully covered and on another Space. No dropped events.
+- **User activation.** `navigator.userActivation.isActive` was true inside every
+  delivered Chromium handler, with or without the primer, so the primer is unnecessary.
+  It is also not harmless: the AppKit fixture's window received the primer down/up as
+  real mouse events at window-local (-1250, 1642).
+- **Right-click.** Synthetic right-clicks reached web content as `button: 2` with
+  `contextmenu` and `auxclick`. They were never coerced to left clicks. `AXShowMenu` on
+  web content fires a non-located `contextmenu` (button -1) without user activation.
+- **⌘ (the old background default).** ⌘ changed the meaning of every Chromium and AppKit
+  click: `metaKey` on all DOM events, list toggling instead of selecting, a new tab for
+  links, "open in new tab" for the AppKit link button. A ⌘-click on a Chrome link
+  also made Chrome the frontmost app in all three routes (pid 85150 → 85153, the browser).
+- **No ⌘ needed.** Without ⌘, background clicks did not activate either app. Their
+  windows stayed non-key (`document.hasFocus()` false, AppKit `isKeyWindow` false),
+  frontmost and hardware pointer were unchanged, and the target was not raised. The
+  per-PID key-focus event already sent for background delivery is enough.
+- **Occlusion.** A fully covering window from another app did not make Chrome report
+  `visibilityState: hidden` within 3 s, and all actions including scrolling worked.
+- **Another Space.** Clicks still worked with `visibilityState: hidden`, but Chromium
+  did not apply wheel scrolling (`scrollTop` stayed 0).
+- **Foreground right-click.** In front, Chrome recorded `contextmenu` but no
+  `mouseup`/`auxclick` for the right button. Behind, it recorded both. This was not
+  investigated further.
+
+## Adopted policy (`native/PointerRoute.swift`)
+
+- AXPress stays first for element clicks (unchanged in `act()`).
+- **⌘ is never added** to background pointer events, for every app type
+  (`backgroundModifier: "auto"` → none). `"command"` remains as an explicit diagnostic
+  override.
+- **Chromium/Electron/CEF** (detected from the bundle: `Electron Framework`, `Chromium
+  Embedded Framework`, or a `… Helper (Renderer).app`) use `SLEventPostToPid`. It is the same
+  code as `CGEventPostToPid` on 27.0.1 and is the route Cua reports Chromium accepts where
+  they differ. **Other apps** keep the public `CGEventPostToPid`.
+- **No primer by default.** `pointerRoute: "skylight_primer"` sends it on request, at a
+  point outside the union of all displays. (-1,-1) is a visible point on this Mac's
+  second display, which sits above the main one.
+- **Missing SkyLight symbol.** An explicit `skylight`/`skylight_primer` request fails with
+  `skylight_unavailable` before any input. `auto` falls back to `pid` and says so in the
+  action result (`pointer.fallback: "skylight_unavailable"`). The capability is reported
+  in `desktop_permissions.pointerInput`.
+- Every pointer action result includes `pointer` (route, app kind, whether ⌘ was applied,
+  whether the primer was sent).
+- A scroll sent to a Chromium app whose windows are all off the current Space returns
+  `warning: chromium_window_hidden…`. The event is still dispatched. This path comes from
+  the other-Space evidence above. The current suite cannot re-run it, because it may not
+  enter full screen.
+
+## Current suite (`e2e/chromium-input.ts`)
+
+The user keeps working while it runs, so:
+- It never activates an app or enters full screen. Chrome for Testing and the fixtures
+  start with `open -g -n`.
+- It fails if any test app is frontmost right after launch, and if the frontmost app
+  differs at the end.
+- Foreground cases and the ⌘-click Chrome link case run only with
+  `DESKTOP_USE_E2E_FOREGROUND=1`; otherwise they are recorded as skipped.
+- The cover window for occlusion uses `orderFrontRegardless` (no activation).
+- Test windows go on the largest secondary display when there is one.
+- Chrome's PID comes from CDP `SystemInfo.getProcessInfo`, and the target is always
+  addressed by PID, never by bundle ID.
+- Results are read over raw CDP `Runtime.evaluate`. The page is a `file://` URL, because
+  Chrome's network service got `ERR_ADDRESS_INVALID` for loopback inside the command sandbox.
+- A case disturbed by real user activity (pointer moved, another app brought forward,
+  intervention monitor) is recorded and retried once.
+
+## Not verified
+- macOS 14.2–26, Intel, and any real Electron app. The bundle detection covers Electron,
+  but no Electron fixture was run.
+- Whether `SLEventPostToPid` differs from `CGEventPostToPid` on older releases.
+- The `chromium_window_hidden` warning path under the current no-full-screen suite.
+- Drag in Chromium, and canvas or game apps.

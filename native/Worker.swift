@@ -844,6 +844,7 @@ final class Worker {
             var result: [String: Any] = ["status": "dispatched", "operation": operation, "requiresObservation": true, "message": "Input was dispatched. Observe the app to verify its effect; do not replay automatically."]
             if let pasteResult = pasteResult { result["paste"] = pasteResult }
             if pointer.used { result["pointer"] = pointer.json }
+            if let warning = pointerAdvisory(operation, pid: state.pid) { result["warning"] = warning }
             return result
         }
     }
