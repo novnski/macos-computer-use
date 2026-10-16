@@ -139,6 +139,8 @@ final class Worker {
         guard found.count == 1, let app = found.first, !app.isTerminated else {
             try fail(found.isEmpty ? "app_not_running" : "ambiguous_app", "Expected one running app matching \(identity); found \(found.count). Use an exact bundle ID or PID from macos_list_apps.")
         }
+        // Its Timeline window lists every session's history (docs/features/activity.md).
+        guard app.processIdentifier != getpid() else { try fail("invalid_target", "macOS Computer Use Worker's own windows (setup, Activity Timeline, notices) are not a computer-use target.") }
         if !allowProtected { try refuseProtectedTarget(app.processIdentifier, bundleId: app.bundleIdentifier) }
         return app
     }
@@ -1075,7 +1077,7 @@ final class Worker {
         case "menu_extras": return try menuExtras(input)
         case "notifications": return try notifications(input)
         case "dock_items": return try dockItems(input)
-        case "feedback": return feedback.state().merging(["capturedWindows": captures.count, "interventionMonitors": interventions.status(owner: sessionID), "focusGuard": FocusGuard.shared.status(), "waits": Waits.status(session: sessionID), "statusItem": StatusItemProbe.report(feedback.item)]) { _, new in new }
+        case "feedback": return feedback.state(session: sessionID).merging(["capturedWindows": captures.count, "interventionMonitors": interventions.status(owner: sessionID), "focusGuard": FocusGuard.shared.status(), "waits": Waits.status(session: sessionID), "statusItem": StatusItemProbe.report(feedback.item)]) { _, new in new }
         case "browser_activity":
             let name = input["name"] as? String ?? "Browser"
             try feedback.begin(app:name,operation:"browser",session:sessionID,pid:Int32(input["app"] as? String ?? ""),taskId:input["taskId"] as? String)
@@ -1143,7 +1145,7 @@ enum WorkerMain {
             guard line.utf8.count <= ClipboardService.lineLimit, let data = line.data(using: .utf8), let input = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   line.utf8.count <= 1_000_000 || input["method"] as? String == "clipboard" else { try fail("invalid_request", "Expected one JSON object under 1 MB") }
             id = input["id"] ?? NSNull()
-            result = ["id": id, "ok": true, "result": FocusGuard.shared.annotate(AgentDesk.shared.annotate(try worker.handle(input), method: input["method"] as? String, session: worker.sessionID), method: input["method"] as? String, session: worker.sessionID)]
+            result = ["id": id, "ok": true, "result": FocusGuard.shared.annotate(AgentDesk.shared.annotate(try ActivityRecorder.run(worker, input) { try worker.handle(input) }, method: input["method"] as? String, session: worker.sessionID), method: input["method"] as? String, session: worker.sessionID)]
         } catch let error as Failure {
             var failure: [String: Any] = ["code": error.code, "message": error.message]
             if let details = error.details, JSONSerialization.isValidJSONObject(details) { failure["details"] = details }
