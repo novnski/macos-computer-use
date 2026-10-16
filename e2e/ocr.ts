@@ -9,12 +9,13 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const dir = resolve(root, `artifacts/ocr-${stamp}`);
 const fixtureApp = resolve(root, "build/Desktop Use OCR Fixture.app");
-const workerApp = resolve(root, "build/Desktop Use Worker.app");
+const buildApp = resolve(root, "build/Desktop Use Worker.app");
 const caches = resolve(homedir(), "Library/Caches/desktop-use-mcp");
 // Unix socket paths are limited to 104 bytes; worktree paths are too long for build/.
 const socket = resolve(caches, `ocr-e2e-${process.pid}.sock`);
@@ -46,7 +47,9 @@ await writeFile(
 );
 assert.equal(compiled.status, 0, `Compile fixture; see ${dir}`);
 
-process.env.DESKTOP_USE_APP_PATH = workerApp;
+// One stable worker path for every suite, so macOS keeps a single capture approval. This script
+// is meant to run inside the lockf-held command (see the Repeat line).
+const workerApp = await stageTestWorker(root);
 process.env.DESKTOP_USE_SOCKET_PATH = socket;
 process.env.DESKTOP_USE_WORKER_MODE = "daemon";
 const { NativeWorker } = await import("../src/native.js");
@@ -349,8 +352,18 @@ let status: "passed" | "failed" | "blocked" = "failed";
 let blockedReason: string | undefined;
 const summary: Record<string, unknown> = {};
 let probePid = 0;
+// This suite never activates an app: the user's frontmost app must be the same afterwards.
+const processName = (pid: number) =>
+  spawnSync("ps", ["-p", String(pid), "-o", "comm="], {
+    encoding: "utf8",
+  }).stdout.trim();
+let frontmostAtStart = { pid: 0, name: "" };
 try {
   const permission = (await call("desktop_permissions", {})).data;
+  frontmostAtStart = {
+    pid: permission.frontmostPid as number,
+    name: processName(permission.frontmostPid as number),
+  };
   summary.permissions = {
     accessibility: permission.accessibility,
     screenRecording: permission.screenRecording,
@@ -358,6 +371,7 @@ try {
     screenCapture: permission.screenCapture,
     buildId: permission.buildId,
     bundlePath: permission.bundlePath,
+    stagedWorker: workerApp,
   };
   if (
     permission.accessibility !== true ||
@@ -835,10 +849,12 @@ try {
     accurateWithStructure: await timing({ structure: true }),
   };
 
-  // 7. Background click on a drawn button located by OCR, while a blocker app is frontmost and
-  // covers the button on screen.
+  // 7. Background click on a drawn button located by OCR while another app (whatever the user
+  // has in front; nothing here activates an app) is frontmost and a second fixture window,
+  // launched in the background, covers the button on screen.
   const approveRect = item("approve").rect;
   execFileSync("open", [
+    "-g",
     "-n",
     fixtureApp,
     "--args",
@@ -854,23 +870,12 @@ try {
     (value) => value.pid > 0,
   );
   launched.push({ pid: blocker.pid, marker: blockerStatePath });
-  let front = await until(
-    async () => (await call("desktop_permissions", {})).data,
-    (value) => value.frontmostPid === blocker.pid,
-    5000,
-  ).catch(() => undefined);
-  if (!front) {
-    await command(blockerStatePath, "activate");
-    front = await until(
-      async () => (await call("desktop_permissions", {})).data,
-      (value) => value.frontmostPid === blocker.pid,
-      5000,
-    ).catch(() => undefined);
-  }
+  const front = (await call("desktop_permissions", {})).data
+    .frontmostPid as number;
   check(
-    "blocker fixture is frontmost before the click",
-    Boolean(front),
-    front?.frontmostPid,
+    "another app is frontmost before the click",
+    front !== initial.pid && front === frontmostAtStart.pid,
+    { front, fixture: initial.pid, blocker: blocker.pid },
   );
   const occluded = (await call("desktop_read_text", { app }))
     .data as unknown as TextRead;
@@ -918,7 +923,7 @@ try {
   );
   check(
     "click stayed in the background",
-    after.frontmostPid === blocker.pid &&
+    after.frontmostPid === front &&
       hit.active === false &&
       blockerAfter.clicks.length === 0,
     summary.backgroundClick,
@@ -1021,8 +1026,12 @@ try {
     JSON.stringify(unknown.result.content).includes("Unknown text id"),
   );
 
-  // 10. Second display (different origin and scale), when present.
-  if (fixture.screens.length > 1) {
+  // 10. Second display (different origin and scale). Moving a window onto another display can
+  // land it on a Space the user is using, so this step is opt-in: DESKTOP_USE_E2E_DISPLAYS=1.
+  if (
+    fixture.screens.length > 1 &&
+    process.env.DESKTOP_USE_E2E_DISPLAYS === "1"
+  ) {
     const clicksBefore = fixture.clicks.length;
     await command(fixtureStatePath, "screen 1");
     const moved = await until(
@@ -1089,7 +1098,11 @@ try {
         false,
         second.ocr.lines.map((line) => line.text),
       );
-  } else summary.secondDisplay = "skipped: one display";
+  } else
+    summary.secondDisplay =
+      fixture.screens.length > 1
+        ? "skipped: set DESKTOP_USE_E2E_DISPLAYS=1 to move the fixture window to the second display"
+        : "skipped: one display";
 
   // 11. No internet sockets on the worker after recognition (Vision runs on device).
   const lsof = spawnSync("lsof", ["-nP", "-a", "-i", "-p", String(workerPid)], {
@@ -1110,7 +1123,7 @@ try {
   // grant (nothing is revoked or changed), so read_text must refuse before capture.
   const probeApp = resolve(dir, "probe/Desktop Use OCR Probe.app");
   await mkdir(resolve(dir, "probe"), { recursive: true });
-  execFileSync("cp", ["-R", workerApp, probeApp]);
+  execFileSync("cp", ["-R", buildApp, probeApp]);
   execFileSync("plutil", [
     "-replace",
     "CFBundleIdentifier",
@@ -1199,12 +1212,34 @@ try {
 
   status = checks.every((entry) => entry.passed) ? "passed" : "failed";
 } catch (error) {
-  if (status !== "blocked") {
+  if (String(error).includes("screen_recording_consent_required")) {
+    // macOS is waiting for the user to re-confirm Screen Recording: not a result either way.
+    status = "blocked";
+    blockedReason =
+      "macOS Screen Recording confirmation is pending (screen_recording_consent_required); only the user can answer it.";
+  } else if (status !== "blocked") {
     status = "failed";
     checks.push({ name: "uncaught", passed: false, detail: String(error) });
   }
   console.error(error);
 } finally {
+  const end = await client
+    .callTool({ name: "desktop_permissions", arguments: {} })
+    .catch(() => undefined);
+  const frontmostAtEnd = (
+    end?.structuredContent as { data?: { frontmostPid?: number } } | undefined
+  )?.data?.frontmostPid;
+  summary.frontmost = {
+    start: frontmostAtStart,
+    end: frontmostAtEnd
+      ? { pid: frontmostAtEnd, name: processName(frontmostAtEnd) }
+      : undefined,
+  };
+  if (frontmostAtStart.pid) {
+    const unchanged = frontmostAtEnd === frontmostAtStart.pid;
+    check("frontmost app unchanged by the suite", unchanged, summary.frontmost);
+    if (!unchanged && status === "passed") status = "failed";
+  }
   await client.callTool({ name: "turn_ended", arguments: {} }).catch(() => {});
   await client.close().catch(() => {});
   for (const entry of launched) {

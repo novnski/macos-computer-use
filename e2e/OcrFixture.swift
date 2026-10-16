@@ -3,7 +3,8 @@ import Foundation
 
 // OCR fixture: every string is drawn into a custom view or an image, so Accessibility exposes no
 // text for it. Usage: ocr-fixture <state.json> | ocr-fixture --blocker <state.json> x y w h
-// (blocker window rectangle in global top-left screen points). State is written as JSON with
+// (blocker window rectangle in global top-left screen points). Neither mode ever activates itself;
+// both are launched in the background. State is written as JSON with
 // every drawn item's frame in global top-left screen points and every mouse click.
 
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -122,7 +123,6 @@ func record() {
         for line in text.split(separator: "\n") {
             let parts = line.split(separator: " ").map(String.init)
             switch parts.first {
-            case "activate": NSApp.activate(ignoringOtherApps: true)
             case "move":
                 // Global top-left x/y for the window's top-left corner.
                 if parts.count == 3, let x = Double(parts[1]), let y = Double(parts[2]) { window.setFrameTopLeftPoint(NSPoint(x: x, y: primaryHeight - y)) }
@@ -158,9 +158,8 @@ final class Delegate: NSObject, NSApplicationDelegate {
             window = NSWindow(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: false)
             window.contentView = BlockerView(frame: NSRect(origin: .zero, size: rect.size))
             window.title = "OCR Blocker"
-            window.level = .floating
-            window.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
+            // Never activated: it only overlaps the fixture's button on screen (launched with open -g).
+            window.orderFrontRegardless()
         } else {
             window = NSWindow(contentRect: NSRect(x: 160, y: 140, width: 820, height: 640), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
             window.title = "OCR Canvas Fixture"

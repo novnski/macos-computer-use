@@ -97,7 +97,9 @@ screenshot, and nothing is sent over the network.
     Engine: about 35 s on the verification Mac, then 0.1–0.3 s. Fast level does not need
     it. The default budget (45 s) covers it; if a cold request still runs out, it is left
     to finish (cancelling would discard the compile) and the read fails with retryable
-    `ocr_warming_up`. Results report `modelState: "cold" | "warm"`.
+    `ocr_warming_up`. Results report `modelState: "first-use"` for the first request of
+    that model in a worker process (whether or not macOS had it cached) and `"loaded"`
+    afterwards; `timings.recognizeMs` shows whether a compile actually happened.
 
 ## Interfaces
 
@@ -171,3 +173,67 @@ Vision's text recognition models ship with macOS; no download is started and non
 offered. Supported languages depend on the macOS version and the level, and every
 result reports `supportedLanguages` for its level. Hints accept exact identifiers or a
 language prefix (`de` → `de-DE`).
+
+On the verification Mac (macOS 27.0.1) `accurate` supported en-US, fr-FR, it-IT, de-DE,
+es-ES, pt-BR, zh-Hans, zh-Hant, yue-Hans, yue-Hant, ko-KR, ja-JP, ru-RU, uk-UA, th-TH,
+vi-VT, ar-SA, ars-SA, tr-TR, id-ID, cs-CZ, da-DK, nl-NL, no-NO, nn-NO, nb-NO, ms-MY,
+pl-PL, ro-RO, sv-SE, fi-FI, hi-IN and mr-IN; `fast` supported en-US, fr-FR, it-IT, de-DE,
+es-ES and pt-BR. The first accurate/document use per app bundle and macOS build compiles
+models on the device (see failure mode 34); that is local work, not a download.
+
+## Verification
+
+`lockf -t 5400 -k ~/Library/Caches/desktop-use-mcp/e2e-suite.lock bun e2e/ocr.ts`
+(`bun run e2e:ocr`) builds `e2e/OcrFixture.swift` as
+`dev.novnski.desktop-use.fixture.ocr`, stages the signed worker with `stageTestWorker`
+and drives the real MCP server. It never activates an app: fixtures start with
+`open -g -n`, and the suite fails if the frontmost app differs at the end. It writes
+`artifacts/ocr-<timestamp>/result.json`, `ocr-accurate.json`, `fixture.png` and
+`ocr-overlay.svg` (the recognized boxes over the capture). It checks:
+
+- the fixture's drawn text is absent from its AX tree;
+- per-string accuracy (expected vs recognized, similarity, confidence) for fast and
+  accurate, and centre error against the fixture's drawn frames;
+- word boxes, id uniqueness, region crops (only text inside, same coordinates as the full
+  read), language hint resolution and refusal, invalid region;
+- `desktop_observe({text: "ocr"})` and bounded output;
+- macOS 26+ structure: the drawn 4×3 grid as a table, the wrapped paragraph with line
+  ids; below 26, `available: false`;
+- refusals that send no input: AX-only observation, unknown id, textId plus x/y,
+  consumed observation, window moved after the read;
+- a background `desktop_click({textId})` on the drawn Approve button while another app is
+  frontmost and a second fixture window covers the button: the fixture must register the
+  hit within 1.5 pt of the OCR centre, stay inactive, and the cover window gets nothing;
+- `cua` `readText()` + `click(textId)` in screenshot pixels, and refusal of unknown ids;
+- the second display (different origin and scale) when `DESKTOP_USE_E2E_DISPLAYS=1`;
+- median timings for accurate, fast and accurate+structure;
+- no internet sockets on the worker after recognition (`lsof -i`);
+- the missing-Screen-Recording branch through an ad-hoc copy of the worker with its own
+  bundle id (no grant exists for it; nothing is revoked or changed) and, by source
+  inspection only, that consent-pending errors come from the shared capture path.
+
+### Results on the verification Mac (macOS 27.0.1, M3 Max, two displays)
+
+`artifacts/ocr-2026-10-16T12-53-39-521Z/result.json`: 84 passed, 0 failed. That run used
+the earlier variant of the suite, which launched the cover window in front (activating
+it) and the worker from the worktree build path; the background-only variant above has
+not been re-run yet.
+
+- Accurate: 22/22 expected strings found, 19 exact line matches (the two bullets and the
+  wrapped paragraph match as substrings), confidence 1.0, centre error ≤ 1.4 pt
+  horizontally and ≤ 3.5 pt vertically (the title's drawn frame includes line spacing).
+- Fast: 21/22; "Serif Italic Sample 42" read as "SenfItalic Sample 42".
+- Structure (RecognizeDocumentsRequest): table 4 rows × 3 columns with every cell
+  correct, the bulleted list as two items, 24 paragraphs; the window title was reported
+  as the document title.
+- Background click: 0.05 pt from the OCR centre, fixture inactive, cover window 0 clicks;
+  cua click(textId) exact; second display (origin −68, −1080, scale 1): 22/22 found, no
+  coordinate failures, click exact.
+- Window 1640×1344 px: accurate median 346 ms round trip (113 ms recognition, 210 ms
+  paired capture, ~20 ms PNG decode), fast 266 ms (33 ms recognition), accurate +
+  structure 507 ms (148 ms document request).
+- Cold model compile: a standalone Vision harness under fresh cache keys took 34.8–35.4 s
+  for its first accurate request (two ~15 s Neural Engine compiles in the unified log),
+  then 0.1–0.3 s; CPU-only compute did not avoid it; fast level took 64 ms cold. In the
+  worker, a first read with one of three models still uncompiled took 17.7 s.
+- Missing Screen Recording: `screen_recording_permission_required` from the ad-hoc copy.

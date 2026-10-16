@@ -349,7 +349,9 @@ extension Worker {
                         "scale": (Double(geometry.scaleX) * 1000).rounded() / 1000, "capturedAt": shot["capturedAt"] ?? ""],
             "lines": lines, "lineCount": lines.count, "recognizedLines": ordered.count, "belowMinConfidence": lowConfidence,
             "chars": chars, "truncated": truncated, "blankCapture": blank, "maskedSecureFields": secureFrames.count, "timings": timings,
-            "modelState": cold ? "cold" : "warm"]
+            // first-use: this worker process had not completed this model before (macOS may still
+            // have it cached; recognizeMs shows whether a compile happened).
+            "modelState": cold ? "first-use" : "loaded"]
         if options.includeWords { ocr["wordCount"] = words }
         if options.region != nil || options.imageRegion != nil {
             ocr["region"] = roundedRect(geometry.screen(pixels: geometry.crop))
