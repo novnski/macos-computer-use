@@ -245,8 +245,9 @@ The user keeps working while it runs, so it follows `e2e/focus-guard.ts`:
 - **User activity.** A case disturbed by real user activity (pointer moved, another app
   brought forward, intervention monitor) is recorded and retried once.
 
-Latest background-only run: `artifacts/chromium-input-2026-10-16T13-20-48-355Z`, outcome
-`passed`.
+Latest background-only runs: `artifacts/chromium-input-2026-10-16T13-20-48-355Z`, and
+after merging main `artifacts/chromium-input-2026-10-16T13-27-44-699Z`. Both `passed`
+with the same counts.
 - 148 rows: 112 skipped (the Chromium column and foreground cases), 36 run, 21 pass.
 - All 15 non-passing rows are the AppKit ⌘ measurement rows: delivered with ⌘, wrong meaning.
 - The adopted policy rows passed 5/5. Every pointer-route `none` row passed for `pid`,
