@@ -50,6 +50,43 @@ type PairedObservation = Observation & {
     bounds: { width: number; height: number };
   };
 };
+type Box = { x: number; y: number; width: number; height: number };
+type TextObservation = Observation & {
+  ocr: {
+    level: string;
+    capture: {
+      windowId: number;
+      bounds: Box;
+      pixelWidth: number;
+      pixelHeight: number;
+    };
+    lines: {
+      id: string;
+      text: string;
+      confidence: number;
+      bounds: Box;
+      words?: { id: string; text: string; bounds: Box }[];
+    }[];
+    truncated: boolean;
+    blankCapture: boolean;
+    structure?: Record<string, unknown>;
+    timings: Record<string, number>;
+  };
+};
+type ReadTextOptions = CaptureOptions & {
+  level?: "fast" | "accurate";
+  languages?: string[];
+  languageCorrection?: boolean;
+  minConfidence?: number;
+  /** [x, y, width, height] in screenshot pixels. */
+  region?: [number, number, number, number];
+  includeWords?: boolean;
+  structure?: boolean;
+  maxLines?: number;
+  maxChars?: number;
+  minTextHeight?: number;
+  timeoutMs?: number;
+};
 type ClickOptions = {
   mouseButton?: "left" | "right" | "middle" | "l" | "r" | "m";
   clickCount?: number;
@@ -66,11 +103,12 @@ const aliases: Record<string, string> = {
 
 export const documentation = `Computer Use: persistent JavaScript with native macOS apps.
 Start with await cua.getState() or let app = await cua.getApp("App name or bundle ID").
-App methods: getAXState({emit?, disableDiffing?}), getScreenshot({emit?, windowId?}), getAXStateAndScreenshot({emit?, disableDiffing?, windowId?}), click(elementIndex | [x,y], {mouseButton?, clickCount?, key?, durationMs?}), drag([x,y], [x,y]), scroll(elementIndex | [x,y], direction, pages?), selectText(index,text,{prefix?,suffix?,selectionType?}), setValue(index,value), performSecondaryAction(index,action), typeText(text), pressKey(key,{durationMs?}), paste(text,{format?:"text"|"md"|"html"}).
+App methods: getAXState({emit?, disableDiffing?}), getScreenshot({emit?, windowId?}), getAXStateAndScreenshot({emit?, disableDiffing?, windowId?}), readText({emit?, windowId?, level?, languages?, languageCorrection?, minConfidence?, region?, includeWords?, structure?, maxLines?}), click(elementIndex | [x,y] | textId, {mouseButton?, clickCount?, key?, durationMs?}), drag([x,y], [x,y]), scroll(elementIndex | [x,y], direction, pages?), selectText(index,text,{prefix?,suffix?,selectionType?}), setValue(index,value), performSecondaryAction(index,action), typeText(text), pressKey(key,{durationMs?}), paste(text,{format?:"text"|"md"|"html"}).
 Precise scrolling without wheel events: scrollIntoView(index), scrollTo(index, {vertical?, horizontal?}) with 0-1 fractions, scrollPage(index, direction, pages?); each returns the positions before and after. Menus: getMenu({menu?, depth?}) lists commands with shortcuts and enabled state; invokeMenu("File > Export…") presses one in the background. Background apps report window commands (Copy, Paste, Undo) disabled; pressKey uses a matching enabled menu command.
 Observations emit automatically; pass {emit:false} to read without emitting. Use nodeRepl.write(value) for other output and nodeRepl.emitImage(bytes) for images. Variables persist until js_reset.
 Native screenshot reads validate the app state and exact window around a fresh capture. If the UI changes or the tree is incomplete, no paired image is returned; read again before acting. A failed capture invalidates the previous image's coordinates.
 Input defaults to background delivery: it does not raise the app or warp the real mouse. app.activate() explicitly requests foreground mode. app.background() returns to background delivery without raising or hiding windows.
+readText() runs on-device Vision OCR on a validated window capture (no image is emitted) and returns lines with ids and bounds in that capture's screenshot pixels; click(line.id) clicks its centre. OCR can misread, so verify with a fresh read.
 Native coordinate inputs use the latest window screenshot's pixels (window-relative points before the first screenshot); use numeric AX indices when available. Refresh the screenshot after resizing a window. Verify with getAXState after acting. App-specific unsupported operations throw; never assume a dispatch completed the user's task.
 The menu-bar item shows active/paused state and lets the user pause or stop. A separate visual cursor is click-through and never captures the hardware pointer.
 ${systemUIDocumentation}`;
@@ -89,6 +127,10 @@ export class NativeApp {
     stateSignature: string;
   };
   private delivery: "background" | "foreground" = "background";
+  private textSpace?: {
+    space: NativeApp["imageSpace"];
+    points: Map<string, Vec2>;
+  };
 
   constructor(
     private readonly identity: string,
@@ -201,6 +243,127 @@ export class NativeApp {
       throw error;
     }
   }
+  async readText(options: ReadTextOptions = {}) {
+    const {
+      emit,
+      disableDiffing: _,
+      windowId,
+      region,
+      ...recognition
+    } = options;
+    let state: TextObservation;
+    try {
+      state = (await this.native("read_text", {
+        ...recognition,
+        app: this.identity,
+        windowId,
+        ...(region
+          ? {
+              imageRegion: {
+                x: region[0],
+                y: region[1],
+                width: region[2],
+                height: region[3],
+              },
+            }
+          : {}),
+        includeObservation: true,
+      })) as unknown as TextObservation;
+    } catch (error) {
+      this.requiresFreshState = true;
+      this.requiresFreshScreenshot = this.imageSpace !== undefined;
+      throw error;
+    }
+    const capture = state.ocr.capture;
+    const sx = capture.pixelWidth / capture.bounds.width;
+    const sy = capture.pixelHeight / capture.bounds.height;
+    this.observed = state;
+    this.imageSpace = {
+      windowId: capture.windowId,
+      width: capture.pixelWidth,
+      height: capture.pixelHeight,
+      windowWidth: capture.bounds.width,
+      windowHeight: capture.bounds.height,
+      stateSignature: this.stateSignature(state),
+    };
+    this.requiresFreshState = false;
+    this.requiresFreshScreenshot = false;
+    const round = (value: number) => Math.round(value * 10) / 10;
+    const pixels = (box: Box): [number, number, number, number] => [
+      round((box.x - capture.bounds.x) * sx),
+      round((box.y - capture.bounds.y) * sy),
+      round(box.width * sx),
+      round(box.height * sy),
+    ];
+    const points = new Map<string, Vec2>();
+    const target = (id: string, box: Box) => {
+      const [x, y, width, height] = pixels(box);
+      const center: Vec2 = [round(x + width / 2), round(y + height / 2)];
+      points.set(id, center);
+      return { bounds: [x, y, width, height], center };
+    };
+    const lines = state.ocr.lines.map((line) => ({
+      id: line.id,
+      text: line.text,
+      confidence: line.confidence,
+      ...target(line.id, line.bounds),
+      ...(line.words
+        ? {
+            words: line.words.map((word) => ({
+              id: word.id,
+              text: word.text,
+              ...target(word.id, word.bounds),
+            })),
+          }
+        : {}),
+    }));
+    const convert = (value: unknown): unknown => {
+      if (Array.isArray(value)) return value.map(convert);
+      if (!value || typeof value !== "object") return value;
+      return Object.fromEntries(
+        Object.entries(value).map(([key, item]) => [
+          key,
+          key === "bounds" ? pixels(item as Box) : convert(item),
+        ]),
+      );
+    };
+    this.textSpace = { space: this.imageSpace, points };
+    const result = {
+      windowId: capture.windowId,
+      coordinateSpace: "screenshot-pixels" as const,
+      lines,
+      truncated: state.ocr.truncated,
+      blankCapture: state.ocr.blankCapture,
+      ...(state.ocr.structure
+        ? { structure: convert(state.ocr.structure) }
+        : {}),
+      timings: state.ocr.timings,
+    };
+    if (emit !== false) {
+      const flags = `${result.truncated ? ", truncated" : ""}${result.blankCapture ? ", blank capture" : ""}`;
+      const rows = lines.map(
+        (line) =>
+          `[${line.id}] (${line.bounds.join(",")}) ${line.confidence} ${JSON.stringify(line.text)}`,
+      );
+      this.emit({
+        type: "text",
+        text: `Text in ${state.app.name} window ${capture.windowId} (on-device OCR, ${state.ocr.level}, ${lines.length} lines${flags}; screenshot pixels):\n${rows.join("\n")}`,
+      });
+    }
+    return result;
+  }
+  private textPoint(id: string): Vec2 {
+    const point = this.textSpace?.points.get(id);
+    if (!point)
+      throw new Error(
+        `Unknown text id ${id}. Call readText() and use an id from that result.`,
+      );
+    if (this.textSpace?.space !== this.imageSpace)
+      throw new Error(
+        "A newer screenshot replaced that text read. Call readText() again before clicking text.",
+      );
+    return point;
+  }
   private async action(
     operation: string,
     args: Record<string, unknown> = {},
@@ -311,9 +474,14 @@ export class NativeApp {
   private stateSignature(state: Observation): string {
     return JSON.stringify([state.app, state.elements, state.windows]);
   }
-  click(target: number | Vec2, options: ClickOptions = {}): Promise<void> {
+  click(
+    target: number | Vec2 | string,
+    options: ClickOptions = {},
+  ): Promise<void> {
     return this.action("click", {
-      ...this.target(target),
+      ...this.target(
+        typeof target === "string" ? this.textPoint(target) : target,
+      ),
       button:
         aliases[options.mouseButton ?? ""] ?? options.mouseButton ?? "left",
       count: options.clickCount ?? 1,
