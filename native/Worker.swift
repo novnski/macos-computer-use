@@ -877,6 +877,7 @@ final class Worker {
             let consent = ScreenCaptureConsent.shared
             return ["accessibility": AXIsProcessTrusted(), "screenRecording": CGPreflightScreenCaptureAccess(), "screenCapture": consent.json, "screenRecordingUsable": CGPreflightScreenCaptureAccess() && consent.state == .ok && !consent.checking, "platform": "macOS", "runtime": "independent-swift", "bundlePath":Bundle.main.bundlePath,"buildId":WorkerMain.buildID, "pid": Int(getpid()), "hardwarePointer": ["x": cursor.x, "y": cursor.y], "frontmostPid": Int(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0), "modifierFlags": Int(CGEventSource.flagsState(.combinedSessionState).rawValue & 0x1e0000), "secondsSinceUserPointerMove": CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .mouseMoved)]
         case "list_apps":
+            if input["includeBackground"] as? Bool == true { return listAppsIncludingBackground() }
             let running = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
             var result = running.map(appJSON)
             let paths = Set(running.compactMap { $0.bundleURL?.path })
@@ -889,6 +890,9 @@ final class Worker {
         case "observe_with_screenshot": return try observeWithScreenshot(input)
         case "act": return try act(input)
         case "screenshot": return try screenshot(input)
+        case "menu_extras": return try menuExtras(input)
+        case "notifications": return try notifications(input)
+        case "dock_items": return try dockItems(input)
         case "feedback": return feedback.state().merging(["capturedWindows": captures.count, "interventionMonitors": interventions.status(owner: sessionID)]) { _, new in new }
         case "browser_activity":
             let name = input["name"] as? String ?? "Browser"
