@@ -45,9 +45,19 @@ enum Capabilities {
         .privateSymbol("responsibility_get_pid_responsible_for_pid", in: "libsystem", use: "TCC responsible-process diagnostics"),
         // Public, gated by OS availability.
         .publicAPI("SCRecordingOutput", since: "15.0", in: "ScreenCaptureKit", use: "session video recording", resolution: "objc_class") { if #available(macOS 15.0, *) { return NSClassFromString("SCRecordingOutput") != nil }; return false },
-        .publicAPI("RecognizeDocumentsRequest", since: "26.0", in: "Vision", use: "document structure OCR") { if #available(macOS 26.0, *) { return true }; return false },
+        .publicAPI("RecognizeDocumentsRequest", since: "26.0", in: "Vision", use: "document structure OCR") {
+            #if compiler(>=6.2)
+            if #available(macOS 26.0, *) { return true }
+            #endif
+            return false
+        },
         .publicAPI("AudioHardwareCreateProcessTap", since: "14.2", in: "CoreAudio", use: "per-process audio taps", resolution: "dlsym") { if #available(macOS 14.2, *) { return PrivateAPI.symbol("AudioHardwareCreateProcessTap") != nil }; return false },
-        .publicAPI("NSPasteboard.accessBehavior", since: "15.4", in: "AppKit", use: "Paste from Other Apps status") { if #available(macOS 15.4, *) { return true }; return false },
+        .publicAPI("NSPasteboard.accessBehavior", since: "15.4", in: "AppKit", use: "Paste from Other Apps status") {
+            #if compiler(>=6.1)
+            if #available(macOS 15.4, *) { return true }
+            #endif
+            return false
+        },
     ]
 
     static var osVersion: String {

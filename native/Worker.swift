@@ -256,6 +256,12 @@ final class Worker {
             guard Date() < traversalDeadline, rows.count < limit, depth <= depthLimit else { truncated = true; return }
             let hash = CFHash(element)
             guard seen.insert(hash).inserted else { return }
+            // macOS 14: NSStepper lists its two arrow parts as children, and they answer every
+            // attribute, even AXRole, with a generic failure. An element without a readable role is
+            // not part of the app's state; skipping it (read raw, so it is not counted as a failed
+            // read) keeps one stepper from refusing every paired capture of its app.
+            var roleProbe: CFTypeRef?
+            if depth > 0, AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &roleProbe) == .failure { return }
             let key: String
             if let existing = stableIDs[app.processIdentifier]?.first(where: { CFEqual($0.0, element) }) { key = existing.1 }
             else {
@@ -908,14 +914,38 @@ final class Worker {
             case "drag":
                 let from = try point(input, state)
                 let to = try point(input, state, prefix: "to_")
+                var hit: AXUIElement?
+                _ = AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(state.pid), Float(from.x), Float(from.y), &hit)
+                let slider = hit.flatMap { textAttribute($0, kAXRoleAttribute) == kAXSliderRole && AXActionSupport.settable($0, kAXValueAttribute) ? $0 : nil }
+                let sliderBefore = slider.flatMap { (attribute($0, kAXValueAttribute) as? NSNumber)?.doubleValue }
                 try mouse(from, type: .leftMouseDown, button: .left, count: 1, pid: state.pid)
                 var last = from
-                defer { try? mouse(last,type:.leftMouseUp,button:.left,count:1,pid:state.pid) }
-                for step in 1...20 {
-                    let t = Double(step) / 20
-                    last = CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t)
-                    try mouse(last, type: .leftMouseDragged, button: .left, count: 0, pid: state.pid)
-                    try hold(10)
+                do {
+                    defer { try? mouse(last,type:.leftMouseUp,button:.left,count:1,pid:state.pid) }
+                    for step in 1...20 {
+                        let t = Double(step) / 20
+                        last = CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t)
+                        try mouse(last, type: .leftMouseDragged, button: .left, count: 0, pid: state.pid)
+                        try hold(10)
+                    }
+                }
+                extraResult = ["drag": ["route": "mouse_events"]]
+                // macOS 15 and earlier: AppKit's slider tracking follows the real mouse button, so a drag
+                // posted to the process never moves a slider (clicks still work). When the slider under
+                // the start point did not move, set its value at the end point through Accessibility.
+                if let slider = slider, let before = sliderBefore {
+                    try hold(150)
+                    let now = (attribute(slider, kAXValueAttribute) as? NSNumber)?.doubleValue
+                    if now == before, let bounds = frame(slider), bounds.width > 0, bounds.height > 0,
+                       let minimum = (attribute(slider, kAXMinValueAttribute) as? NSNumber)?.doubleValue,
+                       let maximum = (attribute(slider, kAXMaxValueAttribute) as? NSNumber)?.doubleValue, maximum > minimum {
+                        let vertical = textAttribute(slider, kAXOrientationAttribute) == kAXVerticalOrientationValue
+                        let fraction = min(1, max(0, vertical ? Double((bounds.maxY - to.y) / bounds.height) : Double((to.x - bounds.minX) / bounds.width)))
+                        try checkAction()
+                        let code = AXUIElementSetAttributeValue(slider, kAXValueAttribute as CFString, NSNumber(value: minimum + fraction * (maximum - minimum)))
+                        extraResult = ["drag": ["route": "slider_value", "mouseEventsIgnored": true, "axError": Int(code.rawValue),
+                                                "value": (attribute(slider, kAXValueAttribute) as? NSNumber) ?? NSNull()]]
+                    }
                 }
             default: try fail("unknown_operation", "Unsupported action \(operation)")
             }

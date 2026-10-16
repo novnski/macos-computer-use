@@ -43,6 +43,8 @@ async function run(cmd: string[]) {
 // and lipo's them before signing. The default build stays native-arch only.
 const universal = process.env.DESKTOP_USE_UNIVERSAL === "1";
 const slices = resolve(root, `build/slices-${process.pid}`);
+/** Every shipped binary runs on macOS 14.2 and later (LSMinimumSystemVersion). */
+const minimumTarget = `${process.arch === "arm64" ? "arm64" : "x86_64"}-apple-macos14.2`;
 async function swiftc(args: string[], output: string, target?: string) {
   if (!universal) {
     await run([
@@ -87,7 +89,7 @@ await swiftc(
     ...workerSources,
   ],
   `${bundle}/MacOS/desktop-use-worker`,
-  `${process.arch === "arm64" ? "arm64" : "x86_64"}-apple-macos14.2`,
+  minimumTarget,
 );
 await mkdir(`${bundle}/Resources`, { recursive: true });
 await run([
@@ -209,6 +211,9 @@ await swiftc(
     "native/Clipboard.swift",
   ],
   resolve(root, "dist/clipboard-bridge"),
+  // Same floor as the worker: without it the SDK's macOS becomes the minimum, #available checks
+  // fold to true, and the bridge crashed on macOS 14 calling a macOS 15.4 pasteboard API.
+  minimumTarget,
 );
 await run([
   "codesign",

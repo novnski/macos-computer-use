@@ -89,6 +89,13 @@ enum ScrollerStyle {
     }
 }
 
+/// Document lengths measured from a scroll's own movement, for areas that expose neither
+/// AXContentSize nor a single document element (before macOS 26 AppKit hoists a plain document
+/// view's children into AXContents, so the document size is not readable).
+enum AXScrollMeasurements {
+    static var lengths: [CFHashCode: (vertical: Double?, horizontal: Double?)] = [:]
+}
+
 struct AXScrollGeometry {
     let frame: CGRect
     /// The frame minus always-visible scroll bars: what the scroll area actually shows.
@@ -145,10 +152,12 @@ extension Worker {
             }
             if let bar = horizontalBar.flatMap({ frame($0) }), bar.height > 0, bar.height < 40 { visible.size.height -= bar.height }
         }
+        let measured = content == nil ? AXScrollMeasurements.lengths[CFHash(area)] : nil
+        if let measured = measured, measured.vertical != nil || measured.horizontal != nil { source = "measured_from_scroll" }
         func axis(_ bar: AXUIElement?, vertical: Bool) -> AXScrollAxis {
             AXScrollAxis(bar: bar, value: bar.flatMap { (attribute($0, kAXValueAttribute) as? NSNumber)?.doubleValue },
                          settable: bar.map { AXActionSupport.settable($0, kAXValueAttribute) } ?? false,
-                         contentLength: content.map { Double(vertical ? $0.height : $0.width) },
+                         contentLength: content.map { Double(vertical ? $0.height : $0.width) } ?? (vertical ? measured?.vertical : measured?.horizontal),
                          visibleLength: Double(vertical ? visible.height : visible.width))
         }
         return AXScrollGeometry(frame: bounds, visible: visible, vertical: axis(verticalBar, vertical: true),
@@ -220,13 +229,18 @@ extension Worker {
             guard axis.settable else { try fail("scroll_value_not_settable", "The \(name) scroll bar value is not settable; nothing was scrolled") }
             if let range = axis.range, range <= 0 { try fail("not_scrollable", "The content fits on the \(name) axis; nothing was scrolled") }
         }
+        let contentFramesBefore = contentFrames(area)
         var codes: [String: Int] = [:]
         for (name, axis, value) in requests {
             let code = try setScrollValue(axis, value)
             codes[name] = Int(code.rawValue)
             if code != .success { try fail("accessibility_error", "Setting the \(name) scroll bar failed (AX error \(code.rawValue)); the position may have changed. Observe again before another action.") }
         }
-        let after = settledScroll(area, from: before)
+        var after = settledScroll(area, from: before)
+        if before.vertical.contentLength == nil || before.horizontal.contentLength == nil {
+            measureDocument(area, before: before, framesBefore: contentFramesBefore, after: after)
+            after = scrollGeometry(area) ?? after
+        }
         var achieved: [String: Any] = [:]
         var matched = true
         for (name, _, requested) in requests {
@@ -235,6 +249,31 @@ extension Worker {
             if let value = axis.value { matched = matched && abs(value - requested) <= 0.002 } else { matched = false }
         }
         return ["strategy": "scroll_bar", "requested": ["vertical": vertical.map { $0 as Any } ?? NSNull(), "horizontal": horizontal.map { $0 as Any } ?? NSNull()], "achieved": achieved, "withinTolerance": matched, "tolerance": 0.002, "axErrors": codes, "before": before.json, "after": after.json]
+    }
+    func contentFrames(_ area: AXUIElement) -> [(AXUIElement, CGRect)] {
+        (attribute(area, kAXContentsAttribute) as? [AXUIElement] ?? []).prefix(200).compactMap { element in frame(element).map { (element, $0) } }
+    }
+    /// Range = distance the content moved / change in scroll-bar value. Rows a table recycles can
+    /// move by unrelated amounts, so at least two children must agree to within half a point.
+    func measureDocument(_ area: AXUIElement, before: AXScrollGeometry, framesBefore: [(AXUIElement, CGRect)], after: AXScrollGeometry) {
+        let now = contentFrames(area)
+        var entry = AXScrollMeasurements.lengths[CFHash(area)] ?? (vertical: nil, horizontal: nil)
+        func agreed(_ distances: [Double]) -> Double? {
+            for candidate in distances where distances.filter({ abs($0 - candidate) <= 0.5 }).count >= 2 { return candidate }
+            return nil
+        }
+        let pairs = framesBefore.compactMap { old in now.first(where: { CFEqual($0.0, old.0) }).map { (old.1, $0.1) } }
+        if before.vertical.contentLength == nil, let v0 = before.vertical.value, let v1 = after.vertical.value, abs(v1 - v0) >= 0.02,
+           let moved = agreed(pairs.map { Double($0.0.minY - $0.1.minY) }) {
+            let range = moved / (v1 - v0)
+            if range > 0 { entry.vertical = range + before.vertical.visibleLength }
+        }
+        if before.horizontal.contentLength == nil, let h0 = before.horizontal.value, let h1 = after.horizontal.value, abs(h1 - h0) >= 0.02,
+           let moved = agreed(pairs.map { Double($0.0.minX - $0.1.minX) }) {
+            let range = moved / (h1 - h0)
+            if range > 0 { entry.horizontal = range + before.horizontal.visibleLength }
+        }
+        AXScrollMeasurements.lengths[CFHash(area)] = entry
     }
     func scrollByPage(_ element: AXUIElement, _ input: [String: Any], strategy: String) throws -> [String: Any] {
         let direction = try string(input, "direction")

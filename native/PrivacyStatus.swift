@@ -11,8 +11,13 @@ enum PasteboardPrivacy {
     static let settingsURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(settingsAnchor)")
     /// The raw value as AppKit reported it, or nil before macOS 15.4.
     static var raw: Int? {
+        // The API is in the macOS 15.4 SDK (Swift 6.1); older toolchains still build the rest.
+        #if compiler(>=6.1)
         guard #available(macOS 15.4, *) else { return nil }
         return NSPasteboard.general.accessBehavior.rawValue
+        #else
+        return nil
+        #endif
     }
     static func behavior(raw: Int?) -> Behavior {
         switch raw {

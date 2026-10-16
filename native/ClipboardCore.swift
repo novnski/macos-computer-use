@@ -39,8 +39,11 @@ enum ClipboardCore {
     /// Paste from Other Apps set to Deny makes programmatic reads return nil. Decided from the
     /// setting and the type list alone, so a denied read is never reported as an empty clipboard.
     static func refuseDeniedRead(_ clipboard: NSPasteboard) throws {
+        // The API is in the macOS 15.4 SDK (Swift 6.1); older toolchains build without the check.
+        #if compiler(>=6.1)
         guard #available(macOS 15.4, *), clipboard.accessBehavior == .alwaysDeny, !(clipboard.types ?? []).isEmpty else { return }
         throw Problem(code: "clipboard_access_denied", message: "Paste from Other Apps is set to Deny for Desktop Use Worker, so the clipboard cannot be read. Allow it in System Settings > Privacy & Security > Paste from Other Apps.")
+        #endif
     }
     static func perform(_ input: [String: Any]) throws -> [String: Any] {
         let clipboard = NSPasteboard.general

@@ -344,6 +344,8 @@ extension Worker {
         var structureMs: Double?
         if options.structure {
             let structureStarted = Date()
+            // RecognizeDocumentsRequest is in the macOS 26 SDK (Swift 6.2); older toolchains build without it.
+            #if compiler(>=6.2)
             if #available(macOS 26.0, *) {
                 do { structure = try recognizeDocument(image, geometry: geometry, languages: languages, correction: options.languageCorrection, lines: lineRects, deadline: deadline) }
                 catch let error as Failure where ["cancelled", "operator_paused", "app_stopped_by_user"].contains(error.code) { throw error }
@@ -351,6 +353,9 @@ extension Worker {
             } else {
                 structure = ["available": false, "reason": "Document structure needs RecognizeDocumentsRequest (macOS 26 or later). Flat lines are returned."]
             }
+            #else
+            structure = ["available": false, "reason": "This worker was built without the macOS 26 SDK, so document structure is unavailable. Flat lines are returned."]
+            #endif
             structureMs = Date().timeIntervalSince(structureStarted) * 1000
         }
 
@@ -419,6 +424,7 @@ extension Worker {
         return true
     }
 
+    #if compiler(>=6.2)
     @available(macOS 26.0, *)
     func recognizeDocument(_ image: CGImage, geometry: CaptureGeometry, languages: [String], correction: Bool,
                            lines: [(String, CGRect)], deadline: Date) throws -> [String: Any] {
@@ -493,6 +499,7 @@ extension Worker {
         if let title = title { result["title"] = title }
         return result
     }
+    #endif
 
     /// Converts `textId` (from a read_text observation) to the centre of that text in screen points,
     /// after checking the observation is current and the window still has the captured geometry.
