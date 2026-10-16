@@ -111,6 +111,7 @@ continue from what is actually on screen.
 | `no_text_focus`, `no_key_focus`, `shortcut_requires_foreground` | Keys would go nowhere | Focus a field (click it or set its value) or use `macos_menu` |
 | `menu_item_disabled` | The app validates the command as unavailable in the background | Use a non-focus route, or ask before activating |
 | `action_busy` | Another session is acting on this app | Wait and observe; do not fight over the app |
+| `consent_required`, `consent_denied`, `consent_timeout` | The user's app rules (Apps in the menu-bar item) ask, refuse or limit this app | Wait for the user's answer or ask them; never retry to get around a refusal |
 | `app_stopped_by_user`, `operator_paused` | The user stopped or paused computer use | Stop. Ask the user before using that app again |
 | `blocked_by_modal`, `security_dialog_protected` | A dialog blocks the app or is protected | `macos_blockers`; let the user handle security dialogs |
 | `app_not_found`, `ambiguous_app`, `app_terminated` | Wrong or gone target | `macos_list_apps`, then use the exact bundle ID |

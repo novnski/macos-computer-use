@@ -130,7 +130,7 @@ final class Worker {
     let maxAge: TimeInterval = 60
 
     func requireAX() throws {
-        guard AXIsProcessTrusted() else {
+        guard TestSimulation.accessibility else {
             try fail("accessibility_permission_required", "Enable the launching app or macOS Computer Use Worker in System Settings > Privacy & Security > Accessibility, then restart this MCP server.")
         }
     }
@@ -1063,7 +1063,7 @@ final class Worker {
             let cursor = CGEvent(source: nil)?.location ?? .zero
             // A plain read never touches ScreenCaptureKit; recheckScreenCapture asks it once, bounded.
             // screenRecording stays the raw stored grant; screenRecordingUsable needs a recorded success.
-            if input["recheckScreenCapture"] as? Bool == true {
+            if input["recheckScreenCapture"] as? Bool == true, !TestSimulation.missingGrants {
                 var done = false
                 ScreenCaptureConsent.shared.recheck { _ in done = true }
                 let deadline = Date().addingTimeInterval(5)
@@ -1071,7 +1071,7 @@ final class Worker {
             }
             let consent = ScreenCaptureConsent.shared
             let privacy = PrivacyStatus.report().merging(["capabilities": Capabilities.report(), "clipboardIdentity": ClipboardService.json(), "consentKeepAlive": ConsentKeepAlive.json()]) { current, _ in current }
-            return privacy.merging(["accessibility": AXIsProcessTrusted(), "screenRecording": CGPreflightScreenCaptureAccess(), "screenCapture": consent.json, "screenRecordingUsable": CGPreflightScreenCaptureAccess() && consent.state == .ok && !consent.checking, "platform": "macOS", "runtime": "independent-swift", "bundlePath":Bundle.main.bundlePath,"buildId":WorkerMain.buildID, "pid": Int(getpid()), "hardwarePointer": ["x": cursor.x, "y": cursor.y], "frontmostPid": Int(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0), "modifierFlags": Int(CGEventSource.flagsState(.combinedSessionState).rawValue & 0x1e0000), "secondsSinceUserPointerMove": CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .mouseMoved), "pointerInput": PointerPolicy.capability]) { _, base in base }
+            return TestSimulation.apply(privacy.merging(["accessibility": AXIsProcessTrusted(), "screenRecording": CGPreflightScreenCaptureAccess(), "screenCapture": consent.json, "screenRecordingUsable": CGPreflightScreenCaptureAccess() && consent.state == .ok && !consent.checking, "platform": "macOS", "runtime": "independent-swift", "bundlePath":Bundle.main.bundlePath,"buildId":WorkerMain.buildID, "pid": Int(getpid()), "hardwarePointer": ["x": cursor.x, "y": cursor.y], "frontmostPid": Int(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0), "modifierFlags": Int(CGEventSource.flagsState(.combinedSessionState).rawValue & 0x1e0000), "secondsSinceUserPointerMove": CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .mouseMoved), "pointerInput": PointerPolicy.capability]) { _, base in base })
         case "capabilities": return Capabilities.report()
         case "clipboard": return try ClipboardService.handle(input)
         case "list_apps":
