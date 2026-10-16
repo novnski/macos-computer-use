@@ -172,7 +172,7 @@ scale/zoom, batching and whole-display capture are other pages.
 - `macos_type_text` gains `mode` (`insert` default, `replace`), `overwrite`,
   `disableSubstitutions`, `target: "focused"` and `textRoute` (`auto`, `accessibility`,
   `keys`, `value`: the whole value with the text at the caret). Results carry `typing`
-  (`route`, `verified`, `corrected`),
+  (`route`, `verified`),
   `replaced` (`previousText` up to 500 characters, `previousLength`, `previousTruncated`)
   and `substitutions` (the suspension and its restoration per key). New errors:
   `would_replace_content`, `replace_unsupported`, `replace_selection_failed`,
@@ -232,7 +232,12 @@ E2E lock); the artifact's `substitutionTable` holds every row.
 | AppKit `NSTextView`, flags from defaults | none | smart quotes, dash, Text Replacement | none |
 | AppKit `NSTextView`, flags set in code | none | smart quotes, dash, Text Replacement | none |
 | AppKit `NSTextField` (field editor) | none | Text Replacement | none |
-WEBKIT_ROWS
+| WebKit `<textarea>` | Text Replacement | Text Replacement | Text Replacement |
+| WebKit `contenteditable` | Text Replacement | Text Replacement | Text Replacement |
+
+WebKit never applied smart quotes or dashes here, although the fixture domain enabled them
+before launch, and it applied Text Replacement to every change of editable content, a
+whole-value `AXValue` set included.
 
 Autocorrect (`teh` → `the`) never fired in these runs, with keys either: AppKit corrects
 after a pause or on the next word, which a burst of key events does not give it.
@@ -262,12 +267,12 @@ Decisions:
   views), and always reads the field back. A field that differs fails with
   `substitutions_applied` and `details.difference` (offset, expected and actual segments),
   so the caller never gets "dispatched" for text it did not ask for.
-- A single-line field (`AXTextField`, `AXComboBox`) holds plain text, so after a detected
-  substitution its value is set back to the requested text once and read again
-  (`typing.corrected`). Multi-line and rich editors are never rewritten automatically: that
-  could drop formatting.
+- Nothing rewrites a field after a detected substitution: in WebKit a corrected value would be
+  replaced again, and rich editors would lose formatting. The caller gets the exact difference
+  and decides.
 - `textRoute: "value"` sets the whole value with the text at the caret. AppKit applied
-  nothing through it; rich editors lose formatting, so it is explicit.
+  nothing through it, WebKit still applied Text Replacement; rich editors lose formatting, so
+  it is explicit.
 
 ### Restoration
 

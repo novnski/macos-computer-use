@@ -197,18 +197,7 @@ extension Worker {
                 let now = stringValue(element)
                 if now != last { last = now; stableSince = Date() }
             }
-            if let expected = expected, var actual = last {
-                // A single-line field holds plain text, so the exact requested value can be set
-                // back once (measured: WebKit applies Text Replacement to AX insertion).
-                if protect, actual != expected, used == "accessibility", [kAXTextFieldRole, kAXComboBoxRole].contains(textAttribute(element, kAXRoleAttribute)),
-                   AXActionSupport.settable(element, kAXValueAttribute) {
-                    typing["substituted"] = Worker.difference(expected: expected, actual: actual)
-                    try checkAction()
-                    try axCheck(AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, expected as CFString), "restore requested text")
-                    try hold(100)
-                    actual = stringValue(element) ?? actual
-                    typing["corrected"] = actual == expected
-                }
+            if let expected = expected, let actual = last {
                 typing["verified"] = actual == expected
                 if actual != expected { mismatch = Worker.difference(expected: expected, actual: actual) }
             } else {
