@@ -39,22 +39,56 @@ async function run(cmd: string[]) {
   });
   if (await child.exited) throw new Error(`Failed: ${cmd[0]}`);
 }
-await run([
-  "xcrun",
-  "swiftc",
-  "-target",
-  `${process.arch === "arm64" ? "arm64" : "x86_64"}-apple-macos14.2`,
-  "-swift-version",
-  "5",
-  "-O",
-  "-framework",
-  "AppKit",
-  "-framework",
-  "ApplicationServices",
-  ...workerSources,
-  "-o",
+// DESKTOP_USE_UNIVERSAL=1 builds arm64 + x86_64 slices (macOS 26 is the last Intel release)
+// and lipo's them before signing. The default build stays native-arch only.
+const universal = process.env.DESKTOP_USE_UNIVERSAL === "1";
+const slices = resolve(root, `build/slices-${process.pid}`);
+async function swiftc(args: string[], output: string, target?: string) {
+  if (!universal) {
+    await run([
+      "xcrun",
+      "swiftc",
+      ...(target ? ["-target", target] : []),
+      ...args,
+      "-o",
+      output,
+    ]);
+    return;
+  }
+  await mkdir(slices, { recursive: true });
+  const outputs: string[] = [];
+  for (const arch of ["arm64", "x86_64"]) {
+    const slice = resolve(slices, `${outputs.length}-${arch}-${Date.now()}`);
+    await run([
+      "xcrun",
+      "swiftc",
+      "-target",
+      `${arch}-apple-macos14.2`,
+      ...args,
+      "-o",
+      slice,
+    ]);
+    outputs.push(slice);
+  }
+  await run(["xcrun", "lipo", "-create", ...outputs, "-output", output]);
+  for (const arch of ["arm64", "x86_64"])
+    await run(["xcrun", "lipo", output, "-verify_arch", arch]);
+  await rm(slices, { recursive: true, force: true });
+}
+await swiftc(
+  [
+    "-swift-version",
+    "5",
+    "-O",
+    "-framework",
+    "AppKit",
+    "-framework",
+    "ApplicationServices",
+    ...workerSources,
+  ],
   `${bundle}/MacOS/desktop-use-worker`,
-]);
+  `${process.arch === "arm64" ? "arm64" : "x86_64"}-apple-macos14.2`,
+);
 await mkdir(`${bundle}/Resources`, { recursive: true });
 await run([
   "xcrun",
@@ -163,19 +197,18 @@ await copyFile(
   resolve(root, "dist/extension/setup.html"),
 );
 
-await run([
-  "xcrun",
-  "swiftc",
-  "-parse-as-library",
-  "-O",
-  "-framework",
-  "AppKit",
-  "-framework",
-  "UniformTypeIdentifiers",
-  "native/Clipboard.swift",
-  "-o",
+await swiftc(
+  [
+    "-parse-as-library",
+    "-O",
+    "-framework",
+    "AppKit",
+    "-framework",
+    "UniformTypeIdentifiers",
+    "native/Clipboard.swift",
+  ],
   resolve(root, "dist/clipboard-bridge"),
-]);
+);
 await run([
   "codesign",
   "--force",
@@ -186,4 +219,6 @@ await run([
   "dev.novnski.desktop-use.clipboard",
   resolve(root, "dist/clipboard-bridge"),
 ]);
-console.log("Built standalone worker, clipboard bridge and MCP server.");
+console.log(
+  `Built standalone worker, clipboard bridge and MCP server${universal ? " (universal arm64 + x86_64)" : ""}.`,
+);

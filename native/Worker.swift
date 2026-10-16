@@ -949,6 +949,7 @@ enum WorkerMain {
       }
     }
     static func main() {
+        if CommandLine.arguments.contains("--version") { print(BuildInfo.json(buildID: buildID)); return }
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         if CommandLine.arguments.contains("--clipboard-lease") { PasteboardOwner().run(); return }
