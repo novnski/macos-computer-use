@@ -323,8 +323,9 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
             if stopped[key]?.sessions.isEmpty == true { stopped.removeValue(forKey: key) }
         }
         // Only this session's cursor goes; other clients' cursors stay while they work.
-        cursors.remove(session: session)
+        // The completion notice first: it takes the session's cursor color.
         Presence.shared.ended(session: session)
+        cursors.remove(session: session)
         KeepAwake.shared.sessionEnded(session)
         activeApp = activeSessions.values.first ?? ""
         if activeSessions.isEmpty { operation = "idle"; updateVisibility(); syncMenu() } else { settle() }
@@ -334,7 +335,8 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
     var hasFramesInFlight: Bool { !frames.isEmpty }
     /// The window the session's cursor is drawn above, when it belongs to pid (timeline thumbnails).
     func cursorTarget(session: String, pid: pid_t) -> Int? { cursors.target(session: session, pid: pid) }
-    func cursorColor(session: String) -> NSColor? { cursors.cursors[session]?.drawing.color }
+    /// The session's cursor color (assigned now if the session has not moved its cursor yet).
+    func cursorColor(session: String) -> NSColor { cursors.cursor(session).drawing.color }
 
     // MARK: Menu
 
