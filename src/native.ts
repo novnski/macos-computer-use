@@ -14,7 +14,11 @@ type Reply = {
   id: number;
   ok: boolean;
   result?: Record<string, unknown>;
-  error?: { code: string; message: string };
+  error?: {
+    code: string;
+    message: string;
+    details?: Record<string, unknown>;
+  };
 };
 type Transport = { input: Writable; close(graceful?: boolean): void };
 export const workerSocket = resolve(
@@ -74,6 +78,7 @@ export function queryWorker(
           new NativeError(
             reply.error?.code ?? "native_error",
             reply.error?.message ?? "Native request failed",
+            reply.error?.details,
           ),
         );
     });
@@ -83,6 +88,7 @@ export class NativeError extends Error {
   constructor(
     public code: string,
     message: string,
+    public details?: Record<string, unknown>,
   ) {
     super(message);
   }
@@ -124,6 +130,7 @@ export class NativeWorker {
             new NativeError(
               reply.error?.code ?? "native_error",
               reply.error?.message ?? "Native request failed",
+              reply.error?.details,
             ),
           );
       } catch {

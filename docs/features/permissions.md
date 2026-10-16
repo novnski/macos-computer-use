@@ -145,14 +145,20 @@ method switch.
 
 - **Passive methods (no wrapper):** `permissions`, `capabilities`, `feedback`,
   `shutdown_if_idle`, `turn_ended`, `list_apps`, `request_permissions`.
-- **Every other method** runs inside a feedback frame. The frame names the resolved `app`,
-  the app of the observation an action uses, or the `requester` app (the browser, for
-  clipboard requests). Otherwise it uses "Desktop Use".
-- **Methods that open their own frame** (`observe`, `observe_with_screenshot`, `act`,
-  `screenshot`, `browser_activity`, `activate_app`, `start_app`) get the outer frame only
-  when their target is known up front.
-- **Known gap:** `start_app` for an app that is not running launches it a few milliseconds
-  before its own frame begins.
+- **Methods that open their own frame before acting** are not wrapped again: `observe`,
+  `observe_with_screenshot`, `act`, `screenshot`, `browser_activity`, `activate_app`,
+  `start_app`, `menu`, `blockers`, `read_text`. The focus guard from main classifies a
+  frame's operation as a read or an action. An outer frame would turn their reads into
+  actions and add duplicate rows.
+- **Every other method** runs inside a frame whose operation is the method name. This
+  includes `clipboard`, the system UI listings, `agent_desk`, `focus_guard` and any method
+  added later. The frame names the resolved `app` or the app of the observation an action
+  uses, and falls back to "Desktop Use". Clipboard frames are named "Clipboard for
+  <browser>" and carry no app pid, because the clipboard is not an action on the browser.
+- **Known gaps:**
+  - `start_app` for an app that is not running launches it a few milliseconds before its own
+    frame begins.
+  - `act` reads its target element before its frame begins.
 - `feedback.statusItem` reports where the status item is:
   - `requestedVisible`, `windowOnScreen` and `occlusionVisible`
   - for each notched display, `hiddenBehindCameraHousing` (the item's distance from the

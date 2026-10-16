@@ -6,9 +6,11 @@ import AppKit
 enum MandatoryFeedback {
     /// Reads and lifecycle calls that touch no app: status, inventory, the setup window itself.
     static let passive: Set<String> = ["permissions", "capabilities", "feedback", "shutdown_if_idle", "turn_ended", "list_apps", "request_permissions"]
-    /// Methods that open their own precise feedback frame before acting. They get an outer frame
-    /// only when their target is known up front, so the menu never gains a duplicate row.
-    static let selfReporting: Set<String> = ["observe", "observe_with_screenshot", "act", "screenshot", "browser_activity", "activate_app", "start_app"]
+    /// Methods that open their own feedback frame, with the precise app and operation, before they
+    /// act. They are not wrapped again: the focus guard classifies a frame's operation as a read or
+    /// an action, and an extra frame would turn their reads ("observing", "reading text"…) into
+    /// actions and add duplicate menu rows.
+    static let selfReporting: Set<String> = ["observe", "observe_with_screenshot", "act", "screenshot", "browser_activity", "activate_app", "start_app", "menu", "blockers", "read_text"]
 }
 
 /// Whether the menu-bar item can actually be seen. On a display with a camera housing, status
@@ -51,8 +53,8 @@ extension Worker {
         let method = try string(input, "method")
         if MandatoryFeedback.passive.contains(method) { return try dispatch(input) }
         ConsentKeepAlive.cancelExit()
-        let target = feedbackTarget(input)
-        if MandatoryFeedback.selfReporting.contains(method) && target.pid == nil { return try dispatch(input) }
+        if MandatoryFeedback.selfReporting.contains(method) { return try dispatch(input) }
+        let target = feedbackTarget(method, input)
         try feedback.begin(app: target.name, operation: method, session: sessionID, pid: target.pid, taskId: input["taskId"] as? String)
         defer { feedback.finish() }
         // Fallback cue when the menu-bar item cannot be seen: the agent cursor on the target window.
@@ -63,12 +65,16 @@ extension Worker {
         }
         return try dispatch(input)
     }
-    /// The app a call acts on when it is known before dispatch: an explicit app, the app of the
-    /// observation an action uses, or the browser that sent a clipboard request.
-    func feedbackTarget(_ input: [String: Any]) -> (name: String, pid: pid_t?) {
+    /// The app a call acts on when it is known before dispatch: an explicit app or the app of the
+    /// observation an action uses. A clipboard request acts on the system clipboard, not on the
+    /// browser that sent it, so its row names the browser without making it a focus-guard target.
+    func feedbackTarget(_ method: String, _ input: [String: Any]) -> (name: String, pid: pid_t?) {
+        if method == "clipboard" {
+            let browser = (input["requester"] as? Int).flatMap { $0 > 0 ? runningApplication(pid_t($0))?.localizedName : nil }
+            return (browser.map { "Clipboard for \($0)" } ?? "Clipboard", nil)
+        }
         if let identity = input["app"] as? String, let app = try? resolve(identity) { return (app.localizedName ?? identity, app.processIdentifier) }
         if let id = input["observationId"] as? String, let pid = snapshots[id]?.pid { return (runningApplication(pid)?.localizedName ?? "App", pid) }
-        if let requester = input["requester"] as? Int, requester > 0, let app = runningApplication(pid_t(requester)) { return (app.localizedName ?? "App", pid_t(requester)) }
         return ("Desktop Use", nil)
     }
 }
