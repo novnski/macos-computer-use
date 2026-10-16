@@ -1,0 +1,131 @@
+# Capture privacy: display captures, secure-field redaction, never-capture apps
+
+Three changes keep pixels of things the user did not hand to the agent out of every image the
+worker produces:
+
+- `macos_screenshot {displayId}` captures a whole display but shows only the windows of apps this
+  session may use under [consent](consent.md). Everything else, including the wallpaper, is a
+  neutral fill.
+- Secure text fields are filled before any image leaves the worker: window and display
+  screenshots, paired captures (`macos_observe {includeScreenshot}`, `cua` screenshots), zoom,
+  OCR input, session recordings and activity thumbnails. Every capture reports how many regions
+  it filled.
+- Apps on the never-capture list (password managers and Keychain Access by default, plus any
+  app the user adds) are never captured at all, even when consent allows reading them.
+
+Code: `native/CapturePrivacy.swift`, `native/DisplayCapture.swift`, small hooks in
+`native/Capture.swift`, `native/Worker.swift`, `native/Observation.swift`,
+`native/TextRecognition.swift`, `native/SessionRecording.swift`, `native/Timeline.swift`,
+`native/ConsentApps.swift`; `src/server.ts` (schema). E2E: `e2e/capture-privacy.ts`.
+
+## Failure modes, written before implementation
+
+### Display capture
+
+1. **An app the session may not use shows up.** Windows are chosen, not excluded: the
+   ScreenCaptureKit filter lists the exact windows to draw (`SCContentFilter(display:including:)`),
+   so a window that is not on the list, including one that opens during the capture, is never
+   drawn. A window is listed only when its owning app passes the same consent evaluation a
+   capture of that app would (Always allowed, allowed for this session, or a test-only fixture
+   grant) and is not on the never-capture list. An app that would need a prompt is left out;
+   a display capture never prompts.
+2. **The worker's own windows** (agent cursors, notices, consent prompts, setup, timeline)
+   are owned by the worker process, which consent always refuses, so they are never listed.
+3. **Menu-bar extras, notification banners, the Dock, the menu bar and system overlays**
+   belong to other processes (Control Center, NotificationCenter, Dock, Window Server). They
+   are drawn only if their owning process is itself granted; a granted app's own menu-bar extra
+   or popover is drawn because it belongs to that app.
+4. **The desktop shows the wallpaper or desktop icons.** Desktop windows are never listed and the
+   stream's background colour is a neutral fill (`#28282C`), so uncovered areas are that colour.
+   Window shadows are dropped.
+5. **Overlapping windows.** A granted window under an excluded one is drawn whole (the excluded
+   window is simply not composited); the result never shows the excluded window's pixels.
+6. **No granted windows on the display.** The result is a valid image of the fill colour with an
+   empty `windows` list, not an error, so "nothing to show" is visible to the agent.
+7. **Unknown or inactive display.** `display_not_found` with the active display IDs from
+   `macos_layout`.
+8. **Ambiguous request.** Exactly one of `app` and `displayId`; both or neither is
+   `invalid_input`. `windowId` only with `app`.
+9. **Coordinates.** `bounds` is the display's frame in global screen points and
+   `pixelsPerPoint` maps returned pixels to points with the window-capture rule
+   (`x = bounds.x + px / pixelsPerPoint`). The same image options (`maxLongEdge`, `maxPixels`,
+   `scale`, `format`, `quality`) apply, and `macos_zoom` works on a display capture in screen
+   points or image pixels. A zoom that names a `windowId` is refused (`capture_mismatch`): the
+   last capture is a display.
+10. **Which windows were drawn.** The result lists every drawn window (window ID, app name,
+    bundle ID, pid, bounds in points) and counts left-out windows and apps without naming them
+    (`excluded.windows`, `excluded.apps`, `excluded.neverCapture`).
+11. **Spaces and full-screen apps.** Only windows on screen on that display now; a window on a
+    Space that is not shown is not drawn (ScreenCaptureKit has no pixels for it).
+12. **Permissions.** Screen Recording missing: `screen_recording_permission_required`.
+    Accessibility missing: refused with `accessibility_permission_required`, because secure
+    fields cannot be found without it (item 17).
+13. **The user's apps in test images.** The E2E suite refuses to save a display image whose
+    `windows` list contains anything but fixture bundle IDs.
+
+### Secure-field redaction
+
+14. **Which fields.** Elements whose subrole is `AXSecureTextField` (AppKit, WebKit and
+    Chromium password inputs), the same test that sets `secure: true` in observations. Each
+    field's frame plus 2 points on every side is filled with `#787878`, clipped to the image.
+15. **Where the frames come from.** A paired capture (`observe_with_screenshot`, OCR, `cua`
+    screenshots) uses its validated after-observation, so the frames are exact for the image.
+    A plain window screenshot, a display capture, a recording and a thumbnail scan the window's
+    accessibility tree for secure fields right after the pixels are captured (a field visible
+    in the image still exists then; a scan before the capture could miss one that just
+    appeared). Frames are mapped window-relative, so a window that moved between capture and
+    scan is still covered at the right place.
+16. **The scan is bounded** (6,000 elements and 400 ms per window, depth 40; one IPC per element
+    through `AXUIElementCopyMultipleAttributeValues`). It does not descend into secure fields.
+    When a bound is hit the image is still returned with the fields found so far, the
+    focused element is checked separately, and the result says `redaction.complete: false`
+    with the reason, so a partial scan is never reported as complete.
+17. **No Accessibility permission.** Without it no field can be found, so window and display
+    screenshots, recordings and thumbnails are refused rather than returned unredacted.
+18. **Every image path.** The fill is applied to the full-density frame before it is encoded,
+    retained for zoom, handed to OCR, written to a recording or saved as a thumbnail, so no
+    later step can reach the unfilled pixels. Zoom reports the regions inside its crop.
+19. **OCR in those regions.** The OCR input is the filled frame (and the existing OCR mask
+    stays), so no line is recognised inside a secure field; `ocr.redactions` counts them.
+20. **Count with every capture.** `redactions` (regions filled) and `redaction`
+    `{complete, scanned, ms, source}` on window, display and zoom images, on
+    `screenshot` of paired captures, on `ocr`, and on recordings (`redaction` with the most
+    regions in one frame, masked frames and scans). Region frames in screen points are listed
+    (`redactedRegions`) so the agent knows the grey box is a password field, not a bug.
+21. **Recordings.** The `SCRecordingOutput` engine writes frames straight to the file, so it
+    cannot fill anything: `engine: "auto"` now always uses the AVAssetWriter engine, which
+    copies every frame before appending it, and `engine: "recording_output"` is refused with
+    `recording_redaction_unsupported`. Field frames are rescanned every 250 ms on the main
+    thread; frames arriving while the last scan is older than one second (the main thread is
+    busy) are not appended (the previous frame repeats), so a stale mask never reaches the
+    file. A field that appears or moves inside the window can be uncovered for at most one
+    rescan interval (≤ 250 ms) in a recording; macOS draws secure text as bullets, so that is
+    the field's length, never its characters.
+22. **Frames of a recorded window used for screenshots** come from the recording's raw buffer
+    and go through the same fill as any capture.
+23. **Change-detection streams** (visual settle in waits) only hash quarter-resolution frames
+    inside the worker; no image leaves it, so they are not filled. They are refused for
+    never-capture apps (item 26).
+24. **Fields not exposed to Accessibility** (custom-drawn password boxes, canvas apps) cannot
+    be found by any public API. Not covered; documented here and in the README.
+
+### Never-capture apps
+
+25. **Default list.** Apps whose consent category is password manager or Keychain Access
+    (`native/ConsentPolicy.swift`; includes 1Password, Bitwarden, Passwords, Keychain Access).
+    The user adds an app with "Never capture" in its row in Apps…, or removes a default the same
+    way; the choice is stored as `neverCapture` in the app's consent row in the worker's
+    persistent defaults domain. No MCP method writes it (same protection as consent).
+26. **Every capture path refuses** a never-capture app with `capture_excluded`
+    (`details.reason`: `password_manager`, `keychain` or `user_list`): window screenshots,
+    paired captures, OCR, recordings, visual waits, thumbnails (skipped silently, the entry
+    keeps its metadata), and the sharing-indicator stream that observation starts (not started).
+    Display captures leave its windows out and count them. Accessibility reads still work if
+    consent allows them; the list is about pixels.
+27. **The list changes after a capture.** Zoom re-checks the retained capture's app and
+    refuses (and drops the capture) once that app is on the list. A running recording of an app
+    added to the list stops with `stopReason: "capture_excluded"` at its next rescan.
+28. **Test isolation.** The E2E suite writes `neverCapture` only into the test worker's own
+    domain (`…worker.e2e`) and removes it afterwards; the user's domain is never touched.
+
+## Interfaces

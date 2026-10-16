@@ -1,0 +1,71 @@
+# Protocol polish: progress, result links, tool annotations
+
+Code: `src/progress.ts`, `src/result-links.ts`, hooks in `src/server.ts`, `src/result-shape.ts`,
+`src/native.ts`, `src/consent.ts`, `src/gateway.ts`, `native/Worker.swift`,
+`native/Daemon.swift`, `native/Batch.swift`, `native/TextRecognition.swift`. E2E: progress checks
+in `e2e/waits.ts`, `e2e/batch.ts` and `e2e/gateway.ts`; links and annotations in
+`e2e/protocol.ts`.
+
+## Failure modes, written before implementation
+
+### Progress notifications
+
+1. **The client did not ask.** Progress is sent only for a request whose `_meta.progressToken`
+   is set, always with that token.
+2. **Notification floods.** One reporter per call owns every notification for that call
+   (heartbeat, worker steps, consent prompt), so sources cannot double the rate. Nothing is sent
+   in the first second (short calls send nothing); then at most one per second for the first
+   30 s and one per 5 s after that, at most 300 per call.
+3. **Progress that goes backwards.** MCP requires a strictly increasing `progress`. A call with
+   countable units (batch steps) reports units done, plus a fraction below one for the step that
+   is running; every other call reports elapsed seconds. The reporter never sends a value at or
+   below the previous one, and never above `total`.
+4. **`total` that lies.** `total` is set only when it is known: the step count for a batch, the
+   call's own time budget in seconds otherwise (`timeoutMs` for waits, the batch budget,
+   `timeout_ms` for `js`, the OCR timeout, the native request budget). It is a bound, not a
+   prediction: the call may finish early.
+5. **Progress keeps a hung call alive.** Progress resets timeouts in the gateway and in clients
+   that ask for it, so the heartbeat stops once a call has run past its budget plus 10 s, and
+   the cap ends it after 300. A consent prompt extends the budget by its own bounded wait
+   (the prompt itself times out).
+6. **Progress after the result.** The reporter is closed before the handler returns; late
+   worker lines are dropped. A failed `notify` (client gone) is ignored and never fails the call.
+7. **Worker step lines confuse the native protocol.** The worker may send
+   `{"id": n, "progress": {…}}` lines before its reply to request `n`; the server routes them to
+   the call and never treats them as replies. A progress line for any other id is a protocol
+   error, as an unexpected reply already is. Workers only send them for requests that set
+   `progress: true`, so older servers never see them.
+8. **Text in progress messages.** Messages name the tool, the step kind and timing; they never
+   include typed text, values, window titles or other app strings.
+9. **The gateway.** The proxy relays `progress`, `total` and `message` from the session's
+   server to the outer client when the outer client passed a token; the inner client always
+   asks, so every long gateway call keeps its sockets alive.
+
+### Result links
+
+10. **Payloads too large for the model.** A text block over the link threshold (default 60,000
+    characters, `MACOS_COMPUTER_USE_RESULT_LINK_CHARS`, `0` turns links off) is replaced by its
+    first 12,000 characters, a note with the full size and how to narrow the request
+    (`filter: "interactive"`, `macos_find`, `windowId`, `limit`), and a `resource_link` to the
+    whole text. `structuredContent` is never shortened.
+11. **Links nobody can read.** Linked texts are served by this server under
+    `macos-computer-use://results/{id}` (`resources/read`, listed in `resources/list`) for the
+    life of the server process, at most 32 entries and 64 MiB, oldest first out, 30 minutes
+    each. An expired id fails `resources/read` with a clear message; the agent asks again.
+12. **The gateway does not proxy resources.** Gateway sessions get the whole text as a file
+    (`resultFile {path, bytes, expiresInSeconds}`) in the same private per-session directory as
+    gateway images, with the same 0600 mode, expiry and cleanup.
+13. **Splitting a line or a UTF-16 pair.** The head is cut at the last newline before the
+    limit, never inside a surrogate pair.
+14. **Recordings.** `macos_record stop` results add a `resource_link` with the finished file's
+    `file://` URL, MIME type and size. The file is not served through `resources/read` (it can
+    be hundreds of MiB); the path is the way to open it.
+
+### Tool annotations
+
+15. **Wrong hints mislead clients that auto-approve read-only tools.** Every tool's
+    `readOnlyHint`, `destructiveHint`, `idempotentHint` and `openWorldHint` is reviewed against
+    what the tool can do in its most capable mode (a tool with read and write modes is not
+    read-only). The E2E suite lists the tools and checks each hint against a table in the suite.
+
+## Interfaces
