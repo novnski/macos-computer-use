@@ -233,18 +233,34 @@ extension Worker {
         let code = AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFString)
         typing["axError"] = Int(code.rawValue)
         guard code == .success || code == .cannotComplete else { return try setValueAtSelection(text, element) }
-        let deadline = Date().addingTimeInterval(code == .success ? 0.5 : 3)
-        while Date() < deadline {
-            if text.isEmpty || stringValue(element) != before { return true }
-            try hold(25)
-        }
-        guard code == .success else {
-            throw Failure(code: "insert_uncertain", message: "The app did not answer the Accessibility insert in time, so it may still apply. Nothing else was sent. Observe the field before deciding what to do; do not replay.", details: ["typing": typing])
-        }
+        if try awaitInsert(text, element, code: code, before: before, details: ["typing": typing]) { return true }
         // The app accepted the request and nothing changed (Chromium in an inactive window): the
         // whole-value route at the caret, which the page sees as input.
         typing["axInsert"] = "accepted_without_change"
         return try setValueAtSelection(text, element)
+    }
+    /// After an `AXSelectedText` set answered `code` (success or `kAXErrorCannotComplete`): true once
+    /// the insert shows, false when the app accepted it and nothing changed within 0.5 s (another
+    /// route may run), `insert_uncertain` when it did not answer and nothing changed within 3 s. A
+    /// read that fails (the app still busy with the insert) is neither a change nor "unchanged". A
+    /// field that cannot be read back counts an accepted insert as delivered.
+    func awaitInsert(_ text: String, _ element: AXUIElement, code: AXError, before: String?, details: [String: Any] = [:]) throws -> Bool {
+        let uncertain = Failure(code: "insert_uncertain", message: "The app did not answer the Accessibility insert in time, so it may still apply. Nothing else was sent. Observe the field before deciding what to do; do not replay.", details: details)
+        if text.isEmpty { return true }
+        guard let before = before else {
+            if code == .success { return true }
+            throw uncertain
+        }
+        // Short reads, so a still-busy app cannot stretch the deadline to the 6 s default per read.
+        AXUIElementSetMessagingTimeout(element, 0.25)
+        defer { AXUIElementSetMessagingTimeout(element, 0) }
+        let deadline = Date().addingTimeInterval(code == .success ? 0.5 : 3)
+        repeat {
+            if let now = stringValue(element), now != before { return true }
+            try hold(25)
+        } while Date() < deadline
+        guard code == .success else { throw uncertain }
+        return false
     }
     /// The whole-value route: the field's value with the selection replaced, set through AXValue,
     /// then the caret after the inserted text. No typing, so no typing substitutions; rich
@@ -500,7 +516,10 @@ extension Worker {
     func menuAt(_ bounds: CGRect, pid: pid_t) -> (AXUIElement?, [String: Any]) {
         var probe: [String: Any] = ["bounds": rectJSON(bounds)]
         for (name, root) in [("app", AXUIElementCreateApplication(pid)), ("system", AXUIElementCreateSystemWide())] {
+            // On the system-wide element this is the timeout of every request of the worker; 0 below
+            // restores the default, so later requests (a stalled insert) keep their 6 s.
             AXUIElementSetMessagingTimeout(root, 0.5)
+            defer { if name == "system" { AXUIElementSetMessagingTimeout(root, 0) } }
             var hit: AXUIElement?
             let point = CGPoint(x: bounds.midX, y: bounds.minY + min(12, bounds.height / 2))
             let code = AXUIElementCopyElementAtPosition(root, Float(point.x), Float(point.y), &hit)

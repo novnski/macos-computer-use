@@ -115,8 +115,15 @@ const calls: Record<string, unknown>[] = [];
 const substitutionTable: Record<string, unknown>[] = [];
 const hoverTable: Record<string, unknown>[] = [];
 const contextMenuTable: Record<string, unknown>[] = [];
+const typingRows: Record<string, unknown>[] = [];
 const unverified: string[] = [];
+// --only=<text>: run only the checks whose name contains it (the fixture setup always runs).
+const only = process.argv.find((item) => item.startsWith("--only="))?.slice(7);
 async function check(name: string, body: () => Promise<unknown>) {
+  if (only && !name.includes(only) && !name.startsWith("user focus kept")) {
+    checks.push({ name, ok: true, detail: { skipped: `--only=${only}` } });
+    return;
+  }
   try {
     checks.push({ name, ok: true, detail: await body() });
   } catch (error) {
@@ -1071,6 +1078,60 @@ try {
   });
   await focusKept("context menus");
 
+  // ---- 8. The default typing path never types twice (follow-up; section 8 of the doc) ----
+  // The fixture stalls its main thread inside the next insertion, so the Accessibility insert is
+  // answered late or not at all. No typing option is passed: this is the shared default route.
+  const typedOnce = async (
+    text: string,
+    stallMs: number,
+    afterContextMenu: boolean,
+  ) => {
+    await fixtureCommand("clear");
+    await fixtureCommand("focus follow");
+    if (afterContextMenu) {
+      const o = await observe();
+      await ok("macos_context_menu", {
+        observationId: o.observationId,
+        elementId: find(o, "Context target").elementId,
+      });
+    }
+    await fixtureCommand(`stall ${stallMs}`);
+    const o = await observe();
+    const sent = Date.now();
+    const reply = await call("macos_type_text", {
+      observationId: o.observationId,
+      text,
+    });
+    const replyMs = Date.now() - sent;
+    // Let the stall end and anything still queued (a late insert, fallback keys) arrive.
+    await Bun.sleep(Math.max(0, stallMs - replyMs) + 1500);
+    const settled = await state();
+    const row = {
+      stallMs,
+      afterContextMenu,
+      replyMs,
+      reply: reply.ok ? "ok" : reply.error?.code,
+      field: settled.follow,
+      stalls: settled.events.filter((event) => event.kind === "stall"),
+    };
+    typingRows.push(row);
+    assert.equal(settled.follow, text, `typed once: ${JSON.stringify(row)}`);
+    assert.ok(
+      reply.ok || reply.error?.code === "insert_uncertain",
+      JSON.stringify(row),
+    );
+    return row;
+  };
+  await check(
+    "default type_text after a context menu types a stalled insert once",
+    () => typedOnce("short", 2500, true),
+  );
+  await check(
+    "default type_text types an insert stalled past two AX timeouts once",
+    () => typedOnce("late", 13000, false),
+  );
+  await focusKept("default typing");
+
   // ---- 8. Quit ----
   const quitInstance = async (which: "quit-clean" | "quit-dirty") => {
     const path = resolve(dir, `${which}-state.json`);
@@ -1253,6 +1314,7 @@ try {
         substitutionTable,
         hoverTable,
         contextMenuTable,
+        typingRows,
         leftoverJournals: leftover,
         checks,
         calls,

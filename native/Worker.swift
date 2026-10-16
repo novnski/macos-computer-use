@@ -516,15 +516,18 @@ final class Worker {
     /// Replaces the element's selection with text through AX and confirms the value changed.
     /// Chromium accepts AXSelectedText without applying it to an inactive window, so a confirmed
     /// whole-value replacement at the caret (which fires the page's input event) is the fallback.
+    /// An insert the app answers late still lands, so no other route runs before `awaitInsert` has
+    /// confirmed it did not (docs/features/native-actions.md, section 8): a fallback after a late
+    /// insert typed the text twice. Returns false only when nothing can have been applied.
     func insertText(_ text: String, into field: AXUIElement) throws -> Bool {
         try checkAction()
-        let before = textAttribute(field, kAXValueAttribute)
+        let readable = stringValue(field)
         var settable: DarwinBoolean = false
-        if AXUIElementIsAttributeSettable(field, kAXSelectedTextAttribute as CFString, &settable) == .success, settable.boolValue,
-           AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, text as CFString) == .success {
-            if text.isEmpty || textAttribute(field, kAXValueAttribute) != before { return true }
+        if AXUIElementIsAttributeSettable(field, kAXSelectedTextAttribute as CFString, &settable) == .success, settable.boolValue {
+            let code = AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, text as CFString)
+            if code == .success || code == .cannotComplete, try awaitInsert(text, field, code: code, before: readable) { return true }
         }
-        guard [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(textAttribute(field, kAXRoleAttribute)),
+        guard let before = readable, [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(textAttribute(field, kAXRoleAttribute)),
               AXUIElementIsAttributeSettable(field, kAXValueAttribute as CFString, &settable) == .success, settable.boolValue else { return false }
         var range = CFRange(location: (before as NSString).length, length: 0)
         if let selected = attribute(field, kAXSelectedTextRangeAttribute), CFGetTypeID(selected) == AXValueGetTypeID() {
