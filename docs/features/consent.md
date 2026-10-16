@@ -142,6 +142,56 @@ fallback. Code: `native/Consent*.swift`, `native/DangerousInput.swift`,
     progress, which resets the gateway's timeouts, so a pending prompt is never reported as
     an uncertain action outcome. Consent codes reach the caller unchanged.
 
+## How it works
+
+- **Gate and check.** `Consent.gate` (native/ConsentGate.swift) runs on the client's own thread
+  in the daemon and stdio loops, before a request reaches the main thread. It resolves the
+  target app on the main thread, evaluates the policy, opens a prompt when needed and waits
+  there, so other clients and the main run loop keep working. An approval for this request is
+  passed on as a one-use token. `Consent.authorize` runs on the main thread right before
+  dispatch (MandatoryFeedback.swift): it never asks, and accepts only a grant that exists at
+  that moment or the gate's token for the same session and app.
+- **Deferred mode.** The MCP server sends `consentDefer: true`; the worker then answers
+  `consent_pending` at once (with the prompt id and nonce) instead of blocking the connection.
+  The server waits with short `consent_wait` calls, offers the prompt through elicitation, relays
+  an elicitation answer with `consent_answer`, and re-sends the original request with the
+  prompt id. Raw socket clients without the flag simply block until the prompt is answered.
+- **Store.** `ConsentApps` in the worker's persistent defaults domain:
+  `{bundle ID: {decision: always|deny, tier: full|click|read, dangerousInput: true, name, path}}`,
+  plus `ConsentPromptSeconds` and `ConsentAcceptElicitation`. Only the prompt's Always button
+  and the Apps view write it.
+- **Abort hot key.** `AbortHotkey.register()` at worker start: `InstallEventHandler` for
+  `kEventHotKeyPressed` on the application target and `RegisterEventHotKey(kVK_ANSI_Period,
+  controlKey | optionKey | cmdKey)`. Carbon hot keys are matched by the window server and
+  delivered only to the registering process; no event tap reads the keyboard, so neither Input
+  Monitoring nor Accessibility is involved. The handler calls the menu's Stop all.
+
+## Test-only grants: why this is safe
+
+The E2E suites drive fixture apps through the real worker and must not hang on prompts. The
+path is narrow on purpose:
+
+- **Who can turn it on.** Only a worker launched with `--e2e-test-grants` on a private transport:
+  stdio (a child process of the server that spawned it) or a daemon socket other than the
+  default control socket. The user's shared worker on the default socket ignores the flag, so
+  their MCP clients never get test grants, even if somebody restarts that worker with the flag.
+- **What it grants.** Session grants only for bundle IDs in the fixture namespace
+  (`dev.novnski.macos-computer-use.fixture*`, `dev.novnski.macos-computer-use.setup-preview`).
+  These are programs the suites compile; they hold no user data. A real app is never granted,
+  whatever the caller passes, and the worker itself stays refused (`worker_ui`).
+- **What else changes.** The test worker reads and writes `dev.novnski.macos-computer-use.worker.e2e`
+  instead of the user's domain, so suites never change the user's choices. Fixtures in
+  `dev.novnski.macos-computer-use.consent.*` may declare a category in their Info.plist; every
+  category is at least as restrictive as an unknown app, so this can only add restrictions.
+- **What a misuse gains.** A process that launches its own test worker could control apps it
+  built under the fixture namespace, and loses the user's persistent denials in that worker
+  (those apps are asked about again; they are not approved). Launching a worker means running
+  code as the user: no native tool can do it, and a `js` cell that can is already outside any
+  boundary this project claims (it has full Node access; see the README).
+- **What it cannot do.** It has no method, argument or environment variable that approves a
+  real app, writes a grant, or answers a prompt. `consent_open_apps` (shows the Apps view
+  without activating it) exists only in test mode.
+
 ## Interfaces
 
 - Codes: `consent_required` (no grant and no prompt possible), `consent_denied`

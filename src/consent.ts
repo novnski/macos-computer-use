@@ -79,7 +79,13 @@ export class ConsentAwareWorker extends WaitAwareWorker {
     const clean = Object.fromEntries(
       Object.entries(args).filter(([key]) => !key.startsWith("consent")),
     );
-    const context = calls.getStore() ?? activeJs[0];
+    // The runtime's IPC channel keeps the async context of the js call that started it, so a
+    // finished js call's context means "the running cell" (FIFO: the first active js call).
+    const store = calls.getStore();
+    const context =
+      store && (store.tool !== "js" || activeJs.includes(store))
+        ? store
+        : activeJs[0];
     if (context && readsAppContent(method)) context.readApps = true;
     if (ungated.has(method)) return super.request(method, clean);
     const client = this.server?.server.getClientVersion();
