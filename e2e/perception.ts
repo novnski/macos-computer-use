@@ -7,8 +7,16 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { validateImage } from "../src/images.js";
@@ -128,7 +136,7 @@ type Reply = {
   ms: number;
 };
 type Row = {
-  build: "before" | "after" | "after-off";
+  build: "before" | "after" | "after-off" | "after-codex" | "after-gateway";
   step: string;
   tool: string;
   args: Record<string, unknown>;
@@ -188,10 +196,17 @@ function ocr(path: string): { text: string; box: Box }[] {
 const centre = (box: Box) => [box.x + box.width / 2, box.y + box.height / 2];
 
 /** One MCP server over stdio with its own worker process; stderr is kept for diagnostics. */
-async function connect(serverPath: string, env: Record<string, string> = {}) {
-  const client = new Client({ name: "perception-e2e", version: "1" });
+async function connect(
+  serverPath: string,
+  env: Record<string, string> = {},
+  options: { name?: string; command?: string } = {},
+) {
+  const client = new Client({
+    name: options.name ?? "perception-e2e",
+    version: "1",
+  });
   const transport = new StdioClientTransport({
-    command: process.execPath,
+    command: options.command ?? process.execPath,
     args: [serverPath],
     stderr: "pipe",
     env: {
@@ -306,7 +321,12 @@ async function measure(
     pixels,
     // Text at ~4 characters per token; images at width × height / 750 (Anthropic's estimate).
     estimatedTokens: Math.ceil(contentTextBytes / 4) + Math.ceil(pixels / 750),
-    forwarded: forwarded(reply, contentTextBytes, pixels),
+    forwarded: forwarded(
+      reply,
+      contentTextBytes,
+      pixels,
+      image?.type === "image" ? image.data.length : 0,
+    ),
   };
   rows.push(row);
   return { reply, row };
@@ -315,9 +335,14 @@ async function measure(
 /**
  * Claude Code builds the model input from `content`; Codex sends only the serialized
  * structuredContent when present (dropping text and images); an Executor script that returns
- * the whole result shows both.
+ * the whole result shows both, with any inline image as base64 text.
  */
-function forwarded(reply: Reply, textBytes: number, pixels: number) {
+function forwarded(
+  reply: Reply,
+  textBytes: number,
+  pixels: number,
+  base64Bytes: number,
+) {
   const image = Math.ceil(pixels / 750);
   const structured = reply.structured
     ? Buffer.byteLength(JSON.stringify(reply.structured))
@@ -326,7 +351,32 @@ function forwarded(reply: Reply, textBytes: number, pixels: number) {
   return {
     claudeCode,
     codex: reply.structured ? Math.ceil(structured / 4) : claudeCode,
-    wholeResult: Math.ceil((textBytes + structured) / 4) + image,
+    wholeResult: Math.ceil((textBytes + structured + base64Bytes) / 4),
+  };
+}
+
+/** A server started with `env` must exit before serving, naming the variable. */
+async function refusesToStart(env: Record<string, string>, expected: string) {
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [resolve(root, "dist/server.js")],
+    stderr: "pipe",
+    env: { ...process.env, ...env } as Record<string, string>,
+  });
+  let stderr = "";
+  transport.stderr?.on("data", (chunk: Buffer) => {
+    stderr += chunk.toString();
+  });
+  const refused = await new Client({ name: "refused", version: "1" })
+    .connect(transport)
+    .then(
+      () => false,
+      () => true,
+    );
+  await Bun.sleep(200);
+  return {
+    refused: refused && stderr.includes(expected),
+    stderr: stderr.slice(0, 400),
   };
 }
 
@@ -503,31 +553,14 @@ try {
     await session.client.close();
     sessions.pop();
   }
-  const bogus = new StdioClientTransport({
-    command: process.execPath,
-    args: [server],
-    stderr: "pipe",
-    env: {
-      ...process.env,
-      MACOS_COMPUTER_USE_TOOL_PROFILE: "everything",
-    } as Record<string, string>,
-  });
-  let bogusError = "";
-  bogus.stderr?.on("data", (chunk: Buffer) => {
-    bogusError += chunk.toString();
-  });
-  const refused = await new Client({ name: "bogus", version: "1" })
-    .connect(bogus)
-    .then(
-      () => false,
-      () => true,
-    );
-  await Bun.sleep(200);
+  const bogus = await refusesToStart(
+    { MACOS_COMPUTER_USE_TOOL_PROFILE: "everything" },
+    "MACOS_COMPUTER_USE_TOOL_PROFILE must be one of",
+  );
   check(
     "an unknown profile stops the server with the valid values",
-    refused &&
-      bogusError.includes("MACOS_COMPUTER_USE_TOOL_PROFILE must be one of"),
-    bogusError.slice(0, 400),
+    bogus.refused,
+    bogus.stderr,
   );
 
   // One result form per call (MACOS_COMPUTER_USE_STRUCTURED_CONTENT=off), for clients that forward
@@ -595,32 +628,203 @@ try {
   await single.call("turn_ended", {});
   await single.client.close();
   sessions.pop();
-  const badForm = new StdioClientTransport({
-    command: process.execPath,
-    args: [server],
-    stderr: "pipe",
-    env: {
-      ...process.env,
-      MACOS_COMPUTER_USE_STRUCTURED_CONTENT: "sometimes",
-    } as Record<string, string>,
-  });
-  let badFormError = "";
-  badForm.stderr?.on("data", (chunk: Buffer) => {
-    badFormError += chunk.toString();
-  });
-  const formRefused = await new Client({ name: "bad-form", version: "1" })
-    .connect(badForm)
-    .then(
-      () => false,
-      () => true,
+  for (const [name, value] of [
+    ["MACOS_COMPUTER_USE_STRUCTURED_CONTENT", "sometimes"],
+    ["MACOS_COMPUTER_USE_IMAGE_OUTPUT", "carrier-pigeon"],
+  ]) {
+    const bad = await refusesToStart(
+      { [name]: value },
+      `${name} must be one of`,
     );
-  await Bun.sleep(200);
-  check(
-    "an unknown structuredContent value stops the server",
-    formRefused &&
-      badFormError.includes("MACOS_COMPUTER_USE_STRUCTURED_CONTENT must be"),
-    badFormError.slice(0, 400),
+    check(`an unknown ${name} value stops the server`, bad.refused, bad.stderr);
+  }
+
+  // Shape by client (auto): Codex is served one form with its images; Claude Code keeps both.
+  const shapeWindow = (await observe(after)).state.windows[0].windowId;
+  const codex = await connect(server, {}, { name: "codex-mcp-client" });
+  sessions.push(codex);
+  const codexCatalog = await catalog(codex, "after full, as Codex (auto)");
+  const codexPermissions = await measure(
+    codex,
+    "after-codex",
+    "permissions",
+    "macos_permissions",
+    {},
   );
+  const codexObserve = await measure(
+    codex,
+    "after-codex",
+    "observe default",
+    "macos_observe",
+    { app },
+  );
+  const codexPaired = await measure(
+    codex,
+    "after-codex",
+    "observe+screenshot default",
+    "macos_observe",
+    { app, includeScreenshot: true },
+  );
+  await measure(
+    codex,
+    "after-codex",
+    "screenshot default",
+    "macos_screenshot",
+    {
+      app,
+      windowId: shapeWindow,
+    },
+  );
+  await measure(codex, "after-codex", "find Increment", "macos_find", {
+    app,
+    role: "button",
+    title: "Increment",
+  });
+  check(
+    "Codex (auto) gets no output schemas and one form per result, images included",
+    codexCatalog.tools.every((tool) => tool.outputSchema === undefined) &&
+      [codexPermissions, codexObserve, codexPaired].every(
+        (entry) => entry.reply.structured === undefined,
+      ) &&
+      codexPaired.reply.content.some((item) => item.type === "image") &&
+      (JSON.parse(textOf(codexPermissions.reply)) as { ok: boolean }).ok,
+    { schemas: codexCatalog.tools.filter((tool) => tool.outputSchema).length },
+  );
+  await codex.client.close();
+  sessions.pop();
+  const claude = await connect(server, {}, { name: "claude-code" });
+  sessions.push(claude);
+  const claudeCatalog = await catalog(
+    claude,
+    "after full, as Claude Code (auto)",
+  );
+  const claudeObserve = await ok(claude, "macos_observe", { app });
+  check(
+    "Claude Code (auto) keeps output schemas and structuredContent",
+    claudeCatalog.tools.some((tool) => tool.outputSchema !== undefined) &&
+      claudeObserve.structured?.ok === true,
+  );
+  await claude.client.close();
+  sessions.pop();
+  const codexOn = await connect(
+    server,
+    { MACOS_COMPUTER_USE_STRUCTURED_CONTENT: "on" },
+    { name: "codex-mcp-client" },
+  );
+  sessions.push(codexOn);
+  const forcedOn = await ok(codexOn, "macos_observe", { app });
+  await codexOn.client.close();
+  sessions.pop();
+  const inlineGateway = await connect(
+    server,
+    { MACOS_COMPUTER_USE_IMAGE_OUTPUT: "inline" },
+    { name: "macos-computer-use-gateway" },
+  );
+  sessions.push(inlineGateway);
+  const forcedInline = await ok(inlineGateway, "macos_screenshot", {
+    app,
+    windowId: shapeWindow,
+  });
+  await inlineGateway.client.close();
+  sessions.pop();
+  check(
+    "the variables override auto for Codex and the gateway",
+    forcedOn.structured?.ok === true &&
+      forcedInline.content.some((item) => item.type === "image"),
+  );
+
+  // Through the real gateway (Executor's route): images become private files with a path.
+  const gatewayDir = await mkdtemp(resolve(tmpdir(), "pgw-"));
+  const gatewayEnv = { MACOS_COMPUTER_USE_GATEWAY_DIR: gatewayDir };
+  const gatewayScript = resolve(root, "dist/gateway.js");
+  const gateway = await connect(gatewayScript, gatewayEnv, {
+    name: "executor",
+    command: "node",
+  });
+  try {
+    const opened = JSON.parse(
+      textOf(await ok(gateway, "session_open", {})),
+    ) as { session_id: string; serverPid: number };
+    const session_id = opened.session_id;
+    const gatewayShot = await measure(
+      gateway,
+      "after-gateway",
+      "screenshot default",
+      "macos_screenshot",
+      { session_id, app, windowId: shapeWindow },
+    );
+    await measure(
+      gateway,
+      "after-gateway",
+      "observe+screenshot default",
+      "macos_observe",
+      { session_id, app, includeScreenshot: true },
+    );
+    await measure(
+      gateway,
+      "after-gateway",
+      "observe default",
+      "macos_observe",
+      {
+        session_id,
+        app,
+      },
+    );
+    await measure(
+      gateway,
+      "after-gateway",
+      "permissions",
+      "macos_permissions",
+      {
+        session_id,
+      },
+    );
+    const fileText = gatewayShot.reply.content.find(
+      (item) => item.type === "text" && item.text.includes('"imageFile"'),
+    );
+    const file = (
+      JSON.parse(fileText?.type === "text" ? fileText.text : "{}") as {
+        imageFile?: {
+          path: string;
+          width: number;
+          height: number;
+          bytes: number;
+        };
+      }
+    ).imageFile;
+    assert.ok(file, "gateway screenshot names an image file");
+    const fileStat = await stat(file.path);
+    const dirStat = await stat(dirname(file.path));
+    const saved = validateImage(await readFile(file.path));
+    check(
+      "through the gateway the image is a private file, not inline base64",
+      !gatewayShot.reply.content.some((item) => item.type === "image") &&
+        file.path.startsWith(resolve(gatewayDir, "images")) &&
+        (fileStat.mode & 0o777) === 0o600 &&
+        (dirStat.mode & 0o777) === 0o700 &&
+        saved.width === file.width &&
+        saved.height === file.height &&
+        fileStat.size === file.bytes,
+      { file, mode: (fileStat.mode & 0o777).toString(8) },
+    );
+    await ok(gateway, "session_close", { session_id });
+    let removed = false;
+    for (let attempt = 0; attempt < 40 && !removed; attempt++) {
+      removed = !existsSync(dirname(file.path));
+      if (!removed) await Bun.sleep(100);
+    }
+    check("closing the gateway session removes its image files", removed, {
+      directory: dirname(file.path),
+    });
+  } finally {
+    await gateway.client.close().catch(() => {});
+    try {
+      execFileSync("node", [gatewayScript, "--stop"], {
+        env: { ...process.env, ...gatewayEnv },
+      });
+    } catch {}
+    await rm(gatewayDir, { recursive: true, force: true });
+  }
 
   // Before-equivalent and new requests at the fixture's default size.
   const windowId = await common(after, "after", "default");
@@ -1174,6 +1378,15 @@ const clientCell = (row?: Row) =>
   row
     ? `${row.forwarded.claudeCode} / ${row.forwarded.codex} / ${row.forwarded.wholeResult}`
     : "n/a";
+const shapeSteps = [
+  "permissions",
+  "observe default",
+  "observe+screenshot default",
+  "screenshot default",
+  "find Increment",
+];
+const tokens = (row: Row | undefined, client: keyof Row["forwarded"]) =>
+  row ? String(row.forwarded[client]) : "n/a";
 const cell = (row?: Row) =>
   row
     ? `${row.contentTextBytes + row.imageBytes} B, ${row.pixels ? `${row.width}×${row.height} px, ` : ""}~${row.estimatedTokens} tok, ${row.ms} ms`
@@ -1189,7 +1402,16 @@ const summary = [
     ([name, before, after]) => `| ${name} | ${cell(before)} | ${cell(after)} |`,
   ),
   "",
-  "Estimated tokens each client's model receives (Claude Code / Codex / an Executor script returning the whole result):",
+  "Estimated tokens each client's model receives by default (auto), per client:",
+  "",
+  "| Step | Claude Code before | after | Codex before | after (auto) | Executor script returning the whole result, before | after (via gateway) |",
+  "| --- | --- | --- | --- | --- | --- | --- |",
+  ...shapeSteps.map(
+    (step) =>
+      `| ${step} | ${tokens(pick("before", step), "claudeCode")} | ${tokens(pick("after", step), "claudeCode")} | ${tokens(pick("before", step), "codex")} | ${tokens(pick("after-codex", step), "codex")} | ${tokens(pick("before", step), "wholeResult")} | ${tokens(pick("after-gateway", step), "wholeResult")} |`,
+  ),
+  "",
+  "Same, as Claude Code / Codex / whole result per build and setting:",
   "",
   "| Step | Before | After (default) | After (structuredContent off) |",
   "| --- | --- | --- | --- |",

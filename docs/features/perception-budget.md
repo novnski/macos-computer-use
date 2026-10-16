@@ -139,9 +139,40 @@ before it acts. This feature bounds all three without weakening the paired-read 
     form; a client that needs fields asks for `format: "json"`.
 48. **Unknown value.** The server refuses to start, as for the tool profile.
 
+### Shape by client and image files (written before `auto` and `MACOS_COMPUTER_USE_IMAGE_OUTPUT`)
+
+49. **An env var alone leaves Codex blind to images by default.** Choose the shape from the
+    `clientInfo.name` of the MCP `initialize` request: `codex-mcp-client` (Codex,
+    `codex-rs/codex-mcp/src/rmcp_client.rs`) gets no output schemas and no `structuredContent`;
+    `claude-code` and every other client keep both. `on` and `off` override `auto`.
+50. **Output schemas are listed before the server knows the client?** `tools/list` follows
+    `initialize`; the decision is applied when the client confirms initialization, by clearing
+    the registered tools' output schemas. A client that lists tools before confirming still sees
+    schemas, so `structuredContent` is dropped only for tools whose schema is gone; results then
+    never fail the SDK's output validation.
+51. **Name drift.** Another Codex build or a wrapper may send a different name; the env var
+    overrides, and the decision is reported nowhere the model has to read.
+52. **Executor gets images as base64 text.** A script that returns the whole result turns a
+    screenshot into ~65k text tokens. Through this repository's gateway (inner client
+    `macos-computer-use-gateway`) images are saved as files and the result carries the path,
+    MIME type, byte size and pixel size instead. Clients that render images (Claude Code, Codex
+    with structuredContent off) keep inline images.
+53. **The gateway hides the outer client.** Its servers see only the gateway's client name, so
+    the gateway gets a fixed choice: `structuredContent` kept (scripts can read it), images as
+    files. Setting either variable in the gateway's environment overrides it.
+54. **Image files leak or pile up.** Files live in a per-session directory under the gateway
+    directory (mode 0700, files 0600, created exclusively). They are removed when the session's
+    server exits, files older than 30 minutes are removed on each write, and directories of
+    sessions that died without cleanup are removed once they are 30 minutes old.
+55. **A file cannot be written** (disk full, permissions). Return the image inline with a note
+    rather than lose it or fail an action that already happened.
+56. **A path outlives its file.** The result states `expiresInSeconds`; a later read fails
+    plainly and the agent captures again.
+57. **Unknown values** of either variable stop the server.
+
 ### Measurement
 
-49. **Numbers without a baseline.** The E2E suite measures the same steps against an optional
+58. **Numbers without a baseline.** The E2E suite measures the same steps against an optional
     baseline build and against the current build, and records content bytes,
     `structuredContent` bytes, image bytes, image pixels, estimated tokens and wall time per call.
 

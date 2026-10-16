@@ -19,11 +19,11 @@ import {
   presentImage,
   presentObservation,
   registerPerceptionTools,
-  trackResultForm,
   trackToolProfile,
   withoutImageOptions,
 } from "./perception.js";
 import { CuaRepl } from "./repl.js";
+import { trackResultShape } from "./result-shape.js";
 import { registerSystemUITools } from "./system-ui.js";
 import { registerTopologyTools } from "./topology-tools.js";
 import { registerWaitTool, WaitAwareWorker } from "./waits.js";
@@ -31,9 +31,9 @@ import { registerWaitTool, WaitAwareWorker } from "./waits.js";
 const worker = new WaitAwareWorker();
 const runtime = new CuaRepl(worker);
 const server = new McpServer({ name: "macos-computer-use", version: "0.1.0" });
-// Before any registration: MACOS_COMPUTER_USE_STRUCTURED_CONTENT=off strips structuredContent,
-// and tools outside MACOS_COMPUTER_USE_TOOL_PROFILE are removed at the end.
-trackResultForm(server);
+// Before any registration: results take the shape the client can use (structuredContent and
+// inline images per client), and tools outside MACOS_COMPUTER_USE_TOOL_PROFILE are removed.
+trackResultShape(server);
 const applyToolProfile = trackToolProfile(server);
 const outputSchema = z.object({
   ok: z.boolean(),
