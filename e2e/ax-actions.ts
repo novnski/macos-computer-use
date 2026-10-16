@@ -10,6 +10,7 @@ import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { queryWorker } from "../src/native.js";
+import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
 const dir = resolve(
@@ -20,7 +21,8 @@ await mkdir(dir, { recursive: true });
 // A private worker: its own socket and launch lock (worktree paths exceed the 104-byte socket limit).
 const socketDir = await mkdtemp(resolve(tmpdir(), "axa-"));
 const socket = resolve(socketDir, "w.sock");
-const workerApp = resolve(root, "build/Desktop Use Worker.app");
+// One stable executable path keeps the user's single Screen Recording approval (e2e/test-worker.ts).
+const workerApp = await stageTestWorker(root);
 const fixtureApp = resolve(root, "build/AX Actions Fixture.app");
 const statePath = resolve(dir, "fixture-state.json");
 const probe = resolve(dir, "ax-menu-probe");
@@ -79,6 +81,7 @@ type FixtureState = {
   scroll: ScrollState;
   plain: ScrollState;
   invocations: { name: string; active: boolean; keyWindow: boolean }[];
+  menuEvents: { event: string; menu?: string }[];
 };
 type ScrollReport = {
   strategy?: string;
@@ -183,6 +186,11 @@ let fixturePid = 0;
 let passed = false;
 let blocked: string | undefined;
 let baseline: Record<string, unknown> = {};
+let suiteStart: Record<string, unknown> = {};
+// Foreground-class steps (anything that opens menu tracking or changes the target's windows) run
+// only when explicitly allowed, and are reported as skipped otherwise.
+const foregroundAllowed = process.env.DESKTOP_USE_E2E_FOREGROUND === "1";
+const skipped: string[] = [];
 const started = Date.now();
 const app = () => String(fixturePid);
 const observe = async () =>
@@ -230,6 +238,7 @@ async function resetScroll(which: "rows" | "plain", x = 0, y = 0) {
 try {
   await client.connect(transport);
   const permissions = await ok("desktop_permissions");
+  suiteStart = permissions;
   if (permissions.accessibility !== true) {
     blocked =
       "The isolated build worker has no Accessibility grant; UI verification blocked.";
@@ -248,7 +257,10 @@ try {
   baseline = await ok("desktop_permissions");
   checks.push({
     name: "fixture launched in the background",
-    ok: baseline.frontmostPid !== fixturePid && !(await state()).active,
+    ok:
+      baseline.frontmostPid === suiteStart.frontmostPid &&
+      baseline.frontmostPid !== fixturePid &&
+      !(await state()).active,
     detail: {
       fixturePid,
       frontmostPid: baseline.frontmostPid,
@@ -859,11 +871,21 @@ nodeRepl.write("AXA" + JSON.stringify({ position, reveal, page, menu, invoked })
   await check(
     "strategy comparison: menu validation without activation",
     async () => {
+      // The worker's own menu route must never have started menu tracking (an open menu).
+      const tracking = (await state()).menuEvents.filter(
+        (event) => event.event === "beginTracking",
+      );
+      assert.deepEqual(tracking, [], "worker menu routes opened no menu");
       const output = JSON.parse(
-        execFileSync(probe, [String(fixturePid), statePath], {
-          encoding: "utf8",
-          timeout: 60000,
-        }),
+        execFileSync(
+          probe,
+          [
+            String(fixturePid),
+            statePath,
+            ...(foregroundAllowed ? ["--foreground"] : []),
+          ],
+          { encoding: "utf8", timeout: 60000 },
+        ),
       );
       if (output.trusted !== true) {
         menuTable.push({
@@ -875,6 +897,20 @@ nodeRepl.write("AXA" + JSON.stringify({ position, reveal, page, menu, invoked })
       for (const row of output.strategies)
         menuTable.push({ kind: "validation-strategy", ...row });
       for (const row of output.strategies) {
+        if (row.skipped) {
+          skipped.push(`menu strategy: ${row.strategy}`);
+          continue;
+        }
+        assert.equal(
+          row.frontmostChanged,
+          false,
+          `${row.strategy} moved focus`,
+        );
+        assert.equal(
+          row.fixtureWindowRaised,
+          false,
+          `${row.strategy} raised the window`,
+        );
         assert.equal(
           row.fixtureActivated,
           false,
@@ -908,7 +944,8 @@ nodeRepl.write("AXA" + JSON.stringify({ position, reveal, page, menu, invoked })
           (entry) => entry.active,
         ),
         frontmost: {
-          before: baseline.frontmostPid,
+          suiteStart: suiteStart.frontmostPid,
+          afterFixtureLaunch: baseline.frontmostPid,
           after: final.frontmostPid,
           fixturePid,
         },
@@ -923,6 +960,11 @@ nodeRepl.write("AXA" + JSON.stringify({ position, reveal, page, menu, invoked })
       assert.equal(fixture.active, false);
       assert.equal(detail.anyInvocationWhileActive, false);
       assert.notEqual(final.frontmostPid, fixturePid);
+      assert.equal(
+        final.frontmostPid,
+        suiteStart.frontmostPid,
+        "frontmost app changed during the suite",
+      );
       // Only the user can move the hardware pointer here; nothing in this suite posts pointer moves.
       assert.ok(
         pointerSame || userMovedPointer,
@@ -972,6 +1014,8 @@ nodeRepl.write("AXA" + JSON.stringify({ position, reveal, page, menu, invoked })
         passed,
         blocked,
         counts,
+        skipped,
+        foregroundAllowed,
         environment: { macOS: os, worker: workerApp, fixture: fixtureApp },
         scrollTable,
         menuTable,
@@ -988,6 +1032,7 @@ nodeRepl.write("AXA" + JSON.stringify({ position, reveal, page, menu, invoked })
       passed,
       blocked,
       counts,
+      skipped,
       artifact: resolve(dir, "result.json"),
     }),
   );

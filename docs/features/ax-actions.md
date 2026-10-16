@@ -73,6 +73,82 @@
 14. Disabled shortcut item through `press_key`: `shortcut_disabled`, nothing sent.
 15. Worker crash or timeout during a press: uncertain outcome, no replay.
 
+## API
+
+- `desktop_scroll_to {observationId, elementId, mode, ...}`: `reveal` (elementId is the
+  element), `position` (`vertical`/`horizontal` fractions, 0 = top/left), `page`
+  (`direction`, `pages`). Optional `strategy`: `auto`, `scroll_to_visible`,
+  `make_rect_visible`, `scroll_bar`, `page_action`. Returns `scroll.before`/`after`
+  (scroll bar values, offsets, document-space `visibleRect`), `achieved`,
+  `withinTolerance`, the strategy used and every attempt.
+- `desktop_menu {action: "list", app, menu?, depth?, limit?}` and
+  `desktop_menu {action: "invoke", observationId, path}`.
+- cua: `app.scrollIntoView(i)`, `app.scrollTo(i, {vertical, horizontal})`,
+  `app.scrollPage(i, direction, pages)`, `app.getMenu({menu, depth})`,
+  `app.invokeMenu("File > Export…")`.
+- `press_key` in the background first looks for an enabled menu item with the
+  same shortcut (letters, symbols and virtual keys such as arrows). The result
+  then carries `route: "menu"` and `menuPath`.
+- `desktop_scroll` (wheel events) is unchanged and remains the fallback for views
+  without accessible scroll areas.
+
 ## Experiment and decisions
 
-(Filled in from the measured strategy comparison; see below.)
+Measured on macOS 27.0.1 (Apple M3 Max, two displays) with
+`e2e/AXActionsFixture.swift`, an AppKit app launched with `open -g` and never
+activated. Repeat with `bun e2e/ax-actions.ts` (under the shared E2E lock); the
+artifact's `scrollTable` and `menuTable` hold the comparison below.
+
+### Scrolling
+
+| Route | Result |
+| --- | --- |
+| Scroll-bar `AXValue` (public) | Exact: 0.5 gave y = 1811.0 = 0.5 × (4000 − 378); every case was within 0.2 pt. Value 0 is the top for flipped and non-flipped documents. Applied without animation. |
+| `AXScrollToVisible` on the element | Runs the element's own implementation. AppKit returns -25205 even when it scrolled, so success is judged by readback only. Stock AppKit labels do not list it. |
+| `AXMakeScreenRectVisible` on the scroll area (undocumented) | Minimal scroll, same final offset as the computed scroll-bar route (2573 vs 2573.5). Listed and settable on every NSScrollView tested. |
+| Computed scroll bar (frames + `AXContentSize`) | Minimal scroll up or down on both axes. Needs the document size: AppKit's `AXContentSize`, else a single exposed document element. |
+| `AXScroll{Up,Down,Left,Right}ByPage` (scroll area) | Pages by visible − 10 pt, returns -25205 when it worked, and the vertical direction is **inverted for a flipped document** (down moved 368 pt up). Correct for non-flipped documents and horizontally. |
+| Wheel (`desktop_scroll`, existing) | 300 pt requested, 720 pt scrolled: approximate. |
+
+Decisions: `position` always uses the scroll bar. `reveal` (auto) tries
+`AXScrollToVisible` when the element lists it, then `AXMakeScreenRectVisible`,
+then the computed scroll bar. It moves to the next route only when the previous
+one was unavailable or was observed not to reveal the element; a timeout stops
+it. `page` (auto) uses the scroll bar (visible − 10 pt, like AppKit). AX page
+actions are used only when no settable scroll bar exists, and they fail with
+`page_direction_inverted` after the first page that moved the wrong way.
+
+### Menus in a background app
+
+| Strategy | Window-responder command enabled? | Ran? | Disturbance |
+| --- | --- | --- | --- |
+| `AXPress` an item whose target is explicit (delegate, NSApp, submenu item) | yes | **yes**, with `NSApp.isActive == false` | none: frontmost app, window order and pointer unchanged, no menu tracking, no window on screen |
+| Reading the menu's `AXChildren` | — | — | AppKit validates the menu (`menuNeedsUpdate`, `willOpen`, `didClose`, `validateMenuItem:`) at most about once per second, with no key or main window |
+| `AXPress` an item that validated disabled | no | no, but AX returns success | none |
+| Worker key-focus event (type 21) then validate and press | no | no | none |
+| Set `AXMain` on the window, then validate and press | no (`NSApp.mainWindow` stays nil) | no | none measured; foreground-class (changes window state), gated |
+| `AXPress` the menu-bar item (opens the menu), then `AXCancel` | no | no | starts menu tracking in the target; no window appeared on screen; foreground-class, gated |
+| Context-dependent `validateMenuItem:` on a window responder | always disabled in the background, whatever the context | no | none |
+
+So a background app's commands with an explicit or app-level target run safely
+through `AXPress`. Commands that need the key window's responder chain (Copy,
+Paste, Undo, Select All, Close, text transformations) validate as disabled, and
+no tested public route makes them valid without activation. Opening menus is not
+used. Decisions: list and invoke only items reported enabled; refuse disabled
+items with `menu_item_disabled`/`shortcut_disabled` and an explanation; never
+activate. Upper-case key equivalents are reported with the Shift bit (`K` + ⌘
+is `shift+cmd+k`), so chord matching is exact.
+
+### Not verified
+
+- Third-party, Catalyst, SwiftUI, Chromium/Electron and WebKit scroll areas and
+  menus; only the AppKit fixture was exercised. `AXMakeScreenRectVisible` and
+  `AXContentSize` are undocumented and may be missing elsewhere (explicit
+  fallbacks and errors apply).
+- macOS releases other than 27.0.1. On macOS 14.2-25, `AXScrollToVisible` is
+  listed only by apps that implement it.
+- Reported offsets come from AX frames and include the scroll area's border, so
+  they can differ from the app's clip origin by up to 2 pt; scroll-bar values are
+  exact readbacks.
+- A command that opens a modal panel may activate the app itself; this is
+  reported (`appActivated`, `frontmostChanged`) but was not exercised.

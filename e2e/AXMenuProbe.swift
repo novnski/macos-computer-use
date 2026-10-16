@@ -1,13 +1,16 @@
 // E2E helper for e2e/ax-actions.ts: measures menu-validation strategies that the worker does NOT
 // use, against the AX actions fixture, so the strategy comparison is repeatable. Prints one JSON
 // object. Requires the test process to have Accessibility; prints {"trusted":false} otherwise.
-// Usage: ax-menu-probe <fixture pid> <fixture state.json>
+// Usage: ax-menu-probe <fixture pid> <fixture state.json> [--foreground]
+// Strategies that open menu tracking or change the target's window state are foreground-class:
+// they run only with --foreground (DESKTOP_USE_E2E_FOREGROUND=1) and are reported skipped otherwise.
 import AppKit
 import ApplicationServices
 
 guard AXIsProcessTrusted() else { print("{\"trusted\":false}"); exit(0) }
 let pid = pid_t(CommandLine.arguments[1])!
 let statePath = CommandLine.arguments[2]
+let foreground = CommandLine.arguments.contains("--foreground")
 func attr(_ e: AXUIElement, _ n: String) -> CFTypeRef? { var v: CFTypeRef?; return AXUIElementCopyAttributeValue(e, n as CFString, &v) == .success ? v : nil }
 func el(_ v: CFTypeRef?) -> AXUIElement? { guard let v = v, CFGetTypeID(v) == AXUIElementGetTypeID() else { return nil }; return unsafeBitCast(v, to: AXUIElement.self) }
 func kids(_ e: AXUIElement) -> [AXUIElement] { attr(e, kAXChildrenAttribute) as? [AXUIElement] ?? [] }
@@ -33,7 +36,11 @@ func focusEvent(_ active: Bool) {
     event.postToPid(pid); usleep(40_000)
 }
 var rows: [[String: Any]] = []
-func measure(_ strategy: String, _ body: () -> [String: Any]) {
+func measure(_ strategy: String, foregroundClass: Bool = false, _ body: () -> [String: Any]) {
+    guard !foregroundClass || foreground else {
+        rows.append(["strategy": strategy, "skipped": "foreground-class; set DESKTOP_USE_E2E_FOREGROUND=1 to measure"])
+        return
+    }
     let front0 = front(), z0 = fixtureZ(), before = invocations()
     var row = body()
     usleep(300_000)
@@ -60,13 +67,14 @@ measure("key-focus event, then validate and press") {
     usleep(60_000); focusEvent(false)
     return result
 }
-measure("set AXMain on the window, then validate and press") {
+measure("set AXMain on the window, then validate and press", foregroundClass: true) {
     let window = el(attr(root, kAXMainWindowAttribute)) ?? (attr(root, kAXWindowsAttribute) as? [AXUIElement])?.first
     let code = window.map { AXUIElementSetAttributeValue($0, kAXMainAttribute as CFString, kCFBooleanTrue).rawValue } ?? -1
     freshValidation()
     return ["setMainAXError": Int(code), "windowCommandEnabled": enabled("Window Command"), "validationContext": lastValidationContext(), "axError": Int(AXUIElementPerformAction(item("Window Command"), kAXPressAction as CFString).rawValue)]
 }
-measure("AXPress the menu-bar item (open the menu), then cancel") {
+// Starts menu tracking in the target (measured: no window appeared on screen); foreground-class.
+measure("AXPress the menu-bar item (open the menu), then cancel", foregroundClass: true) {
     usleep(1_200_000)
     let before = Set(windows().map(signature))
     let code = AXUIElementPerformAction(barItem, kAXPressAction as CFString).rawValue
