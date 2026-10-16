@@ -1,0 +1,158 @@
+# Consent, app tiers and safety guards
+
+Before the first non-passive operation on an app in a session, the worker asks the user:
+**Deny**, **Allow Once** (this call), **Allow for This Session** or **Always Allow**. The
+worker owns every decision. MCP callers can read grants (`macos_consent`) but have no
+method that writes them. The prompt is the worker's own floating panel, not a system
+privacy (TCC) prompt. When the MCP client supports elicitation, the server offers the same
+request there as well; the worker stays the authority and the native prompt stays up as the
+fallback. Code: `native/Consent*.swift`, `native/DangerousInput.swift`,
+`native/AbortHotkey.swift`, `src/consent.ts`, `src/untrusted.ts`.
+
+## Failure modes, written before implementation
+
+### Who decides
+
+1. **A caller grants itself access.** No worker method writes a grant, a tier or a
+   setting. Grants come from three places only: the native prompt's buttons, the Apps view,
+   and (once or session only) an elicitation answer relayed for a request the same
+   connection is waiting on. Persistent values live in the worker's own persistent defaults
+   domain (same protection as the foreground policy in [lease-video](lease-video.md));
+   `-Consent…` launch arguments (NSArgumentDomain) are never read. A process running as the
+   user can still run `defaults write`; that is outside an MCP caller's reach but is not a
+   security boundary, and `js` cells have full Node access (see [README](../../README.md)).
+2. **A caller answers its own prompt.** Pending prompts carry a 128-bit nonce. Only the
+   connection (worker session) that made the request can wait on or answer it, and only
+   with the nonce. The server keeps the nonce in its own process: `consent_pending`
+   details never reach `js` cells or tool results, and caller-supplied `consent*`
+   arguments are stripped before a request reaches the worker.
+3. **An agent clicks the prompt.** The worker refuses to observe or act on its own
+   process (`consent_denied`, reason `worker_ui`). The panel never becomes key (stray
+   Return or Space presses cannot answer it), and it ignores mouse events posted by the
+   worker itself (event source PID). Accessibility presses (VoiceOver, Switch Control)
+   still work.
+4. **Elicitation answered by an unattended client.** An elicitation answer can grant Allow
+   Once or Allow for This Session, never Always; persistent grants need the worker's own
+   UI. The user can turn elicitation answers off in the Apps view. The answer's source is
+   recorded (`via: "elicitation"`) and shown in `macos_consent`.
+5. **Nobody answers.** The prompt waits a bounded time (default 60 s, user setting
+   10–600 s; a request can only shorten it), then the call fails `consent_timeout` and the
+   prompt closes. Nothing is approved without an answer, in any mode. A timeout records no
+   decision; the next request asks again.
+6. **The client disconnects, the session ends, or the user presses Stop/Pause while a
+   prompt is open.** The prompt closes and the request fails (`cancelled`,
+   `operator_paused`); a late button press has no effect.
+7. **Two sessions ask at once.** Each gets its own prompt (stacked), its own decision and
+   its own session grants. A session's grant never applies to another session.
+
+### Scope of a grant
+
+8. **Allow Once outliving its call.** A once grant covers the MCP tool call that asked
+   (every native request the server tags with that call's id, for example all requests of
+   one `js` cell), at most 10 minutes. A raw socket request without a call id gets the one
+   request only.
+9. **The target changes between prompt and dispatch.** Grants are keyed by bundle ID (or
+   executable path for apps without one) and re-checked on the main thread right before
+   dispatch. A request whose target resolves to a different app than the one approved fails
+   `consent_required` without prompting again.
+10. **Deny repeated prompts.** Deny records a session denial: the session's later requests
+    for that app fail `consent_denied` at once. Persistent denials are set in the Apps view.
+11. **Passive and system-wide reads.** Status, permissions, app lists, the display layout,
+    Dock items, menu-extra lists and notification banners need no per-app grant; they are
+    inventories. Their app strings are labelled as data (item 22). Opening or selecting a
+    menu extra needs a grant for the app that owns it.
+
+### Tiers and categories
+
+12. **Wrong category.** Categories come from bundle-ID lists first, then
+    `LSApplicationCategoryType` (`public.app-category.finance` → finance,
+    `public.app-category.developer-tools` → developer tool). Unknown apps get the full tier
+    and still need a grant.
+13. **Defaults:** password managers, Keychain Access and banking/trading/crypto apps
+    (and the finance category) are denied without a prompt; terminals, IDEs and developer
+    tools are click-only (read, left click, scroll, window management; no typing, keys,
+    paste, values, drags, right or modified clicks, menu commands) with a "shell access"
+    sentinel; Finder and System Settings are allowed with a sentinel; browsers whose
+    macOS Computer Use extension is connected are read-only and refused input points to the
+    browser API. The user can change any of these per app in the Apps view.
+14. **A tier refusal looks like a bug.** Tier refusals use `consent_denied` with
+    `details.reason` (`tier_click_only`, `tier_read_only`, `browser_api`) and say what is
+    allowed and how the user can change it.
+15. **The prompt hides the risk.** Sentinel text is shown in the prompt, in the elicitation
+    message, in `consent_*` error details and in `macos_consent`.
+
+### Dangerous input
+
+16. **System chords.** `press_key` chords for log out (⇧⌘Q, ⌥⇧⌘Q), lock screen (⌃⌘Q),
+    force quit (⌥⌘⎋, ⌥⇧⌘⎋), empty trash (⇧⌘⌫, ⌥⇧⌘⌫) and shut down, restart or sleep
+    (⌃⌘/⌃⌥⌘/⌥⌘ with eject or power) fail `dangerous_input_blocked` before anything is sent,
+    unless the user turned on "System shortcuts" for that app in the Apps view. Menu
+    commands with those effects (Log Out…, Lock Screen, Force Quit…, Empty Trash, Shut
+    Down…, Restart…, Sleep) are refused through `macos_menu` the same way.
+17. **Shell pipes into terminals.** Typing, pasting or setting text that downloads and
+    pipes into a shell or interpreter (`curl … | sh`, `wget … | bash`, `bash <(curl …)`,
+    `sh -c "$(curl …)"`) into a terminal, IDE or developer tool fails
+    `dangerous_input_blocked` (reason `shell_pipe`) even when the user raised that app to
+    the full tier, unless "System shortcuts and shell pipes" is on for that app.
+
+### Abort hotkey
+
+18. **The abort key reaches the app.** ⌃⌥⌘. (Control-Option-Command-period) is registered
+    with Carbon `RegisterEventHotKey`, which the system consumes: the frontmost app never
+    receives it. It needs no Input Monitoring or Accessibility permission (no event tap).
+19. **It must stop everything.** The hotkey does what "Stop all computer use" does: every
+    session's in-flight input stops, open prompts close, and computer use stays paused until
+    the user resumes from the menu-bar item.
+20. **Registration fails** (another app owns the chord, or macOS refuses). The failure is
+    reported in `macos_consent.abortHotkey`; the menu-bar Stop still works.
+21. **Secure input.** While another app has secure keyboard entry on (a password field),
+    macOS may not deliver hot keys; the menu-bar Stop still works. Not verified here.
+
+### Labelling app content
+
+22. **App text read as instructions.** Every direct tool result that carries app strings
+    (window, menu and element titles and values, notification text, OCR text, menu extras,
+    Dock items) starts with a `dataNotice` field naming the source as untrusted data, and a
+    `js` result whose cell read from apps starts with the same notice. One function
+    (`src/untrusted.ts`) decides this for every tool, so new tools are covered. JSON text
+    stays parseable; a `js` cell that did not touch apps gets no notice.
+
+### Test-only grants
+
+23. **Existing suites hang on prompts.** A worker launched with `--e2e-test-grants` on a
+    private transport (stdio, or a daemon socket other than the default
+    `~/Library/Caches/macos-computer-use/control.sock`) grants E2E fixtures
+    (`dev.novnski.macos-computer-use.fixture*`, `…setup-preview`) for the session, keeps its
+    consent store in a separate defaults domain (`…worker.e2e`), and accepts test-only
+    category assignments for `dev.novnski.macos-computer-use.consent.*` bundle IDs.
+24. **Normal callers using that path.** The shared worker on the default socket ignores the
+    flag. Even when somebody launches a test worker, the path only auto-grants apps that
+    carry our fixture bundle-ID namespace (programs the suites build, holding no user data),
+    and category assignments can only add restrictions. A test worker's empty store can lose
+    the user's persistent denials, but every app outside the fixture namespace still needs a
+    real answer in the prompt. Nothing in the path approves a real app.
+
+### Gateway
+
+25. **Consent through Executor.** Each gateway session is its own server and worker
+    session, so "for this session" means the gateway session. Elicitation requests are
+    relayed from the session's server through the gateway daemon to the proxy that is
+    serving the current call; when the outer client has no elicitation support the relay
+    answers `cancel` and the native prompt decides. While a prompt is open the server sends
+    progress, which resets the gateway's timeouts, so a pending prompt is never reported as
+    an uncertain action outcome. Consent codes reach the caller unchanged.
+
+## Interfaces
+
+- Codes: `consent_required` (no grant and no prompt possible), `consent_denied`
+  (`details.reason`: `user_denied`, `session_denied`, `default_denied_category`,
+  `tier_click_only`, `tier_read_only`, `browser_api`, `worker_ui`), `consent_timeout`,
+  `dangerous_input_blocked` (`details.reason`: `system_chord`, `system_menu_command`,
+  `shell_pipe`).
+- `macos_consent {classify?: [bundle IDs]}`: read-only. Always-allowed and denied apps,
+  tier overrides, this session's grants, pending prompts (no nonces), settings, the abort
+  hotkey state and, for `classify`, each app's effective category, tier, decision and
+  sentinel.
+- Menu-bar item → **Apps…**: always-allowed, denied and restricted apps, installed apps that
+  a default denies or restricts, this session's grants, the prompt timeout and the
+  elicitation switch.
