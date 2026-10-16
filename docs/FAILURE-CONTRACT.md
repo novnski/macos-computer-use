@@ -11,6 +11,8 @@
 - Concurrent actions: serialize per MCP server and use a host process lock during native actions.
 - Worker crash/timeout: report an unknown outcome for mutations, close the affected connection, release held input, and never replay. A stuck JavaScript process is terminated.
 - Successful native dispatch: report dispatched, not that the user's intended result was achieved.
+  The result's `effect` and `expectation` are bounded observations after a settle, not proof
+  of intent ([batch, effects and expectations](features/batch.md)).
 - After every mutation: invalidate old element references. The caller must observe the result.
 - AX traversal stalls/large trees: bound depth, node count, and AX call time; report truncation.
 - App screenshots may contain user data: capture only the exact requested app window.
