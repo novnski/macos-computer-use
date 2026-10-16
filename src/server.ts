@@ -8,6 +8,14 @@ import { endBrowserTask } from "./browser.js";
 import { leaseInput, registerLeaseVideoTools } from "./lease-video.js";
 import { NativeError } from "./native.js";
 import {
+  dragArgs,
+  dragPoints,
+  dragRefinement,
+  focusedTarget,
+  registerNativeActionTools,
+  typeTextOptions,
+} from "./native-actions.js";
+import {
   registerTextTools,
   textIdDescription,
   textOptionsSchema,
@@ -324,13 +332,15 @@ server.registerTool(
         durationMs: z.number().int().min(0).max(120000).optional(),
         pointerRoute,
         backgroundModifier,
+        target: focusedTarget,
       })
       .refine(
         (v) =>
+          v.target !== undefined ||
           v.elementId !== undefined ||
           v.textId !== undefined ||
           (v.x !== undefined && v.y !== undefined),
-        "Supply elementId, textId, or x and y",
+        "Supply elementId, textId, x and y, or target focused",
       ),
     outputSchema,
     annotations: mutation,
@@ -364,6 +374,7 @@ server.registerTool(
       delivery,
       ...leaseInput,
       text: z.string().min(1).max(100000),
+      ...typeTextOptions,
     }),
     outputSchema,
     annotations: mutation,
@@ -382,6 +393,7 @@ server.registerTool(
       ...leaseInput,
       key: z.string().min(1).max(100),
       durationMs: z.number().int().min(0).max(120000).optional(),
+      target: focusedTarget,
     }),
     outputSchema,
     annotations: mutation,
@@ -466,23 +478,38 @@ server.registerTool(
   "macos_drag",
   {
     title: "Drag inside an app",
-    description: `${actionDescription} Drag between two screen coordinates inside observed app windows, in background or foreground mode.`,
-    inputSchema: z.object({
-      observationId,
-      delivery,
-      ...leaseInput,
-      x: z.number().finite(),
-      y: z.number().finite(),
-      to_x: z.number().finite(),
-      to_y: z.number().finite(),
-      pointerRoute,
-      backgroundModifier,
-    }),
+    description: `${actionDescription} Drag between two screen coordinates, or along points (2-20), inside observed app windows, in background or foreground mode.`,
+    inputSchema: z
+      .object({
+        observationId,
+        delivery,
+        ...leaseInput,
+        x: z.number().finite().optional(),
+        y: z.number().finite().optional(),
+        to_x: z.number().finite().optional(),
+        to_y: z.number().finite().optional(),
+        points: dragPoints,
+        pointerRoute,
+        backgroundModifier,
+      })
+      .refine(...dragRefinement),
     outputSchema,
     annotations: mutation,
   },
-  (args) => invoke("act", { ...args, operation: "drag" }),
+  (args) => invoke("act", { ...dragArgs(args), operation: "drag" }),
 );
+registerNativeActionTools(server, {
+  invoke,
+  outputSchema,
+  app,
+  observationId,
+  elementId,
+  mutation,
+  actionDescription,
+  delivery,
+  leaseInput,
+  pointerRoute,
+});
 
 server.registerTool(
   "macos_screenshot",

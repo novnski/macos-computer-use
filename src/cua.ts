@@ -9,6 +9,11 @@ import {
   type RecordOptions,
   recordArgs,
 } from "./lease-video.js";
+import {
+  ancestorPids,
+  nativeActionsDocumentation,
+  type TypeTextOptions,
+} from "./native-actions.js";
 import { createSystemUI, systemUIDocumentation } from "./system-ui.js";
 import {
   getLayout,
@@ -137,7 +142,8 @@ The menu-bar item shows active/paused state and lets the user pause or stop. A s
 ${topologyDocumentation}
 ${systemUIDocumentation}
 ${waitDocumentation}
-${leaseVideoDocumentation}`;
+${leaseVideoDocumentation}
+${nativeActionsDocumentation}`;
 
 export class NativeApp {
   private observed?: Observation;
@@ -406,14 +412,17 @@ export class NativeApp {
       throw new Error(
         "The last capture was not validated. Read fresh state before acting.",
       );
-    if (this.requiresFreshScreenshot && (args.relativePoint || args.relativeTo))
+    if (
+      this.requiresFreshScreenshot &&
+      (args.relativePoint || args.relativeTo || args.relativePoints)
+    )
       throw new Error(
         "The previous screenshot was invalidated. Get a fresh screenshot before coordinate input.",
       );
     const before = this.observed;
     const current = await this.observe(false);
     const converted = { ...args };
-    if (args.relativePoint || args.relativeTo) {
+    if (args.relativePoint || args.relativeTo || args.relativePoints) {
       const window = this.imageSpace
         ? current.windows.find(
             (window) => window.windowId === this.imageSpace?.windowId,
@@ -461,6 +470,10 @@ export class NativeApp {
         converted.to_x = x;
         converted.to_y = y;
         delete converted.relativeTo;
+      }
+      if (args.relativePoints) {
+        converted.points = (args.relativePoints as unknown[]).map(point);
+        delete converted.relativePoints;
       }
     }
     const checkedId = args.elementId ?? args.targetElementId;
@@ -511,13 +524,15 @@ export class NativeApp {
     return JSON.stringify([state.app, state.elements, state.windows]);
   }
   click(
-    target: number | Vec2 | string,
+    target: number | Vec2 | string | { focused: true },
     options: ClickOptions = {},
   ): Promise<void> {
     return this.action("click", {
-      ...this.target(
-        typeof target === "string" ? this.textPoint(target) : target,
-      ),
+      ...(typeof target === "object" && !Array.isArray(target)
+        ? { target: "focused" }
+        : this.target(
+            typeof target === "string" ? this.textPoint(target) : target,
+          )),
       button:
         aliases[options.mouseButton ?? ""] ?? options.mouseButton ?? "left",
       count: options.clickCount ?? 1,
@@ -526,11 +541,62 @@ export class NativeApp {
       ...leaseArgs(options),
     });
   }
-  drag(from: Vec2, to: Vec2, options: LeaseOptions = {}): Promise<void> {
+  drag(
+    from: Vec2 | Vec2[],
+    to?: Vec2 | LeaseOptions,
+    options: LeaseOptions = {},
+  ): Promise<void> {
+    if (Array.isArray(from) && Array.isArray(from[0])) {
+      const points = from as Vec2[];
+      if (points.length < 2 || points.length > 20)
+        throw new TypeError("drag(points) needs 2 to 20 [x,y] points");
+      for (const point of points)
+        if (point.length !== 2 || !point.every(Number.isFinite))
+          throw new TypeError("Expected [x,y] points with finite coordinates");
+      return this.action("drag", {
+        relativePoints: points,
+        ...leaseArgs((to as LeaseOptions | undefined) ?? options),
+      });
+    }
     return this.action("drag", {
-      ...this.target(from),
+      ...this.target(from as Vec2),
       relativeTo: to,
       ...leaseArgs(options),
+    });
+  }
+  /** Hover: per-process mouse moves only; returns the windows that appeared (tool tips). */
+  async hover(
+    target: number | Vec2,
+    options: LeaseOptions & { durationMs?: number } = {},
+  ): Promise<Record<string, unknown>> {
+    const result = await this.actionResult("move", {
+      ...this.target(target),
+      durationMs: options.durationMs,
+      ...leaseArgs(options),
+    });
+    return result.hover as Record<string, unknown>;
+  }
+  /** Opens a context menu in the background, lists it, chooses path or closes it. */
+  async contextMenu(
+    target: number | Vec2,
+    options: { path?: string | string[]; method?: string } = {},
+  ): Promise<Record<string, unknown>> {
+    const result = await this.actionResult("context_menu", {
+      ...this.target(target),
+      method: options.method,
+      path: options.path === undefined ? undefined : menuPath(options.path),
+    });
+    return result.contextMenu as Record<string, unknown>;
+  }
+  /** Quits the app through its own Quit command; force discards unsaved work. */
+  quit(
+    options: { force?: boolean; timeoutMs?: number } = {},
+  ): Promise<Record<string, unknown>> {
+    return this.native("quit_app", {
+      app: this.identity,
+      force: options.force,
+      timeoutMs: options.timeoutMs,
+      protectedPids: ancestorPids(),
     });
   }
   scroll(
@@ -585,16 +651,29 @@ export class NativeApp {
   performSecondaryAction(index: number, action: string): Promise<void> {
     return this.action("secondary_action", { ...this.target(index), action });
   }
-  typeText(text: string, options: LeaseOptions = {}): Promise<void> {
-    return this.action("type_text", { text, ...leaseArgs(options) });
+  async typeText(
+    text: string,
+    options: LeaseOptions & TypeTextOptions = {},
+  ): Promise<Record<string, unknown> | undefined> {
+    const { foreground, leaseIdleMs, leaseTimeoutMs, ...typing } = options;
+    const result = await this.actionResult("type_text", {
+      text,
+      ...typing,
+      ...leaseArgs({ foreground, leaseIdleMs, leaseTimeoutMs }),
+    });
+    const { typing: route, replaced, substitutions, focusedTarget } = result;
+    return route || replaced || substitutions || focusedTarget
+      ? { typing: route, replaced, substitutions, focusedTarget }
+      : undefined;
   }
   pressKey(
     key: string,
-    options: LeaseOptions & { durationMs?: number } = {},
+    options: LeaseOptions & { durationMs?: number; target?: "focused" } = {},
   ): Promise<void> {
     return this.action("press_key", {
       key,
       durationMs: options.durationMs,
+      target: options.target,
       ...leaseArgs(options),
     });
   }
