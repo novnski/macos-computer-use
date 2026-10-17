@@ -20,6 +20,8 @@ export type EpisodeTask = {
   id: string;
   instruction: string;
   preCommand?: string;
+  /** Guest command run before preCommand: the upstream harness's own background helpers. */
+  environment?: string;
   /** Upstream graders; binary grading uses the score-100 ones in order. */
   graders: { command: string; score: number }[];
   delays: { beforeAction?: number; beforeGrading?: number };
@@ -230,6 +232,13 @@ export async function runEpisode(options: {
       : Promise.resolve();
   try {
     if (task.setup) await task.setup();
+    if (task.environment) {
+      const started = await guest.exec(task.environment, 60000);
+      setupLog.environment = {
+        code: started.code,
+        stderr: started.stderr.slice(-2000),
+      };
+    }
     if (task.preCommand) {
       const pre = await guest.exec(task.preCommand, 300000);
       setupLog.preCommand = {
