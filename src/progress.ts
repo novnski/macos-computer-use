@@ -23,6 +23,8 @@ export class Progress {
   private closed = false;
   private extraMs = 0;
   private note?: string;
+  /** A new note goes out at the next tick instead of waiting out the interval. */
+  private noteChanged = false;
   private step?: Step;
   private readonly timer: ReturnType<typeof setInterval>;
 
@@ -41,8 +43,10 @@ export class Progress {
 
   /** A consent prompt or similar: what the call is waiting for, and for how much longer at most. */
   waiting(note: string | undefined, extendMs = 0) {
+    if (note !== this.note) this.noteChanged = true;
     this.note = note;
     this.extraMs += extendMs;
+    this.tick();
   }
   /** Countable work: `done` of `total` units, the next one of `kind` running. */
   steps(done: number, total: number, kind?: string) {
@@ -69,7 +73,7 @@ export class Progress {
       return;
     }
     const interval = elapsed < slowAfterMs ? fastIntervalMs : slowIntervalMs;
-    if (now - this.lastAt < interval) return;
+    if (now - this.lastAt < interval && !this.noteChanged) return;
     let progress: number;
     let total: number | undefined;
     const seconds = Math.round(elapsed / 100) / 10;
@@ -103,6 +107,7 @@ export class Progress {
     if (total !== undefined && progress > total) return;
     this.last = progress;
     this.lastAt = now;
+    this.noteChanged = false;
     this.sent++;
     void this.ctx.mcpReq
       .notify({
