@@ -246,6 +246,13 @@ final class Consent: NSObject {
         if target.pid == getpid() || target.bundleId == Consent.workerBundle {
             return .deny(refusal("consent_denied", "worker_ui", "macOS Computer Use never operates its own windows (consent prompts, setup). Nothing was sent.", policy, operation: operation))
         }
+        // The user's own block list refuses without asking, with app rules on or off.
+        if let reason = UserSettings.shared.blockReason(target) {
+            var details: [String: Any] = ["reason": "blocked_by_user", "app": target.json, "operation": operation,
+                                          "changeableBy": "the user, in Settings > Blocked in the macOS Computer Use menu-bar item"]
+            details["category"] = policy.category.rawValue
+            return .deny(Failure(code: "consent_denied", message: "\(reason). macOS Computer Use refuses it without asking; nothing was sent. Do not retry or work around it; only the user can change it, in Settings.", details: details))
+        }
         // The client approved this call; with app rules off there is nothing more to check.
         if !enforced { return .allow("client_approved") }
         if policy.decision == .deny {

@@ -475,6 +475,7 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
         let own = cursors.cursors[session]
         return ["paused": paused, "activeApp": activeApp, "activeApps": Array(Set(activeSessions.values)), "activeSessions": activeSessions.count, "operation": operation, "cursorVisible": own?.shown ?? false, "cursorWindowId": own.map { $0.panel.windowNumber as Any } ?? NSNull(), "statusItemVisible": item.isVisible, "recentApps": recent, "realPointerWarping": false,
                 "cursors": cursors.json(), "reduceMotion": ["enabled": cursors.reduceMotion, "source": cursors.reduceMotionSource], "presence": Presence.shared.state(), "keepAwake": KeepAwake.shared.json(), "activity": ActivityStore.shared.status(),
+                "settings": UserSettings.shared.json,
                 "targets": order.compactMap { targets[$0]?.json(busy: busy($0)) }, "stoppedTargets": stopped.keys.sorted().compactMap { stopped[$0]?.json(busy: false) }, "menu": item.menu.map(menuJSON) ?? []]
     }
     deinit {
