@@ -232,6 +232,10 @@ final class Worker {
             return url
         }
         if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier:identity) { return url }
+        // A running app by any of its names: Finder lives in /System/Library/CoreServices, outside
+        // the folders below (macOSWorld: macos_start_app "Finder" was app_not_found). Never system UI.
+        let running = Worker.runningApps(matching: identity).filter { ProtectedSystemUI.protectedKind(bundleId: $0.bundleIdentifier ?? "", pid: $0.processIdentifier) == nil }
+        if running.count == 1, let url = running[0].bundleURL { return url }
         let matches = installedApps().filter { url in
             let names = [url.deletingPathExtension().lastPathComponent, Bundle(url:url)?.object(forInfoDictionaryKey:"CFBundleDisplayName") as? String, Bundle(url:url)?.object(forInfoDictionaryKey:"CFBundleName") as? String].compactMap { $0 }
             return names.contains { $0.caseInsensitiveCompare(identity) == .orderedSame }

@@ -135,6 +135,12 @@ T11. **macOSWorld media tasks spent their steps opening the file** (QuickTime e2
     `observation_incomplete`, `foreground_required`, `observationId: "x"`) came from main
     db239d0 and are fixed on this branch.
 
+T12. **macOSWorld batch 03** (same branch): A to D were already fixed (T9, T2, the observationId
+    message, the `macos_find` message). New: `macos_start_app "Finder"` resolves while Finder runs
+    (it is outside the application folders), and the screenshot toolbar is reported as
+    `system_capture_toolbar` instead of a permission prompt, still never operated (section 11g,
+    11h).
+
 ### Eval runner (`eval/`)
 
 9. **Readiness checks called a tool the default profile hides** (`macos_permissions`). Fixed in

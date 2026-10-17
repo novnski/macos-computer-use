@@ -216,6 +216,17 @@ f. **Opening a file took most of a task.** QuickTime and VLC episodes (macOSWorl
    (`invalid_input`, `file_not_found`); an app that does not answer within 15 s is
    `open_timeout`, outcome unknown. Sliders such as a progress bar need no change: a drag whose
    mouse events a slider ignores already sets the slider's value at the end point.
+g. **`macos_start_app "Finder"` was `app_not_found`** (macOSWorld 70512134): Finder lives in
+   `/System/Library/CoreServices`, outside the folders searched. A running app with that name
+   now resolves too, never protected system UI. Not E2E-checked: starting a running Finder can
+   open a window on the user's screen.
+h. **The screenshot toolbar was reported as a permission prompt** (1ea85063, QuickTime's New
+   Screen Recording): every `com.apple.screencaptureui` window counted as `system_permission`.
+   Its windows without permission wording now report `system_capture_toolbar` (in blockers and
+   refusals). They stay protected, because Record and Capture take the whole screen; the
+   refusal says it is the toolbar and to ask the user to choose an option or press Escape.
+   Consent prompts and the sharing picker keep `system_permission` when their text asks for
+   access. Not E2E-checked: it needs the real toolbar on screen.
 
 ## Behavior
 
