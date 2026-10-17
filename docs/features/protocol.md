@@ -90,7 +90,8 @@ in `e2e/waits.ts`, `e2e/batch.ts` and `e2e/gateway.ts`; links and annotations in
 ### Result links
 
 - `MACOS_COMPUTER_USE_RESULT_LINK_CHARS` (default 60000; `0` disables; otherwise at least
-  24000). Applies to every direct tool's text blocks, never to `js` output (the cell's own).
+  24000). Applies to every direct tool's text blocks, never to `js` output (the cell's own,
+  which the cell runtime caps at 24 KB with a note; docs/features/tool-loop.md, section 2e).
 - A shortened block: the first ≤ 12,000 characters, ending at a line break, then
   `…[<shown> of <total> characters shown. The whole text is at <uri> (read it with your client's
   MCP resource reader); or narrow the request instead: filter "interactive", macos_find,
@@ -132,7 +133,8 @@ in `e2e/waits.ts`, `e2e/batch.ts` and `e2e/gateway.ts`; links and annotations in
 
   `structuredContent` stays 350,831 B for clients that keep it. `resources/read` returns the
   whole text, `resources/list` lists it, an unknown id fails plainly, the gateway file is removed
-  when its session closes, and a 70,000-character `js` output stays inline.
+  when its session closes, and a 70,000-character `js` output gets no link (since round 2 the
+  cell runtime cuts a cell's text at 24 KB with its own note; tool-loop.md, section 2e).
 - OCR through `macos_observe {text: "ocr"}` took 1.27 s and sent one heartbeat
   (`macos_observe: running, 1 s`); the worker's "recognizing text" phase began after it, so the
   phase text itself is not verified. Batch step lines are (waits and batch suites).
