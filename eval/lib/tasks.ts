@@ -15,6 +15,8 @@ export type Task = {
   instruction: string;
   languages: string[];
   preCommand?: string;
+  /** Files the upstream harness copies into the guest after preCommand (pre_upload_files). */
+  uploads: { local: string; path: string }[];
   setupSteps: string[];
   evaluator: "shell_commands" | "upstream_python";
   graders: Grader[];
@@ -131,6 +133,13 @@ export async function loadMacArena(base: string): Promise<Task[]> {
         languages: ["en"],
         preCommand:
           typeof raw.pre_command === "string" ? raw.pre_command : undefined,
+        uploads: (Array.isArray(raw.pre_upload_files)
+          ? (raw.pre_upload_files as { local_path?: unknown; path?: unknown }[])
+          : []
+        ).map((upload) => ({
+          local: resolve(base, String(upload.local_path)),
+          path: String(upload.path),
+        })),
         setupSteps: config.map((step) => JSON.stringify(step).slice(0, 2000)),
         evaluator: isShell ? "shell_commands" : "upstream_python",
         graders: isShell ? parseGraders(evaluator, problems) : [],

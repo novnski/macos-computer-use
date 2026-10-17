@@ -455,6 +455,7 @@ if (command === "keygen") {
     instruction: task.instruction,
     environment,
     preCommand: task.preCommand,
+    uploads: task.uploads,
     graders: task.graders,
     delays: task.delays,
   }));
