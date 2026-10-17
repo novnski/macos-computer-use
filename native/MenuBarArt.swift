@@ -172,7 +172,7 @@ final class MenuPermissionView: NSView {
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14), stack.centerYAnchor.constraint(equalTo: centerYAnchor),
             stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -14),
-            widthAnchor.constraint(greaterThanOrEqualToConstant: 300), heightAnchor.constraint(equalToConstant: 30),
+            heightAnchor.constraint(equalToConstant: 30),
         ])
     }
     required init?(coder: NSCoder) { nil }
@@ -191,6 +191,9 @@ final class MenuPermissionView: NSView {
             pill.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.07).cgColor
             stack.addArrangedSubview(pill)
         }
+        // The menu widens to fit every chip rather than truncating one.
+        let width = max(300, ceil(stack.fittingSize.width) + 28)
+        if frame.width != width { setFrameSize(NSSize(width: width, height: frame.height)) }
     }
     override func mouseUp(with event: NSEvent) {
         enclosingMenuItem?.menu?.cancelTracking()

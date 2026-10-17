@@ -310,8 +310,16 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
     func move(to point: CGPoint, above windowId: Int?, pressed: Bool = false) throws {
         try check()
         let session = frames.last?.session ?? "default"
-        let pid = frames.last.flatMap { targets[$0.key]?.pid }
-        try cursors.move(session: session, label: String(SessionClients.shared.display(session).prefix(24)), to: point, above: windowId, pid: pid, pressed: pressed) { try self.check() }
+        let target = frames.last.flatMap { targets[$0.key] }
+        // Settings > Appearance > Label: the client, the client and app, or nothing.
+        let client = String(SessionClients.shared.display(session).prefix(24))
+        let label: String
+        switch UserSettings.shared.values.cursorLabel {
+        case "none": label = ""
+        case "client_app": label = target.map { "\(client) · \(String($0.name.prefix(20)))" } ?? client
+        default: label = client
+        }
+        try cursors.move(session: session, label: label, to: point, above: windowId, pid: target?.pid, pressed: pressed) { try self.check() }
     }
     func press() throws {
         try cursors.press(session: frames.last?.session ?? "default") { try self.check() }
