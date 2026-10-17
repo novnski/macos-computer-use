@@ -274,6 +274,22 @@ T14. **macOSWorld batches 06 and 07** (same branch): `observation_incomplete` fr
     logs out, so no GUI session exists for the worker and the episode ends as infrastructure.
     Screenshot agents type at the login window over VNC; this server works inside a user session
     and does not drive the login window. Counted as a failure; not chased.
+38. **Clicks in a background System Settings window are dispatched but do nothing, silently.**
+    In "Change the system to dark theme", an element click and a coordinate click on the
+    "Appearance" search result both left the pane on General (the results drawn inactive), and
+    neither result said so. `macos_start_app` does not bring the app forward and the core profile
+    cannot (36), so one-toggle System Settings tasks ran out of steps. This likely explains most
+    of the sys_and_interface failures. Status: sent to the fixer.
+39. **An observation with a screenshot fails as a whole when the pairing misses.**
+    `observation_incomplete` with no AX error at all; the same observation without the
+    screenshot worked a moment later. Status: sent to the fixer.
+40. **Correct background work fails graders that read the frontmost app.** Many macOSWorld
+    graders read `window 1 of (first application process whose frontmost is true)`. Four
+    episodes ended with the right window open (Voice Memos' About window, a private Safari window
+    on the requested page, Maps settings, Font Book's Klee preview) behind another app and scored
+    0; in one the model tried to bring Maps forward with the hidden `macos_activate_app`. Of the
+    first 126 episodes, 18 had such a grader: 13 passed, 5 failed with DONE and 5 ran out of
+    steps. This makes 36 the largest single fix for this suite. Status: sent to the fixer.
 
 ### Runs discarded
 
