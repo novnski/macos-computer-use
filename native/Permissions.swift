@@ -185,6 +185,9 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
     private let stepLabel = NSTextField(labelWithString: "")
     private let previewBadge = NSTextField(labelWithString: "")
     private let pageHost = NSView()
+    /// Design 2C: the step sidebar and the looping scene above each page (SetupScenes.swift).
+    private let scene = SetupSceneModel()
+    private static let width: CGFloat = 820
     private var pages: [Page: NSView] = [:]
     private var rows: [StatusRow] = []
     private var chromeRow: StatusRow!
@@ -250,6 +253,7 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
         render(animated: false)
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        updateSceneClock()
         timer?.invalidate()
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.refresh() }
         RunLoop.main.add(timer, forMode: .common)
@@ -257,6 +261,8 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
         if observers.isEmpty {
             let center = NSWorkspace.shared.notificationCenter
             observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.cameBack() })
+            // The scene animates only while the window can be seen.
+            observers.append(NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main) { [weak self] _ in self?.updateSceneClock() })
             observers.append(center.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { [weak self] note in
                 guard (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier == "com.apple.systempreferences" else { return }
                 self?.settingsClosed()
@@ -324,19 +330,27 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
         let root = NSVisualEffectView(); root.material = .windowBackground; root.blendingMode = .behindWindow; root.state = .followsWindowActiveState
         window.contentView = root
         content.orientation = .vertical; content.alignment = .leading; content.spacing = 18; content.translatesAutoresizingMaskIntoConstraints = false
+        let sidebar = scene.makeSidebar()
+        sidebar.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(sidebar)
         root.addSubview(content)
-        NSLayoutConstraint.activate([content.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 32), content.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -32), content.topAnchor.constraint(equalTo: root.topAnchor, constant: 44), content.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -22), root.widthAnchor.constraint(equalToConstant: 580)])
+        NSLayoutConstraint.activate([sidebar.leadingAnchor.constraint(equalTo: root.leadingAnchor), sidebar.topAnchor.constraint(equalTo: root.topAnchor), sidebar.bottomAnchor.constraint(equalTo: root.bottomAnchor), sidebar.widthAnchor.constraint(equalToConstant: 236),
+                                     content.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: 24), content.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -28), content.topAnchor.constraint(equalTo: root.topAnchor, constant: 44), content.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -22), root.widthAnchor.constraint(equalToConstant: PermissionSetup.width)])
+        let sceneView = scene.makeScene()
+        sceneView.translatesAutoresizingMaskIntoConstraints = false
+        content.addArrangedSubview(sceneView)
+        sceneView.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
+        sceneView.heightAnchor.constraint(equalToConstant: 176).isActive = true
         // Header
         stepLabel.font = .systemFont(ofSize: 11, weight: .semibold); stepLabel.textColor = .secondaryLabelColor
         previewBadge.font = .systemFont(ofSize: 11, weight: .bold); previewBadge.textColor = .white; previewBadge.wantsLayer = true
         previewBadge.layer?.backgroundColor = NSColor.systemPink.cgColor; previewBadge.layer?.cornerRadius = 4; previewBadge.isHidden = true
         titleLabel.font = .systemFont(ofSize: 22, weight: .bold)
-        subtitleLabel.font = .systemFont(ofSize: 13); subtitleLabel.textColor = .secondaryLabelColor; subtitleLabel.preferredMaxLayoutWidth = 430
+        subtitleLabel.font = .systemFont(ofSize: 13); subtitleLabel.textColor = .secondaryLabelColor; subtitleLabel.preferredMaxLayoutWidth = 500
         let stepLine = NSStackView(views: [stepLabel, previewBadge]); stepLine.spacing = 8
         let titles = vertical([stepLine, titleLabel, subtitleLabel], spacing: 4); titles.setCustomSpacing(6, after: titleLabel)
-        let icon = NSImageView(); icon.image = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath); icon.imageScaling = .scaleProportionallyUpOrDown; icon.translatesAutoresizingMaskIntoConstraints = false
-        icon.widthAnchor.constraint(equalToConstant: 60).isActive = true; icon.heightAnchor.constraint(equalToConstant: 60).isActive = true; icon.setAccessibilityElement(false)
-        let header = NSStackView(views: [icon, titles]); header.spacing = 16; header.alignment = .centerY
+        // The app icon lives in the sidebar now.
+        let header = NSStackView(views: [titles]); header.spacing = 16; header.alignment = .centerY
         content.addArrangedSubview(header)
         // Pages
         pageHost.translatesAutoresizingMaskIntoConstraints = false
@@ -463,6 +477,7 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
             titleLabel.stringValue = chromeConnected ? "macOS Computer Use is ready" : "Your Mac is ready"
             subtitleLabel.stringValue = chromeConnected ? "Your agent can use Mac apps and work in browser tabs." : "Your agent can use Mac apps. No browser is connected."
         }
+        updateScene()
         renderRows()
         renderChrome()
         renderSummary()
@@ -490,11 +505,30 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
     private func resize(_ window: NSWindow, animated: Bool) {
         guard let root = window.contentView else { return }
         root.layoutSubtreeIfNeeded()
-        let height = content.fittingSize.height + 44 + 22
-        var frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: NSSize(width: 580, height: height)))
+        let height = max(560, content.fittingSize.height + 44 + 22)
+        var frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: NSSize(width: PermissionSetup.width, height: height)))
         guard abs(frame.height - window.frame.height) > 0.5 else { return }
         frame.origin = NSPoint(x: window.frame.minX, y: window.frame.maxY - frame.height)
         window.setFrame(frame, display: true, animate: animated && window.isVisible && !reduceMotion)
+    }
+    /// Which scene and step states the 2C sidebar and scene show for the current page and grants.
+    private func updateScene() {
+        let screenDone = !blocked && granted[1]
+        switch page {
+        case .permissions: scene.kind = granted[0] ? .screen : .accessibility
+        case .chrome: scene.kind = .browser
+        case .ready: scene.kind = .ready
+        }
+        scene.steps = [
+            granted[0] ? .done : (page == .permissions ? .current : .pending),
+            screenDone ? .done : (page == .permissions && granted[0] ? .current : .pending),
+            chromeConnected ? .done : page == .chrome ? .current : (chromeSkipped ? .skipped : .pending),
+            page == .ready ? .current : .pending,
+        ]
+    }
+    private func updateSceneClock() {
+        guard let window = window else { scene.running = false; return }
+        scene.running = window.isVisible && window.occlusionState.contains(.visible) && !reduceMotion && !preview
     }
     private func renderRows() {
         for (index, row) in rows.enumerated() {
@@ -757,6 +791,7 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
     }
     func windowWillClose(_ notification: Notification) {
         guard (notification.object as? NSWindow) === window else { return }
+        scene.running = false
         timer?.invalidate(); timer = nil
         browserTask?.cancel(); browserTask = nil
         for observer in observers { NotificationCenter.default.removeObserver(observer); NSWorkspace.shared.notificationCenter.removeObserver(observer) }
