@@ -179,7 +179,8 @@ T13. **macOSWorld batches 04 and 05** (same branch): B, G, H and I were already 
     copied everything. The MacArena base was checked (2,941 files, worker present). Status:
     open; staging should verify file counts.
 19. **The tool-call log keeps only the first text item of an error**, which was the
-    "[untrusted data]" flag; the model saw the full error. Status: open.
+    "[untrusted data]" flag; the model saw the full error. Fixed: the log keeps every text item
+    (up to 1,000 characters).
 
 20. **Task setup and grading stalled on permission prompts.** All 49 MacArena tasks script apps
     with AppleScript over SSH (`sshd-keygen-wrapper`), for 21 apps from Notes and Contacts to
@@ -255,6 +256,16 @@ T13. **macOSWorld batches 04 and 05** (same branch): B, G, H and I were already 
 35. **The screen-capture toolbar is classified as a permission prompt.** QuickTime's New Screen
     Recording bar (`com.apple.screencaptureui`) is refused as `system_permission`. Status: sent
     to the fixer (low priority).
+36. **The core profile has no way to bring an app to the front.** `delivery: "foreground"`
+    answers `foreground_required` ("call macos_activate_app"), and menu shortcuts in a background
+    app answer `shortcut_disabled`, but the core profile hides `macos_activate_app`. The model
+    called the hidden tool in 4 episodes, and a bullet-list task failed on it. Same root as 26.
+    Status: sent to the fixer. Item 32 also failed with `textRoute: "keys"`, so it is not
+    about the text route.
+37. **A task that logs the user out cannot run.** macOSWorld's "Log in to the system" setup
+    logs out, so no GUI session exists for the worker and the episode ends as infrastructure.
+    Screenshot agents type at the login window over VNC; this server works inside a user session
+    and does not drive the login window. Counted as a failure; not chased.
 
 ### Runs discarded
 
