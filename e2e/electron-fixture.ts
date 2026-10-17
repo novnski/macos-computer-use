@@ -69,6 +69,8 @@ export async function buildElectronFixture(
     ["CFBundleDisplayName", "Marks Electron Fixture"],
   ])
     execFileSync("plutil", ["-replace", key, "-string", value, plist]);
+  // An agent (UI element) app: no Dock icon, and LaunchServices never activates it on launch.
+  execFileSync("plutil", ["-replace", "LSUIElement", "-bool", "YES", plist]);
   await rm(resolve(app, "Contents/Resources/default_app.asar"), {
     force: true,
   });

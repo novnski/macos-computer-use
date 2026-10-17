@@ -7,11 +7,12 @@
 // Writes artifacts/marks-<timestamp>/result.json, summary.md, annotated images and mark lists.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { queryWorker } from "../src/native.js";
 import { buildElectronFixture } from "./electron-fixture.js";
 import {
   assertUserFocusKept,
@@ -22,16 +23,21 @@ import {
 import { buildFixture, startFixture } from "./native-fixture.js";
 import { startPromptWatch } from "./prompt-watch.js";
 import { signForTests } from "./sign.js";
-import { stageTestWorker } from "./test-worker.js";
+import { socketPath } from "./socket-dir.js";
+import {
+  endFixturesOnExit,
+  removeStoppedSocket,
+  stageTestWorker,
+  waitForConsentSettled,
+} from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const dir = resolve(root, `artifacts/marks-${stamp}`);
-const caches = resolve(homedir(), "Library/Caches/macos-computer-use");
-// Unix socket paths are limited to 104 bytes; worktree paths are too long for build/.
-const socket = resolve(caches, `marks-e2e-${process.pid}.sock`);
+// The daemon socket lives in this run's private short directory (e2e/socket-dir.ts), never in the
+// user's ~/Library/Caches; its exit handler ends a worker still serving it on every exit path.
+const socket = socketPath("marks.sock");
 await mkdir(dir, { recursive: true });
-await mkdir(caches, { recursive: true, mode: 0o700 });
 
 type Box = { x: number; y: number; width: number; height: number };
 type Mark = {
@@ -327,6 +333,29 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
     process.exit(130);
   });
 process.on("exit", quitFixtures);
+// Also anything this checkout's build folder started (a second fixture instance included).
+endFixturesOnExit(resolve(root, "build"));
+/**
+ * The suite started this daemon worker, so it stops it: on success, failure and exceptions here, and
+ * through socket-dir's exit handler on signals. Never while a Screen Recording confirmation it
+ * raised may still be on screen (macOS would drop the user's answer).
+ */
+async function stopWorker(): Promise<{ stopped: boolean; waitedMs?: number }> {
+  if (!existsSync(socket)) return { stopped: true };
+  const settled = await waitForConsentSettled(
+    () => queryWorker("permissions", socket),
+    30000,
+  );
+  if (settled.pending) return { stopped: false, waitedMs: settled.waitedMs };
+  await queryWorker("turn_ended", socket).catch(() => {});
+  await queryWorker("shutdown_if_idle", socket).catch(() => {});
+  const stopped = await removeStoppedSocket(
+    socket,
+    () => queryWorker("permissions", socket),
+    10000,
+  );
+  return { stopped, waitedMs: settled.waitedMs };
+}
 type WindowOrder = {
   frontmostPid: number;
   frontmostBundleId: string;
@@ -1035,12 +1064,23 @@ try {
       canvasClicks: string[];
       fakeVisible: boolean;
       revealed?: boolean;
+      becameActive?: boolean;
       visibility: string;
       focused: boolean;
       content: Box;
       canvasControls?: Control[];
     };
-    const readElectron = () => readJSON<ElectronState>(electronStatePath);
+    // Refuse to go on if the fixture ever became the active app: quit everything at once.
+    const readElectron = async () => {
+      const value = await readJSON<ElectronState>(electronStatePath);
+      if (value.becameActive) {
+        quitFixtures();
+        throw new Error(
+          "The Electron fixture became the active app; all fixtures were quit and the suite stopped.",
+        );
+      }
+      return value;
+    };
     // A screen area free of the frontmost app's windows, and a place in the window order directly
     // behind that app's front window: there the fixture is visible without covering the user's app.
     const layout = readWindowOrder();
@@ -1138,12 +1178,17 @@ try {
       focusTaken = true;
       electronSummary.focusTaken = String(error);
     }
+    const launchState = await readElectron().catch(() => undefined);
     check(
       "electron: launched in the background without taking focus",
-      !focusTaken && ready?.focused === false,
+      !focusTaken &&
+        launchState?.focused !== true &&
+        launchState?.becameActive !== true,
       {
         ready: Boolean(ready),
-        focused: ready?.focused,
+        focused: launchState?.focused,
+        becameActive: launchState?.becameActive,
+        frontmost: frontmostApp(),
       },
     );
     if (focusTaken || !ready) {
@@ -1266,6 +1311,8 @@ try {
         Boolean(typed),
         (await readElectron()).value,
       );
+      assertBehindUser("electron after click and type", [ready.pid]);
+      await readElectron();
       // Marks: AX buttons plus controls drawn in a <canvas>.
       const electronMarks = await observeMarks(electronPid);
       await writeFile(
@@ -1527,6 +1574,16 @@ try {
       .length,
   };
   await client.close().catch(() => {});
+  const worker = await stopWorker().catch((error) => ({
+    stopped: false,
+    error: String(error),
+  }));
+  checks.push({
+    name: "the suite's worker stopped and its socket was removed",
+    passed: worker.stopped,
+    detail: worker,
+  });
+  if (!worker.stopped && status === "passed") status = "failed";
   const passed = checks.filter((item) => item.passed).length;
   const failed = checks.length - passed;
   const result = {
