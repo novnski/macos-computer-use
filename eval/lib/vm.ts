@@ -114,6 +114,15 @@ export type UtmOptions = {
   /** Host build that episodes must match (see BASE.json written by prepareBase). */
   expectedBuild?: { commit: string; workerBuildId: string };
 };
+/** The prepared base for each image: MacArena tasks use MacArena.utm, the OSWorld and
+ * macOSWorld ports use osworld.utm (MacArena's bucket README). */
+export const osworldBase = "osworld-mcu-base";
+/** Where prepare-base records which build a base holds (the MacArena base keeps base.json). */
+export const baseRecordPath = (base: string) =>
+  resolve(
+    runnerState,
+    base === "macarena-mcu-base" ? "base.json" : `base-${base}.json`,
+  );
 export const defaultUtm: UtmOptions = {
   base: "macarena-mcu-base",
   user: "admin",
@@ -252,7 +261,7 @@ export class UtmProvider implements Provider {
     });
     if (this.options.expectedBuild) {
       const base = await readFile(
-        resolve(runnerState, "base.json"),
+        baseRecordPath(this.options.base),
         "utf8",
       ).catch(() => "");
       const recorded = base
@@ -652,7 +661,7 @@ export class UtmProvider implements Provider {
     );
     await mkdir(runnerState, { recursive: true });
     await writeFile(
-      resolve(runnerState, "base.json"),
+      baseRecordPath(this.options.base),
       JSON.stringify(record, null, 2),
     );
     await this.utmctl(["stop", this.options.base]);

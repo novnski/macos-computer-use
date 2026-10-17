@@ -42,6 +42,7 @@ import {
   execLocal,
   type Guest,
   LocalProvider,
+  osworldBase,
   type Provider,
   UtmProvider,
 } from "./lib/vm.js";
@@ -112,6 +113,12 @@ function summaryMarkdown(
     `- Model: ${plan.model}; limits: ${JSON.stringify(plan.limits)}; run cap $${plan.maxUsd}.`,
     `- Episodes: ${results.length} of ${(plan.tasks as string[]).length}; scored ${scored.length}; passed ${passed} (${scored.length ? Math.round((passed / scored.length) * 100) : 0} %); spend $${cost.toFixed(4)}${results.some((item) => item.usageEstimated) ? " (estimated: mock usage)" : ""}.`,
     ...(stopped ? [`- Stopped: ${stopped}`] : []),
+    ...results
+      .filter((item) => item.systemDialogs?.length)
+      .map(
+        (item) =>
+          `- System dialog on screen at the end of ${item.task}: ${item.systemDialogs?.join("; ")}`,
+      ),
     "",
     "| Task | Status | Score | Steps | Tool calls (errors) | Input / cache read / cache write / output tokens | Cost USD | Wall s |",
     "| --- | --- | --- | --- | --- | --- | --- | --- |",
@@ -289,7 +296,11 @@ if (command === "keygen") {
   }
 } else if (command === "preflight") {
   const build = await hostBuild();
-  const utm = new UtmProvider({ ...defaultUtm, expectedBuild: build });
+  const utm = new UtmProvider({
+    ...defaultUtm,
+    base: flag("base") ?? defaultUtm.base,
+    expectedBuild: build,
+  });
   const checks = await utm.preflight();
   const sdk = existsSync(resolve(root, "eval/node_modules/@anthropic-ai/sdk"));
   checks.push({
@@ -336,7 +347,12 @@ if (command === "keygen") {
   const source = flag("source");
   if (!source)
     throw new Error("--source <imported MacArena UTM VM name> is required");
-  const utm = new UtmProvider();
+  // Each image gets its own base: osworld.utm (OSWorld and macOSWorld ports) or MacArena.utm.
+  const utm = new UtmProvider({
+    ...defaultUtm,
+    base:
+      flag("base") ?? (/osworld/i.test(source) ? osworldBase : defaultUtm.base),
+  });
   if (!existsSync(`${defaultUtm.keyPath}.pub`))
     throw new Error("No runner SSH key: run `bun eval/runner.ts keygen` first");
   // MacArena's disposable image ships with the password its own provider uses ("admin",
@@ -363,7 +379,18 @@ if (command === "keygen") {
   const modelId = flag("model") ?? "claude-sonnet-5-5";
   if (!prices[modelId]) throw new Error(`unknown model ${modelId}`);
   const build = await hostBuild();
-  const utm = new UtmProvider({ ...defaultUtm, expectedBuild: build });
+  const suite = flag("suite") ?? "macarena";
+  if (suite === "both")
+    throw new Error(
+      "run --suite macarena and --suite macosworld-port separately: each uses its own image",
+    );
+  const utm = new UtmProvider({
+    ...defaultUtm,
+    base:
+      flag("base") ??
+      (suite === "macosworld-port" ? osworldBase : defaultUtm.base),
+    expectedBuild: build,
+  });
   const checks = await utm.preflight();
   const blocking = checks.filter(
     (check) => !check.ok && check.name !== "leftover episode clones",
@@ -376,7 +403,6 @@ if (command === "keygen") {
   const removed = await utm.removeLeftovers();
   if (removed.length)
     console.log(`removed leftover clones: ${removed.join(", ")}`);
-  const suite = flag("suite") ?? "macarena";
   const families =
     suite === "both"
       ? ["macarena", "macosworld"]

@@ -59,8 +59,50 @@ export type EpisodeResult = {
   wallMs: number;
   model: string;
   error?: string;
+  /** System dialogs (security, permission, Gatekeeper, system alerts) on screen when the episode ended. */
+  systemDialogs?: string[];
   finishedAt: string;
 };
+
+/** A full-profile connection for the runner's own checks; the model keeps the default profile. */
+async function withProbe<T>(
+  guest: Guest,
+  fn: (probe: Client) => Promise<T>,
+): Promise<T> {
+  const probe = new Client({
+    name: "macos-computer-use-eval-probe",
+    version: "0.1.0",
+  });
+  await probe.connect(
+    new StdioClientTransport({ ...withFullProfile(guest.mcp), stderr: "pipe" }),
+  );
+  try {
+    return await fn(probe);
+  } finally {
+    await probe.close().catch(() => undefined);
+  }
+}
+
+/**
+ * System dialogs on the guest's screen (macos_blockers without an app). A capture or permission
+ * prompt that nobody answers changes what the agent can see and click, so an episode that starts
+ * with one is an infrastructure failure and one that ends with one is flagged in its summary.
+ */
+async function systemDialogs(probe: Client): Promise<string[]> {
+  const reply = await probe.callTool({ name: "macos_blockers", arguments: {} });
+  const blockers =
+    (
+      reply.structuredContent as
+        | { data?: { blockers?: Record<string, unknown>[] } }
+        | undefined
+    )?.data?.blockers ?? [];
+  return blockers
+    .filter((item) => item.scope === "system" || item.protected === true)
+    .map(
+      (item) =>
+        `${String(item.ownerName ?? item.ownerBundleId ?? "?")} (${String(item.kind ?? "?")})${item.title ? `: ${String(item.title)}` : ""}`,
+    );
+}
 
 /**
  * Static operating prompt (no task text), so tools + system are one cacheable prefix across every
@@ -215,23 +257,20 @@ export async function runEpisode(options: {
     } while (cursor);
     const tools = toToolDefinitions(listed, options.allowTool);
     // A separate full-profile connection: the model's default profile hides macos_permissions.
-    const probe = new Client({
-      name: "macos-computer-use-eval-probe",
-      version: "0.1.0",
-    });
-    await probe.connect(
-      new StdioClientTransport({
-        ...withFullProfile(guest.mcp),
-        stderr: "pipe",
-      }),
-    );
-    const permissions = (
-      (await probe.callTool({ name: "macos_permissions", arguments: {} }))
-        .structuredContent as {
-        data?: Record<string, unknown>;
-      }
-    )?.data;
-    await probe.close();
+    const { permissions, dialogs } = await withProbe(guest, async (probe) => ({
+      permissions: (
+        (await probe.callTool({ name: "macos_permissions", arguments: {} }))
+          .structuredContent as {
+          data?: Record<string, unknown>;
+        }
+      )?.data,
+      dialogs: await systemDialogs(probe),
+    }));
+    setupLog.systemDialogsAtStart = dialogs;
+    if (dialogs.length)
+      throw new Error(
+        `a system dialog was on screen before the task: ${dialogs.join("; ")}`,
+      );
     setupLog.permissions = {
       accessibility: permissions?.accessibility,
       screenRecording: permissions?.screenRecording,
@@ -413,6 +452,10 @@ export async function runEpisode(options: {
   } finally {
     await client?.close().catch(() => undefined);
   }
+  // Any system dialog the episode left on screen (it may have changed what the agent saw).
+  const dialogsAtEnd = await withProbe(guest, systemDialogs).catch((caught) => [
+    `check failed: ${String(caught).slice(0, 200)}`,
+  ]);
   // Graded whenever the environment worked: a capped or limited episode may still have finished.
   let score = 0;
   let passedGrader: string | undefined;
@@ -454,6 +497,7 @@ export async function runEpisode(options: {
     wallMs: Date.now() - started,
     model: model.model,
     error,
+    ...(dialogsAtEnd.length ? { systemDialogs: dialogsAtEnd } : {}),
     finishedAt: new Date().toISOString(),
   };
   await writeFile(
