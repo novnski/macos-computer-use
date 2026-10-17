@@ -256,6 +256,7 @@ extension Worker {
             request.minimumTextHeight = Float(min(1, minimum * Double(geometry.scaleY) / Double(geometry.crop.height)))
         }
         let prepared = Date()
+        progress.report(["phase": "recognizing text"])
 
         let handler = VNImageRequestHandler(cgImage: image, options: [:])
         let box = AsyncResult<(observations: [VNRecognizedTextObservation], fallback: String?)>()
@@ -347,6 +348,7 @@ extension Worker {
         var structure: [String: Any]?
         var structureMs: Double?
         if options.structure {
+            progress.report(["phase": "reading document structure"])
             let structureStarted = Date()
             // RecognizeDocumentsRequest is in the macOS 26 SDK (Swift 6.2); older toolchains build without it.
             #if compiler(>=6.2)
@@ -377,7 +379,8 @@ extension Worker {
                         // The returned-image size the request's `image` options give this capture (cua's pixel space).
                         "imageWidth": imageSize.width, "imageHeight": imageSize.height],
             "lines": lines, "lineCount": lines.count, "recognizedLines": ordered.count, "belowMinConfidence": lowConfidence,
-            "chars": chars, "truncated": truncated, "blankCapture": blank, "maskedSecureFields": secureFrames.count, "timings": timings,
+            "chars": chars, "truncated": truncated, "blankCapture": blank, "maskedSecureFields": secureFrames.count,
+            "redactions": frame?.redactedRegions.count ?? 0, "timings": timings,
             // first-use: this worker process had not completed this model before (macOS may still
             // have it cached; recognizeMs shows whether a compile happened).
             "modelState": cold ? "first-use" : "loaded"]

@@ -76,6 +76,18 @@ final class NativeDaemon {
     }
     private func serve(_ client: Int32) {
         let worker = onMain { Worker(feedback: self.feedback) }
+        // Progress lines are written on the main thread while this thread waits for the reply.
+        worker.progress.write = { data in
+            data.withUnsafeBytes { pointer in
+                guard let base = pointer.baseAddress else { return }
+                var offset = 0
+                while offset < data.count {
+                    let count = Darwin.write(client, base.advanced(by: offset), data.count - offset)
+                    if count <= 0 { return }
+                    offset += count
+                }
+            }
+        }
         worker.isCancelled = {
             var byte: UInt8 = 0
             return recv(client, &byte, 1, MSG_PEEK | MSG_DONTWAIT) == 0
@@ -97,7 +109,7 @@ final class NativeDaemon {
                 // Consent prompts and waits block this client's thread, not the main run loop
                 // (native/ConsentGate.swift, native/Waits.swift).
                 let (refused, line) = Consent.gate(received, worker: worker, client: client)
-                let output = (refused ?? Waits.response(line, worker: worker, client: client) ?? onMain { WorkerMain.response(line, worker: worker) }) + Data([10])
+                let output = (refused ?? Waits.response(line, worker: worker, client: client) ?? StructuredActions.response(line, worker: worker, client: client) ?? onMain { WorkerMain.response(line, worker: worker) }) + Data([10])
                 let written = output.withUnsafeBytes { pointer -> Bool in
                     guard let base = pointer.baseAddress else { return false }
                     var offset = 0

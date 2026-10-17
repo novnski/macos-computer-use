@@ -70,7 +70,8 @@ export function registerTopologyTools(
           "move_to_display needs displayId",
         ),
       outputSchema: shared.outputSchema,
-      annotations: shared.mutation,
+      // close can discard a window; the other operations only move or resize it. Local only.
+      annotations: { ...shared.mutation, openWorldHint: false },
     },
     (args) => invoke("window", args),
   );

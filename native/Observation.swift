@@ -67,6 +67,30 @@ final class UIChanges {
 }
 
 extension Worker {
+    /// Which parts of two reads differ, by key and role only (no titles, values or other app
+    /// content), so an observation_changed failure says what moved.
+    static func stateDifference(_ before: [String: Any], _ after: [String: Any]) -> [String: Any] {
+        func same(_ a: Any?, _ b: Any?) -> Bool {
+            guard let a = a, let b = b else { return a == nil && b == nil }
+            let wrap = { (value: Any) in (try? JSONSerialization.data(withJSONObject: ["v": value], options: [.sortedKeys])) ?? Data() }
+            return wrap(a) == wrap(b)
+        }
+        func keys(_ a: [String: Any], _ b: [String: Any]) -> [String] { Set(a.keys).union(b.keys).filter { !same(a[$0], b[$0]) }.sorted() }
+        var result: [String: Any] = [:]
+        if let a = before["app"] as? [String: Any], let b = after["app"] as? [String: Any], !keys(a, b).isEmpty { result["app"] = keys(a, b) }
+        for part in ["windows", "elements"] {
+            let a = before[part] as? [[String: Any]] ?? [], b = after[part] as? [[String: Any]] ?? []
+            guard !same(a, b) else { continue }
+            var rows: [[String: Any]] = []
+            for index in 0..<max(a.count, b.count) where rows.count < 5 {
+                let x = index < a.count ? a[index] : [:], y = index < b.count ? b[index] : [:]
+                let changed = keys(x, y)
+                if !changed.isEmpty { rows.append(["index": index, "role": (y["role"] ?? x["role"]) ?? NSNull(), "keys": changed]) }
+            }
+            result[part] = ["before": a.count, "after": b.count, "first": rows]
+        }
+        return result
+    }
     /// A single validated read, not an atomic OS snapshot: the app is never suspended. Reject
     /// detected changes instead of returning mismatched text, pixels or coordinate transforms.
     /// With `frame`, the full-density capture goes to the caller (OCR) instead of being encoded,
@@ -78,6 +102,7 @@ extension Worker {
             try fail("screen_recording_permission_required", "Screen Recording permission is required for a paired state and screenshot.")
         }
         let app = try resolve(string(input, "app"))
+        try CapturePrivacy.refuseExcluded(app)
         return try withActionLock {
             try feedback.begin(app: app.localizedName ?? "App", operation: "capturing state", session: sessionID, pid: app.processIdentifier)
             defer { feedback.finish() }
@@ -99,20 +124,33 @@ extension Worker {
             var args = input
             args["app"] = String(app.processIdentifier)
             args["acknowledgeIntervention"] = false
-            let before = try observe(args, changes: changes, deadline: deadline, captureIndicator: false)
-            let captured = try captures.capture(selected, timeout: deadline.timeIntervalSinceNow)
-            let after = try observe(args, changes: changes, deadline: deadline, captureIndicator: false)
-            interventions.drain()
-            try feedback.check()
-            if isCancelled() { try fail("cancelled", "The client disconnected during capture; no paired observation was returned.") }
-            guard Date() < deadline, changes.readFailures == 0, before["truncated"] as? Bool == false, after["truncated"] as? Bool == false else {
-                try fail("observation_incomplete", "The complete app state could not be validated within the capture budget (AX errors: \(changes.readFailureKinds)). No paired observation was returned; reduce the app's open UI and read again.")
-            }
             func fingerprint(_ state: [String: Any]) throws -> Data {
                 try JSONSerialization.data(withJSONObject: ["app": state["app"] ?? [:], "elements": state["elements"] ?? [], "windows": state["windows"] ?? []], options: [.sortedKeys])
             }
-            let beforeBytes = try fingerprint(before)
-            let afterBytes = try fingerprint(after)
+            var attempts = 0
+            var before: [String: Any], after: [String: Any], captured: CapturedFrame, beforeBytes: Data, afterBytes: Data
+            repeat {
+                attempts += 1
+                before = try observe(args, changes: changes, deadline: deadline, captureIndicator: false)
+                captured = try captures.capture(selected, timeout: deadline.timeIntervalSinceNow)
+                after = try observe(args, changes: changes, deadline: deadline, captureIndicator: false)
+                interventions.drain()
+                try feedback.check()
+                if isCancelled() { try fail("cancelled", "The client disconnected during capture; no paired observation was returned.") }
+                guard Date() < deadline, changes.readFailures == 0, before["truncated"] as? Bool == false, after["truncated"] as? Bool == false else {
+                    try fail("observation_incomplete", "The complete app state could not be validated within the capture budget (AX errors: \(changes.readFailureKinds)). No paired observation was returned; reduce the app's open UI and read again.")
+                }
+                beforeBytes = try fingerprint(before)
+                afterBytes = try fingerprint(after)
+                // One complete re-read when only the element tree differs, with no input, no
+                // accessibility notification and unchanged app and windows: AppKit builds some
+                // subtrees lazily on the first read and posts nothing (macOS 26+: the full-screen
+                // button's tiling group). The re-read passes every check below; nothing from the
+                // first attempt is returned.
+                let token = (after["observationId"] as? String).flatMap { snapshots[$0]?.interventionToken }
+                guard attempts == 1, beforeBytes != afterBytes, changes.generation == 0, token == inputRead.token, Date() < deadline,
+                      Array(Worker.stateDifference(before, after).keys) == ["elements"] else { break }
+            } while true
             guard changes.generation == 0, beforeBytes == afterBytes,
                   let id = after["observationId"] as? String, let snapshot = snapshots[id],
                   snapshot.interventionToken == inputRead.token,
@@ -125,7 +163,14 @@ extension Worker {
                   abs(rect.minY - captured.bounds.minY) < 0.5,
                   abs(rect.width - captured.bounds.width) < 0.5,
                   abs(rect.height - captured.bounds.height) < 0.5 else {
-                try fail("observation_changed", "The app, window, accessibility state or input changed during capture. The image and observation were discarded; read fresh state before acting.")
+                // Which check tripped (no app content): an AX change, a different tree or window list,
+                // new input to the app (and its source), or moved window bounds.
+                let snapshotToken = (after["observationId"] as? String).flatMap { snapshots[$0]?.interventionToken }
+                let input = inputRead.target.status(sessionID)
+                throw Failure(code: "observation_changed", message: "The app, window, accessibility state or input changed during capture. The image and observation were discarded; read fresh state before acting.",
+                              details: ["accessibilityNotifications": changes.generation, "stateChanged": beforeBytes != afterBytes,
+                                        "inputChanged": snapshotToken != inputRead.token, "inputSource": input["lastSource"] ?? NSNull(), "inputEventType": input["lastEventType"] ?? NSNull(),
+                                        "capturedBounds": rectJSON(captured.bounds), "changes": Worker.stateDifference(before, after)])
             }
             let intervention = interventions.finish(inputRead, owner: sessionID, acknowledge: true)
             guard intervention["available"] as? Bool == true, intervention["generation"] as? String == inputRead.token, changes.generation == 0 else {
@@ -133,12 +178,16 @@ extension Worker {
             }
             var result = after
             result["intervention"] = intervention
+            if attempts > 1 { result["captureAttempts"] = attempts }
+            // The validated after-observation names every secure field in the image (capture-privacy.md, item 15).
+            let redacted = try CapturePrivacy.redact(captured, CapturePrivacy.fromObservation(after["elements"] as? [[String: Any]] ?? [], window: captured.bounds))
             if let deliver = deliver {
-                deliver(captured)
+                deliver(redacted)
                 result["screenshot"] = ["windowId": selected, "pixelWidth": captured.pixelWidth, "pixelHeight": captured.pixelHeight,
                     "bounds": rectJSON(captured.bounds), "capturedAt": ISO8601DateFormatter().string(from: captured.capturedAt)]
+                    .merging(CapturePrivacy.json(redacted)) { _, new in new }
             } else {
-                result["screenshot"] = try returnImage(captured, options: imageOptions)
+                result["screenshot"] = try returnImage(redacted, options: imageOptions)
             }
             result["coherence"] = ["mode": "validated_before_after", "windowId": selected,
                 "stateHash": SHA256.hash(data: afterBytes).map { String(format: "%02x", $0) }.joined(),

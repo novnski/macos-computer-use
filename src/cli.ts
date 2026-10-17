@@ -58,6 +58,8 @@ const selectorFlags: Spec["flags"] = {
   element: "string",
 };
 const deliveryFlags: Spec["flags"] = { foreground: "boolean" };
+/** One user-facing line for the activity timeline (docs/features/activity.md). */
+const summaryFlag: Spec["flags"] = { summary: "string" };
 const commands: Record<string, Spec> = {
   permissions: {
     usage: "mcu permissions [--recheck-capture]",
@@ -91,12 +93,13 @@ const commands: Record<string, Spec> = {
   },
   click: {
     usage:
-      "mcu click <app> (--role R --title T --label L --description D --value V [--exact] [--nth N] | --x X --y Y) [--button left|right|middle] [--count N] [--foreground]",
+      "mcu click <app> (--role R --title T --label L --description D --value V [--exact] [--nth N] | --x X --y Y) [--button left|right|middle] [--count N] [--foreground] [--summary TEXT]",
     summary:
       "Observe, find one element by attributes (or a window point), click it.",
     flags: {
       ...selectorFlags,
       ...deliveryFlags,
+      ...summaryFlag,
       x: "string",
       y: "string",
       button: "string",
@@ -105,32 +108,34 @@ const commands: Record<string, Spec> = {
     positional: [1, 1],
   },
   type: {
-    usage: "mcu type <app> <text> [--foreground]",
+    usage: "mcu type <app> <text> [--foreground] [--summary TEXT]",
     summary: "Type Unicode text into the app's focused field (no clipboard).",
-    flags: { ...deliveryFlags },
+    flags: { ...deliveryFlags, ...summaryFlag },
     positional: [2, 2],
   },
   set: {
-    usage: "mcu set <app> <text> (--role R --title T --label L ... [--nth N])",
+    usage:
+      "mcu set <app> <text> (--role R --title T --label L ... [--nth N]) [--summary TEXT]",
     summary: "Replace one field's value through Accessibility.",
-    flags: { ...selectorFlags },
+    flags: { ...selectorFlags, ...summaryFlag },
     positional: [2, 2],
   },
   key: {
     usage:
-      "mcu key <app> <keys> [--foreground]   (e.g. cmd+s, enter, shift+tab)",
+      "mcu key <app> <keys> [--foreground] [--summary TEXT]   (e.g. cmd+s, enter, shift+tab)",
     summary: "Press a key or shortcut in the app.",
-    flags: { ...deliveryFlags },
+    flags: { ...deliveryFlags, ...summaryFlag },
     positional: [2, 2],
   },
   scroll: {
     usage:
-      "mcu scroll <app> [selector | --x X --y Y] [--direction up|down|left|right] [--amount PX] [--foreground]",
+      "mcu scroll <app> [selector | --x X --y Y] [--direction up|down|left|right] [--amount PX] [--foreground] [--summary TEXT]",
     summary:
       "Scroll at an element (default: the first scroll area) or a point.",
     flags: {
       ...selectorFlags,
       ...deliveryFlags,
+      ...summaryFlag,
       x: "string",
       y: "string",
       direction: "string",
@@ -167,10 +172,10 @@ const commands: Record<string, Spec> = {
   },
   menu: {
     usage:
-      'mcu menu <app> [--menu NAME] [--depth N]   |   mcu menu <app> "File > Export…"',
+      'mcu menu <app> [--menu NAME] [--depth N]   |   mcu menu <app> "File > Export…" [--summary TEXT]',
     summary:
       "List the app's menu bar, or invoke one command in the background.",
-    flags: { menu: "string", depth: "string", limit: "string" },
+    flags: { menu: "string", depth: "string", limit: "string", ...summaryFlag },
     positional: [1, 2],
   },
   layout: {
@@ -331,6 +336,9 @@ function oneOf<T extends string>(
 // ---------------------------------------------------------------- worker access
 
 let connection: WorkerConnection | undefined;
+/** Sent with every request: the timeline names this client "mcu"; mutations add --summary. */
+const activityClient = { activityClient: { name: "mcu" } };
+let summary: { summary?: string } = {};
 async function worker(flags: Parsed["flags"]): Promise<WorkerConnection> {
   if (connection) return connection;
   // The CLI always uses the daemon: a stdio worker would die with this process.
@@ -363,7 +371,11 @@ async function read(
 ) {
   const target = await worker(flags);
   try {
-    return await target.request(method, args, timeoutMs);
+    return await target.request(
+      method,
+      { ...args, ...activityClient },
+      timeoutMs,
+    );
   } catch (error) {
     throw asFailure(error, false);
   }
@@ -378,7 +390,11 @@ async function mutate(
   timeoutMs = nativeRequestTimeout(args),
 ) {
   try {
-    return await target.request(method, args, timeoutMs);
+    return await target.request(
+      method,
+      { ...args, ...activityClient, ...summary },
+      timeoutMs,
+    );
   } catch (error) {
     throw asFailure(error, true);
   }
@@ -601,6 +617,8 @@ const dispatched = (what: string, result: Record<string, unknown>): Output => ({
 async function runWorkerCommand(parsed: Parsed): Promise<Output> {
   const { command, positional, flags } = parsed;
   const app = positional[0] as string;
+  const line = text(flags, "summary");
+  summary = line ? { summary: line } : {};
   switch (command) {
     case "permissions": {
       const data = await read(

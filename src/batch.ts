@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
+import { summaryInput } from "./activity.js";
 import { NativeError, type NativeWorker } from "./native.js";
-import { waitCondition } from "./waits.js";
 
 /** macos_batch, action effects and expectations: see docs/features/batch.md. */
 
@@ -27,7 +27,7 @@ export const expectSchema = z
     timeoutMs: z.number().optional(),
   })
   .describe(
-    "Checked after the action; one of: elementId with value/title/state, window (new since the action), wait (a macos_wait condition). timeoutMs 0 (default) checks once: met|unmet; more (max 10000) waits: met|timeout.",
+    "Checked after the action: elementId with value/title/state, a new window, or a macos_wait condition. timeoutMs 0 checks once (met|unmet); up to 10000 waits (met|timeout).",
   );
 
 /** Shared by every native action tool and batch step. */
@@ -63,6 +63,7 @@ const step = z.strictObject({
   ]),
   elementId: text,
   textId: text,
+  markId: z.union([z.string(), z.number()]).optional(),
   x: number,
   y: number,
   to_x: number,
@@ -102,6 +103,8 @@ export const batchInput = z.object({
   delivery: z.enum(["background", "foreground"]).optional(),
   settleMs: actionOptions.settleMs,
   effect: actionOptions.effect,
+  // One timeline entry per batch, with its step counts (docs/features/activity.md).
+  ...summaryInput,
 });
 
 type Json = Record<string, unknown>;

@@ -186,7 +186,7 @@ const outputSchema = z.object({
 });
 
 /** One request on a separate connection; the waiting connection is busy until its wait ends. */
-function sideRequest(
+export function sideRequest(
   payload: Record<string, unknown>,
   path = workerSocket(),
 ): Promise<Record<string, unknown>> {
