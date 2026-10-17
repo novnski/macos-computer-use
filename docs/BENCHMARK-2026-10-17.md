@@ -385,6 +385,17 @@ T20. **Round 2 report, the rest** (same branch, from eval/rounds/round-2/report.
     text (the model wanted pixel colours); that call alone cost about $0.65 and the episode hit
     the runner's $0.75 cap in 6 steps. Status: sent to the fixer (cap the output, offer a pixel
     colour read).
+51. **The runner sent an error result with an image, which the API rejects.** A failed call that
+    returned a blocker's screenshot was sent with `is_error: true`; the API allows only text there,
+    so the episode ended as infrastructure. Fixed: such a result goes as a normal result that
+    starts with "Tool error". Item 32 (Notes title) passed in round 2.
+52. **An Automation denial surfaces as a generic `script_error`.** Calendar scripts failed with
+    "Not authorized to send Apple events to Calendar" instead of `automation_permission_required`.
+    Status: sent to the fixer.
+53. **A System Settings file chooser is refused as a permission decision.** The Login Items "+"
+    open panel was classified as a protected sheet. Status: sent to the fixer.
+54. **`macos_start_app` refuses System Settings deep links** (`x-apple.systempreferences:`) as
+    relative paths. Status: sent to the fixer.
 
 ### Runs discarded
 
