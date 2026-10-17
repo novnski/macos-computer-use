@@ -251,6 +251,23 @@ l. **Unchanged controls changed their index in `js`** (macOSWorld 957ae859, Syst
 m. **Points outside the observation said only that** (5a6b33d6, clicks on the Dock from another
    app's observation). `outside_app_window` now names the app whose window is at that point and
    says to observe it, or says that the app's own window moved, resized or opened since.
+n. **The core profile could not leave an app in front** (macOSWorld batch 09: 4 tasks done right
+   and graded 0 because the grader reads the frontmost window; batches 07-08: System Settings
+   ignored background clicks). `macos_activate_app` joins the core profile. It stays refused
+   unless the user's foreground policy allows it (default `never`), so the default behavior does
+   not change. `tools/list`: core 44,555 B (cap 45,000), full 94,902 B (cap 95,000).
+o. **Background input that changed nothing said only that.** For a click, key, scroll, secondary
+   action or typing into an app in the background whose effect is `no_visible_change` or
+   `unknown`, the message now says that some views ignore background input while their window
+   is inactive, and names `delivery: "foreground"` and `macos_activate_app`. Only when the
+   user's policy allows the foreground, so default runs (and the perf gate) see no change.
+p. **A paired image that could not be validated cost the whole observation** (ce71ae98: an
+   empty AX error list, the same observe without the image worked a moment later).
+   `macos_observe {includeScreenshot: true}` that fails with `observation_changed` or
+   `observation_incomplete` now returns a plain observation with `screenshotSkipped` {code,
+   message} and a text line saying there is no image. `cua.getScreenshot()` still throws, since
+   it promises an image.
+
 
 ## Behavior
 
@@ -415,6 +432,8 @@ are run centrally by the orchestrating session; the checks added for each item:
 | 11i | `bun e2e/run.ts` | `macos_type_text "Line one\nLine two"` into the fixture's rich text view in the background: the view holds both lines and received the Return key (keyDown 36) |
 | 11j | `bun e2e/batch.ts` | "Slow press" blocks the fixture for 7 s: `macos_click` answers ok with the -25204 message and no next ID, and the press lands once |
 | 11m | `bun e2e/batch.ts` | the coordinate click after "Grow window" is refused with a message saying the window moved, resized or opened |
+| 11n | `bun e2e/perception.ts` | the core profile publishes exactly its declared tools (now with `macos_activate_app`); `bun run check` keeps the budget |
+| 11p | `bun e2e/coherence.ts` | while the fixture animates, `macos_observe {includeScreenshot: true}` answers with `screenshotSkipped.code` `observation_changed` and no image (it used to fail) |
 
 ### Not verified here
 

@@ -443,14 +443,23 @@ try {
   await until(fixtureState, (value) => value.animating);
   const oldObservation = state.observationId;
   const started = Date.now();
-  await call(
-    "macos_observe",
-    { app, includeScreenshot: true },
+  // The image cannot be paired while the UI animates: the tree comes back alone, marked, and
+  // with no image (docs/features/tool-loop.md, section 11p).
+  const unpaired = await call("macos_observe", {
+    app,
+    includeScreenshot: true,
+  });
+  assert.equal(
+    (unpaired.data.screenshotSkipped as { code?: string } | undefined)?.code,
     "observation_changed",
+  );
+  assert.equal(
+    unpaired.result.content.filter((item) => item.type === "image").length,
+    0,
   );
   assert.ok(
     Date.now() - started < 10000,
-    "busy UI must fail within a bounded capture budget",
+    "busy UI must answer within a bounded capture budget",
   );
   await call(
     "macos_click",

@@ -156,6 +156,14 @@ T14. **macOSWorld batches 06 and 07** (same branch): `observation_incomplete` fr
     point, such as the Dock (11m). The two `js` results flagged as errors had thrown after
     printing (`observation_incomplete`), so the flag was right.
 
+T15. **The core profile could not bring an app to the front** (macOSWorld batches 08 and 09:
+    frontmost-window graders, System Settings ignoring background clicks). On the same branch:
+    `macos_activate_app` is in the core profile (still refused unless the user's policy allows
+    it); background input that changed nothing says some views need the app in front and names
+    `delivery: "foreground"` and `macos_activate_app`; and `includeScreenshot` that cannot pair
+    its image returns the tree alone (sections 11n-11p). The stale IDs and Dock drags in batch 08
+    were already covered (T7, section 11m).
+
 ### Eval runner (`eval/`)
 
 9. **Readiness checks called a tool the default profile hides** (`macos_permissions`). Fixed in

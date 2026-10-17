@@ -112,6 +112,8 @@ type OcrLine = {
 };
 export type ObservationData = {
   observationId: string;
+  /** includeScreenshot whose image could not be paired: the tree alone (server.ts). */
+  screenshotSkipped?: { code: string; message: string };
   app: { pid: number; bundleId: string; name: string };
   elements?: ObservedElement[];
   windows?: ObservedWindow[];
@@ -293,6 +295,10 @@ function headerLines(data: ObservationData): string[] {
 }
 function statusLines(data: ObservationData): string[] {
   const lines: string[] = [];
+  if (data.screenshotSkipped)
+    lines.push(
+      `[No screenshot: ${data.screenshotSkipped.code}. This observation is the tree alone; take macos_screenshot for pixels.]`,
+    );
   if (data.truncated)
     lines.push(
       "[Tree truncated by limit, depth or time; raise limit/depth or use macos_find.]",
@@ -659,6 +665,9 @@ export const toolProfiles = {
     "turn_ended",
     "macos_list_apps",
     "macos_start_app",
+    // The only way to leave an app in front when the user's policy allows it (graders and users
+    // read the frontmost window; docs/features/tool-loop.md, section 11n).
+    "macos_activate_app",
     "macos_observe",
     "macos_find",
     "macos_screenshot",

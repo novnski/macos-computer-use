@@ -11,9 +11,10 @@ without taking the user's focus, pointer or Space. The user keeps working while 
 
 Tools: by default the server publishes a lean core set (`js`, `macos_observe`, `macos_find`,
 `macos_click`, `macos_type_text`, `macos_press_key`, `macos_scroll`, `macos_drag`,
-`macos_menu`, `macos_wait`, `macos_batch`, `macos_screenshot`, `macos_zoom`, app listing and
-launch). Everything else named below is reachable through `js` (the `cua` method in
-parentheses) or as a direct tool when the user sets `MACOS_COMPUTER_USE_TOOL_PROFILE=full`.
+`macos_menu`, `macos_wait`, `macos_batch`, `macos_screenshot`, `macos_zoom`, app listing,
+launch and `macos_activate_app`). Everything else named below is reachable through `js` (the
+`cua` method in parentheses) or as a direct tool when the user sets
+`MACOS_COMPUTER_USE_TOOL_PROFILE=full`.
 
 ## 1. Route the task before touching the UI
 
@@ -118,7 +119,11 @@ one-line field.
 Input goes to the app in the background by default. `delivery: "foreground"` (or
 `foreground: "lease"`) brings the app to the front for one action and gives the user's app back
 afterwards, when the user's foreground policy allows it; under `never` it is refused with
-`foreground_blocked_by_policy`. In `js`, top-level `let`, `const` and `class` can be declared
+`foreground_blocked_by_policy`. Some views ignore background input while their window is
+inactive (System Settings' sidebar and search results): when a result says nothing changed and
+the app is in the background, retry that step once with `delivery: "foreground"`. When the task
+ends with something the user should see (a settings pane, a document, a page), finish with
+`macos_activate_app` so it is in front; it is refused unless the user's policy allows it. In `js`, top-level `let`, `const` and `class` can be declared
 again in a later cell.
 
 Prefer element IDs over coordinates; for whole-field text use `macos_type_text` with
@@ -187,7 +192,8 @@ continue from what is actually on screen.
 ## 6. Etiquette
 
 - Work on the user's behalf, in the background. Never activate apps, enter full screen, close
-  windows, send messages, buy, delete or change settings unless the user asked for that action.
+  windows, send messages, buy, delete or change settings unless the user asked for that action
+  (a task that ends with something to show the user asks for its app in front).
 - Call `turn_ended` when the task is done: it hides the cursor and releases temporary tabs.
 - If a tool refuses, report the code and what you will do next instead of guessing.
 - `mcu doctor --json` (exit 0 ok, 1 degraded, 2 unreachable) explains setup problems.

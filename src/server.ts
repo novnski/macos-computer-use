@@ -322,7 +322,7 @@ server.registerTool(
     const marks =
       rawMarks === undefined ? undefined : marksOptionsSchema.parse(rawMarks);
     const withMarks = marks !== undefined && marks !== false;
-    const result = await invoke(
+    let result = await invoke(
       withMarks
         ? "observe_with_screenshot"
         : text === "ocr"
@@ -340,6 +340,30 @@ server.registerTool(
             }
           : observe,
     );
+    // An image that cannot be paired with the tree (the app changed during the capture, or the
+    // read ran out of time) leaves the observation out of reach; return it without the image
+    // (docs/features/tool-loop.md, section 11p).
+    const failed =
+      "error" in result.structuredContent
+        ? result.structuredContent.error
+        : undefined;
+    if (
+      !withMarks &&
+      text !== "ocr" &&
+      args.includeScreenshot &&
+      result.isError &&
+      (failed?.code === "observation_changed" ||
+        failed?.code === "observation_incomplete")
+    ) {
+      const plain = await invoke("observe", observe);
+      if ("data" in plain.structuredContent) {
+        plain.structuredContent.data.screenshotSkipped = {
+          code: failed.code,
+          message: failed.message,
+        };
+        result = plain;
+      }
+    }
     return presentObservation(result, { format, filter });
   },
 );
@@ -369,7 +393,7 @@ for (const [name, method, description] of [
   [
     "macos_activate_app",
     "activate_app",
-    "Explicitly bring one running app to the foreground. Changes focus. Observe again before acting. Refused with foreground_blocked_by_policy unless the user's foreground policy allows it (default never).",
+    "Bring an app to the front and leave it there (a task that ends with something to see). Changes focus; observe again after. foreground_blocked_by_policy unless the user's policy allows it (default never).",
   ],
 ] as const) {
   server.registerTool(
