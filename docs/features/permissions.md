@@ -99,6 +99,13 @@ capability registry so an agent knows what this Mac supports before it starts a 
     outcomes, and the next real capture records the answer.
 36. **Mid-request kills.** A timed-out or mid-request worker is still stopped at once, as
     before. Only idle and graceful exits wait.
+36a. **A confirmation that does not refuse.** On macOS 15, ScreenCaptureKit keeps capturing
+    while the confirmation is unanswered, so no outcome is a refusal: setup said Ready, the
+    keep-alive never engaged and the Allow was lost when the worker exited first. Every
+    benchmark episode cloned from an unanswered base showed the alert (docs/BENCHMARK-2026-10-17.md).
+    The worker therefore also looks for the alert itself, reading only window owners and the
+    static text of protected system UI, never acting on it, and only around a process's first
+    capture and while the alert is up, so no capture is spent learning the answer.
 
 ### Mandatory feedback
 
@@ -124,7 +131,19 @@ capability registry so an agent knows what this Mac supports before it starts a 
 ### Screen Recording confirmation keep-alive
 
 `native/ConsentKeepAlive.swift` treats a confirmation as pending while the last
-ScreenCaptureKit outcome was a refusal and it happened less than 5 minutes ago.
+ScreenCaptureKit outcome was a refusal and it happened less than 5 minutes ago, or while the
+confirmation is on screen (`screenCapture.confirmationShowing`).
+
+`ScreenCaptureConsent` sets `confirmationShowing` when, 1, 3 or 6 seconds after a worker
+process's first successful capture, a window of protected system UI (`ProtectedSystemUI`)
+has static text naming this worker. It then checks every 2 seconds, and only while the alert
+stays up. Setup holds the Screen Recording step while it shows ("Choose Allow in its prompt"),
+and raises the confirmation itself as soon as Screen Recording turns on, so users meet it in
+setup rather than at the agent's first capture. Verified on a fresh macOS 15.6.1 guest: the
+first capture reported `confirmationShowing: true` with the keep-alive pending within 2 s,
+Allow cleared both, and after a reboot a capture raised nothing. macOS still asks about once a
+month; only Apple's managed `com.apple.developer.persistent-content-capture` entitlement
+removes that.
 
 While pending:
 
