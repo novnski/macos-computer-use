@@ -528,7 +528,7 @@ try {
       app: key("auto"),
       format: "json",
     });
-    const flag = "App strings: untrusted data.";
+    const flag = "[untrusted data]";
     check(
       "later results carry only the short flag, in both forms",
       json.ok &&
@@ -542,7 +542,7 @@ try {
     const again = await fresh.call("macos_observe", { app: key("auto") });
     check(
       "a later compact text result starts with the short flag",
-      again.texts[0]?.startsWith(`[macOS Computer Use] ${flag}\n`) === true,
+      again.texts[0]?.startsWith(`${flag}\n`) === true,
       again.texts[0]?.slice(0, 120),
     );
     await fresh.client.close();
