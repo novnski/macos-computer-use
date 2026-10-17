@@ -539,6 +539,16 @@ export class UtmProvider implements Provider {
       throw new Error(
         `no free macOS guest slot (Tart: ${guests.tart.join(", ") || "none"}; UTM: ${guests.utm.join(", ") || "none"})`,
       );
+    // A kill-switch VPN would leave the guest without a lease: wait it out instead of failing.
+    for (
+      let vpn = await vpnCheck(), since = Date.now();
+      !vpn.ok;
+      vpn = await vpnCheck()
+    ) {
+      if (Date.now() - since > 4 * 3600000) throw new Error(vpn.detail);
+      console.error(`waiting before ${vm}: ${vpn.detail}`);
+      await Bun.sleep(60000);
+    }
     const dispose = () => this.deleteVm(vm);
     try {
       await this.cloneVm(this.options.base, vm);
