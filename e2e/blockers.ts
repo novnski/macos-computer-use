@@ -71,6 +71,8 @@ type Blocker = {
   message: string;
   buttons: string[];
   buttonElementIds?: string[];
+  closeButton?: boolean;
+  closeButtonElementId?: string;
   blocksTarget: boolean;
   agentMayDismiss: boolean;
   protected: boolean;
@@ -503,6 +505,11 @@ try {
       blocked.result.error,
     );
     check(
+      "alert: a dialog with Cancel gets no Escape guidance",
+      !(blocked.result.error?.message ?? "").includes("Escape"),
+      blocked.result.error?.message,
+    );
+    check(
       "alert: error message names the blocker",
       (blocked.result.error?.message ?? "").includes("Fixture Alert Title"),
       blocked.result.error?.message,
@@ -563,6 +570,11 @@ try {
 
   await scenario("alert sheet", async () => {
     const { blocker } = await present("alertsheet", "app_sheet");
+    check(
+      "alert sheet: not a file panel",
+      (blocker as { filePanel?: boolean }).filePanel === undefined,
+      blocker,
+    );
     const current = await state();
     check(
       "alert sheet: classified",
@@ -749,6 +761,12 @@ nodeRepl.write(JSON.stringify({ kinds: found.map((item) => item.kind), error }))
         ["Cancel", "Save"].every((item) => blocker.buttons.includes(item)),
       blocker,
     );
+    // A file chooser is ordinary UI, also as a System Settings sheet (section 11ab).
+    check(
+      "save sheet: reported as a file panel",
+      (blocker as { filePanel?: boolean }).filePanel === true,
+      blocker,
+    );
     check(
       "save sheet: text field values are not read",
       !JSON.stringify(blocker).includes("fixture-untitled"),
@@ -785,6 +803,12 @@ nodeRepl.write(JSON.stringify({ kinds: found.map((item) => item.kind), error }))
       (listed?.buttonElementIds ?? []).length >= 1,
       listed,
     );
+    check(
+      "AX-modal window: its close button is reported with an element ID",
+      blocker.closeButton === true &&
+        typeof listed?.closeButtonElementId === "string",
+      listed,
+    );
     const clicks = await state();
     const blocked = await clickElement("Second Action", "blocked_by_modal");
     check(
@@ -794,6 +818,14 @@ nodeRepl.write(JSON.stringify({ kinds: found.map((item) => item.kind), error }))
           "app_modal_window" &&
         (blocked.result.error?.message ?? "").includes("Fixture Flagged Modal"),
       blocked.result.error,
+    );
+    check(
+      "AX-modal window: no button cancels it, so the refusal names Escape and the close button",
+      (blocked.result.error?.message ?? "").includes(
+        'macos_press_key "escape"',
+      ) &&
+        (blocked.result.error?.message ?? "").includes("closeButtonElementId"),
+      blocked.result.error?.message,
     );
     const main = observed.windows.find(
       (item) => item.windowId === clicks.mainWindowNumber,

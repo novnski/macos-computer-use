@@ -227,7 +227,8 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
             }
         case "modalflag":
             presenting.append("modalflag")
-            let window = NSWindow(contentRect: onScreen(240, 280, 360, 150), styleMask: [.titled], backing: .buffered, defer: false)
+            // Closable, and no button cancels it: blocked_by_modal names Escape and the close button.
+            let window = NSWindow(contentRect: onScreen(240, 280, 360, 150), styleMask: [.titled, .closable], backing: .buffered, defer: false)
             window.title = "Fixture Flagged Modal"
             window.isReleasedWhenClosed = false
             window.setAccessibilitySubrole(.dialog)

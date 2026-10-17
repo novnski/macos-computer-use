@@ -420,6 +420,12 @@ try {
       },
       "app_not_running",
     );
+    // Refusals name the field (round 2, d2b53cf2).
+    assert.match(
+      refusals["launched without bundleId"],
+      /conditions\[0\]\.bundleId is required/,
+    );
+    assert.match(refusals["element without app"], /pass app/);
     const zod = await call(main, "macos_wait", { conditions: [] });
     assert.equal(zod.ok, false);
     refusals["empty conditions (schema)"] =

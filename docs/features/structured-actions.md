@@ -81,8 +81,11 @@ consent targets and their sentinels were removed. Everything else below stands.
     events addressed to the granted app's process pass; self-addressed events pass only for a short
     allowlist (log, current date, random number). Everything else fails `script_event_refused`
     with the event's class and ID: other apps, `do shell script`, dialogs, the clipboard, `path
-    to`, `open location`, `run script`, the AppleScriptObjC bridge event and activation of the
-    target (`activate`, `reopen`; use `macos_activate_app` under the foreground policy).
+    to`, `open location`, `run script` and the AppleScriptObjC bridge event. Activation of the
+    target (`activate`, `reopen`) is answered as done without being sent, and the result carries
+    `activationSkipped` {events, note}; the app stays where it was (`macos_activate_app` under
+    the foreground policy brings it forward). Refusing it failed whole scripts whose other
+    commands work in the background (round 2, Keynote 00b5dad9; tool-loop.md, section 11y).
 17. **Privilege amplification.** Scripts never run in the worker or in a child of it, which would
     inherit its Accessibility and Screen Recording grants through macOS's responsible-process rule.
     They run in a separate helper app (`macOS Computer Use Scripts.app`, its own bundle ID,
@@ -208,13 +211,18 @@ consent targets and their sentinels were removed. Everything else below stands.
   maxOutputBytes?, allowAutomationPrompt?, summary?}` → `{status, app, language, result: {value,
   text, truncated}, logs?, events: {delivered, refused, addressTypes}, automation: {status,
   prompted}, runner: {bundleId, path, pid, grants}, elapsedMs}`.
+- `allowAutomationPrompt` left out uses the operator's default: `defaults write <worker bundle ID>
+  AutomationPrompt allow` makes such runs ask macOS (for unattended machines whose own helper
+  answers the prompt); unset, they never ask. `macos_permissions.automationPrompt` reports
+  `allow` or `never`. Only the worker's persistent defaults count (launch arguments cannot set
+  it) and no method changes it ([tool loop](tool-loop.md), section 11r).
 - `js`: `cua.shortcuts.list()`, `cua.shortcuts.run(name, options)`, `cua.shortcuts.appActions(app?)`,
   `cua.runScript(app, source, options)`.
 - Native methods: `shortcuts`, `app_actions`, `structured_cancel` (ungated reads and the side
   channel), `shortcut_run`, `script_run` (operation class input when app rules are on).
 - Codes: `shortcut_not_found`, `shortcut_ambiguous`, `shortcuts_unavailable`, `shortcut_timeout`,
   `shortcut_failed`, `structured_busy`, `script_target_refused`, `script_construct_refused`,
-  `script_event_refused` (`details.reason`: `runner_command`, `other_app`, `activation`,
+  `script_event_refused` (`details.reason`: `runner_command`, `other_app`,
   `standard_additions`), `script_compile_error`, `script_error`, `script_timeout`,
   `script_runner_failed`, `automation_permission_required` (`details.prompt` is macOS's question),
   `automation_denied`, `app_actions_unreadable`, and with app rules on the usual `consent_*` codes.

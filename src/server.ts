@@ -99,10 +99,20 @@ const outputSchema = z.object({
 
 async function invoke(method: string, args: Record<string, unknown> = {}) {
   try {
-    const data = await worker.request(method, args);
+    let data = await worker.request(method, args);
     // An action's next observation lists the elements it brought up as observe's text lines.
     if (method === "act" && Array.isArray(data.elements))
       data.elements = successorLines(data.elements as ObservedElement[]);
+    // The next observation's ID leads the text: a model that reused the spent one missed it
+    // after the effect and elements (round 2, dc6870aa; docs/features/tool-loop.md, 11aa).
+    if (method === "act" && typeof data.observationId === "string") {
+      const { dataNotice, observationId, ...rest } = data;
+      data = {
+        ...(dataNotice === undefined ? {} : { dataNotice }),
+        observationId,
+        ...rest,
+      };
+    }
     const output = { ok: true, data };
     return {
       content: [{ type: "text" as const, text: JSON.stringify(output) }],
@@ -353,7 +363,8 @@ server.registerTool(
       args.includeScreenshot &&
       result.isError &&
       (failed?.code === "observation_changed" ||
-        failed?.code === "observation_incomplete")
+        failed?.code === "observation_incomplete" ||
+        failed?.code === "window_not_found")
     ) {
       const plain = await invoke("observe", observe);
       if ("data" in plain.structuredContent) {
@@ -411,7 +422,7 @@ for (const [name, method, description] of [
                 .max(20)
                 .optional()
                 .describe(
-                  "Files or folders to open in the app, as from Finder (absolute or ~ paths); nothing is activated.",
+                  "Files (absolute or ~ paths, file:// URLs), web pages for a browser or x-apple.systempreferences: links, opened as from Finder; nothing is activated.",
                 ),
               onAgentDesk,
               placement: startPlacement,

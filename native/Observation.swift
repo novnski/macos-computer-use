@@ -15,14 +15,55 @@ final class UIChanges {
     private(set) var readFailureKinds: [String: Int] = [:]
     /// Generic failures (-25200) of single reads: counted as the attribute being absent.
     private(set) var toleratedKinds: [String: Int] = [:]
+    /// What notified during the read (bounded), to tell volatile values from real changes.
+    fileprivate(set) var events: [(name: String, element: AXUIElement)] = []
+    /// Roles whose values change on their own (status text, progress, busy and level indicators):
+    /// a paired read may differ in these values only (docs/features/tool-loop.md, section 11q).
+    static let volatileRoles: Set<String> = [kAXStaticTextRole, kAXProgressIndicatorRole, kAXBusyIndicatorRole, kAXLevelIndicatorRole,
+                                             kAXValueIndicatorRole, kAXRelevanceIndicatorRole]
+    private var dropped = false
+    /// One entry per element and notification name (bounded).
+    fileprivate func record(_ name: String, _ element: AXUIElement) {
+        guard !events.contains(where: { $0.name == name && CFEqual($0.element, element) }) else { return }
+        if events.count < 256 { events.append((name, element)) } else { dropped = true }
+    }
+    /// Every notification so far was a value change of an element with a volatile role.
+    var onlyVolatileValues: Bool {
+        !dropped && events.allSatisfy { event in
+            event.name == kAXValueChangedNotification && UIChanges.volatileRoles.contains(textAttribute(event.element, kAXRoleAttribute))
+        }
+    }
     var registrationCount: Int { registrations.count }
+    /// Waits until no notification arrived for `quiet` seconds, `atMost` seconds in all.
+    func waitForQuiet(_ quiet: TimeInterval, atMost limit: TimeInterval) {
+        let end = Date().addingTimeInterval(limit)
+        var last = generation
+        var since = Date()
+        // Requests run on the main thread, where notifications are delivered: spin, never sleep.
+        while Date() < end {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+            if generation != last { last = generation; since = Date() }
+            else if Date().timeIntervalSince(since) >= quiet { return }
+        }
+    }
+    /// A clean count for another attempt: what notified before it does not belong to it.
+    func reset() {
+        generation = 0
+        events = []
+        dropped = false
+        readFailures = 0
+        readFailureKinds = [:]
+        toleratedKinds = [:]
+    }
 
     init(pid: pid_t) throws {
         self.pid = pid
         var value: AXObserver?
-        let code = AXObserverCreate(pid, { _, _, _, context in
+        let code = AXObserverCreate(pid, { _, element, name, context in
             guard let context = context else { return }
-            Unmanaged<UIChanges>.fromOpaque(context).takeUnretainedValue().generation += 1
+            let changes = Unmanaged<UIChanges>.fromOpaque(context).takeUnretainedValue()
+            changes.generation += 1
+            changes.record(name as String, element)
         }, &value)
         guard code == .success, let value = value else {
             try fail("observation_monitor_unavailable", "Cannot monitor accessibility changes during capture (AX \(code.rawValue)); no paired observation was returned.")
@@ -117,10 +158,20 @@ extension Worker {
             defer { if !accepted { snapshots = snapshots.filter { $0.value.pid != app.processIdentifier } } }
             let inputRead = interventions.begin(app, owner: sessionID)
             guard inputRead.target.available else { try fail("intervention_monitor_unavailable", "App input cannot be monitored, so a paired state and image cannot be validated.") }
-            let windows = windowInfo(app.processIdentifier)
-            guard let selected = (input["windowId"] as? Int) ?? (windows.first?["windowId"] as? Int),
-                  windows.contains(where: { $0["windowId"] as? Int == selected }) else {
-                try fail("wrong_window", "The requested app window is unavailable. Read its current windows before capture.")
+            var windows = windowInfo(app.processIdentifier)
+            let requested = input["windowId"] as? Int
+            // No window asked for and none yet: the app is launching or between windows (Obsidian's
+            // vault picker closing, a Keynote document opening; round 2, 57d79cb5 and 00b5dad9;
+            // docs/features/tool-loop.md, section 11x). Wait briefly for one.
+            if requested == nil, !windows.contains(where: { $0["onScreen"] as? Bool == true }) { windows = awaitWindow(app.processIdentifier) }
+            if requested == nil { windows = windows.filter { $0["onScreen"] as? Bool == true } }
+            let name = app.localizedName ?? "The app"
+            // As macos_screenshot: the focused, else the main window, else the frontmost.
+            guard let selected = requested ?? (try? defaultWindow(app.processIdentifier, windows))?.0 ?? (windows.first?["windowId"] as? Int) else {
+                try fail("window_not_found", "\(name) has no window on screen to capture (it may still be launching, or it shows none). Nothing was captured; observe again in a moment.")
+            }
+            guard windows.contains(where: { $0["windowId"] as? Int == selected }) else {
+                try fail("wrong_window", "Window \(selected) is not one of \(name)'s windows now. \(windows.isEmpty ? "It has none on screen." : "Its windows: \(Worker.windowList(windows)).") Omit windowId to capture its frontmost window.")
             }
             captures.onUserStop = { [weak self] in self?.feedback.captureStoppedByUser() }
             try captures.ensure(selected)
@@ -133,6 +184,17 @@ extension Worker {
             args["acknowledgeIntervention"] = false
             func fingerprint(_ state: [String: Any]) throws -> Data {
                 try JSONSerialization.data(withJSONObject: ["app": state["app"] ?? [:], "elements": state["elements"] ?? [], "windows": state["windows"] ?? []], options: [.sortedKeys])
+            }
+            /// The fingerprint without the values of volatile elements.
+            func layout(_ state: [String: Any]) throws -> Data {
+                var copy = state
+                copy["elements"] = (state["elements"] as? [[String: Any]] ?? []).map { row -> [String: Any] in
+                    guard UIChanges.volatileRoles.contains(row["role"] as? String ?? "") else { return row }
+                    var stable = row
+                    stable.removeValue(forKey: "value")
+                    return stable
+                }
+                return try fingerprint(copy)
             }
             var attempts = 0
             var before: [String: Any], after: [String: Any], captured: CapturedFrame, beforeBytes: Data, afterBytes: Data
@@ -161,10 +223,27 @@ extension Worker {
                 // button's tiling group). The re-read passes every check below; nothing from the
                 // first attempt is returned.
                 let token = (after["observationId"] as? String).flatMap { snapshots[$0]?.interventionToken }
-                guard attempts == 1, beforeBytes != afterBytes, changes.generation == 0, token == inputRead.token, Date() < deadline,
-                      Array(Worker.stateDifference(before, after).keys) == ["elements"] else { break }
+                if attempts == 1, beforeBytes != afterBytes, changes.generation == 0, token == inputRead.token, Date() < deadline,
+                   Array(Worker.stateDifference(before, after).keys) == ["elements"] { continue }
+                // A UI still settling (a pane loading after a click, a panel rebuilding itself;
+                // round 2, System Settings 385645e8, Automator 2c38b942; docs/features/tool-loop.md,
+                // section 11ad): wait until accessibility is quiet, then read again, three attempts
+                // at most within the budget. Input from anyone else never retries.
+                let strictNow = changes.generation == 0 && beforeBytes == afterBytes
+                let volatileNow = !strictNow && changes.onlyVolatileValues && (try? layout(before)) == (try? layout(after)) && (try? layout(after)) != nil
+                if !strictNow, !volatileNow, token == inputRead.token, attempts < 3, deadline.timeIntervalSinceNow > 2.5 {
+                    changes.waitForQuiet(0.25, atMost: 1)
+                    changes.reset()
+                    continue
+                }
+                break
             } while true
-            guard changes.generation == 0, beforeBytes == afterBytes,
+            // Strict: no notification and identical reads. Otherwise only values of volatile
+            // elements may differ (status text, progress); everything that places pixels (windows,
+            // elements, titles, frames) must still match, and the user must not have typed.
+            let strict = changes.generation == 0 && beforeBytes == afterBytes
+            let volatile = !strict && changes.onlyVolatileValues && (try? layout(before)) == (try? layout(after)) && (try? layout(after)) != nil
+            guard strict || volatile,
                   let id = after["observationId"] as? String, let snapshot = snapshots[id],
                   snapshot.interventionToken == inputRead.token,
                   let currentWindows = after["windows"] as? [[String: Any]],
@@ -186,12 +265,21 @@ extension Worker {
                                         "capturedBounds": rectJSON(captured.bounds), "changes": Worker.stateDifference(before, after)])
             }
             let intervention = interventions.finish(inputRead, owner: sessionID, acknowledge: true)
-            guard intervention["available"] as? Bool == true, intervention["generation"] as? String == inputRead.token, changes.generation == 0 else {
+            guard intervention["available"] as? Bool == true, intervention["generation"] as? String == inputRead.token,
+                  changes.generation == 0 || volatile && changes.onlyVolatileValues else {
                 try fail("observation_changed", "Input or accessibility state changed while completing capture. Read fresh state before acting.")
             }
             var result = after
             result["intervention"] = intervention
             if attempts > 1 { result["captureAttempts"] = attempts }
+            // Which values changed during the capture: the image may show their earlier text.
+            var changedValues: [String] = []
+            if volatile {
+                let earlier = Dictionary((before["elements"] as? [[String: Any]] ?? []).compactMap { row in (row["elementId"] as? String).map { ($0, row["value"] as? String ?? "") } }) { first, _ in first }
+                for row in after["elements"] as? [[String: Any]] ?? [] {
+                    if let id = row["elementId"] as? String, earlier[id] != (row["value"] as? String ?? "") { changedValues.append(id) }
+                }
+            }
             if !changes.toleratedKinds.isEmpty { result["axReadFailures"] = changes.toleratedKinds }
             // The validated after-observation names every secure field in the image (capture-privacy.md, item 15).
             // A truncated tree may not reach every field, so the window is scanned as well and both
@@ -207,11 +295,12 @@ extension Worker {
             } else {
                 result["screenshot"] = try returnImage(redacted, options: imageOptions)
             }
-            result["coherence"] = ["mode": "validated_before_after", "windowId": selected,
+            result["coherence"] = ["mode": volatile ? "validated_layout" : "validated_before_after", "windowId": selected,
                 "stateHash": SHA256.hash(data: afterBytes).map { String(format: "%02x", $0) }.joined(),
                 "startedAt": ISO8601DateFormatter().string(from: started),
                 "finishedAt": ISO8601DateFormatter().string(from: Date()),
                 "notificationRegistrations": changes.registrationCount, "notificationsDuringCapture": changes.generation]
+            if volatile { result["coherence"] = (result["coherence"] as? [String: Any] ?? [:]).merging(["volatile": changedValues]) { _, new in new } }
             accepted = true
             return result
         }

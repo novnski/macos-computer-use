@@ -103,6 +103,21 @@ fileprivate func blockerElement(_ value: CFTypeRef?) -> AXUIElement? {
     guard let value = value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
     return unsafeBitCast(value, to: AXUIElement.self)
 }
+/// An open or save panel (a file chooser): AppKit names its window "…-panel", and its view is
+/// hosted by the open-and-save panel service. Bounded: 60 elements, depth 4.
+fileprivate func blockerFilePanel(_ element: AXUIElement, pid: pid_t) -> Bool {
+    if blockerText(element, kAXIdentifierAttribute).hasSuffix("-panel") { return true }
+    var budget = 60
+    func remote(_ node: AXUIElement, _ depth: Int) -> Bool {
+        budget -= 1
+        guard budget > 0, depth <= 4 else { return false }
+        var owner: pid_t = 0
+        if depth > 0, AXUIElementGetPid(node, &owner) == .success, owner != pid,
+           ProtectedSystemUI.identity(owner).bundleId.hasPrefix("com.apple.appkit.xpc.openAndSavePanelService") { return true }
+        return (blockerRead(node, kAXChildrenAttribute) as? [AXUIElement] ?? []).contains { remote($0, depth + 1) }
+    }
+    return remote(element, 0)
+}
 fileprivate func blockerFrame(_ element: AXUIElement) -> CGRect? {
     guard let position = blockerRead(element, kAXPositionAttribute), let size = blockerRead(element, kAXSizeAttribute),
           CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() else { return nil }
@@ -175,6 +190,8 @@ struct ModalBlocker {
     let scope: String
     let isProtected: Bool
     let buttons: [(title: String, element: AXUIElement)]
+    /// The window's own close button, when it has an enabled one (app blockers only).
+    var closeButton: AXUIElement? = nil
 }
 
 struct BlockerScreenWindow {
@@ -222,7 +239,12 @@ extension Worker {
             let frame = blockerFrame(element)
             let parentFrame = parent.flatMap(blockerFrame)
             let scope = sheet ? "window" : modal ? "app" : "none"
-            let isProtected = settings && sheet
+            // System Settings sheets ask for permission decisions, except a file chooser (Login
+            // Items' "+"; round 2, 92ee67c9; docs/features/tool-loop.md, 11ab). Adding an app to a
+            // privacy list through one still needs the authentication that follows, which stays
+            // protected.
+            let filePanel = settings && sheet && blockerFilePanel(element, pid: pid)
+            let isProtected = settings && sheet && !filePanel
             guard detailed else {
                 result.append(ModalBlocker(info: [:], element: element, parent: parent, frame: frame, parentFrame: parentFrame, scope: scope, isProtected: isProtected, buttons: []))
                 return
@@ -257,11 +279,17 @@ extension Worker {
                 "role": role, "subrole": subrole, "hasSecureField": summary.secure, "textTruncated": summary.truncated,
             ]
             if let frame = frame { info["bounds"] = rectJSON(frame) }
+            if filePanel || blockerFilePanel(element, pid: pid) { info["filePanel"] = true }
             if let parentId = windowId(parentFrame) { info["parentWindowId"] = parentId }
             if let button = defaultButton { info["defaultButton"] = String(blockerText(button, kAXTitleAttribute).prefix(80)) }
             if let button = blockerElement(blockerRead(element, kAXCancelButtonAttribute)) { info["cancelButton"] = String(blockerText(button, kAXTitleAttribute).prefix(80)) }
+            let close = blockerElement(blockerRead(element, kAXCloseButtonAttribute)).flatMap { button in
+                blockerRead(button, kAXEnabledAttribute) as? Bool == false ? nil : button
+            }
+            if close != nil { info["closeButton"] = true }
             if let remote = remote { info["remoteService"] = ["pid": Int(remote.pid), "bundleId": remote.bundleId] }
-            result.append(ModalBlocker(info: info, element: element, parent: parent, frame: frame, parentFrame: parentFrame, scope: scope, isProtected: isProtected, buttons: summary.buttons))
+            result.append(ModalBlocker(info: info, element: element, parent: parent, frame: frame, parentFrame: parentFrame, scope: scope, isProtected: isProtected,
+                                       buttons: summary.buttons, closeButton: close))
         }
         for window in axWindows(pid) {
             guard Date() < deadline else { break }
@@ -408,6 +436,7 @@ extension Worker {
             var info = blocker.info
             if let targets = targets {
                 info["buttonElementIds"] = blocker.buttons.compactMap { button in targets.first { CFEqual($0.value.element, button.element) }?.key }
+                if let close = blocker.closeButton, let id = targets.first(where: { CFEqual($0.value.element, close) })?.key { info["closeButtonElementId"] = id }
             }
             return info
         }
@@ -579,8 +608,23 @@ extension Worker {
             return "\(report["kind"] as? String ?? "modal") \(title)\(buttons.isEmpty ? "" : " (buttons: \(buttons))")"
         }
         let app = runningApplication(state.pid).map(appJSON) ?? ["pid": Int(state.pid), "bundleId": state.bundle]
+        // A dialog with no way out among its buttons (Anaconda Navigator's sign-in prompt, MacArena
+        // c377a2d0: Connect to a Repository, Sign In, Sign Up; docs/features/tool-loop.md, 11u).
+        let closed = reports.filter { report in
+            report["cancelButton"] == nil && !(report["buttons"] as? [String] ?? []).contains(where: Worker.dismisses)
+        }
+        let way = closed.isEmpty ? "" : closed.contains(where: { $0["closeButton"] as? Bool == true })
+            ? " None of its buttons cancels or closes it: Escape (macos_press_key \"escape\") dismisses most dialogs, and so does its window's close button (closeButtonElementId in macos_observe includeBlockers)."
+            : " None of its buttons cancels or closes it: Escape (macos_press_key \"escape\") dismisses most dialogs."
         throw Failure(code: "blocked_by_modal",
-            message: "The target is blocked by \(names.isEmpty ? "a modal window" : names.joined(separator: "; ")). Nothing was sent. Act on the blocker's own controls (error.details.blockers, macos_blockers or macos_observe includeBlockers), or ask the user.",
+            message: "The target is blocked by \(names.isEmpty ? "a modal window" : names.joined(separator: "; ")). Nothing was sent. Act on the blocker's own controls (error.details.blockers, macos_blockers or macos_observe includeBlockers), or ask the user.\(way)",
             details: ["blockers": reports, "target": app])
+    }
+    /// A button label that cancels or closes a dialog ("Cancel", "Not Now", "Close Sheet").
+    static func dismisses(_ title: String) -> Bool {
+        let label = title.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " .…!"))
+        let words = ["cancel", "close", "not now", "skip", "later", "maybe later", "remind me later", "no thanks", "no, thanks",
+                     "dismiss", "done", "ok", "got it", "don't allow", "don’t allow", "quit", "exit", "×", "x"]
+        return words.contains { label == $0 || label.hasPrefix($0 + " ") }
     }
 }

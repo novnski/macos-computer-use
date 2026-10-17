@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { socketPath } from "./socket-dir.js";
@@ -283,6 +284,36 @@ try {
     { app: fixtureApp, open: [resolve(dir, "missing.txt")] },
     "file_not_found",
   );
+  // A file:// URL opens like its path; other URLs and relative paths are refused by entry.
+  const byURL = await call("macos_start_app", {
+    app: fixtureApp,
+    open: [pathToFileURL(document).href],
+  });
+  assert.deepEqual(byURL.data.opened, [document]);
+  for (const [entry, pattern] of [
+    // A web page opens only in an app that opens web pages (the fixture does not).
+    [
+      "https://example.com/",
+      /open\[1\] is a web page and .* does not open web pages/,
+    ],
+    ["ftp://example.com/", /open\[1\] is a ftp: URL/],
+    ["notes/relative.txt", /open\[1\] is a relative path/],
+    // System Settings links open only in System Settings (not run here: it would open a window).
+    [
+      "x-apple.systempreferences:com.apple.LoginItems-Settings.extension",
+      /open\[1\] is a x-apple\.systempreferences: link, which opens in com\.apple\.systempreferences/,
+    ],
+  ] as const) {
+    const refused = await call(
+      "macos_start_app",
+      { app: fixtureApp, open: [document, entry] },
+      "invalid_input",
+    );
+    const text = (
+      refused.result.structuredContent as { error?: { message?: string } }
+    )?.error?.message;
+    assert.match(String(text), pattern);
+  }
   let state = (await call("macos_observe", { app })).data as unknown as State;
   const field = state.elements.find(
     (element) => element.description === "Fixture text",
@@ -439,7 +470,48 @@ try {
     ),
   );
   state = (await call("macos_observe", { app })).data as unknown as State;
+  // Only a status text value changes (100 times a second): the pair is accepted on its layout,
+  // and the result names the element whose value moved (docs/features/tool-loop.md, section 11q).
   await command("animate on");
+  await until(fixtureState, (value) => value.animating);
+  const volatilePair = await call("macos_observe", {
+    app,
+    includeScreenshot: true,
+  });
+  const volatileCoherence = volatilePair.data.coherence as
+    | { mode?: string; volatile?: string[] }
+    | undefined;
+  assert.equal(volatileCoherence?.mode, "validated_layout");
+  assert.ok((volatileCoherence?.volatile ?? []).length >= 1);
+  assert.equal(
+    volatilePair.result.content.filter((item) => item.type === "image").length,
+    1,
+  );
+  await command("animate off");
+  await until(fixtureState, (value) => !value.animating);
+  // A UI that settles during the read (the title animates for 0.6 s, then stops): the paired
+  // read waits for accessibility to go quiet and reads again (section 11ad).
+  await command("animate title");
+  await until(fixtureState, (value) => value.animating);
+  const stopping = Bun.sleep(600).then(() => command("animate off"));
+  const settledPair = await call("macos_observe", {
+    app,
+    includeScreenshot: true,
+  });
+  await stopping;
+  await until(fixtureState, (value) => !value.animating);
+  assert.equal(
+    settledPair.result.content.filter((item) => item.type === "image").length,
+    1,
+    JSON.stringify(settledPair.data.screenshotSkipped),
+  );
+  assert.ok(
+    Number(settledPair.data.captureAttempts ?? 1) >= 2,
+    `captureAttempts ${settledPair.data.captureAttempts}`,
+  );
+  // The window title changes as well: structure moved, so no pair is returned.
+  state = (await call("macos_observe", { app })).data as unknown as State;
+  await command("animate title");
   await until(fixtureState, (value) => value.animating);
   const oldObservation = state.observationId;
   const started = Date.now();
@@ -533,6 +605,18 @@ try {
     JSON.stringify(changedState.result.content).includes("app state changed"),
   );
   assert.equal((await fixtureState()).clicks, 3);
+  // With no input since the screenshot only the layout counts: a status line that keeps changing
+  // by itself leaves the image's coordinates usable (docs/features/tool-loop.md, section 11ac).
+  await call("js", {
+    code: "await coherentApp.getAXStateAndScreenshot({emit:false});",
+  });
+  await command("animate on");
+  await until(fixtureState, (value) => value.animating === true);
+  await Bun.sleep(150);
+  await call("js", { code: `await coherentApp.click([${x},${y}]);` });
+  await until(fixtureState, (value) => value.clicks === 4);
+  await command("animate off");
+  await until(fixtureState, (value) => !value.animating);
   // A window screenshot's captureId authorizes one action at x/y in that image's pixels, and
   // returns no next observation (docs/features/tool-loop.md, section 10).
   const before = (await call("macos_observe", { app }))
@@ -577,7 +661,7 @@ try {
   });
   assert.equal(pixelClick.data.observationId, undefined);
   assert.match(String(pixelClick.data.message), /screenshot/);
-  await until(fixtureState, (value) => value.clicks === 4);
+  await until(fixtureState, (value) => value.clicks === 5);
   await call(
     "macos_click",
     { observationId: capture.captureId, ...pixel },
@@ -600,7 +684,7 @@ try {
   );
   assert.ok(JSON.stringify(batched.result.content).includes("invalid_batch"));
   await Bun.sleep(300);
-  assert.equal((await fixtureState()).clicks, 4);
+  assert.equal((await fixtureState()).clicks, 5);
   records.push({ check: "screenshot observation", capture, pixel });
   await pair("final-pair", primaryWindow);
   assert.ok(

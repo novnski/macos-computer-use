@@ -270,6 +270,36 @@ try {
     probe.status === 0 && ["granted", "denied"].includes(probe.stdout.trim()),
     evidence.screenAccessProbe,
   );
+  // The operator's AutomationPrompt default (docs/features/tool-loop.md, section 11r), set the way
+  // an operator sets it, in the staged test worker's own defaults domain only. No script runs here,
+  // so nothing can prompt.
+  const workerId = spawnSync(
+    "/usr/bin/defaults",
+    ["read", resolve(app, "Contents/Info"), "CFBundleIdentifier"],
+    { encoding: "utf8" },
+  ).stdout.trim();
+  check(
+    "macos_permissions reports the Automation prompt default (unset: never)",
+    first.automationPrompt === "never",
+    { automationPrompt: first.automationPrompt, workerId },
+  );
+  spawnSync("/usr/bin/defaults", [
+    "write",
+    workerId,
+    "AutomationPrompt",
+    "allow",
+  ]);
+  let allowed: unknown;
+  for (let attempt = 0; attempt < 20 && allowed !== "allow"; attempt++) {
+    allowed = (await call()).automationPrompt;
+    if (allowed !== "allow") await new Promise((r) => setTimeout(r, 100));
+  }
+  spawnSync("/usr/bin/defaults", ["delete", workerId, "AutomationPrompt"]);
+  check(
+    "an operator's AutomationPrompt allow is read from the worker's defaults",
+    allowed === "allow",
+    { allowed },
+  );
   check(
     "the probe agrees with a granted worker, and nothing waits for a restart",
     first.screenRecording !== true ||

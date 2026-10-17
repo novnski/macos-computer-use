@@ -77,6 +77,9 @@ struct Snapshot {
 
 final class Worker {
     var snapshots: [String: Snapshot] = [:]
+    /// Observations single actions used, with the next observation each returned (none after a
+    /// failure), so a reused ID's refusal says what to use (docs/features/tool-loop.md, 11aa).
+    var retired: [String: (operation: String, successor: String?, failure: String?, at: Date)] = [:]
     var stableIDs: [pid_t: [(AXUIElement, String)]] = [:]
     var nextElementID = 0
     let feedback: Feedback
@@ -197,14 +200,40 @@ final class Worker {
             .map { url in realpath(url.path, nil).map { pointer in defer { free(pointer) }; return URL(fileURLWithPath: String(cString: pointer)) } ?? url }
             .filter { seen.insert($0.path).inserted }
     }
-    /// `macos_start_app`'s `open`: existing files or folders, absolute or `~` paths (1-20).
-    func documentURLs(_ raw: Any?) throws -> [URL] {
+    /// URL schemes `open` passes to their own app: System Settings' pane links
+    /// ("x-apple.systempreferences:com.apple.LoginItems-Settings.extension"; round 2, 92ee67c9).
+    static let openSchemes: [String: String] = ["x-apple.systempreferences": "com.apple.systempreferences"]
+    /// `macos_start_app`'s `open`: existing files or folders, absolute or `~` paths or `file://`
+    /// URLs, or System Settings links for System Settings (1-20). Refusals name the entry (round 2,
+    /// d2b53cf2 sent a `file://` URL).
+    func documentURLs(_ raw: Any?, app bundleId: String? = nil, appURL: URL? = nil) throws -> [URL] {
         guard let raw = raw, !(raw is NSNull) else { return [] }
-        guard let paths = raw as? [String], (1...20).contains(paths.count) else { try fail("invalid_input", "open lists 1 to 20 file paths") }
-        return try paths.map { path in
-            let expanded = (path as NSString).expandingTildeInPath
-            guard expanded.hasPrefix("/") else { try fail("invalid_input", "open needs absolute or ~ paths; \(path) is relative. Nothing was opened.") }
-            guard FileManager.default.fileExists(atPath: expanded) else { try fail("file_not_found", "No file at \(expanded). Nothing was opened.") }
+        guard let paths = raw as? [String], (1...20).contains(paths.count) else { try fail("invalid_input", "open must list 1 to 20 file paths") }
+        return try paths.enumerated().map { index, path in
+            var expanded = (path as NSString).expandingTildeInPath
+            if let url = URL(string: path), let scheme = url.scheme?.lowercased(), scheme.count > 1 {
+                if let owner = Worker.openSchemes[scheme] {
+                    guard bundleId == owner else {
+                        try fail("invalid_input", "open[\(index)] is a \(scheme): link, which opens in \(owner); start that app with it. Nothing was opened.")
+                    }
+                    return url
+                }
+                // A web page in a browser, as typing it into the address bar (round 2, beec16eb).
+                if ["http", "https"].contains(scheme), let appURL = appURL {
+                    guard NSWorkspace.shared.urlsForApplications(toOpen: url).contains(where: { $0.standardizedFileURL == appURL.standardizedFileURL }) else {
+                        try fail("invalid_input", "open[\(index)] is a web page and \(bundleId ?? "this app") does not open web pages; start a browser with it. Nothing was opened.")
+                    }
+                    return url
+                }
+                guard url.isFileURL else {
+                    try fail("invalid_input", "open[\(index)] is a \(scheme): URL; open takes files (absolute or ~ paths, or file:// URLs), web pages for a browser, and System Settings' x-apple.systempreferences: links. Nothing was opened.")
+                }
+                expanded = url.path
+            }
+            guard expanded.hasPrefix("/") else {
+                try fail("invalid_input", "open[\(index)] is a relative path (\(path)); open takes absolute or ~ paths, or file:// URLs. Nothing was opened.")
+            }
+            guard FileManager.default.fileExists(atPath: expanded) else { try fail("file_not_found", "open[\(index)]: no file at \(expanded). Nothing was opened.") }
             return URL(fileURLWithPath: expanded)
         }
     }
@@ -239,6 +268,12 @@ final class Worker {
         let matches = installedApps().filter { url in
             let names = [url.deletingPathExtension().lastPathComponent, Bundle(url:url)?.object(forInfoDictionaryKey:"CFBundleDisplayName") as? String, Bundle(url:url)?.object(forInfoDictionaryKey:"CFBundleName") as? String].compactMap { $0 }
             return names.contains { $0.caseInsensitiveCompare(identity) == .orderedSame }
+        }
+        // Launch Services' own name lookup for apps outside those folders ("System Events" in
+        // /System/Library/CoreServices; round 2, 92ee67c9). Never system UI.
+        if matches.isEmpty, let path = NSWorkspace.shared.fullPath(forApplication: identity), path.hasSuffix(".app"),
+           let bundle = Bundle(path: path), ProtectedSystemUI.protectedKind(bundleId: bundle.bundleIdentifier ?? "") == nil {
+            return URL(fileURLWithPath: path)
         }
         guard matches.count == 1, let url=matches.first else { try fail(matches.isEmpty ? "app_not_found" : "ambiguous_app", "Use an exact installed app path or bundle ID") }
         return url
@@ -397,6 +432,19 @@ final class Worker {
         try requireAX()
         let id = try string(input, "observationId")
         guard let state = snapshots[id], Date().timeIntervalSince(state.created) <= maxAge else {
+            if let state = snapshots[id] {
+                try fail("stale_observation", "Observation \(id) is older than \(Int(maxAge)) s (observed \(Int(Date().timeIntervalSince(state.created))) s ago). Nothing was sent; observe again.")
+            }
+            if let used = retired[id] {
+                let base = "Observation \(id) was used by an earlier \(used.operation); each observation authorizes one action. Nothing was sent."
+                if let next = used.successor, snapshots[next] != nil {
+                    try fail("stale_observation", "\(base) Read that action's result first: the observationId it returned (\(next)) is the current observation.")
+                }
+                if let next = used.successor {
+                    try fail("stale_observation", "\(base) The observationId it returned (\(next)) was used or replaced since; observe again.")
+                }
+                try fail("stale_observation", "\(base) That action failed (\(used.failure ?? "error")) and returned no next observation; observe again before deciding what to do.")
+            }
             try fail("stale_observation", "Observation expired, consumed, or belongs to another session. Call macos_observe again.")
         }
         guard let app = runningApplication(state.pid), !app.isTerminated else { try fail("app_terminated", "Observed process no longer exists") }
@@ -1010,6 +1058,10 @@ final class Worker {
                     if code == .cannotComplete, input["reportLateAction"] as? Bool == true {
                         try hold(500)
                         extraResult = ["lateAction": ["action": action, "axError": Int(code.rawValue)]]
+                    } else if code == .failure, action == kAXPressAction, let rect = frame(element) {
+                        // The app refused the press (Contacts' fields; round 2, 9e632e2e;
+                        // docs/features/tool-loop.md, section 11ai): name the pointer route.
+                        try fail("accessibility_error", "AXPress failed (AX error -25200: the app refused it, so it most likely did not happen). Observe again; if the element is unchanged, click its center with x \(Int(rect.midX.rounded())), y \(Int(rect.midY.rounded())) instead, which such apps accept.")
                     } else { try axCheck(code, action) }
                 } else {
                     let location: CGPoint
@@ -1187,7 +1239,8 @@ final class Worker {
         try CapturePrivacy.requireAccessibility("A screenshot")
         try feedback.begin(app: app.localizedName ?? "App", operation: "capturing", session: sessionID, pid: app.processIdentifier)
         defer { feedback.finish() }
-        let windows = windowInfo(app.processIdentifier)
+        var windows = windowInfo(app.processIdentifier)
+        if input["windowId"] == nil, !windows.contains(where: { $0["onScreen"] as? Bool == true }) { windows = awaitWindow(app.processIdentifier) }
         let inputRead = interventions.begin(app, owner: sessionID)
         let selected: Int
         var choice: String?
@@ -1211,11 +1264,23 @@ final class Worker {
         let rows = windows.prefix(8).map { "\($0["windowId"] as? Int ?? 0) \"\(String(($0["title"] as? String ?? "").prefix(80)))\"" }
         return rows.isEmpty ? "none" : rows.joined(separator: ", ") + (windows.count > 8 ? ", …" : "")
     }
+    /// An app with no window on screen yet, just launched or between windows (a launcher closing, a
+    /// document opening): up to 3 s for one (docs/features/tool-loop.md, section 11x).
+    func awaitWindow(_ pid: pid_t, seconds: TimeInterval = 3) -> [[String: Any]] {
+        let until = Date().addingTimeInterval(seconds)
+        var windows = windowInfo(pid)
+        let onScreen = { windows.contains(where: { $0["onScreen"] as? Bool == true }) }
+        while !onScreen(), Date() < until, !isCancelled() {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+            windows = windowInfo(pid)
+        }
+        return windows
+    }
     /// The window a capture takes when none is named (docs/features/tool-loop.md, section 3): the
     /// only one, else the focused window, else the main window, else the only one on screen.
     func defaultWindow(_ pid: pid_t, _ windows: [[String: Any]]) throws -> (Int, String) {
         let ids = windows.compactMap { $0["windowId"] as? Int }
-        guard !ids.isEmpty else { try fail("window_not_found", "The app has no window to capture (none open, or all minimized or hidden).") }
+        guard !ids.isEmpty else { try fail("window_not_found", "The app has no window to capture (none open, all minimized or hidden, or it is still launching). Nothing was captured; observe again in a moment.") }
         if ids.count == 1 { return (ids[0], "only") }
         let root = AXUIElementCreateApplication(pid)
         func id(_ name: String) -> Int? {
@@ -1249,7 +1314,8 @@ final class Worker {
             if input["foregroundPolicyAdded"] == nil {
                 var plain = input
                 plain["foregroundPolicyAdded"] = true
-                return try handle(plain).merging(["foregroundPolicy": ForegroundPolicy.shared.json]) { current, _ in current }
+                return try handle(plain).merging(["foregroundPolicy": ForegroundPolicy.shared.json,
+                                                  "automationPrompt": AutomationPromptDefault.allows ? "allow" : "never"]) { current, _ in current }
             }
             let cursor = CGEvent(source: nil)?.location ?? .zero
             // A plain read never touches ScreenCaptureKit; recheckScreenCapture asks it once, bounded.
@@ -1331,14 +1397,14 @@ final class Worker {
             let wasRunning = NSWorkspace.shared.runningApplications.contains { $0.bundleURL?.standardizedFileURL == url.standardizedFileURL || (bundleId != nil && $0.bundleIdentifier == bundleId) }
             let onAgentDesk = input["onAgentDesk"] as? Bool == true
             if onAgentDesk { try requireAX(); try AgentDesk.shared.requireEnabled() }
-            let documents = try documentURLs(input["open"])
+            let documents = try documentURLs(input["open"], app: bundleId, appURL: url)
             let app = documents.isEmpty
                 ? try NSWorkspace.shared.launchApplication(at: url, options: [.withoutActivation], configuration: [:])
                 : try openDocuments(documents, with: url)
             try feedback.begin(app: app.localizedName ?? identity, operation: "starting", session: sessionID, pid: app.processIdentifier)
             defer { feedback.finish() }
             var started: [String: Any] = ["status": "dispatched", "app": appJSON(app)]
-            if !documents.isEmpty { started["opened"] = documents.map(\.path) }
+            if !documents.isEmpty { started["opened"] = documents.map { $0.isFileURL ? $0.path : $0.absoluteString } }
             // The Agent Desk manages the windows it adopts; otherwise Placement.swift moves new
             // windows to the agent display (the Agent Desk display when it is enabled).
             if onAgentDesk {

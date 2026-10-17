@@ -400,13 +400,29 @@ extension Worker {
 
     // MARK: Menus
 
-    func menuBarElement(_ pid: pid_t) throws -> AXUIElement {
+    /// A regular app always has a menu bar, but it may not be readable yet: Preview opened in the
+    /// background by macos_start_app answered without one, and the same call worked after
+    /// activation (round 2, 6b2f9a53; docs/features/tool-loop.md, section 11w). Such an app gets
+    /// 2 s, then a refusal that says so; agent and accessory apps have none.
+    func menuBarElement(_ pid: pid_t, wait: Bool = true) throws -> AXUIElement {
         let root = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(root, 1)
-        guard let bar = AXActionSupport.element(attribute(root, kAXMenuBarAttribute)) else {
+        let app = runningApplication(pid)
+        let regular = app?.activationPolicy == .regular
+        let deadline = Date().addingTimeInterval(regular && wait ? 2 : 0)
+        while true {
+            if let bar = AXActionSupport.element(attribute(root, kAXMenuBarAttribute)) { return bar }
+            guard Date() < deadline else { break }
+            try checkAction()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+        }
+        guard regular else {
             try fail("menu_bar_unavailable", "The app exposes no menu bar through Accessibility (agent and accessory apps have none)")
         }
-        return bar
+        let name = app?.localizedName ?? "The app"
+        let launching = app?.isFinishedLaunching == false ? " (it is still launching)" : ""
+        let front = ForegroundPolicy.shared.mode == .never ? "" : ", or bring it in front with macos_activate_app (the user's policy allows it), which makes its menus readable"
+        try fail("menu_bar_unavailable", "\(name)'s menu bar is not readable through Accessibility yet\(launching); a regular app has one. Nothing was done. Try again in a moment\(front). Its keyboard shortcuts work meanwhile.")
     }
     /// Top-level menus the agent may use. The Apple menu is system-owned (Recent Items, Force Quit,
     /// Log Out, Shut Down) and is never listed or pressed.
@@ -495,23 +511,40 @@ extension Worker {
     /// one sibling after trimming, with "..." equal to the ellipsis character.
     func resolveMenuPath(_ path: [String], pid: pid_t) throws -> (AXUIElement, [String]) {
         let bar = try menuBarElement(pid)
-        func pick(_ candidates: [AXUIElement], _ segment: String) throws -> AXUIElement {
+        // A segment that differs only by a trailing ellipsis names the same command ("Save…" for
+        // Preview's "Save"); a refusal lists the level's items (round 2, 95575366;
+        // docs/features/tool-loop.md, section 11z).
+        func pick(_ candidates: [AXUIElement], _ segment: String, in level: String) throws -> AXUIElement {
             let wanted = AXActionSupport.normalized(segment)
-            let matches = candidates.filter { AXActionSupport.normalized(textAttribute($0, kAXTitleAttribute)) == wanted }
-            guard !matches.isEmpty else { try fail("menu_item_not_found", "No menu item titled \"\(segment)\"; list the menus again with macos_menu") }
-            guard matches.count == 1 else { try fail("ambiguous_menu_item", "\(matches.count) menu items are titled \"\(segment)\" at the same level") }
-            return matches[0]
+            let bare = { (title: String) in title.hasSuffix("...") ? String(title.dropLast(3)).trimmingCharacters(in: .whitespaces) : title }
+            var matches = candidates.filter { AXActionSupport.normalized(textAttribute($0, kAXTitleAttribute)) == wanted }
+            if matches.isEmpty { matches = candidates.filter { bare(AXActionSupport.normalized(textAttribute($0, kAXTitleAttribute))) == bare(wanted) } }
+            guard !matches.isEmpty else {
+                let titles = candidates.map { textAttribute($0, kAXTitleAttribute).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                let shown = titles.prefix(40).joined(separator: " | ") + (titles.count > 40 ? " | …" : "")
+                try fail("menu_item_not_found", "No menu item titled \"\(segment)\" in \(level). Its items: \(shown.isEmpty ? "none" : shown).")
+            }
+            guard matches.count > 1 else { return matches[0] }
+            // Same titles: an item and its Option alternate (Keynote's two "New…"; round 2,
+            // 3b6fddf4). The one without Option, else the only enabled one.
+            let modifiers = { (item: AXUIElement) in (attribute(item, kAXMenuItemCmdModifiersAttribute) as? NSNumber)?.intValue ?? 0 }
+            let primary = matches.filter { modifiers($0) & 2 == 0 }
+            if primary.count == 1 { return primary[0] }
+            let enabled = matches.filter { (attribute($0, kAXEnabledAttribute) as? Bool) != false }
+            if enabled.count == 1 { return enabled[0] }
+            try fail("ambiguous_menu_item", "\(matches.count) menu items are titled \"\(segment)\" in \(level), and none is the only one without Option or the only enabled one. Press its keyboard shortcut instead, or list the menu with macos_menu.")
         }
         if let first = AXActionSupport.children(bar).first, textAttribute(first, kAXTitleAttribute) == "Apple", AXActionSupport.normalized(path[0]) == "Apple" {
             try fail("menu_item_protected", "The Apple menu is system-owned and is never pressed")
         }
         let tops = usableMenuBarItems(bar)
-        var item = try pick(tops, path[0])
+        var item = try pick(tops, path[0], in: "the menu bar")
         let top = tops.firstIndex { CFEqual($0, item) } ?? -1
         var titles = [textAttribute(item, kAXTitleAttribute)]
         for segment in path.dropFirst() {
             guard let menu = submenuOf(item) else { try fail("menu_item_not_found", "\"\(titles.last ?? "")\" has no submenu") }
-            item = try pick(AXActionSupport.children(menu).filter { textAttribute($0, kAXRoleAttribute) == kAXMenuItemRole }, segment)
+            item = try pick(AXActionSupport.children(menu).filter { textAttribute($0, kAXRoleAttribute) == kAXMenuItemRole }, segment,
+                            in: titles.map { "\"\($0)\"" }.joined(separator: " > "))
             titles.append(textAttribute(item, kAXTitleAttribute))
             if protectedMenuItem(titles, topIndex: top) { try fail("menu_item_protected", "Services runs other apps' commands and is never pressed") }
         }
@@ -554,7 +587,7 @@ extension Worker {
         guard parts.count > 1, let key = parts.last else { return nil }
         for modifier in parts.dropLast() where !["cmd", "command", "meta", "super", "shift", "ctrl", "control", "alt", "option"].contains(modifier) { return nil }
         guard key.count == 1 || keyCodes[key] != nil else { return nil }
-        guard let bar = try? menuBarElement(pid) else { return nil }
+        guard let bar = try? menuBarElement(pid, wait: false) else { return nil }
         let modifiers = Set(parts.dropLast())
         var mask = 0
         if modifiers.contains("shift") { mask |= 1 }

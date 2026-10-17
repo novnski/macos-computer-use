@@ -364,14 +364,14 @@ fileprivate final class Condition {
 
     static func parse(_ raw: Any, index: Int, hasApp: Bool) throws -> Condition {
         let label = "conditions[\(index)]"
-        guard let object = raw as? [String: Any], let kind = object["kind"] as? String else { try fail("invalid_condition", "\(label) must be an object with a kind") }
+        guard let object = raw as? [String: Any], let kind = object["kind"] as? String else { try fail("invalid_condition", "\(label).kind is required: element, window, focusChanged, app, visualSettle or file") }
         let condition = Condition(index: index, kind: kind)
         func number(_ key: String, default value: Double, min: Double, max: Double) throws -> Double {
             guard let raw = object[key] else { return value }
             guard let number = raw as? Double, number.isFinite, number >= min, number <= max else { try fail("invalid_condition", "\(label).\(key) must be between \(Int(min)) and \(Int(max))") }
             return number
         }
-        func requireApp() throws { if !hasApp { try fail("invalid_condition", "\(label) (\(kind)) needs the wait's target app") } }
+        func requireApp() throws { if !hasApp { try fail("invalid_condition", "\(label) (kind \(kind)) watches the wait's app: pass app (a name or bundle ID)") } }
         switch kind {
         case "element":
             try requireApp()
@@ -380,7 +380,7 @@ fileprivate final class Condition {
                 try fail("invalid_condition", "\(label).state must be appears, disappears, enabled, focused or valueChanged")
             }
             condition.match = try ElementMatch.parse(object["match"], label: label)
-            guard condition.match != nil else { try fail("invalid_condition", "\(label) needs a match") }
+            guard condition.match != nil else { try fail("invalid_condition", "\(label).match is required for kind element") }
             if let from = object["fromValue"] {
                 guard let text = from as? String, condition.state == "valueChanged" else { try fail("invalid_condition", "\(label).fromValue is a string for valueChanged only") }
                 condition.fromValue = text
@@ -406,10 +406,12 @@ fileprivate final class Condition {
                 guard let text = bundle as? String, !text.isEmpty, text.count <= 1024 else { try fail("invalid_condition", "\(label).bundleId must be a non-empty string") }
                 condition.bundleId = text
             }
-            if condition.state == "launched", condition.bundleId == nil { try fail("invalid_condition", "\(label) launched needs bundleId") }
+            if condition.state == "launched", condition.bundleId == nil {
+                try fail("invalid_condition", "\(label).bundleId is required with event launched: the bundle ID of the app to wait for, e.g. \"com.apple.Safari\" (the wait's own app is already running)")
+            }
             if condition.state == "terminated", condition.bundleId == nil { try requireApp() }
             if condition.state == "notResponding" {
-                guard condition.bundleId == nil else { try fail("invalid_condition", "\(label) notResponding applies to the wait's target app; omit bundleId") }
+                guard condition.bundleId == nil else { try fail("invalid_condition", "\(label).bundleId is not used with event notResponding, which watches the wait's app; omit it") }
                 try requireApp()
                 condition.threshold = try number("thresholdMs", default: 2000, min: 250, max: 10000) / 1000
             }

@@ -332,18 +332,27 @@ try {
     );
   });
 
-  await step("js output is the cell's own and never shortened", async () => {
-    const cell = await call(claude, "js", {
-      code: 'nodeRepl.write("x".repeat(70000))',
-      timeout_ms: 20000,
-    });
-    const text = cell.texts.join("");
-    check(
-      "a 70,000-character js output stays inline",
-      text.length >= 70000 && cell.links.length === 0,
-      text.length,
-    );
-  });
+  // Result links never replace a cell's output; the cell runtime cuts it at 24 KB with its own
+  // note (docs/features/tool-loop.md, section 2e).
+  await step(
+    "js output is the cell's own: no link, the cell's cap",
+    async () => {
+      const cell = await call(claude, "js", {
+        code: 'nodeRepl.write("x".repeat(70000))',
+        timeout_ms: 20000,
+      });
+      const text = cell.texts.join("");
+      check(
+        "a 70,000-character js output gets no link and is cut by the cell's 24 KB cap",
+        cell.links.length === 0 &&
+          text.includes(
+            "[output truncated: 70,000 bytes of text, the first 24,576 shown",
+          ) &&
+          text.length < 26000,
+        text.length,
+      );
+    },
+  );
 
   await step("gateway: the whole text as a private file", async () => {
     const gateway = await connect(
