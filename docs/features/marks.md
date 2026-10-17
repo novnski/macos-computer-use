@@ -222,7 +222,11 @@ detector, cua-perception) is used or needed.
     suite reads the on-screen window order after every fixture window appears and at the end, and
     quits every fixture and stops on a violation. Fixtures quit on "quit", on every suite exit
     path (normal end, error, SIGINT/SIGTERM/SIGHUP, leftover processes found by bundle path) and
-    after a fixed lifetime (15 min, pop-ups 5 min).
+    after a fixed lifetime (15 min, pop-ups 5 min). The daemon worker the suite starts is stopped
+    the same way (found during the build-out: five runs left their workers in the menu bar): its
+    socket lives in the run's private short directory (`e2e/socket-dir.ts`), the suite sends
+    `shutdown_if_idle` once no Screen Recording confirmation is pending and removes the socket,
+    and the directory's exit handler ends a worker still serving it on any other exit path.
 
 ## Interfaces
 
