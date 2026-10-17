@@ -102,25 +102,29 @@ and stopped when idle, no work while the menu is closed, and no new on-screen no
 31. **After the task.** It goes with the session's cursor: turn end, Stop, Pause, idle limit, Stop
     using the app.
 32. **Option.** On by default; Settings turns it off. Measurement mode never shows it.
+33. **Mistaken for a setup window.** The E2E screen watcher (`e2e/prompt-watch.ts`) reads no titles,
+    and the shadow is a large layer-0 worker window like setup, Settings or Timeline (the first
+    central pass flagged it in marks and cli). Its panel has sharing state none, which the watcher
+    reads to list it with the cursor instead.
 
 ### Timeline (7C)
 
-33. **Tests and Accessibility.** The window keeps its title, the `activity.table` table, the
+34. **Tests and Accessibility.** The window keeps its title, the `activity.table` table, the
     `activity.count` label, filters, Export and Clear History; the overview sits above the table.
-34. **Cost.** The overview is computed from the in-memory entries on reload (coalesced, as today),
+35. **Cost.** The overview is computed from the in-memory entries on reload (coalesced, as today),
     never per frame.
 
 ### Setup (2C)
 
-35. **Behavior regressions.** The setup logic (live grant reads, capture confirmation, helper
+36. **Behavior regressions.** The setup logic (live grant reads, capture confirmation, helper
     panel, browser states, readback) is unchanged; 2C adds the step sidebar, the looping scenes and
     the styling around the same controls, texts and buttons.
-36. **Scene cost.** Scenes run only while the window is visible and not occluded, and hold still
+37. **Scene cost.** Scenes run only while the window is visible and not occluded, and hold still
     under Reduce Motion.
 
 ### App icon (1C)
 
-37. **Older systems.** `actool` compiles `AppIcon.icon` into `Assets.car` and an `.icns`; macOS
+38. **Older systems.** `actool` compiles `AppIcon.icon` into `Assets.car` and an `.icns`; macOS
     14/15 use the drawn fallback. When `actool` is unavailable (Command Line Tools only), the build
     falls back to the drawn `.icns` alone and says so.
 
@@ -203,6 +207,8 @@ minimize and restore themselves from a control file. It checks:
 - a blocked app and the finance category refused at once with `blocked_by_user`, app lists unchanged,
   nothing delivered, other apps working, and the app usable again once unblocked;
 - the Settings window opening behind on the requested page and closing; the Timeline overview count;
+- the screen watcher: the shadow listed with the other windows (sharing state none), no worker window
+  except the Settings and Timeline windows the suite opened, and no permission prompt;
 - the user's frontmost app kept.
 
 `bun e2e/browser-features.ts` checks that a blocked site is refused at once with `site_blocked_by_user`

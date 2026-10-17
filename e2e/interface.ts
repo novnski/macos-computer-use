@@ -16,6 +16,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { startPromptWatch } from "./prompt-watch.js";
 import { signForTests } from "./sign.js";
 import { socketPath } from "./socket-dir.js";
 import {
@@ -29,6 +30,14 @@ await stageTestWorker(root);
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const directory = resolve(root, `artifacts/interface-${stamp}`);
 await mkdir(directory, { recursive: true });
+// Proof of what reached the screen (e2e/prompt-watch.ts), started before any fixture or worker: the
+// window shadow must read as a decoration, and the only large worker windows are the Settings and
+// Timeline windows this suite opens itself.
+const watch = await startPromptWatch(root, [
+  "dev.novnski.macos-computer-use.worker",
+]);
+let watchStopped = false;
+let suiteWindowsFrom = 0;
 // This run's private worker socket (e2e/socket-dir.ts).
 const socket = socketPath();
 process.env.MACOS_COMPUTER_USE_SOCKET_PATH = socket;
@@ -576,6 +585,7 @@ try {
   await step(
     "Settings window opens behind, on the right page, and closes",
     async () => {
+      suiteWindowsFrom = Date.now();
       const opened = (await native.request("activity", {
         operation: "open_settings",
         page: "blocked",
@@ -608,12 +618,38 @@ try {
   const focus = assertUserFocusKept(userFront, "interface suite");
   records.focus = focus;
   check("the user's frontmost app was kept", true, focus);
+  const seen = await watch.stop();
+  watchStopped = true;
+  records.screen = seen;
+  check("the screen watcher ran for the whole suite", seen.started);
+  check(
+    "no permission or security window appeared",
+    seen.prompts.length === 0,
+    seen.prompts,
+  );
+  const shadows = seen.otherWindows.filter(
+    (row) => row.layer === 0 && row.sharing === 0 && row.width >= 300,
+  );
+  check(
+    "the window shadow reads as a decoration (sharing state none), not a setup window",
+    shadows.length > 0,
+    { shadows, setup: seen.setupWindows },
+  );
+  const unexpected = seen.setupWindows.filter(
+    (row) => !(suiteWindowsFrom && Date.parse(row.at) >= suiteWindowsFrom),
+  );
+  check(
+    "no worker window appeared except the Settings and Timeline windows the suite opened",
+    unexpected.length === 0,
+    seen.setupWindows,
+  );
   outcome = checks.every((entry) => entry.ok) ? "passed" : "failed";
 } catch (error) {
   check("suite (threw)", false, {
     error: error instanceof Error ? error.stack : String(error),
   });
 } finally {
+  if (!watchStopped) await watch.stop().catch(() => undefined);
   await client.close().catch(() => {});
   native.close();
   await queryWorker("shutdown_if_idle", socket).catch(() => {});

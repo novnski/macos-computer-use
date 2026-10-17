@@ -18,6 +18,8 @@ export type WatchedWindow = {
   executable: string;
   owner: string;
   layer: number;
+  /** kCGWindowSharingState: 0 none, 1 read-only (the AppKit default). */
+  sharing: number;
   width: number;
   height: number;
   at: string;
@@ -28,20 +30,23 @@ export type PromptWatch = {
     prompts: WatchedWindow[];
     /**
      * Windows of watched apps below the menu-bar layer and at least 300×200 points: the worker's
-     * setup window or its Settings helper panel. The agent cursor is also a layer-0 window (ordered
-     * just above the target window) but about 100×55, so it is listed with the other windows.
+     * setup, Settings or Timeline window or its Settings helper panel. The agent cursor is also a
+     * layer-0 window (ordered just above the target window) but about 100×55, and the window shadow
+     * (ordered just below it, 80 points larger than the target) has sharing state none, so both are
+     * listed with the other windows.
      */
     setupWindows: WatchedWindow[];
-    /** Other new windows of watched apps (agent cursor, menu-bar item), for the record. */
+    /** Other new windows of watched apps (agent cursor, window shadow, menu-bar item), for the record. */
     otherWindows: WatchedWindow[];
     frontmost: { bundleId: string; at: string }[];
     started: boolean;
   }>;
 };
 
-// Setup is a 580×520 normal window; its Settings helper a 320×250 floating panel (layer 3).
+// Setup is an 820-point-wide normal window; its Settings helper a 320×250 floating panel (layer 3).
+// The window shadow is the worker's only large layer-0 window with sharing state none.
 const setupLike = (row: WatchedWindow) =>
-  row.layer < 20 && row.width >= 300 && row.height >= 200;
+  row.layer < 20 && row.width >= 300 && row.height >= 200 && row.sharing !== 0;
 
 /** Samples every 200 ms until the stop file appears; one JSON line per new relevant window. */
 const script = `
@@ -77,7 +82,7 @@ function run(argv) {
       const kind = bundles.has(bundle) || executables.has(executable) || executables.has(owner) ? "protected" : watched.has(bundle) ? "watched" : null;
       if (!kind) continue;
       const bounds = w.kCGWindowBounds || {};
-      emit({ event: "window", kind, pid, bundleId: bundle, executable, owner, layer: w.kCGWindowLayer || 0, width: bounds.Width || 0, height: bounds.Height || 0 });
+      emit({ event: "window", kind, pid, bundleId: bundle, executable, owner, layer: w.kCGWindowLayer || 0, sharing: w.kCGWindowSharingState === undefined ? 1 : w.kCGWindowSharingState, width: bounds.Width || 0, height: bounds.Height || 0 });
     }
     const frontApp = $.NSWorkspace.sharedWorkspace.frontmostApplication;
     const front = frontApp.isNil() || frontApp.bundleIdentifier.isNil() ? "" : ObjC.unwrap(frontApp.bundleIdentifier);

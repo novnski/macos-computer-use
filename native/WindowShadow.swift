@@ -26,6 +26,9 @@ final class WindowShadow {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         panel.level = .normal
         panel.title = "macOS Computer Use window shadow"
+        // A decoration, not content: sharing state "none" in the window list. The E2E screen watcher
+        // (e2e/prompt-watch.ts) reads no titles and tells it from a setup window by this.
+        panel.sharingType = .none
         panel.setAccessibilityElement(false)
         let view = NSView()
         view.wantsLayer = true
