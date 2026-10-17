@@ -277,7 +277,7 @@ extension Worker {
                 _ = interventions.finish(read, owner: watch.owner, acknowledge: true)
                 let check = {
                     try self.feedback.check()
-                    try self.interventions.check(pid: watch.pid, owner: watch.owner, token: read.token)
+                    try self.interventions.check(pid: watch.pid, owner: watch.owner, token: read.token, checkControl: self.feedback.check)
                 }
                 try check()
                 let placed = topologyDisplayTarget(current, agent, resizable: resizable)

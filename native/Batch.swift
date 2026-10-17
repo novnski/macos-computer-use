@@ -27,7 +27,7 @@ extension Worker {
     /// Stops after which reading the app is still appropriate (finalCapture may run).
     static let batchUnreadable: Set<String> = ["operator_paused", "app_stopped_by_user", "cancelled", "user_interaction_active",
         "user_intervention_requires_observation", "intervention_monitor_unavailable", "app_terminated", "app_changed",
-        "accessibility_permission_required", "native_error"]
+        "accessibility_permission_required", "consent_denied", "native_error"]
 
     func batch(_ input: [String: Any]) throws -> [String: Any] {
         try requireAX()
@@ -65,6 +65,11 @@ extension Worker {
                 actingSnapshot = authority
                 do {
                     try batchCheck(authority)
+                    // Recheck explicit user blocklists after every wait. A newly blocked app
+                    // stops later steps without replaying earlier input.
+                    if case .deny(let failure) = Consent.shared.evaluate(self, "batch", input, ConsentTarget.of(app)) {
+                        throw failure
+                    }
                     switch step.type {
                     case "wait":
                         try hold(step.input["ms"] as? Double ?? 0)
@@ -302,7 +307,7 @@ extension Worker {
         try feedback.check()
         if isCancelled() { try fail("cancelled", "The client disconnected during the batch; later steps were not executed.") }
         guard let app = runningApplication(authority.pid), !app.isTerminated else { try fail("app_terminated", "The app terminated during the batch; later steps were not executed.") }
-        try interventions.check(pid: authority.pid, owner: sessionID, token: authority.interventionToken)
+        try interventions.check(pid: authority.pid, owner: sessionID, token: authority.interventionToken, checkControl: feedback.check)
     }
 
     static func sameFrame(_ a: CGRect, _ b: CGRect) -> Bool {
@@ -387,11 +392,15 @@ extension Worker {
         var input: [String: Any] = ["app": String(authority.pid)]
         if let window = options["windowId"] { input["windowId"] = window } else if let limit = windowLimit { input["windowId"] = limit.id }
         for key in ["limit", "depth"] { if let value = options[key] { input[key] = value } }
-        do { return try observeWithScreenshot(input) }
+        func capture() throws -> [String: Any] {
+            try Consent.shared.authorize(self, input.merging(["method": "observe"]) { _, new in new })
+            return try observeWithScreenshot(input)
+        }
+        do { return try capture() }
         catch let failure as Failure where failure.code == "observation_changed" {
             try hold(150)
             try batchCheck(authority)
-            return try observeWithScreenshot(input)
+            return try capture()
         }
     }
 }

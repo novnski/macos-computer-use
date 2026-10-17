@@ -22,6 +22,14 @@ const worker = resolve(
 );
 const bundle = resolve(root, "build/macOS Computer Use Worker.app");
 const bridge = resolve(root, "dist/clipboard-bridge");
+const scriptsBundle = resolve(
+  bundle,
+  "Contents/Helpers/macOS Computer Use Scripts.app",
+);
+const scriptsBinary = resolve(
+  scriptsBundle,
+  "Contents/MacOS/macos-computer-use-scripts",
+);
 type Check = {
   name: string;
   status: "passed" | "failed" | "blocked";
@@ -68,6 +76,7 @@ if (await build("universal", { MACOS_COMPUTER_USE_UNIVERSAL: "1" })) {
   for (const [name, file] of [
     ["worker", worker],
     ["clipboard bridge", bridge],
+    ["Scripts helper", scriptsBinary],
   ] as const) {
     const info = run("xcrun", ["lipo", "-info", file]).stdout.trim();
     // This lipo accepts one architecture per -verify_arch.
@@ -110,6 +119,7 @@ if (await build("universal", { MACOS_COMPUTER_USE_UNIVERSAL: "1" })) {
   for (const [name, file] of [
     ["worker", bundle],
     ["clipboard bridge", bridge],
+    ["Scripts helper", scriptsBundle],
   ] as const) {
     const arm = identity("arm64", file);
     const intel = identity("x86_64", file);
@@ -182,6 +192,11 @@ if (await build("default", {})) {
     "default clipboard bridge stays native-only",
     archs(bridge).join(",") === expected,
     archs(bridge),
+  );
+  check(
+    "default Scripts helper stays native-only",
+    archs(scriptsBinary).join(",") === expected,
+    archs(scriptsBinary),
   );
   check(
     "default build keeps the universal build's designated requirement",

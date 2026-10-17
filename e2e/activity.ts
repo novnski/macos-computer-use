@@ -1252,14 +1252,30 @@ try {
       4000,
     );
     const resumed = menu("Resume computer use");
+    const resumedState = await until(
+      async () => (await workerRequest("feedback")).result ?? {},
+      (value) => value.paused === false,
+      4000,
+    );
     check(
       "Stop all computer use releases the assertion",
       held &&
         stopped.pressed === true &&
         releasedByStop.ok &&
-        resumed.pressed === true,
-      { held, stopped, resumed, after: releasedByStop.value },
+        resumed.pressed === true &&
+        resumedState.ok,
+      {
+        held,
+        stopped,
+        resumed,
+        after: releasedByStop.value,
+        paused: resumedState.value.paused,
+      },
     );
+    if (!resumedState.ok)
+      throw new Error(
+        "Resume was pressed but the worker did not report paused=false",
+      );
   }
 
   // ---------- a crashed worker holds no assertion ----------

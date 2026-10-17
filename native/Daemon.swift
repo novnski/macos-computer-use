@@ -116,7 +116,7 @@ final class NativeDaemon {
                 scanned = 0
                 let received = String(decoding: pending[..<newline], as: UTF8.self)
                 pending.removeSubrange(...newline)
-                // Consent prompts block this client's thread, not the main run loop (native/ConsentGate.swift).
+                // Read-only compatibility status is handled outside normal method dispatch.
                 let (refused, line) = Consent.gate(received, worker: worker, client: client)
                 if refused == nil, Waits.isWait(line) {
                     waits.enter()

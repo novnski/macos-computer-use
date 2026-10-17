@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
+  link,
   lstat,
   mkdir,
   open,
@@ -13,7 +14,7 @@ import { resolve } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
 import { summaryArg, summaryInput } from "./activity.js";
-import { ConsentAwareWorker } from "./consent.js";
+import { AppContentWorker } from "./consent.js";
 import { NativeError } from "./native.js";
 import type { WaitCondition } from "./waits.js";
 import {
@@ -115,7 +116,7 @@ async function existing(path: string) {
     );
   return info;
 }
-async function writeAtomic(path: string, text: string) {
+async function writeAtomic(path: string, text: string, overwrite = true) {
   const directory = await safeDirectory();
   const temporary = resolve(directory, `.${randomUUID()}.tmp`);
   const handle = await open(temporary, "wx", 0o600);
@@ -126,10 +127,20 @@ async function writeAtomic(path: string, text: string) {
     await handle.close();
   }
   try {
-    await rename(temporary, path);
+    if (overwrite) await rename(temporary, path);
+    // An existence check followed by rename is not exclusive: concurrent sessions could all
+    // report success while overwriting each other. A same-directory hard link publishes the
+    // complete file atomically only if the destination is still absent.
+    else await link(temporary, path);
   } catch (error) {
-    await rm(temporary, { force: true });
+    if (!overwrite && (error as NodeJS.ErrnoException).code === "EEXIST")
+      fail(
+        "workflow_exists",
+        `Workflow ${path} was saved by another session. Nothing was overwritten.`,
+      );
     throw error;
+  } finally {
+    await rm(temporary, { force: true }).catch(() => {});
   }
 }
 const hash = (text: string) =>
@@ -150,7 +161,7 @@ export async function saveWorkflow(
   if (problems.length)
     fail("workflow_invalid", `Not saved: ${problems.slice(0, 5).join("; ")}`);
   const source = renderWorkflow(workflow);
-  await writeAtomic(path, source);
+  await writeAtomic(path, source, overwrite);
   return { path, source, hash: hash(source) };
 }
 export async function loadWorkflow(name: string) {
@@ -915,7 +926,7 @@ export type WorkflowStatus = {
  * session (direct tools and the js runtime's cua calls alike) and turns dispatched actions into
  * semantic steps. The `workflow` method is answered here and never reaches the Swift worker.
  */
-export class WorkflowWorker extends ConsentAwareWorker {
+export class WorkflowWorker extends AppContentWorker {
   private recording?: Recording;
   get isRecording() {
     return this.recording !== undefined;

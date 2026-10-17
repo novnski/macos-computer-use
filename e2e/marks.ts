@@ -17,6 +17,7 @@ import { buildElectronFixture } from "./electron-fixture.js";
 import {
   assertUserFocusKept,
   type BackgroundApp,
+  foregroundTests,
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
@@ -320,12 +321,56 @@ const launched: BackgroundApp[] = [];
 const fixtureBinaries = [boardApp, popupApp].map(
   (path) => `${path}/Contents/MacOS/`,
 );
+function fixtureProcesses(app: string) {
+  const prefix = `${app}/Contents/`;
+  return spawnSync("ps", ["-axo", "pid=,command="], { encoding: "utf8" })
+    .stdout.split("\n")
+    .flatMap((line) => {
+      const match = line.match(/^\s*(\d+)\s+(.*)$/);
+      return match?.[2].startsWith(prefix) ? [Number(match[1])] : [];
+    });
+}
+function signalFixture(app: string, signal: "SIGTERM" | "SIGKILL") {
+  const signalled: number[] = [];
+  for (const pid of fixtureProcesses(app)) {
+    const current = spawnSync("ps", ["-p", String(pid), "-o", "command="], {
+      encoding: "utf8",
+    }).stdout.trim();
+    if (!current.startsWith(`${app}/Contents/`)) continue;
+    try {
+      process.kill(pid, signal);
+      signalled.push(pid);
+    } catch {}
+  }
+  return signalled;
+}
+async function stopFixture(instance: BackgroundApp, app: string) {
+  signalFixture(app, "SIGTERM");
+  const exited = await Promise.race([
+    instance.exited.then(() => true),
+    Bun.sleep(3000).then(() => false),
+  ]);
+  const forced = exited ? [] : signalFixture(app, "SIGKILL");
+  if (!exited) await Bun.sleep(300);
+  const remaining = fixtureProcesses(app);
+  summary.fixtureShutdown ??= [];
+  const records = summary.fixtureShutdown as unknown[];
+  records.push({ app, exitedGracefully: exited, forced, remaining });
+  assert.equal(
+    remaining.length,
+    0,
+    "only this fixture's processes were stopped within the cleanup deadline",
+  );
+}
 function quitFixtures() {
-  for (const item of launched) item.kill();
-  // Anything launched but never registered (a launch that timed out) is found by its bundle path.
-  for (const binary of fixtureBinaries) spawnSync("pkill", ["-f", binary]);
-  if (!("blocked" in electron))
-    spawnSync("pkill", ["-f", `${electron.app}/Contents/MacOS/`]);
+  // Exact executable prefixes exclude diagnostic commands that merely mention these paths.
+  for (const app of [
+    boardApp,
+    popupApp,
+    appKitFixture,
+    ...("blocked" in electron ? [] : [electron.app]),
+  ])
+    signalFixture(app, "SIGTERM");
 }
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
   process.on(signal, () => {
@@ -465,6 +510,7 @@ async function observeMarks(app: string, extra: Record<string, unknown> = {}) {
 async function clickCount() {
   return (await readBoard()).clicks.length;
 }
+let vmDesk = false;
 
 try {
   const permission = (await call("macos_permissions", {})).data;
@@ -483,6 +529,18 @@ try {
       "The staged worker lacks Accessibility or Screen Recording; marks UI verification cannot run.";
     throw new Error(blockedReason);
   }
+  if (foregroundTests && process.env.MACOS_COMPUTER_USE_E2E_VM === "1") {
+    // A dedicated display keeps the fixture scenes off Terminal's windows. Primary-display
+    // window-order failures remain separate audit evidence; this does not relax the assertions.
+    const desk = await call("macos_agent_desk", {
+      action: "enable",
+      width: 1920,
+      height: 1080,
+      hiDPI: true,
+    });
+    vmDesk = true;
+    summary.vmDesk = desk.data;
+  }
   const workerPid = permission.pid as number;
 
   // ---- A. Canvas board: AX quality, plain screenshot ------------------------------------------
@@ -496,6 +554,11 @@ try {
   const board = await until(readBoard, (value) => value.controls?.length > 20);
   assert.ok(board, "board fixture state");
   await placed(boardStatePath, "board");
+  if (vmDesk) {
+    summary.boardDesk = (
+      await call("macos_agent_desk", { action: "move", app: String(board.pid) })
+    ).data;
+  }
   assertBehindUser("board launched", [board.pid]);
   const app = String(board.pid);
   await Bun.sleep(300);
@@ -523,7 +586,17 @@ try {
     plain.text.includes("axQuality empty → marks"),
     plain.text.split("\n").find((line) => line.startsWith("axQuality")),
   );
-  const screenshot = await call("macos_screenshot", { app });
+  summary.boardWindows = plainObservation.windows;
+  assert.ok(
+    plainObservation.windows.some(
+      (window) => window.windowId === board.windowId,
+    ),
+    "the placed board window must be observable before capture",
+  );
+  const screenshot = await call("macos_screenshot", {
+    app,
+    windowId: board.windowId,
+  });
   summary.plainScreenshot = { bytes: screenshot.bytes };
 
   // ---- B. Marks capture: accuracy, false marks, payload --------------------------------------
@@ -822,7 +895,24 @@ try {
   capture = await observeMarks(app, { marks: { annotate: false } });
   const original = (await readBoard()).window;
   await command(boardStatePath, `move ${original.x + 30} ${original.y + 20}`);
-  await until(readBoard, (value) => value.window.x !== original.x, 3000);
+  const moved = await until(
+    async () =>
+      readWindowOrder().windows.find((window) => window.id === board.windowId),
+    (window) =>
+      !!window &&
+      Math.abs(window.bounds.x - original.x) > 10 &&
+      Math.abs(window.bounds.y - original.y) > 10,
+    3000,
+  );
+  summary.windowMove = {
+    original,
+    requested: { x: original.x + 30, y: original.y + 20 },
+    observed: moved,
+  };
+  assert.ok(
+    moved,
+    "WindowServer confirms the fixture moved before testing stale marks",
+  );
   await refused(
     "refuse: window moved since the marks capture",
     "macos_click",
@@ -833,7 +923,20 @@ try {
     "mark_target_stale",
   );
   await command(boardStatePath, `move ${original.x} ${original.y}`);
-  await until(readBoard, (value) => value.window.x === original.x, 3000);
+  assert.ok(
+    await until(
+      async () =>
+        readWindowOrder().windows.find(
+          (window) => window.id === board.windowId,
+        ),
+      (window) =>
+        !!window &&
+        Math.abs(window.bounds.x - original.x) < 1 &&
+        Math.abs(window.bounds.y - original.y) < 1,
+      3000,
+    ),
+    "WindowServer confirms the fixture returned to its original frame",
+  );
   check(
     "refusals after a click sent nothing",
     (await clickCount()) === afterBatch && afterBatch === afterOne + 1,
@@ -864,19 +967,38 @@ try {
     resolve(dir, "zoom-after-marks.png"),
     Buffer.from(zoom.image?.data ?? "", "base64"),
   );
+  const sourceCapture = small.observation.screenshot as {
+    sourcePixelWidth: number;
+    bounds: Box;
+  };
+  const sourceScale =
+    sourceCapture.sourcePixelWidth / sourceCapture.bounds.width;
   check(
     "zoom: reads the marks capture at full density (clean pixels; see zoom-after-marks.png)",
-    zoom.image !== undefined && (zoom.data.pixelsPerPoint as number) >= 1.9,
-    { pixelsPerPoint: zoom.data.pixelsPerPoint },
+    zoom.image !== undefined &&
+      Math.abs((zoom.data.pixelsPerPoint as number) - sourceScale) < 0.05,
+    { pixelsPerPoint: zoom.data.pixelsPerPoint, sourceScale },
   );
 
   // ---- F. cua getMarks() + click("m<n>") ------------------------------------------------------
   const reject = (await readBoard()).controls.find(
     (control) => control.key === "button-reject",
   );
+  assert.ok(reject);
+  // This checks badge-ID dispatch independently of the accuracy/label gate above. In a VM
+  // Vision may fall back to fast recognition and misspell Reject; use the rendered control's
+  // known screenshot rectangle, just as a caller can choose its numbered visual badge.
+  const sx = marks.capture.imageWidth / marks.capture.bounds.width;
+  const sy = marks.capture.imageHeight / marks.capture.bounds.height;
+  const rejectImage = {
+    x: (reject.rect.x - marks.capture.bounds.x) * sx,
+    y: (reject.rect.y - marks.capture.bounds.y) * sy,
+    width: reject.rect.width * sx,
+    height: reject.rect.height * sy,
+  };
   const cuaBefore = await clickCount();
   const js = await call("js", {
-    code: `const app = await cua.getApp(${JSON.stringify(app)}); const found = await app.getMarks({emit: false}); const mark = found.marks.find((m) => m.label === "Reject"); await app.click(mark.id); nodeRepl.write(JSON.stringify({count: found.marks.length, id: mark.id, bounds: mark.bounds, space: found.coordinateSpace, quality: found.axQuality?.level}));`,
+    code: `const app = await cua.getApp(${JSON.stringify(app)}); const found = await app.getMarks({emit: false}); const rect = ${JSON.stringify(rejectImage)}; const candidates = found.marks.filter((m) => m.center[0] >= rect.x && m.center[0] <= rect.x+rect.width && m.center[1] >= rect.y && m.center[1] <= rect.y+rect.height); if(candidates.length !== 1) throw new Error("Expected exactly one badge over Reject, got "+candidates.length); const mark = candidates[0]; await app.click(mark.id); nodeRepl.write(JSON.stringify({count: found.marks.length, id: mark.id, label:mark.label, bounds: mark.bounds, space: found.coordinateSpace, quality: found.axQuality?.level}));`,
   });
   const cuaAfter = await until(
     readBoard,
@@ -889,6 +1011,9 @@ try {
     cuaAfter?.clicks.at(-1)?.target === "button-reject",
     { output: jsOutput, hit: cuaAfter?.clicks.at(-1), reject: reject?.rect },
   );
+  assertBehindUser("after cua mark click, before any popup fixture", [
+    board.pid,
+  ]);
 
   // ---- G. Possible distractions ----------------------------------------------------------------
   // A foreign pop-up after the last action (the cua click above).
@@ -997,7 +1122,7 @@ try {
   // A normal sheet is a blocker, not a distraction.
   await command(boardStatePath, "sheet");
   await until(readBoard, (value) => value.sheetOpen, 3000);
-  await Bun.sleep(300);
+  await placed(boardStatePath, "sheet");
   assertBehindUser("sheet shown", [board.pid]);
   const withSheet = await call("macos_observe", { app, includeBlockers: true });
   const sheetBlockers = (
@@ -1033,6 +1158,14 @@ try {
   const appKit = await startFixture(appKitFixture, resolve(dir, "appkit"));
   launched.push(appKit.app);
   await appKit.until((value) => typeof value.pid === "number", 5000);
+  if (vmDesk) {
+    summary.appKitDesk = (
+      await call("macos_agent_desk", {
+        action: "move",
+        app: String(appKit.pid),
+      })
+    ).data;
+  }
   await Bun.sleep(500);
   assertBehindUser("AppKit fixture launched", [appKit.pid]);
   const appKitQuality = (
@@ -1140,6 +1273,14 @@ try {
     await Bun.sleep(500);
     // Invisible until its place in the window order is checked; then it is revealed.
     if (ready) {
+      if (vmDesk) {
+        electronSummary.initialDeskPlacement = (
+          await call("macos_agent_desk", {
+            action: "move",
+            app: String(ready.pid),
+          })
+        ).data;
+      }
       assertBehindUser("electron ordered in (invisible)", [ready.pid]);
       await command(electronStatePath, "reveal");
       await until(readElectron, (value) => value.revealed === true, 3000);
@@ -1493,15 +1634,47 @@ try {
         coverState.clicks.length === 0,
       );
       electronSummary.occluded = { ...occluded, findings: occludedFindings };
-      cover.kill();
-      await cover.exited;
-      unverified.push({
-        step: "electron on the Agent Desk",
-        reason:
-          "Attaching the Agent Desk virtual display can rearrange the user's windows (it moved a Finder window in an earlier run); not run on this shared Mac.",
-      });
-      electronApp.kill();
-      await electronApp.exited;
+      await stopFixture(cover, popupApp);
+      if (vmDesk) {
+        const moved = await call("macos_agent_desk", {
+          action: "move",
+          app: electronPid,
+        });
+        const deskMarks = await observeMarks(electronPid);
+        const button = deskMarks.observation.marks?.items.find(
+          (mark) => mark.label === "Increment",
+        );
+        const beforeDesk = (await readElectron()).counter;
+        assert.ok(button, "Electron Increment mark on the Agent Desk");
+        await call("macos_click", {
+          observationId: deskMarks.observation.observationId,
+          markId: button.id,
+        });
+        const afterDesk = await until(
+          readElectron,
+          (value) => value.counter === beforeDesk + 1,
+          4000,
+        );
+        check(
+          "electron on Agent Desk: captures and mark clicks reach the app",
+          !!deskMarks.image && !!afterDesk,
+          { moved: moved.data, before: beforeDesk, after: afterDesk?.counter },
+        );
+        electronSummary.agentDesk = {
+          moved: moved.data,
+          marks: deskMarks.observation.marks?.count,
+          before: beforeDesk,
+          after: afterDesk?.counter,
+        };
+        await call("macos_agent_desk", { action: "release", app: electronPid });
+      } else {
+        unverified.push({
+          step: "electron on the Agent Desk",
+          reason:
+            "Virtual-display attachment is exercised only in explicit VM foreground runs; it can rearrange a physical user's windows.",
+        });
+      }
+      await stopFixture(electronApp, electron.app);
     }
   }
 
@@ -1525,6 +1698,8 @@ try {
 } finally {
   quitFixtures();
   await Bun.sleep(500);
+  if (vmDesk)
+    await call("macos_agent_desk", { action: "disable" }).catch(() => {});
   const leftovers = [
     ...fixtureBinaries,
     ...("blocked" in electron ? [] : [`${electron.app}/Contents/MacOS/`]),

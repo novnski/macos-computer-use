@@ -3,11 +3,28 @@ import { execFileSync } from "node:child_process";
 /**
  * Signs a test fixture or helper with the same identity as the build. Ad-hoc signed binaries can
  * make syspolicyd reject them and macOS show the user a "could not verify … free of malware"
- * alert, so suites never sign with "-". Verifies the result strictly before anything runs it.
+ * alert, so physical-host suites require certificate signing. Disposable VM runs have an explicit
+ * hypervisor-checked exception. Verifies the result strictly before anything runs it.
  */
 let identity: string | undefined;
 function signingIdentity(): string {
   if (identity) return identity;
+  // Disposable Tart guests have no developer private keys. Explicit VM runs may sign fixtures
+  // ad-hoc, but only after checking the OS hypervisor flag; this exception never applies on the
+  // user's physical Mac or to the distributable worker built by scripts/build.ts.
+  if (process.env.MACOS_COMPUTER_USE_E2E_VM === "1") {
+    const virtualized = execFileSync(
+      "/usr/sbin/sysctl",
+      ["-n", "kern.hv_vmm_present"],
+      { encoding: "utf8" },
+    ).trim();
+    if (virtualized !== "1")
+      throw new Error(
+        "VM fixture signing is permitted only inside a virtual machine.",
+      );
+    identity = "-";
+    return identity;
+  }
   const listed = execFileSync(
     "security",
     ["find-identity", "-v", "-p", "codesigning"],

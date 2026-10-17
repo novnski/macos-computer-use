@@ -78,32 +78,25 @@ page. Nothing is replayed after an uncertain result.
 25. **Runaway launches.** One isolated browser per task (a second request returns the same
     browser) and at most four on the Mac: `isolated_browser_limit`.
 
-### 4. Sensitive-site guard
+### 4. Explicit user site blocks
 
-26. **Inputs on a sensitive page** (click, drag, type, key, paste, set value, select text,
-    secondary actions, coordinate and DOM-node actions, Playwright input and `evaluate`,
-    mutating raw CDP) refuse with `sensitive_site_requires_user` before dispatch. Reads stay
-    allowed: snapshot, find, AX state, screenshots, title/URL, visible DOM, logs, traces,
-    recordings, scrolling and navigation.
-27. **Embedded payment frames.** Element actions check the element's own frame URL;
-    coordinate actions check the iframe under the point (one level). A sensitive frame inside
-    an ordinary page is refused like a sensitive page.
-28. **List errors.** The user's list
-    (`~/Library/Application Support/macos-computer-use/sensitive-sites.txt`, or
-    `MACOS_COMPUTER_USE_SENSITIVE_SITES`) is re-read when it changes. An unreadable or
-    oversized file falls back to the built-in defaults (never fewer protections); malformed
-    lines are ignored and reported by `tab.sensitiveSite()`.
-29. **Matching tricks.** Hosts are compared as lower-case punycode on label boundaries
-    (`paypal.com` matches `www.paypal.com`, not `notpaypal.com` or `paypal.com.evil.test`);
-    paths match on segment boundaries; userinfo and ports cannot hide the host.
-30. **Consent.** The check goes through a `SensitiveSiteConsent` interface. Until the
-    worker-owned consent prompt (consent-safety branch) is wired in, the default provider
-    answers `unavailable` and the action is refused. The guard asks for every action and
-    caches nothing: `allow_once` and `allow_session` permit the action (remembering a
-    session answer is the provider's job, since only the worker sees turn and session
-    boundaries); `deny`, a timeout or a provider error refuse.
-31. **Navigation during the check.** The URL is read at dispatch. A navigation that lands
-    during an action's flight is not re-checked; the next action is.
+Tool approval belongs to the MCP host ([approval model](approval-model.md)); there is no
+built-in sensitive-site list, consent provider or second approval prompt.
+
+26. **Explicit user blocks.** Input on a site the user listed fails `site_blocked_by_user`
+    before dispatch. Reads remain allowed by this legacy file; Settings > Blocked Sites is the
+    separate extension-enforced blocklist. No bank, password-manager or sign-in domain is
+    automatically denied by this module.
+27. **Embedded frames.** The target frame is checked against explicit user entries too.
+28. **List errors.** `sensitive-sites.txt` (or `MACOS_COMPUTER_USE_SENSITIVE_SITES`) is re-read
+    when changed. Missing means no entries; an unreadable/oversized existing file refuses with
+    an error. Malformed lines produce warnings. Legacy `-entry` lines have no built-in rule to
+    remove and add no restriction.
+29. **Matching.** Hosts use punycode and label boundaries; paths use segment boundaries.
+30. **No approval API.** A caller cannot approve, override or temporarily bypass a user entry.
+    Only the user edits the explicit list. `tab.sensitiveSite()` is a compatibility readout of
+    matching user entries, not a request for approval.
+31. **Navigation.** Rules are checked at dispatch; subsequent actions check the new URL.
 
 ### 5. Traces and network (`tab.dev.trace`, `tab.dev.network`)
 
@@ -161,7 +154,7 @@ page. Nothing is replayed after an uncertain result.
 | Ref snapshots and diffs | `tab.snapshot({diff?,maxBytes?,headings?,emit?})`; refs in `click`, `setValue`, `selectText`, `typeText`, `pressKey`, `paste`, `scroll`, `drag`, `performSecondaryAction` | `src/browser-snapshot.ts` |
 | Find | `tab.find(query,{limit?,emit?})` → `{query,total,matches:[{ref,role,name,score,reasons,…}],hint?}` | `src/browser-snapshot.ts` |
 | Isolated profile | `cua.getBrowser({isolated:true})` → the usual browser object plus `isolated: true` and `close()` | `src/browser-isolated.ts`, `src/browser-host.ts` |
-| Sensitive sites | refusal code `sensitive_site_requires_user`; `tab.sensitiveSite()`; `setSensitiveSiteConsent(provider)` | `src/browser-guard.ts` |
+| Explicit user site blocks | `site_blocked_by_user`; compatibility `tab.sensitiveSite()` status | `src/browser-guard.ts` |
 | Traces and network | `tab.dev.trace.start/stop/status`, `tab.dev.network.start/summary/stop` | `src/browser-dev.ts`, `src/browser-cdp.ts` |
 | Recordings | `tab.recording.start/stop/status` | `src/browser-recording.ts`, `src/gif.ts` |
 
@@ -206,18 +199,13 @@ only by exact id. A marker file records the owner PID and Chrome's PID. `turn_en
 checking `ps` shows `--user-data-dir=<that profile>`, then deletes the profile; profiles whose
 owner process died are swept the same way at the next launch or turn end.
 
-### Sensitive sites
+### Explicit site blocks (legacy sensitive-site file)
 
-The built-in list (about 90 entries: payments, banks and brokers, crypto exchanges, password
-managers, account-security and sign-in pages) plus the user's file. One entry per line,
-`host[:port][/path]`; `-entry` removes a default; `#` starts a comment. Checked before every
-tab input, coordinate/DOM-node action, Playwright input or `evaluate`, and raw CDP command
-outside a read-only allowlist. When a page embeds a sensitive frame, the target's own frame
-(element, point or focused element) is checked too; DOM-node actions, whose frame cannot be
-resolved, are then refused. `SensitiveSiteConsent.request()` receives URL, host, rule, source,
-action and task id; the default answers `unavailable`. The consent-safety branch's worker
-prompt can implement it (a native `consent_site` request answering allow once / for session /
-deny), installed with `setSensitiveSiteConsent()` where the runtime starts.
+Only positive entries in the user's file are enforced. One entry per line is
+`host[:port][/path]`; `#` starts a comment. The former built-in list and
+`setSensitiveSiteConsent` provider API were removed on 2026-10-17. Settings > Blocked Sites
+continues to be enforced by the extension. Input paths still check the target frame so a
+user-listed iframe cannot be bypassed through another browser surface.
 
 ### Traces and network
 
@@ -289,7 +277,7 @@ branch alone (browser-features 32/32 twice).
 The browser-features suite checks, among others: refs and diffs, stale/unknown refs after
 in-place change, removal and reload, the byte budget file, an iframe ref click, `find` on
 eleven queries including ambiguity and nearby text, every input path refused on a sensitive
-page with reads still working, consent allow/deny/crash, an embedded payment frame, the
+page with reads still working, the former consent-provider cases, an embedded payment frame, the
 built-in list through host-mapped domains (no network) and the user's file being re-read,
 traces with LCP, CLS, long tasks and slow/failed requests, auto-stop and byte caps, GIF frames
 decoded by Chrome's `ImageDecoder` with overlay, label and progress-bar pixels and no activity
@@ -312,6 +300,6 @@ cleanup and the crashed-owner sweep, and interruption by a helper restart and by
 - **The four-browser limit** for isolated profiles (would launch four Chromes in a run).
 - **Per-app "Stop using Chrome"** interrupts traces through the same socket close (4002) as
   Pause (4001); only Pause and a helper restart were exercised.
-- **Consent prompt.** Only the interface, with a test provider; the worker prompt lives on the
-  consent-safety branch.
+- **Historical consent provider.** The old test provider and built-in approval gate were removed;
+  current E2E checks host-dispatched actions and explicit user blocks.
 - **MP4.** Recordings are GIF only; MP4 would need AVFoundation in the worker or ffmpeg.

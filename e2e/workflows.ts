@@ -531,6 +531,75 @@ nodeRepl.write(JSON.stringify({result: {saved, secureError}}));`,
   );
 
   await h.run(
+    "concurrent sessions cannot overwrite a newly saved workflow",
+    async () => {
+      // Failure inventory: two absent-file checks can both pass; rename must not let the last
+      // writer silently replace the winner. A losing save must report workflow_exists and leave
+      // the winner's exact bytes intact. Exercise separate MCP server processes and real waits.
+      const writers = await Promise.all(
+        Array.from({ length: 4 }, (_, i) => h.connect(`workflow-writer-${i}`)),
+      );
+      const ready = resolve(h.dir, "concurrent-save-ready");
+      await writeFile(ready, "ready");
+      const rounds: Json[] = [];
+      reports.concurrentSaves = rounds;
+      try {
+        for (let round = 0; round < 8; round++) {
+          const collision = `collision-${stamp}-${round}`;
+          await Promise.all(
+            writers.map(async (writer, index) => {
+              const start = await h.call(writer, "macos_workflow", {
+                action: "record",
+                name: collision,
+                description: `writer ${index}`,
+              });
+              assert.ok(start.ok, start.text);
+              const wait = await h.call(writer, "macos_wait", {
+                app: fixtureBundle,
+                conditions: [{ kind: "file", path: ready, state: "exists" }],
+                timeoutMs: 1000,
+                observe: false,
+              });
+              assert.ok(wait.ok, wait.text);
+            }),
+          );
+          const saved = await Promise.all(
+            writers.map((writer) =>
+              h.call(writer, "macos_workflow", { action: "stop" }),
+            ),
+          );
+          const winners = saved.filter((result) => result.ok);
+          rounds.push({
+            round,
+            winners: winners.length,
+            errors: saved
+              .filter((result) => !result.ok)
+              .map((result) => result.error?.code),
+          });
+          assert.equal(winners.length, 1, JSON.stringify(rounds.at(-1)));
+          assert.ok(
+            saved
+              .filter((result) => !result.ok)
+              .every((result) => result.error?.code === "workflow_exists"),
+          );
+          const actual = await readFile(
+            resolve(h.workflowDir, `${collision}.workflow.js`),
+            "utf8",
+          );
+          assert.equal(
+            actual,
+            winners[0].data.source,
+            "the one successful save owns the exact final bytes",
+          );
+        }
+        return { rounds };
+      } finally {
+        await Promise.all(writers.map((writer) => writer.close()));
+      }
+    },
+  );
+
+  await h.run(
     "records a human demonstration from AX notifications and clicks",
     async () => {
       await h.reset();

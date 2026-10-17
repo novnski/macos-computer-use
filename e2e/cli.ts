@@ -303,8 +303,10 @@ try {
     });
 
   check(
-    "the fixture is signed with the build's certificate identity and verifies before launch",
-    !!fixtureSignature && !/Signature=adhoc/.test(fixtureSignature),
+    "the fixture verifies with certificate signing, or the explicit VM-only fixture policy",
+    !!fixtureSignature &&
+      (process.env.MACOS_COMPUTER_USE_E2E_VM === "1" ||
+        !/Signature=adhoc/.test(fixtureSignature)),
     fixtureSignature?.match(/^(Identifier|Authority|TeamIdentifier)=.*$/gm),
   );
   if (fixtureSignature)

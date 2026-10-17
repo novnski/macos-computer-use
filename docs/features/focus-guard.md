@@ -16,6 +16,13 @@ The next successful native result of each affected session reports
 `target_self_activated` or `space_switch_reverted` under `focusGuardEvents`.
 `macos_feedback` includes the guard's state under `focusGuard`.
 
+The guard watches app activation and Space changes, not ordinary window stacking.
+A background click can raise a target window over the user's window without changing
+the frontmost app. This was reproduced on macOS 14 during the
+[2026-10-17 audit](../AUDIT-2026-10-17.md), and remains an open limitation. Agent Desk
+separates target windows onto another display; a passing Agent Desk run does not prove
+that background clicks preserve stacking on the user's display.
+
 ## Failure modes (written before implementation)
 
 1. **Target self-activation caused by the agent** (an "Open in app" button the agent

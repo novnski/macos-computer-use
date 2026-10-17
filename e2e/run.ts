@@ -756,7 +756,8 @@ try {
       code: "var shot = await app.getScreenshot({emit:false}); nodeRepl.write(JSON.stringify({width:Buffer.from(shot).readUInt32BE(16),height:Buffer.from(shot).readUInt32BE(20)}));",
     });
     const imageText = imageInfo.result.content.find(
-      (item) => item.type === "text",
+      // App reads now prepend an untrusted-data notice; the cell's JSON is its own item.
+      (item) => item.type === "text" && item.text.startsWith("{"),
     );
     assert.ok(imageText?.type === "text");
     const dimensions = JSON.parse(imageText.text) as {

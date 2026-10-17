@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { deflateSync } from "node:zlib";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { decodePng } from "../src/gif.js";
 import { socketPath } from "./socket-dir.js";
 
 // Section 6 browser features (docs/features/browser.md): ref snapshots and diffs, find, the
@@ -44,7 +45,6 @@ const socket = socketPath();
 
 const { launchBrowserHarness } = await import("./browser-harness.js");
 const { BrowserAPI, endBrowserTask } = await import("../src/browser.js");
-const { setSensitiveSiteConsent } = await import("../src/browser-guard.js");
 const { isolatedRoot } = await import("../src/browser-isolated.js");
 const { queryWorker, NativeWorker } = await import("../src/native.js");
 const { removeStoppedSocket } = await import("./test-worker.js");
@@ -672,7 +672,7 @@ try {
       const transfer = /^@(e\d+) button "Transfer"$/m.exec(text)?.[1] as string;
       const amount = /^@(e\d+) textbox "Amount"$/m.exec(text)?.[1] as string;
       const code =
-        /sensitive_site_requires_user: 127\.0\.0\.1 matches the sensitive-site rule "127\.0\.0\.1\/bank"/;
+        /site_blocked_by_user: 127\.0\.0\.1 matches the explicit site block "127\.0\.0\.1\/bank"/;
       const box = await bankPage.locator("#transfer").boundingBox();
       assert.ok(box);
       const point: [number, number] = [box.x + 5, box.y + 5];
@@ -735,46 +735,16 @@ try {
     },
   );
   await check(
-    "sensitive page: consent provider approves once or declines",
+    "explicit site block can be removed by the user without an approval API",
     async () => {
-      const calls: unknown[] = [];
-      setSensitiveSiteConsent({
-        request: async (input) => {
-          calls.push(input);
-          return "allow_once";
-        },
-      });
+      const original = await readFile(sensitiveFile, "utf8");
       try {
+        await writeFile(sensitiveFile, "# no explicit site blocks\n");
+        assert.equal((await bankTab.sensitiveSite()).sensitive, false);
         await bankTab.playwright.locator("#transfer").click();
         assert.equal(await transfers(), 1);
-        assert.deepEqual(
-          { ...(calls[0] as Record<string, unknown>), taskId: undefined },
-          {
-            url: `${base}/bank`,
-            host: "127.0.0.1",
-            rule: "127.0.0.1/bank",
-            source: "user",
-            action: "Playwright click",
-            taskId: undefined,
-          },
-        );
-        setSensitiveSiteConsent({ request: async () => "deny" });
-        await rejects(
-          bankTab.playwright.locator("#transfer").click(),
-          /the user declined/,
-        );
-        setSensitiveSiteConsent({
-          request: async () => {
-            throw new Error("provider crashed");
-          },
-        });
-        await rejects(
-          bankTab.playwright.locator("#transfer").click(),
-          /sensitive_site_requires_user/,
-        );
-        assert.equal(await transfers(), 1);
       } finally {
-        setSensitiveSiteConsent();
+        await writeFile(sensitiveFile, original);
       }
     },
   );
@@ -801,7 +771,7 @@ try {
       const frameBox = await merchantPage.locator("#card").boundingBox();
       assert.ok(frameBox);
       const code =
-        /sensitive_site_requires_user: 127\.0\.0\.1 matches .*"127\.0\.0\.1\/bank"/;
+        /site_blocked_by_user: 127\.0\.0\.1 matches .*"127\.0\.0\.1\/bank"/;
       await rejects(merchantTab.click(pay), code);
       await rejects(
         merchantTab.click([frameBox.x + 20, frameBox.y + 20]),
@@ -823,7 +793,7 @@ try {
     },
   );
   await check(
-    "built-in list guards a default host; removing it in the user's file un-guards it",
+    "former built-in finance domains add no second approval gate",
     async () => {
       const loaded: string[] = [];
       for (const host of mappedDefaults) {
@@ -835,41 +805,31 @@ try {
             () => page.url() === `http://${host}/checkout`,
             () => false,
           );
-        if (ok) loaded.push(host);
-        else await page.close();
+        if (!ok) {
+          await page.close();
+          continue;
+        }
+        loaded.push(host);
+        const target = await api.getTab(
+          { url: page.url() },
+          { browser: browserId },
+        );
+        const info = await target.sensitiveSite();
+        assert.equal(info.sensitive, false);
+        await target.click([50, 50]);
+        await target.playwright.evaluate(() => {
+          document.body.dataset.harnessApproval = "dispatched";
+        });
+        assert.equal(
+          await page.getAttribute("body", "data-harness-approval"),
+          "dispatched",
+        );
       }
       data.defaultHosts = loaded;
-      if (loaded.length < 2)
-        return `skipped: only ${loaded.length} mapped default hosts load over HTTP (HSTS preload)`;
-      const [guarded, removed] = loaded;
-      const rule = guarded.replace(/^www\./, "");
-      const guardedTab = await api.getTab(
-        { url: `http://${guarded}/checkout` },
-        { browser: browserId },
+      assert.ok(
+        loaded.length >= 1,
+        "at least one fixture-mapped former built-in domain must run",
       );
-      const info = await guardedTab.sensitiveSite();
-      assert.deepEqual(
-        [info.sensitive, info.rule, info.source],
-        [true, rule, "default"],
-      );
-      await rejects(
-        guardedTab.click([50, 50]),
-        new RegExp(
-          `sensitive_site_requires_user: ${guarded.replaceAll(".", "\\.")} matches the sensitive-site rule "${rule.replaceAll(".", "\\.")}" \\(built-in list\\)`,
-        ),
-      );
-      const removedTab = await api.getTab(
-        { url: `http://${removed}/checkout` },
-        { browser: browserId },
-      );
-      assert.equal((await removedTab.sensitiveSite()).sensitive, true);
-      // The list is re-read when the file changes.
-      await writeFile(
-        sensitiveFile,
-        `${await readFile(sensitiveFile, "utf8")}-${removed.replace(/^www\./, "")}\n`,
-      );
-      assert.equal((await removedTab.sensitiveSite()).sensitive, false);
-      await removedTab.click([50, 50]);
     },
   );
 
@@ -1289,11 +1249,25 @@ try {
       const masked = Buffer.from(
         await recordTab.getScreenshot({ emit: false }),
       ).toString("base64");
+      const playwrightMasked = (
+        await recordTab.playwright.screenshot()
+      ).toString("base64");
+      const locatorMasked = (
+        await recordTab.playwright.locator("html").screenshot()
+      ).toString("base64");
       const raw = (await recordPageHandle.screenshot()).toString("base64");
       const decoder = await harness.context.newPage();
       await decoder.goto(`${base}/decoder`);
       const report = await decoder.evaluate(
-        async ({ gif, masked, raw, box, viewportWidth }) => {
+        async ({
+          gif,
+          masked,
+          playwrightMasked,
+          locatorMasked,
+          raw,
+          box,
+          viewportWidth,
+        }) => {
           const fill = (img: ImageData, scale: number) => {
             let n = 0;
             let total = 0;
@@ -1370,12 +1344,16 @@ try {
             first: await frame(0),
             last: await frame(count - 1),
             masked: await png(masked),
+            playwrightMasked: await png(playwrightMasked),
+            locatorMasked: await png(locatorMasked),
             raw: await png(raw),
           };
         },
         {
           gif: (await readFile(recording.path)).toString("base64"),
           masked,
+          playwrightMasked,
+          locatorMasked,
           raw,
           box,
           viewportWidth,
@@ -1389,6 +1367,14 @@ try {
         `tab screenshot masked: ${report.masked}`,
       );
       assert.ok(report.raw < 0.2, `control shows the field: ${report.raw}`);
+      assert.ok(
+        report.playwrightMasked > 0.95,
+        `public Playwright screenshot masked: ${report.playwrightMasked}`,
+      );
+      assert.ok(
+        report.locatorMasked > 0.95,
+        `public locator screenshot masked: ${report.locatorMasked}`,
+      );
       await decoder.close();
     },
   );
@@ -1400,6 +1386,95 @@ try {
       assert.equal(await cursorVisibility(), "visible");
       const shot = await recordPageHandle.screenshot();
       await writeFile(resolve(artifacts, "record-page-with-cursor.png"), shot);
+    },
+  );
+  await check(
+    "screenshots mask iframe and open-shadow password inputs",
+    async () => {
+      const page = await open("/decoder?nested-passwords");
+      try {
+        await page.evaluate(() => {
+          document.documentElement.style.minHeight = "100vh";
+          document.body.style.cssText = "margin:0;background:white";
+          const frame = document.createElement("iframe");
+          frame.id = "password-frame";
+          frame.style.cssText =
+            "position:absolute;left:20px;top:20px;width:350px;height:120px;border:0";
+          frame.srcdoc =
+            '<body style="margin:0"><input id="frame-secret" type="password" value="nested-secret" style="width:250px;height:40px;font-size:24px;background:white;color:black"></body>';
+          document.body.append(frame);
+          const host = document.createElement("div");
+          host.id = "shadow-host";
+          host.style.cssText = "position:absolute;left:20px;top:180px";
+          host.attachShadow({ mode: "open" }).innerHTML =
+            '<input id="shadow-secret" type="password" value="shadow-secret" style="width:250px;height:40px;font-size:24px;background:white;color:black">';
+          document.body.append(host);
+        });
+        const frameInput = page
+          .frameLocator("#password-frame")
+          .locator("#frame-secret");
+        await frameInput.waitFor();
+        const boxes = [
+          await frameInput.boundingBox(),
+          await page.locator("#shadow-secret").boundingBox(),
+        ];
+        assert.ok(boxes.every(Boolean));
+        const current = await tab("/decoder?nested-passwords");
+        const shots = {
+          tab: Buffer.from(await current.getScreenshot({ emit: false })),
+          playwright: await current.playwright.screenshot(),
+          locator: await current.playwright.locator("html").screenshot(),
+          raw: await page.screenshot(),
+        };
+        const width = await page.evaluate(() => innerWidth);
+        const ratios: Record<string, number[]> = {};
+        for (const [name, bytes] of Object.entries(shots)) {
+          await writeFile(
+            resolve(artifacts, `nested-passwords-${name}.png`),
+            bytes,
+          );
+          const image = decodePng(bytes);
+          const scale = image.width / width;
+          ratios[name] = boxes.map((box) => {
+            assert.ok(box);
+            let total = 0,
+              grey = 0;
+            for (
+              let y = Math.ceil((box.y + 5) * scale);
+              y < (box.y + box.height - 5) * scale;
+              y++
+            )
+              for (
+                let x = Math.ceil((box.x + 5) * scale);
+                x < (box.x + box.width - 5) * scale;
+                x++
+              ) {
+                const offset = (y * image.width + x) * 4;
+                total++;
+                if (
+                  [0, 1, 2].every(
+                    (channel) =>
+                      Math.abs(image.data[offset + channel] - 120) < 10,
+                  )
+                )
+                  grey++;
+              }
+            return grey / total;
+          });
+        }
+        data.nestedPasswordFill = ratios;
+        for (const name of ["tab", "playwright", "locator"])
+          assert.ok(
+            ratios[name].every((ratio) => ratio > 0.95),
+            `${name} masks iframe and shadow fields: ${JSON.stringify(ratios[name])}`,
+          );
+        assert.ok(
+          ratios.raw.every((ratio) => ratio < 0.2),
+          "raw control leaves both fields visible",
+        );
+      } finally {
+        await page.close();
+      }
     },
   );
   await check(
@@ -1515,7 +1590,7 @@ try {
         "control: harness profile has the cookie",
       );
       await page.goto(`${base}/bank`);
-      await rejects(page.click([20, 20]), /sensitive_site_requires_user/);
+      await rejects(page.click([20, 20]), /site_blocked_by_user/);
     },
   );
   await check(
@@ -1574,7 +1649,7 @@ try {
         `var b = await cua.getTab({url: ${JSON.stringify(`${base}/bank`)}}, {browser: ${JSON.stringify(browserId)}}); await b.click([20, 20])`,
       );
       assert.equal(refused.isError, true);
-      assert.match(refused.text, /sensitive_site_requires_user/);
+      assert.match(refused.text, /site_blocked_by_user/);
       await client.callTool({ name: "turn_ended", arguments: {} });
     },
   );

@@ -9,10 +9,18 @@
 //
 // Nothing is downloaded into the guest: this checkout (with its signed build and node_modules),
 // the host's Bun and Node, and the host's Chrome for Testing are shared read-only and copied in.
-// Build on the host first (`bun run build`); the guest never signs anything, so its permission
-// grants survive host rebuilds made with the same signing identity.
+// Build on the host first (`bun run build`); the worker keeps the host's signing identity, so its
+// permission grants survive rebuilds. Test-only fixtures use explicit VM-only ad-hoc signing;
+// developer private keys are never copied into a guest.
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, readdirSync, realpathSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+} from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
@@ -111,6 +119,28 @@ const tools = `export PATH="$HOME/vm-tools/bun:$HOME/vm-tools/node/bin:$PATH"`;
 
 /** Copies this checkout and the shared tools into the guest. */
 function sync() {
+  // The marks suite also exercises Electron. Reuse only its matching host-cached macOS archive;
+  // do not silently skip that feature or download/install anything inside the guest.
+  let electronArchive: string | undefined;
+  try {
+    const version = JSON.parse(
+      readFileSync(resolve(root, "node_modules/electron/package.json"), "utf8"),
+    ).version as string;
+    if (/^\d+\.\d+\.\d+(?:[.-][A-Za-z0-9.-]+)?$/.test(version)) {
+      const name = `electron-v${version}-darwin-${process.arch === "arm64" ? "arm64" : "x64"}.zip`;
+      const cache = resolve(homedir(), "Library/Caches/electron");
+      const source = readdirSync(cache)
+        .map((entry) => resolve(cache, entry, name))
+        .find(existsSync);
+      if (source) {
+        mkdirSync(resolve(out, "electron-cache"), { recursive: true });
+        copyFileSync(source, resolve(out, "electron-cache", name));
+        electronArchive = name;
+      }
+    }
+  } catch {
+    /* The suite reports a missing Electron binary as unverified. */
+  }
   guest(
     [
       `mkdir -p ~/vm-tools ~/Library/Caches/ms-playwright ${guestRepo}`,
@@ -119,6 +149,12 @@ function sync() {
       // The browser suites look for ms-playwright/chromium-<revision>, the host's own name.
       `rm -rf ~/Library/Caches/ms-playwright/pw ~/Library/Caches/ms-playwright/chromium-shared`,
       `rsync -a "${shared}/pw/" ~/Library/Caches/ms-playwright/${chromiumName()}/`,
+      ...(electronArchive
+        ? [
+            "mkdir -p ~/Library/Caches/electron/mcu-vm",
+            `cp "${shared}/out/electron-cache/${electronArchive}" ~/Library/Caches/electron/mcu-vm/`,
+          ]
+        : []),
     ].join(" && "),
   );
   // The guest's virtiofs view of a running VM's share serves stale data for minutes after the
@@ -197,6 +233,23 @@ const allSuites: Record<string, string> = {
   transfers: "bun run e2e:transfers",
   browser: "bun run e2e:browser",
   "target-stop": "bun run e2e:target-stop",
+  batch: "bun run e2e:batch",
+  perception: "bun run e2e:perception",
+  "native-actions": "bun run e2e:native-actions",
+  consent: "bun run e2e:consent",
+  activity: "bun run e2e:activity",
+  interface: "bun run e2e:interface",
+  workflows: "bun run e2e:workflows",
+  teach: "bun run e2e:teach",
+  "capture-privacy": "bun run e2e:capture-privacy",
+  protocol: "bun run e2e:protocol",
+  "structured-actions": "bun run e2e:structured-actions",
+  marks: "bun run e2e:marks",
+  "browser-features": "bun run e2e:browser-features",
+  cli: "bun run e2e:cli",
+  installers: "bun run e2e:installers",
+  doctor: "bun run e2e:doctor",
+  lifecycle: "bun scripts/install.ts && bun run e2e:lifecycle",
 };
 
 /**
@@ -344,6 +397,7 @@ async function run(selected: string[]) {
       "defaults write dev.novnski.macos-computer-use.worker ForegroundPolicy always",
       `cd ${guestRepo}`,
       "export MACOS_COMPUTER_USE_E2E_FOREGROUND=1",
+      "export MACOS_COMPUTER_USE_E2E_VM=1",
       ...(process.env.MACOS_COMPUTER_USE_E2E_FILTER
         ? [
             `export MACOS_COMPUTER_USE_E2E_FILTER='${process.env.MACOS_COMPUTER_USE_E2E_FILTER.replaceAll("'", "'\\''")}'`,

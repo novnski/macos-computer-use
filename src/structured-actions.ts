@@ -1,6 +1,6 @@
 // Structured app actions: the user's shortcuts, AppleScript/JXA against one app and App Intents
-// discovery (docs/features/structured-actions.md). No consent layer of their own: with the user's
-// app rules on, they follow the target app's rules like other tools.
+// discovery (docs/features/structured-actions.md). The MCP host owns approval; explicit user
+// blocklists and macOS Automation permissions remain independent execution boundaries.
 import { randomUUID } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";

@@ -23,7 +23,7 @@ import {
   closeIsolatedBrowsers,
   launchIsolatedBrowser,
 } from "./browser-isolated.js";
-import { passwordMask } from "./browser-privacy.js";
+import { maskedScreenshotOptions, passwordMask } from "./browser-privacy.js";
 import { type RecordedAction, TabRecording } from "./browser-recording.js";
 import { rankElements, TabRefs } from "./browser-snapshot.js";
 import { capabilities, TabSurfaces } from "./browser-surfaces.js";
@@ -62,7 +62,7 @@ export async function endBrowserTask() {
   await closeIsolatedBrowsers(taskId).catch(() => 0);
 }
 const doc =
-  "Browser tabs expose getAXState, getScreenshot, getAXStateAndScreenshot, click, drag, scroll, selectText, setValue, performSecondaryAction, paste, pressKey, typeText, goto, back, forward, reload, close, markDeliverable, and markHandoff. Numeric targets come from the latest AX tree. Coordinates are viewport CSS pixels. tab.playwright provides Playwright Page methods and locators, including getByRole/getByText/getByLabel/locator/evaluate; tab.playwright.domSnapshot() returns an ARIA snapshot. Tabs also expose clipboard.read/readText/write/writeText, dom_cua.get_visible_dom/click/double_click/scroll/type/keypress/downloadMedia, cua coordinate controls, getJsDialog(), dev.logs(), capabilities.list/get(), title(), url(), screenshot(), and content exports. tab.snapshot() lists interactive elements with refs (@e1) that tab actions accept and diffs later calls; tab.find('search box') returns ranked refs. tab.dev.trace/network and tab.recording measure and record. Inputs on sensitive sites are refused (sensitive_site_requires_user). cua.getBrowser({isolated:true}) opens a logged-out profile deleted at turn end. Browser objects expose tabs.list/get/new/selected, user.openTabs/claimTab, history, nameSession, and capabilities. Browser actions target the selected tab without activating it unless requested. Read state after actions; never blindly replay uncertain inputs.";
+  "Browser tabs expose getAXState, getScreenshot, getAXStateAndScreenshot, click, drag, scroll, selectText, setValue, performSecondaryAction, paste, pressKey, typeText, goto, back, forward, reload, close, markDeliverable, and markHandoff. Numeric targets come from the latest AX tree. Coordinates are viewport CSS pixels. tab.playwright provides Playwright Page methods and locators, including getByRole/getByText/getByLabel/locator/evaluate; tab.playwright.domSnapshot() returns an ARIA snapshot. Tabs also expose clipboard.read/readText/write/writeText, dom_cua.get_visible_dom/click/double_click/scroll/type/keypress/downloadMedia, cua coordinate controls, getJsDialog(), dev.logs(), capabilities.list/get(), title(), url(), screenshot(), and content exports. tab.snapshot() lists interactive elements with refs (@e1) that tab actions accept and diffs later calls; tab.find('search box') returns ranked refs. tab.dev.trace/network and tab.recording measure and record. Tool approvals belong to the MCP host; explicitly user-blocked sites are refused (site_blocked_by_user). cua.getBrowser({isolated:true}) opens a logged-out profile deleted at turn end. Browser objects expose tabs.list/get/new/selected, user.openTabs/claimTab, history, nameSession, and capabilities. Browser actions target the selected tab without activating it unless requested. Read state after actions; never blindly replay uncertain inputs.";
 
 async function endpoints(): Promise<Endpoint[]> {
   const names = await readdir(directory).catch(() => [] as string[]);
@@ -422,6 +422,13 @@ class BrowserTab {
           : undefined,
       (key, action, args, owner) => {
         const page = this.connection?.page;
+        if (page && key === "screenshot")
+          return maskedScreenshotOptions(owner, page, args[0]).then(
+            (options) => {
+              args[0] = options;
+              return action();
+            },
+          );
         // The explicit download wait owns completion because the captured response cannot
         // commit a navigation, including when a server leaves its response unfinished.
         if (
@@ -1060,7 +1067,7 @@ class BrowserTab {
       }),
     ) as T;
   }
-  /** Raw CDP on a sensitive page: only reads pass without consent. */
+  /** Explicitly blocked sites permit reads; mutating raw CDP commands are refused. */
   private guardCapabilities(
     caps: TabSurfaces["capabilities"],
   ): TabSurfaces["capabilities"] {
@@ -1510,7 +1517,7 @@ const recordedPlaywright = new Set([
   "setInputFiles",
   "wheel",
 ]);
-/** CDP methods that only read; anything else on a sensitive page needs consent. */
+/** CDP reads allowed on an explicitly user-blocked site. */
 const readOnlyCdp =
   /^(Accessibility\.(get|query)|DOM\.(get|describe|query|resolve|request|push|enable|disable)|DOMSnapshot\.|CSS\.(get|enable|disable)|Page\.(get|capture|navigate|reload|enable|disable)|Log\.|Network\.(get|enable|disable)|Runtime\.(enable|disable|getProperties|releaseObject)|Emulation\.(clear|canEmulate))/;
 const clipLabel = (value: string) =>

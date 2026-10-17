@@ -13,7 +13,7 @@ and stopped when idle, no work while the menu is closed, and no new on-screen no
 ### Settings store
 
 1. **A caller writes a setting.** No worker method writes a setting. Settings live in the worker's
-   own persistent defaults domain, like the foreground policy and app rules; MCP callers can read
+   own persistent defaults domain, like the foreground policy and capture privacy; MCP callers can read
    them (`feedback`) but only the Settings window changes them. A process running as the user can
    still run `defaults write`; that is not a security boundary (as documented for consent).
 2. **Tests change the user's settings.** A test worker (private transport with `--activity-dir` or
@@ -42,7 +42,7 @@ and stopped when idle, no work while the menu is closed, and no new on-screen no
 
 11. **An approval prompt.** Never. A blocked app or site is refused at once with `consent_denied`,
     `details.reason` `blocked_by_user`, and a message that only the user can change it in Settings.
-    It applies whether or not app rules (consent) are turned on.
+    It is independent of host tool approvals.
 12. **Bypass by identity.** Apps match by bundle ID, else by executable path; the check runs on the
     resolved target right before dispatch (the consent authorization point), after the agent's
     observation, so a renamed window or a second instance is still caught. Categories (password
@@ -75,7 +75,7 @@ and stopped when idle, no work while the menu is closed, and no new on-screen no
     removed.
 22. **Accessibility and tests.** Item titles stay what suites and VoiceOver use: "Pause computer
     use"/"Resume computer use", "Stop all computer use", each app's name with "Stop using <App>"
-    in its submenu, "Stopped by you", "Activity Timeline…", "Apps…". Accessibility, VoiceOver and
+    in its submenu, "Stopped by you", "Activity Timeline…", "Capture Privacy…". Accessibility, VoiceOver and
     the keyboard press a view-based menu item without running its action (the first central pass
     found Pause pressed but not applied), so every command is a standard item: the 6C header row
     only shows the state, and the app rows are views only to open their standard submenus.
@@ -152,7 +152,7 @@ and stopped when idle, no work while the menu is closed, and no new on-screen no
   categories, and websites (`example.com`, `*.example.com`, `example.com/path`).
 - **Activity**: this week's actions, sessions, refusals and storage, retention (1 day to 1 year),
   thumbnails, keep-display-on, **Open Timeline…**, **Export…** and **Clear…**.
-- **Advanced**: version, the doctor command, the activity folder, app rules (**Apps…**) and **Reset All
+- **Advanced**: version, the doctor command, the activity folder, approval ownership and **Capture Privacy…** and **Reset All
   Settings…** (the activity history is kept).
 
 Interface settings live under `InterfaceSettings` in the worker's defaults domain
@@ -165,7 +165,7 @@ display-awake stay in the activity `settings.json`; the foreground policy keeps 
 A blocked app (bundle ID, else executable path) or a blocked category is refused at the consent
 authorization point, before dispatch, for observation, capture and action alike:
 `consent_denied` with `details.reason` `blocked_by_user` and a message that only the user can change it.
-App rules (consent) can stay off. Websites are enforced by the extension (`extension/site-policy.ts`):
+There is no server app-approval layer. Websites are enforced by the extension (`extension/site-policy.ts`):
 commands for a tab that shows or is loading a matching URL, attaching to it, and opening or navigating
 to one fail with `site_blocked_by_user`. Extensions older than protocol 3 are refused while any site is
 blocked (`extension_update_required`). A native screenshot of a browser window cannot know the tab's URL

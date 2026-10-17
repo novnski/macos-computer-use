@@ -365,6 +365,60 @@ model = "gpt-5-mini"
     data(codexAgain)?.action === "unchanged",
   );
 
+  // Packaged gateways add their cache directory to env. That must never replace user settings.
+  const packaged = resolve(home, "packaged-runtime");
+  await mkdir(resolve(packaged, "dist"), { recursive: true });
+  await writeFile(
+    resolve(packaged, "dist/gateway.js"),
+    "// install path fixture; never executed\n",
+  );
+  for (const client of ["claude", "opencode", "codex"] as const) {
+    const original =
+      client === "codex"
+        ? '[mcp_servers.macos-computer-use]\ncommand="old"\nargs=[]\nenv = { KEEP_ME = "sentinel" }\n'
+        : JSON.stringify(
+            client === "opencode"
+              ? {
+                  mcp: {
+                    "macos-computer-use": {
+                      type: "local",
+                      command: ["old"],
+                      environment: { KEEP_ME: "sentinel" },
+                    },
+                  },
+                }
+              : {
+                  mcpServers: {
+                    "macos-computer-use": {
+                      command: "old",
+                      args: [],
+                      env: { KEEP_ME: "sentinel" },
+                    },
+                  },
+                },
+          );
+    await writeFile(configPath[client], original);
+    const updated = await mcu(["install-client", client, "--gateway"], {
+      MACOS_COMPUTER_USE_PACKAGE_ROOT: packaged,
+    });
+    const after = await readFile(configPath[client], "utf8");
+    check(
+      `${client}: packaged gateway preserves existing environment settings`,
+      client === "codex"
+        ? updated.exit === 1 &&
+            errorCode(updated) === "config_shape_unsupported" &&
+            after === original
+        : updated.exit === 0 &&
+            after.includes('"KEEP_ME": "sentinel"') &&
+            after.includes("MACOS_COMPUTER_USE_GATEWAY_DIR"),
+      {
+        exit: updated.exit,
+        preserved: after.includes("sentinel"),
+        code: errorCode(updated),
+      },
+    );
+  }
+
   // ------------------------------------------------------------- refusals leave files untouched
   const refusals: [(typeof clients)[number], string, string][] = [
     [

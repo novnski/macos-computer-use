@@ -2,150 +2,15 @@ import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-/**
- * Sensitive-site guard: tab inputs on banking, payment, password-manager and account-security
- * pages are refused with `sensitive_site_requires_user` unless a consent provider approves.
- * Reads stay allowed. The list is the built-in defaults plus the user's own file.
- */
-
+/** Explicit user site blocks. No built-in sensitive-site list or approval provider.
+ * Legacy file/API names remain compatible; negative entries only retired built-in rules. */
 export type SensitiveRule = {
   entry: string;
   host: string;
   port?: string;
   path: string;
-  source: "default" | "user";
+  source: "user";
 };
-export type SensitiveDecision =
-  | "allow_once"
-  | "allow_session"
-  | "deny"
-  | "timeout"
-  | "unavailable";
-/**
- * Asks the user about one action on a sensitive page. Implementations own any memory of
- * "for this session" answers; this module asks for every action and caches nothing.
- * The worker-owned consent prompt (consent-safety branch) is meant to implement this.
- */
-export interface SensitiveSiteConsent {
-  request(input: {
-    url: string;
-    host: string;
-    rule: string;
-    source: SensitiveRule["source"];
-    action: string;
-    taskId: string;
-  }): Promise<SensitiveDecision>;
-}
-const unavailable: SensitiveSiteConsent = {
-  request: async () => "unavailable",
-};
-let consent: SensitiveSiteConsent = unavailable;
-/** Installs the consent provider; `undefined` restores the default (always refuse). */
-export function setSensitiveSiteConsent(provider?: SensitiveSiteConsent) {
-  consent = provider ?? unavailable;
-}
-
-/** Built-in starting point; users add and remove entries in their own file. */
-export const defaultSensitiveSites = [
-  // Payments and money transfer
-  "paypal.com",
-  "venmo.com",
-  "cash.app",
-  "wise.com",
-  "revolut.com",
-  "dashboard.stripe.com",
-  "checkout.stripe.com",
-  "buy.stripe.com",
-  "connect.stripe.com",
-  "js.stripe.com",
-  "checkout.paddle.com",
-  "squareup.com",
-  "klarna.com",
-  "affirm.com",
-  "afterpay.com",
-  "pay.google.com",
-  "payments.google.com",
-  "wallet.google.com",
-  "pay.amazon.com",
-  "amazon.com/cpe/yourpayments",
-  "zellepay.com",
-  "westernunion.com",
-  "remitly.com",
-  "payoneer.com",
-  // Banks and brokers
-  "chase.com",
-  "bankofamerica.com",
-  "wellsfargo.com",
-  "citi.com",
-  "citibank.com",
-  "capitalone.com",
-  "usbank.com",
-  "pnc.com",
-  "americanexpress.com",
-  "discover.com",
-  "schwab.com",
-  "fidelity.com",
-  "vanguard.com",
-  "etrade.com",
-  "robinhood.com",
-  "ally.com",
-  "sofi.com",
-  "chime.com",
-  "hsbc.com",
-  "barclays.co.uk",
-  "lloydsbank.com",
-  "natwest.com",
-  "santander.com",
-  "ing.com",
-  "n26.com",
-  "monzo.com",
-  "starlingbank.com",
-  // Crypto exchanges
-  "coinbase.com",
-  "binance.com",
-  "kraken.com",
-  "crypto.com",
-  "gemini.com",
-  // Password managers
-  "1password.com",
-  "bitwarden.com",
-  "lastpass.com",
-  "dashlane.com",
-  "keepersecurity.com",
-  "nordpass.com",
-  "proton.me/pass",
-  "account.proton.me",
-  // Account security and sign-in
-  "accounts.google.com",
-  "myaccount.google.com",
-  "passwords.google.com",
-  "appleid.apple.com",
-  "account.apple.com",
-  "iforgot.apple.com",
-  "idmsa.apple.com",
-  "account.microsoft.com",
-  "account.live.com",
-  "login.live.com",
-  "login.microsoftonline.com",
-  "mysignins.microsoft.com",
-  "github.com/settings",
-  "github.com/login",
-  "github.com/sessions",
-  "gitlab.com/-/profile",
-  "gitlab.com/users/sign_in",
-  "facebook.com/settings",
-  "facebook.com/security",
-  "accountscenter.facebook.com",
-  "accountscenter.instagram.com",
-  "x.com/settings",
-  "twitter.com/settings",
-  "linkedin.com/psettings",
-  "id.atlassian.com",
-  "login.yahoo.com",
-  "signin.aws.amazon.com",
-  "okta.com",
-];
-
 /** The user's file; MACOS_COMPUTER_USE_SENSITIVE_SITES points elsewhere (tests, managed Macs). */
 export function sensitiveSitesFile() {
   return (
@@ -184,7 +49,7 @@ function parseEntry(
 let cache:
   | { file: string; key: string; rules: SensitiveRule[]; warnings: string[] }
   | undefined;
-/** Defaults plus the user's file, re-read when its size or mtime changes. */
+/** Explicit user entries only, re-read when its size or mtime changes. */
 export function sensitiveSiteList() {
   const file = sensitiveSitesFile();
   let key = "missing";
@@ -192,7 +57,7 @@ export function sensitiveSiteList() {
     const info = statSync(file);
     key = `${info.size}:${info.mtimeMs}`;
   } catch {
-    /* No user file: defaults only. */
+    /* No user file: no server-imposed site restrictions. */
   }
   if (cache && cache.file === file && cache.key === key) return cache;
   const warnings: string[] = [];
@@ -231,15 +96,7 @@ export function sensitiveSiteList() {
       additions.length = 0;
     }
   }
-  const defaults = defaultSensitiveSites
-    .map((entry) => parseEntry(entry, "default") as SensitiveRule)
-    .filter(
-      (rule) =>
-        !removals.has(
-          `${rule.host}${rule.port ? `:${rule.port}` : ""}${rule.path}`,
-        ),
-    );
-  cache = { file, key, rules: [...defaults, ...additions], warnings };
+  cache = { file, key, rules: additions, warnings };
   return cache;
 }
 
@@ -274,36 +131,27 @@ export function sensitiveSiteRule(url: string): SensitiveRule | undefined {
   return best;
 }
 
-/**
- * Throws `sensitive_site_requires_user` for an input on a sensitive page unless the consent
- * provider approves this action. `urls` are the page and, when known, the target frame.
- */
+/** Explicit user blocklists refuse without prompting; the harness owns tool approval. */
 export async function assertSensitiveAllowed(
   urls: (string | undefined)[],
   action: string,
-  taskId: string,
+  _taskId: string,
 ) {
   for (const url of urls) {
     if (!url) continue;
     const rule = sensitiveSiteRule(url);
     if (!rule) continue;
     const host = new URL(url).hostname;
-    let decision: SensitiveDecision;
-    try {
-      decision = await consent.request({
-        url,
-        host,
-        rule: rule.entry,
-        source: rule.source,
-        action,
-        taskId,
-      });
-    } catch {
-      decision = "unavailable";
-    }
-    if (decision === "allow_once" || decision === "allow_session") continue;
     throw new Error(
-      `sensitive_site_requires_user: ${host} matches the sensitive-site rule ${JSON.stringify(rule.entry)} (${rule.source === "default" ? "built-in list" : sensitiveSitesFile()}), so ${action} was not sent${decision === "deny" ? " (the user declined)" : decision === "timeout" ? " (nobody answered)" : ""}. Reads (snapshot, find, getAXState, screenshots, title, url, logs) stay allowed; ask the user to do this step or to confirm it.`,
+      "site_blocked_by_user: " +
+        host +
+        " matches the explicit site block " +
+        JSON.stringify(rule.entry) +
+        " (" +
+        sensitiveSitesFile() +
+        "), so " +
+        action +
+        " was not sent. Only the user can edit this blocklist; there is no server approval prompt.",
     );
   }
 }

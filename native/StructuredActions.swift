@@ -136,14 +136,13 @@ enum StructuredActions {
         return try Waits.onMain { try ActivityRecorder.run(worker, entry, started: started) { try outcome.get() } }
     }
 
-    /// Consent on the main thread right before the run starts, like `authorize` before dispatch. With
-    /// app rules off (the default) it allows every app except the worker's own windows; with them on
-    /// it accepts only a grant or the gate's token.
+    /// Resolve the target and apply explicit user blocklists on the main thread immediately before
+    /// dispatch. Tool approval belongs to the MCP host, without another server prompt.
     static func authorize(_ worker: Worker, _ input: [String: Any]) throws {
         try Waits.onMain {
-            // Fail closed: a run whose consent target cannot be resolved here never starts.
+            // A run whose target cannot be resolved here never starts.
             guard let method = input["method"] as? String, Consent.shared.target(worker, method, input) != nil else {
-                throw Failure(code: "consent_required", message: "The run's consent target could not be resolved. Nothing ran; try again.", details: ["outcome": "none"])
+                throw Failure(code: "invalid_target", message: "The run's target could not be resolved. Nothing ran; resolve the target before trying again.", details: ["outcome": "none"])
             }
             try Consent.shared.authorize(worker, input)
         }

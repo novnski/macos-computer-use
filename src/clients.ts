@@ -200,6 +200,22 @@ function planJson(
     previous && typeof previous === "object" && !Array.isArray(previous)
       ? { ...(previous as Record<string, unknown>), ...ours }
       : ours;
+  const envKey = client === "opencode" ? "environment" : "env";
+  if (ours[envKey] && previous && typeof previous === "object") {
+    const existing = (previous as Record<string, unknown>)[envKey];
+    if (
+      existing !== undefined &&
+      (!existing || typeof existing !== "object" || Array.isArray(existing))
+    )
+      throw new InstallError(
+        "config_shape_unsupported",
+        `${file.path}: the existing ${envKey} is not an object; nothing was changed.`,
+      );
+    merged[envKey] = {
+      ...(existing as Record<string, unknown> | undefined),
+      ...(ours[envKey] as Record<string, unknown>),
+    };
+  }
   if (sameJson(previous, merged))
     return { action: "unchanged", text: file.text, entry: merged };
   if (!file.exists && client === "opencode")
@@ -330,6 +346,13 @@ function planCodex(
     }
     current[key] = value.trim();
   }
+  // A textual editor cannot safely merge arbitrary TOML inline tables. Preserve them exactly
+  // and ask for a manual edit, just as for an existing [mcp_servers.<name>.env] table above.
+  if (managed.env && current.env && current.env !== managed.env)
+    throw new InstallError(
+      "config_shape_unsupported",
+      `${file.path} already has an env value for this server. Nothing was changed; preserve it and update the command, args and MACOS_COMPUTER_USE_GATEWAY_DIR by hand.\n${manual}`,
+    );
   const hasTimeout = kept.some((line) => /^\s*tool_timeout_sec\s*=/.test(line));
   if (
     Object.keys(managed).every((key) => current[key] === managed[key]) &&

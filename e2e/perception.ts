@@ -12,6 +12,7 @@ import { dirname, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { validateImage } from "../src/images.js";
+import { queryWorker } from "../src/native.js";
 import { isInteractive, toolProfiles } from "../src/perception.js";
 import {
   assertUserFocusKept,
@@ -19,8 +20,8 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
-import { gatewayDir as gatewayDirectory } from "./socket-dir.js";
-import { stageTestWorker } from "./test-worker.js";
+import { gatewayDir as gatewayDirectory, socketPath } from "./socket-dir.js";
+import { removeStoppedSocket, stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
 const dir = resolve(
@@ -28,6 +29,7 @@ const dir = resolve(
   `artifacts/perception-${new Date().toISOString().replace(/[:.]/g, "-")}`,
 );
 await mkdir(dir, { recursive: true });
+const testSocket = socketPath();
 const app = "dev.novnski.macos-computer-use.fixture";
 const fixtureApp = resolve(root, "build/macOS Computer Use Fixture.app");
 await mkdir(resolve(fixtureApp, "Contents/MacOS"), { recursive: true });
@@ -188,7 +190,7 @@ function ocr(path: string): { text: string; box: Box }[] {
 }
 const centre = (box: Box) => [box.x + box.width / 2, box.y + box.height / 2];
 
-/** One MCP server over stdio with its own worker process; stderr is kept for diagnostics. */
+/** Separate MCP sessions over stdio share the private production worker daemon. */
 async function connect(
   serverPath: string,
   env: Record<string, string> = {},
@@ -204,7 +206,8 @@ async function connect(
     stderr: "pipe",
     env: {
       ...process.env,
-      MACOS_COMPUTER_USE_WORKER_MODE: "stdio",
+      MACOS_COMPUTER_USE_WORKER_MODE: "daemon",
+      MACOS_COMPUTER_USE_SOCKET_PATH: testSocket,
       ...env,
     } as Record<string, string>,
   });
@@ -730,7 +733,14 @@ try {
 
   // Through the real gateway (Executor's route): images become private files with a path.
   const gatewayDir = gatewayDirectory();
-  const gatewayEnv = { MACOS_COMPUTER_USE_GATEWAY_DIR: gatewayDir };
+  const gatewaySocket = socketPath();
+  // Exercise the gateway's production worker transport. connect() otherwise forces the
+  // development-only stdio worker into the detached gateway process (capture times out on 14).
+  const gatewayEnv = {
+    MACOS_COMPUTER_USE_GATEWAY_DIR: gatewayDir,
+    MACOS_COMPUTER_USE_WORKER_MODE: "daemon",
+    MACOS_COMPUTER_USE_SOCKET_PATH: gatewaySocket,
+  };
   const gatewayScript = resolve(root, "dist/gateway.js");
   const gateway = await connect(gatewayScript, gatewayEnv, {
     name: "executor",
@@ -741,6 +751,14 @@ try {
       textOf(await ok(gateway, "session_open", {})),
     ) as { session_id: string; serverPid: number };
     const session_id = opened.session_id;
+    await Bun.write(
+      resolve(dir, "gateway-permissions.json"),
+      JSON.stringify(
+        await ok(gateway, "macos_permissions", { session_id }),
+        null,
+        2,
+      ),
+    );
     const gatewayShot = await measure(
       gateway,
       "after-gateway",
@@ -819,6 +837,12 @@ try {
       });
     } catch {}
     await rm(gatewayDir, { recursive: true, force: true });
+    await queryWorker("shutdown_if_idle", gatewaySocket).catch(() => {});
+    await removeStoppedSocket(
+      gatewaySocket,
+      () => queryWorker("permissions", gatewaySocket),
+      5000,
+    ).catch(() => false);
   }
 
   // Before-equivalent and new requests at the fixture's default size.
@@ -1013,6 +1037,20 @@ try {
 
   // Clicking a pixel read off the scaled image goes through the native coordinate path.
   const statusLabel = lines.find((line) => line.text.startsWith("Clicks"));
+  assert.ok(statusLabel, "the captured Clicks label was located");
+  const statusRegion = {
+    x: statusLabel.box.x - margin,
+    y: statusLabel.box.y - margin,
+    width: statusLabel.box.width + 6 * margin,
+    height: statusLabel.box.height + 2 * margin,
+  };
+  const beforeActionZoom = imageOf(
+    await ok(after, "macos_zoom", { imageRegion: statusRegion }),
+  ).bytes;
+  await writeFile(
+    resolve(dir, "after-zoom-before-action.png"),
+    beforeActionZoom,
+  );
   const clicksBefore = (await fixtureState()).clicks;
   await ok(after, "macos_click", {
     observationId: foundData.observationId,
@@ -1028,12 +1066,6 @@ try {
 
   // The zoom still shows the stored capture after the action, and says so.
   if (statusLabel) {
-    const statusRegion = {
-      x: statusLabel.box.x - margin,
-      y: statusLabel.box.y - margin,
-      width: statusLabel.box.width + 6 * margin,
-      height: statusLabel.box.height + 2 * margin,
-    };
     const stale = await ok(after, "macos_zoom", { imageRegion: statusRegion });
     const staleMeta = metaOf<ZoomMeta>(stale);
     const stalePath = resolve(dir, "after-zoom-stale.png");
@@ -1041,14 +1073,13 @@ try {
     const staleText = ocr(stalePath)
       .map((line) => line.text)
       .join(" ");
-    // Compare with the known count, not the scaled image's OCR: at reduced size Vision read
-    // "Clicks: 0" as "Clicks: O", which the full-density zoom reads correctly.
+    // Exact retained pixels are the contract. Vision can read "0" as "O" even at full density;
+    // keep OCR as diagnostic evidence, and require byte-identical PNGs before/after the click.
     check(
       "zoom after an action shows the old pixels and reports actedSince",
       staleMeta.actedSince === true &&
         staleMeta.captureId === meta.captureId &&
-        staleText.includes(`Clicks: ${clicksBefore}`) &&
-        !staleText.includes(`Clicks: ${clicksBefore + 1}`),
+        imageOf(stale).bytes.equals(beforeActionZoom),
       { staleMeta, staleText, scaledOcr: statusLabel.text, clicksBefore },
     );
   }
@@ -1305,6 +1336,12 @@ try {
       .catch(() => {})
       .finally(() => session.client.close().catch(() => {}));
   }
+  await queryWorker("shutdown_if_idle", testSocket).catch(() => {});
+  await removeStoppedSocket(
+    testSocket,
+    () => queryWorker("permissions", testSocket),
+    5000,
+  ).catch(() => false);
   fixture?.kill();
   try {
     assertUserFocusKept(focusAtStart, "perception");

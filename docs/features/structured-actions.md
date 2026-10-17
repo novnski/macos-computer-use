@@ -3,9 +3,9 @@
 Competitive report, section 5, "Structured app actions" (Cua calls the idea computer-use 2.0:
 mix APIs and GUI control in one task). An agent can run one of the user's shortcuts, run an
 AppleScript or JXA script against one named app, and read which App Intents actions an app
-exposes to Shortcuts. They add no consent layer of their own: app rules are off by default because
-the user's MCP client already approves each call ([consent](consent.md)); with the user's app rules
-on, they follow the target app's rules like every other tool. Code: `native/StructuredActions.swift`,
+exposes to Shortcuts. Approval belongs to the MCP host ([approval model](approval-model.md)). These tools add no
+app prompts, category denials or tiers. Explicit user blocklists and macOS Automation permission
+still apply. Code: `native/StructuredActions.swift`,
 `native/ScriptRuns.swift`, `native/ScriptRunner.swift` (the Scripts helper),
 `native/StructuredConsent.swift`, `src/structured-actions.ts`.
 
@@ -97,10 +97,10 @@ consent targets and their sentinels were removed. Everything else below stands.
     `automation_permission_required` with the exact question macOS would ask; a denied target fails
     `automation_denied` (System Settings > Privacy & Security > Automation). A script that sends no
     events runs either way.
-19. **Consent.** No grant of its own: the user's MCP client approved the call. With app rules on,
-    a script is an input operation on its target app, so denied apps, password managers and
-    finance apps (denied by default) and click-only apps (terminals, editors, developer tools)
-    refuse it the way they refuse typing, before anything runs.
+19. **Approval and explicit blocks.** The MCP host decides whether to dispatch the call;
+    receiving it does not prove a human explicitly approved it. The server has no app tiers
+    or category-based action denials. Explicit user app blocklists still refuse the target
+    before anything runs, and macOS Automation permission remains independent.
 20. **Target not running.** `app_not_running`; the runner never launches apps (AppleScript would
     launch them in front). Use `macos_start_app` first. A target that quits mid-run makes its
     events fail (`script_error`, -600).

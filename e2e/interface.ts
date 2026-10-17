@@ -423,7 +423,7 @@ try {
     for (const title of [
       "Activity Timeline…",
       "Settings…",
-      "Apps…",
+      "Capture Privacy…",
       "Permissions and setup…",
     ])
       check(

@@ -50,7 +50,7 @@ source as above.
 
 **Settings…** (⌘,) in the menu-bar menu: launch at login, the menu-bar icon, sounds, how the agent
 cursor looks (size, colour, label, motion) and the soft shadow around the window an agent uses,
-blocked apps and websites (refused at once, never with a prompt), activity history and app rules.
+blocked apps and websites (refused at once, never with a prompt), activity history and capture privacy.
 Start-of-task notices are off by default; the menu-bar menu lists every working agent with the app it
 uses, Stop for each app, Stop all (⌃⌥⌘.) and Pause. See [interface](docs/features/interface.md).
 
@@ -105,7 +105,7 @@ for development. `MACOS_COMPUTER_USE_WORKER_MODE=stdio` is a development-only tr
 
 `MACOS_COMPUTER_USE_TOOL_PROFILE` chooses the published tools: `core` (default: 17 tools for
 observe, find, act, batch, screenshot, zoom, menu, wait and `js`; ~43 KB of schema), `full` (all
-40 tools) or `js-only` (`js`, `js_reset`, `turn_ended`). Everything else stays reachable through
+42 tools) or `js-only` (`js`, `js_reset`, `turn_ended`). Everything else stays reachable through
 `js` (the `cua` API). An unknown value stops the server; `bun run check` keeps each profile
 within its budget. Results are shaped for the connected client: Codex gets each result once as
 `content` with its images (it would otherwise see only `structuredContent`), and sessions of
@@ -162,13 +162,16 @@ Reload an already loaded extension after upgrading to enable transfer protocol 2
 older loaded versions refuse new transfers explicitly.
 See [browser and execution APIs](docs/BROWSER-API.md) for the contracts and
 provider limits. Tabs also offer compact ref snapshots, `find`, traces, GIF recordings, a
-sensitive-site guard and an isolated logged-out profile ([browser features](docs/features/browser.md)). The JavaScript evaluator and computer-use bindings now run in
+explicit user site blocks and an isolated logged-out profile ([browser features](docs/features/browser.md)). The JavaScript evaluator and computer-use bindings now run in
 separate processes. Calls already issued through the bridge settle before the
 cell reports completion, including its error path.
 
 Background control works while you keep using other apps, including a full-screen
-app on its own Space: windows on other Spaces are observed, captured and clicked
-without raising them. Observations cover the app's windows; pass `includeMenuBar`
+app on its own Space: windows on other Spaces can be observed, captured and clicked.
+Background input can still raise a target window above the user's window while the user's
+app remains frontmost; the focus guard does not guarantee window stacking order.
+Use Agent Desk when separation from the user's display is required
+([audit evidence](docs/AUDIT-2026-10-17.md)). Observations cover the app's windows; pass `includeMenuBar`
 to `macos_observe` when menus are needed. Background typing and plain paste
 insert at the focused field through Accessibility, which also reaches Chromium and
 Electron inputs. Keys that nothing can handle in a background app are refused with
@@ -262,10 +265,12 @@ focus, Space, pointer or view:
   apps receive them through the SkyLight route. See
   [chromium input](docs/features/chromium-input.md).
 
-## Consent and safety
+## Approvals and safety
 
-Your MCP client asks you before an agent may use this server, so macOS Computer Use adds no
-second approval by default: app rules are off, and nothing prompts. Always on:
+Your MCP host owns tool approvals, using its own Ask, Auto, Full Access or other policy.
+macOS Computer Use adds no app-approval prompts, tiers or built-in sensitive-site approval gate,
+and cannot discover or change the host's permission mode. macOS permissions and these execution
+contracts still apply:
 
 - **Abort key.** ⌃⌥⌘. stops all computer use from anywhere. It is a Carbon hot key: the
   system consumes it before any app sees it, and it needs no Input Monitoring permission.
@@ -282,20 +287,16 @@ second approval by default: app rules are off, and nothing prompts. Always on:
 - **Private pixels.** Secure text fields are filled grey in every screenshot, paired capture,
   zoom, OCR input, recording and timeline thumbnail before the image leaves the worker
   (`redactions` counts them). Password managers, Keychain Access and any app the user marks
-  **Never capture** in Apps… are never captured at all. A display capture leaves out the
-  worker's own windows and never-capture apps (with app rules on, every app this session may not
-  use); the rest of the display, wallpaper included, is a neutral fill. Fields that are not
+  **Never capture** in Capture Privacy… are never captured at all. A display capture leaves out the
+  worker's own windows, explicitly blocked apps and never-capture apps; the rest of the display, wallpaper included, is a neutral fill. Fields that are not
   exposed to Accessibility cannot be found ([capture privacy](docs/features/capture-privacy.md)).
 
-To have the worker ask as well, turn on **Use app rules** in **Apps…** in the menu-bar item.
-Then the worker asks before an agent first uses an app in a session (Deny, Allow Once, Allow for
-This Session, Always Allow) in its own floating panel, clients that support MCP elicitation get
-the same question, password managers, Keychain Access and finance apps are denied, terminals and
-IDEs are click-only, Finder and System Settings ask with a warning, Chrome with the extension
-connected is read-only, and system shortcuts and download-and-run shell pipes are refused
-(`dangerous_input_blocked`). Agents can read all of this with `macos_consent` but cannot change it.
+Explicit Blocked Apps and Blocked Sites preferences refuse without another prompt. Legacy
+app-approval settings are ignored; existing capture exclusions and explicit blocklists remain.
+`macos_consent` is a read-only compatibility status tool, not an approval API.
 
-See [consent](docs/features/consent.md) for every failure mode and the test-only grant path.
+See [approval ownership](docs/features/approval-model.md) for the protocol research, migration
+and E2E contract.
 
 ## Native capabilities
 
@@ -316,13 +317,13 @@ See [consent](docs/features/consent.md) for every failure mode and the test-only
 | `macos_batch` | Several actions in one call under one lock, captures anywhere, stop at the first failure; every action result reports its `effect` and accepts `expect` | [batch](docs/features/batch.md) |
 | `macos_shortcuts`, `macos_script` | Structured actions: list and run the user's shortcuts (text, JSON or file input, captured output) and run AppleScript/JXA against one app, in a Scripts helper without the worker's privacy grants and without Automation prompts; read the App Intents actions apps expose to Shortcuts | [structured actions](docs/features/structured-actions.md) |
 | `macos_move`, `macos_context_menu`, `macos_quit_app` | Hover without clicking, background context menus, graceful quit with save prompts reported; `disableSubstitutions`, `mode: "replace"` with an overwrite guard, `target: "focused"` and drag `points` on the existing tools | [native actions](docs/features/native-actions.md) |
-| `macos_consent` | Read-only app consent: always-allowed and denied apps, tiers, session grants, open prompts | [consent](docs/features/consent.md) |
+| `macos_consent` | Read-only approval authority, explicit blocklists, capture exclusions and Stop state | [consent](docs/features/consent.md) |
 | `macos_activity` | This session's own entries in the local activity timeline (read-only, metadata only) | [activity](docs/features/activity.md) |
 | `macos_workflow`, `cua.workflows` | Record a session or the user's own demonstration, compile it into a reviewable workflow file, replay it without a model with self-healing targets and a hand-off report at the first divergence | [workflows](docs/features/workflows.md) |
 | `macos_teach`, `cua.teach` | Step-by-step tooltips anchored to real controls in a panel that never takes focus; the user presses Next | [teach](docs/features/teach.md) |
 
 Long calls send MCP progress when the client asks (waits, batches with step counts, OCR,
-recordings, `js`, consent prompts; relayed by the gateway), text results over 60,000
+recordings and `js`; relayed by the gateway), text results over 60,000
 characters come back as a head plus a `resource_link` (a file through the gateway), and every
 tool's annotations were reviewed ([protocol](docs/features/protocol.md)).
 
@@ -347,7 +348,7 @@ bun e2e/coherence.ts
 bun run e2e:perception   # image size/zoom, compact observations, find, profiles; before/after numbers
 bun e2e/topology.ts    # displays, Spaces, window operations, smart placement (docs/features/topology.md)
 bun e2e/native-actions.ts    # typing safeguards, focused target, hover, drag paths, context menus, quit
-bun e2e/consent.ts     # consent prompts, elicitation, tiers, dangerous input, abort key (docs/features/consent.md)
+bun e2e/consent.ts     # harness-owned approvals, legacy settings, blocklists and abort key (docs/features/approval-model.md)
 bun e2e/capture-privacy.ts   # secure-field fills, never-capture apps, display captures (docs/features/capture-privacy.md)
 bun e2e/protocol.ts    # tool annotations, result links, OCR progress (docs/features/protocol.md)
 bun e2e/structured-actions.ts   # shortcuts (fixture CLI), scripts in the Scripts helper, App Intents (docs/features/structured-actions.md)

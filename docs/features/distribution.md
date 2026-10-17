@@ -203,6 +203,12 @@ Each item names the required behavior. Exit codes are part of the contract.
     identity (signForTests in e2e/sign.ts, the same choice as scripts/build.ts) and verified with
     `codesign --verify --strict` before launch; with no usable identity it is not launched.
 
+    The audit runner has one explicit exception for disposable macOS guests: fixture signing
+    may be ad hoc only when `MACOS_COMPUTER_USE_E2E_VM=1` and
+    `sysctl kern.hv_vmm_present` both confirm the VM path. This does not change production
+    signing or permit ad-hoc fixtures on the host. The signed worker is built on the host;
+    signing private keys are not copied into guests.
+
 ## Contract
 
 ### `mcu` (src/cli.ts)

@@ -667,10 +667,10 @@ private struct AdvancedPage: View {
                     }
                     InterfaceRow(title: "Activity folder") { Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([ActivityStore.shared.directory]) } }
                 }
-                InterfaceCard(title: "App rules", symbol: "checklist") {
-                    Text(Consent.shared.enforced ? "On: per-app approval rules and tiers apply." : "Off: your MCP client asks before each call; macOS Computer Use adds no prompts of its own. Blocked apps and sites still apply.")
+                InterfaceCard(title: "Tool approvals", symbol: "checklist") {
+                    Text("Your MCP host controls tool approvals. macOS Computer Use adds no approval prompts or app tiers. Explicit blocklists, capture privacy and macOS permissions still apply.")
                         .font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    HStack { Spacer(); Button("Apps…") { ConsentApps.shared.show(activate: true) } }
+                    HStack { Spacer(); Button("Capture Privacy…") { ConsentApps.shared.show(activate: true) } }
                 }
             }
             InterfaceCard(title: "Reset", symbol: "arrow.counterclockwise") {

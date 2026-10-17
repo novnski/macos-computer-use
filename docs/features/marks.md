@@ -227,6 +227,10 @@ detector, cua-perception) is used or needed.
     socket lives in the run's private short directory (`e2e/socket-dir.ts`), the suite sends
     `shutdown_if_idle` once no Screen Recording confirmation is pending and removes the socket,
     and the directory's exit handler ends a worker still serving it on any other exit path.
+55. **A fixture ignores termination.** Cleanup must have a deadline. After a short graceful
+    wait, revalidate the exact executable prefix before forcing only that fixture's processes
+    to exit, record the forced cleanup and verify no matching process remains. Never use
+    substring `pkill -f`: a diagnostic command that mentions the fixture path is not the fixture.
 
 ## Interfaces
 

@@ -450,7 +450,7 @@ extension Worker {
             let inputRead = interventions.begin(app, owner: sessionID)
             func check() throws {
                 try checkAction()
-                try interventions.check(pid: pid, owner: sessionID, token: inputRead.token)
+                try interventions.check(pid: pid, owner: sessionID, token: inputRead.token, checkControl: feedback.check)
             }
             try check()
             let window = try topologyTarget(app, input)

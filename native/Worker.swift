@@ -132,7 +132,7 @@ final class Worker {
         DistractionTracker.shared.forget(session: sessionID)
         Teach.sessionEnded(sessionID); Demonstrations.sessionEnded(sessionID)
     }
-    func dispose() { endSession(); feedback.unregisterStop(sessionID); Consent.shared.sessionEnded(sessionID) }
+    func dispose() { endSession(); feedback.unregisterStop(sessionID) }
     let maxAge: TimeInterval = 60
 
     func requireAX() throws {
@@ -792,7 +792,9 @@ final class Worker {
         try feedback.check()
         if isCancelled() { try fail("cancelled", "The client disconnected during input; held keys/buttons are being released") }
         try actionGuard?()
-        if let state = actingSnapshot { try interventions.check(pid: state.pid, owner: sessionID, token: state.interventionToken) }
+        if let state = actingSnapshot {
+            try interventions.check(pid: state.pid, owner: sessionID, token: state.interventionToken, checkControl: feedback.check)
+        }
     }
     /// macOS 14 delivers an unmodified background click to NSTableView without selecting its row.
     /// Adding Command changes the click's semantics. For a plain row/cell label, use the table's
@@ -1134,7 +1136,7 @@ final class Worker {
             let app = try resolve(string(input, "app"))
             try requireAX()
             let inputRead = interventions.begin(app, owner: sessionID)
-            try interventions.check(pid: app.processIdentifier, owner: sessionID, token: inputRead.token)
+            try interventions.check(pid: app.processIdentifier, owner: sessionID, token: inputRead.token, checkControl: feedback.check)
             let previousForeground = try ForegroundPolicy.shared.authorizeActivation("macos_activate_app")
             try feedback.begin(app: app.localizedName ?? "App", operation: "activating", session: sessionID, pid: app.processIdentifier)
             defer { feedback.finish() }

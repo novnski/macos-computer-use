@@ -2,7 +2,7 @@ import AppKit
 
 /// The user's interface settings (docs/features/interface.md): menu-bar visibility, sounds, cursor
 /// appearance, the window shadow and the block lists. They live in the worker's own persistent
-/// defaults domain, next to the foreground policy and app rules; MCP callers read them through
+/// defaults domain, next to foreground policy and capture privacy; MCP callers read them through
 /// `feedback` and no worker method writes them, so only the Settings window changes them. A test
 /// worker uses the `.e2e` domain and never touches the user's settings.
 ///

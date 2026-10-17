@@ -294,17 +294,25 @@ var placements: [[String: Any]] = []
 /// app: invisible while it is ordered just above `target` (or front, for the board), checked
 /// against the window list, sent to the back if it landed in front of the user's app (and taken off
 /// screen if even that fails), and only then made visible.
-func placeBehindUser(_ panel: NSWindow, above target: Int?, label: String) {
+func placeBehindUser(_ panel: NSWindow, above target: Int?, label: String, related: [NSWindow] = []) {
     panel.level = .normal
-    panel.alphaValue = 0
+    let group = [panel] + related
+    for item in group { item.alphaValue = 0 }
     if let target = target { panel.order(.above, relativeTo: target) } else { panel.orderFront(nil) }
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-        let ahead = aheadOfUser(panel.windowNumber)
-        if ahead { panel.orderBack(nil) }
-        let still = aheadOfUser(panel.windowNumber)
-        if still { panel.orderOut(nil) } else { panel.alphaValue = 1 }
-        placements.append(["window": label, "windowId": panel.windowNumber, "target": target ?? NSNull(), "landedAhead": ahead, "hidden": still])
-        record()
+        let ahead = group.contains { aheadOfUser($0.windowNumber) }
+        func finishPlacement() {
+            let still = group.contains { aheadOfUser($0.windowNumber) }
+            if still { panel.orderOut(nil) } else { for item in group { item.alphaValue = 1 } }
+            placements.append(["window": label, "windowId": panel.windowNumber, "target": target ?? NSNull(), "landedAhead": ahead, "hidden": still])
+            record()
+        }
+        if ahead {
+            panel.orderBack(nil)
+            // WindowServer applies ordering asynchronously. Keep alpha zero until its new order
+            // can be observed; an immediate read used to hide the fixture on macOS 14.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { finishPlacement() }
+        } else { finishPlacement() }
     }
 }
 
@@ -336,7 +344,11 @@ func showSheet() {
     alert.messageText = "Save changes to the board?"
     alert.informativeText = "Your changes will be lost if you don't save them."
     for name in ["Save", "Don't Save", "Cancel"] { alert.addButton(withTitle: name) }
+    window.alphaValue = 0
+    alert.window.alphaValue = 0
+    alert.window.animationBehavior = .none
     alert.beginSheetModal(for: window) { response in events.append("sheet:\(response.rawValue)"); record() }
+    placeBehindUser(window, above: nil, label: "sheet", related: [alert.window])
     events.append("sheet")
 }
 

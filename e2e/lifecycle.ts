@@ -7,11 +7,13 @@ import {
   getDefaultEnvironment,
   StdioClientTransport,
 } from "@modelcontextprotocol/client/stdio";
-import { bundleBuildId, NativeWorker } from "../src/native.js";
+import { bundleBuildId, NativeWorker, queryWorker } from "../src/native.js";
+import { buildFixture } from "./native-fixture.js";
 
 const root = resolve(import.meta.dir, "..");
 const directory = resolve(root, `artifacts/lifecycle-${Date.now()}`);
 await mkdir(directory, { recursive: true });
+const fixtureApp = await buildFixture(root);
 const worker = new NativeWorker();
 await worker.request("shutdown_if_idle");
 worker.close();
@@ -83,10 +85,7 @@ try {
   const fixtureState = resolve(directory, "fixture-state.json");
   const fixture = Bun.spawn(
     [
-      resolve(
-        root,
-        "build/macOS Computer Use Fixture.app/Contents/MacOS/macos-computer-use-fixture",
-      ),
+      resolve(fixtureApp, "Contents/MacOS/macos-computer-use-fixture"),
       fixtureState,
     ],
     { stdout: "ignore", stderr: "ignore" },
@@ -173,6 +172,19 @@ try {
   outcome = "passed";
 } finally {
   await Promise.all(clients.map((client) => client.close()));
+  // The explicit GUI launch opens setup. Leave no installed worker/window behind to contaminate
+  // a later display-attachment test. This query never launches a worker or kills an active task.
+  const cleanup = await queryWorker("shutdown_if_idle").then(
+    (result) => ({ ok: true, result }),
+    (error) => ({ ok: false, error: String(error) }),
+  );
+  await new Promise((done) => setTimeout(done, 500));
+  const remaining = await queryWorker("permissions").catch(() => undefined);
+  observations.push({ cleanup, remainingPid: remaining?.pid ?? null });
+  if (remaining) {
+    outcome = "failed";
+    process.exitCode = 1;
+  }
   await writeFile(
     resolve(directory, "result.json"),
     JSON.stringify({ outcome, observations }, null, 2),

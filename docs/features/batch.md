@@ -71,6 +71,9 @@ Claude's `app_batch` and OpenAI's `computer_call.actions[]` exist for the same r
 14. Stop using the app, Stop all or Pause from the menu bar ends the batch at the next
     check (every 10 ms during waits) with `app_stopped_by_user` or `operator_paused`;
     an in-flight expectation wait is cancelled; later steps are `not_executed`.
+    Stop can be delivered while the intervention monitor drains the run loop, after the
+    first feedback check. If it tears down that monitor, report the user's Stop/Pause reason
+    instead of incorrectly telling them to restore Accessibility permission.
 15. Client disconnect cancels the batch (`cancelled`) the same way.
 15a. (After main's cancellation audit, 4acd59c) MCP request cancellation follows the queued
     work rule: a batch cancelled while queued behind another request of the same server is

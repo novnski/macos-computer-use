@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 
-/// App categories, default tiers and sentinel warnings for consent (docs/features/consent.md).
+/// App identity and classification for explicit user blocklists and capture exclusions.
 /// Categories come from bundle-ID lists first, then LSApplicationCategoryType.
 enum ConsentCategory: String {
     case passwordManager = "password_manager", keychain, finance, terminal, ide, developerTool = "developer_tool"
@@ -21,28 +21,9 @@ enum ConsentCategory: String {
         case .other: return "App"
         }
     }
-    /// Terminals, editors and developer tools can run commands: click-only by default, and
-    /// shell-pipe text is refused there.
-    var runsCommands: Bool { [.terminal, .ide, .developerTool].contains(self) }
 }
 
-/// What an operation does to the app, from least to most capable.
-enum ConsentOperationClass: Int, Comparable {
-    case read = 0, click = 1, input = 2
-    static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
-    var name: String { ["read", "click", "input"][rawValue] }
-}
-
-/// The most an app may be asked to do. `deny` is a decision, not a tier.
-enum ConsentTier: String, CaseIterable {
-    case full, click, read
-    var allows: ConsentOperationClass { self == .full ? .input : self == .click ? .click : .read }
-    var title: String { self == .full ? "Full" : self == .click ? "Click only" : "Read only" }
-}
-
-enum ConsentStoredDecision: String { case ask, always, deny }
-
-/// The identity a grant is keyed by: the bundle ID, or the executable path for apps without one.
+/// The identity a user preference is keyed by: the bundle ID, or the executable path for apps without one.
 struct ConsentTarget {
     let key: String
     let bundleId: String?
@@ -72,45 +53,6 @@ struct ConsentTarget {
         if let bundleId = bundleId { row["bundleId"] = bundleId }
         if let pid = pid { row["pid"] = Int(pid) }
         if let url = url { row["path"] = url.path }
-        return row
-    }
-}
-
-/// The effective rules for one app: category defaults overlaid by the user's Apps-view choices.
-struct ConsentPolicy {
-    let target: ConsentTarget
-    let category: ConsentCategory
-    let categorySource: String
-    let defaultDecision: ConsentStoredDecision
-    let defaultTier: ConsentTier
-    let decision: ConsentStoredDecision
-    let tier: ConsentTier
-    let dangerousInputAllowed: Bool
-    let browserAPI: Bool
-    let userChanged: Bool
-
-    var sentinel: String? {
-        switch category {
-        case .terminal, .ide, .developerTool:
-            return "Equivalent to shell access: commands typed here run with your permissions." + (tier == .full ? "" : " Typing and keys are blocked unless you change this app's tier in Apps.")
-        case .fileManager: return "Can read, move or delete any of your files."
-        case .systemSettings: return "Can change system, privacy and security settings."
-        case .browser where browserAPI: return "The macOS Computer Use extension is connected: the agent uses the browser API for pages, and native input is refused."
-        default: return nil
-        }
-    }
-    var json: [String: Any] {
-        var row = target.json
-        row["category"] = category.rawValue
-        row["categorySource"] = categorySource
-        row["decision"] = decision.rawValue
-        row["defaultDecision"] = defaultDecision.rawValue
-        row["tier"] = tier.rawValue
-        row["defaultTier"] = defaultTier.rawValue
-        row["dangerousInputAllowed"] = dangerousInputAllowed
-        row["userChanged"] = userChanged
-        if browserAPI { row["browserAPI"] = true }
-        if let sentinel = sentinel { row["sentinel"] = sentinel }
         return row
     }
 }
@@ -175,30 +117,5 @@ enum ConsentCategories {
         case "public.app-category.developer-tools": return (.developerTool, "ls_category")
         default: return (.other, "none")
         }
-    }
-    static func defaults(_ category: ConsentCategory) -> (ConsentStoredDecision, ConsentTier) {
-        switch category {
-        case .passwordManager, .keychain, .finance: return (.deny, .full)
-        case .terminal, .ide, .developerTool: return (.ask, .click)
-        default: return (.ask, .full)
-        }
-    }
-    /// Browsers whose macOS Computer Use extension is connected right now: a live native-host
-    /// helper registered for a browser process of this bundle ID (the browser registry). A test
-    /// worker also reads `e2e-browsers/`, so a suite can stand in for a connected browser without
-    /// writing into the registry the user's own clients read.
-    static func extensionConnected(_ bundleId: String?, testMode: Bool) -> Bool {
-        guard let bundleId = bundleId else { return false }
-        let cache = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/macos-computer-use")
-        var files = (try? FileManager.default.contentsOfDirectory(at: cache.appendingPathComponent("browsers"), includingPropertiesForKeys: nil)) ?? []
-        if testMode { files += (try? FileManager.default.contentsOfDirectory(at: cache.appendingPathComponent("e2e-browsers"), includingPropertiesForKeys: nil)) ?? [] }
-        for file in files.prefix(64) where file.pathExtension == "json" {
-            guard let data = try? Data(contentsOf: file), let row = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-                  let pid = row["pid"] as? Int, kill(pid_t(pid), 0) == 0 || errno == EPERM,
-                  let browserPid = row["browserPid"] as? Int,
-                  NSRunningApplication(processIdentifier: pid_t(browserPid))?.bundleIdentifier == bundleId else { continue }
-            return true
-        }
-        return false
     }
 }

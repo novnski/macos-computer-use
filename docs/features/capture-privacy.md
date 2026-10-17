@@ -4,14 +4,14 @@ Three changes keep pixels of things the user did not hand to the agent out of ev
 worker produces:
 
 - `macos_screenshot {displayId}` captures a whole display but shows only the windows of apps this
-  session may use under [consent](consent.md). Everything else, including the wallpaper, is a
+  user has not explicitly blocked and that are not excluded from capture. Everything else, including the wallpaper, is a
   neutral fill.
 - Secure text fields are filled before any image leaves the worker: window and display
   screenshots, paired captures (`macos_observe {includeScreenshot}`, `cua` screenshots), zoom,
   OCR input, session recordings and activity thumbnails. Every capture reports how many regions
   it filled.
 - Apps on the never-capture list (password managers and Keychain Access by default, plus any
-  app the user adds) are never captured at all, even when consent allows reading them.
+  app the user adds) are never captured at all, independently of tool approval in the host.
 
 Code: `native/CapturePrivacy.swift`, `native/DisplayCapture.swift`, small hooks in
 `native/Capture.swift`, `native/Worker.swift`, `native/Observation.swift`,
@@ -25,12 +25,11 @@ Code: `native/CapturePrivacy.swift`, `native/DisplayCapture.swift`, small hooks 
 1. **An app the session may not use shows up.** Windows are chosen, not excluded: the
    ScreenCaptureKit filter lists the exact windows to draw (`SCContentFilter(display:including:)`),
    so a window that is not on the list, including one that opens during the capture, is never
-   drawn. A window is listed only when its owning app passes the same consent evaluation a
-   capture of that app would (Always allowed, allowed for this session, or a test-only fixture
-   grant) and is not on the never-capture list. An app that would need a prompt is left out;
-   a display capture never prompts.
-2. **The worker's own windows** (agent cursors, notices, consent prompts, setup, timeline)
-   are owned by the worker process, which consent always refuses, so they are never listed.
+   drawn. A window is listed only when its owning app is not explicitly user-blocked and is not on
+   the never-capture list. Tool approval belongs to the MCP host; a display capture never adds
+   an approval prompt.
+2. **The worker's own windows** (agent cursors, notices, privacy settings, setup, timeline)
+   are owned by the worker process, which the worker always protects, so they are never listed.
 3. **Menu-bar extras, notification banners, the Dock, the menu bar and system overlays**
    belong to other processes (Control Center, NotificationCenter, Dock, Window Server). They
    are drawn only if their owning process is itself granted; a granted app's own menu-bar extra
@@ -63,32 +62,34 @@ Code: `native/CapturePrivacy.swift`, `native/DisplayCapture.swift`, small hooks 
 13. **The user's apps in test images.** The E2E suite refuses to save a display image whose
     `windows` list contains anything but fixture bundle IDs.
 
-#### Revised 2026-10-17, before implementing: app rules are off by default
+#### Current approval model (2026-10-17)
 
-The user turned the in-server consent layer off by default (the MCP client already approves each
-call; integration/build-out 4f32f07). Item 1 then reads:
-
-1a. **Which apps a display capture draws.** With app rules off (the default), every app's windows
-    except the worker's own (item 2) and never-capture apps (item 25). With **Use app rules** on,
-    only apps that pass the consent evaluation, as in item 1. Never a prompt in either mode.
-1b. **A caller needs less than the whole display** (and E2E suites must never draw the user's
-    windows). `apps: [bundle ID, name or PID]` narrows a display capture to those apps' windows;
-    it can never add a window the rules above leave out. Windows left out by it are counted in
-    `excluded.notRequested`. An `apps` value that matches no running app is not an error: those
-    apps simply have no windows to draw.
+The [MCP host owns tool approval](approval-model.md). Every capture omits worker UI, explicitly
+blocked apps and never-capture apps. The caller can narrow display captures with
+`apps: [bundle ID, name or PID]`; this can never add an excluded window. A list that matches
+no running app returns the neutral background. Legacy app-approval keys have no effect.
 
 ### Browser tab recordings and screenshots (revised 2026-10-17, before implementing)
 
 29. **Tab recordings** (`tab.record`, CDP screencast to GIF) and **tab screenshots** (Playwright)
     come from the browser, not the worker, but show the same password fields. Recordings add a
     rule to the stylesheet they already inject (which hides the activity cursor) that paints
-    `input[type=password]` as a solid `#787878` box with transparent text, on every document of
-    the tab while the recording runs; the rule is removed with the cursor rule when it stops.
-    Tab screenshots pass Playwright's `mask` for the same inputs with `maskColor: #787878`.
+    `input[type=password]` as a solid `#787878` box with transparent text in the main document,
+    with a script installed for future documents. The current document's rule is removed with
+    the cursor rule when recording stops. Tab screenshots pass Playwright's `mask` for the
+    same inputs in every attached frame, with `maskColor: #787878`.
 30. **What this cannot cover in a browser:** password fields drawn without
-    `type=password` (custom widgets), closed shadow roots, and cross-origin iframes the
-    stylesheet does not reach. Chrome's autofill background may stay visible behind the
-    transparent text; the characters and their count do not.
+    `type=password` (custom widgets) and closed shadow roots. Recording styles also do not
+    reach existing iframe documents or open shadow roots; screenshot masks cover attached
+    frames and open roots separately. Do not infer recording coverage from screenshot tests.
+    Chrome's autofill background may stay visible behind the recording's transparent text.
+
+31. **Nested screenshot surfaces (audit failure inventory).** A top-document locator
+    does not reach password inputs inside iframes. Every screenshot entry point must
+    mask password locators from every attached frame, including inputs in open shadow
+    roots. E2E must measure the filled pixels in both locations and compare them to a raw
+    control. Recording styles are a separate mechanism: their coverage must not be inferred
+    from passing screenshot assertions.
 
 ### Secure-field redaction
 
@@ -202,7 +203,7 @@ call; integration/build-out 4f32f07). Item 1 then reads:
   window so a scaled stream maps correctly.
 - **Display capture.** On the main thread: on-screen windows on the display
   (`CGWindowListCopyWindowInfo`), narrowed by `apps`, each owner evaluated once with
-  `Consent.evaluate` (never prompts; with app rules off it allows every app but the worker) and
+  `Consent.evaluate` (legacy name; checks explicit user blocks and protected worker UI) and
   the never-capture list. Then `SCShareableContent` with the same window IDs rechecked against
   their owning pid, one `SCScreenshotManager.captureImage` per window
   (`SCContentFilter(desktopIndependentWindow:)`, no shadow, no cursor, concurrently), and a
@@ -212,7 +213,11 @@ call; integration/build-out 4f32f07). Item 1 then reads:
   for secure fields and the result goes through the same encoding and zoom retention as a
   window capture. The menu-bar item shows the drawn apps as being captured.
 
-## Verification (macOS 27.0.1, Apple M3 Max, two displays, background only)
+## Historical verification before approval removal (macOS 27.0.1, Apple M3 Max, two displays, background only)
+
+Historical evidence from 2026-10-16, before app-approval removal: the category-denial
+case below describes that old build. Current coverage uses an explicit user app block
+and is recorded in [the 2026-10-17 audit](../AUDIT-2026-10-17.md).
 
 `bun e2e/capture-privacy.ts` under the suite lock: 61 passed, 0 failed
 (`artifacts/capture-privacy-2026-10-16T22-56-32-000Z/result.json`, images and the recording

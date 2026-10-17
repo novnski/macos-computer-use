@@ -7,7 +7,7 @@ import { registerAxActionTools } from "./ax-actions.js";
 import { actionOptions, registerBatchTool } from "./batch.js";
 import { registerBlockersTool } from "./blockers.js";
 import { endBrowserTask } from "./browser.js";
-import { installConsent, registerConsentTool } from "./consent.js";
+import { installAppContent, registerConsentTool } from "./consent.js";
 import { leaseInput, registerLeaseVideoTools } from "./lease-video.js";
 import { markIdSchema, marksOptionsSchema } from "./marks.js";
 import { NativeError } from "./native.js";
@@ -45,7 +45,7 @@ import { serverInstructions } from "./untrusted.js";
 import { registerWaitTool } from "./waits.js";
 import { registerWorkflowTool, WorkflowWorker } from "./workflows.js";
 
-// The consent-aware worker that also records native calls while a workflow recording runs
+// The app-content-aware worker also records native calls while a workflow recording runs
 // (src/workflows.ts).
 const worker = new WorkflowWorker();
 const runtime = new CuaRepl(worker);
@@ -62,9 +62,9 @@ trackResultShape(server);
 const applyToolProfile = trackToolProfile(server);
 installTimingLayer(server, "shaped");
 // Installed last, so its wrapper is outermost at registration and runs inside the shaping:
-// consent context and data labels apply to the raw result before it is shaped per client.
-installConsent(server, worker, runtime);
-installTimingLayer(server, "consent");
+// data labels apply to the raw result before it is shaped per client.
+installAppContent(server);
+installTimingLayer(server, "app-content");
 // Progress for calls whose client passed a token (docs/features/protocol.md); the worker's step
 // lines reach the reporter of the call that made the request.
 installProgress(server);

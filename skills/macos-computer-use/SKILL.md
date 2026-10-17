@@ -119,13 +119,12 @@ continue from what is actually on screen.
 | `no_text_focus`, `no_key_focus`, `shortcut_requires_foreground` | Keys would go nowhere | Focus a field (click it or set its value) or use `macos_menu` |
 | `menu_item_disabled` | The app validates the command as unavailable in the background | Use a non-focus route, or ask before activating |
 | `action_busy` | Another session is acting on this app | Wait and observe; do not fight over the app |
-| `consent_required`, `consent_denied`, `consent_timeout` | The user's app rules (Apps in the menu-bar item) ask, refuse or limit this app | Wait for the user's answer or ask them; never retry to get around a refusal |
+| `consent_denied`, `site_blocked_by_user` | An explicit user blocklist or protected worker UI refuses this target | Stop this route; only the user can change their blocklist. There is no server approval prompt |
 | `app_stopped_by_user`, `operator_paused` | The user stopped or paused computer use | Stop. Ask the user before using that app again |
 | `blocked_by_modal`, `security_dialog_protected` | A dialog blocks the app or is protected | `macos_observe {includeBlockers: true}` (or `app.getBlockers()`); let the user handle security dialogs |
 | `app_not_found`, `ambiguous_app`, `app_terminated` | Wrong or gone target | `macos_list_apps`, then use the exact bundle ID |
 | `outside_app_window`, `invalid_coordinates` | Coordinates miss the observed windows | Use element IDs, or coordinates from the latest observation |
 | `wait_timeout` | Condition did not hold in time | Observe and decide; widen the condition or the timeout once |
-| `consent_denied`, `consent_timeout` | The user turned on app rules and they refuse this app | Stop that route; do not retry or work around it |
 | `shortcut_not_found`, `shortcut_ambiguous` | No exact shortcut match | List shortcuts; use the exact name or id the user means |
 | `shortcut_timeout`, `script_timeout` | The run was stopped; outcome unknown (`none` if nothing reached the app) | Check the effect; never replay |
 | `script_target_refused`, `script_construct_refused`, `script_event_refused` | The script reached outside its app or used a refused command | Rewrite it against that app's own dictionary only |

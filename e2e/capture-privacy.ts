@@ -1,7 +1,7 @@
 // Capture privacy E2E (docs/features/capture-privacy.md): secure-field redaction in every capture
-// path, the never-capture list, and whole-display captures that draw only granted apps' windows.
+// path, the never-capture list, and whole-display captures that omit explicitly blocked apps' windows.
 // Fixtures (e2e/CapturePrivacyFixture.swift) are solid-colour windows: green (granted, with a secure
-// field), magenta (denied by consent, over the green one) and blue (granted but on the test
+// field), magenta (explicitly blocked by the user, over the green one) and blue (granted but on the test
 // never-capture list). Pixels are checked with e2e/PixelProbe.swift. A display image is saved only
 // after its window list was checked to contain fixture windows alone.
 // Run: bun run build && "$HOME/Library/Application Support/macos-computer-use/e2e-lock.sh" bun e2e/capture-privacy.ts
@@ -160,10 +160,17 @@ function readDomain(): Record<string, Json> {
     return {};
   }
 }
-/** The never-capture list and the "Use app rules" switch, in the test domain only. */
-async function writeTestDomain(keys: string[], appRules: boolean) {
+/** Capture exclusions and explicit user blocks, in the test domain only. */
+async function writeTestDomain(keys: string[], blockDenied: boolean) {
   const values = readDomain();
-  values.ConsentEnforced = appRules;
+  // Retired approval keys must have no effect. Explicit Blocked Apps is independent.
+  values.ConsentEnforced = true;
+  values.InterfaceSettings = {
+    ...(values.InterfaceSettings ?? {}),
+    blockedApps: blockDenied
+      ? [{ key: roles.denied.id, name: roles.denied.name }]
+      : [],
+  };
   const apps = { ...(values.ConsentApps ?? {}) } as Record<string, Json>;
   for (const key of keys)
     apps[key] = { ...(apps[key] ?? {}), neverCapture: true, name: key };
@@ -173,6 +180,21 @@ async function writeTestDomain(keys: string[], appRules: boolean) {
   await writeFile(json, JSON.stringify(values));
   execFileSync("plutil", ["-convert", "xml1", "-o", plist, json]);
   execFileSync("defaults", ["import", domain, plist]);
+  if (existsSync(env.MACOS_COMPUTER_USE_SOCKET_PATH)) {
+    // Settings refresh asynchronously; prove the requested block state reached the worker.
+    for (let attempt = 0; attempt < 16; attempt++) {
+      const feedback = await queryWorker(
+        "feedback",
+        env.MACOS_COMPUTER_USE_SOCKET_PATH,
+      );
+      const blocked = ((feedback.settings as Json)?.blockedApps ??
+        []) as Json[];
+      if (blocked.some((app) => app.key === roles.denied.id) === blockDenied)
+        return;
+      await sleep(200);
+    }
+    throw new Error("The fixture blocklist did not reach the worker");
+  }
 }
 function restoreDomain() {
   try {
@@ -180,7 +202,7 @@ function restoreDomain() {
     else execFileSync("defaults", ["delete", domain], { stdio: "pipe" });
   } catch {}
 }
-// App rules on first (consent filtering, a denied fixture); a later step turns them off.
+// Explicitly block the magenta fixture first; a later step removes that user preference.
 await writeTestDomain([roles.sensitive.id], true);
 // Display captures are always narrowed to fixtures, so no image can show the user's windows. The
 // worker's own bundle is listed to show it is still left out.
@@ -591,20 +613,20 @@ try {
     );
   });
 
-  await step("a consent-denied app is refused", async () => {
+  await step("an explicitly blocked app is refused", async () => {
     const denied = await call("macos_screenshot", { app: roles.denied.id });
     check(
-      "denied fixture screenshot: consent_denied by default category",
+      "blocked fixture screenshot: consent_denied / blocked_by_user",
       !denied.ok &&
         denied.error?.code === "consent_denied" &&
-        denied.error?.details?.reason === "default_denied_category",
+        denied.error?.details?.reason === "blocked_by_user",
       denied.error,
     );
   });
 
   let displayId: number | undefined;
   await step(
-    "display capture with app rules on draws only granted windows",
+    "display capture omits explicitly blocked and excluded windows",
     async () => {
       if (!windowBox || !secretBox) return;
       const layout = await call("macos_layout");
@@ -628,8 +650,8 @@ try {
         apps: fixtureApps,
       });
       check(
-        "app rules are on for this step",
-        shot.meta.appRules === "on",
+        "there is no app-approval layer for this step",
+        shot.meta.appRules === "off",
         shot.meta.appRules,
       );
       check(
@@ -972,7 +994,7 @@ try {
   });
 
   await step(
-    "display capture with app rules off draws every app but the worker and never-capture apps",
+    "display capture with explicit block removed draws every app but the worker and never-capture apps",
     async () => {
       if (!displayId || !windowBox || !secretBox) return;
       await writeTestDomain([roles.sensitive.id], false);

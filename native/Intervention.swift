@@ -111,8 +111,11 @@ final class InterventionMonitor {
         }
         return read.target.status(owner)
     }
-    func check(pid: pid_t, owner: String, token: String) throws {
+    func check(pid: pid_t, owner: String, token: String, checkControl: () throws -> Void) throws {
         drain()
+        // Draining can deliver Stop/Pause, whose handlers release this monitor. Preserve that
+        // explicit control reason before interpreting a removed monitor as lost permission.
+        try checkControl()
         guard let target = targets[pid], target.owners[owner] != nil, target.available else {
             try fail("intervention_monitor_unavailable", "The app input monitor is unavailable. Further input is blocked; an in-flight action may have partially completed. Restore Accessibility access and observe again without replaying the action.")
         }

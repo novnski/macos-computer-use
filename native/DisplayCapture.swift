@@ -180,7 +180,7 @@ extension Worker {
                                           },
                                           "excluded": ["windows": excludedWindows + (drawn.count - listed.count), "apps": excludedApps, "neverCapture": neverCaptureWindows,
                                                        "notRequested": notRequested],
-                                          "appRules": Consent.shared.enforced ? "on" : "off",
+                                          "appRules": "off", "approvalAuthority": "harness",
                                           "background": CapturePrivacy.backgroundHex,
                                           "coordinateSpace": "screen-points"])
         return try returnImage(CapturePrivacy.redact(frame, scan), options: options)

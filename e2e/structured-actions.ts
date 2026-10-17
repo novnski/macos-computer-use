@@ -1326,62 +1326,33 @@ try {
     },
   );
 
-  await step(
-    "with app rules on, scripts follow their app's rules without a visible prompt",
-    async () => {
-      appsViewOpenedAt = Date.now() - 1000;
-      const shown = await queryWorker("consent_open_apps", socketB);
-      await sleep(500);
-      const pressed = axRun([
-        "press",
-        String(workerPidB),
-        "consent-setting-enforced",
-        "consent-apps",
-      ]);
-      await sleep(300);
-      const status = await b.call("macos_consent");
-      check(
-        "app rules switched on in the test worker's (invisible) Apps view",
-        shown.shown === true &&
-          pressed.ok === true &&
-          (status.data.settings as { enforced?: boolean })?.enforced === true,
-        { pressed, settings: status.data.settings },
-      );
-      const finance = await b.call("macos_script", {
-        app: roles.finance.id,
-        script: "return 1",
-      });
-      check(
-        "a finance app is denied by its category, nothing runs",
-        finance.error?.code === "consent_denied" &&
-          finance.error?.details?.reason === "default_denied_category",
-        finance.error,
-      );
-      const devtools = await b.call("macos_script", {
-        app: roles.devtools.id,
-        script: "return 1",
-      });
-      check(
-        "a click-only developer tool refuses a script (an input operation)",
-        devtools.error?.code === "consent_denied" &&
-          devtools.error?.details?.reason === "tier_click_only",
-        devtools.error,
-      );
-      const fixture = await b.call("macos_script", {
-        app: scripted.id,
+  await step("scripts follow host approval without per-app tiers", async () => {
+    appsViewOpenedAt = Date.now() - 1000;
+    await queryWorker("consent_open_apps", socketB);
+    await sleep(300);
+    const status = await b.call("macos_consent");
+    check(
+      "the host owns structured-action approval",
+      status.data.approvalAuthority === "harness" &&
+        (status.data.settings as { enforced?: boolean })?.enforced === false,
+      status.data,
+    );
+    for (const app of [roles.finance, roles.devtools, scripted]) {
+      const result = await b.call("macos_script", {
+        app: app.id,
         script: "return 3",
       });
       check(
-        "an allowed app still runs scripts",
-        scriptValue(fixture) === 3,
-        fixture.data.result ?? fixture.error,
+        app.name + ": no category or tier blocks a script",
+        scriptValue(result) === 3,
+        result.data.result ?? result.error,
       );
-      check(
-        "no consent prompt was opened for the refusals",
-        consentPrompts(workerPidB).length === 0,
-      );
-    },
-  );
+    }
+    check(
+      "no approval prompt was opened",
+      consentPrompts(workerPidB).length === 0,
+    );
+  });
 
   check("no Scripts helper is left running", await noHelpers());
   const focus = assertUserFocusKept(userFront, "structured actions suite");
@@ -1413,14 +1384,15 @@ try {
     seen.prompts.length === 0,
     seen.prompts,
   );
-  // The rules-on step opens the test worker's Apps view on purpose; a test worker keeps it fully
-  // transparent and click-through (docs/features/consent.md, checked by e2e/consent.ts).
+  // The final step deliberately opens the test worker's capture-privacy view. It remains
+  // transparent and click-through; do not exempt windows belonging to any other process.
   const unexpected = seen.setupWindows.filter(
     (window) =>
       !(
         appsViewOpenedAt &&
         Date.parse(window.at) >= appsViewOpenedAt &&
-        window.width === 720
+        window.pid === workerPidB &&
+        window.width === 700
       ),
   );
   check(

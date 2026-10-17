@@ -7,7 +7,9 @@ import SwiftUI
 enum DesignGeneration {
     case liquidGlass, legacy
     static var current: DesignGeneration {
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) { return .liquidGlass }
+        #endif
         return .legacy
     }
 }
@@ -27,13 +29,20 @@ struct GlassSurfaceModifier<S: InsettableShape>: ViewModifier {
     let legacyMaterial: Material
     @Environment(\.colorScheme) private var scheme
     @ViewBuilder func body(content: Content) -> some View {
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             content.glassEffect(weight == .clear ? .clear : .regular, in: shape)
         } else {
-            content
-                .background(legacyMaterial, in: shape)
-                .overlay(shape.strokeBorder(Color.primary.opacity(scheme == .dark ? 0.16 : 0.08), lineWidth: 0.5))
+            legacy(content)
         }
+        #else
+        legacy(content)
+        #endif
+    }
+    private func legacy(_ content: Content) -> some View {
+        content
+            .background(legacyMaterial, in: shape)
+            .overlay(shape.strokeBorder(Color.primary.opacity(scheme == .dark ? 0.16 : 0.08), lineWidth: 0.5))
     }
 }
 

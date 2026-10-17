@@ -472,7 +472,7 @@ extension Worker {
             let check: () throws -> Void = { [unowned self] in
                 try self.feedback.check()
                 if self.isCancelled() { try fail("cancelled", "The client disconnected; the status-item menu is being closed") }
-                do { try self.interventions.check(pid: ref.pid, owner: self.sessionID, token: read.token) }
+                do { try self.interventions.check(pid: ref.pid, owner: self.sessionID, token: read.token, checkControl: self.feedback.check) }
                 catch let failure as Failure {
                     // Name the input source (never its content) so a refusal can be diagnosed.
                     let status = self.interventions.status(owner: self.sessionID).first { ($0["pid"] as? Int) == Int(ref.pid) }

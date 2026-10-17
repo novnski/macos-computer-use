@@ -120,6 +120,14 @@ struct RetainedCapture {
     let imageWidth: Int
     let imageHeight: Int
     let actionGeneration: Int
+    /// Identities at capture time, so privacy changes still apply after an app exits or its PID is reused.
+    let targets: [ConsentTarget]
+    init(id: String, frame: CapturedFrame, imageWidth: Int, imageHeight: Int, actionGeneration: Int) {
+        self.id = id; self.frame = frame; self.imageWidth = imageWidth; self.imageHeight = imageHeight
+        self.actionGeneration = actionGeneration
+        let pids = frame.displayId == nil ? [frame.pid] : frame.pids
+        self.targets = pids.compactMap { NSRunningApplication(processIdentifier: $0).map(ConsentTarget.of) }
+    }
 }
 
 /// `{x, y, width, height}` with finite numbers and a positive size.
@@ -168,9 +176,17 @@ extension Worker {
             try fail("no_capture", "This session has no screenshot to zoom into. Call macos_screenshot or macos_observe with includeScreenshot first; zoom never captures.")
         }
         let frame = capture.frame
-        // The never-capture list may have changed since (docs/features/capture-privacy.md, item 27).
-        for pid in frame.displayId == nil ? [frame.pid] : frame.pids {
-            do { try CapturePrivacy.refuseExcluded(pid: pid) } catch { lastCapture = nil; throw error }
+        // Both capture exclusions and explicit app blocks may have changed since capture.
+        // Check the recorded identities, not a newly reused PID.
+        guard capture.targets.count == (frame.displayId == nil ? 1 : frame.pids.count) else {
+            lastCapture = nil
+            try fail("capture_target_unavailable", "The captured app identity was unavailable; no retained pixels were returned. Capture again.")
+        }
+        for target in capture.targets {
+            do {
+                if let reason = CapturePrivacy.exclusion(target) { throw CapturePrivacy.excludedFailure(target, reason) }
+                if case .deny(let failure) = Consent.shared.evaluate(self, "zoom", input, target) { throw failure }
+            } catch { lastCapture = nil; throw error }
         }
         if let wanted = input["windowId"] as? Int, wanted != frame.windowId {
             try fail("capture_mismatch", frame.displayId != nil ? "The last screenshot shows display \(frame.displayId!), not window \(wanted). Capture that window first."
