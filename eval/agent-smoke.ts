@@ -63,7 +63,7 @@ type Task = {
   expectation: string;
 };
 const rules =
-  "Use only the macos-computer-use MCP tools (no shell commands, files or web). Work in the background: never activate apps or bring them to the front. Keep it short.";
+  "Use only the macos-computer-use MCP tools (no shell commands, files or web). Work in the background: never activate apps or bring them to the front, and never launch apps or browsers. Keep it short.";
 const tasks: Task[] = [
   {
     id: "click-increment",
@@ -149,7 +149,14 @@ function jsonLines(stdout: string): Record<string, unknown>[] {
 }
 const add = (a?: number, b?: unknown) =>
   typeof b === "number" ? (a ?? 0) + b : a;
-const activateTool = "macos_activate_app";
+// Agents run on the user's Mac: they may not raise apps or launch any (a Chrome launched without
+// --use-mock-keychain and --password-store=basic raises keychain prompts on the user's screen).
+const blockedTools = [
+  "macos_activate_app",
+  "macos_start_app",
+  // --disable-tools a,b: diagnostic exclusions for one run (recorded in the result).
+  ...(flag("disable-tools")?.split(",").filter(Boolean) ?? []),
+];
 
 const claude: Cli = {
   name: "claude",
@@ -188,7 +195,7 @@ const claude: Cli = {
         "--allowedTools",
         `mcp__${serverName}`,
         "--disallowedTools",
-        `mcp__${serverName}__${activateTool}`,
+        ...blockedTools.map((tool) => `mcp__${serverName}__${tool}`),
         "--setting-sources",
         "project",
         "--no-session-persistence",
@@ -263,7 +270,7 @@ const codex: Cli = {
       `mcp_servers.${serverName}.command=${toml("node")}`,
       `mcp_servers.${serverName}.args=${toml([server])}`,
       `mcp_servers.${serverName}.env=${envTable}`,
-      `mcp_servers.${serverName}.disabled_tools=${toml([activateTool])}`,
+      `mcp_servers.${serverName}.disabled_tools=${toml(blockedTools)}`,
       `mcp_servers.${serverName}.tool_timeout_sec=120`,
       // Our mutating tools carry destructive annotations, which codex otherwise asks to
       // approve; with approvals off it refuses them. Approve this server's tools only.
@@ -352,7 +359,7 @@ const gemini: Cli = {
           env,
           timeout: 120000,
           trust: true,
-          excludeTools: [activateTool],
+          excludeTools: blockedTools,
         },
       },
       tools: {
@@ -429,6 +436,14 @@ const gemini: Cli = {
       parsed.errors.push(JSON.stringify(output.error).slice(0, 300));
     return parsed;
   },
+  unusable(stdout, stderr) {
+    const match = `${stdout}\n${stderr}`.match(
+      /IneligibleTierError[^\n]*|Error authenticating[^\n]*/,
+    );
+    return match
+      ? `account cannot use Gemini CLI: ${match[0].slice(0, 200)}`
+      : undefined;
+  },
 };
 
 const opencode: Cli = {
@@ -460,7 +475,9 @@ const opencode: Cli = {
             write: false,
             patch: false,
             webfetch: false,
-            [`${serverName}_${activateTool}`]: false,
+            ...Object.fromEntries(
+              blockedTools.map((tool) => [`${serverName}_${tool}`, false]),
+            ),
           },
         },
         null,
@@ -477,6 +494,9 @@ const opencode: Cli = {
         "--format",
         "json",
         "--auto",
+        ...(flag("opencode-model")
+          ? ["--model", flag("opencode-model") as string]
+          : []),
         prompt,
       ],
     };
@@ -597,6 +617,7 @@ await mkdir(directory, { recursive: true });
 const socket = socketPath();
 const results: Record<string, unknown>[] = [];
 const notes: string[] = [
+  `Tools blocked for every CLI: ${blockedTools.join(", ")}.`,
   "Each CLI ran with a temporary MCP config (file in a temporary directory, environment variables and flags); no user MCP config was read for this server or written.",
   "Timings were taken on a shared development Mac while other sessions were building and testing.",
 ];

@@ -3,11 +3,15 @@
 // - every command is a separate `node dist/cli.js … --json` process, as a shell user runs it
 // - the staged signed test worker runs on a private socket; the first command launches it through
 //   LaunchServices like any client
-// - the fixture is targeted by PID (another suite's fixture may share its bundle ID) and launched
-//   without activation; its own state file is the ground truth for every effect
+// - the fixture is targeted by PID (another suite's fixture may share its bundle ID), signed with
+//   the build's certificate identity, verified, and launched without activation; its own state file
+//   is the ground truth for every effect
 // - a fake worker socket checks that an action whose answer is lost exits 3 and is not retried
+// - a screen watcher (e2e/prompt-watch.ts) proves no permission prompt or worker setup window
+//   appeared and the worker never came to the front
 // Writes artifacts/cli-<time>/result.json, the CLI's screenshot and the fixture state.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -19,6 +23,8 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { startPromptWatch } from "./prompt-watch.js";
+import { signForTests } from "./sign.js";
 import { socketPath } from "./socket-dir.js";
 import {
   removeStoppedSocket,
@@ -37,7 +43,21 @@ await mkdir(directory, { recursive: true });
 const app = await stageTestWorker(root);
 const socket = socketPath("cli.sock");
 const statePath = resolve(directory, "fixture-state.json");
+// A worker that mcu launches gets the suites' test-only fixture grants and private activity
+// timeline, like every other suite's worker (e2e/test-worker.ts sets both on import). Without
+// them a test worker would ask the user about the fixture and log to the user's history.
+const testWorkerEnv = Object.fromEntries(
+  [
+    "MACOS_COMPUTER_USE_E2E_TEST_GRANTS",
+    "MACOS_COMPUTER_USE_ACTIVITY_DIR",
+  ].flatMap((key) =>
+    process.env[key] ? [[key, process.env[key] as string]] : [],
+  ),
+);
 const focusAtStart = frontmostApp();
+const watch = await startPromptWatch(root, [
+  "dev.novnski.macos-computer-use.worker",
+]);
 const started = Date.now();
 
 const checks: { check: string; passed: boolean; detail?: unknown }[] = [];
@@ -77,6 +97,7 @@ async function mcu(
         HOME: homedir(),
         MACOS_COMPUTER_USE_APP_PATH: app,
         MACOS_COMPUTER_USE_SOCKET_PATH: socket,
+        ...testWorkerEnv,
         ...options.env,
       },
       stdout: "pipe",
@@ -133,10 +154,12 @@ type Element = {
   description: string;
 };
 
-// Fixture, compiled like the main native suite.
+// Fixture, compiled like the main native suite but at its own path and signed with the build's
+// certificate identity before launch (e2e/sign.ts): ad-hoc code with com.apple.provenance can
+// make Gatekeeper show an alert. Without a usable identity the fixture is not launched at all.
 const fixtureBundle = resolve(
   root,
-  "build/macOS Computer Use Fixture.app/Contents",
+  "build/cli-fixture/macOS Computer Use Fixture.app/Contents",
 );
 await mkdir(`${fixtureBundle}/MacOS`, { recursive: true });
 await Bun.write(
@@ -144,7 +167,14 @@ await Bun.write(
   `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.novnski.macos-computer-use.fixture</string><key>CFBundleName</key><string>macOS Computer Use Fixture</string><key>CFBundleExecutable</key><string>macos-computer-use-fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
 );
 for (const command of [
-  ["xcrun", "clang", "-c", "e2e/AlertProbe.c", "-o", "build/AlertProbe.o"],
+  [
+    "xcrun",
+    "clang",
+    "-c",
+    "e2e/AlertProbe.c",
+    "-o",
+    "build/cli-fixture/AlertProbe.o",
+  ],
   [
     "xcrun",
     "swiftc",
@@ -153,7 +183,7 @@ for (const command of [
     "-framework",
     "AppKit",
     "e2e/Fixture.swift",
-    "build/AlertProbe.o",
+    "build/cli-fixture/AlertProbe.o",
     "-o",
     `${fixtureBundle}/MacOS/macos-computer-use-fixture`,
   ],
@@ -165,9 +195,46 @@ for (const command of [
   });
   assert.equal(await compile.exited, 0, command.join(" "));
 }
+let fixtureSignature: string | undefined;
+let signingError: string | undefined;
+try {
+  signForTests(resolve(fixtureBundle, ".."));
+  fixtureSignature = spawnSync(
+    "codesign",
+    ["-dv", resolve(fixtureBundle, "..")],
+    {
+      encoding: "utf8",
+    },
+  ).stderr;
+} catch (error) {
+  signingError = error instanceof Error ? error.message : String(error);
+}
 
 let fixture: BackgroundApp | undefined;
 let fakeActs = 0;
+let cleaned: Promise<void> | undefined;
+/** Quits the fixture and stops this suite's worker; also on Ctrl-C or SIGTERM, so nothing leaks. */
+function cleanup(): Promise<void> {
+  cleaned ??= (async () => {
+    fixture?.kill();
+    await cp(statePath, resolve(directory, "fixture-state-final.json")).catch(
+      () => {},
+    );
+    const { queryWorker } = await import("../src/native.js");
+    await waitForConsentSettled(() => queryWorker("permissions", socket)).catch(
+      () => {},
+    );
+    await queryWorker("shutdown_if_idle", socket).catch(() => {});
+    await removeStoppedSocket(socket, () =>
+      queryWorker("permissions", socket),
+    ).catch(() => {});
+  })();
+  return cleaned;
+}
+for (const signal of ["SIGINT", "SIGTERM"] as const)
+  process.once(signal, () => {
+    void cleanup().finally(() => process.exit(130));
+  });
 try {
   // ------------------------------------------------------------- usage and reachability
   const usage = await mcu(["click"]);
@@ -212,6 +279,21 @@ try {
       bundlePath: data(permissions).bundlePath,
     },
   );
+  // Doctor reads the app-rules setting from the same worker: it must run with the test-only grants,
+  // so the fixture never raises an approval prompt on the user's screen.
+  const rules = await mcu(["doctor", "--passive", "--no-launch"]);
+  const consent = (
+    (data(rules).checks as {
+      id: string;
+      detail?: Record<string, unknown>;
+    }[]) ?? []
+  ).find((item) => item.id === "consent");
+  check(
+    "the worker mcu launched runs with the suites' test-only grants",
+    consent?.detail?.testMode === true &&
+      typeof consent.detail.enforced === "boolean",
+    consent,
+  );
   const accessible = data(permissions).accessibility === true;
   const capturable = data(permissions).screenRecording === true;
   if (!accessible)
@@ -220,22 +302,34 @@ try {
       reason: "the staged test worker has no Accessibility grant",
     });
 
-  fixture = await launchInBackground(
-    resolve(fixtureBundle, ".."),
-    [statePath],
-    async () => {
-      const pid = (await fixtureState()).pid;
-      return typeof pid === "number" ? pid : undefined;
-    },
+  check(
+    "the fixture is signed with the build's certificate identity and verifies before launch",
+    !!fixtureSignature && !/Signature=adhoc/.test(fixtureSignature),
+    fixtureSignature?.match(/^(Identifier|Authority|TeamIdentifier)=.*$/gm),
   );
-  const pid = String(fixture.pid);
+  if (fixtureSignature)
+    fixture = await launchInBackground(
+      resolve(fixtureBundle, ".."),
+      [statePath],
+      async () => {
+        const pid = (await fixtureState()).pid;
+        return typeof pid === "number" ? pid : undefined;
+      },
+    );
+  else
+    blocked.push({
+      check: "fixture commands",
+      reason: `the fixture could not be signed with the build's identity (${signingError}); an unsigned fixture could make Gatekeeper show an alert, so it was not launched`,
+    });
+  const pid = String(fixture?.pid ?? 0);
 
   const apps = await mcu(["apps"]);
   const listed =
     (data(apps).apps as { pid: number; bundleId: string }[] | undefined) ?? [];
   check(
     "apps lists the fixture by PID",
-    apps.exit === 0 && listed.some((item) => item.pid === fixture?.pid),
+    apps.exit === 0 &&
+      (!fixture || listed.some((item) => item.pid === fixture?.pid)),
   );
   const layout = await mcu(["layout"]);
   check(
@@ -245,7 +339,7 @@ try {
       Array.isArray(data(layout).windows),
   );
 
-  if (accessible) {
+  if (accessible && fixture) {
     const ready = await eventually(
       () => mcu(["observe", pid]),
       (run) =>
@@ -483,14 +577,8 @@ try {
 
     // ----------------------------------------------------------- menu invoke ends the fixture
     const appMenu = items.find((item) => item.depth === 0)?.title;
-    const terminated = mcu([
-      "wait",
-      "--terminated",
-      "--bundle",
-      "dev.novnski.macos-computer-use.fixture",
-      "--timeout",
-      "8000",
-    ]);
+    // The target PID, not the bundle ID: another suite's fixture may share it.
+    const terminated = mcu(["wait", pid, "--terminated", "--timeout", "8000"]);
     await Bun.sleep(800);
     const quit = await mcu(["menu", pid, `${appMenu} > Quit`]);
     const exited = await Promise.race([
@@ -571,18 +659,28 @@ try {
     { exit: lost.exit, error: lost.json.error, acts: fakeActs },
   );
 } finally {
-  fixture?.kill();
-  await cp(statePath, resolve(directory, "fixture-state-final.json")).catch(
-    () => {},
+  await cleanup();
+  const seen = await watch.stop();
+  await writeFile(
+    resolve(directory, "prompt-watch.json"),
+    `${JSON.stringify(seen, null, 2)}\n`,
   );
-  const { queryWorker } = await import("../src/native.js");
-  await waitForConsentSettled(() => queryWorker("permissions", socket)).catch(
-    () => {},
+  check("the screen watcher ran for the whole suite", seen.started);
+  check(
+    "no permission, security or Gatekeeper window appeared (system agents from ProtectedSystemUI)",
+    seen.prompts.length === 0,
+    seen.prompts,
   );
-  await queryWorker("shutdown_if_idle", socket).catch(() => {});
-  await removeStoppedSocket(socket, () =>
-    queryWorker("permissions", socket),
-  ).catch(() => {});
+  check(
+    "the worker opened no setup or helper window (below the menu bar, 300×200 or larger)",
+    seen.setupWindows.length === 0,
+    seen.setupWindows,
+  );
+  check(
+    "the worker never became the frontmost app",
+    seen.frontmost.length === 0,
+    seen.frontmost,
+  );
   try {
     check(
       "the user's frontmost app was not taken by a test app",

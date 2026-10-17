@@ -174,6 +174,35 @@ Each item names the required behavior. Exit codes are part of the contract.
     skill under `Contents/Resources/mcp`, sealed by the app signature. Nothing writes into
     the bundle after signing (the browser launcher goes to Application Support instead).
 
+### Added after the integration run (2026-10-16), before the fix
+
+50. **A missing-grant test must not use a real ungranted app.** Launching an ad-hoc copy under
+    its own bundle ID made macOS 27 show its "Device Control and Data Access" (Accessibility)
+    dialog on the user's screen. The granted test worker simulates the state instead:
+    `--e2e-simulate-missing-grants` (native/TestSimulation.swift) is honored only together with
+    the test-only grants on a private transport (`Consent.testMode`), reports both grants false,
+    skips the capture check and makes every Accessibility gate refuse before any AX call. Doctor
+    labels the result "simulated by the worker's test-only flag" (`detail.simulated`).
+51. **Proof that nothing appeared.** The doctor and CLI suites watch the screen
+    (e2e/prompt-watch.ts, see item 54 for how): any window from the permission, security and Gatekeeper agents listed
+    in `ProtectedSystemUI` (native/Blockers.swift), any worker window below the menu-bar layer of
+    at least 300×200 points (the 580×520 setup window, the 320×250 Settings helper panel) and the
+    worker becoming frontmost fail the suite. The agent cursor (a ~100×55 layer-0 window ordered
+    just above its target) and the menu-bar item are designed feedback and only recorded.
+52. **mcu and doctor never open setup or activate.** They never call `request_permissions` or
+    `activate_app`; a worker they start is launched with `open -g` and `--daemon`, a path that
+    never shows the setup window.
+53. **Suites pass the test-only grant and activity variables to `mcu`.** Otherwise a worker that
+    `mcu` launches asks the user about the fixture and logs to the user's history.
+54. **A suite never runs ad-hoc code it compiled.** The first screen watcher was a Swift helper
+    compiled per run (ad-hoc, with `com.apple.provenance`); executing it made Gatekeeper show
+    "could not verify … free of malware" (syspolicyd: `GatekeeperPolicyScanError -67018` for
+    `prompt-watch`). The watcher is now a JavaScript for Automation script run by
+    `/usr/bin/osascript`, an Apple platform binary, so nothing new is executed. The CLI suite's
+    fixture is compiled at its own path (`build/cli-fixture/`), signed with the build's certificate
+    identity (signForTests in e2e/sign.ts, the same choice as scripts/build.ts) and verified with
+    `codesign --verify --strict` before launch; with no usable identity it is not launched.
+
 ## Contract
 
 ### `mcu` (src/cli.ts)
@@ -206,11 +235,14 @@ none answers it launches the installed one through the same `NativeWorker` path 
 ### Doctor (src/doctor.ts)
 
 Checks, in order: `runtime`, `node`, `app`, `signature`, `worker`, `accessibility`,
-`screen_recording`, `browsers`, `gateway`, `clients`, `skill`. Each has `status` (`ok`, `warn`,
+`screen_recording`, `consent`, `browsers`, `gateway`, `clients`, `skill`. `consent` reports the
+user's app rules (`settings.enforced`, counts of always-allowed, denied and changed apps, open
+prompts) from the worker's `consent` read and is always `info`: rules off is the default, and
+only the user changes them. Each has `status` (`ok`, `warn`,
 `fail`, `info`, `skip`), a one-line `summary` and `detail`. `fail`/`warn` make the result
 `degraded` (exit 1); a missing app or an unreachable worker makes it `unreachable` (exit 2).
 `accessibility.detail.dockItems` and `screen_recording.detail.captureAttempted` record what
-was actually probed.
+was actually probed; `detail.simulated` marks a test worker's simulated missing grants.
 
 ### Installers
 
@@ -256,6 +288,44 @@ this launcher). `scripts/install-browser.ts` (`bun run install:browser`) is the 
 
 ## Verification (2026-10-16, macOS 27.0.1, Apple M3 Max, final universal build)
 
+Latest, on integration/build-out ac728f0 (merge ef407e0, then e09c81a), after the Gatekeeper fix
+(item 54): doctor 19/19 (`artifacts/doctor-2026-10-16T23-04-50-270Z`), CLI 35/35
+(`artifacts/cli-2026-10-16T23-04-59-434Z`), installers 59/59
+(`artifacts/installers-2026-10-16T23-05-22-532Z`), run window 02:04:50–02:05:36 local. Both
+screen watches recorded no window from any permission, security or Gatekeeper agent (including
+CoreServicesUIAgent), no worker setup window and no worker activation. syspolicyd's log for the
+window has no entry for `prompt-watch` (nothing is compiled for it any more). It does log
+`GatekeeperPolicyScanError -67018` three times, all for Apple Development-signed code: twice for
+the staged test worker (launched through LaunchServices; the same entry appears on every worker
+launch by every suite, 148 times in the preceding 44 minutes) and once for the CLI fixture, now
+signed with the same identity. Only Developer ID signing plus notarization would clear that log
+entry; what the user saw was the separate alert for the ad-hoc helper, which no longer exists.
+
+Latest, on integration/build-out d928952 (merge 8aab8a7) with the simulated missing grants and the
+screen watch (items 50–53): doctor 19/19 (`artifacts/doctor-2026-10-16T22-36-44-697Z`), CLI 34/34
+(`artifacts/cli-2026-10-16T22-36-53-758Z`), installers 59/59
+(`artifacts/installers-2026-10-16T22-37-18-423Z`), `bun run e2e` passed with 62 steps
+(`artifacts/e2e-2026-10-16T22-37-33-399Z`). Each suite's `prompt-watch.json` records no window
+from the system's permission, security or Gatekeeper agents, no worker setup or helper window,
+and the worker never frontmost; the CLI run recorded 45 agent-cursor and menu-bar windows. The
+missing-grant report came from the granted test worker with the simulation flag (app and
+signature ok, both grants failing with "[simulated by the worker's test-only flag]", no capture).
+
+On integration/build-out c71039d (wave 1 merged, app rules off by default), after the fixes in
+cdfc606: installers 59/59 (`artifacts/installers-2026-10-16T22-09-47-380Z`), doctor 15/15
+(`artifacts/doctor-2026-10-16T22-10-02-086Z`, app rules reported as `info`, `settings.enforced`
+false), CLI 30/30 (`artifacts/cli-2026-10-16T22-10-06-377Z`), `bun run e2e` passed with 60 steps
+(`artifacts/e2e-2026-10-16T22-10-30-099Z`). Two suite defects were found there and fixed:
+
+- The CLI and doctor suites spawned `mcu` with a hand-built environment that dropped
+  `MACOS_COMPUTER_USE_E2E_TEST_GRANTS` and `MACOS_COMPUTER_USE_ACTIVITY_DIR`, so the worker `mcu`
+  launched had no test-only fixture grants (consent prompts reached the user's screen while app
+  rules were on by default) and logged to the user's activity history. Both suites now pass the
+  variables through, and the CLI suite asserts the grant through `mcu doctor`.
+- An interrupted CLI run left its fixture running; `wait --terminated --bundle` then waited for
+  that unrelated process too. The check now waits on the fixture's PID, and both suites clean up
+  their fixture and workers on SIGINT and SIGTERM.
+
 After merging main at 4acd59c, the same suites passed again on the merged code: installers 59/59
 (`artifacts/installers-2026-10-16T20-04-27-310Z`), doctor 14/14
 (`artifacts/doctor-2026-10-16T20-04-40-556Z`), CLI 29/29 (`artifacts/cli-2026-10-16T20-04-44-386Z`),
@@ -284,6 +354,8 @@ are the pre-merge run.
   neither. `--no-launch` on an unused socket exited 2 and left no socket; a missing app exited 2
   without launching. An ad-hoc copy under its own bundle ID (never granted) was reachable, failed
   Accessibility and Screen Recording, was reported ad-hoc, attempted no capture, and exited 1.
+  (That copy was later found to raise macOS 27's Accessibility dialog and was replaced by the
+  simulation in item 50.)
 - **CLI** drove the native fixture by PID in separate `mcu` processes: background click, `set`,
   secure-field refusal, click-to-focus + `cmd+a` + Unicode `type`, scroll by `--nth`, a wait that
   ended on another command's click, a wait timeout, menu listing, a screenshot (PNG of the window,
