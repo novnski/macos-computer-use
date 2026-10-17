@@ -397,6 +397,25 @@ T20. **Round 2 report, the rest** (same branch, from eval/rounds/round-2/report.
 54. **`macos_start_app` refuses System Settings deep links** (`x-apple.systempreferences:`) as
     relative paths. Status: sent to the fixer.
 
+### OSWorld port (2026-10-18)
+
+55. **The OSWorld port never ran.** MacArena's third suite (221 tasks) sets up and grades with
+    upstream Python (`SetupController`, getters, metrics), which the runner could not run, so
+    rounds 1 to 3 covered only MacArena and the macOSWorld port. Fixed on branch
+    `claude/elastic-goodall-b3546c`: `run --suite osworld-port` runs upstream's own setup and
+    `DesktopEnv.evaluate` on the host and replays their requests for upstream's guest server
+    over the episode's SSH into that server's own code (docs/features/evaluation.md, "OSWorld
+    port"). 220 of 221 tasks run; 21 were checked in guests with no agent (one OS task and 20
+    Chrome tasks), and every setup and grader ran.
+56. **An OSWorld-port grader passes with no agent.** `chrome/7b6c7e24` asks to delete Amazon's
+    tracking data. Its getter reads Chrome's default profile while the task's Chrome runs with
+    `--user-data-dir=~/user-data-dir`, so it never sees the cookies and an untouched guest
+    scores 1. Status: skipped (`eval/osworld/unsupported.json`), not counted as a free pass.
+57. **Chrome in the OSWorld image updates itself during an episode.** GoogleUpdater runs when
+    Chrome starts; one no-agent episode's Chrome went from 139 to 155 when it was relaunched.
+    Episodes can therefore meet different Chrome versions. Status: open (turning the updater
+    off in `prepare-base` would make Chrome tasks repeatable).
+
 ### Runs discarded
 
 - The first full MacArena run (11 episodes, 2 passed) was stopped: its base had an unanswered

@@ -617,7 +617,8 @@ Upstream runs them on the host against a Flask server it starts in the guest
 4. **Upstream code on the host.** This is the one place the runner executes upstream code on
    this Mac (adapter rule 16 still holds for the adapter). It runs in a venv with only the
    graders' dependencies (`eval/osworld/requirements.txt`), with `python -I -B`, with an
-   environment of PATH, HOME, LANG and TMPDIR only (never the runner's, which holds the API key),
+   environment of PATH, HOME, LANG and its own temporary folders only (never the runner's, which
+   holds the API key),
    and under `sandbox-exec` with file writes allowed only in the episode's `osworld/` folder.
    Upstream's `.env` loading is stubbed, as are the OCR, audio, video and Google Drive modules
    that no task in the port uses.
@@ -667,7 +668,37 @@ bun eval/runner.ts osworld-support                                   # host only
 
 #### Support
 
-SUPPORT_PLACEHOLDER
+**220 of 221 tasks run** (`bun eval/runner.ts osworld-support`,
+`artifacts/osworld-support-2026-10-17T22-50-09-529Z/`). Every task's setup steps, getters and
+metrics resolve in upstream's code (launch, download, execute, open, sleep, activate and close
+window, Chrome tabs over CDP, browse history; 29 getter types; 69 metric functions; 26
+"infeasible" tasks). One task is skipped (`eval/osworld/unsupported.json`):
+
+| Task | Reason |
+| --- | --- |
+| `chrome/7b6c7e24` (delete Amazon's tracking data) | Its grader passes with no agent: `get_cookie_data` reads Chrome's default profile (`~/Library/Application Support/Google/Chrome/Default/Cookies`), but the task's Chrome runs with `--user-data-dir=~/user-data-dir`, so the cookies it checks are never seen. The no-agent check scored 1. |
+
+Checked in guests with no agent (`--no-agent done`, OSWorld base from `1372cda`, 2026-10-18):
+21 tasks, chosen so that each covers a different app, getter and setup combination: one OS task
+(`os/4d117223`, `artifacts/no-agent-run-2026-10-17T21-33-54-508Z/`) and 20 Chrome tasks
+(`artifacts/no-agent-sample-2/`: profile files for do-not-track, safe browsing, search engine,
+font size, profile name and auto-delete; bookmarks; history after `update_browse_history`;
+cookies; the accessibility-tree URL; CDP tab, page and HTML getters; desktop shortcuts; an
+infeasible task). Every setup and grader ran with no failed request; each scored 0 except the
+cookie task above. Setup took 11–43 s and grading 9–37 s; a guest request takes 1.5 s (median,
+p90 2.2 s, 109 requests); an episode with no agent takes about 2.3 minutes including the boot.
+Upstream's FAIL rules were checked on the host with a stub guest: an infeasible task scores 1
+after FAIL and 0 after DONE, a feasible one 0 after FAIL.
+
+Not yet checked in a guest: GIMP, LibreOffice Calc and Writer, Thunderbird, VS Code and the
+multi-app tasks (30 more tasks of the same sample; the slot went to round 3). Their setup and
+grading use the same request types as the checked tasks, plus `/setup/upload` of downloaded
+files and `/file` reads of documents, which the OS task exercised.
+
+Notes for reading scores: 31 tasks were written for upstream's proxy, which upstream (and this
+runner) leaves off; Chrome tasks load live websites, and setup downloads come from Hugging Face
+and Google Drive at run time. Chrome in the OSWorld image updates itself while it runs (139 to
+155 within one episode), so a later episode can meet a newer Chrome.
 
 ## Performance gate (`bun e2e/bench.ts --gate <baseline result.json>`)
 
