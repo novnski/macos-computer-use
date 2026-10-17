@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
 import { summaryInput } from "./activity.js";
-import { NativeError, type NativeWorker } from "./native.js";
+import { cancellationScope, NativeError, type NativeWorker } from "./native.js";
 
 /** macos_batch, action effects and expectations: see docs/features/batch.md. */
 
@@ -188,11 +188,16 @@ export function registerBatchTool(server: McpServer, worker: NativeWorker) {
     },
     async (args, ctx: { mcpReq?: { signal?: AbortSignal } }) => {
       try {
-        const raw = await worker.request(
-          "batch",
-          { ...args, timeoutMs: batchBudget(args) },
-          ctx?.mcpReq?.signal,
-        );
+        const signal = ctx?.mcpReq?.signal;
+        const request = () =>
+          worker.request(
+            "batch",
+            { ...args, timeoutMs: batchBudget(args) },
+            signal,
+          );
+        const raw = signal
+          ? await cancellationScope.run(signal, request)
+          : await request();
         const { data, images } = splitImages(raw);
         const stopped = data.status === "stopped";
         const output = stopped
