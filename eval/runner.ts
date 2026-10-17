@@ -7,7 +7,7 @@
 //   bun eval/runner.ts prepare-base --source <vm> --approved-vm [--wait-for-grant]   one-time base image
 //   bun eval/runner.ts run --suite macarena --max-usd 25 --approved [--limit N] [--resume <dir>]
 //       [--suite macarena|macosworld-port|both] [--tasks id,...] [--stop-after N] [--max-steps 15]
-//       [--max-usd-episode 1] [--effort medium] [--exclude-tools a,b] [--delay-scale 1]
+//       [--max-usd-episode 1] [--effort medium] [--exclude-tools a,b] [--delay-scale 1] [--keep-clones]
 //   bun eval/runner.ts mock [--policy click-increment|never-done] [--episodes N] [--max-usd X]
 //
 // Every command that starts a worker, the fixture or a VM runs through the shared lock:
@@ -402,7 +402,11 @@ if (command === "keygen") {
       console.error(`NO-GO ${check.name}: ${check.detail}`);
     process.exit(1);
   }
-  const removed = await utm.removeLeftovers();
+  // --keep-clones: another runner works next to this one (two macOS guests at once), so the other
+  // runner's episode clone is not a leftover.
+  const removed = argv.includes("--keep-clones")
+    ? []
+    : await utm.removeLeftovers();
   if (removed.length)
     console.log(`removed leftover clones: ${removed.join(", ")}`);
   const families =
