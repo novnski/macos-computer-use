@@ -8,6 +8,8 @@
 //   bun eval/runner.ts run --suite macarena --max-usd 25 --approved [--limit N] [--resume <dir>]
 //       [--suite macarena|macosworld-port|both] [--tasks id,...] [--stop-after N] [--max-steps 15]
 //       [--max-usd-episode 1] [--effort medium] [--exclude-tools a,b] [--delay-scale 1] [--keep-clones]
+//   preflight, prepare-base and run take --vm-dir <folder> (or MCU_EVAL_VM_DIR): sources, bases and
+//       episode clones live there as APFS file clones, such as on an external SSD.
 //   bun eval/runner.ts mock [--policy click-increment|never-done] [--episodes N] [--max-usd X]
 //
 // Every command that starts a worker, the fixture or a VM runs through the shared lock:
@@ -300,6 +302,7 @@ if (command === "keygen") {
   const build = await hostBuild();
   const utm = new UtmProvider({
     ...defaultUtm,
+    vmDir: flag("vm-dir") ?? defaultUtm.vmDir,
     base: flag("base") ?? defaultUtm.base,
     expectedBuild: build,
   });
@@ -352,6 +355,7 @@ if (command === "keygen") {
   // Each image gets its own base: osworld.utm (OSWorld and macOSWorld ports) or MacArena.utm.
   const utm = new UtmProvider({
     ...defaultUtm,
+    vmDir: flag("vm-dir") ?? defaultUtm.vmDir,
     base:
       flag("base") ?? (/osworld/i.test(source) ? osworldBase : defaultUtm.base),
   });
@@ -388,6 +392,7 @@ if (command === "keygen") {
     );
   const utm = new UtmProvider({
     ...defaultUtm,
+    vmDir: flag("vm-dir") ?? defaultUtm.vmDir,
     base:
       flag("base") ??
       (suite === "macosworld-port" ? osworldBase : defaultUtm.base),

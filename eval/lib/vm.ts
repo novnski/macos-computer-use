@@ -3,8 +3,16 @@
 // it over SSH with a dedicated key; LocalProvider exists only for the mock episode and runs the
 // built-in fixture tasks on this Mac. Nothing here stops, clones or deletes a Tart VM.
 import { execFile, spawn } from "node:child_process";
+import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
@@ -111,6 +119,10 @@ export type UtmOptions = {
   /** Where this checkout's server, worker and Node runtime live in the guest. */
   guestRoot: string;
   readyTimeoutMs: number;
+  /** Folder holding the sources, bases and episode clones as APFS file clones (one volume, such as
+   * an external SSD); UTM's own container when unset. `utmctl clone` always copies into the
+   * container, which is a full copy when the source lives on another volume. */
+  vmDir?: string;
   /** Host build that episodes must match (see BASE.json written by prepareBase). */
   expectedBuild?: { commit: string; serverTree: string; workerBuildId: string };
 };
@@ -139,6 +151,7 @@ export const defaultUtm: UtmOptions = {
   keyPath: resolve(runnerState, "ssh/id_ed25519"),
   guestRoot: "/Users/admin/mcu",
   readyTimeoutMs: 240000,
+  vmDir: process.env.MCU_EVAL_VM_DIR || undefined,
 };
 export const episodePrefix = "mcu-ep-";
 
@@ -199,6 +212,80 @@ export class UtmProvider implements Provider {
       .map((line) => line.trim().split(/\s+/))
       .filter((parts) => parts.length >= 3)
       .map((parts) => ({ state: parts[1], name: parts.slice(2).join(" ") }));
+  }
+  private bundle(vm: string): string {
+    return this.options.vmDir
+      ? resolve(this.options.vmDir, `${vm}.utm`)
+      : resolve(
+          homedir(),
+          `Library/Containers/com.utmapp.UTM/Data/Documents/${vm}.utm`,
+        );
+  }
+  /**
+   * Copies `source` as `name`. With vmDir: an APFS file clone (instant, shares blocks) given its own
+   * UUID and a random MAC address (clones sharing a MAC got the same DHCP lease), registered by
+   * opening it in UTM. Without: `utmctl clone`, which keeps the source's MAC.
+   */
+  private async cloneVm(source: string, name: string): Promise<void> {
+    if (!this.options.vmDir) {
+      const clone = await this.utmctl(["clone", source, "--name", name]);
+      if (clone.code !== 0)
+        throw new Error(`utmctl clone failed: ${clone.stderr}`);
+      return;
+    }
+    const from = this.bundle(source);
+    const to = this.bundle(name);
+    if (!existsSync(from))
+      throw new Error(`${from} not found: --vm-dir must hold the source`);
+    if (existsSync(to)) {
+      if (!name.startsWith(episodePrefix))
+        throw new Error(`${to} already exists`);
+      await rm(to, { recursive: true, force: true });
+    }
+    const copy = await execLocal("cp", ["-cR", from, to]);
+    if (copy.code !== 0)
+      throw new Error(`cp -c ${from} failed: ${copy.stderr}`);
+    const mac = [
+      "52",
+      "54",
+      ...randomBytes(4).toString("hex").match(/../g)!,
+    ].join(":");
+    for (const [key, value] of [
+      ["Information.Name", name],
+      ["Information.UUID", randomUUID().toUpperCase()],
+      ["Network.0.MacAddress", mac],
+    ]) {
+      const set = await execLocal("plutil", [
+        "-replace",
+        key,
+        "-string",
+        value,
+        resolve(to, "config.plist"),
+      ]);
+      if (set.code !== 0)
+        throw new Error(`plutil ${key} failed: ${set.stderr}`);
+    }
+    await execLocal("open", ["-g", "-a", "UTM", to]);
+    const deadline = Date.now() + 60000;
+    while (!(await this.listVms()).some((vm) => vm.name === name)) {
+      if (Date.now() > deadline)
+        throw new Error(`UTM did not register ${to} within a minute`);
+      await Bun.sleep(1000);
+    }
+  }
+  /** UTM keeps a stopped VM's window open; nothing the runner stops should stay on screen. */
+  private async closeWindow(vm: string): Promise<void> {
+    await execLocal("osascript", [
+      "-e",
+      `if application "UTM" is running then tell application "UTM" to close (every window whose name is ${JSON.stringify(vm)})`,
+    ]);
+  }
+  private async deleteVm(vm: string): Promise<void> {
+    await this.utmctl(["stop", vm]).catch(() => undefined);
+    await this.closeWindow(vm);
+    await this.utmctl(["delete", vm]).catch(() => undefined);
+    if (this.options.vmDir && vm.startsWith(episodePrefix))
+      await rm(this.bundle(vm), { recursive: true, force: true });
   }
   /** Running macOS guests across Tart and UTM (Virtualization.framework allows two). */
   async runningMacGuests(): Promise<{ tart: string[]; utm: string[] }> {
@@ -269,7 +356,7 @@ export class UtmProvider implements Provider {
       ok: running < 2,
       detail: `${running} running (Tart: ${guests.tart.join(", ") || "none"}; UTM: ${guests.utm.join(", ") || "none"}); an episode needs one free slot. Stop a Tart VM yourself if needed; the runner never does.`,
     });
-    const df = await execLocal("df", ["-k", homedir()]);
+    const df = await execLocal("df", ["-k", this.options.vmDir ?? homedir()]);
     const freeKb = Number(df.stdout.split("\n")[1]?.split(/\s+/)[3] ?? 0);
     checks.push({
       name: "free disk",
@@ -311,17 +398,23 @@ export class UtmProvider implements Provider {
     const removed: string[] = [];
     for (const vm of await this.listVms()) {
       if (!vm.name.startsWith(episodePrefix)) continue;
-      await this.utmctl(["stop", vm.name]).catch(() => undefined);
-      await this.utmctl(["delete", vm.name]).catch(() => undefined);
+      await this.deleteVm(vm.name);
       removed.push(vm.name);
     }
+    // Clone bundles a killed runner left unregistered.
+    if (this.options.vmDir)
+      for (const entry of await readdir(this.options.vmDir).catch(() => []))
+        if (entry.startsWith(episodePrefix) && entry.endsWith(".utm")) {
+          await rm(resolve(this.options.vmDir, entry), {
+            recursive: true,
+            force: true,
+          });
+          removed.push(entry);
+        }
     return removed;
   }
   private async macAddress(vm: string): Promise<string | undefined> {
-    const plist = resolve(
-      homedir(),
-      `Library/Containers/com.utmapp.UTM/Data/Documents/${vm}.utm/config.plist`,
-    );
+    const plist = resolve(this.bundle(vm), "config.plist");
     const value = await execLocal("plutil", [
       "-extract",
       "Network.0.MacAddress",
@@ -402,20 +495,11 @@ export class UtmProvider implements Provider {
       throw new Error(
         `no free macOS guest slot (Tart: ${guests.tart.join(", ") || "none"}; UTM: ${guests.utm.join(", ") || "none"})`,
       );
-    const dispose = async () => {
-      await this.utmctl(["stop", vm]).catch(() => undefined);
-      await this.utmctl(["delete", vm]).catch(() => undefined);
-    };
+    const dispose = () => this.deleteVm(vm);
     try {
-      const clone = await this.utmctl([
-        "clone",
-        this.options.base,
-        "--name",
-        vm,
-      ]);
-      if (clone.code !== 0)
-        throw new Error(`utmctl clone failed: ${clone.stderr}`);
-      const started = await this.utmctl(["start", vm]);
+      await this.cloneVm(this.options.base, vm);
+      // --hide keeps UTM's library window closed; the VM's own window shows while it runs.
+      const started = await this.utmctl(["start", "--hide", vm]);
       if (started.code !== 0)
         throw new Error(`utmctl start failed: ${started.stderr}`);
       const deadline = Date.now() + this.options.readyTimeoutMs;
@@ -526,15 +610,8 @@ export class UtmProvider implements Provider {
       throw new Error(
         `${this.options.base} already exists; delete it in UTM to prepare again`,
       );
-    const clone = await this.utmctl([
-      "clone",
-      source,
-      "--name",
-      this.options.base,
-    ]);
-    if (clone.code !== 0)
-      throw new Error(`utmctl clone failed: ${clone.stderr}`);
-    await this.utmctl(["start", this.options.base]);
+    await this.cloneVm(source, this.options.base);
+    await this.utmctl(["start", "--hide", this.options.base]);
     const deadline = Date.now() + 20 * 60000;
     const ip = await this.ipAddress(this.options.base, deadline);
     log(`Guest ${this.options.base} is at ${ip}.`);
@@ -701,6 +778,7 @@ export class UtmProvider implements Provider {
     // earlier shutdown) would open in front of every task.
     await ssh(settleGuestScript, 120000);
     await this.utmctl(["stop", this.options.base]);
+    await this.closeWindow(this.options.base);
     log(`Base ${this.options.base} prepared from ${source} and stopped.`);
   }
 }
