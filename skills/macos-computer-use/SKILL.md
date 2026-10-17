@@ -27,8 +27,8 @@ Pick the first route that can do the job:
    - `macos_script` (`cua.runScript`) when the app's scripting dictionary covers the task:
      reading or changing Music, Mail, Notes, Finder, Calendar or Reminders data, document
      properties, bulk edits. It addresses one running app and returns data, not pixels.
-   - `macos_shortcuts {action: "app_actions"}` shows which App Intents actions an app exposes to
-     Shortcuts; only a shortcut the user built can run them.
+   - `macos_shortcuts {action: "app_actions"}` (`cua.shortcuts.appActions`) shows which App
+     Intents actions an app exposes to Shortcuts; only a shortcut the user built can run them.
    Prefer these over clicking through menus and dialogs whenever they cover the whole step: one
    call replaces an observe-click-verify loop and does not depend on layout. Stay with the GUI
    when the user asked you to work in the window, when the result must be seen on screen, when
@@ -40,6 +40,25 @@ Pick the first route that can do the job:
    or Helium.
 4. **Native tools** (`macos_observe`, `macos_click`, …, or `cua.getApp(...)` in `js`) for Mac
    apps and for browser chrome the page API cannot reach (permission bubbles, file dialogs).
+
+Finder file tasks (make a folder, move, rename or delete files, find a file by its contents) take
+one script instead of many clicks and drags; drags between files rarely work in the background:
+
+```js
+await cua.runScript("Finder", `tell application "Finder"
+  set here to target of front Finder window
+  make new folder at here with properties {name:"Selected languages"}
+  move {file "a.txt" of here, file "b.txt" of here} to folder "Selected languages" of here
+  delete file "c.txt" of here -- moves it to the Trash
+  return URL of here
+end tell`);
+```
+
+To read files, get the folder's URL that way and read them in the same `js` cell with Node's
+`require("fs")`. The first script against an app makes macOS ask the user once
+(`automation_permission_required` until then; `allowAutomationPrompt: true` asks). If you must
+stay in the GUI, `macos_click {key: "cmd"}` adds an item to the selection, and `macos_menu`
+runs File commands on it.
 
 Mix routes in one task: read data with a script, act in the window where only the GUI can, and
 verify with an observation. Do not take screenshots to read text that `macos_observe` or the

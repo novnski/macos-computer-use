@@ -120,6 +120,13 @@ calls served 79 actions, and `macos_batch` was never called. Besides bugs 4 to 7
     newline in a one-line field presses Return. Contacts 554ef923 is not a typing problem: the
     model reported that the Contacts app had no cards and Export vCard stayed disabled.
 
+32. **macOSWorld Finder tasks used the whole budget** (1020ae86, 505021cd). The agent read files
+    by opening them in TextEdit, cmd-clicked through the diagnostic `backgroundModifier` and
+    dragged files in the background. Changed on the same branch: `macos_click`'s `key` is
+    documented as the held modifier, and the skill gives a one-script Finder recipe and reading
+    files with Node's `fs` (section 11e). `replace_unsupported` in Automator's script editor is a
+    correct refusal (no readable value to check); its message names insert mode.
+
 ### Eval runner (`eval/`)
 
 9. **Readiness checks called a tool the default profile hides** (`macos_permissions`). Fixed in

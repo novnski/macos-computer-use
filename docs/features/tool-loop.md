@@ -190,14 +190,24 @@ b. **Safari was `app_not_found` by name** on macOS 15.6.1: it lives in the App c
    (`/System/Volumes/Preboot/Cryptexes/App/System/Applications`), which is now searched;
    bundles are deduplicated by real path, since `/Applications/Safari.app` links there on
    newer systems.
-c. **Messages named tools the default profile does not publish**, and the model called
-   `macos_activate_app` twice ("Tool not found"). Refusals now name a published route
-   (`macos_observe includeBlockers`, `delivery: "foreground"`, background delivery,
-   `cua.getLayout()`).
+c. **Messages and descriptions named tools the default profile does not publish**, and the model
+   called `macos_activate_app` twice ("Tool not found"). Refusals and the core tools'
+   descriptions now name a published route (`macos_observe includeBlockers`, `delivery:
+   "foreground"`, background delivery, `cua.getLayout()`, `macos_observe text "ocr"`); a hidden
+   tool is named only next to its `cua` method. `skills/macos-computer-use/SKILL.md`, which the
+   next MacArena round gives the agent, pairs every hidden tool with its `cua` method.
 d. **A trailing newline did not submit.** `macos_type_text "example.com\n"` into Safari's
    address field inserted the newline as text. In a one-line field (`AXTextField`,
    `AXComboBox`), a trailing newline is now Return, posted after the text (`submitted:
    "return"`); text areas keep it as text.
+e. **Finder file tasks ran out of steps** (macOSWorld 1020ae86, 505021cd: delete the French
+   article; make a folder and move two files). The agent opened every file in TextEdit to read
+   it, cmd-clicked with the diagnostic `backgroundModifier` because `key` was undocumented, and
+   tried to drag files in the background. `macos_click`'s `key` now says it holds modifiers
+   (cmd adds to a selection), and the skill gives a one-script Finder recipe (`cua.runScript`:
+   make a folder, move, delete to the Trash, the front window's folder URL) plus reading files
+   with Node's `fs` in `js`. Finder windows report no `AXDocument`, so the folder comes from
+   Finder's own scripting.
 
 ## Behavior
 
