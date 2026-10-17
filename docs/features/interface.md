@@ -18,8 +18,9 @@ and stopped when idle, no work while the menu is closed, and no new on-screen no
    still run `defaults write`; that is not a security boundary (as documented for consent).
 2. **Tests change the user's settings.** A test worker (private transport with `--activity-dir` or
    `--e2e-test-grants`) uses the `….worker.e2e` domain, never the user's. Suites clear it on exit.
-3. **Reads on the action path.** Block-list and appearance checks read a cached copy refreshed on
-   change notifications, never `cfprefsd` per request.
+3. **Reads on the action path.** Block-list and appearance checks read a cached copy, never
+   `cfprefsd` on the request: a read that finds it over a second old refreshes it in the background,
+   and the Settings window updates it at once.
 4. **Corrupt or foreign values** (a hand edit, an older or newer build). Unknown keys are kept,
    invalid values fall back to defaults, numbers are clamped, and lists are bounded (500 apps,
    1,000 sites).
@@ -71,11 +72,14 @@ and stopped when idle, no work while the menu is closed, and no new on-screen no
 21. **Animation cost.** The active pulse is one Core Animation layer on the status button, added
     when a task becomes active and removed when idle, paused, hidden or under Reduce Motion.
 22. **Accessibility and tests.** Item titles stay what suites and VoiceOver use: "Pause computer
-    use"/"Resume computer use" (the header row with the switch), "Stop all computer use", each
-    app's name with "Stop using <App>" in its submenu, "Stopped by you", "Activity Timeline…",
-    "Apps…". Custom rows draw their own highlight and answer Accessibility presses.
+    use"/"Resume computer use", "Stop all computer use", each app's name with "Stop using <App>"
+    in its submenu, "Stopped by you", "Activity Timeline…", "Apps…". Accessibility, VoiceOver and
+    the keyboard press a view-based menu item without running its action (the first central pass
+    found Pause pressed but not applied), so every command is a standard item: the 6C header row
+    only shows the state, and the app rows are views only to open their standard submenus.
 23. **Work while closed.** Nothing: rows are rebuilt on open from feedback state; while open one
-    1 Hz timer in the common modes updates durations and activity.
+    1 Hz timer in the common modes updates durations and activity. The icon's visibility changes at
+    once (the action path reads it); its glyph, tooltip and pulse change once after the reply.
 24. **Durations.** Measured from a session's first action in each app; cleared when its task ends.
 
 ### Agent cursor (5B)
@@ -94,31 +98,36 @@ and stopped when idle, no work while the menu is closed, and no new on-screen no
     window above the target also covers the shadow, and it never draws over the target itself.
 29. **Stale position.** A background check (only while a shadow is shown, 4 Hz) compares the
     target's bounds: a move or resize hides the shadow at once and shows it again at the new frame
-    once the window is still; a lost order is restored.
+    once the window is still; a lost order is restored. Each tick reads the window list once for
+    every cursor, and an action whose shadow is already shown reads no window metadata for it.
 30. **Hidden, minimized, other Space, full screen, closed, quit.** The target is no longer on screen,
     so the shadow hides; a Space change hides it at once.
 31. **After the task.** It goes with the session's cursor: turn end, Stop, Pause, idle limit, Stop
     using the app.
 32. **Option.** On by default; Settings turns it off. Measurement mode never shows it.
+33. **Mistaken for a setup window.** The E2E screen watcher (`e2e/prompt-watch.ts`) reads no titles,
+    and the shadow is a large layer-0 worker window like setup, Settings or Timeline (the first
+    central pass flagged it in marks and cli). Its panel has sharing state none, which the watcher
+    reads to list it with the cursor instead.
 
 ### Timeline (7C)
 
-33. **Tests and Accessibility.** The window keeps its title, the `activity.table` table, the
+34. **Tests and Accessibility.** The window keeps its title, the `activity.table` table, the
     `activity.count` label, filters, Export and Clear History; the overview sits above the table.
-34. **Cost.** The overview is computed from the in-memory entries on reload (coalesced, as today),
+35. **Cost.** The overview is computed from the in-memory entries on reload (coalesced, as today),
     never per frame.
 
 ### Setup (2C)
 
-35. **Behavior regressions.** The setup logic (live grant reads, capture confirmation, helper
+36. **Behavior regressions.** The setup logic (live grant reads, capture confirmation, helper
     panel, browser states, readback) is unchanged; 2C adds the step sidebar, the looping scenes and
     the styling around the same controls, texts and buttons.
-36. **Scene cost.** Scenes run only while the window is visible and not occluded, and hold still
+37. **Scene cost.** Scenes run only while the window is visible and not occluded, and hold still
     under Reduce Motion.
 
 ### App icon (1C)
 
-37. **Older systems.** `actool` compiles `AppIcon.icon` into `Assets.car` and an `.icns`; macOS
+38. **Older systems.** `actool` compiles `AppIcon.icon` into `Assets.car` and an `.icns`; macOS
     14/15 use the drawn fallback. When `actool` is unavailable (Command Line Tools only), the build
     falls back to the drawn `.icns` alone and says so.
 
@@ -195,11 +204,14 @@ minimize and restore themselves from a control file. It checks:
   frame;
 - the shadow after move, resize, cover, raise, minimize and restore;
 - Settings honored: shadow off, scale 1.5, client-and-app label; the menu-bar icon while idle;
-- the 6C menu titles (header pause item without a subtitle, Agents, the app row with Stop using, Stop
-  all, Activity Timeline…, Settings…, Apps…, Permissions and setup…);
+- the 6C menu titles (a state header, then Pause as a standard item without a subtitle, Agents, the
+  app row with Stop using, Stop all, and Activity Timeline…, Settings…, Apps…, Permissions and setup…
+  as standard items);
 - a blocked app and the finance category refused at once with `blocked_by_user`, app lists unchanged,
   nothing delivered, other apps working, and the app usable again once unblocked;
 - the Settings window opening behind on the requested page and closing; the Timeline overview count;
+- the screen watcher: the shadow listed with the other windows (sharing state none), no worker window
+  except the Settings and Timeline windows the suite opened, and no permission prompt;
 - the user's frontmost app kept.
 
 `bun e2e/browser-features.ts` checks that a blocked site is refused at once with `site_blocked_by_user`

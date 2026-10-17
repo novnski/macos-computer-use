@@ -80,16 +80,20 @@ final class UserSettings: @unchecked Sendable {
     private var cached = Values()
     private var raw: [String: Any] = [:]
     private var readAt = Date.distantPast
+    private var refreshing = false
+    private let refreshQueue = DispatchQueue(label: "dev.novnski.macos-computer-use.settings", qos: .utility)
 
     init() { reload() }
 
-    /// The current settings (any thread).
+    /// The current settings (any thread). Never reads `cfprefsd` on the caller's thread: a read that
+    /// finds the copy over a second old returns it and refreshes it in the background, so an outside
+    /// `defaults write` applies within about a second. The Settings window updates the copy at once.
     var values: Values {
-        lock.lock()
-        let stale = Date().timeIntervalSince(readAt) > 1
-        lock.unlock()
-        if stale { reload() }
         lock.lock(); defer { lock.unlock() }
+        if !refreshing, Date().timeIntervalSince(readAt) > 1 {
+            refreshing = true
+            refreshQueue.async { self.reload() }
+        }
         return cached
     }
 
@@ -98,7 +102,7 @@ final class UserSettings: @unchecked Sendable {
         let values = Values(stored)
         lock.lock()
         let changed = values != cached
-        cached = values; raw = stored; readAt = Date()
+        cached = values; raw = stored; readAt = Date(); refreshing = false
         lock.unlock()
         if changed { DispatchQueue.main.async { NotificationCenter.default.post(name: UserSettings.changed, object: nil) } }
     }

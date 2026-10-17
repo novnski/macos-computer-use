@@ -419,11 +419,15 @@ final class AgentCursors {
     }
     /// The shadow sits directly below the target window, so whatever covers the window covers it.
     private func placeShadow(_ cursor: AgentCursor, settings: UserSettings.Values) {
-        guard !plain, settings.windowShadow, let target = cursor.targetWindow, let bounds = AgentCursors.bounds(of: target) else {
+        guard !plain, settings.windowShadow, let target = cursor.targetWindow else {
             cursor.shadow.hide()
+            cursor.shadowPending = nil
             return
         }
-        if cursor.shadow.visible, cursor.shadow.target == target, cursor.shadow.shownBounds == bounds { return }
+        // Already shown for this window, or waiting for it to hold still: the monitor follows it, so
+        // the next action reads no window metadata here.
+        if cursor.shadow.target == target, cursor.shadow.visible || cursor.shadowPending != nil { return }
+        guard let bounds = AgentCursors.bounds(of: target) else { cursor.shadow.hide(); return }
         cursor.shadowPending = nil
         cursor.shadow.show(below: target, bounds: bounds, color: cursor.drawing.color, animated: !reduceMotion)
     }
@@ -514,7 +518,10 @@ final class AgentCursors {
     /// Window metadata only (no capture): a normal-level window of another process above the
     /// target window at the cursor's tip covers it. Safe off the main thread.
     static func covering(_ target: Int, at point: CGPoint) -> Int? {
-        let above = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow, .excludeDesktopElements], CGWindowID(target)) as? [[String: Any]] ?? []
+        covering(above: CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow, .excludeDesktopElements], CGWindowID(target)) as? [[String: Any]] ?? [], at: point)
+    }
+    /// The same over rows already read, front to back (the windows above the target).
+    static func covering<Rows: Collection>(above: Rows, at point: CGPoint) -> Int? where Rows.Element == [String: Any] {
         for row in above {
             guard (row[kCGWindowLayer as String] as? Int) == 0, (row[kCGWindowOwnerPID as String] as? Int) != Int(getpid()),
                   (row[kCGWindowAlpha as String] as? Double ?? 1) > 0.01,
@@ -525,26 +532,32 @@ final class AgentCursors {
         return nil
     }
     private enum Change { case hide(idle: Bool), cover(Bool), reorder, shadowMoved(CGRect), shadowReorder }
-    /// Runs on the monitor queue every 0.5 s while a cursor is shown.
+    /// Runs on the monitor queue every 0.5 s while a cursor is shown (0.25 s while a shadow is).
+    /// One window-list read per tick serves every cursor: the window server answers one request.
     private func check() {
         watchLock.lock()
         let current = Array(watches.values)
         watchLock.unlock()
+        guard !current.isEmpty else { return }
         var changes: [(String, Int, Change)] = []
         let now = Date()
-        for watch in current {
-            if now.timeIntervalSince(watch.lastAction) > AgentCursors.idleLimit { changes.append((watch.session, watch.target, .hide(idle: true))); continue }
-            guard Feedback.isOnScreen(watch.target) else { changes.append((watch.session, watch.target, .hide(idle: false))); continue }
-            let above = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow], CGWindowID(watch.target)) as? [[String: Any]] ?? []
-            if !above.contains(where: { ($0[kCGWindowNumber as String] as? Int) == watch.panel }) { changes.append((watch.session, watch.target, .reorder)) }
-            let covered = AgentCursors.covering(watch.target, at: watch.point) != nil
+        let live = current.filter { now.timeIntervalSince($0.lastAction) <= AgentCursors.idleLimit }
+        for watch in current where now.timeIntervalSince(watch.lastAction) > AgentCursors.idleLimit { changes.append((watch.session, watch.target, .hide(idle: true))) }
+        // Front to back, on screen, without desktop elements.
+        let rows = live.isEmpty ? [] : CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let numbers = rows.map { $0[kCGWindowNumber as String] as? Int ?? 0 }
+        for watch in live {
+            guard let index = numbers.firstIndex(of: watch.target) else { changes.append((watch.session, watch.target, .hide(idle: false))); continue }
+            let above = rows[..<index]
+            if !numbers[..<index].contains(watch.panel) { changes.append((watch.session, watch.target, .reorder)) }
+            let covered = AgentCursors.covering(above: above, at: watch.point) != nil
             if covered != watch.covered { changes.append((watch.session, watch.target, .cover(covered))) }
-            if let shadow = watch.shadowPanel, let bounds = AgentCursors.bounds(of: watch.target) {
+            if let shadow = watch.shadowPanel,
+               let bounds = (rows[index][kCGWindowBounds as String] as? [String: Any]).flatMap({ CGRect(dictionaryRepresentation: $0 as CFDictionary) }) {
                 if bounds != watch.shadowBounds || watch.shadowPending != nil {
                     changes.append((watch.session, watch.target, .shadowMoved(bounds)))
-                } else {
-                    let below = CGWindowListCopyWindowInfo([.optionOnScreenBelowWindow, .excludeDesktopElements], CGWindowID(watch.target)) as? [[String: Any]] ?? []
-                    if (below.first?[kCGWindowNumber as String] as? Int) != shadow { changes.append((watch.session, watch.target, .shadowReorder)) }
+                } else if index + 1 >= numbers.count || numbers[index + 1] != shadow {
+                    changes.append((watch.session, watch.target, .shadowReorder))
                 }
             }
         }

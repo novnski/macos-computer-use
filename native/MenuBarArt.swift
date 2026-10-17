@@ -88,38 +88,29 @@ final class MenuBarPulse {
     }
 }
 
-/// The 6C header: "Computer Use", the live state, and a switch that pauses and resumes. Its menu
-/// item keeps the title "Pause computer use"/"Resume computer use" for Accessibility and tests.
+/// The 6C header: "Computer Use" and the live state. It only shows the state: Accessibility,
+/// VoiceOver and the keyboard press a view-based menu item without running its action, so Pause,
+/// Stop and setup are standard items below it.
 final class MenuHeaderView: NSView {
     let title = NSTextField(labelWithString: "Computer Use")
     let status = NSTextField(labelWithString: "")
-    let toggle = NSSwitch()
-    var onToggle: (() -> Void)?
     init() {
-        super.init(frame: NSRect(x: 0, y: 0, width: 300, height: 50))
+        super.init(frame: NSRect(x: 0, y: 0, width: 300, height: 46))
         title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .bold)
         status.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         status.textColor = .secondaryLabelColor
         status.lineBreakMode = .byTruncatingTail
-        toggle.controlSize = .small
-        toggle.target = self
-        toggle.action = #selector(switched)
-        toggle.setAccessibilityLabel("Allow computer use")
         let text = NSStackView(views: [title, status]); text.orientation = .vertical; text.alignment = .leading; text.spacing = 1
-        for view in [text, toggle] { view.translatesAutoresizingMaskIntoConstraints = false; addSubview(view) }
+        text.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(text)
         NSLayoutConstraint.activate([
             text.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14), text.centerYAnchor.constraint(equalTo: centerYAnchor),
-            text.trailingAnchor.constraint(lessThanOrEqualTo: toggle.leadingAnchor, constant: -10),
-            toggle.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14), toggle.centerYAnchor.constraint(equalTo: centerYAnchor),
-            widthAnchor.constraint(greaterThanOrEqualToConstant: 300), heightAnchor.constraint(equalToConstant: 50),
+            text.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -14),
+            widthAnchor.constraint(greaterThanOrEqualToConstant: 300), heightAnchor.constraint(equalToConstant: 46),
         ])
     }
     required init?(coder: NSCoder) { nil }
-    @objc private func switched() { onToggle?() }
-    func set(paused: Bool, status text: String) {
-        toggle.state = paused ? .off : .on
-        status.stringValue = text
-    }
+    func set(status text: String) { if status.stringValue != text { status.stringValue = text } }
 }
 
 /// An agent's row in the 6C menu: a round avatar in its cursor colour with the dart, its name, and
@@ -157,47 +148,4 @@ final class MenuAgentView: NSView {
             return true
         }
     }
-}
-
-/// The permission chips along the bottom of the 6C menu; a click opens setup.
-final class MenuPermissionView: NSView {
-    private let stack = NSStackView()
-    var onPress: (() -> Void)?
-    init() {
-        super.init(frame: NSRect(x: 0, y: 0, width: 300, height: 30))
-        stack.orientation = .horizontal
-        stack.spacing = 6
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14), stack.centerYAnchor.constraint(equalTo: centerYAnchor),
-            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -14),
-            heightAnchor.constraint(equalToConstant: 30),
-        ])
-    }
-    required init?(coder: NSCoder) { nil }
-    func set(_ chips: [(title: String, ok: Bool)]) {
-        for view in stack.arrangedSubviews { stack.removeArrangedSubview(view); view.removeFromSuperview() }
-        for chip in chips {
-            let image = NSImageView(image: NSImage(systemSymbolName: chip.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill", accessibilityDescription: nil) ?? NSImage())
-            image.symbolConfiguration = .init(pointSize: 9.5, weight: .semibold)
-            image.contentTintColor = chip.ok ? .systemGreen : .systemOrange
-            let label = NSTextField(labelWithString: chip.title)
-            label.font = .systemFont(ofSize: 10.5, weight: .medium)
-            let pill = NSStackView(views: [image, label]); pill.spacing = 3
-            pill.edgeInsets = NSEdgeInsets(top: 2, left: 6, bottom: 2, right: 7)
-            pill.wantsLayer = true
-            pill.layer?.cornerRadius = 9
-            pill.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.07).cgColor
-            stack.addArrangedSubview(pill)
-        }
-        // The menu widens to fit every chip rather than truncating one.
-        let width = max(300, ceil(stack.fittingSize.width) + 28)
-        if frame.width != width { setFrameSize(NSSize(width: width, height: frame.height)) }
-    }
-    override func mouseUp(with event: NSEvent) {
-        enclosingMenuItem?.menu?.cancelTracking()
-        onPress?()
-    }
-    override func accessibilityPerformPress() -> Bool { onPress?(); return true }
 }

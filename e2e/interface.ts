@@ -16,6 +16,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { startPromptWatch } from "./prompt-watch.js";
 import { signForTests } from "./sign.js";
 import { socketPath } from "./socket-dir.js";
 import {
@@ -29,6 +30,14 @@ await stageTestWorker(root);
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const directory = resolve(root, `artifacts/interface-${stamp}`);
 await mkdir(directory, { recursive: true });
+// Proof of what reached the screen (e2e/prompt-watch.ts), started before any fixture or worker: the
+// window shadow must read as a decoration, and the only large worker windows are the Settings and
+// Timeline windows this suite opens itself.
+const watch = await startPromptWatch(root, [
+  "dev.novnski.macos-computer-use.worker",
+]);
+let watchStopped = false;
+let suiteWindowsFrom = 0;
 // This run's private worker socket (e2e/socket-dir.ts).
 const socket = socketPath();
 process.env.MACOS_COMPUTER_USE_SOCKET_PATH = socket;
@@ -106,8 +115,25 @@ async function writeSettings(values: Record<string, unknown>) {
   );
   execFileSync("plutil", ["-convert", "xml1", "-o", plist, json]);
   execFileSync("defaults", ["import", domain, plist]);
-  // The worker reads the domain again at most once a second.
-  await sleep(1300);
+  // A read that finds the worker's copy over a second old refreshes it in the background (never on
+  // the request), so poll the settings the worker reports until they show the change.
+  await sleep(1100);
+  const key = (item: unknown) =>
+    typeof item === "object" && item ? (item as { key?: unknown }).key : item;
+  const same = (have: unknown, want: unknown) =>
+    Array.isArray(want)
+      ? Array.isArray(have) &&
+        JSON.stringify(have.map(key)) === JSON.stringify(want.map(key))
+      : have === want;
+  const applied = await until(feedback, (state) =>
+    Object.entries(values).every(([name, want]) =>
+      same(state.settings?.[name], want),
+    ),
+  );
+  if (!applied.ok)
+    throw new Error(
+      `the worker did not apply ${JSON.stringify(values)}: ${JSON.stringify(applied.value.settings)}`,
+    );
 }
 
 // Fixtures: one binary in several bundles.
@@ -273,6 +299,7 @@ type MenuRow = {
   enabled: boolean;
   sectionHeader?: boolean;
   subtitle?: string;
+  customView?: boolean;
   submenu?: MenuRow[];
 };
 async function feedback() {
@@ -360,11 +387,16 @@ try {
     const menu = (await feedback()).menu;
     records.menu = menu;
     const titles = menu.map((row) => row.title);
+    // Accessibility, VoiceOver and the keyboard press a view-based item without running its action,
+    // so the 6C header only shows the state and every command is a standard item.
     check(
-      "header row is the pause item, without a subtitle",
-      menu[0]?.title === "Pause computer use" &&
-        menu[0]?.subtitle === undefined,
-      menu[0],
+      "header row shows the state; Pause is a standard item below it",
+      menu[0]?.title === "Computer Use" &&
+        menu[0]?.customView === true &&
+        menu[1]?.title === "Pause computer use" &&
+        menu[1]?.subtitle === undefined &&
+        menu[1]?.customView === undefined,
+      menu.slice(0, 2),
     );
     check(
       "Agents section with the client's row",
@@ -394,7 +426,11 @@ try {
       "Apps…",
       "Permissions and setup…",
     ])
-      check(`menu has ${title}`, titles.includes(title), titles);
+      check(
+        `menu has ${title} as a standard item`,
+        menu.some((row) => row.title === title && row.customView === undefined),
+        titles,
+      );
   });
 
   await step(
@@ -566,6 +602,7 @@ try {
   await step(
     "Settings window opens behind, on the right page, and closes",
     async () => {
+      suiteWindowsFrom = Date.now();
       const opened = (await native.request("activity", {
         operation: "open_settings",
         page: "blocked",
@@ -598,12 +635,38 @@ try {
   const focus = assertUserFocusKept(userFront, "interface suite");
   records.focus = focus;
   check("the user's frontmost app was kept", true, focus);
+  const seen = await watch.stop();
+  watchStopped = true;
+  records.screen = seen;
+  check("the screen watcher ran for the whole suite", seen.started);
+  check(
+    "no permission or security window appeared",
+    seen.prompts.length === 0,
+    seen.prompts,
+  );
+  const shadows = seen.otherWindows.filter(
+    (row) => row.layer === 0 && row.sharing === 0 && row.width >= 300,
+  );
+  check(
+    "the window shadow reads as a decoration (sharing state none), not a setup window",
+    shadows.length > 0,
+    { shadows, setup: seen.setupWindows },
+  );
+  const unexpected = seen.setupWindows.filter(
+    (row) => !(suiteWindowsFrom && Date.parse(row.at) >= suiteWindowsFrom),
+  );
+  check(
+    "no worker window appeared except the Settings and Timeline windows the suite opened",
+    unexpected.length === 0,
+    seen.setupWindows,
+  );
   outcome = checks.every((entry) => entry.ok) ? "passed" : "failed";
 } catch (error) {
   check("suite (threw)", false, {
     error: error instanceof Error ? error.stack : String(error),
   });
 } finally {
+  if (!watchStopped) await watch.stop().catch(() => undefined);
   await client.close().catch(() => {});
   native.close();
   await queryWorker("shutdown_if_idle", socket).catch(() => {});

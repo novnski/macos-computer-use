@@ -80,15 +80,17 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     /// One agent cursor per session (native/AgentCursors.swift).
     private let cursors = AgentCursors()
-    // Design 6C (docs/features/interface.md). The header row with the switch is the pause item: suites
-    // and VoiceOver press these exact titles through Accessibility.
+    // Design 6C (docs/features/interface.md). The header row only shows the state; every command is a
+    // standard item, because Accessibility, VoiceOver and the keyboard press a view-based item without
+    // running its action. Suites press these exact titles.
     private let headerView = MenuHeaderView()
+    private let headerItem = NSMenuItem(title: "Computer Use", action: nil, keyEquivalent: "")
     private let pauseItem = NSMenuItem(title: "Pause computer use", action: #selector(togglePause), keyEquivalent: "")
     private let stopItem = NSMenuItem(title: "Stop all computer use", action: #selector(stopSession), keyEquivalent: ".")
-    private let permissionView = MenuPermissionView()
     private let permissionItem = NSMenuItem(title: "Permissions and setup…", action: #selector(PermissionSetup.show), keyEquivalent: "")
     private let pulse = MenuBarPulse()
     private var shownGlyph: MenuBarGlyph.State?
+    private var statusPending = false
     /// Sessions in the order they started, and when (the menu's durations).
     private var sessionOrder: [String] = []
     private var sessionStarted: [String: Date] = [:]
@@ -126,9 +128,10 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
         let menu = NSMenu()
         menu.autoenablesItems = true
         menu.delegate = self
+        headerItem.view = headerView
+        menu.addItem(headerItem)
         pauseItem.target = self
-        pauseItem.view = headerView
-        headerView.onToggle = { [weak self] in self?.togglePause() }
+        pauseItem.image = symbol("pause.fill")
         menu.addItem(pauseItem)
         menu.addItem(.separator())
         stopItem.target = self
@@ -142,8 +145,6 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
         menu.addItem(ConsentApps.shared.makeMenuItem())
         menu.addItem(.separator())
         permissionItem.target = PermissionSetup.shared
-        permissionItem.view = permissionView
-        permissionView.onPress = { PermissionSetup.shared.show() }
         menu.addItem(permissionItem)
         item.menu = menu
         item.button?.setAccessibilityTitle("macOS Computer Use")
@@ -198,10 +199,21 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
     /// Settings can keep the icon shown while idle. Only a change of state touches the status item.
     private func updateVisibility() {
         let active = !frames.isEmpty || !activeSessions.isEmpty
+        // Visibility stays immediate: the action path reads it (StatusItemProbe's fallback cursor).
         let visible = paused || active || UserSettings.shared.values.menuBarAlways
         if item.isVisible != visible { item.isVisible = visible }
         KeepAwake.shared.update(active: !paused && !activeSessions.isEmpty, inFlight: !frames.isEmpty)
         if !cursors.cursors.isEmpty { cursors.refresh(busy: Set(frames.map(\.session)), active: Set(activeSessions.keys)) }
+        // The glyph, tooltip and pulse change once after the reply (requests run on the main queue):
+        // an action's begin and finish then leave them as they were, at no cost on its path.
+        guard !statusPending else { return }
+        statusPending = true
+        DispatchQueue.main.async { [weak self] in self?.applyStatus() }
+    }
+    private func applyStatus() {
+        statusPending = false
+        let active = !frames.isEmpty || !activeSessions.isEmpty
+        let visible = item.isVisible
         let glyph: MenuBarGlyph.State = paused ? .paused : active ? .active : .idle
         if glyph != shownGlyph {
             shownGlyph = glyph
@@ -474,12 +486,18 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
                 items.append(idle)
             }
             items.append(.separator())
-            for (offset, entry) in items.enumerated() { menu.insertItem(entry, at: 2 + offset) }
+            // After the header, Pause and their separator.
+            let start = menu.index(of: pauseItem) + 2
+            for (offset, entry) in items.enumerated() { menu.insertItem(entry, at: start + offset) }
             dynamicItems = items
             renderedStructure = structure
         }
-        pauseItem.title = paused ? "Resume computer use" : "Pause computer use"
-        headerView.set(paused: paused, status: headerStatus())
+        let pauseTitle = paused ? "Resume computer use" : "Pause computer use"
+        if pauseItem.title != pauseTitle {
+            pauseItem.title = pauseTitle
+            pauseItem.image = symbol(paused ? "play.fill" : "pause.fill")
+        }
+        headerView.set(status: headerStatus())
         for entry in dynamicItems {
             switch entry.tag {
             case Feedback.agentRow:
@@ -505,15 +523,17 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
             }
             entry.view?.needsDisplay = true
         }
-        if menuOpen {
-            var chips: [(String, Bool)] = [("Accessibility", AXIsProcessTrusted()), ("Screen Recording", CGPreflightScreenCaptureAccess())]
-            if case .connected(let browser) = PermissionSetup.shared.chrome { chips.append((browser, true)) }
-            permissionView.set(chips)
-        }
+    }
+    /// The permissions item's shield and tooltip show the live grants; read when the menu opens.
+    private func updatePermissionItem() {
+        let grants = [("Accessibility", AXIsProcessTrusted()), ("Screen Recording", CGPreflightScreenCaptureAccess())]
+        permissionItem.image = symbol(grants.allSatisfy(\.1) ? "checkmark.shield" : "exclamationmark.shield")
+        permissionItem.toolTip = grants.map { "\($0.0): \($0.1 ? "on" : "off")" }.joined(separator: " · ")
     }
     func menuWillOpen(_ menu: NSMenu) {
         guard menu === item.menu else { return }
         menuOpen = true
+        updatePermissionItem()
         syncMenu()
         liveTimer?.invalidate()
         // One timer while open, in the common modes so it runs during menu tracking.
@@ -531,6 +551,8 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
             var row: [String: Any] = ["title": entry.title, "enabled": entry.isSeparatorItem ? false : entry.target === self && entry.action != nil ? validateMenuItem(entry) : entry.isEnabled]
             if entry.isSeparatorItem { row["separator"] = true }
             if entry.isSectionHeader { row["sectionHeader"] = true }
+            // A view-based row draws its own content; Accessibility and the keyboard cannot run its action.
+            if entry.view != nil { row["customView"] = true }
             if #available(macOS 14.4, *), let subtitle = entry.subtitle { row["subtitle"] = subtitle }
             if entry.image != nil { row["hasImage"] = true }
             if let submenu = entry.submenu { row["submenu"] = menuJSON(submenu) }
@@ -539,6 +561,7 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
     }
     /// cursorVisible and cursorWindowId describe the calling session's own cursor; `cursors` lists all.
     func state(session: String = "default") -> [String: Any] {
+        if statusPending { applyStatus() }
         syncMenu(force: true)
         let own = cursors.cursors[session]
         return ["paused": paused, "activeApp": activeApp, "activeApps": Array(Set(activeSessions.values)), "activeSessions": activeSessions.count, "operation": operation, "cursorVisible": own?.shown ?? false, "cursorWindowId": own.map { $0.panel.windowNumber as Any } ?? NSNull(), "statusItemVisible": item.isVisible, "recentApps": recent, "realPointerWarping": false,
