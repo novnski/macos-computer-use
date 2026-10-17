@@ -18,6 +18,23 @@ export type McpCommand = {
   args: string[];
   env?: Record<string, string>;
 };
+/**
+ * The same server with every tool published. The default profile (core) hides
+ * macos_permissions, which only the runner's own readiness checks call; the model keeps the
+ * default profile users get.
+ */
+export function withFullProfile(mcp: McpCommand): McpCommand {
+  const setting = "MACOS_COMPUTER_USE_TOOL_PROFILE";
+  if (mcp.command === "ssh") {
+    const args = [...mcp.args];
+    const last = args.length - 1;
+    if (!args[last]?.startsWith("env "))
+      throw new Error("guest MCP command does not start with env");
+    args[last] = `env ${setting}=full ${args[last].slice(4)}`;
+    return { ...mcp, args };
+  }
+  return { ...mcp, env: { ...mcp.env, [setting]: "full" } };
+}
 export interface Guest {
   id: string;
   /** Runs a shell command in the task environment. */
@@ -578,7 +595,7 @@ export class UtmProvider implements Provider {
         throw new Error(`TCC grant failed: ${grant.stderr.slice(-500)}`);
     } else if (!waitForGrant) {
       throw new Error(
-        `Manual step needed: the guest has SIP enabled, so its TCC database cannot be written. Open the ${this.options.base} window in UTM and allow "macOS Computer Use Worker" (${root}) under Privacy & Security > Accessibility and Screen & System Audio Recording, then rerun prepare-base with --wait-for-grant (the base VM is left running).`,
+        `Manual step needed: the guest has SIP enabled, so its TCC database cannot be written. Delete ${this.options.base} (utmctl delete ${this.options.base}) and rerun prepare-base with --wait-for-grant: it prepares the base again and waits 20 minutes while you allow "macOS Computer Use Worker" (${root}) under Privacy & Security > Accessibility and Screen & System Audio Recording in its UTM window.`,
       );
     } else {
       log(
@@ -595,7 +612,10 @@ export class UtmProvider implements Provider {
       const guest = this.guestFor(this.options.base, ip, async () => {});
       const client = new Client({ name: "eval-prepare", version: "0.1.0" });
       await client.connect(
-        new StdioClientTransport({ ...guest.mcp, stderr: "pipe" }),
+        new StdioClientTransport({
+          ...withFullProfile(guest.mcp),
+          stderr: "pipe",
+        }),
       );
       const reply = await client.callTool({
         name: "macos_permissions",

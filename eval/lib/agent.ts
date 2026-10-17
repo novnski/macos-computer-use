@@ -14,7 +14,7 @@ import {
   type Usage,
   worstCaseCost,
 } from "./models.js";
-import type { Exec, Guest } from "./vm.js";
+import { type Exec, type Guest, withFullProfile } from "./vm.js";
 
 export type EpisodeTask = {
   id: string;
@@ -214,12 +214,24 @@ export async function runEpisode(options: {
       cursor = page.nextCursor;
     } while (cursor);
     const tools = toToolDefinitions(listed, options.allowTool);
+    // A separate full-profile connection: the model's default profile hides macos_permissions.
+    const probe = new Client({
+      name: "macos-computer-use-eval-probe",
+      version: "0.1.0",
+    });
+    await probe.connect(
+      new StdioClientTransport({
+        ...withFullProfile(guest.mcp),
+        stderr: "pipe",
+      }),
+    );
     const permissions = (
-      (await client.callTool({ name: "macos_permissions", arguments: {} }))
+      (await probe.callTool({ name: "macos_permissions", arguments: {} }))
         .structuredContent as {
         data?: Record<string, unknown>;
       }
     )?.data;
+    await probe.close();
     setupLog.permissions = {
       accessibility: permissions?.accessibility,
       screenRecording: permissions?.screenRecording,
