@@ -50,6 +50,12 @@ Each entry says where it was seen, what happened and its status. Product bugs co
 7. **Keyboard shortcuts in a background app fail with `foreground_required` even when the
    foreground policy is `always`.** The model retried through `js` with `app.activate()`.
    Status: open.
+8a. **Our scripts helper asks per app, and the agent cannot see why it stalls.** The first
+   time the agent scripts an app, macOS asks whether "macOS Computer Use Scripts" may control it.
+   Until someone answers, the worker (correctly) refuses to act around the protected dialog, and
+   the agent only sees `security_dialog_protected`. Expected: a specific error that names the
+   pending Automation prompt and the app, and a line in the menu-bar panel asking the user to
+   answer it. Status: open.
 8. **App permission prompts stall tasks.** "“Visual Studio Code” would like to access the
    microphone" (raised by the app under test) stayed on screen; the tool never touches
    protected system UI by design, while screenshot agents click Allow. Status: by design for
@@ -99,8 +105,15 @@ Each entry says where it was seen, what happened and its status. Product bugs co
     access; every episode also starts upstream's helper (`4404e68`). Checked on the base:
     AppleScript to Contacts, Calendar, Reminders and Notes answered with no prompt, and the
     helper answered the Screen Recording confirmation on its own.
-21. **Five scripted apps are not in the image.** Keynote, Numbers, Pages, Xcode and LibreOffice
-    tasks cannot pass for any agent on the published MacArena.utm. Status: noted per task.
+21. **Four scripted apps are not in the image.** Keynote, Numbers, Pages and LibreOffice tasks
+    cannot pass for any agent on the published MacArena.utm (Xcode is there, as
+    `Xcode_16.4.app`). Status: noted per task; the agent correctly reports the app missing.
+22. **MacArena's auto-allow script times out.** `allow_permission.py` walks every process's
+    windows through System Events; with a few apps open each pass hit its 5 s timeout, so a
+    "macOS Computer Use Scripts wants access to control System Events" prompt stayed up and
+    blocked an episode. Fixed in `6aaa345`: `eval/lib/guest-allow.js` reads the window list every
+    0.5 s and asks System Events only about the processes that present permission prompts; it
+    answered an Automation prompt in under 2 s. Episodes that ended with a dialog are rerun.
 
 ### Runs discarded
 
