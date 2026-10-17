@@ -172,7 +172,8 @@ T15. **The core profile could not bring an app to the front** (macOSWorld batche
     Message fixed in `0263a40`. Superseded: worker grants can now be written into a stopped
     guest's disk from the host (see 15), so no manual step remains.
 11. **The IP fallback cannot read UTM's files** (macOS refuses reads of UTM's container). It
-    works only while `utmctl ip-address` answers. Status: open.
+    works only while `utmctl ip-address` answers. Status: fixed with `--vm-dir`, where the runner
+    reads the VM's own config.
 12. **The download instructions write into UTM's container**, which macOS refuses. Images now
     live in `~/Library/Application Support/macos-computer-use/eval/staging/` and are opened in
     place with `open -a UTM`. Status: open (docs/features/evaluation.md).
@@ -231,8 +232,8 @@ T15. **The core profile could not bring an app to the front** (macOSWorld batche
     runners' episode guests got the same DHCP address and reset each other's connections
     (server-stderr.log: "Connection reset by peer"). MacArena's own provider gives each clone a
     random MAC. Worked around by giving the second runner its own base (`osworld-mcu-base-2`,
-    built from a copy with a new MAC); status: open in the runner (clones should get a fresh MAC,
-    which needs a UTM AppleScript call since its container is not writable).
+    built from a copy with a new MAC); fixed with `--vm-dir`: the runner
+    clones the bundle itself and gives each clone its own UUID and a random MAC.
 
 ### Found in the macOSWorld run
 
@@ -298,6 +299,10 @@ T15. **The core profile could not bring an app to the front** (macOSWorld batche
     0; in one the model tried to bring Maps forward with the hidden `macos_activate_app`. Of the
     first 126 episodes, 18 had such a grader: 13 passed, 5 failed with DONE and 5 ran out of
     steps. This makes 36 the largest single fix for this suite. Status: sent to the fixer.
+41. **Stopped VMs left their UTM windows on the host.** UTM keeps a window per VM after it stops,
+    so each prepared base left a window with a play button, and `utmctl` calls relaunched UTM's
+    library window. Fixed: the runner closes a VM's window when it stops it and starts guests with
+    `--hide`. Images moved to an external SSD (`--vm-dir`) because the clones filled the Mac's disk.
 
 ### Runs discarded
 
