@@ -123,6 +123,16 @@ export const baseRecordPath = (base: string) =>
     runnerState,
     base === "macarena-mcu-base" ? "base.json" : `base-${base}.json`,
   );
+/** Leaves a guest with no app to reopen at its next boot: quits the apps (by signal, since
+ * AppleEvents to an app SSH may not script would raise a prompt) and clears loginwindow's
+ * relaunch list, which a graceful shutdown with apps open fills even with "Reopen windows" off. */
+export const settleGuestScript = [
+  "ps -axo pid=,command= | awk '/ \\/(System\\/)?Applications\\/[^\\/]+\\.app\\/Contents\\/MacOS\\// {print $1}' | xargs kill 2>/dev/null",
+  "defaults -currentHost delete com.apple.loginwindow TALAppsToRelaunchAtLogin 2>/dev/null",
+  "defaults -currentHost write com.apple.loginwindow TALLogoutSavesState -bool false",
+  'rm -rf ~/Library/"Saved Application State"/*',
+  "sleep 2; sync; true",
+].join("\n");
 export const defaultUtm: UtmOptions = {
   base: "macarena-mcu-base",
   user: "admin",
@@ -687,6 +697,9 @@ export class UtmProvider implements Provider {
       baseRecordPath(this.options.base),
       JSON.stringify(record, null, 2),
     );
+    // Every episode boots this disk: apps left running (or in loginwindow's relaunch list from an
+    // earlier shutdown) would open in front of every task.
+    await ssh(settleGuestScript, 120000);
     await this.utmctl(["stop", this.options.base]);
     log(`Base ${this.options.base} prepared from ${source} and stopped.`);
   }
