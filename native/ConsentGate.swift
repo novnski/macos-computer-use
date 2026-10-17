@@ -60,6 +60,10 @@ extension Consent {
 
     private func firstStep(_ worker: Worker, _ method: String, _ input: [String: Any], peer: String?) -> GateStep {
         noteClient(worker.sessionID, input, peer: peer)
+        // App rules off (the default): the client's approval is enough. authorize() still runs
+        // right before dispatch and refuses the worker's own windows, so the gate does not
+        // resolve and check the app a second time on every request.
+        if !enforced, input["consentRequestId"] == nil { return .pass }
         guard let target = target(worker, method, input) else { return .pass }
         // A deferred caller re-sends its request with the prompt it waited on.
         if let requestId = input["consentRequestId"] as? String, let nonce = input["consentNonce"] as? String, let request = find(requestId),
