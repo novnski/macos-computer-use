@@ -423,17 +423,20 @@ if (command === "keygen") {
   const selected = all
     .filter((task) => !only || only.includes(task.id))
     .slice(0, flag("limit") ? Number(flag("limit")) : undefined);
-  // MacArena's UTM provider starts vm_files/allow_permission.py in the guest before every task: it
-  // clicks Allow/OK on permission dialogs that task setup, graders and apps raise. It is upstream
-  // code, run only inside the disposable guest (never on the host), every 0.5 s instead of 0.1 s.
+  // MacArena's UTM provider starts vm_files/allow_permission.py in the guest before every task to
+  // click Allow/OK on permission dialogs that task setup, graders and apps raise. That script walks
+  // every process's windows through System Events and timed out (5 s) whenever several apps were
+  // open, so a dialog stayed up. eval/lib/guest-allow.js does the same job: it reads the window list
+  // every 0.5 s and asks System Events only about the processes that present permission prompts,
+  // with the same button names. It runs only inside the disposable guest.
   const allowScript = await readFile(
-    resolve(root, "eval/vendor/MacArena/vm_files/allow_permission.py"),
+    resolve(root, "eval/lib/guest-allow.js"),
     "utf8",
   );
   const environment = [
-    "pkill -f allow_permission.py >/dev/null 2>&1",
-    `cat > /tmp/allow_permission.py <<'MACARENA_ALLOW'\n${allowScript}\nMACARENA_ALLOW`,
-    "nohup /usr/bin/python3 /tmp/allow_permission.py --interval 0.5 > /tmp/allow_permission.log 2>&1 &",
+    "pkill -f mcu-allow.js >/dev/null 2>&1; pkill -f allow_permission.py >/dev/null 2>&1",
+    `cat > /tmp/mcu-allow.js <<'MCU_ALLOW'\n${allowScript}\nMCU_ALLOW`,
+    "nohup /usr/bin/osascript -l JavaScript /tmp/mcu-allow.js > /tmp/mcu-allow.log 2>&1 &",
     "true",
   ].join("\n");
   const tasks: EpisodeTask[] = selected.map((task) => ({
