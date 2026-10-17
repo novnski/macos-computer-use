@@ -186,6 +186,13 @@ Each entry says where it was seen, what happened and its status. Product bugs co
 39. **An observation with a screenshot fails as a whole when the pairing misses.**
     `observation_incomplete` with no AX error at all; the same observation without the
     screenshot worked a moment later. Status: sent to the fixer.
+40. **Correct background work fails graders that read the frontmost app.** Many macOSWorld
+    graders read `window 1 of (first application process whose frontmost is true)`. Four
+    episodes ended with the right window open (Voice Memos' About window, a private Safari window
+    on the requested page, Maps settings, Font Book's Klee preview) behind another app and scored
+    0; in one the model tried to bring Maps forward with the hidden `macos_activate_app`. Of the
+    first 126 episodes, 18 had such a grader: 13 passed, 5 failed with DONE and 5 ran out of
+    steps. This makes 36 the largest single fix for this suite. Status: sent to the fixer.
 
 ### Runs discarded
 
