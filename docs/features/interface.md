@@ -69,8 +69,10 @@ and stopped when idle, no work while the menu is closed, and no new on-screen no
 
 20. **Visibility.** Hidden while idle by default (as today; suites expect it); Settings can keep it
     shown. The icon still appears for any task or pause.
-21. **Animation cost.** The active pulse is one Core Animation layer on the status button, added
-    when a task becomes active and removed when idle, paused, hidden or under Reduce Motion.
+21. **Animation cost.** None: the icon is a static glyph per state. The 4B design's active pulse ran
+    for a whole task and made the window server redraw the menu bar on every frame, which slowed
+    every capture meanwhile (the first central pass measured screenshots 50 ms slower), so it was
+    removed.
 22. **Accessibility and tests.** Item titles stay what suites and VoiceOver use: "Pause computer
     use"/"Resume computer use", "Stop all computer use", each app's name with "Stop using <App>"
     in its submenu, "Stopped by you", "Activity Timeline…", "Apps…". Accessibility, VoiceOver and
@@ -79,13 +81,15 @@ and stopped when idle, no work while the menu is closed, and no new on-screen no
     only shows the state, and the app rows are views only to open their standard submenus.
 23. **Work while closed.** Nothing: rows are rebuilt on open from feedback state; while open one
     1 Hz timer in the common modes updates durations and activity. The icon's visibility changes at
-    once (the action path reads it); its glyph, tooltip and pulse change once after the reply.
+    once (the action path reads it); its glyph and tooltip change once after the reply.
 24. **Durations.** Measured from a session's first action in each app; cleared when its task ends.
 
 ### Agent cursor (5B)
 
 25. **Readability.** The tinted dart keeps a white rim and a dark hairline on any background; the
-    label capsule uses glass on 26+, a material on 14/15, and contrast-checked text.
+    label capsule is a nearly opaque window-background fill with a hairline and label-coloured text.
+    It is not glass or a live material: the cursor bobs while the agent thinks, and a backdrop effect
+    would be sampled and blurred by the window server on every frame, slowing captures.
 26. **Cost.** Drawing is static; thinking, press and ripple are Core Animation animations added on
     state change and removed when the cursor hides, is covered or idles; travel stays one animation
     after the reply.
@@ -170,8 +174,8 @@ and is refused only when the browser app itself is blocked.
 ### Cursor (5B) and window shadow
 
 The cursor is a dart tinted with the session colour, a white rim and a dark hairline, with the client's
-name in a glass capsule (`NSGlassEffectView` on macOS 26+, a popover material on 14/15). Thinking (bob
-and breathing), press and ripple are layer animations. `feedback.cursors[].scale` reports the size.
+name in a static capsule (no glass or live material, so nothing is re-blurred while it bobs). Thinking
+(bob and breathing), press and ripple are layer animations. `feedback.cursors[].scale` reports the size.
 
 The window shadow is a soft shadow in the session colour around the window the session works in, drawn
 by a click-through panel ordered directly below that window (`feedback.cursors[].shadow`: `visible`,
@@ -220,5 +224,4 @@ again (its harness was repaired: it no longer compiled on trunk). `bun e2e/activ
 `bun e2e/setup-ui.ts live` cover the cursor and menu contracts that did not change.
 
 Not verified here (Phase 2 ran `bun run build`, `bun run check` and offscreen renders only, per the
-orchestration protocol): every suite above runs centrally. Glass in the cursor label cannot be rendered
-offscreen; its layout was checked with a plain fill.
+orchestration protocol): every suite above runs centrally.

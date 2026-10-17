@@ -88,7 +88,6 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
     private let pauseItem = NSMenuItem(title: "Pause computer use", action: #selector(togglePause), keyEquivalent: "")
     private let stopItem = NSMenuItem(title: "Stop all computer use", action: #selector(stopSession), keyEquivalent: ".")
     private let permissionItem = NSMenuItem(title: "Permissions and setup…", action: #selector(PermissionSetup.show), keyEquivalent: "")
-    private let pulse = MenuBarPulse()
     private var shownGlyph: MenuBarGlyph.State?
     private var statusPending = false
     /// Sessions in the order they started, and when (the menu's durations).
@@ -204,7 +203,7 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
         if item.isVisible != visible { item.isVisible = visible }
         KeepAwake.shared.update(active: !paused && !activeSessions.isEmpty, inFlight: !frames.isEmpty)
         if !cursors.cursors.isEmpty { cursors.refresh(busy: Set(frames.map(\.session)), active: Set(activeSessions.keys)) }
-        // The glyph, tooltip and pulse change once after the reply (requests run on the main queue):
+        // The glyph and tooltip change once after the reply (requests run on the main queue):
         // an action's begin and finish then leave them as they were, at no cost on its path.
         guard !statusPending else { return }
         statusPending = true
@@ -213,14 +212,12 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
     private func applyStatus() {
         statusPending = false
         let active = !frames.isEmpty || !activeSessions.isEmpty
-        let visible = item.isVisible
         let glyph: MenuBarGlyph.State = paused ? .paused : active ? .active : .idle
         if glyph != shownGlyph {
             shownGlyph = glyph
             item.button?.image = MenuBarGlyph.image(glyph)
             item.button?.toolTip = "macOS Computer Use — \(headerStatus())"
         }
-        pulse.update(button: item.button, active: glyph == .active && visible, reduceMotion: cursors.reduceMotion)
     }
     @objc private func togglePause() {
         paused.toggle()

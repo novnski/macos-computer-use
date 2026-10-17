@@ -17,8 +17,8 @@ final class CursorPanel: NSPanel {
 }
 
 /// The 5B agent cursor (docs/features/interface.md): a dart tinted with the session colour, a
-/// white rim and dark hairline that read on any background, and the client's name in a glass capsule
-/// (a material on macOS 14/15). Drawing is static; thinking, press and ripple are layer animations.
+/// white rim and dark hairline that read on any background, and the client's name in a capsule.
+/// Drawing is static; thinking, press and ripple are layer animations.
 final class CursorDrawing: NSView {
     var pressed = false { didSet { if pressed != oldValue { needsDisplay = true; if pressed { ripple() } } } }
     /// An action of this session is in flight.
@@ -172,45 +172,41 @@ final class CursorDrawing: NSView {
     static func textColor(on color: NSColor) -> NSColor { InterfacePalette.readableText(on: color) }
 }
 
-/// The name capsule: real Liquid Glass on macOS 26+, a material on 14/15, with the session's dot.
+/// The name capsule: a static fill with a hairline and the session's dot. Not glass or a live
+/// material: the cursor bobs while the agent thinks, and a backdrop effect would make the window
+/// server sample and blur what lies behind it on every frame, slowing the captures that run then.
 /// Laid out by hand (no constraints): it changes only when the label does.
 final class CursorLabelView: NSView {
     let text = NSTextField(labelWithString: "")
     let dot = NSView()
-    private let background: NSView
-    private let content = NSView()
     override init(frame: NSRect) {
-        if #available(macOS 26.0, *) {
-            let glass = NSGlassEffectView()
-            glass.cornerRadius = 10.5
-            background = glass
-        } else {
-            let material = NSVisualEffectView()
-            material.material = .popover
-            material.state = .active
-            material.blendingMode = .behindWindow
-            material.wantsLayer = true
-            material.layer?.cornerRadius = 10.5
-            material.layer?.masksToBounds = true
-            background = material
-        }
         super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerRadius = 10.5
+        layer?.borderWidth = 0.5
         text.font = CursorDrawing.labelFont
         text.textColor = .labelColor
         text.lineBreakMode = .byTruncatingTail
         dot.wantsLayer = true
         dot.layer?.cornerRadius = 3.5
-        content.addSubview(dot)
-        content.addSubview(text)
-        if #available(macOS 26.0, *), let glass = background as? NSGlassEffectView { glass.contentView = content } else { background.addSubview(content) }
-        addSubview(background)
+        addSubview(dot)
+        addSubview(text)
         setAccessibilityElement(false)
+        applyColors()
     }
     required init?(coder: NSCoder) { nil }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyColors()
+    }
+    private func applyColors() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.94).cgColor
+            layer?.borderColor = NSColor.separatorColor.cgColor
+        }
+    }
     override func layout() {
         super.layout()
-        background.frame = bounds
-        content.frame = bounds
         dot.frame = NSRect(x: 8, y: (bounds.height - 7) / 2, width: 7, height: 7)
         text.sizeToFit()
         text.frame = NSRect(x: 20, y: (bounds.height - text.frame.height) / 2, width: min(text.frame.width, bounds.width - 26), height: text.frame.height)
@@ -429,7 +425,7 @@ final class AgentCursors {
         if cursor.shadow.target == target, cursor.shadow.visible || cursor.shadowPending != nil { return }
         guard let bounds = AgentCursors.bounds(of: target) else { cursor.shadow.hide(); return }
         cursor.shadowPending = nil
-        cursor.shadow.show(below: target, bounds: bounds, color: cursor.drawing.color, animated: !reduceMotion)
+        cursor.shadow.show(below: target, bounds: bounds, color: cursor.drawing.color)
     }
     func press(session: String, check: () throws -> Void) throws {
         try check()
@@ -581,7 +577,7 @@ final class AgentCursors {
                 // Moving or resizing: hide at once, return at the new frame once it holds still.
                 if cursor.shadowPending == bounds {
                     cursor.shadowPending = nil
-                    if UserSettings.shared.values.windowShadow { cursor.shadow.show(below: target, bounds: bounds, color: cursor.drawing.color, animated: !reduceMotion) }
+                    if UserSettings.shared.values.windowShadow { cursor.shadow.show(below: target, bounds: bounds, color: cursor.drawing.color) }
                 } else {
                     cursor.shadow.hide()
                     cursor.shadowPending = bounds

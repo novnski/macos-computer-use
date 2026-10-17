@@ -45,49 +45,6 @@ enum MenuBarGlyph {
     }
 }
 
-/// The active pulse: one ring layer on the status-item button that the render server scales and
-/// fades. Added when computer use becomes active, removed on idle, pause, Reduce Motion or when the
-/// item hides; nothing runs on the main thread per frame.
-final class MenuBarPulse {
-    private let ring = CAShapeLayer()
-    private(set) var running = false
-
-    func update(button: NSStatusBarButton?, active: Bool, reduceMotion: Bool) {
-        let wanted = active && !reduceMotion && button?.window != nil
-        guard wanted != running else { return }
-        if wanted, let button = button {
-            button.wantsLayer = true
-            guard let host = button.layer else { return }
-            let bounds = host.bounds
-            let disc = CGRect(x: bounds.midX - 7.5, y: bounds.midY - 7.5, width: 15, height: 15)
-            ring.frame = bounds
-            ring.path = CGPath(ellipseIn: disc, transform: nil)
-            ring.fillColor = nil
-            ring.lineWidth = 1.2
-            var color = NSColor.labelColor.cgColor
-            button.effectiveAppearance.performAsCurrentDrawingAppearance { color = NSColor.labelColor.cgColor }
-            ring.strokeColor = color
-            ring.opacity = 0
-            host.addSublayer(ring)
-            let scale = CABasicAnimation(keyPath: "transform.scale")
-            scale.fromValue = 1; scale.toValue = 1.45
-            let fade = CABasicAnimation(keyPath: "opacity")
-            fade.fromValue = 0.55; fade.toValue = 0
-            let group = CAAnimationGroup()
-            group.animations = [scale, fade]
-            group.duration = 1.6
-            group.repeatCount = .infinity
-            group.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            ring.add(group, forKey: "pulse")
-            running = true
-        } else {
-            ring.removeAllAnimations()
-            ring.removeFromSuperlayer()
-            running = false
-        }
-    }
-}
-
 /// The 6C header: "Computer Use" and the live state. It only shows the state: Accessibility,
 /// VoiceOver and the keyboard press a view-based menu item without running its action, so Pause,
 /// Stop and setup are standard items below it.

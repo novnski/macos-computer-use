@@ -72,8 +72,8 @@ browser and records them in `native-hosts.json`; `browser-setup.json` keeps its 
 ## Status menu
 
 The menu-bar icon (design 4B, docs/features/interface.md) is a template disc with the agent dart:
-outlined while idle, filled with the dart cut out while active (with a pulse drawn by Core Animation,
-removed when idle, paused or under Reduce Motion), outlined with pause bars while paused. It appears
+outlined while idle, filled with the dart cut out while active, outlined with pause bars while paused.
+It never animates: a running animation makes the window server redraw the menu bar on every frame. It appears
 while computer use is active or paused; Settings > General can keep it shown while idle.
 
 The menu (design 6C) is built only while it is open or read through `feedback`:

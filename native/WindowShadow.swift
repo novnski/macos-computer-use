@@ -39,13 +39,14 @@ final class WindowShadow {
     }
     var visible: Bool { created?.isVisible ?? false }
 
-    /// `bounds`: the target's frame from the window list (top-left origin).
-    func show(below window: Int, bounds: CGRect, color: NSColor, animated: Bool) {
+    /// `bounds`: the target's frame from the window list (top-left origin). It appears at once: a
+    /// fade is a window-alpha animation that AppKit steps on the main thread, inside the next
+    /// request while that request waits for a capture.
+    func show(below window: Int, bounds: CGRect, color: NSColor) {
         let margin = WindowShadow.margin
         let top = NSScreen.screens.first?.frame.maxY ?? 0
         let frame = NSRect(x: bounds.minX - margin, y: top - bounds.maxY - margin, width: bounds.width + margin * 2, height: bounds.height + margin * 2)
         let panel = self.panel
-        let wasVisible = panel.isVisible
         panel.setFrame(frame, display: false)
         if let layer = panel.contentView?.layer {
             CATransaction.begin()
@@ -61,12 +62,7 @@ final class WindowShadow {
         panel.order(.below, relativeTo: window)
         target = window
         shownBounds = bounds
-        if animated && !wasVisible {
-            panel.alphaValue = 0
-            NSAnimationContext.runAnimationGroup { $0.duration = 0.18; panel.animator().alphaValue = 1 }
-        } else {
-            panel.alphaValue = 1
-        }
+        panel.alphaValue = 1
     }
 
     func hide() {
