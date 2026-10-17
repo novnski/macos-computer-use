@@ -320,6 +320,10 @@ T15. **The core profile could not bring an app to the front** (macOSWorld batche
 44. **The model does not treat the frontmost app as the task's context.** Two tasks that name no
     app were set up in Script Editor; the model used VS Code in one and answered in chat in the
     other. Status: sent to the fixer (SKILL.md); the eval prompt says it from round 3.
+45. **Regression: a `js` cell cannot `return`.** Since cells allow repeated top-level declarations,
+    `return await cua.runScript(...)` fails with "Illegal return statement". Status: sent to the fixer.
+46. **Clicks in Anaconda Navigator (Qt) report success and change nothing.** All five Anaconda tasks
+    failed behind its sign-in dialog and on clicks without effect. Status: sent to the fixer.
 
 ### Runs discarded
 
