@@ -39,7 +39,9 @@ final class ForegroundPolicy: NSObject, NSMenuDelegate {
         guard let value = (stored(Self.idleKey) as? NSNumber)?.doubleValue, value >= 5, value <= 3600 else { return 30 }
         return value
     }
-    /// Called only from the menu-bar item.
+    /// The Settings window's choice (the user's own; no worker method calls this).
+    func setMode(_ mode: Mode) { set(mode) }
+    /// Called only from the menu-bar item and Settings.
     private func set(_ mode: Mode) {
         var values = UserDefaults.standard.persistentDomain(forName: domain) ?? [:]
         values[Self.modeKey] = mode.rawValue

@@ -60,6 +60,9 @@ final class TimelineWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
     }
     @objc private func toggleNotices() { ActivityStore.shared.update { $0.notices.toggle() } }
     @objc private func showFromMenu() { show(activate: true) }
+    /// Settings' Export… and Clear… open the window and start the same user flows.
+    func beginExport() { exportJSON() }
+    func beginClear() { confirmClear() }
 
     // MARK: Window
 
