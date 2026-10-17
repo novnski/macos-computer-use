@@ -330,6 +330,12 @@ T15. **The core profile could not bring an app to the front** (macOSWorld batche
     Fixed: the runner streams each file over the episode's SSH (a command line would hit SSH's
     256 KB packet limit) and logs it in setup.json. The bundle osworld-src2 was deleted (random MACs
     made it unnecessary).
+48. **`macos_observe` with no window id fails with `wrong_window` after an app swaps windows.**
+    Obsidian (vault picker to vault) and Keynote (new document) both hit it; Obsidian failed both
+    of its tasks. Status: sent to the fixer.
+49. **A script's `activate` is refused even under the `always` foreground policy**
+    (`script_event_refused`), although `delivery: "foreground"` is allowed. Status: sent to the
+    fixer.
 
 ### Runs discarded
 
