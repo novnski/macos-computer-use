@@ -220,8 +220,11 @@ MCP tool `macos_batch`:
 
 Action steps take the single tools' arguments (`macos_click`, `macos_set_value`,
 `macos_type_text`, `macos_press_key`, `macos_scroll`, `macos_drag`, including `delivery`,
-`textId`, `pointerRoute` and `backgroundModifier`) plus `expect` and `settleMs`; unknown
-arguments are refused. `capture` takes `windowId`, `limit` and `depth`.
+`textId`, `pointerRoute` and `backgroundModifier`) plus `expect`, `settleMs` and `effect`.
+`capture` takes `windowId`, `limit` and `depth`. The published step schema is one flat object
+(`type` plus every field optional) to stay small (item 15d); the worker refuses a field the
+step's type does not take, and out-of-range values, with `invalid_step` before anything runs.
+Batch-level `delivery`, `settleMs` and `effect` are defaults for steps that omit them.
 
 The result lists every step with `status` (`dispatched`, `waited`, `captured`, `failed`,
 `failed_uncertain` for an action that failed after it began, `not_executed`), its
@@ -234,7 +237,10 @@ image. There is no `structuredContent` (item 15c). `observationId` is set only w
 
 Every native action result (`macos_click`, `macos_set_value`, `macos_type_text`,
 `macos_press_key`, `macos_secondary_action`, `macos_select_text`, `macos_scroll`,
-`macos_drag`, `macos_scroll_to`, `macos_menu` invoke, and `cua` actions) carries:
+`macos_drag`, `macos_scroll_to`, `macos_menu` invoke, and `cua` actions) carries a compact
+effect by default, `{"kind": "changed", "summary": "Value of AXStaticText \"Count: 1\"
+changed: \"Count: 0\" → \"Count: 1\"."}` (summary at most 160 characters, one line). With
+`effect: "full"`, or when the action has an `expect`, it also carries `details`:
 
 ```json
 "effect": {
@@ -360,6 +366,14 @@ the same build `bun run e2e:cancellation` (`artifacts/cancellation-1792188866730
 (`artifacts/e2e-2026-10-16T22-15-43-155Z`) passed. Effects now read the hotfix's scroll
 `direction` (`none` gives `no_visible_change`; `opposite` is named in the summary) instead of
 the removed `moved`.
+
+Schema and reply size (items 15d, 15e, 22a), measured with `bun e2e/bench.ts --only schema`
+(no worker): the `macos_batch` input schema went from 29,178 to 2,623 bytes, `macos_set_value`
+from 4,695 to 1,462, and the whole `tools/list` from 151,156 to 92,093 bytes
+(`artifacts/bench-schema-final-2026-10-17T00-10-07-184Z`). The reply-size and latency effect
+of compact effects and the adaptive settle, the suites and a real Codex run were not run in this
+session: from 2026-10-17 only the orchestrator runs suites on this Mac. The pre-change build is
+kept for that comparison (`bun e2e/bench.ts --repeat 5 --checkout <snapshot>`).
 
 Wall time for the same 6 steps (2 clicks of Increment, 2 of No-op, type_text, press_key):
 
