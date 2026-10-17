@@ -328,6 +328,17 @@ or `core` exceeds 45,000 bytes of `tools/list` JSON, `full` 95,000 or `js-only` 
 tool exceeds 4,000 bytes (named caps: `macos_batch` 7,000, `macos_teach` 6,500, `macos_wait`
 5,000), or when a profile publishes other tools than it declares. `--report` lists every tool.
 
+Measured on 2026-10-17 with `bun e2e/bench.ts --repeat 5` (suites' `full` profile,
+`artifacts/bench-tool-budget-2026-10-16T23-17-04Z`) compared with eval-bench's run on the
+integration tree (`bench-eval-bench-on-integration-2026-10-16T22-39-01-103Z`): `tools/list`
+151,156 → 87,330 bytes (−42 %, ~37.8k → ~21.8k tokens); with `--env MACOS_COMPUTER_USE_TOOL_PROFILE=core`
+41,280 bytes (~10.3k tokens). Action replies are 20–41 % smaller (batch-effects' compact
+effects, merged here). `eval/agent-smoke.ts --cli claude,codex` with the default profile
+(`artifacts/agent-smoke-2026-10-16T23-47-55-638Z`): Claude passed the three-click task for
+$0.3265 (integration tree: $0.5874; cached input 362,727 → 194,251 tokens); Codex passed with
+303,583 input tokens (integration tree: 277,314; one run each, so the difference may be
+noise).
+
 | `tools/list` | Before (main 7f4529b) | Integration ac728f0+ | This branch |
 | --- | --- | --- | --- |
 | default | 30 tools, 58.4 KB | 40 tools, 151.1 KB | `core`: 17 tools, 42.9 KB |
