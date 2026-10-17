@@ -1187,7 +1187,7 @@ final class Worker {
         case "menu_extras": return try menuExtras(input)
         case "notifications": return try notifications(input)
         case "dock_items": return try dockItems(input)
-        case "feedback": return feedback.state(session: sessionID).merging(["capturedWindows": captures.count, "interventionMonitors": interventions.status(owner: sessionID), "focusGuard": FocusGuard.shared.status(), "waits": Waits.status(session: sessionID), "statusItem": StatusItemProbe.report(feedback.item)].merging(TestWorker.flagged ? ["testWorker": TestWorker.status] : [:]) { current, _ in current }) { _, new in new }
+        case "feedback": return feedback.state(session: sessionID).merging(["capturedWindows": captures.count, "automationPrompts": AutomationPrompt.shown.map(\.json), "interventionMonitors": interventions.status(owner: sessionID), "focusGuard": FocusGuard.shared.status(), "waits": Waits.status(session: sessionID), "statusItem": StatusItemProbe.report(feedback.item)].merging(TestWorker.flagged ? ["testWorker": TestWorker.status] : [:]) { current, _ in current }) { _, new in new }
         case "browser_activity":
             let name = input["name"] as? String ?? "Browser"
             try feedback.begin(app:name,operation:"browser",session:sessionID,pid:Int32(input["app"] as? String ?? ""),taskId:input["taskId"] as? String)
@@ -1267,6 +1267,17 @@ enum WorkerMain {
             if error.code == "screen_recording_permission_required", !TestSimulation.missingGrants, ScreenAccessRestart.pending() {
                 error = Failure(code: "screen_recording_restart_required", message: ScreenAccessRestart.restartMessage)
                 ScreenAccessRestart.restartWhenIdle()
+            }
+            // The protected window is macOS's Automation prompt for the Scripts helper: name it and
+            // the app it asks about (AutomationPrompt.swift); another refusal mentions it.
+            if error.code == "security_dialog_protected", case let prompts = AutomationPrompt.onScreen(), let prompt = prompts.first {
+                AutomationPrompt.note(prompts)
+                var details = error.details ?? [:]
+                details["automationPrompt"] = prompt.json
+                let owner = (error.details?["owner"] as? [String: Any])?["pid"] as? Int
+                error = owner == Int(prompt.ownerPid)
+                    ? Failure(code: "automation_prompt_pending", message: "\(prompt.message) Nothing was sent.", details: details)
+                    : Failure(code: error.code, message: "\(error.message) Also on screen: \(prompt.message)", details: details)
             }
             var failure: [String: Any] = ["code": error.code, "message": error.message]
             if let details = error.details, JSONSerialization.isValidJSONObject(details) { failure["details"] = details }

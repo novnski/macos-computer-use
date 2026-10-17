@@ -17,6 +17,7 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
     let directory = CommandLine.arguments.dropFirst(2).first ?? NSTemporaryDirectory()
     let guardMode = CommandLine.arguments.dropFirst(3).first == "guard"
     var guardWindow: NSWindow?
+    var guardLabel: NSTextField?
     var allowClicks = 0
     var denyClicks = 0
     var placed = false
@@ -86,8 +87,10 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
         window.setAccessibilitySubrole(.dialog)
         window.setAccessibilityModal(true)
         let label = NSTextField(labelWithString: "Guard dialog protecting the target")
-        label.frame = NSRect(x: 16, y: 80, width: 210, height: 40)
+        label.frame = NSRect(x: 16, y: 56, width: 210, height: 80)
+        label.maximumNumberOfLines = 4
         window.contentView?.addSubview(label)
+        guardLabel = label
         let allow = NSButton(title: "Allow", target: self, action: #selector(allowAction))
         allow.frame = NSRect(x: 16, y: 16, width: 90, height: 32)
         window.contentView?.addSubview(allow)
@@ -143,6 +146,11 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
             return
         }
         switch command {
+        // The wording of macOS's Automation prompt for the Scripts helper (docs/features/tool-loop.md, section 9).
+        case "automationtext":
+            guardLabel?.stringValue = "“macOS Computer Use Scripts” wants access to control “Blockers Fixture”. Allowing control will provide access to documents and data in “Blockers Fixture”."
+        case "plaintext":
+            guardLabel?.stringValue = "Guard dialog protecting the target"
         case "alert":
             presenting.append("alert")
             later {

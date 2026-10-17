@@ -74,25 +74,33 @@ Each entry says where it was seen, what happened and its status. Product bugs co
 Across 16 valid episodes, 62 of 248 tool calls (25 %) failed, 122 observe, screenshot or find
 calls served 79 actions, and `macos_batch` was never called. Besides bugs 4 to 7:
 
-22. **A failed capture blocked every later `js` action.** "The last capture was not validated"
-    came back 6 times in those 16 episodes, for `pressKey("escape")` as much as for coordinates. Fixed on the same
-    branch: only coordinate input from the earlier image is refused (section 2).
-23. **`let app = …` in a second cell** threw "Identifier 'app' has already been declared" (3
-    times in the tool-call log). Fixed: top-level `let`, `const` and `class` are re-declarable (section 2).
+22. **A failed capture blocked every later `js` action.** "The last capture was not validated" came
+    back 6 times in those 16 episodes, for `pressKey("escape")` as much as for coordinates. Fixed on
+    the same branch: only coordinate input from the earlier image is refused (section 2).
+23. **`let app = …` in a second cell** threw "Identifier 'app' has already been declared" (3 times
+    in the tool-call log). Fixed: top-level `let`, `const` and `class` are re-declarable (section
+    2).
 24. **`macos_screenshot {app}` refused apps with two windows** (`window_required`, 5 to 7 times per
-    run, mostly after a dialog or panel opened). Fixed: it takes the focused, else main window and lists the
-    others (section 3).
-25. **`observation_incomplete` refused paired reads in most episodes** (8 in one of them): generic AX failures (`-25200`) of single
-    attributes in Preview, TextEdit, Safari, Notes, Xcode and Finder, and every tree cut by the
-    small `limit`/`depth` the model passed. Fixed: such failures count as absent attributes, and a
-    tree cut by limit or depth is returned (with an extra secure-field scan); a tree cut by time
-    still refuses (section 5).
-26. **`macos_batch` was never used.** The descriptions now say what it saves, and the skill shows
-    a click, type, Return batch (section 7). Whether models use it shows only in a rerun.
-27. **Not changed: `macos_screenshot` returns no observation ID.** The model observed with
-    `limit: 2…5` just to get an ID for a coordinate click; a screenshot ID would grow the
-    screenshot's text, which the perf gate keeps from growing. `macos_observe
-    {includeScreenshot: true}` returns both in one call, now also for truncated trees.
+    run, mostly after a dialog or panel opened). Fixed: it takes the focused, else main window and
+    lists the others (section 3).
+25. **`observation_incomplete` refused paired reads in most episodes** (8 in one of them): generic
+    AX failures (`-25200`) of single attributes in Preview, TextEdit, Safari, Notes, Xcode and
+    Finder, and every tree cut by the small `limit`/`depth` the model passed. Fixed: such failures
+    count as absent attributes, and a tree cut by limit or depth is returned (with an extra
+    secure-field scan); a tree cut by time still refuses (section 5).
+26. **`macos_batch` was never used.** The descriptions now say what it saves, and the skill shows a
+    click, type, Return batch (section 7). Whether models use it shows only in a rerun.
+27. **Not changed: `macos_screenshot` returns no observation ID.** The model observed with `limit:
+    2…5` just to get an ID for a coordinate click; a screenshot ID would grow the screenshot's text,
+    which the perf gate keeps from growing. `macos_observe {includeScreenshot: true}` returns both
+    in one call, now also for truncated trees.
+28. **A pending Automation prompt looked like any protected dialog.** In episode 92ee67c9 macOS
+    asked whether "macOS Computer Use Scripts" may control "System Events"; the script timed out
+    twice (10 s, 60 s) and actions were refused with `security_dialog_protected`. Fixed on the same
+    branch: such runs and refusals answer `automation_prompt_pending` naming the app, and the
+    menu-bar panel asks the user to answer the prompt (section 9). Still by design: every System
+    Settings sheet, including the Login Items file chooser the agent opened, counts as a permission
+    decision.
 
 ### Eval runner (`eval/`)
 

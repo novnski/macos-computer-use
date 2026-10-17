@@ -2,7 +2,7 @@
 
 The MacArena run of 2026-10-17 (docs/BENCHMARK-2026-10-17.md) lost most episodes to its 15-step
 limit. Across 16 valid episodes, 62 of 248 tool calls (25 %) failed and 122 observe, screenshot
-or find calls served 79 actions. This document covers the eight fixes that followed, in the order
+or find calls served 79 actions. This document covers the nine fixes that followed, in the order
 they were made: what can go wrong, what the server does now and how each is checked.
 
 ## Failure modes, written before implementation
@@ -142,6 +142,28 @@ so wording elsewhere in the same tools is shortened by at least as much.
   panel's drag-in remains the fallback. Not verified on macOS 15 from this Mac (this Mac must
   not show permission prompts); the orchestrator checks it in a guest.
 
+### 9. A pending Automation prompt for the Scripts helper
+
+The first script against an app makes macOS ask "“macOS Computer Use Scripts” wants access to
+control “System Events”" (UserNotificationCenter; episode 92ee67c9). Unanswered, the script
+waits until its timeout (`script_timeout`, outcome none) and every action whose point or target
+is the prompt is refused with the generic `security_dialog_protected`, so the agent spent its
+remaining steps. Failure modes:
+
+a. **Reading the prompt.** Only window owners (CGWindowList) and static text of protected
+   system UI are read, as `ScreenCaptureConsent.confirmationOnScreen()` does; nothing is
+   pressed, captured or activated, and the prompt is never answered.
+b. **Other languages.** The helper's name is not localized, so a window is matched by it; the
+   app's name is the other quoted name in the same text (typographic, straight, «», „“ or 「」
+   quotes). When none is found the code still applies, naming "an app".
+c. **Another dialog is the real cause.** A refusal for a different protected window keeps
+   `security_dialog_protected` and only mentions the prompt (`details.automationPrompt`).
+d. **A present user.** A run with `allowAutomationPrompt: true` still waits for the answer until
+   its timeout; only a run that reached nothing and ends with the prompt on screen becomes
+   `automation_prompt_pending`.
+e. **The panel line outlives the prompt.** The menu-bar panel's line is refreshed every 2 s
+   while a prompt shows and removed when it is gone.
+
 ## Behavior
 
 ### Action results (native/Successor.swift, native/Effects.swift)
@@ -253,6 +275,23 @@ turn, for steps known in advance"). The skill shows a click, type, Return batch.
 - "Turn On…" for Screen Recording also queries ScreenCaptureKit's shareable content after the
   request, so the worker is listed in Screen & System Audio Recording.
 
+### Automation prompt (native/AutomationPrompt.swift)
+
+- A script run that reached nothing (`script_timeout` or `automation_permission_required`,
+  outcome none) while a prompt naming the helper and its app is on screen fails with
+  `automation_prompt_pending`: "macOS is asking the user whether “macOS Computer Use Scripts”
+  may control “System Events”…", `details.automationPrompt` {helper, target, windowId, owner}
+  and `details.replaced` (the original code).
+- `security_dialog_protected` whose window or target is that prompt becomes
+  `automation_prompt_pending`; any other `security_dialog_protected` refusal names the prompt in
+  its message and `details.automationPrompt` while one is on screen.
+- `macos_blockers` (and `includeBlockers`) entries for the prompt carry `automationPrompt`
+  {helper, target}.
+- The menu-bar panel shows "Waiting for you: Answer the macOS prompt to let scripts control
+  System Events" and its header says "Waiting for you · answer the macOS prompt about System
+  Events" while the prompt shows (polled every 2 s; while a run with `allowAutomationPrompt`
+  waits, once a second). `macos_feedback.automationPrompts` lists the same.
+
 ## Verification
 
 Build and checks on macOS 27.0.1 (this session): `bun run build` and `bun run check` pass
@@ -270,6 +309,7 @@ are run centrally by the orchestrating session; the checks added for each item:
 | 6 | `bun e2e/lease-video.ts` | under `never`: `delivery: "foreground"` is refused with `foreground_blocked_by_policy` naming `delivery "background"`, and a background shortcut refusal names the policy; with `MACOS_COMPUTER_USE_E2E_FOREGROUND=1` under `always`: `delivery: "foreground"` runs as a lease (one activation, the key handled once, the user's app restored) |
 | 7 | `bun run check` | tool budget |
 | 8 | `bun e2e/permissions.ts` | the probe exits with `granted` or `denied`; with Screen Recording granted it says `granted` and nothing is pending |
+| 9 | `bun e2e/blockers.ts` | the protected stand-in worded like the prompt ("“macOS Computer Use Scripts” wants access to control “Blockers Fixture”"): its blocker entry names the app, a click over it and observing it fail with `automation_prompt_pending` (target, helper, the app in the message), `macos_feedback.automationPrompts` lists it, and the stand-in received no input |
 
 ### Not verified here
 
@@ -277,6 +317,9 @@ are run centrally by the orchestrating session; the checks added for each item:
   while the worker runs; this Mac must not show permission prompts. Check in a macOS 15 guest:
   turn the switch on with setup open (setup should reopen by itself and show Allowed), and with
   setup closed (a screenshot should answer `screen_recording_restart_required`, then work).
+- A real Automation prompt (and a script run ending as `automation_prompt_pending`) needs a
+  Mac whose Scripts helper has not been allowed for the app; this Mac must not prompt. The
+  blockers suite uses a protected stand-in with the prompt's wording.
 - The `-25200` tolerance was derived from the MacArena transcripts (Preview, TextEdit, Safari,
   Notes, Xcode, Finder); the fixture never fails reads that way, so only the MacArena rerun
   shows it.

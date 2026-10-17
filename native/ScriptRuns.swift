@@ -366,6 +366,23 @@ enum ScriptRuns {
     static func run(_ input: [String: Any], worker: Worker) throws -> [String: Any] {
         guard let identity = input["app"] as? String, !identity.isEmpty else { try fail("invalid_input", "Missing app") }
         let target = try Waits.onMain { ScriptTarget(try worker.resolve(identity)) }
+        do { return try execute(input, worker: worker, target: target) }
+        catch let failure as Failure { throw promptFailure(failure, target: target) ?? failure }
+    }
+    /// A run that reached nothing because macOS's Automation prompt for the helper is still on
+    /// screen: the specific code, naming the app (docs/features/tool-loop.md, section 9).
+    static func promptFailure(_ failure: Failure, target: ScriptTarget) -> Failure? {
+        guard ["script_timeout", "automation_permission_required"].contains(failure.code),
+              (failure.details?["outcome"] as? String ?? "none") == "none",
+              let prompt = AutomationPrompt.onScreen().first(where: { $0.target.map { target.names.contains($0.lowercased()) } ?? true }) else { return nil }
+        AutomationPrompt.note([prompt])
+        var details = failure.details ?? [:]
+        details["outcome"] = "none"
+        details["automationPrompt"] = prompt.json
+        details["replaced"] = failure.code
+        return Failure(code: "automation_prompt_pending", message: "\(prompt.message) Nothing reached \(target.name). Run the script again after the user allowed it.", details: details)
+    }
+    private static func execute(_ input: [String: Any], worker: Worker, target: ScriptTarget) throws -> [String: Any] {
         let request = try validate(input, target)
         let language = request.language, languageName = request.languageName, source = request.source
         let timeout = request.timeout, maxOutput = request.maxOutput, allowPrompt = request.allowPrompt
@@ -410,9 +427,16 @@ enum ScriptRuns {
         }
         let deadline = started.addingTimeInterval(Double(timeout) / 1000 + 5)
         var ended: Failure?
+        var promptCheck = Date().addingTimeInterval(1)
         while kill(pid, 0) == 0 || errno == EPERM {
             if Date() > deadline { ended = Failure(code: "script_timeout", message: "The script did not finish within \(timeout) ms; the Scripts helper was stopped."); break }
             if let failure = guardian.check() { ended = failure; break }
+            // While the helper may be waiting for the user's answer, the menu-bar panel asks for it.
+            if allowPrompt, Date() > promptCheck {
+                promptCheck = Date().addingTimeInterval(1)
+                let prompts = AutomationPrompt.onScreen()
+                if !prompts.isEmpty { AutomationPrompt.note(prompts) }
+            }
             usleep(25_000)
         }
         if let ended = ended {

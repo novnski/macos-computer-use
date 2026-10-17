@@ -156,6 +156,7 @@ continue from what is actually on screen.
 | `shortcut_not_found`, `shortcut_ambiguous` | No exact shortcut match | List shortcuts; use the exact name or id the user means |
 | `shortcut_timeout`, `script_timeout` | The run was stopped; outcome unknown (`none` if nothing reached the app) | Check the effect; never replay |
 | `script_target_refused`, `script_construct_refused`, `script_event_refused` | The script reached outside its app or used a refused command | Rewrite it against that app's own dictionary only |
+| `automation_prompt_pending` | macOS's Automation prompt for macOS Computer Use Scripts is on screen, unanswered | Ask the user to answer it, then run the script again; never act around it |
 | `automation_permission_required`, `automation_denied` | macOS has not allowed (or the user denied) the Scripts helper to control the app | Tell the user; use the GUI meanwhile |
 
 ## 6. Etiquette

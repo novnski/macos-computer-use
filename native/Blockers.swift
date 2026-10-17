@@ -307,6 +307,9 @@ extension Worker {
             let message = String(texts.joined(separator: "\n").prefix(600))
             var resolvedKind = kind
             if identity.bundleId == "com.apple.UserNotificationCenter", ProtectedSystemUI.permissionWording(displayTitle + "\n" + message) { resolvedKind = "system_permission" }
+            // macOS's Automation prompt for the Scripts helper (AutomationPrompt.swift).
+            let automation = protected && (displayTitle + message).contains(AutomationPrompt.helperName)
+                ? AutomationPrompt.target(in: [displayTitle, message]) : nil
             var (blocks, reason) = relation(window, displayTitle + "\n" + message)
             if !protected, reason == "covers_target_window" { blocks = false; reason = "occludes_target_window" }
             var info: [String: Any] = [
@@ -316,6 +319,9 @@ extension Worker {
                 "protected": protected, "reason": reason, "bounds": rectJSON(window.bounds), "layer": window.layer,
                 "readable": element != nil, "hasSecureField": summary.secure, "textTruncated": summary.truncated,
             ]
+            if protected, (displayTitle + message).contains(AutomationPrompt.helperName) {
+                info["automationPrompt"] = ["helper": AutomationPrompt.helperName, "target": automation.map { $0 as Any } ?? NSNull()] as [String: Any]
+            }
             if let element = element {
                 info["role"] = blockerText(element, kAXRoleAttribute); info["subrole"] = blockerText(element, kAXSubroleAttribute)
                 if let button = blockerElement(blockerRead(element, kAXDefaultButtonAttribute)) { info["defaultButton"] = String(blockerText(button, kAXTitleAttribute).prefix(80)) }
