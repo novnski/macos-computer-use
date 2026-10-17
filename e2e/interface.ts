@@ -273,6 +273,7 @@ type MenuRow = {
   enabled: boolean;
   sectionHeader?: boolean;
   subtitle?: string;
+  customView?: boolean;
   submenu?: MenuRow[];
 };
 async function feedback() {
@@ -360,11 +361,16 @@ try {
     const menu = (await feedback()).menu;
     records.menu = menu;
     const titles = menu.map((row) => row.title);
+    // Accessibility, VoiceOver and the keyboard press a view-based item without running its action,
+    // so the 6C header only shows the state and every command is a standard item.
     check(
-      "header row is the pause item, without a subtitle",
-      menu[0]?.title === "Pause computer use" &&
-        menu[0]?.subtitle === undefined,
-      menu[0],
+      "header row shows the state; Pause is a standard item below it",
+      menu[0]?.title === "Computer Use" &&
+        menu[0]?.customView === true &&
+        menu[1]?.title === "Pause computer use" &&
+        menu[1]?.subtitle === undefined &&
+        menu[1]?.customView === undefined,
+      menu.slice(0, 2),
     );
     check(
       "Agents section with the client's row",
@@ -394,7 +400,11 @@ try {
       "Apps…",
       "Permissions and setup…",
     ])
-      check(`menu has ${title}`, titles.includes(title), titles);
+      check(
+        `menu has ${title} as a standard item`,
+        menu.some((row) => row.title === title && row.customView === undefined),
+        titles,
+      );
   });
 
   await step(

@@ -78,8 +78,9 @@ while computer use is active or paused; Settings > General can keep it shown whi
 
 The menu (design 6C) is built only while it is open or read through `feedback`:
 
-- **Header**: "Computer Use", the live state, and a switch that pauses and resumes. Its menu item is
-  titled **Pause computer use** / **Resume computer use** for Accessibility and the suites.
+- **Header**: "Computer Use" and the live state, then **Pause computer use** / **Resume computer use**.
+  Every command is a standard menu item: Accessibility, VoiceOver and the keyboard press a view-based
+  item without running its action.
 - **Agents**: one row per running agent (session) with a round avatar in its cursor colour, the apps it
   uses and how long it has worked; under it, one row per app with its real icon and live action
   ("Typing… · 4 min"). Each app row's submenu has **Stop using <App>**. Rows are drawn as views because
@@ -91,8 +92,8 @@ The menu (design 6C) is built only while it is open or read through `feedback`:
   to refuse only those tasks' tab commands.
 - **Stopped by you** lists stopped apps while the affected tasks are still running.
 - **Stop all computer use** (⌃⌥⌘.) ends every task and stays paused until **Resume computer use**.
-- **Activity Timeline…**, **Settings…** (⌘,), **Apps…** (app rules), and the permission chips
-  (**Permissions and setup…**: Accessibility, Screen Recording and a connected browser).
+- **Activity Timeline…**, **Settings…** (⌘,), **Apps…** (app rules), and **Permissions and setup…**,
+  whose shield and tooltip show the Accessibility and Screen Recording grants read when the menu opens.
 - An app that quits leaves the list. While the menu is open one 1 Hz timer keeps durations live.
 
 `macos_feedback` (`feedback` on the native socket) returns `targets`, `stoppedTargets` and the live

@@ -71,9 +71,11 @@ and stopped when idle, no work while the menu is closed, and no new on-screen no
 21. **Animation cost.** The active pulse is one Core Animation layer on the status button, added
     when a task becomes active and removed when idle, paused, hidden or under Reduce Motion.
 22. **Accessibility and tests.** Item titles stay what suites and VoiceOver use: "Pause computer
-    use"/"Resume computer use" (the header row with the switch), "Stop all computer use", each
-    app's name with "Stop using <App>" in its submenu, "Stopped by you", "Activity Timeline…",
-    "Apps…". Custom rows draw their own highlight and answer Accessibility presses.
+    use"/"Resume computer use", "Stop all computer use", each app's name with "Stop using <App>"
+    in its submenu, "Stopped by you", "Activity Timeline…", "Apps…". Accessibility, VoiceOver and
+    the keyboard press a view-based menu item without running its action (the first central pass
+    found Pause pressed but not applied), so every command is a standard item: the 6C header row
+    only shows the state, and the app rows are views only to open their standard submenus.
 23. **Work while closed.** Nothing: rows are rebuilt on open from feedback state; while open one
     1 Hz timer in the common modes updates durations and activity.
 24. **Durations.** Measured from a session's first action in each app; cleared when its task ends.
@@ -195,8 +197,9 @@ minimize and restore themselves from a control file. It checks:
   frame;
 - the shadow after move, resize, cover, raise, minimize and restore;
 - Settings honored: shadow off, scale 1.5, client-and-app label; the menu-bar icon while idle;
-- the 6C menu titles (header pause item without a subtitle, Agents, the app row with Stop using, Stop
-  all, Activity Timeline…, Settings…, Apps…, Permissions and setup…);
+- the 6C menu titles (a state header, then Pause as a standard item without a subtitle, Agents, the
+  app row with Stop using, Stop all, and Activity Timeline…, Settings…, Apps…, Permissions and setup…
+  as standard items);
 - a blocked app and the finance category refused at once with `blocked_by_user`, app lists unchanged,
   nothing delivered, other apps working, and the app usable again once unblocked;
 - the Settings window opening behind on the requested page and closing; the Timeline overview count;
