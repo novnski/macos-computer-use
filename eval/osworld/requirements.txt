@@ -1,7 +1,7 @@
 # Host Python for MacArena's OSWorld-port graders (eval/osworld/harness.py). Only what the
 # imported upstream modules need; easyocr, librosa, pyacoustid, fastdtw, pydrive and dotenv are
 # stubbed by the harness (no OSWorld-port task's grader or setup uses them).
-# Install: uv venv eval/.venv-osworld --python 3.11 && uv pip install --python eval/.venv-osworld -r eval/osworld/requirements.txt
+# Install with `bun eval/runner.ts setup-osworld` (uv venv eval/.venv-osworld --python 3.11, then this file).
 beautifulsoup4==4.12.3
 borb==2.1.25
 cssselect==1.2.0

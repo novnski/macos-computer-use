@@ -652,13 +652,25 @@ Upstream runs them on the host against a Flask server it starts in the guest
 | No-agent checks | `run … --no-agent done` (or `fail`) ends every episode at once, no model and no spend: it checks a task's setup and grader in a real guest. |
 | Support list | `bun eval/runner.ts osworld-support` writes `artifacts/osworld-support-<stamp>/support.{json,md}`. |
 
-Install once (host): `uv venv eval/.venv-osworld --python 3.11 && uv pip install --python eval/.venv-osworld -r eval/osworld/requirements.txt`
-(about 670 MB; Playwright's driver only, no browser). Then, with the OSWorld base prepared (`prepare-base
---source osworld-src`) and the shared lock:
+Host setup, once per checkout that runs the runner: `bun eval/runner.ts setup-osworld`. It is
+idempotent and needs `git` and `uv` (`brew install uv`) and network access. It creates two
+gitignored paths, both relative to the checkout:
+
+- `eval/vendor/MacArena`: MacArena at the pinned commit `dcdc7d3` (`macarenaCommit` in
+  `eval/lib/osworld.ts`). It clones the repository, or moves a clean existing clone to that
+  commit; the other suites read the same clone. `run --suite osworld-port` refuses any other
+  commit, because the support list was checked against this one.
+- `eval/.venv-osworld`: Python 3.11 through uv, with only `eval/osworld/requirements.txt`
+  (about 670 MB; Playwright's driver only, no browser).
+
+It ends by importing upstream's code once and counting the tasks that resolve. From a fresh
+clone of the branch it took 37 s with uv's cache warm. Then, with the OSWorld base prepared
+(`prepare-base --source osworld-src`) and the shared lock:
 
 ```bash
 lock="$HOME/Library/Application Support/macos-computer-use/e2e-lock.sh"
 V=/Volumes/iulianT7/macos-computer-use/vms
+bun eval/runner.ts setup-osworld                                     # once per checkout
 bun eval/runner.ts osworld-support                                   # host only
 "$lock" bun eval/runner.ts run --suite osworld-port --vm-dir "$V" --approved --keep-clones \
   --max-usd 1 --no-agent done --tasks <id,...>                        # setup + grader, no model
