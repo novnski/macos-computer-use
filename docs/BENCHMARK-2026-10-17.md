@@ -123,6 +123,13 @@ Each entry says where it was seen, what happened and its status. Product bugs co
     `ControlPath=none` on every runner ssh). The sequential MacArena run had no lost connection.
 24. **The runner kept no guest server logs.** Fixed in `616e302`: `server-stderr.log` per episode.
 
+25. **Parallel clones shared a MAC address.** `utmctl clone` keeps the base's MAC, so two
+    runners' episode guests got the same DHCP address and reset each other's connections
+    (server-stderr.log: "Connection reset by peer"). MacArena's own provider gives each clone a
+    random MAC. Worked around by giving the second runner its own base (`osworld-mcu-base-2`,
+    built from a copy with a new MAC); status: open in the runner (clones should get a fresh MAC,
+    which needs a UTM AppleScript call since its container is not writable).
+
 ### Runs discarded
 
 - The first full MacArena run (11 episodes, 2 passed) was stopped: its base had an unanswered
@@ -133,3 +140,5 @@ Each entry says where it was seen, what happened and its status. Product bugs co
   showed that setup and grading stalled (bug 20). The base was rebuilt from a fully granted image
   and the suite restarted again.
 - The first parallel macOSWorld runs (12 episodes) were discarded for bug 23 and restarted.
+- The second parallel macOSWorld attempt (8 episodes) was discarded for bug 25; both halves were
+  restarted on separate bases.
