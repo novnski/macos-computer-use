@@ -40,6 +40,7 @@ import { registerStructuredActionTools } from "./structured-actions.js";
 import { registerSystemUITools } from "./system-ui.js";
 import { registerTeachTool } from "./teach.js";
 import { registerTopologyTools } from "./topology-tools.js";
+import { serverInstructions } from "./untrusted.js";
 import { registerWaitTool } from "./waits.js";
 import { registerWorkflowTool, WorkflowWorker } from "./workflows.js";
 
@@ -47,7 +48,11 @@ import { registerWorkflowTool, WorkflowWorker } from "./workflows.js";
 // (src/workflows.ts).
 const worker = new WorkflowWorker();
 const runtime = new CuaRepl(worker);
-const server = new McpServer({ name: "macos-computer-use", version: "0.1.0" });
+// The untrusted-data notice is sent once here and on a session's first app-string result.
+const server = new McpServer(
+  { name: "macos-computer-use", version: "0.1.0" },
+  { instructions: serverInstructions },
+);
 // Before any registration: results take the shape the client can use (structuredContent and
 // inline images per client), and tools outside MACOS_COMPUTER_USE_TOOL_PROFILE are removed.
 trackResultShape(server);
