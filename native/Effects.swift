@@ -72,6 +72,8 @@ final class EffectMonitor {
         self.observer = nil
     }
     var isValid: Bool { observer != nil }
+    /// When the last light check on this kept observer finished (failure mode 15i).
+    var lastActionEnd: Date?
     /// Forget what arrived so far: a kept observer (LightMonitors) counts per action.
     func reset() { counts.removeAll(); notified.removeAll(); lastAt = nil }
     deinit { stop() }
@@ -615,6 +617,15 @@ extension Worker {
         // The kept observer: drop what arrived before this action, then count what arrives during it.
         let monitor = LightMonitors.monitor(session: sessionID, pid: pid, bundle: state.bundle)
         for _ in 0..<32 where CFRunLoopRunInMode(.defaultMode, 0, true) == .handledSource {}
+        // A back-to-back batch step: let the previous step's late notifications arrive first (15 ms
+        // of quiet, at most 60 ms; failure mode 15i). Calls further apart never wait.
+        if let kept = monitor {
+            let deadline = Date().addingTimeInterval(0.06)
+            func quietSince() -> Date { max(kept.lastAt ?? .distantPast, kept.lastActionEnd ?? .distantPast) }
+            while Date().timeIntervalSince(quietSince()) < 0.015, Date() < deadline {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.005))
+            }
+        }
         monitor?.reset()
         var result = try act(input)
         // Deliver notifications that already arrived; never wait for more.
@@ -674,6 +685,7 @@ extension Worker {
             summary = "No change to the target, focus or windows (light check; effect: \"full\" compares the whole window)."
         }
         result["effect"] = ["kind": kind, "summary": summary.count > EffectNotifications.summaryLimit ? String(summary.prefix(EffectNotifications.summaryLimit - 1)) + "…" : summary]
+        monitor?.lastActionEnd = Date()
         return result
     }
 }

@@ -139,6 +139,12 @@ Claude's `app_batch` and OpenAI's `computer_call.actions[]` exist for the same r
     only); a hung app makes the first registration wait for the 0.5 s messaging timeout per
     notification, once per session instead of per action. The light path also checks that the
     process is alive with `kill(pid, 0)` instead of a Launch Services lookup.
+15i. (Central run on aa0efff) With batch steps back to back and no settle, a late `AXValueChanged`
+    from `set_value` on the name field reached the next step's light check (the No-op click),
+    which reported `changed`. Before a light action, the kept observer now lets the app go quiet:
+    15 ms since the previous light action on that app ended and since its last notification, at
+    most 60 ms; then it resets. Single tool calls are always further apart than that, so they do
+    not wait; only back-to-back batch steps after a change can.
 15g. (Found after merging trunk b9f36c2) `WorkflowWorker.request` overrode the request without
     the cancellation signal, so a cancelled batch kept running or started later again. The batch
     handler now also scopes its signal (`cancellationScope`), so every native request made for
