@@ -454,10 +454,13 @@ export async function runEpisode(options: {
                 0,
               ),
             images: content.filter((item) => item.type === "image").length,
+            // Every text item: a js cell's first item is only the "[untrusted data]" flag.
             error: isError
               ? content
-                  .find((item) => item.type === "text")
-                  ?.text?.slice(0, 300)
+                  .filter((item) => item.type === "text")
+                  .map((item) => item.text ?? "")
+                  .join("\n")
+                  .slice(0, 1000)
               : undefined,
           }),
         );

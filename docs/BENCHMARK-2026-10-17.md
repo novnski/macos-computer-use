@@ -92,7 +92,8 @@ Each entry says where it was seen, what happened and its status. Product bugs co
     copied everything. The MacArena base was checked (2,941 files, worker present). Status:
     open; staging should verify file counts.
 19. **The tool-call log keeps only the first text item of an error**, which was the
-    "[untrusted data]" flag; the model saw the full error. Status: open.
+    "[untrusted data]" flag; the model saw the full error. Fixed: the log keeps every text item
+    (up to 1,000 characters).
 
 20. **Task setup and grading stalled on permission prompts.** All 49 MacArena tasks script apps
     with AppleScript over SSH (`sshd-keygen-wrapper`), for 21 apps from Notes and Contacts to
@@ -172,6 +173,10 @@ Each entry says where it was seen, what happened and its status. Product bugs co
     called the hidden tool in 4 episodes, and a bullet-list task failed on it. Same root as 26.
     Status: sent to the fixer. Item 32 also failed with `textRoute: "keys"`, so it is not
     about the text route.
+37. **A task that logs the user out cannot run.** macOSWorld's "Log in to the system" setup
+    logs out, so no GUI session exists for the worker and the episode ends as infrastructure.
+    Screenshot agents type at the login window over VNC; this server works inside a user session
+    and does not drive the login window. Counted as a failure; not chased.
 
 ### Runs discarded
 
