@@ -1,6 +1,8 @@
 // One episode: task setup in the environment, the model ↔ MCP tool loop with step, tool-call,
 // wall-clock and cost limits, upstream-style binary grading, and per-episode artifacts.
+import { readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
+
 import { resolve } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import { Client } from "@modelcontextprotocol/client";
@@ -110,11 +112,21 @@ async function systemDialogs(probe: Client): Promise<string[]> {
  * Static operating prompt (no task text), so tools + system are one cacheable prefix across every
  * episode; the task is the first user message.
  */
+/**
+ * The product's own agent guide (skills/macos-computer-use/SKILL.md), as a Claude Code user with
+ * the skill installed would have it. Only the harness facts are added around it.
+ */
+const skillGuide = readFileSync(
+  resolve(import.meta.dir, "../../skills/macos-computer-use/SKILL.md"),
+  "utf8",
+).replace(/^---[\s\S]*?---\n/, "");
 export const systemPrompt = [
   "You operate a macOS virtual machine through the macos-computer-use tools. The user's first message is the task.",
-  "Observe the relevant app with macos_observe before acting and again after each action to verify it; element IDs come from the latest observation. Use macos_screenshot or includeScreenshot when the accessibility tree is not enough.",
-  "This machine is disposable: bringing apps to the front (macos_activate_app) is allowed. Some tasks are checked against the frontmost app, so leave the relevant app in front when you finish.",
+  "Only the machine's final state is graded; nobody reads your messages. Put every result where the task asks for it (into the app, document or file), and do nothing the task did not ask for.",
+  "This machine is disposable: bringing apps to the front is allowed. Some tasks are checked against the frontmost app, so leave the relevant app in front when you finish.",
   'When the task is complete, reply with a short final message starting with "DONE". If it cannot be done, reply starting with "FAIL" and say why. Do not ask questions; nobody will answer.',
+  "The tools' own usage guide follows.",
+  skillGuide,
 ].join("\n\n");
 
 /** MCP tools → API tool definitions; refuses names or schemas the API would reject. */
