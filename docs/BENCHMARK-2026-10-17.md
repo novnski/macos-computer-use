@@ -115,6 +115,14 @@ Each entry says where it was seen, what happened and its status. Product bugs co
     0.5 s and asks System Events only about the processes that present permission prompts; it
     answered an Automation prompt in under 2 s. Episodes that ended with a dialog are rerun.
 
+23. **SSH sessions went to the wrong guest.** The host's `~/.ssh/config` sets `ControlMaster
+    auto` for every host, keyed by user@host. Episode clones reuse addresses with new host keys,
+    so with two runners in parallel, sessions went to a stale master of a deleted guest or to the
+    other runner's guest, and the guest server exited when its stdin closed: 4 of 6 parallel
+    macOSWorld episodes lost their MCP connection. Fixed in `afb1e3c` (`ControlMaster=no`,
+    `ControlPath=none` on every runner ssh). The sequential MacArena run had no lost connection.
+24. **The runner kept no guest server logs.** Fixed in `616e302`: `server-stderr.log` per episode.
+
 ### Runs discarded
 
 - The first full MacArena run (11 episodes, 2 passed) was stopped: its base had an unanswered
@@ -124,3 +132,4 @@ Each entry says where it was seen, what happened and its status. Product bugs co
 - The second full run (16 episodes, 2 passed) was stopped when a grader's Automation prompt
   showed that setup and grading stalled (bug 20). The base was rebuilt from a fully granted image
   and the suite restarted again.
+- The first parallel macOSWorld runs (12 episodes) were discarded for bug 23 and restarted.
