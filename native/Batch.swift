@@ -202,7 +202,7 @@ extension Worker {
         if ["foreground", "leaseIdleMs", "leaseTimeoutMs"].contains(where: { step[$0] != nil }) {
             try invalid("foreground leases are not supported inside a batch (a lease waits for the user without holding the action lock); run this step as a single tool")
         }
-        let common: Set<String> = Self.batchActions.contains(type) ? ["delivery", "expect", "settleMs"] : []
+        let common: Set<String> = Self.batchActions.contains(type) ? ["delivery", "expect", "settleMs", "effect"] : []
         if let unknown = step.keys.first(where: { !allowed.contains($0) && !common.contains($0) }) { try invalid("\(unknown) is not an argument of \(type)") }
         func number(_ key: String, _ range: ClosedRange<Double>) throws -> Double? {
             guard let value = step[key], !(value is NSNull) else { return nil }
@@ -229,6 +229,8 @@ extension Worker {
         let focused = step["target"] as? String == "focused"
         step["delivery"] = delivery
         if step["settleMs"] == nil, let settle = defaults["settleMs"] { step["settleMs"] = settle }
+        if step["effect"] == nil, let effect = defaults["effect"] { step["effect"] = effect }
+        if let effect = step["effect"], effect as? String != "full" { try invalid("effect accepts only \"full\"") }
         _ = try number("settleMs", 0...5000)
         _ = try number("durationMs", 0...120000)
         let targets = ["elementId", "textId", "markId"].filter { step[$0] != nil }.count + (step["x"] != nil || step["y"] != nil ? 1 : 0) + (focused ? 1 : 0)

@@ -47,7 +47,7 @@ export const textOptions = {
 export const textOptionsSchema = z.object(textOptions);
 
 export const textIdDescription =
-  "Line or word id from macos_read_text or macos_observe text 'ocr' with the same observationId; clicks its centre if the window geometry is unchanged.";
+  "Text id from macos_read_text or macos_observe text 'ocr' with the same observationId.";
 
 type Invoke = (
   method: string,

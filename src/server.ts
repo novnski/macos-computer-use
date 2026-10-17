@@ -26,7 +26,6 @@ import {
 } from "./ocr.js";
 import {
   imageFields,
-  imageOptionsSchema,
   pickImageOptions,
   presentImage,
   presentObservation,
@@ -41,6 +40,7 @@ import { registerStructuredActionTools } from "./structured-actions.js";
 import { registerSystemUITools } from "./system-ui.js";
 import { registerTeachTool } from "./teach.js";
 import { registerTopologyTools } from "./topology-tools.js";
+import { serverInstructions } from "./untrusted.js";
 import { registerWaitTool } from "./waits.js";
 import { registerWorkflowTool, WorkflowWorker } from "./workflows.js";
 
@@ -48,7 +48,11 @@ import { registerWorkflowTool, WorkflowWorker } from "./workflows.js";
 // (src/workflows.ts).
 const worker = new WorkflowWorker();
 const runtime = new CuaRepl(worker);
-const server = new McpServer({ name: "macos-computer-use", version: "0.1.0" });
+// The untrusted-data notice is sent once here and on a session's first app-string result.
+const server = new McpServer(
+  { name: "macos-computer-use", version: "0.1.0" },
+  { instructions: serverInstructions },
+);
 // Before any registration: results take the shape the client can use (structuredContent and
 // inline images per client), and tools outside MACOS_COMPUTER_USE_TOOL_PROFILE are removed.
 trackResultShape(server);
@@ -155,7 +159,7 @@ server.registerTool(
   {
     title: "Computer Use JavaScript",
     description:
-      'Control native apps and browsers through the persistent cua API. On the first invocation or after reset, call exactly one entry point: await cua.getState(); or let app = await cua.getApp("App name");. The result supplies documentation and initial UI state. Bindings persist across calls. Use nodeRepl.write(value) for text and await nodeRepl.emitImage(bytes) for images. Read fresh UI state after acting. Background mode keeps the real pointer and foreground app available to the user.',
+      'Control native apps and browsers through the persistent cua API. On the first invocation or after reset, call exactly one entry point: await cua.getState(); or let app = await cua.getApp("App name");. The result supplies documentation and initial UI state. Bindings persist across calls. Use nodeRepl.write(value) for text and await nodeRepl.emitImage(bytes) for images. Read fresh UI state after acting. Background mode keeps the real pointer and foreground app available to the user. cua also reaches every capability the server does not publish as a tool.',
     inputSchema: z.object({
       code: z.string(),
       timeout_ms: z.number().int().positive().optional(),
@@ -268,18 +272,38 @@ server.registerTool(
           "Include the app's menu bar; omitted by default to keep unrelated menu content out.",
         ),
       includeScreenshot: z.boolean().default(false),
-      image: imageOptionsSchema.optional(),
+      // Compact: the worker checks image options before capturing (invalid_input).
+      image: z
+        .looseObject({})
+        .optional()
+        .describe(
+          "Size of the included screenshot, as macos_screenshot: maxLongEdge, maxPixels, scale, format png|jpeg, quality.",
+        ),
       includeBlockers: z.boolean().default(false),
       windowId: z.number().int().positive().optional(),
       text: z.enum(["none", "ocr"]).default("none"),
-      ocr: textOptionsSchema.optional(),
-      marks: marksOptionsSchema.optional(),
+      // Compact: the handler parses these with textOptionsSchema (macos_read_text's options).
+      ocr: z
+        .looseObject({})
+        .optional()
+        .describe(
+          "macos_read_text options: level fast|accurate, languages, languageCorrection, minConfidence, region, includeWords, structure, maxLines, maxChars, minTextHeight, timeoutMs.",
+        ),
+      // Compact: the handler parses these with marksOptionsSchema.
+      marks: z
+        .union([z.boolean(), z.looseObject({})])
+        .optional()
+        .describe(
+          "Set-of-marks for apps with little accessibility: numbered AX, OCR and shape boxes on the window image; macos_click takes markId. true or {maxMarks, minSize, sources, annotate, level, timeoutMs}.",
+        ),
     }),
     outputSchema,
     annotations: readOnly,
   },
   async (args) => {
-    const { text, ocr, format, filter, marks, ...observe } = args;
+    const { text, ocr, format, filter, marks: rawMarks, ...observe } = args;
+    const marks =
+      rawMarks === undefined ? undefined : marksOptionsSchema.parse(rawMarks);
     const withMarks = marks !== undefined && marks !== false;
     const result = await invoke(
       withMarks
@@ -360,22 +384,22 @@ const delivery = z
   .enum(["background", "foreground"])
   .default("background")
   .describe(
-    "background: input to the app's process without raising it or moving the pointer. foreground needs macos_activate_app first.",
+    "background: no raise, pointer untouched; foreground needs macos_activate_app.",
   );
 // Coordinate pointer overrides; auto picks per app type (docs/features/chromium-input.md).
 const pointerRoute = z
   .enum(["auto", "pid", "skylight", "skylight_primer"])
   .default("auto")
-  .describe("Diagnostic override of the coordinate pointer route; keep auto.");
+  .describe("Diagnostic; keep auto.");
 const backgroundModifier = z
   .enum(["auto", "command", "none"])
   .default("auto")
-  .describe("Whether a background coordinate click carries ⌘; keep auto.");
+  .describe("Whether a background click carries ⌘; keep auto.");
 server.registerTool(
   "macos_click",
   {
     title: "Click observed control",
-    description: `Click an element (AXPress), recognized text (textId), a mark (markId) or screen-point x/y. ${actionDescription}`,
+    description: `Click an element (AXPress), text (textId), mark (markId) or screen point x/y. ${actionDescription}`,
     inputSchema: z
       .object({
         observationId,

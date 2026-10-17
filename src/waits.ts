@@ -111,7 +111,11 @@ export const waitCondition = z.discriminatedUnion("kind", [
   }),
   z.object({
     kind: z.literal("focusChanged"),
-    match: match.optional().describe("Optional filter for the new focus."),
+    // Same fields as element.match; the worker validates them (invalid_condition).
+    match: z
+      .looseObject({})
+      .optional()
+      .describe("Filter for the new focus, with element.match's fields."),
   }),
   z.object({
     kind: z.literal("app"),

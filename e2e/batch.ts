@@ -873,6 +873,25 @@ try {
         "no_visible_change",
         JSON.stringify(quiet.data.effect),
       );
+      // Compact by default: kind and a one-line summary; details only with effect: "full".
+      for (const effect of [changed.data.effect, quiet.data.effect]) {
+        assert.deepEqual(Object.keys(effect).sort(), ["kind", "summary"]);
+        assert.ok(
+          effect.summary.length <= 160 && !effect.summary.includes("\n"),
+        );
+      }
+      observation = await observe();
+      const full = await call("macos_click", {
+        observationId: observation.observationId,
+        elementId: element(observation, "AXButton", "Increment").elementId,
+        effect: "full",
+      });
+      ok(full, "full effect");
+      assert.equal(full.data.effect.kind, "changed");
+      assert.ok(
+        full.data.effect.details?.changes?.values?.length,
+        JSON.stringify(full.data.effect),
+      );
       // A canvas click changes pixels that accessibility cannot see: unknown, never "no change".
       const beforeCanvas = await observe();
       // The canvas (no accessibility element) sits between the slider and the scroll area.
@@ -900,6 +919,7 @@ try {
       );
       return {
         changed: changed.data.effect,
+        full: full.data.effect,
         noVisibleChange: quiet.data.effect,
         unknown: opaque.data.effect,
         canvasDots: after.canvasDots,

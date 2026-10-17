@@ -12,9 +12,7 @@ export const summaryInput = {
     .string()
     .max(200)
     .optional()
-    .describe(
-      'User-facing line for the activity timeline, e.g. "Sends the reply". No secrets.',
-    ),
+    .describe("One line for the user's activity timeline; no secrets."),
 };
 export type SummaryOption = { summary?: string };
 /** The summary of cua options, when the caller supplied one. */

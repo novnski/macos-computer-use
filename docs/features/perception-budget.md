@@ -157,9 +157,11 @@ before it acts. This feature bounds all three without weakening the paired-read 
     `macos-computer-use-gateway`) images are saved as files and the result carries the path,
     MIME type, byte size and pixel size instead. Clients that render images (Claude Code, Codex
     with structuredContent off) keep inline images.
-53. **The gateway hides the outer client.** Its servers see only the gateway's client name, so
-    the gateway gets a fixed choice: `structuredContent` kept (scripts can read it), images as
-    files. Setting either variable in the gateway's environment overrides it.
+53. **The gateway hides the outer client.** The gateway names each session's client
+    `<outer client> via macos-computer-use-gateway`, so the outer client decides: Codex behind
+    it is single-form, and images become files unless the outer client renders them (Claude
+    Code, Codex). An unknown outer client (Executor's) keeps both forms and gets files. Setting
+    either variable in the gateway's environment overrides it.
 54. **Image files leak or pile up.** Files live in a per-session directory under the gateway
     directory (mode 0700, files 0600, created exclusively). They are removed when the session's
     server exits, files older than 30 minutes are removed on each write, and directories of
@@ -170,9 +172,37 @@ before it acts. This feature bounds all three without weakening the paired-read 
     plainly and the agent captures again.
 57. **Unknown values** of either variable stop the server.
 
+### Lean default profile and the tool budget (written before making `core` the default)
+
+58. **The catalog grows with every feature.** After the wave-1 and wave-2 merges `tools/list` was
+    40 tools and 151 KB (~37.8k tokens), and a three-click agent task cost twice as much. The
+    default profile becomes `core`: the tools an agent needs on every task, with everything
+    else reachable through `js` (the `cua` API) or `MACOS_COMPUTER_USE_TOOL_PROFILE=full`.
+59. **A tool missing from the default is called.** The SDK answers with its unknown-tool error;
+    the `core` description of `js` says that `cua` reaches every other capability, and
+    `full` restores the whole catalog.
+60. **Suites and scripts that exercise every tool break.** The shared test harness
+    (`e2e/test-worker.ts`) sets `full` unless a profile is given, so suites keep their coverage,
+    and benchmarks or agent smoke runs measure the default by passing `core` explicitly.
+61. **A shared fragment silently multiplies.** The `expect` option embedded the whole
+    `macos_wait` condition union in every action tool and six times in `macos_batch`. Shared
+    fragments are written once and kept small; `expect.wait` is typed by its `kind` and checked
+    in full by the worker, which refuses an invalid condition with `invalid_expectation` before
+    anything is sent.
+62. **Shorter text loses safety guidance.** Keep "dispatched, not verified", "never replay",
+    the foreground policy and secure-field rules; the budget check does not judge wording, the
+    E2E description checks do.
+63. **The budget regresses unnoticed.** `bun run check` runs `scripts/check-tool-budget.ts`: it
+    starts the server from source, lists tools for every profile, and fails when a profile or a
+    single tool exceeds its cap, printing the largest tools. It never starts the native worker,
+    so it needs no lock and no permissions.
+64. **The check measures something clients do not see.** It counts the whole `tools/list` JSON
+    (what eval-bench reports) and, separately, the model-facing part (name, description, input
+    schema); the caps apply to the wire size, which is the larger.
+
 ### Measurement
 
-58. **Numbers without a baseline.** The E2E suite measures the same steps against an optional
+65. **Numbers without a baseline.** The E2E suite measures the same steps against an optional
     baseline build and against the current build, and records content bytes,
     `structuredContent` bytes, image bytes, image pixels, estimated tokens and wall time per call.
 
@@ -265,20 +295,77 @@ value or description) as case-insensitive substrings, optionally `interactive`. 
 `total`, `searched`, `truncated` and up to `limit` matches with the window or sheet they
 are in, plus the new `observationId` for the next action.
 
-## Tool profiles
+## Tool profiles and the tool budget
 
 `MACOS_COMPUTER_USE_TOOL_PROFILE` is read at server start:
 
-| Profile | Tools |
-| --- | --- |
-| `full` (default) | All 32 |
-| `core` | `turn_ended`, `macos_list_apps`, `macos_start_app`, `macos_observe`, `macos_find`, `macos_screenshot`, `macos_zoom`, `macos_click`, `macos_set_value`, `macos_type_text`, `macos_press_key`, `macos_scroll`, `macos_drag`, `macos_menu`, `macos_wait` |
-| `js-only` | `js`, `js_reset`, `turn_ended` |
+| Profile | Tools | `tools/list` |
+| --- | --- | --- |
+| `core` (default) | `js`, `js_reset`, `turn_ended`, `macos_list_apps`, `macos_start_app`, `macos_observe`, `macos_find`, `macos_screenshot`, `macos_zoom`, `macos_click`, `macos_type_text`, `macos_press_key`, `macos_scroll`, `macos_drag`, `macos_menu`, `macos_wait`, `macos_batch` | 17 tools, 42.9 KB (~10.7k tokens) |
+| `full` | every tool | 40 tools, 88.1 KB |
+| `js-only` | `js`, `js_reset`, `turn_ended` | 1.8 KB |
 
-The gateway starts servers with its own environment, so set the profile where the gateway
-starts. The longest descriptions (`macos_wait`, `macos_observe`, `macos_click`,
-`macos_read_text`, and the foreground-lease option repeated in five action tools) are
-shorter, and `observationId` is checked by length instead of a 250-character UUID pattern.
+Everything outside `core` stays reachable through `js` (the `cua` API), whose description says
+so, or through `full`. `macos_set_value` is left out because `macos_type_text` covers it
+(`mode: "replace"`, `textRoute: "value"`). The E2E harness (`e2e/test-worker.ts`) selects `full`
+unless a run names a profile, so suites keep exercising every tool; benchmarks and agent smoke
+runs pass `core` to measure what agents get. The gateway starts servers with its own
+environment, so set the profile where the gateway starts.
+
+Shared schema fragments are written once and kept small, because every action tool repeats
+them. `expect` (on every action tool and every `macos_batch` step) is published as an object
+documented in one sentence; the worker checks it in full and refuses a bad one with
+`invalid_expectation` before anything is sent (native/Expectations.swift), so the detailed zod
+form, which embedded the whole `macos_wait` condition union (~3.9 KB per copy), is gone. The same
+applies to `macos_observe`'s `ocr` (parsed by the handler) and `image` options (checked by the
+worker) and to `macos_wait`'s `focusChanged.match`. Lease, settle, summary, focused-target,
+typing and drag-path descriptions are shorter, and every `observationId` is checked by length
+instead of a 250-character UUID pattern.
+
+`bun run check` runs `scripts/check-tool-budget.ts`, which starts the server from source for
+every profile (about a second, no native worker), lists its tools, and fails when the default
+or `core` exceeds 45,000 bytes of `tools/list` JSON, `full` 95,000 or `js-only` 2,500, when any
+tool exceeds 4,000 bytes (named caps: `macos_batch` 7,000, `macos_teach` 6,500, `macos_wait`
+5,000), or when a profile publishes other tools than it declares. `--report` lists every tool.
+
+Measured on 2026-10-17 with `bun e2e/bench.ts --repeat 5` (suites' `full` profile,
+`artifacts/bench-tool-budget-2026-10-16T23-17-04Z`) compared with eval-bench's run on the
+integration tree (`bench-eval-bench-on-integration-2026-10-16T22-39-01-103Z`): `tools/list`
+151,156 → 87,330 bytes (−42 %, ~37.8k → ~21.8k tokens); with `--env MACOS_COMPUTER_USE_TOOL_PROFILE=core`
+41,280 bytes (~10.3k tokens). Action replies are 20–41 % smaller (batch-effects' compact
+effects, merged here). `eval/agent-smoke.ts --cli claude,codex` with the default profile
+(`artifacts/agent-smoke-2026-10-16T23-47-55-638Z`): Claude passed the three-click task for
+$0.3265 (integration tree: $0.5874; cached input 362,727 → 194,251 tokens); Codex passed with
+303,583 input tokens (integration tree: 277,314; one run each, so the difference may be
+noise).
+
+| `tools/list` | Before (main 7f4529b) | Integration ac728f0+ | This branch |
+| --- | --- | --- | --- |
+| default | 30 tools, 58.4 KB | 40 tools, 151.1 KB | `core`: 17 tools, 42.9 KB |
+| `full` | — | 40 tools, 151.1 KB | 40 tools, 88.1 KB |
+| largest tool | `macos_wait` 5.2 KB | `macos_batch` 30.0 KB | `macos_batch` 6.2 KB |
+
+## Per-call overhead and the data notice (2026-10-17)
+
+The registration wrappers (result shaping, tool profile, consent context and data labels,
+progress) add about 7 µs per call: an in-process loop over a stub tool returning a 7 KB
+observation took 38.3 µs bare and 45.3 µs wrapped. They do not explain the slower observations
+the trunk speed gate measured (41 → 59 ms); that time is native. Each gated request evaluated
+consent twice (the gate and `authorize()` before dispatch), and each evaluation classified the
+app (its Info.plist, the browser extension) before returning `client_approved` for the
+default rules-off case; classification now runs only when app rules are on. The gate's main
+thread hop and the new observation fields (`axQuality`, web accessibility status, capture
+privacy check) remain; `axQuality` no longer repeats its fixed sentence for rich trees.
+
+The untrusted-data notice is one sentence (99 characters instead of 226), sent in the server's
+MCP `instructions` and on each session's first result with app strings instead of on every one:
+
+| Estimated tokens | Before | After |
+| --- | --- | --- |
+| One app result, Claude Code (compact text line) | 62 | 31 on the first result, then 0 |
+| One app result, structuredContent (Codex-style) | 61 | 29 on the first, then 0 |
+| A `js` cell after an app read | ~70 | 0 (once per session) |
+| Ten app results, Claude Code / whole-result Executor script | 620 / 1,230 | 31 / 59, plus 42 once in the instructions |
 
 ## What each client hands the model
 
@@ -302,7 +389,7 @@ The server therefore shapes results by the `clientInfo.name` of the MCP `initial
 | --- | --- | --- |
 | Codex (`codex-mcp-client`) | dropped: one copy, as `content` with its images | inline |
 | Claude Code (`claude-code`) and any other client | kept | inline |
-| This repository's gateway (`macos-computer-use-gateway`, Executor's route) | kept | saved as files |
+| Through this repository's gateway (`<outer> via macos-computer-use-gateway`) | as for the outer client | inline for Claude Code and Codex; saved as files for any other outer client (Executor) |
 
 `tools/list` comes after `initialize`, so once the client confirms initialization the server
 clears the registered tools' output schemas for a single-form client (the SDK reads them live;
@@ -318,9 +405,10 @@ gateway's environment for every Executor session:
 | `MACOS_COMPUTER_USE_STRUCTURED_CONTENT` | `auto`, `on` (both forms), `off` (content only, no output schemas) | `auto` |
 | `MACOS_COMPUTER_USE_IMAGE_OUTPUT` | `auto`, `inline`, `file` | `auto` |
 
-The gateway cannot see which client is behind it, so it gets a fixed choice: both forms (scripts
-can read `structuredContent`; return `data.content` or `data.structuredContent`, not `data`) and
-image files. An image file result replaces the image block with
+The gateway passes the outer client's name on, so a session behind it is shaped for that client.
+Executor's scripts get both forms (they can read `structuredContent`; return `data.content` or
+`data.structuredContent`, not `data`) and image files. An image file result replaces the image
+block with
 
 ```json
 {"imageFile":{"path":"<gateway dir>/images/<session>/image-….png","mimeType":"image/png","bytes":175445,"width":1078,"height":1066,"expiresInSeconds":1800}}

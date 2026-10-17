@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
@@ -166,6 +167,12 @@ function testGrantFlag(): string[] {
     ...(shortcuts ? ["--e2e-shortcuts-cli", shortcuts] : []),
   ];
 }
+/**
+ * MCP request cancellation for every native request made inside `run(signal, ...)`, through any
+ * wrapper chain of NativeWorker subclasses (consent, waits, workflow recording).
+ */
+export const cancellationScope = new AsyncLocalStorage<AbortSignal>();
+
 export class NativeError extends Error {
   constructor(
     public code: string,
@@ -483,8 +490,11 @@ export class NativeWorker {
   request(
     method: string,
     args: Record<string, unknown> = {},
-    signal?: AbortSignal,
+    explicitSignal?: AbortSignal,
   ): Promise<Record<string, unknown>> {
+    // A subclass override that forgets to forward the signal (WorkflowWorker did) must not lose
+    // cancellation: the caller's scope carries it too (cancellationScope).
+    const signal = explicitSignal ?? cancellationScope.getStore();
     const generation = this.generation;
     const onProgress = NativeWorker.progressMethods.has(method)
       ? this.progressSink?.()

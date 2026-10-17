@@ -38,7 +38,7 @@ export const markIdSchema = z
     z.number().int().min(1).max(9999),
   ])
   .describe(
-    'Mark id ("m3", or 3 for image badge 3) from macos_observe with marks and the same observationId; clicks its element or centre if the window is unchanged.',
+    'Mark id ("m3" or 3) from macos_observe marks with the same observationId.',
   );
 
 export type Mark = {
