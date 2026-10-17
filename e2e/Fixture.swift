@@ -206,7 +206,13 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
                             self.animationFrame += 1; self.status.stringValue = "Frame: \(self.animationFrame)"
                             NSAccessibility.post(element: self.status, notification: .valueChanged)
                         }
-                    } else { status.stringValue = "Clicks: \(clicks)" }
+                    } else if parts.dropFirst().first == "title" {
+                        // A change that moves no pixels of status text: the window title (structure).
+                        animation = Timer.scheduledTimer(withTimeInterval: 0.01, repeats: true) { [weak self] _ in
+                            guard let self = self else { return }
+                            self.animationFrame += 1; self.window.title = "macOS Computer Use MCP E2E \(self.animationFrame)"
+                        }
+                    } else { status.stringValue = "Clicks: \(clicks)"; window.title = "macOS Computer Use MCP E2E" }
                 case "secondwindow":
                     if secondaryWindow == nil {
                         let other = NSWindow(contentRect: NSRect(x: 900, y: 150, width: 380, height: 200), styleMask: [.titled, .closable], backing: .buffered, defer: false)

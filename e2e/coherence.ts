@@ -439,7 +439,28 @@ try {
     ),
   );
   state = (await call("macos_observe", { app })).data as unknown as State;
+  // Only a status text value changes (100 times a second): the pair is accepted on its layout,
+  // and the result names the element whose value moved (docs/features/tool-loop.md, section 11q).
   await command("animate on");
+  await until(fixtureState, (value) => value.animating);
+  const volatilePair = await call("macos_observe", {
+    app,
+    includeScreenshot: true,
+  });
+  const volatileCoherence = volatilePair.data.coherence as
+    | { mode?: string; volatile?: string[] }
+    | undefined;
+  assert.equal(volatileCoherence?.mode, "validated_layout");
+  assert.ok((volatileCoherence?.volatile ?? []).length >= 1);
+  assert.equal(
+    volatilePair.result.content.filter((item) => item.type === "image").length,
+    1,
+  );
+  await command("animate off");
+  await until(fixtureState, (value) => !value.animating);
+  // The window title changes as well: structure moved, so no pair is returned.
+  state = (await call("macos_observe", { app })).data as unknown as State;
+  await command("animate title");
   await until(fixtureState, (value) => value.animating);
   const oldObservation = state.observationId;
   const started = Date.now();

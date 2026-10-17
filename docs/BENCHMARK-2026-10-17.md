@@ -164,6 +164,11 @@ T15. **The core profile could not bring an app to the front** (macOSWorld batche
     its image returns the tree alone (sections 11n-11p). The stale IDs and Dock drags in batch 08
     were already covered (T7, section 11m).
 
+T16. **Round 2, batch 01** (same branch): an operator default `AutomationPrompt allow` for
+    unattended script runs (11r); paired reads accept changes in volatile values only, for apps
+    like Xcode that never stop updating status text (11q); the skill says a request that names
+    no app means the app in front, with the result in the app (11s).
+
 ### Eval runner (`eval/`)
 
 9. **Readiness checks called a tool the default profile hides** (`macos_permissions`). Fixed in

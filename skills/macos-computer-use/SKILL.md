@@ -18,6 +18,11 @@ launch and `macos_activate_app`). Everything else named below is reachable throu
 
 ## 1. Route the task before touching the UI
 
+When a request names no app ("make Tab indent by two spaces", "write one line of AppleScript"),
+the app in front is the context: `macos_list_apps` marks it `isFrontmost`. Do the work there, not
+in another app that could do it too. The result belongs in the app or document (the setting
+changed, the text in the editor), not only in your reply.
+
 Pick the first route that can do the job:
 
 1. **An API, CLI or dedicated MCP server** for the service (GitHub, Slack, calendar, a

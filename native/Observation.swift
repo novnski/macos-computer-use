@@ -15,14 +15,34 @@ final class UIChanges {
     private(set) var readFailureKinds: [String: Int] = [:]
     /// Generic failures (-25200) of single reads: counted as the attribute being absent.
     private(set) var toleratedKinds: [String: Int] = [:]
+    /// What notified during the read (bounded), to tell volatile values from real changes.
+    fileprivate(set) var events: [(name: String, element: AXUIElement)] = []
+    /// Roles whose values change on their own (status text, progress, busy and level indicators):
+    /// a paired read may differ in these values only (docs/features/tool-loop.md, section 11q).
+    static let volatileRoles: Set<String> = [kAXStaticTextRole, kAXProgressIndicatorRole, kAXBusyIndicatorRole, kAXLevelIndicatorRole,
+                                             kAXValueIndicatorRole, kAXRelevanceIndicatorRole]
+    private var dropped = false
+    /// One entry per element and notification name (bounded).
+    fileprivate func record(_ name: String, _ element: AXUIElement) {
+        guard !events.contains(where: { $0.name == name && CFEqual($0.element, element) }) else { return }
+        if events.count < 256 { events.append((name, element)) } else { dropped = true }
+    }
+    /// Every notification so far was a value change of an element with a volatile role.
+    var onlyVolatileValues: Bool {
+        !dropped && events.allSatisfy { event in
+            event.name == kAXValueChangedNotification && UIChanges.volatileRoles.contains(textAttribute(event.element, kAXRoleAttribute))
+        }
+    }
     var registrationCount: Int { registrations.count }
 
     init(pid: pid_t) throws {
         self.pid = pid
         var value: AXObserver?
-        let code = AXObserverCreate(pid, { _, _, _, context in
+        let code = AXObserverCreate(pid, { _, element, name, context in
             guard let context = context else { return }
-            Unmanaged<UIChanges>.fromOpaque(context).takeUnretainedValue().generation += 1
+            let changes = Unmanaged<UIChanges>.fromOpaque(context).takeUnretainedValue()
+            changes.generation += 1
+            changes.record(name as String, element)
         }, &value)
         guard code == .success, let value = value else {
             try fail("observation_monitor_unavailable", "Cannot monitor accessibility changes during capture (AX \(code.rawValue)); no paired observation was returned.")
@@ -134,6 +154,17 @@ extension Worker {
             func fingerprint(_ state: [String: Any]) throws -> Data {
                 try JSONSerialization.data(withJSONObject: ["app": state["app"] ?? [:], "elements": state["elements"] ?? [], "windows": state["windows"] ?? []], options: [.sortedKeys])
             }
+            /// The fingerprint without the values of volatile elements.
+            func layout(_ state: [String: Any]) throws -> Data {
+                var copy = state
+                copy["elements"] = (state["elements"] as? [[String: Any]] ?? []).map { row -> [String: Any] in
+                    guard UIChanges.volatileRoles.contains(row["role"] as? String ?? "") else { return row }
+                    var stable = row
+                    stable.removeValue(forKey: "value")
+                    return stable
+                }
+                return try fingerprint(copy)
+            }
             var attempts = 0
             var before: [String: Any], after: [String: Any], captured: CapturedFrame, beforeBytes: Data, afterBytes: Data
             repeat {
@@ -164,7 +195,12 @@ extension Worker {
                 guard attempts == 1, beforeBytes != afterBytes, changes.generation == 0, token == inputRead.token, Date() < deadline,
                       Array(Worker.stateDifference(before, after).keys) == ["elements"] else { break }
             } while true
-            guard changes.generation == 0, beforeBytes == afterBytes,
+            // Strict: no notification and identical reads. Otherwise only values of volatile
+            // elements may differ (status text, progress); everything that places pixels (windows,
+            // elements, titles, frames) must still match, and the user must not have typed.
+            let strict = changes.generation == 0 && beforeBytes == afterBytes
+            let volatile = !strict && changes.onlyVolatileValues && (try? layout(before)) == (try? layout(after)) && (try? layout(after)) != nil
+            guard strict || volatile,
                   let id = after["observationId"] as? String, let snapshot = snapshots[id],
                   snapshot.interventionToken == inputRead.token,
                   let currentWindows = after["windows"] as? [[String: Any]],
@@ -186,12 +222,21 @@ extension Worker {
                                         "capturedBounds": rectJSON(captured.bounds), "changes": Worker.stateDifference(before, after)])
             }
             let intervention = interventions.finish(inputRead, owner: sessionID, acknowledge: true)
-            guard intervention["available"] as? Bool == true, intervention["generation"] as? String == inputRead.token, changes.generation == 0 else {
+            guard intervention["available"] as? Bool == true, intervention["generation"] as? String == inputRead.token,
+                  changes.generation == 0 || volatile && changes.onlyVolatileValues else {
                 try fail("observation_changed", "Input or accessibility state changed while completing capture. Read fresh state before acting.")
             }
             var result = after
             result["intervention"] = intervention
             if attempts > 1 { result["captureAttempts"] = attempts }
+            // Which values changed during the capture: the image may show their earlier text.
+            var changedValues: [String] = []
+            if volatile {
+                let earlier = Dictionary((before["elements"] as? [[String: Any]] ?? []).compactMap { row in (row["elementId"] as? String).map { ($0, row["value"] as? String ?? "") } }) { first, _ in first }
+                for row in after["elements"] as? [[String: Any]] ?? [] {
+                    if let id = row["elementId"] as? String, earlier[id] != (row["value"] as? String ?? "") { changedValues.append(id) }
+                }
+            }
             if !changes.toleratedKinds.isEmpty { result["axReadFailures"] = changes.toleratedKinds }
             // The validated after-observation names every secure field in the image (capture-privacy.md, item 15).
             // A truncated tree may not reach every field, so the window is scanned as well and both
@@ -207,11 +252,12 @@ extension Worker {
             } else {
                 result["screenshot"] = try returnImage(redacted, options: imageOptions)
             }
-            result["coherence"] = ["mode": "validated_before_after", "windowId": selected,
+            result["coherence"] = ["mode": volatile ? "validated_layout" : "validated_before_after", "windowId": selected,
                 "stateHash": SHA256.hash(data: afterBytes).map { String(format: "%02x", $0) }.joined(),
                 "startedAt": ISO8601DateFormatter().string(from: started),
                 "finishedAt": ISO8601DateFormatter().string(from: Date()),
                 "notificationRegistrations": changes.registrationCount, "notificationsDuringCapture": changes.generation]
+            if volatile { result["coherence"] = (result["coherence"] as? [String: Any] ?? [:]).merging(["volatile": changedValues]) { _, new in new } }
             accepted = true
             return result
         }

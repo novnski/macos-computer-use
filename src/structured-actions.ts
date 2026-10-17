@@ -252,7 +252,8 @@ export function registerStructuredActionTools(
         language: z.enum(["applescript", "javascript"]).default("applescript"),
         timeoutMs: z.number().int().min(100).max(120000).optional(),
         maxOutputBytes: z.number().int().min(1024).max(1048576).optional(),
-        allowAutomationPrompt: z.boolean().default(false),
+        // Unset: the operator's AutomationPrompt default (docs/features/tool-loop.md, 11r).
+        allowAutomationPrompt: z.boolean().optional(),
         ...summaryInput,
       }),
       outputSchema,

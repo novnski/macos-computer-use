@@ -360,7 +360,7 @@ enum ScriptRuns {
         let maxOutput = try StructuredActions.milliseconds(input, "maxOutputBytes", default: 65536, range: 1024...1_048_576)
         try ScriptCheck.check(language, source, target)
         return Request(language: language, languageName: languageName, source: source, timeout: timeout, maxOutput: maxOutput,
-                       allowPrompt: input["allowAutomationPrompt"] as? Bool == true)
+                       allowPrompt: input["allowAutomationPrompt"] as? Bool ?? AutomationPromptDefault.allows)
     }
 
     static func run(_ input: [String: Any], worker: Worker) throws -> [String: Any] {

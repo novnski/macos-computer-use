@@ -1249,7 +1249,8 @@ final class Worker {
             if input["foregroundPolicyAdded"] == nil {
                 var plain = input
                 plain["foregroundPolicyAdded"] = true
-                return try handle(plain).merging(["foregroundPolicy": ForegroundPolicy.shared.json]) { current, _ in current }
+                return try handle(plain).merging(["foregroundPolicy": ForegroundPolicy.shared.json,
+                                                  "automationPrompt": AutomationPromptDefault.allows ? "allow" : "never"]) { current, _ in current }
             }
             let cursor = CGEvent(source: nil)?.location ?? .zero
             // A plain read never touches ScreenCaptureKit; recheckScreenCapture asks it once, bounded.

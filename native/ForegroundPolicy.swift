@@ -168,3 +168,17 @@ final class ForegroundPolicy: NSObject, NSMenuDelegate {
         }
     }
 }
+
+/// The operator's default for scripts' Automation prompts (docs/features/tool-loop.md, section 11r):
+/// `defaults write <worker bundle ID> AutomationPrompt allow` makes a script run that does not pass
+/// `allowAutomationPrompt` ask macOS for permission (an unattended guest whose helper answers the
+/// prompt). Unset, a run never asks unless it passes `allowAutomationPrompt: true`. Like the
+/// foreground policy, only the persistent domain counts, so launch arguments cannot set it and no
+/// worker method changes it.
+enum AutomationPromptDefault {
+    static let key = "AutomationPrompt"
+    static var allows: Bool {
+        let domain = Bundle.main.bundleIdentifier ?? "dev.novnski.macos-computer-use.worker"
+        return UserDefaults.standard.persistentDomain(forName: domain)?[key] as? String == "allow"
+    }
+}

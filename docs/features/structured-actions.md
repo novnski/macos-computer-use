@@ -208,6 +208,11 @@ consent targets and their sentinels were removed. Everything else below stands.
   maxOutputBytes?, allowAutomationPrompt?, summary?}` → `{status, app, language, result: {value,
   text, truncated}, logs?, events: {delivered, refused, addressTypes}, automation: {status,
   prompted}, runner: {bundleId, path, pid, grants}, elapsedMs}`.
+- `allowAutomationPrompt` left out uses the operator's default: `defaults write <worker bundle ID>
+  AutomationPrompt allow` makes such runs ask macOS (for unattended machines whose own helper
+  answers the prompt); unset, they never ask. `macos_permissions.automationPrompt` reports
+  `allow` or `never`. Only the worker's persistent defaults count (launch arguments cannot set
+  it) and no method changes it ([tool loop](tool-loop.md), section 11r).
 - `js`: `cua.shortcuts.list()`, `cua.shortcuts.run(name, options)`, `cua.shortcuts.appActions(app?)`,
   `cua.runScript(app, source, options)`.
 - Native methods: `shortcuts`, `app_actions`, `structured_cancel` (ungated reads and the side

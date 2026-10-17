@@ -272,6 +272,24 @@ p. **A paired image that could not be validated cost the whole observation** (ce
    `observation_incomplete` now returns a plain observation with `screenshotSkipped` {code,
    message} and a text line saying there is no image. `cua.getScreenshot()` still throws, since
    it promises an image.
+q. **A UI that never stops changing failed every paired read** (round 2, Xcode 3c1ab04a: five
+   `getScreenshot()` calls in a row answered `observation_changed`, "Something keeps changing").
+   A paired read whose two reads differ only in the values of status text and indicators
+   (`AXStaticText`, progress, busy, level, value and relevance indicators), whose notifications
+   were all value changes of such elements, and with the same windows, elements, titles and
+   frames and no user input, is now accepted: `coherence.mode` is `validated_layout` and
+   `coherence.volatile` lists the elements whose value changed, so the image may show their
+   earlier text. Any structural change (a window, an element, a title, a frame) still refuses.
+   `cua`'s screenshot-staleness check before coordinate input stays strict.
+r. **Unattended runs could not script apps** (round 2, Finder 1020ae86): a script against an app
+   it had not yet been allowed to control answered `automation_permission_required` ("ask the
+   user"), with nobody there; round 1's runs had asked and the guest's helper answered. An
+   operator default now exists: `defaults write <worker bundle ID> AutomationPrompt allow` makes
+   runs that do not pass `allowAutomationPrompt` ask macOS. Unset, nothing asks unless the call
+   says so. Read only from the worker's persistent defaults, like the foreground policy.
+s. **A request that names no app went to the wrong app** (75ae61f4 set VS Code's indentation
+   while Script Editor was in front; 86b5d27f wrote the AppleScript only in the reply). The skill
+   now says the app in front is the context, and results go into the app, not only the reply.
 
 
 ## Behavior
@@ -440,6 +458,8 @@ are run centrally by the orchestrating session; the checks added for each item:
 | 11m | `bun e2e/batch.ts` | the coordinate click after "Grow window" is refused with a message saying the window moved, resized or opened |
 | 11n | `bun e2e/perception.ts` | the core profile publishes exactly its declared tools (now with `macos_activate_app`); `bun run check` keeps the budget |
 | 11p | `bun e2e/coherence.ts` | while the fixture animates, `macos_observe {includeScreenshot: true}` answers with `screenshotSkipped.code` `observation_changed` and no image (it used to fail) |
+| 11q | `bun e2e/coherence.ts` | a status label changing 100 times a second: the paired read returns one image with `coherence.mode` `validated_layout` and the label in `coherence.volatile`; with the window title changing too, the read still refuses (tree alone) |
+| 11r | `bun e2e/permissions.ts` | `macos_permissions.automationPrompt` is `never` unset and `allow` after `defaults write <test worker ID> AutomationPrompt allow` (removed again; no script runs, nothing prompts) |
 
 ### Not verified here
 
