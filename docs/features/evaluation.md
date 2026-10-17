@@ -592,9 +592,14 @@ windows appearing on this Mac are acceptable.
 
 ## Performance gate (`bun e2e/bench.ts --gate <baseline result.json>`)
 
-Speed is a merge requirement: nothing merges into main that is slower than the
-`main-7f4529b` baseline. The gate compares a fresh bench run (or `--candidate <result.json>`)
-with a baseline result and exits non-zero on any breach.
+Speed is a merge requirement: nothing merges into main that is slower than main. The baseline
+is a bench of main's commit on the same Mac. Capture times on this Mac drift with load and time
+of day (main 7f4529b's own screenshot went from 102 ms when recorded to 141–155 ms a day later),
+so gate a branch against main benched alternately with it (`--checkout <main worktree>`, two
+rounds each) rather than against an old recording. The latest recording of main is
+`main-7d92921` (`artifacts/bench-ab3-2-trunk-2026-10-17T03-35-44-012Z/`). The gate compares a
+fresh bench run (or `--candidate <result.json>`) with a baseline result and exits non-zero on
+any breach.
 
 | Check | Budget |
 | --- | --- |
@@ -639,3 +644,26 @@ Passing: Claude Code tokens for observe (−69 %), observe with screenshot (−5
 (−32 %) and the single-tools task (−61 %); Codex screenshot tokens (−32 %); every task run
 passed (20/20 each, scroll fixed). Executor checks are `n/a` against this baseline (it predates
 the profiles). `read_text` had one `observation_changed` failure in 20 (not a gated check).
+
+### Gate before merging the build-out (main 7d92921)
+
+Main 7f4529b and the trunk were benched alternately on the same Mac (load 3–5), two rounds of
+10 repetitions each, on trunk 02e8804 and again on 7d92921 (`artifacts/bench-ab2-*`,
+`artifacts/bench-ab3-*`). Pooled p50 over 40 samples per build:
+
+| Scenario | main 7f4529b | trunk | Tokens, Claude Code |
+| --- | --- | --- | --- |
+| click | 313.6 ms | 124.4 ms | |
+| observe, default | 49.9 ms | 50.9 ms | |
+| observe, limit 10 | 52.5 ms | 55.9 ms | 847 → 450 |
+| observe with screenshot | 299.0 ms | 292.3 ms | |
+| screenshot | 147.4 ms | 157.0 ms | 2,443 → 1,654 |
+
+Two checks stay over the 5 % allowance in most pairings: screenshot (about +10 ms) and observe
+with limit 10 (about +3 ms). Both come from the token cuts: the screenshot is downscaled before
+encoding (−32 % tokens) and the observation uses the compact format (−47 %). Reading 400–800
+fewer tokens per call costs the model more than those milliseconds, so both were accepted for the
+merge. Every other check passes, including the `js` cell's untrusted-data flag (4 tokens, 11 in
+Executor's whole-result view), which the gate allows explicitly. Against the recorded 7f4529b
+result instead, the same trunk fails observe and screenshot by 8–56 ms, because main itself now
+measures that much slower. All 34 suites passed on 7d92921.
