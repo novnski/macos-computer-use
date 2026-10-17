@@ -46,6 +46,14 @@ app with its MCP runtime inside, shipped as a DMG, a Homebrew cask and an npm pa
 [distribution](docs/features/distribution.md). Until a notarized release exists, install from
 source as above.
 
+## Settings
+
+**Settings…** (⌘,) in the menu-bar menu: launch at login, the menu-bar icon, sounds, how the agent
+cursor looks (size, colour, label, motion) and the soft shadow around the window an agent uses,
+blocked apps and websites (refused at once, never with a prompt), activity history and app rules.
+Start-of-task notices are off by default; the menu-bar menu lists every working agent with the app it
+uses, Stop for each app, Stop all (⌃⌥⌘.) and Pause. See [interface](docs/features/interface.md).
+
 ## Command line, doctor and installers
 
 `dist/cli.js` is the `mcu` command (`package.json` `bin`). Put it on your PATH with

@@ -121,3 +121,92 @@ and stopped when idle, no work while the menu is closed, and no new on-screen no
 37. **Older systems.** `actool` compiles `AppIcon.icon` into `Assets.car` and an `.icns`; macOS
     14/15 use the drawn fallback. When `actool` is unavailable (Command Line Tools only), the build
     falls back to the drawn `.icns` alone and says so.
+
+## Behavior
+
+### Settings (3C)
+
+**Settings…** (⌘,) in the menu-bar menu opens five pages under a segmented control:
+
+- **General**: open at login (`SMAppService`, showing its real status), the menu-bar icon (while agents
+  work, or always), the Stop shortcut, the one Notifications row (off by default, four positions),
+  sounds (off by default; sound and events), bringing apps to the front (the existing foreground
+  policy) and the live Accessibility and Screen Recording status with **Open Setup…**.
+- **Appearance**: a preview stage, cursor size (0.75–1.75), colour (from the wallpaper, accent, per
+  session), label (client, client and app, none), thinking animation, click ripples and the window
+  shadow.
+- **Blocked**: apps (drop, choose, suggestions), the password-manager, finance and developer-tool
+  categories, and websites (`example.com`, `*.example.com`, `example.com/path`).
+- **Activity**: this week's actions, sessions, refusals and storage, retention (1 day to 1 year),
+  thumbnails, keep-display-on, **Open Timeline…**, **Export…** and **Clear…**.
+- **Advanced**: version, the doctor command, the activity folder, app rules (**Apps…**) and **Reset All
+  Settings…** (the activity history is kept).
+
+Interface settings live under `InterfaceSettings` in the worker's defaults domain
+(`dev.novnski.macos-computer-use.worker`, `.e2e` for test workers); notices, retention, thumbnails and
+display-awake stay in the activity `settings.json`; the foreground policy keeps its own keys.
+`feedback.settings` reports them. "Activity Options" moved from the menu into Settings.
+
+### Block lists
+
+A blocked app (bundle ID, else executable path) or a blocked category is refused at the consent
+authorization point, before dispatch, for observation, capture and action alike:
+`consent_denied` with `details.reason` `blocked_by_user` and a message that only the user can change it.
+App rules (consent) can stay off. Websites are enforced by the extension (`extension/site-policy.ts`):
+commands for a tab that shows or is loading a matching URL, attaching to it, and opening or navigating
+to one fail with `site_blocked_by_user`. Extensions older than protocol 3 are refused while any site is
+blocked (`extension_update_required`). A native screenshot of a browser window cannot know the tab's URL
+and is refused only when the browser app itself is blocked.
+
+### Cursor (5B) and window shadow
+
+The cursor is a dart tinted with the session colour, a white rim and a dark hairline, with the client's
+name in a glass capsule (`NSGlassEffectView` on macOS 26+, a popover material on 14/15). Thinking (bob
+and breathing), press and ripple are layer animations. `feedback.cursors[].scale` reports the size.
+
+The window shadow is a soft shadow in the session colour around the window the session works in, drawn
+by a click-through panel ordered directly below that window (`feedback.cursors[].shadow`: `visible`,
+`targetWindowId`, `targetBounds`, `directlyBelowTarget`). While a shadow is shown the cursor monitor
+runs at 4 Hz: a move or resize hides it until the window holds still, a lost order is restored, and it
+hides with the cursor when the window leaves the screen (minimized, hidden, another Space), the task
+ends, the user stops or pauses, or the cursor idles for 30 s.
+
+### Timeline (7C) and sounds
+
+The Timeline window shows today's actions per hour stacked by client, the most used apps and the recent
+sessions above its filters and table. Sounds play on the chosen events (an agent starts using an app,
+finishes, an action fails, a blocked app or site is refused, the user stops or pauses), at most one per
+half second, never in a test worker.
+
+### App icon (1C)
+
+`assets/AppIcon.icon` (Icon Composer) is compiled by `actool` into `Assets.car` (`CFBundleIconName`);
+`scripts/icon.swift` draws the same design into `AppIcon.icns` and the extension icons, used alone when
+`actool` is missing.
+
+## Verification
+
+`bun run e2e:interface` (`e2e/interface.ts`, fixture `e2e/InterfaceFixture.swift`) runs a private test
+daemon, one MCP client and three background fixtures whose windows move, resize, cover, raise,
+minimize and restore themselves from a control file. It checks:
+
+- settings defaults in the `.e2e` domain, and that no worker method writes them;
+- the cursor label and scale, the shadow for the target window, directly below it and matching its
+  frame;
+- the shadow after move, resize, cover, raise, minimize and restore;
+- Settings honored: shadow off, scale 1.5, client-and-app label; the menu-bar icon while idle;
+- the 6C menu titles (header pause item without a subtitle, Agents, the app row with Stop using, Stop
+  all, Activity Timeline…, Settings…, Apps…, Permissions and setup…);
+- a blocked app and the finance category refused at once with `blocked_by_user`, app lists unchanged,
+  nothing delivered, other apps working, and the app usable again once unblocked;
+- the Settings window opening behind on the requested page and closing; the Timeline overview count;
+- the user's frontmost app kept.
+
+`bun e2e/browser-features.ts` checks that a blocked site is refused at once with `site_blocked_by_user`
+while another tab works. `bun e2e/setup-ui.ts preview` compiles the 2C setup window and the 6C menu
+again (its harness was repaired: it no longer compiled on trunk). `bun e2e/activity.ts` and
+`bun e2e/setup-ui.ts live` cover the cursor and menu contracts that did not change.
+
+Not verified here (Phase 2 ran `bun run build`, `bun run check` and offscreen renders only, per the
+orchestration protocol): every suite above runs centrally. Glass in the cursor label cannot be rendered
+offscreen; its layout was checked with a plain fill.

@@ -3,7 +3,10 @@
 ## Setup window
 
 Opening macOS Computer Use Worker directly, choosing **Permissions and setup…** in the menu bar, or a client's
-`request_permissions` shows one window with three pages. Accessibility and the stored Screen Recording
+`request_permissions` shows one window with three pages. Design 2C (docs/features/interface.md) adds a step
+sidebar and, above each page, a looping scene of what the permission enables; the scene runs only while
+the window is visible and not occluded and holds still under Reduce Motion. Texts, buttons and the
+readback below are unchanged. Accessibility and the stored Screen Recording
 grant are read live. Capture readiness also uses the last real ScreenCaptureKit outcome, with a bounded
 check when appropriate; opening Settings or dragging the app never counts as a grant.
 
@@ -68,22 +71,29 @@ browser and records them in `native-hosts.json`; `browser-setup.json` keeps its 
 
 ## Status menu
 
-The menu-bar item appears while computer use is active or paused.
+The menu-bar icon (design 4B, docs/features/interface.md) is a template disc with the agent dart:
+outlined while idle, filled with the dart cut out while active (with a pulse drawn by Core Animation,
+removed when idle, paused or under Reduce Motion), outlined with pause bars while paused. It appears
+while computer use is active or paused; Settings > General can keep it shown while idle.
 
-- Header: macOS Computer Use with the current state (working in an app, number of active tasks, paused, or
-  stopped).
-- **In use**: one row per app or browser with its real icon and live activity ("Typing… · 2 tasks").
-  Each row's submenu has **Stop using <App>**. Rows are drawn as views because macOS 27 does not draw
-  menu item images.
+The menu (design 6C) is built only while it is open or read through `feedback`:
+
+- **Header**: "Computer Use", the live state, and a switch that pauses and resumes. Its menu item is
+  titled **Pause computer use** / **Resume computer use** for Accessibility and the suites.
+- **Agents**: one row per running agent (session) with a round avatar in its cursor colour, the apps it
+  uses and how long it has worked; under it, one row per app with its real icon and live action
+  ("Typing… · 4 min"). Each app row's submenu has **Stop using <App>**. Rows are drawn as views because
+  macOS 27 does not draw menu item images. With nothing running: "No agents are working".
 - **Stop using <App>** stops that app for every task running at that moment: an in-flight action in it
   ends with `app_stopped_by_user`, later actions in it are refused until each of those tasks ends
   (`turn_ended` or client disconnect), and its window captures stop. Other apps continue, and tasks that
   start later may use the app. Browser rows also carry the browser task IDs that the browser helper uses
   to refuse only those tasks' tab commands.
 - **Stopped by you** lists stopped apps while the affected tasks are still running.
-- **Pause computer use** / **Resume computer use** refuse all input while paused.
-- **Stop all computer use** ends every task and stays paused until **Resume computer use**.
-- An app that quits leaves the list.
+- **Stop all computer use** (⌃⌥⌘.) ends every task and stays paused until **Resume computer use**.
+- **Activity Timeline…**, **Settings…** (⌘,), **Apps…** (app rules), and the permission chips
+  (**Permissions and setup…**: Accessibility, Screen Recording and a connected browser).
+- An app that quits leaves the list. While the menu is open one 1 Hz timer keeps durations live.
 
 `macos_feedback` (`feedback` on the native socket) returns `targets`, `stoppedTargets` and the live
 `menu` for verification.
