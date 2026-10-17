@@ -102,6 +102,7 @@ final class Worker {
             self.captures.stopAll(); self.snapshots.removeAll(); self.lastCapture = nil
             self.interventions.release(owner: self.sessionID)
             SystemUI.forget(session: self.sessionID)
+            LightMonitors.release(session: self.sessionID)
             Waits.cancel(session: self.sessionID, failure: Failure(code: "operator_paused", message: Waits.pausedMessage))
         }
         feedback.registerTargetStop(sessionID) { [weak self] pid in
@@ -113,6 +114,7 @@ final class Worker {
             AgentDesk.shared.targetStopped(pid)
             FocusGuard.shared.targetStopped(pid)
             SystemUI.forget(session: self.sessionID, pid: pid)
+            LightMonitors.release(session: self.sessionID, pid: pid)
             Waits.cancel(session: self.sessionID, pid: pid, failure: Failure(code: "app_stopped_by_user", message: "The user stopped computer use in this app from the menu bar during the wait. Do not retry it in this task; ask the user before using it again."))
         }
     }
@@ -126,6 +128,7 @@ final class Worker {
         AgentDesk.shared.sessionEnded(sessionID)
         FocusGuard.shared.sessionEnded(sessionID)
         SystemUI.forget(session: sessionID)
+        LightMonitors.release(session: sessionID)
         DistractionTracker.shared.forget(session: sessionID)
         Teach.sessionEnded(sessionID); Demonstrations.sessionEnded(sessionID)
     }

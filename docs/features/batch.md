@@ -128,6 +128,17 @@ Claude's `app_batch` and OpenAI's `computer_call.actions[]` exist for the same r
     a background `left` arrow moved the caret after the action returned, so the light check
     reported `no_visible_change` where the full diff sees `3:0` → `2:0`; the success path now asks
     for `effect: "full"` on that step.)
+15h. (Speed gate on d0ed80c: type +13.8 ms and press_key +13.6 ms p50 against a +10 ms budget)
+    The light check keeps one AX observer per app per session, registered on the first action
+    against that app, instead of creating an observer and registering its notifications on every
+    action. Before each action the pending notifications are drained and discarded, so only those
+    delivered while the action ran count. The observer is removed when the session's turn ends,
+    the session is disposed, the user stops the app or all computer use from the menu bar, or the
+    process (or its bundle) at that pid changes. Risks: notifications a busy app posts between
+    actions are delivered to the worker and dropped (bounded: at most 64 kept per action, counts
+    only); a hung app makes the first registration wait for the 0.5 s messaging timeout per
+    notification, once per session instead of per action. The light path also checks that the
+    process is alive with `kill(pid, 0)` instead of a Launch Services lookup.
 15g. (Found after merging trunk b9f36c2) `WorkflowWorker.request` overrode the request without
     the cancellation signal, so a cancelled batch kept running or started later again. The batch
     handler now also scopes its signal (`cancellationScope`), so every native request made for

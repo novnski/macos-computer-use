@@ -71,7 +71,29 @@ final class EffectMonitor {
         CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
         self.observer = nil
     }
+    var isValid: Bool { observer != nil }
+    /// Forget what arrived so far: a kept observer (LightMonitors) counts per action.
+    func reset() { counts.removeAll(); notified.removeAll(); lastAt = nil }
     deinit { stop() }
+}
+
+/// The light check's observers: one per app per session, kept across actions (failure mode 15h).
+/// Main thread only, like every action. Released at turn end, dispose and Stop (Worker.swift).
+enum LightMonitors {
+    private static var monitors: [String: EffectMonitor] = [:]
+    static func monitor(session: String, pid: pid_t, bundle: String) -> EffectMonitor? {
+        let key = "\(session)\u{1F}\(pid)\u{1F}\(bundle)"
+        if let kept = monitors[key], kept.isValid { return kept }
+        // A different process (or bundle) at this pid: drop the old observer first.
+        release(session: session, pid: pid)
+        guard let monitor = EffectMonitor(pid: pid, names: EffectNotifications.light) else { return nil }
+        monitors[key] = monitor
+        return monitor
+    }
+    static func release(session: String, pid: pid_t? = nil) {
+        let prefix = pid.map { "\(session)\u{1F}\($0)\u{1F}" } ?? "\(session)\u{1F}"
+        for key in monitors.keys where key.hasPrefix(prefix) { monitors.removeValue(forKey: key)?.stop() }
+    }
 }
 
 struct EffectNode {
@@ -590,14 +612,18 @@ extension Worker {
         if let role = beforeTarget?.role, EffectNotifications.opaqueRoles.contains(role) { opaque = role }
         if target == nil, ["click", "scroll", "drag", "type_text", "press_key", "paste"].contains(operation) { opaque = "none" }
         let windowsBefore = windowList()
-        let monitor = EffectMonitor(pid: pid, names: EffectNotifications.light)
-        defer { monitor?.stop() }
+        // The kept observer: drop what arrived before this action, then count what arrives during it.
+        let monitor = LightMonitors.monitor(session: sessionID, pid: pid, bundle: state.bundle)
+        for _ in 0..<32 where CFRunLoopRunInMode(.defaultMode, 0, true) == .handledSource {}
+        monitor?.reset()
         var result = try act(input)
         // Deliver notifications that already arrived; never wait for more.
         for _ in 0..<32 where CFRunLoopRunInMode(.defaultMode, 0, true) == .handledSource {}
         var facts: [String] = []
         var kind = "no_visible_change"
-        if !effectProcessAlive(pid) {
+        // kill(pid, 0) instead of a Launch Services lookup on every action.
+        if kill(pid, 0) != 0 && errno == ESRCH {
+            LightMonitors.release(session: sessionID, pid: pid)
             result["effect"] = ["kind": "changed", "summary": "The app terminated."]
             return result
         }
