@@ -221,6 +221,15 @@ calls served 79 actions, and `macos_batch` was never called. Besides bugs 4 to 7
 30. **The runner called an unknown tool's error "effect unknown".** A call to a tool the profile
     hides was reported as "failed or timed out; its effect is unknown"; nothing ran. Fixed: the
     runner now says nothing was done.
+31. **The bases reopened eight apps at every boot.** Base preparation shut the guests down
+    gracefully while apps were open (the grant checks script Notes, Contacts, Reminders and the
+    iWork apps), so loginwindow's relaunch list held Calculator, Keynote, Pages, Numbers, Notes,
+    Reminders, Contacts and Music. Every round-1 episode started with Calculator in front, Music's
+    notification request in the corner and the rest opening during the first seconds of the task.
+    The published osworld.utm has an empty list. Fixed: `prepare-base` quits the apps and clears
+    the list before it stops a base, and each episode records `appsAtStart` in setup.json.
+    Round-1 scores therefore come from a dirtier start than the published images; round 2 starts
+    clean.
 
 ### Runs discarded
 
