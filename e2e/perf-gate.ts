@@ -172,11 +172,15 @@ export function gate(
       note: cand <= limit ? undefined : `+${fmt(cand - base, " ms")}`,
     });
   };
+  // A js cell that read app content carries the "[untrusted data]" flag (prompt-injection
+  // hygiene, docs/features/consent.md); the gate allows exactly that flag on top of the baseline.
+  const untrustedFlagTokens = 4;
   const compareTokens = (
     check: string,
     base: number[],
     cand: number[],
     candidateOk: boolean,
+    extra = 0,
   ) => {
     const b = percentile(base, 0.5);
     const c = percentile(cand, 0.5);
@@ -202,9 +206,12 @@ export function gate(
       check,
       baseline: fmt(b),
       candidate: fmt(c),
-      budget: "≤ baseline",
-      result: c <= b ? "pass" : "FAIL",
-      note: c <= b ? undefined : `+${Math.round(((c - b) / b) * 100)} %`,
+      budget: extra
+        ? `≤ baseline + ${extra} (untrusted-data flag)`
+        : "≤ baseline",
+      result: c <= b + extra ? "pass" : "FAIL",
+      note:
+        c <= b + extra ? undefined : `+${Math.round(((c - b) / b) * 100)} %`,
     });
   };
 
@@ -326,6 +333,7 @@ export function gate(
         taskTokens(baseline, scenario, profile),
         taskTokens(candidate, scenario, profile),
         candidateRuns.length > 0,
+        mode === "js-cell" ? untrustedFlagTokens : 0,
       );
   }
 
