@@ -221,7 +221,7 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
     enum ScreenState: String { case missing, checking, declined, unconfirmed, ok }
     private var screen: ScreenState {
         if !granted[1] { return .missing }
-        if consent.state == .declined { return .declined }
+        if consent.state == .declined || consent.confirmationShowing { return .declined }
         if rechecking && consent.state != .ok { return .checking }
         if consent.unconfirmed { return .unconfirmed }
         return .ok
@@ -825,10 +825,15 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
                 notice = now[index] ? ("\(names[index]) is now allowed.", .ok) : ("\(names[index]) was turned off. Turn it on again to keep using macOS Computer Use.", .warning)
             }
         }
+        // Screen Recording just turned on: raise the macOS confirmation now, while setup is open,
+        // instead of at the agent's first capture.
+        if lastGranted?[1] == false, now[1] { probedAt = Date(); recheckScreenCapture(requested: false) }
         granted = now
         let consentNow = environment.screenCapture()
         if consentNow != consent {
             if consentNow.state == .declined && consent.state != .declined && granted[1] { notice = ("macOS is asking to confirm Screen Recording for macOS Computer Use Worker. Answer its prompt to keep using macOS Computer Use.", .warning) }
+            else if consentNow.confirmationShowing && !consent.confirmationShowing { notice = ("macOS is asking to confirm Screen Recording for macOS Computer Use Worker. Choose Allow in its prompt; macOS asks again about once a month.", .warning) }
+            else if consent.confirmationShowing && !consentNow.confirmationShowing { notice = ("macOS confirmed Screen Recording.", .ok) }
             else if consent.state == .declined && consentNow.state == .ok { notice = ("Screen Recording works again.", .ok) }
             else if consent.unconfirmed && consentNow.state == .ok { notice = ("macOS confirmed Screen Recording.", .ok) }
             consent = consentNow

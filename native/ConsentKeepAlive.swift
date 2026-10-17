@@ -11,10 +11,12 @@ enum ConsentKeepAlive {
     private static var timer: Timer?
     private(set) static var exitRequested: Date?
 
-    /// The last ScreenCaptureKit outcome was a refusal (the confirmation is pending) within the window.
+    /// The confirmation is on screen (macOS 15), or the last ScreenCaptureKit outcome was a refusal
+    /// (macOS 26 and later) within the window.
     static var pending: Bool { settlesAt.map { $0 > Date() } ?? false }
     static var settlesAt: Date? {
         let consent = ScreenCaptureConsent.shared
+        if consent.confirmationShowing { return Date().addingTimeInterval(window) }
         guard consent.lastOutcome == "declined", let at = consent.checkedAt else { return nil }
         return at.addingTimeInterval(window)
     }

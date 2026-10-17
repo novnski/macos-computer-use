@@ -48,6 +48,8 @@ final class ScreenCaptureConsent {
         var state: State
         /// The last check ended without an answer (timeout or an unrelated error): not a confirmation.
         var unconfirmed: Bool
+        /// macOS shows its confirmation for this worker while captures still succeed (macOS 15).
+        var confirmationShowing: Bool = false
     }
     private(set) var state: State = .unknown
     /// "ok", "declined", "timeout" or "error" for the most recent capture call or check.
@@ -57,7 +59,15 @@ final class ScreenCaptureConsent {
     private(set) var detail: String?
     private(set) var checking = false
     private var waiting: [(Snapshot) -> Void] = []
-    var snapshot: Snapshot { Snapshot(state: state, unconfirmed: state != .ok && (lastOutcome == "timeout" || lastOutcome == "error")) }
+    /// macOS 15 shows the confirmation but keeps ScreenCaptureKit working, so no capture result
+    /// reveals it, and the user's Allow is lost if this process exits first. A protected system
+    /// alert on screen that names this worker is that confirmation (or another prompt about it).
+    private(set) var confirmationShowing = false
+    private var confirmationPoll: Timer?
+    private var watchedFirstCapture = false
+    var snapshot: Snapshot {
+        Snapshot(state: state, unconfirmed: state != .ok && (lastOutcome == "timeout" || lastOutcome == "error"), confirmationShowing: confirmationShowing)
+    }
     static func isDeclined(_ error: Error) -> Bool {
         let error = error as NSError
         return error.domain == SCStreamErrorDomain && error.code == SCStreamError.Code.userDeclined.rawValue
@@ -67,7 +77,12 @@ final class ScreenCaptureConsent {
     /// gone, encoding) say nothing about consent and do not change the state.
     func record(_ error: Error?) {
         checkedAt = Date()
-        guard let error = error else { state = .ok; lastOutcome = "ok"; declinedSince = nil; detail = nil; return }
+        guard let error = error else {
+            state = .ok; lastOutcome = "ok"; declinedSince = nil; detail = nil
+            // The confirmation appears about a second after the first capture of a process.
+            if !watchedFirstCapture { watchedFirstCapture = true; watchForConfirmation() }
+            return
+        }
         guard ScreenCaptureConsent.isDeclined(error) else { lastOutcome = "error"; detail = (error as NSError).localizedDescription; return }
         if state != .declined { declinedSince = Date() }
         state = .declined; lastOutcome = "declined"; detail = (error as NSError).localizedDescription
@@ -106,8 +121,50 @@ final class ScreenCaptureConsent {
         let timer = Timer(timeInterval: timeout, repeats: false) { _ in finish(nil, true) }
         RunLoop.main.add(timer, forMode: .common)
     }
+    /// Looks for the confirmation 1, 3 and 6 seconds after the first capture of this process (off
+    /// the request path), then every 2 seconds only while it is on screen.
+    private func watchForConfirmation() {
+        for delay in [1.0, 3.0, 6.0] {
+            let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in self?.checkConfirmation() }
+            RunLoop.main.add(timer, forMode: .common)
+        }
+    }
+    private func checkConfirmation() {
+        let showing = ScreenCaptureConsent.confirmationOnScreen()
+        guard showing != confirmationShowing else { return }
+        confirmationShowing = showing
+        confirmationPoll?.invalidate(); confirmationPoll = nil
+        if showing {
+            let poll = Timer(timeInterval: 2, repeats: true) { [weak self] _ in self?.checkConfirmation() }
+            RunLoop.main.add(poll, forMode: .common)
+            confirmationPoll = poll
+        }
+    }
+    /// A window of a process that presents security or permission UI whose static text names this
+    /// worker. Reads window owners and static text only (no titles of other apps, no actions).
+    static func confirmationOnScreen() -> Bool {
+        guard AXIsProcessTrusted(),
+              let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return false }
+        let name = (Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+            ?? (Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String) ?? "macOS Computer Use Worker"
+        let deadline = Date().addingTimeInterval(1)
+        var checked = Set<pid_t>()
+        for row in rows {
+            guard let pid = row[kCGWindowOwnerPID as String] as? pid_t, checked.insert(pid).inserted,
+                  ProtectedSystemUI.protectedKind(bundleId: ProtectedSystemUI.identity(pid).bundleId, pid: pid) != nil else { continue }
+            let app = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(app, 0.5)
+            var value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
+                  let windows = value as? [AXUIElement] else { continue }
+            for window in windows where BlockerSummary(window, pid: pid, title: "", deadline: deadline).texts.contains(where: { $0.localizedCaseInsensitiveContains(name) }) {
+                return true
+            }
+        }
+        return false
+    }
     var json: [String: Any] {
-        var row: [String: Any] = ["state": state.rawValue, "checking": checking, "unconfirmed": snapshot.unconfirmed]
+        var row: [String: Any] = ["state": state.rawValue, "checking": checking, "unconfirmed": snapshot.unconfirmed, "confirmationShowing": confirmationShowing]
         let format = ISO8601DateFormatter()
         if let outcome = lastOutcome { row["lastOutcome"] = outcome }
         if let since = declinedSince { row["declinedSince"] = format.string(from: since) }
