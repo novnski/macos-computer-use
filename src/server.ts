@@ -136,9 +136,13 @@ const app = z
   );
 // A plain length check: the worker refuses unknown IDs, and a UUID pattern costs ~250 schema
 // characters in every action tool.
+// The refusal's text reaches the model (MacArena: observationId "x" when it had none).
 const observationId = z
   .string()
-  .length(36)
+  .length(
+    36,
+    "observationId is the 36-character ID from macos_observe, an action result or a macos_screenshot captureId. Without one, observe first; nothing was sent.",
+  )
   .describe(
     "From macos_observe, an action result or a screenshot's captureId (x/y then in its pixels); single use.",
   );

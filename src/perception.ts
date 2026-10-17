@@ -550,7 +550,7 @@ export function registerPerceptionTools(
             v.title !== undefined ||
             v.value !== undefined ||
             v.text !== undefined,
-          "Supply role, title, value or text",
+          "Supply role, title, value or text to search; for the whole tree (or a first look) use macos_observe with filter interactive and a limit",
         ),
       outputSchema: shared.outputSchema,
       annotations: shared.readOnly,

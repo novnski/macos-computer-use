@@ -247,9 +247,10 @@ own `finalCapture` rule), `cua` actions (`successor: false`; each observes first
 command per connection) and actions while a workflow recording runs (its steps need the
 observation they were decided on).
 
-`macos_screenshot` does not return an observation ID: its text block counts toward the
-perf gate's screenshot tokens, which may not grow. `macos_observe {includeScreenshot: true}`
-returns the image and an ID in one call; the tool descriptions say so.
+`macos_screenshot` gets no new ID field (its text counts toward the perf gate's screenshot
+tokens, which may not grow); its existing `captureId` works as an observation for one action
+(section 10), and `macos_observe {includeScreenshot: true}` returns the image and an ID in one
+call.
 
 ### `js` cells (src/repl-hoist.ts, src/repl-worker.ts, src/cua.ts)
 
