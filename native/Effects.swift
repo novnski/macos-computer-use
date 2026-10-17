@@ -71,7 +71,29 @@ final class EffectMonitor {
         CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
         self.observer = nil
     }
+    var isValid: Bool { observer != nil }
+    /// Forget what arrived so far: a kept observer (LightMonitors) counts per action.
+    func reset() { counts.removeAll(); notified.removeAll(); lastAt = nil }
     deinit { stop() }
+}
+
+/// The light check's observers: one per app per session, kept across actions (failure mode 15h).
+/// Main thread only, like every action. Released at turn end, dispose and Stop (Worker.swift).
+enum LightMonitors {
+    private static var monitors: [String: EffectMonitor] = [:]
+    static func monitor(session: String, pid: pid_t, bundle: String) -> EffectMonitor? {
+        let key = "\(session)\u{1F}\(pid)\u{1F}\(bundle)"
+        if let kept = monitors[key], kept.isValid { return kept }
+        // A different process (or bundle) at this pid: drop the old observer first.
+        release(session: session, pid: pid)
+        guard let monitor = EffectMonitor(pid: pid, names: EffectNotifications.light) else { return nil }
+        monitors[key] = monitor
+        return monitor
+    }
+    static func release(session: String, pid: pid_t? = nil) {
+        let prefix = pid.map { "\(session)\u{1F}\($0)\u{1F}" } ?? "\(session)\u{1F}"
+        for key in monitors.keys where key.hasPrefix(prefix) { monitors.removeValue(forKey: key)?.stop() }
+    }
 }
 
 struct EffectNode {
@@ -494,6 +516,7 @@ extension Worker {
             let expectation = try Expectation.parse(input["expect"], reference: reference ?? state, worker: self)
             let settleMs = input["settleMs"] as? Double ?? EffectNotifications.defaultSettleMs
             guard settleMs.isFinite, settleMs >= 0, settleMs <= 5000 else { try fail("invalid_input", "settleMs must be between 0 and 5000") }
+            PhaseTimings.mark("validate")
             if input["effect"] as? String != "full", expectation == nil { return try actWithLightEffect(input, state) }
             let operation = input["operation"] as? String ?? "act"
             try feedback.begin(app: runningApplication(state.pid)?.localizedName ?? state.bundle, operation: operation, session: sessionID, pid: state.pid)
@@ -506,8 +529,11 @@ extension Worker {
             let tokenBefore = effectInterventionToken(state.pid)
             try expectation?.prepare(worker: self, pid: state.pid)
             defer { expectation?.cancel(worker: self) }
+            PhaseTimings.mark("effectBefore")
             var result = try act(input)
+            PhaseTimings.mark("dispatch")
             let settle = effectSettle(monitor, from: Date(), cap: settleMs / 1000)
+            PhaseTimings.mark("settle")
             let after = settle.interrupted == nil ? effectRead(state.pid) : nil
             let tokenAfter = effectInterventionToken(state.pid)
             var effect = effectReport(before: before, after: after, pid: state.pid, target: target, settle: settle,
@@ -526,6 +552,7 @@ extension Worker {
                     if let skipped = outcome["skipped"] as? String { result["expectationSkipped"] = skipped } else { result["expectation"] = outcome }
                 }
             }
+            PhaseTimings.mark("effectAfter")
             return result
         }
     }
@@ -587,17 +614,27 @@ extension Worker {
         let focusBefore = focused()
         if ["type_text", "press_key", "paste"].contains(operation) { target = focusBefore }
         let beforeTarget = target.flatMap(lightState)
+        // Kept so a notification about the focused element counts only if it really changed
+        // (failure mode 15i): a late notification from an earlier step about an unchanged field.
+        let sameFocus = focusBefore.flatMap { focus in target.map { CFEqual($0, focus) } } ?? false
+        let beforeFocusState = sameFocus ? beforeTarget : focusBefore.flatMap(lightState)
         if let role = beforeTarget?.role, EffectNotifications.opaqueRoles.contains(role) { opaque = role }
         if target == nil, ["click", "scroll", "drag", "type_text", "press_key", "paste"].contains(operation) { opaque = "none" }
         let windowsBefore = windowList()
-        let monitor = EffectMonitor(pid: pid, names: EffectNotifications.light)
-        defer { monitor?.stop() }
+        // The kept observer: drop what arrived before this action, then count what arrives during it.
+        let monitor = LightMonitors.monitor(session: sessionID, pid: pid, bundle: state.bundle)
+        for _ in 0..<32 where CFRunLoopRunInMode(.defaultMode, 0, true) == .handledSource {}
+        monitor?.reset()
+        PhaseTimings.mark("effectBefore")
         var result = try act(input)
+        PhaseTimings.mark("dispatch")
         // Deliver notifications that already arrived; never wait for more.
         for _ in 0..<32 where CFRunLoopRunInMode(.defaultMode, 0, true) == .handledSource {}
         var facts: [String] = []
         var kind = "no_visible_change"
-        if !effectProcessAlive(pid) {
+        // kill(pid, 0) instead of a Launch Services lookup on every action.
+        if kill(pid, 0) != 0 && errno == ESRCH {
+            LightMonitors.release(session: sessionID, pid: pid)
             result["effect"] = ["kind": "changed", "summary": "The app terminated."]
             return result
         }
@@ -614,7 +651,12 @@ extension Worker {
         switch (focusBefore, focusAfter) {
         case let (old?, now?) where !CFEqual(old, now): facts.append("focus moved to \(lightState(now)?.label ?? "another element")")
         case (nil, _?), (_?, nil): facts.append("keyboard focus changed")
-        default: break
+        default:
+            // The same focused element (not the target, compared above): did its text change?
+            if !sameFocus, let focus = focusAfter, let old = beforeFocusState, let now = lightState(focus) {
+                if old.value != now.value { facts.append("value of \(now.label) changed: \"\(EffectText.preview(old.value, 40))\" → \"\(EffectText.preview(now.value, 40))\"") }
+                else if old.title != now.title || old.selection != now.selection { facts.append("\(now.label) changed") }
+            }
         }
         if let old = windowsBefore, let now = windowList() {
             let opened = now.filter { window in !old.contains { CFEqual($0, window) } && !isSharingIndicator(window) }
@@ -627,7 +669,10 @@ extension Worker {
         }
         // Notifications about other elements: the app reported a change elsewhere (a label the
         // pressed button updates). Named from a fresh read of the element they concern.
-        let reported = (monitor?.notified ?? []).filter { item in target.map { !CFEqual($0, item.element) } ?? true }
+        // The target's and the focused element's states were compared directly; a notification about
+        // either only counts through that comparison, so a late one about an unchanged element is ignored.
+        let compared = [target, focusBefore].compactMap { $0 }
+        let reported = (monitor?.notified ?? []).filter { item in !compared.contains { CFEqual($0, item.element) } }
         if facts.isEmpty, !reported.isEmpty {
             let first = reported.first { $0.name != "AXUIElementDestroyed" }
             let name = first.flatMap { lightState($0.element) }?.label
@@ -648,6 +693,7 @@ extension Worker {
             summary = "No change to the target, focus or windows (light check; effect: \"full\" compares the whole window)."
         }
         result["effect"] = ["kind": kind, "summary": summary.count > EffectNotifications.summaryLimit ? String(summary.prefix(EffectNotifications.summaryLimit - 1)) + "…" : summary]
+        PhaseTimings.mark("effectAfter")
         return result
     }
 }

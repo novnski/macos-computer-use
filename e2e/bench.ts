@@ -175,7 +175,44 @@ type Sample = {
   visible: Record<ClientProfile, Visible>;
   elements?: number;
   truncated?: boolean;
+  /** Per-phase ms from `_meta.timings` (server run with MACOS_COMPUTER_USE_TIMINGS=1). */
+  timings?: Record<string, number>;
 };
+/**
+ * Flattens `_meta.timings`: the server's wrapper layers, then per native request its round trip,
+ * the worker's phases and two derived gaps (outside the worker's phases; outside native requests).
+ */
+function flattenTimings(raw: unknown): Record<string, number> | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const timings = raw as Record<string, unknown>;
+  const flat: Record<string, number> = {};
+  for (const [key, value] of Object.entries(timings))
+    if (typeof value === "number") flat[key] = value;
+  const native = Array.isArray(timings.native)
+    ? (timings.native as Record<string, unknown>[])
+    : [];
+  let roundTrips = 0;
+  native.forEach((entry, index) => {
+    const prefix = native.length > 1 ? `native${index}.` : "native.";
+    const roundTrip = Number(entry.roundTripMs);
+    if (Number.isFinite(roundTrip)) {
+      flat[`${prefix}roundTripMs`] = roundTrip;
+      roundTrips += roundTrip;
+    }
+    const worker = entry.worker as Record<string, unknown> | undefined;
+    if (worker && typeof worker === "object") {
+      for (const [key, value] of Object.entries(worker))
+        if (typeof value === "number") flat[`${prefix}worker.${key}`] = value;
+      if (Number.isFinite(roundTrip) && typeof worker.workerTotal === "number")
+        flat[`${prefix}outsideWorkerMs`] =
+          Math.round((roundTrip - worker.workerTotal) * 10) / 10;
+    }
+  });
+  if (typeof flat.handlerMs === "number" && native.length)
+    flat.handlerOutsideNativeMs =
+      Math.round((flat.handlerMs - roundTrips) * 10) / 10;
+  return Object.keys(flat).length ? flat : undefined;
+}
 function account(
   scenario: string,
   tool: string,
@@ -186,6 +223,7 @@ function account(
     content?: unknown;
     structuredContent?: unknown;
     isError?: boolean;
+    _meta?: { timings?: unknown };
   },
 ): Sample {
   const content = (result.content ?? []) as Content[];
@@ -275,6 +313,7 @@ function account(
       ? structured.data.elements.length
       : undefined,
     truncated: structured?.data?.truncated,
+    timings: flattenTimings(result._meta?.timings),
   };
 }
 
@@ -317,6 +356,8 @@ type ScenarioSummary = {
   verification?: string;
   /** Text of the first measured reply when it is small (diagnosis across branches). */
   exampleReply?: string;
+  /** Per-phase p50/p95 ms when the server ran with MACOS_COMPUTER_USE_TIMINGS=1. */
+  timings?: Record<string, { p50: number; p95: number }>;
 };
 function summarize(
   scenario: string,
@@ -387,6 +428,26 @@ function summarize(
           },
         ]),
       ) as Record<ClientProfile, Visible>;
+    const timed = ok.filter((item) => item.timings);
+    if (timed.length) {
+      const keys = [
+        ...new Set(timed.flatMap((item) => Object.keys(item.timings ?? {}))),
+      ];
+      summary.timings = Object.fromEntries(
+        keys.map((key) => {
+          const values = timed
+            .map((item) => item.timings?.[key])
+            .filter((value): value is number => typeof value === "number");
+          return [
+            key,
+            {
+              p50: round(quantile(values, 0.5)),
+              p95: round(quantile(values, 0.95)),
+            },
+          ];
+        }),
+      );
+    }
   }
   return summary;
 }
@@ -504,6 +565,25 @@ function markdown(result: Result): string {
         .map((profile) => clientLabels[profile].split(" (")[0]);
       lines.push(
         `| ${item.scenario} | ${clientProfiles.map((profile) => `${visible[profile].bytes} / ${visible[profile].tokens}`).join(" | ")} | ${item.imagePixels ? withImage.join(", ") || "none (base64 only for Executor)" : "–"} |`,
+      );
+    }
+  }
+  if (result.scenarios.some((item) => item.timings)) {
+    lines.push(
+      "",
+      "## Phase timings (server run with MACOS_COMPUTER_USE_TIMINGS=1)",
+      "",
+      "p50 / p95 ms per phase. Server layers: shapingMs, consentAndLabelsMs, progressMs (each wrapper's own time) and handlerMs. Per native request: roundTripMs, the worker's phases (worker.prepare, lease, validate, effectBefore, dispatch, settle, effectAfter, leaseRestore, workerTotal), outsideWorkerMs (transport, request handling, activity) and handlerOutsideNativeMs.",
+      "",
+      "| Scenario | Phases |",
+      "| --- | --- |",
+    );
+    for (const item of result.scenarios) {
+      if (!item.timings) continue;
+      lines.push(
+        `| ${item.scenario} | ${Object.entries(item.timings)
+          .map(([key, value]) => `${key} ${value.p50}/${value.p95}`)
+          .join("; ")} |`,
       );
     }
   }

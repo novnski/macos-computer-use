@@ -128,6 +128,25 @@ Claude's `app_batch` and OpenAI's `computer_call.actions[]` exist for the same r
     a background `left` arrow moved the caret after the action returned, so the light check
     reported `no_visible_change` where the full diff sees `3:0` → `2:0`; the success path now asks
     for `effect: "full"` on that step.)
+15h. (Speed gate on d0ed80c: type +13.8 ms and press_key +13.6 ms p50 against a +10 ms budget)
+    The light check keeps one AX observer per app per session, registered on the first action
+    against that app, instead of creating an observer and registering its notifications on every
+    action. Before each action the pending notifications are drained and discarded, so only those
+    delivered while the action ran count. The observer is removed when the session's turn ends,
+    the session is disposed, the user stops the app or all computer use from the menu bar, or the
+    process (or its bundle) at that pid changes. Risks: notifications a busy app posts between
+    actions are delivered to the worker and dropped (bounded: at most 64 kept per action, counts
+    only); a hung app makes the first registration wait for the 0.5 s messaging timeout per
+    notification, once per session instead of per action. The light path also checks that the
+    process is alive with `kill(pid, 0)` instead of a Launch Services lookup.
+15i. (Central runs on aa0efff and a30407f) With batch steps back to back and no settle, a late
+    `AXValueChanged` from `set_value` on the name field reached the next step's light check (the
+    No-op click), which reported `changed`; a 15 ms quiet wait did not reliably absorb it. The light
+    check now attributes by element instead of timing: it reads the focused element's state before
+    the action as well as the target's, compares both after it, and ignores notifications about
+    those two elements (their re-read decides). Notifications about other elements still count,
+    since there is no before-state for them; a late one about an unrelated element can still be
+    reported as a change.
 15g. (Found after merging trunk b9f36c2) `WorkflowWorker.request` overrode the request without
     the cancellation signal, so a cancelled batch kept running or started later again. The batch
     handler now also scopes its signal (`cancellationScope`), so every native request made for
@@ -350,6 +369,20 @@ disconnect ended it.
 - TypeScript: `src/batch.ts` registers `macos_batch`, exports `expect`/`settleMs`
   (`actionOptions`) for the single tools, moves capture PNGs into image content, and sizes
   the native request timer from every declared wait, hold and expectation.
+
+### Per-phase timings (diagnostics)
+
+With `MACOS_COMPUTER_USE_TIMINGS=1` on the server (for the bench:
+`bun e2e/bench.ts --env MACOS_COMPUTER_USE_TIMINGS=1`), every tool result carries
+`_meta.timings`: `serverMs`; each wrapper's own time (`shapingMs` for result shaping and the tool
+profile, `consentAndLabelsMs`, `progressMs`); `handlerMs`; and per native request its `roundTripMs`
+and, for actions, the worker's phases (`prepare` for mark/text targets and native-action checks,
+`lease`, `validate`, `effectBefore`, `dispatch`, `settle` for the full effect only, `effectAfter`,
+`leaseRestore`, `workerTotal`). The round trip minus `workerTotal` is transport, request handling,
+the focus guard and the activity layer. Timings go to `_meta` only, never to content or
+`structuredContent`, so the measured payloads are unchanged. Off by default: no timing layer is
+installed, requests carry no flag and each worker mark is a nil check. `e2e/bench.ts` records them
+per sample, adds p50/p95 per phase to each scenario and a "Phase timings" table to `summary.md`.
 
 ### No `app.batch` in the `cua` API
 

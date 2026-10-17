@@ -39,6 +39,7 @@ import { trackResultShape } from "./result-shape.js";
 import { registerStructuredActionTools } from "./structured-actions.js";
 import { registerSystemUITools } from "./system-ui.js";
 import { registerTeachTool } from "./teach.js";
+import { installTimingLayer } from "./timings.js";
 import { registerTopologyTools } from "./topology-tools.js";
 import { serverInstructions } from "./untrusted.js";
 import { registerWaitTool } from "./waits.js";
@@ -55,14 +56,19 @@ const server = new McpServer(
 );
 // Before any registration: results take the shape the client can use (structuredContent and
 // inline images per client), and tools outside MACOS_COMPUTER_USE_TOOL_PROFILE are removed.
+// MACOS_COMPUTER_USE_TIMINGS=1 only: a timing layer between each wrapper (src/timings.ts).
+installTimingLayer(server, "server", true);
 trackResultShape(server);
 const applyToolProfile = trackToolProfile(server);
+installTimingLayer(server, "shaped");
 // Installed last, so its wrapper is outermost at registration and runs inside the shaping:
 // consent context and data labels apply to the raw result before it is shaped per client.
 installConsent(server, worker, runtime);
+installTimingLayer(server, "consent");
 // Progress for calls whose client passed a token (docs/features/protocol.md); the worker's step
 // lines reach the reporter of the call that made the request.
 installProgress(server);
+installTimingLayer(server, "handler");
 worker.progressSink = () => {
   const progress = currentProgress();
   if (!progress) return undefined;
