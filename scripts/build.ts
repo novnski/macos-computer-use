@@ -129,7 +129,10 @@ const actool = Bun.spawnSync(
   ],
   { cwd: root, stdout: "pipe", stderr: "pipe" },
 );
-if (actool.exitCode === 0 && (await Bun.file(`${iconAssets}/Assets.car`).exists())) {
+if (
+  actool.exitCode === 0 &&
+  (await Bun.file(`${iconAssets}/Assets.car`).exists())
+) {
   await copyFile(`${iconAssets}/Assets.car`, `${bundle}/Resources/Assets.car`);
   const plist = await readFile(`${bundle}/Info.plist`, "utf8");
   await Bun.write(

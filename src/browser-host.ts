@@ -32,6 +32,9 @@ let registered = false;
 let protocolVersion = 1;
 const native = new NativeWorker();
 let checkingPause = false;
+/** The user's blocked websites, forwarded to the extension when they change. */
+let blockedSites: string[] = [];
+let policySent = "";
 let wasPaused = false;
 let browserIdentity: Promise<string | undefined> | undefined;
 async function operatorPaused() {
@@ -46,6 +49,18 @@ async function operatorPaused() {
   const bundleId = await browserIdentity;
   const feedback = await native.request("feedback");
   const paused = feedback.paused === true;
+  const settings = feedback.settings as { blockedSites?: unknown } | undefined;
+  const sites = Array.isArray(settings?.blockedSites)
+    ? settings.blockedSites.filter(
+        (site): site is string => typeof site === "string",
+      )
+    : [];
+  const policy = JSON.stringify(sites);
+  if (policy !== policySent) {
+    blockedSites = sites;
+    policySent = policy;
+    send({ type: "policy", blockedSites: sites });
+  }
   const stopped = new Set<string>();
   for (const target of (feedback.stoppedTargets ?? []) as {
     kind?: string;
@@ -194,7 +209,21 @@ sockets.on("connection", (socket, request) => {
       ].includes(message.method);
       void (cleanup ? Promise.resolve(false) : operatorPaused())
         .then((paused) => {
-          if (paused || (!cleanup && stoppedTasks.has(taskId))) {
+          // An extension older than protocol 3 cannot check blocked websites: refuse rather than
+          // let a blocked site through.
+          if (!cleanup && blockedSites.length && protocolVersion < 3) {
+            socket.send(
+              JSON.stringify({
+                id: message.id,
+                sessionId: message.sessionId,
+                error: {
+                  code: -32000,
+                  message:
+                    "extension_update_required: Reload the macOS Computer Use extension; this copy cannot enforce the user's blocked websites, so nothing was sent.",
+                },
+              }),
+            );
+          } else if (paused || (!cleanup && stoppedTasks.has(taskId))) {
             socket.send(
               JSON.stringify({
                 id: message.id,

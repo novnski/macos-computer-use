@@ -13,6 +13,12 @@ import {
   receiveNativePacket,
 } from "./native-transport";
 import {
+  assertTabAllowed,
+  assertUrlAllowed,
+  setBlockedSites,
+  trackTabs,
+} from "./site-policy";
+import {
   applyViewport,
   forgetSurface,
   recordEvent,
@@ -333,6 +339,8 @@ async function command(clientId: string, message: Packet): Promise<unknown> {
       : nested.get(message.sessionId);
     if (tabId === undefined || !attached.get(tabId)?.has(clientId))
       throw new Error("Unknown or detached tab session");
+    await assertTabAllowed(tabId);
+    if (message.method === "Page.navigate") assertUrlAllowed(params.url);
     const debuggee: chrome.debugger.Debuggee & { sessionId?: string } = top
       ? { tabId }
       : { tabId, sessionId: message.sessionId };
@@ -449,14 +457,15 @@ async function command(clientId: string, message: Packet): Promise<unknown> {
       }
       return {};
     }
-    case "Target.attachToTarget":
-      return {
-        sessionId: await attach(
-          await chrome.tabs.get(resolveTarget(clientId, params.targetId)),
-          clientId,
-        ),
-      };
+    case "Target.attachToTarget": {
+      const tab = await chrome.tabs.get(
+        resolveTarget(clientId, params.targetId),
+      );
+      if (tab.id !== undefined) await assertTabAllowed(tab.id);
+      return { sessionId: await attach(tab, clientId) };
+    }
     case "Target.createTarget": {
+      assertUrlAllowed(params.url);
       const tab = await chrome.tabs.create({
         url: typeof params.url === "string" ? params.url : "about:blank",
         active: false,
@@ -498,6 +507,9 @@ async function command(clientId: string, message: Packet): Promise<unknown> {
       const tabId = Number(params.tabId);
       if (!scopes.get(clientId)?.has(tabId))
         throw new Error("Tab outside selected scope");
+      await assertTabAllowed(tabId);
+      if (params.method === "Page.navigate")
+        assertUrlAllowed((params.params as { url?: unknown } | undefined)?.url);
       await leaseTab(tabId, tasks.get(clientId) ?? clientId);
       if (taskId && stoppedTasks.has(taskId))
         throw new Error(
@@ -554,6 +566,7 @@ async function command(clientId: string, message: Packet): Promise<unknown> {
       return {};
     }
     case "MacOSComputerUse.openTab": {
+      assertUrlAllowed(params.url);
       const tab = await chrome.tabs.create({
         url: typeof params.url === "string" ? params.url : "about:blank",
         active: params.visible === true,
@@ -644,6 +657,10 @@ async function connect() {
         attached.clear();
         return;
       }
+      if (packet.type === "policy") {
+        setBlockedSites(packet.blockedSites);
+        return;
+      }
       if (packet.type === "ready") {
         retryDelay = 2000;
         void chrome.storage.session.set({ connected: true, error: null });
@@ -709,7 +726,8 @@ async function connect() {
     });
     connection.postMessage({
       type: "hello",
-      protocolVersion: 2,
+      // 3: enforces the user's blocked websites (site-policy.ts).
+      protocolVersion: 3,
       instanceId,
       name: "Chrome",
       userAgent: navigator.userAgent,
@@ -809,4 +827,5 @@ chrome.tabs.onRemoved.addListener((id) => {
   attached.delete(id);
   targetInfo.delete(id);
 });
+trackTabs();
 void connect();
