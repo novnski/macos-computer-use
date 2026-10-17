@@ -1,6 +1,8 @@
 // Performance gate for e2e/bench.ts results (docs/features/evaluation.md, "Performance gate").
 // Compares a candidate bench result with a baseline and lists every budget check; any breach fails.
 
+import { dataFlag } from "../src/untrusted.js";
+
 type Profile = "claudeCode" | "codex" | "executor";
 const profiles: Profile[] = ["claudeCode", "codex", "executor"];
 const profileLabels: Record<Profile, string> = {
@@ -172,9 +174,16 @@ export function gate(
       note: cand <= limit ? undefined : `+${fmt(cand - base, " ms")}`,
     });
   };
-  // A js cell that read app content carries the "[untrusted data]" flag (prompt-injection
-  // hygiene, docs/features/consent.md); the gate allows exactly that flag on top of the baseline.
-  const untrustedFlagTokens = 4;
+  // A js cell that read app content carries the "[untrusted data]" flag as a leading text item
+  // (prompt-injection hygiene, docs/features/consent.md); the gate allows exactly that item on top
+  // of the baseline, as each profile counts it: its text for Claude Code and Codex, the serialized
+  // item for Executor's whole-result view (4 bytes per token, as e2e/bench.ts counts).
+  const flagItem = `${JSON.stringify({ type: "text", text: dataFlag })},`;
+  const untrustedFlagTokens: Record<Profile, number> = {
+    claudeCode: Math.ceil(dataFlag.length / 4),
+    codex: Math.ceil(dataFlag.length / 4),
+    executor: Math.ceil(flagItem.length / 4),
+  };
   const compareTokens = (
     check: string,
     base: number[],
@@ -333,7 +342,7 @@ export function gate(
         taskTokens(baseline, scenario, profile),
         taskTokens(candidate, scenario, profile),
         candidateRuns.length > 0,
-        mode === "js-cell" ? untrustedFlagTokens : 0,
+        mode === "js-cell" ? untrustedFlagTokens[profile] : 0,
       );
   }
 
