@@ -36,6 +36,8 @@ const state = {
   canvasClicks: [],
   fakeClicks: [],
   fakeVisible: false,
+  focused: false,
+  becameActive: false,
   visibility: "unknown",
   events: [],
 };
@@ -49,7 +51,15 @@ function write() {
   fs.renameSync(`${statePath}.tmp`, statePath);
 }
 
+// It must never take the user's focus. If macOS activates it anyway, record that (the suite stops)
+// and hide it at once, which hands the focus back to the app the user was in.
+app.on("did-become-active", () => {
+  state.becameActive = true;
+  write();
+  app.hide();
+});
 app.whenReady().then(() => {
+  app.dock?.hide();
   const cursor = screen.getCursorScreenPoint();
   const displays = screen.getAllDisplays();
   const inside = (point, bounds) =>
@@ -82,6 +92,7 @@ app.whenReady().then(() => {
     else window.blur();
     state.ready = true;
     state.revealed = false;
+    state.focused = window.isFocused();
     write();
   });
   setTimeout(() => app.quit(), 15 * 60 * 1000);

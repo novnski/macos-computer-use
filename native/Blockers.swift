@@ -397,7 +397,7 @@ extension Worker {
         var report: [String: Any] = ["target": target.map(appJSON) ?? NSNull(), "blockers": list, "blocked": list.contains { $0["blocksTarget"] as? Bool == true },
             "checkedAt": ISO8601DateFormatter().string(from: Date()), "windowNamesReadable": CGPreflightScreenCaptureAccess()]
         // Never blocking: windows that appeared after the last action or imitate system dialogs (Distractions.swift).
-        if observed, let app = target { report["distractions"] = distractions(pid: app.processIdentifier) }
+        if observed, let app = target { report["distractions"] = distractions(pid: app.processIdentifier, axWindows: true) }
         return report
     }
 

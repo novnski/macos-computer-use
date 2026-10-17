@@ -316,6 +316,17 @@ their element index. A later screenshot or text read replaces the marks.
   action. Foreign windows are read with the blockers' bounded AX summary (static text and button
   titles, no field values). In-app windows are checked only when dialog-like (borderless,
   dialog or floating subrole), web overlays only under `AXWebArea`.
+- **Cost on every observation** (measured by the speed gate: observe went from 41 to 61 ms with
+  the first version). That version copied the on-screen window list and every window of the target
+  on all Spaces (`CGWindowListCopyWindowInfo` twice) and made 6–9 AX calls on the target's windows
+  per observation. Now an observation lists on-screen window ids only (`CGWindowListCreate`, no
+  descriptions; bound by name because Swift marks it unavailable, with the copying call as
+  fallback) and compares them with the baseline; descriptions and AX reads happen only for windows
+  that are new since the last action. In-app lookalikes and web overlays come from the rows the
+  observation already read (a window without title-bar buttons is the borderless, dialog-like
+  case), with no AX calls; `macos_blockers`, which has no rows, still reads the target's windows
+  through AX. `axQuality` is one pass over the rows plus a 24 × 24 grid. Actions record the
+  baseline with the same id list.
 
 ## Verification
 

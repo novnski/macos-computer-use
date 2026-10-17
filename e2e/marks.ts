@@ -1035,12 +1035,23 @@ try {
       canvasClicks: string[];
       fakeVisible: boolean;
       revealed?: boolean;
+      becameActive?: boolean;
       visibility: string;
       focused: boolean;
       content: Box;
       canvasControls?: Control[];
     };
-    const readElectron = () => readJSON<ElectronState>(electronStatePath);
+    // Refuse to go on if the fixture ever became the active app: quit everything at once.
+    const readElectron = async () => {
+      const value = await readJSON<ElectronState>(electronStatePath);
+      if (value.becameActive) {
+        quitFixtures();
+        throw new Error(
+          "The Electron fixture became the active app; all fixtures were quit and the suite stopped.",
+        );
+      }
+      return value;
+    };
     // A screen area free of the frontmost app's windows, and a place in the window order directly
     // behind that app's front window: there the fixture is visible without covering the user's app.
     const layout = readWindowOrder();
@@ -1138,12 +1149,17 @@ try {
       focusTaken = true;
       electronSummary.focusTaken = String(error);
     }
+    const launchState = await readElectron().catch(() => undefined);
     check(
       "electron: launched in the background without taking focus",
-      !focusTaken && ready?.focused === false,
+      !focusTaken &&
+        launchState?.focused !== true &&
+        launchState?.becameActive !== true,
       {
         ready: Boolean(ready),
-        focused: ready?.focused,
+        focused: launchState?.focused,
+        becameActive: launchState?.becameActive,
+        frontmost: frontmostApp(),
       },
     );
     if (focusTaken || !ready) {
@@ -1266,6 +1282,8 @@ try {
         Boolean(typed),
         (await readElectron()).value,
       );
+      assertBehindUser("electron after click and type", [ready.pid]);
+      await readElectron();
       // Marks: AX buttons plus controls drawn in a <canvas>.
       const electronMarks = await observeMarks(electronPid);
       await writeFile(
