@@ -155,7 +155,7 @@ enum IconArt {
     /// The trail leaves from the cursor's notch (its tail) and sweeps to the lower right.
     static var trailC: (CGPoint, CGPoint, CGPoint, CGPoint) {
         let notch = PointerArt.dart.point(PointerArt.dart.points[2], in: cursorRectC)
-        return (notch, CGPoint(x: notch.x + 30, y: notch.y + 210), CGPoint(x: 600, y: 820), CGPoint(x: 846, y: 842))
+        return (notch, CGPoint(x: notch.x + 30, y: notch.y + 210), CGPoint(x: 590, y: 800), CGPoint(x: 812, y: 806))
     }
     static func trailPoint(_ t: CGFloat) -> CGPoint {
         let (a, b, c, d) = trailC
@@ -316,7 +316,7 @@ enum LegacyIcon {
             c.addPath(stroked); c.clip()
             let colors = [NSColor(srgbRed: 0.55, green: 0.36, blue: 1, alpha: 1).cgColor, NSColor(srgbRed: 0.18, green: 0.71, blue: 1, alpha: 1).cgColor, NSColor(srgbRed: 0.21, green: 0.89, blue: 0.66, alpha: 1).cgColor]
             let g = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: colors as CFArray, locations: [0, 0.5, 1])!
-            c.drawLinearGradient(g, start: a, end: d, options: [])
+            c.drawLinearGradient(g, start: a, end: d, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
             c.restoreGState()
         }
         c.setFillColor(NSColor.white.withAlphaComponent(0.92).cgColor)

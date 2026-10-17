@@ -107,6 +107,43 @@ await run([
   "-o",
   `${bundle}/Resources/AppIcon.icns`,
 ]);
+// The layered Liquid Glass icon (assets/AppIcon.icon, design 1C) for macOS 26+, with the renditions
+// actool derives for 14/15. Command Line Tools have no actool: the drawn .icns above is used alone.
+const iconAssets = `${staging}/icon-assets`;
+await mkdir(iconAssets, { recursive: true });
+const actool = Bun.spawnSync(
+  [
+    "xcrun",
+    "actool",
+    "assets/AppIcon.icon",
+    "--compile",
+    iconAssets,
+    "--platform",
+    "macosx",
+    "--minimum-deployment-target",
+    "14.2",
+    "--app-icon",
+    "AppIcon",
+    "--output-partial-info-plist",
+    `${staging}/icon-partial.plist`,
+  ],
+  { cwd: root, stdout: "pipe", stderr: "pipe" },
+);
+if (actool.exitCode === 0 && (await Bun.file(`${iconAssets}/Assets.car`).exists())) {
+  await copyFile(`${iconAssets}/Assets.car`, `${bundle}/Resources/Assets.car`);
+  const plist = await readFile(`${bundle}/Info.plist`, "utf8");
+  await Bun.write(
+    `${bundle}/Info.plist`,
+    plist.replace(
+      "<key>CFBundleIconFile</key>",
+      "<key>CFBundleIconName</key><string>AppIcon</string><key>CFBundleIconFile</key>",
+    ),
+  );
+} else {
+  console.warn(
+    "actool unavailable or failed: using the drawn AppIcon.icns only (no Liquid Glass icon).",
+  );
+}
 // The Scripts helper (docs/features/structured-actions.md): a separate background-only app the
 // worker launches through LaunchServices, so scripts never inherit the worker's privacy grants.
 const scriptsHelper = `${bundle}/Helpers/macOS Computer Use Scripts.app/Contents`;
