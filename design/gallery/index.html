@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Design Gallery</title>
+<style>
+  :root {
+    --bg: #f5f5f7; --card: #ffffff; --text: #1d1d1f; --muted: #6e6e73; --line: rgba(0,0,0,.08);
+    --accent: #0071e3; --chip: rgba(0,0,0,.05); --shadow: 0 1px 2px rgba(0,0,0,.06), 0 8px 24px rgba(0,0,0,.06);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #111113; --card: #1c1c1e; --text: #f5f5f7; --muted: #a1a1a6; --line: rgba(255,255,255,.1);
+      --accent: #2997ff; --chip: rgba(255,255,255,.08); --shadow: 0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.3);
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #111113; --card: #1c1c1e; --text: #f5f5f7; --muted: #a1a1a6; --line: rgba(255,255,255,.1);
+    --accent: #2997ff; --chip: rgba(255,255,255,.08); --shadow: 0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.3);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif; -webkit-font-smoothing: antialiased; }
+  header { max-width: 1320px; margin: 0 auto; padding: 48px 24px 8px; }
+  h1 { font-size: 34px; letter-spacing: -.02em; margin: 0 0 8px; }
+  .lede { color: var(--muted); max-width: 820px; margin: 0; }
+  .how { margin-top: 18px; background: var(--card); border-radius: 16px; padding: 14px 18px; box-shadow: var(--shadow); max-width: 820px; }
+  .how code { background: var(--chip); padding: 2px 6px; border-radius: 6px; font-size: 13px; }
+  nav { position: sticky; top: 0; z-index: 5; backdrop-filter: saturate(180%) blur(18px); -webkit-backdrop-filter: saturate(180%) blur(18px); background: color-mix(in srgb, var(--bg) 80%, transparent); border-bottom: 1px solid var(--line); }
+  nav div { max-width: 1320px; margin: 0 auto; padding: 10px 24px; display: flex; gap: 6px; overflow-x: auto; }
+  nav a { color: var(--text); text-decoration: none; padding: 5px 12px; border-radius: 999px; background: var(--chip); white-space: nowrap; font-size: 14px; }
+  nav a:hover { background: var(--accent); color: #fff; }
+  main { max-width: 1320px; margin: 0 auto; padding: 8px 24px 64px; }
+  section { padding-top: 36px; }
+  h2 { font-size: 26px; letter-spacing: -.01em; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 18px; }
+  .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+  @media (max-width: 1000px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border-radius: 20px; box-shadow: var(--shadow); padding: 16px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  .title { display: flex; align-items: center; gap: 10px; }
+  .badge { background: var(--accent); color: #fff; font-weight: 800; border-radius: 999px; padding: 1px 10px; font-size: 15px; }
+  .name { font-weight: 650; font-size: 18px; }
+  .why { color: var(--muted); font-size: 14px; margin: 0; }
+  .hero { width: 100%; border-radius: 12px; display: block; cursor: zoom-in; background: var(--chip); }
+  .group { font-size: 11.5px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin-top: 4px; }
+  .thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 6px; }
+  .thumbs img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; object-position: top; border-radius: 8px; cursor: zoom-in; background: var(--chip); border: 1px solid var(--line); }
+  .motion img { width: 100%; border-radius: 10px; cursor: zoom-in; border: 1px solid var(--line); }
+  .code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); word-break: break-all; }
+  .extras { margin-top: 18px; background: var(--card); border-radius: 20px; box-shadow: var(--shadow); padding: 16px 20px; }
+  .extras ul { margin: 6px 0 0; padding-left: 20px; columns: 2; column-gap: 32px; }
+  @media (max-width: 800px) { .extras ul { columns: 1; } }
+  .sheet { width: 100%; border-radius: 16px; margin-top: 18px; box-shadow: var(--shadow); cursor: zoom-in; }
+  dialog { border: none; padding: 0; background: transparent; max-width: 96vw; max-height: 96vh; }
+  dialog::backdrop { background: rgba(0,0,0,.75); }
+  dialog img { max-width: 96vw; max-height: 92vh; display: block; border-radius: 12px; }
+  dialog p { color: #fff; text-align: center; margin: 8px 0 0; font-size: 13px; }
+  footer { max-width: 1320px; margin: 0 auto; padding: 0 24px 48px; color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>macOS Computer Use · Design Gallery</h1>
+  <p class="lede">Three designs for each of seven elements, built as real SwiftUI/AppKit prototype code in <code>design/Prototypes</code> and rendered offscreen. Every surface is shown on macOS 26/27 (Liquid Glass) in light and dark, and on macOS 14/15, where AppKit draws the genuine Sonoma/Sequoia controls.</p>
+  <div class="how">
+    <strong>Choosing:</strong> reply with one letter per element, for example <code>1A 2C 3A 4A 5C 6A 7A</code>. Mixing is fine (say "3A with 3C's preview stage").<br>
+    <strong>Performance:</strong> every animation is GPU-driven (Core Animation), runs only while its surface is visible, stops when agents go idle, and never sits on an agent's action path. Panels and menus do no work while closed.<br>
+    <strong>About the renders:</strong> nothing was shown on screen. Offscreen rendering cannot run the system's Liquid Glass compositor, so glass surfaces are a calibrated stand-in (blurred backdrop, tint, specular rim); the code calls the real <code>glassEffect</code> API on macOS 26+ and materials on 14/15. Menus (6A, 6C) are drawn mocks of what <code>NSMenu</code> draws from the same data. Tahoe's floating sidebar is a stand-in for <code>NavigationSplitView</code>'s.
+  </div>
+</header>
+<nav><div id="nav"></div></nav>
+<main id="main"></main>
+<footer>Re-render: <code>bun design/render.ts</code> (or <code>bun design/render.ts 3 5A</code> for a subset). Images land in <code>design/gallery/img</code>; Icon Composer documents are in <code>design/Icons</code>.</footer>
+<dialog id="zoom"><img alt=""><p></p></dialog>
+<script>
+const L = ["light", "dark"];
+const both = (stem, gens = ["tahoe", "legacy"], looks = L) => gens.flatMap(g => looks.map(a => ({ src: `${stem}-${g}-${a}.png`, label: `${stem.split("-").slice(1).join(" ")} · ${g === "tahoe" ? "26/27" : "14/15"} ${a}` })));
+const motion = (id, extra = []) => [
+  { src: `${id}-tahoe-motion.apng.png`, label: "Animation" },
+  { src: `${id}-reduced-tahoe-motion.apng.png`, label: "Reduce Motion" },
+  { src: `${id}-tahoe-strip.png`, label: "Frames" },
+  { src: `${id}-reduced-tahoe-strip.png`, label: "Frames · Reduce Motion" },
+  ...extra,
+];
+const icon = id => ({ hero: `${id}-icon.png`, groups: [], motion: [], code: [`design/Icons/${id}.icon`, "design/Prototypes/Icon/IconDesigns.swift"] });
+const setup = (id, states, file) => ({
+  hero: `${id}-${states[0]}-tahoe-light.png`,
+  groups: [["States", states.flatMap(s => both(`${id}-${s}`, ["tahoe"]))], ["macOS 14/15", states.flatMap(s => both(`${id}-${s}`, ["legacy"]))], ["Helper beside System Settings", both(`${id}-helper`)]],
+  motion: motion(id, id === "2C" ? [{ src: "2C-capture-tahoe-motion.apng.png", label: "Screen Recording scene" }] : []),
+  code: [`design/Prototypes/Setup/${file}`, "design/Prototypes/Setup/SetupShared.swift"],
+});
+const panes3A = ["general", "cursor", "blockedApps", "blockedSites", "activity", "permissions", "clients", "advanced"];
+const tabs3B = ["general", "cursor", "blocked", "activity", "advanced"];
+const pages3C = ["appearance", "blocked", "activity", "general"];
+const settings = (id, names, hero, file) => ({
+  hero: `${id}-${hero}-tahoe-light.png`,
+  groups: [["macOS 26/27", names.flatMap(n => both(`${id}-${n}`, ["tahoe"]))], ["macOS 14/15", names.flatMap(n => both(`${id}-${n}`, ["legacy"]))]],
+  motion: [], code: [`design/Prototypes/Settings/${file}`, "design/Prototypes/Settings/SettingsPanes.swift", "design/Prototypes/Settings/SettingsModel.swift"],
+});
+const glyph = (id, animated) => ({
+  hero: `${id}-bar-tahoe-light.png`,
+  groups: [["In the menu bar", both(`${id}-bar`)], ["Glyphs", [{ src: `${id}-tahoe-glyphs.png`, label: "idle · active · paused" }]]],
+  motion: animated ? [{ src: `${id}-glyph-tahoe-motion.apng.png`, label: "Active motion" }, { src: `${id}-glyph-tahoe-strip.png`, label: "Active motion frames" }] : [],
+  code: ["design/Prototypes/MenuBar/MenuBarDesigns.swift"],
+});
+const panel = id => ({
+  hero: `${id}-active-close-tahoe-light.png`,
+  groups: [["Active · paused · idle", ["active", "paused", "idle"].flatMap(s => both(`${id}-${s}-close`))], ["On the desktop", ["active", "paused", "idle"].flatMap(s => both(`${id}-${s}`))]],
+  motion: [], code: ["design/Prototypes/MenuBar/MenuPanels.swift", "design/Prototypes/MenuBar/MenuBarShared.swift"],
+});
+const cursor = id => ({
+  hero: `${id}-closeup-tahoe-light.png`,
+  groups: [["Three sessions", [...both(`${id}-sessions`), ...both(`${id}-closeup`)]], ["Contrast", [{ src: `${id}-backgrounds-tahoe-light.png`, label: "five backgrounds" }]]],
+  motion: motion(id), code: ["design/Prototypes/Cursor/CursorDesigns.swift"],
+});
+const timeline = id => ({ hero: `${id}-window-tahoe-light.png`, groups: [["Appearances", both(`${id}-window`)]], motion: [], code: ["design/Prototypes/Timeline/TimelineDesigns.swift"] });
+
+const elements = [
+  { n: 1, title: "App icon", sub: "Layered Icon Composer documents for macOS 26/27 (Default, Dark, Tinted, Clear) and a Big Sur-style fallback for 14/15 drawn from the same geometry.", designs: [
+    ["1A", "Agent Cursor", "The agent cursor itself as a Liquid Glass object, with the mint thinking ring it wears between actions. Vivid and simple; reads at 16 px.", icon("1A")],
+    ["1B", "Window & Click", "A light utility icon in the family of Screenshot and Automator: a frosted window, a classic arrow pressing its button, a blue click ripple.", icon("1B")],
+    ["1C", "Path", "A pro-tool icon: graphite field, the cursor, and the curved path it just travelled as a glowing glass tube with three action beats.", icon("1C")]] },
+  { n: 2, title: "Setup", sub: "Accessibility, Screen Recording and the optional browser, with the helper that sits beside System Settings. Grants are always read live; nothing counts as granted until macOS says so.", designs: [
+    ["2A", "Guided", "One permission per page: a large lit glyph on a soft halo, one sentence of why, one button. A grant draws a check, fills the progress capsule and slides to the next page (Reduce Motion: fades).", setup("2A", ["fresh", "waiting", "browser", "ready"], "Setup2A.swift")],
+    ["2B", "Checklist", "Today's single window, refined into System Settings-style rows. The row being set up expands in place with drag-in help; on grant it collapses with a spring and Done lights up.", setup("2B", ["fresh", "waiting", "ready"], "Setup2B.swift")],
+    ["2C", "Storyboard", "Steps in a glass sidebar; each permission shows a looping scene of what it enables: the cursor pressing a button in a background window, a capture frame closing on one window, a tab being driven.", setup("2C", ["fresh", "waiting", "browser", "ready"], "Setup2C.swift")]] },
+  { n: 3, title: "Settings", sub: "A real Settings window from the menu (⌘,) with settings the worker will honour: sounds, cursor, block lists (no-prompt refusals), history, plus Permissions, Clients and Advanced. Notifications are a single off-by-default row in General.", designs: [
+    ["3A", "System Settings", "Coloured glyph sidebar with search and a live status card where System Settings shows your account; eight grouped panes with a header. Familiar from macOS itself.", settings("3A", panes3A, "cursor", "Settings3A.swift")],
+    ["3B", "Classic Preferences", "The Safari/Mail shape: toolbar tabs on NSTabViewController that resize the window per tab, and right-aligned \"Label:\" columns. Dense, native, nothing to learn.", settings("3B", tabs3B, "cursor", "Settings3B.swift")],
+    ["3C", "Live Preview", "Five pages under a segmented control. Appearance opens on a stage where the cursors redraw as you change them (static otherwise); Blocked uses drop zones and chips; Activity leads with numbers.", settings("3C", pages3C, "appearance", "Settings3C.swift")]] },
+  { n: 4, title: "Menu-bar icon", sub: "Template glyphs for idle, active and paused. The active motion is a Core Animation layer on the status-item button: the GPU animates it, it exists only while agents work, and Reduce Motion keeps it still.", designs: [
+    ["4A", "Dart", "Outline when idle, filled with a dot orbiting the tip while agents work, pause bars when paused. Echoes the agent cursor.", glyph("4A", true)],
+    ["4B", "Disc", "A disc with the dart cut out; a ring pulses outward while active; pause bars when paused. Reads like a system status icon.", glyph("4B", true)],
+    ["4C", "Dart and Count", "Shows how many agents are working; nothing in the menu bar while idle (Settings can keep it shown); says Paused when paused.", glyph("4C", false)]] },
+  { n: 5, title: "Agent cursor", sub: "Shape, colour, label, motion and click feedback, with several sessions on screen at once and a Reduce Motion fallback (jump, still ring).", designs: [
+    ["5A", "Classic Arrow", "The Mac's own arrow proportions in the session colour with a white rim and a flag-shaped label. Thinking: a comet orbits the tip. Click: the arrow dips and a ring ripples.", cursor("5A")],
+    ["5B", "Glass Dart", "A tinted Liquid Glass dart with a glass name capsule (solid gradient on 14/15). Thinking: a highlight sweeps across the glass and the label breathes three dots. Moving: two ghosts.", cursor("5B")],
+    ["5C", "Name Tag", "A compact dart with a multiplayer-style tag hanging from its tail: the most legible with several sessions. Draws its path as fading dots; thinking shows dots in the tag.", cursor("5C")]] },
+  { n: 6, title: "Menu-bar panel", sub: "What opens from the icon, now that the top-of-screen notices are off by default: live state, each agent in its cursor colour with the app it is using and for how long, Stop per app, Stop All (⌃⌥⌘.), Pause/Resume, and Timeline, Settings and permission status. Nothing exists while closed; while open, durations tick from one 1 Hz timer and activity follows the worker's existing change notifications.", designs: [
+    ["6A", "Richer Native Menu", "A real NSMenu: each agent as a small label in its colour with its time, each app with its live action and time, and Stop Using <App> in the app's submenu. Arrow keys, type-to-select and VoiceOver come free and it looks identical on 14/15. Like every menu it captures input while open (timers must run in the common modes) and closes on any click, so Stop sits one level down.", panel("6A")],
+    ["6B", "Glass Panel", "A Control Center-style panel: one card per agent listing its apps with their own Stop, a big Pause/Resume, Stop All with ⌃⌥⌘., and Timeline / Settings / Setup. Non-modal: the user keeps working while it is open, and it shows the most. It has to earn its nativeness: a non-activating panel that never steals focus, Tab/arrow focus and Esc, VoiceOver grouping, closing on outside clicks; on 14/15 it uses the popover material.", panel("6B")],
+    ["6C", "Control Center Menu", "The pattern of macOS's own Wi-Fi menu: a switch in the header pauses and resumes, agents are rows with round avatars in their cursor colour, and the hovered agent expands to list its apps with a Stop each; permission chips sit at the bottom. Menu behaviour users know, very much at home on 26/27; the switch and inline Stops are custom views that need their own focus and VoiceOver work, and expansion is plainer on 14/15.", panel("6C")]] },
+  { n: 7, title: "Timeline", sub: "The metadata-only activity history (time, session, app, action, the agent's summary, outcome). Only the user clears or exports.", designs: [
+    ["7A", "Console Table", "Today's table refined like Console and Activity Monitor: toolbar search and filters, session colours, real app icons, and an inspector for the selected action.", timeline("7A")],
+    ["7B", "Sessions & Story", "Sessions by day in a sidebar; the selected session reads as a story on a vertical rail, with a window thumbnail at each step when thumbnails are on.", timeline("7B")],
+    ["7C", "Overview", "Screen Time-style: actions per hour stacked by agent, most-used apps and sessions, and the latest actions, with the full list one click away.", timeline("7C")]] },
+];
+
+const extras = ["Permissions pane: live Accessibility, Screen Recording, browser and Paste-from-Other-Apps status with Open Setup", "Clients pane: one-click Connect for Claude Code, Claude Desktop, Codex, Cursor and VS Code (mcu install-client)", "Customisable Stop shortcut (⌃⌥⌘. by default)", "Menu-bar item: always, or only while agents work", "Sound choice per event (start, finish, failure, refusal, your Stop/Pause)", "Cursor label content (client, client and app, none) and an optional motion path", "Block whole categories: password managers, finance and crypto apps, terminals and editors", "Block sign-in and account pages everywhere; apply blocks in private windows", "Notifications as one row in General: off by default, with a position", "History on/off, retention, thumbnails, display-awake policy, export and clear", "Developer: gateway idle limit, debug overlays (hit targets, cover checks), verbose logs, Run Doctor", "Reset all settings"];
+
+const $ = (tag, attrs = {}, ...kids) => { const e = document.createElement(tag); Object.assign(e, attrs); kids.forEach(k => e.append(k)); return e; };
+const zoom = document.getElementById("zoom");
+const open = (src, label) => { zoom.querySelector("img").src = src; zoom.querySelector("p").textContent = label || ""; zoom.showModal(); };
+zoom.addEventListener("click", () => zoom.close());
+const img = (src, label, cls) => { const i = $("img", { src: "img/" + src, alt: label || src, loading: "lazy", className: cls || "" }); i.title = label || ""; i.onerror = () => i.remove(); i.onclick = () => open(i.src, label); return i; };
+
+const nav = document.getElementById("nav"), main = document.getElementById("main");
+for (const el of elements) {
+  nav.append($("a", { href: "#e" + el.n, textContent: `${el.n} · ${el.title}` }));
+  const section = $("section", { id: "e" + el.n }, $("h2", { textContent: `${el.n} · ${el.title}` }), $("p", { className: "sub", textContent: el.sub }));
+  const grid = $("div", { className: "grid" });
+  for (const [id, name, why, d] of el.designs) {
+    const card = $("div", { className: "card" },
+      $("div", { className: "title" }, $("span", { className: "badge", textContent: id }), $("span", { className: "name", textContent: name })),
+      $("p", { className: "why", textContent: why }), img(d.hero, `${id} ${name}`, "hero"));
+    for (const [label, files] of d.groups) {
+      const thumbs = $("div", { className: "thumbs" });
+      files.forEach(f => thumbs.append(img(f.src, f.label)));
+      card.append($("div", { className: "group", textContent: label }), thumbs);
+    }
+    if (d.motion.length) {
+      const m = $("div", { className: "motion" });
+      d.motion.forEach(f => m.append($("div", { className: "group", textContent: f.label }), img(f.src, f.label)));
+      card.append(m);
+    }
+    card.append($("div", { className: "code", textContent: d.code.join(" · ") }));
+    grid.append(card);
+  }
+  section.append(grid);
+  if (el.n === 3) section.append($("div", { className: "extras" }, $("strong", { textContent: "Settings proposed beyond the brief" }), $("ul", {}, ...extras.map(x => $("li", { textContent: x })))));
+  section.append(img(`sheet-${el.n}.png`, `Contact sheet ${el.n}`, "sheet"));
+  main.append(section);
+}
+</script>
+</body>
+</html>

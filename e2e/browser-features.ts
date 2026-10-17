@@ -873,6 +873,57 @@ try {
     },
   );
 
+  // The user's blocked websites (docs/features/interface.md): set in the test worker's own
+  // settings domain, forwarded by the host, refused by the extension without a prompt.
+  await check(
+    "blocked websites are refused at once, other tabs keep working",
+    async () => {
+      const domain = "dev.novnski.macos-computer-use.worker.e2e";
+      const setSites = async (sites: string[]) => {
+        let current: Record<string, unknown> = {};
+        try {
+          current = JSON.parse(
+            execFileSync("plutil", ["-convert", "json", "-o", "-", "-"], {
+              input: execFileSync("defaults", ["export", domain, "-"], {
+                stdio: ["ignore", "pipe", "pipe"],
+              }),
+            }).toString(),
+          );
+        } catch {}
+        const settings = {
+          ...((current.InterfaceSettings as Record<string, unknown>) ?? {}),
+          blockedSites: sites,
+        };
+        const json = resolve(artifacts, "settings-domain.json");
+        const plist = resolve(artifacts, "settings-domain.plist");
+        await writeFile(
+          json,
+          JSON.stringify({ ...current, InterfaceSettings: settings }),
+        );
+        execFileSync("plutil", ["-convert", "xml1", "-o", plist, json]);
+        execFileSync("defaults", ["import", domain, plist]);
+        // The worker re-reads settings at most once a second; the host polls every 500 ms.
+        await sleep(1800);
+      };
+      await setSites(["127.0.0.1/article"]);
+      try {
+        const started = Date.now();
+        await rejects(
+          tab("/article").then((blocked) => blocked.click([40, 40])),
+          /site_blocked_by_user: 127\.0\.0\.1\/article/,
+        );
+        data.blockedSiteMs = Date.now() - started;
+        assert.ok(
+          Date.now() - started < 5000,
+          "refused without waiting on a prompt",
+        );
+        await (await tab("/shop")).click([40, 40]);
+      } finally {
+        await setSites([]);
+      }
+    },
+  );
+
   // ---------------------------------------------------------------- 5. Traces and network
   const perfTab = await tab("/perf");
   await check(

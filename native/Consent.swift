@@ -250,6 +250,14 @@ final class Consent: NSObject {
         if target.pid == getpid() || target.bundleId == Consent.workerBundle {
             return .deny(refusal("consent_denied", "worker_ui", "macOS Computer Use never operates its own windows (consent prompts, setup). Nothing was sent.", self.policy(target), operation: Consent.describe(method, input)))
         }
+        // The user's own block list refuses without asking, with app rules on or off. It is a cached
+        // lookup; the app is classified only when a category is blocked or a refusal is built.
+        if let reason = UserSettings.shared.blockReason(target) {
+            let details: [String: Any] = ["reason": "blocked_by_user", "app": target.json, "operation": Consent.describe(method, input),
+                                          "category": self.policy(target).category.rawValue,
+                                          "changeableBy": "the user, in Settings > Blocked in the macOS Computer Use menu-bar item"]
+            return .deny(Failure(code: "consent_denied", message: "\(reason). macOS Computer Use refuses it without asking; nothing was sent. Do not retry or work around it; only the user can change it, in Settings.", details: details))
+        }
         // The client approved this call; with app rules off (the default) there is nothing more to
         // check, so the app is not classified (that reads its Info.plist) on every request: the
         // gate and authorize() each evaluate once per call.

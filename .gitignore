@@ -7,3 +7,7 @@ artifacts/
 !.env.example
 .DS_Store
 research/
+# Design renders are reproducible: bun design/render.ts
+design/gallery/img/
+design/Icons/renders/
+design/Icons/legacy/

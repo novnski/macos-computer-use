@@ -520,6 +520,7 @@ enum ActivityRecorder {
                                       pid: pid, identity: input["app"] as? String, label: input["activityLabel"] as? String, summary: input["summary"] as? String, started: started, ended: Date(),
                                       outcome: outcome, error: error, effect: (result?["effect"] as? [String: Any])?["kind"] as? String,
                                       resultApp: result?["app"] as? [String: Any], steps: result?["stepsTotal"] as? Int, stepsCompleted: result?["stepsCompleted"] as? Int)
+            if outcome == "error" { InterfaceSounds.shared.play(error == "consent_denied" ? "blocked" : "failed") }
             let store = ActivityStore.shared
             guard store.settings.thumbnails, let target = pid ?? (result?["app"] as? [String: Any])?["pid"].flatMap({ ($0 as? Int).map(pid_t.init) }) else {
                 store.record(draft)
@@ -568,6 +569,15 @@ enum ActivityRecorder {
             if let error = store.storageError { result["storageError"] = error }
             return result
         case "status": return store.status()
+        case let operation where ActivityLaunch.testMode && ["open_settings", "settings_state", "close_settings"].contains(operation):
+            // Test transport only: the Settings window behind every window, never activated.
+            let settings = SettingsWindow.shared
+            switch operation {
+            case "open_settings": settings.show(activate: false, page: (input["page"] as? String).flatMap(SettingsPage.init(rawValue:)))
+            case "close_settings": settings.testClose()
+            default: break
+            }
+            return settings.testState()
         case let operation where ActivityLaunch.testMode:
             let window = TimelineWindow.shared
             switch operation {

@@ -209,7 +209,8 @@ though the worker returns it as a result rather than a thrown failure.
 
 ### Timeline window and options
 
-The menu-bar item has **Activity Timeline…** and an **Activity Options** submenu:
+The menu-bar item has **Activity Timeline…**; the options below moved to Settings > Activity
+(docs/features/interface.md):
 
 - **Show a Notice When a Task Starts** (off by default). The notice position is in
   `settings.json` under `notices.position`: `top-center`, `top-right`, `bottom-center` or

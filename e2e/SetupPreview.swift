@@ -27,6 +27,75 @@ final class SessionRecordings {
     static let shared = SessionRecordings()
     func recording(windowId: Int) -> SessionRecording? { nil }
 }
+// Stand-ins for the worker parts the shipped Feedback.swift reaches that this harness does not
+// compile (cursors, presence, keep-awake, the activity store and the windows opened from the menu).
+final class AgentCursor {
+    final class Drawing { var color: NSColor = .systemBlue }
+    let drawing = Drawing()
+    let panel = NSPanel()
+    var shown: Bool { false }
+}
+final class AgentCursors {
+    private(set) var cursors: [String: AgentCursor] = [:]
+    var state: () -> (busy: Set<String>, active: Set<String>) = { ([], []) }
+    var reduceMotion: Bool { false }
+    var reduceMotionSource: String { "system" }
+    func cursor(_ session: String) -> AgentCursor { if let c = cursors[session] { return c }; let c = AgentCursor(); cursors[session] = c; return c }
+    func refresh(busy: Set<String>, active: Set<String>) {}
+    func remove(session: String) { cursors.removeValue(forKey: session) }
+    func hide(pids: Set<pid_t>) {}
+    func hideAll() {}
+    func move(session: String, label: String, to point: CGPoint, above windowId: Int?, pid: pid_t?, pressed: Bool, check: () throws -> Void) throws { try check() }
+    func press(session: String, check: () throws -> Void) throws { try check() }
+    func target(session: String, pid: pid_t) -> Int? { nil }
+    func json() -> [[String: Any]] { [] }
+}
+final class Presence {
+    static let shared = Presence()
+    func began(session: String, key: String, name: String, pid: pid_t?) {}
+    func ended(session: String) {}
+    func stopped() {}
+    func state() -> [String: Any] { [:] }
+}
+final class KeepAwake {
+    static let shared = KeepAwake()
+    func update(active: Bool, inFlight: Bool) {}
+    func sessionEnded(_ session: String) {}
+    func json() -> [String: Any] { [:] }
+}
+final class SessionClients {
+    static let shared = SessionClients()
+    func display(_ session: String) -> String { "Agent \(session)" }
+}
+final class ActivityStore {
+    static let shared = ActivityStore()
+    func status() -> [String: Any] { [:] }
+}
+final class UserSettings {
+    static let shared = UserSettings()
+    static let changed = Notification.Name("preview.settings.changed")
+    struct Values { var menuBarAlways = false; var cursorLabel = "client" }
+    var values = Values()
+    var json: [String: Any] { [:] }
+}
+final class InterfaceSounds {
+    static let shared = InterfaceSounds()
+    func play(_ event: String) {}
+}
+final class TimelineWindow {
+    static let shared = TimelineWindow()
+    func makeMenuItems() -> [NSMenuItem] { [NSMenuItem(title: "Activity Timeline…", action: nil, keyEquivalent: "")] }
+}
+final class SettingsWindow {
+    static let shared = SettingsWindow()
+    func makeMenuItem() -> NSMenuItem { NSMenuItem(title: "Settings…", action: nil, keyEquivalent: ",") }
+}
+/// The preview is not an E2E test worker: its windows open normally for the screenshots.
+enum TestWorker { static let flagged = false }
+final class ConsentApps {
+    static let shared = ConsentApps()
+    func makeMenuItem() -> NSMenuItem { NSMenuItem(title: "Apps…", action: nil, keyEquivalent: "") }
+}
 
 final class Runner {
     let out: URL

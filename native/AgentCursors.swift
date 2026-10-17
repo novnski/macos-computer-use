@@ -16,26 +16,59 @@ final class CursorPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+/// The 5B agent cursor (docs/features/interface.md): a dart tinted with the session colour, a
+/// white rim and dark hairline that read on any background, and the client's name in a glass capsule
+/// (a material on macOS 14/15). Drawing is static; thinking, press and ripple are layer animations.
 final class CursorDrawing: NSView {
-    var pressed = false { didSet { if pressed != oldValue { needsDisplay = true } } }
+    var pressed = false { didSet { if pressed != oldValue { needsDisplay = true; if pressed { ripple() } } } }
     /// An action of this session is in flight.
     var busy = false { didSet { if busy != oldValue { needsDisplay = true; updateMotion() } } }
     /// The session's task is active between actions.
     var thinking = false { didSet { if thinking != oldValue { needsDisplay = true; updateMotion() } } }
-    /// False under Reduce Motion: no bob or breathing, a static ring.
+    /// False under Reduce Motion: no bob, breathing or ripple; a static ring.
     var animated = true { didSet { if animated != oldValue { updateMotion() } } }
-    var color: NSColor = .white { didSet { needsDisplay = true } }
-    var label = "" { didSet { needsDisplay = true } }
+    var ripples = true
+    var color: NSColor = .white { didSet { if color != oldValue { needsDisplay = true; labelView.dot.layer?.backgroundColor = color.cgColor } } }
+    var label = "" { didSet { if label != oldValue { labelView.text.stringValue = label; labelView.isHidden = label.isEmpty; layoutLabel() } } }
+    /// 0.75…1.75 (Settings > Appearance > Size).
+    var scale: CGFloat = 1 { didSet { if scale != oldValue { needsDisplay = true; layoutLabel() } } }
     static let labelFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
-    static func width(for label: String) -> CGFloat {
-        label.isEmpty ? 54 : max(54, 30 + ceil((label as NSString).size(withAttributes: [.font: labelFont]).width) + 18)
-    }
+    /// The hotspot (the dart's tip) inside the view, y-down.
+    static let tip = CGPoint(x: 9, y: 7)
+    private let labelView = CursorLabelView()
+
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
+        labelView.isHidden = true
+        addSubview(labelView)
     }
     required init?(coder: NSCoder) { nil }
     override var isFlipped: Bool { true }
+
+    private var dartHeight: CGFloat { 24 * scale }
+    private var dartRect: CGRect {
+        let d = dartHeight
+        let size = CGSize(width: d * 0.72, height: d)
+        let vertex = PointerArt.dart.point(PointerArt.dart.points[0], in: CGRect(origin: .zero, size: size))
+        return CGRect(origin: CGPoint(x: CursorDrawing.tip.x - vertex.x, y: CursorDrawing.tip.y - vertex.y), size: size)
+    }
+    private var labelOrigin: CGPoint { CGPoint(x: CursorDrawing.tip.x + dartHeight * 0.62, y: CursorDrawing.tip.y + dartHeight * 0.8) }
+    /// The panel size for a label at a scale.
+    static func size(for label: String, scale: CGFloat) -> NSSize {
+        let d = 24 * scale
+        let dart = NSSize(width: tip.x + d * 0.8 + 8, height: tip.y + d + 8)
+        guard !label.isEmpty else { return NSSize(width: max(54, dart.width), height: max(54, dart.height)) }
+        let text = ceil((label as NSString).size(withAttributes: [.font: labelFont]).width)
+        return NSSize(width: max(54, tip.x + d * 0.62 + text + 30), height: max(54, tip.y + d * 0.8 + 21 + 6))
+    }
+    static func width(for label: String) -> CGFloat { size(for: label, scale: 1).width }
+    private func layoutLabel() {
+        let text = ceil((label as NSString).size(withAttributes: [.font: CursorDrawing.labelFont]).width)
+        labelView.frame = NSRect(origin: labelOrigin, size: NSSize(width: text + 28, height: 21))
+        labelView.needsLayout = true
+    }
+
     /// The thinking motion: the render server breathes and bobs the layer; the main thread only
     /// adds or removes the animations when the state changes.
     var moving: Bool { layer?.animation(forKey: "thinking.bob") != nil }
@@ -47,7 +80,7 @@ final class CursorDrawing: NSView {
             let bob = CABasicAnimation(keyPath: "transform.translation.y")
             bob.fromValue = 0; bob.toValue = 1.5
             let breathe = CABasicAnimation(keyPath: "opacity")
-            breathe.fromValue = 1; breathe.toValue = 0.72
+            breathe.fromValue = 1; breathe.toValue = 0.78
             for animation in [bob, breathe] {
                 animation.duration = 0.8
                 animation.autoreverses = true
@@ -61,63 +94,126 @@ final class CursorDrawing: NSView {
             layer.removeAnimation(forKey: "thinking.breathe")
         }
     }
+    /// One ring from the tip on press, removed by Core Animation when it ends.
+    private func ripple() {
+        guard ripples, animated, let layer = layer else { return }
+        let ring = CAShapeLayer()
+        let radius = dartHeight * 0.9
+        ring.frame = CGRect(x: CursorDrawing.tip.x - radius, y: CursorDrawing.tip.y - radius, width: radius * 2, height: radius * 2)
+        ring.path = CGPath(ellipseIn: CGRect(origin: .zero, size: ring.frame.size), transform: nil)
+        ring.fillColor = nil
+        ring.strokeColor = color.cgColor
+        ring.lineWidth = 2
+        ring.opacity = 0
+        layer.addSublayer(ring)
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { ring.removeFromSuperlayer() }
+        let scale = CABasicAnimation(keyPath: "transform.scale")
+        scale.fromValue = 0.25; scale.toValue = 1
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0.85; fade.toValue = 0
+        let group = CAAnimationGroup()
+        group.animations = [scale, fade]
+        group.duration = 0.38
+        group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        ring.add(group, forKey: "ripple")
+        CATransaction.commit()
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         NSColor.clear.setFill()
         dirtyRect.fill(using: .copy)
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        let tip = CursorDrawing.tip
         if busy || thinking {
             // Acting: a stronger ring. Thinking: a lighter one (the layer animation breathes it).
+            let r = dartHeight * 0.55
             color.withAlphaComponent(busy ? 0.55 : 0.45).setStroke()
-            let halo = NSBezierPath(ovalIn: NSRect(x: 2, y: 0, width: 24, height: 24))
+            let halo = NSBezierPath(ovalIn: NSRect(x: tip.x - r + 2, y: tip.y - r + 2, width: r * 2, height: r * 2))
             halo.lineWidth = 2
             halo.stroke()
         }
-        NSGraphicsContext.saveGraphicsState()
-        let shadow = NSShadow()
-        shadow.shadowColor = .black.withAlphaComponent(0.35)
-        shadow.shadowBlurRadius = 4
-        shadow.shadowOffset = NSSize(width: 0, height: 2)
-        shadow.set()
-        let path = NSBezierPath()
-        let scale: CGFloat = pressed ? 0.86 : 1
-        // Normalized geometry recovered from AgentCursor.path, with provenance
-        // recorded in docs/REVERSE-ENGINEERING.md. Runtime is independent.
-        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: 9 + x * 31 * scale, y: 7 + y * 31 * scale) }
-        path.move(to: p(0.00599, 0.15864))
-        path.curve(to: p(0.15158, 0.00627), controlPoint1: p(-0.02364, 0.06456), controlPoint2: p(0.06169, -0.02474))
-        path.line(to: p(0.87634, 0.25652))
-        path.curve(to: p(0.88794, 0.48095), controlPoint1: p(0.97594, 0.29096), controlPoint2: p(0.9834, 0.43547))
-        path.line(to: p(0.59343, 0.62108))
-        path.line(to: p(0.45955, 0.92925))
-        path.curve(to: p(0.2451, 0.91717), controlPoint1: p(0.41611, 1.02925), controlPoint2: p(0.27801, 1.02146))
-        path.line(to: p(0.00599, 0.15864))
-        path.close()
-        (pressed ? color.blended(withFraction: 0.3, of: .black) ?? color : color).setFill()
-        path.fill()
-        NSGraphicsContext.restoreGraphicsState()
-        // A white inner line and a dark outline keep any session color readable on any background.
-        NSColor.white.withAlphaComponent(0.95).setStroke()
-        path.lineWidth = 2.6
-        path.lineJoinStyle = .round
-        path.stroke()
-        NSColor.black.withAlphaComponent(0.8).setStroke()
-        path.lineWidth = 0.9
-        path.stroke()
-        guard !label.isEmpty else { return }
-        let attributes: [NSAttributedString.Key: Any] = [.font: CursorDrawing.labelFont, .foregroundColor: CursorDrawing.textColor(on: color)]
-        let size = (label as NSString).size(withAttributes: attributes)
-        let pill = NSRect(x: 30, y: 30, width: ceil(size.width) + 14, height: 18)
-        color.setFill()
-        NSBezierPath(roundedRect: pill, xRadius: 9, yRadius: 9).fill()
-        NSColor.white.withAlphaComponent(0.9).setStroke()
-        let edge = NSBezierPath(roundedRect: pill.insetBy(dx: 0.5, dy: 0.5), xRadius: 8.5, yRadius: 8.5)
-        edge.lineWidth = 1
-        edge.stroke()
-        (label as NSString).draw(at: CGPoint(x: pill.minX + 7, y: pill.minY + (pill.height - size.height) / 2), withAttributes: attributes)
+        context.saveGState()
+        if pressed {
+            context.translateBy(x: tip.x, y: tip.y)
+            context.scaleBy(x: 0.86, y: 0.86)
+            context.translateBy(x: -tip.x, y: -tip.y)
+        }
+        let path = PointerArt.dart.path(in: dartRect)
+        let fill = pressed ? (color.blended(withFraction: 0.25, of: .black) ?? color) : color
+        // Tinted body with a coloured glow and a soft drop shadow.
+        context.saveGState()
+        context.setShadow(offset: CGSize(width: 0, height: -2), blur: 5, color: color.withAlphaComponent(0.45).cgColor)
+        context.addPath(path)
+        context.setFillColor(fill.cgColor)
+        context.fillPath()
+        context.restoreGState()
+        context.saveGState()
+        context.addPath(path)
+        context.clip()
+        let light = (fill.blended(withFraction: 0.35, of: .white) ?? fill).withAlphaComponent(0.95)
+        if let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: [light.cgColor, fill.cgColor] as CFArray, locations: [0, 1]) {
+            let box = path.boundingBox
+            context.drawLinearGradient(gradient, start: CGPoint(x: box.minX, y: box.minY), end: CGPoint(x: box.maxX, y: box.maxY), options: [])
+        }
+        context.restoreGState()
+        // A white rim and a dark hairline keep any session colour readable on any background.
+        context.addPath(path)
+        context.setStrokeColor(NSColor.white.withAlphaComponent(0.96).cgColor)
+        context.setLineWidth(2.2)
+        context.setLineJoin(.round)
+        context.strokePath()
+        context.addPath(path.copy(strokingWithWidth: 2.2, lineCap: .round, lineJoin: .round, miterLimit: 4))
+        context.setStrokeColor(NSColor.black.withAlphaComponent(0.55).cgColor)
+        context.setLineWidth(0.6)
+        context.strokePath()
+        context.restoreGState()
     }
-    static func textColor(on color: NSColor) -> NSColor {
-        guard let rgb = color.usingColorSpace(.sRGB) else { return .white }
-        let luminance = 0.2126 * rgb.redComponent + 0.7152 * rgb.greenComponent + 0.0722 * rgb.blueComponent
-        return luminance > 0.6 ? .black : .white
+    static func textColor(on color: NSColor) -> NSColor { InterfacePalette.readableText(on: color) }
+}
+
+/// The name capsule: real Liquid Glass on macOS 26+, a material on 14/15, with the session's dot.
+/// Laid out by hand (no constraints): it changes only when the label does.
+final class CursorLabelView: NSView {
+    let text = NSTextField(labelWithString: "")
+    let dot = NSView()
+    private let background: NSView
+    private let content = NSView()
+    override init(frame: NSRect) {
+        if #available(macOS 26.0, *) {
+            let glass = NSGlassEffectView()
+            glass.cornerRadius = 10.5
+            background = glass
+        } else {
+            let material = NSVisualEffectView()
+            material.material = .popover
+            material.state = .active
+            material.blendingMode = .behindWindow
+            material.wantsLayer = true
+            material.layer?.cornerRadius = 10.5
+            material.layer?.masksToBounds = true
+            background = material
+        }
+        super.init(frame: frame)
+        text.font = CursorDrawing.labelFont
+        text.textColor = .labelColor
+        text.lineBreakMode = .byTruncatingTail
+        dot.wantsLayer = true
+        dot.layer?.cornerRadius = 3.5
+        content.addSubview(dot)
+        content.addSubview(text)
+        if #available(macOS 26.0, *), let glass = background as? NSGlassEffectView { glass.contentView = content } else { background.addSubview(content) }
+        addSubview(background)
+        setAccessibilityElement(false)
+    }
+    required init?(coder: NSCoder) { nil }
+    override func layout() {
+        super.layout()
+        background.frame = bounds
+        content.frame = bounds
+        dot.frame = NSRect(x: 8, y: (bounds.height - 7) / 2, width: 7, height: 7)
+        text.sizeToFit()
+        text.frame = NSRect(x: 20, y: (bounds.height - text.frame.height) / 2, width: min(text.frame.width, bounds.width - 26), height: text.frame.height)
     }
 }
 
@@ -133,6 +229,10 @@ final class AgentCursor {
     var idleHidden = false
     /// "glide" (animated after the action) or "jump" (Reduce Motion, first appearance).
     var lastMove = "none"
+    /// The soft shadow around the target window (created on first use).
+    lazy var shadow = WindowShadow()
+    /// Bounds seen while the target moves: the shadow returns once they hold still.
+    var shadowPending: CGRect?
     let colorIndex: Int
     let colorSource: String
     init(session: String, colorIndex: Int, color: NSColor, colorSource: String) {
@@ -151,14 +251,17 @@ final class AgentCursor {
         drawing.color = color
     }
     var shown: Bool { panel.isVisible }
-    func setLabel(_ label: String) {
-        guard drawing.label != label else { return }
+    func setLabel(_ label: String) { layout(label: label, scale: drawing.scale) }
+    /// Resizes the panel for a label and scale, keeping the hotspot where it is.
+    func layout(label: String, scale: CGFloat) {
+        guard drawing.label != label || drawing.scale != scale || panel.frame.size != CursorDrawing.size(for: label, scale: scale) else { return }
+        let size = CursorDrawing.size(for: label, scale: scale)
+        let old = panel.frame
         drawing.label = label
-        let width = CursorDrawing.width(for: label)
-        var frame = panel.frame
-        frame.size.width = width
-        panel.setFrame(frame, display: false)
-        drawing.frame = NSRect(x: 0, y: 0, width: width, height: 54)
+        drawing.scale = scale
+        // The tip sits at a fixed offset from the top-left: keep the top edge where it was.
+        panel.setFrame(NSRect(x: old.minX, y: old.maxY - size.height, width: size.width, height: size.height), display: false)
+        drawing.frame = NSRect(origin: .zero, size: size)
     }
 }
 
@@ -168,11 +271,13 @@ final class AgentCursors {
     /// A cursor idle this long between actions fades out until the session acts again.
     static let idleLimit: TimeInterval = 30
     // Background monitor: what it needs about each shown cursor, under a lock.
-    private struct Watch { let session: String; let panel: Int; let target: Int; let point: CGPoint; let lastAction: Date; let covered: Bool }
+    private struct Watch { let session: String; let panel: Int; let target: Int; let point: CGPoint; let lastAction: Date; let covered: Bool
+                           let shadowPanel: Int?; let shadowBounds: CGRect?; let shadowPending: CGRect? }
     private let watchLock = NSLock()
     private var watches: [String: Watch] = [:]
     private let monitorQueue = DispatchQueue(label: "dev.novnski.macos-computer-use.cursors", qos: .utility)
     private var monitor: DispatchSourceTimer?
+    private var monitorInterval: Double = 0
     private var pendingState: (busy: Set<String>, active: Set<String>)?
     /// The sessions with an action in flight and with an active task (Feedback sets this), read when
     /// a cursor is placed after the reply: a cursor created then has missed every refresh.
@@ -212,7 +317,14 @@ final class AgentCursors {
     /// Index 0 is the first session's color (wallpaper-derived, else the user's accent color); the
     /// others come from the palette. Each live cursor holds a distinct index.
     private func color(_ index: Int) -> (NSColor, String) {
-        if index == 0 { return primaryColor }
+        switch UserSettings.shared.values.cursorColor {
+        case "accent":
+            if index == 0 { return (NSColor.controlAccentColor.usingColorSpace(.sRGB) ?? .systemBlue, "accent") }
+        case "palette":
+            return (AgentCursors.palette[index % AgentCursors.palette.count], "palette")
+        default:
+            if index == 0 { return primaryColor }
+        }
         let palette = distinctPalette
         return (palette[(index - 1) % palette.count], "palette")
     }
@@ -243,6 +355,7 @@ final class AgentCursors {
         let (color, source) = color(index)
         let cursor = AgentCursor(session: session, colorIndex: index, color: color, colorSource: source)
         cursor.drawing.animated = !reduceMotion && !plain
+        cursor.drawing.ripples = UserSettings.shared.values.clickRipples
         cursors[session] = cursor
         return cursor
     }
@@ -251,13 +364,20 @@ final class AgentCursors {
         try check()
         DispatchQueue.main.async { self.place(session: session, label: label, at: point, above: windowId, pid: pid, pressed: pressed) }
     }
-    private func origin(_ point: CGPoint) -> CGPoint {
+    private func origin(_ point: CGPoint, height: CGFloat) -> CGPoint {
         let top = NSScreen.screens.first?.frame.maxY ?? 0
-        return CGPoint(x: point.x - 9, y: top - point.y - 47)
+        return CGPoint(x: point.x - CursorDrawing.tip.x, y: top - point.y - (height - CursorDrawing.tip.y))
+    }
+    /// A window's bounds from metadata only (top-left origin). Safe off the main thread.
+    static func bounds(of window: Int) -> CGRect? {
+        let rows = CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(window)) as? [[String: Any]]
+        return (rows?.first?[kCGWindowBounds as String] as? [String: Any]).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) }
     }
     private func place(session: String, label: String, at point: CGPoint, above windowId: Int?, pid: pid_t?, pressed: Bool) {
         let cursor = self.cursor(session)
-        cursor.setLabel(plain ? "" : label)
+        let settings = UserSettings.shared.values
+        cursor.layout(label: plain ? "" : label, scale: plain ? 1 : CGFloat(settings.cursorScale))
+        cursor.drawing.ripples = settings.clickRipples
         cursor.lastAction = Date()
         cursor.idleHidden = false
         // The panel joins every Space, so it is drawn only above a target window the user can see
@@ -277,7 +397,7 @@ final class AgentCursors {
         cursor.panel.alphaValue = 1
         cursor.covered = false
         cursor.panel.order(.above, relativeTo: windowId)
-        let destination = NSRect(origin: origin(point), size: cursor.panel.frame.size)
+        let destination = NSRect(origin: origin(point, height: cursor.panel.frame.height), size: cursor.panel.frame.size)
         if reduceMotion || !wasShown || plain {
             cursor.panel.setFrame(destination, display: true)
             cursor.lastMove = "jump"
@@ -292,9 +412,20 @@ final class AgentCursors {
         cursor.position = point
         let (busy, active) = state()
         cursor.drawing.busy = busy.contains(session)
-        cursor.drawing.thinking = !plain && !busy.contains(session) && active.contains(session)
+        cursor.drawing.thinking = !plain && settings.cursorThinking && !busy.contains(session) && active.contains(session)
         cursor.drawing.updateMotion()
+        placeShadow(cursor, settings: settings)
         watch(cursor)
+    }
+    /// The shadow sits directly below the target window, so whatever covers the window covers it.
+    private func placeShadow(_ cursor: AgentCursor, settings: UserSettings.Values) {
+        guard !plain, settings.windowShadow, let target = cursor.targetWindow, let bounds = AgentCursors.bounds(of: target) else {
+            cursor.shadow.hide()
+            return
+        }
+        if cursor.shadow.visible, cursor.shadow.target == target, cursor.shadow.shownBounds == bounds { return }
+        cursor.shadowPending = nil
+        cursor.shadow.show(below: target, bounds: bounds, color: cursor.drawing.color, animated: !reduceMotion)
     }
     func press(session: String, check: () throws -> Void) throws {
         try check()
@@ -316,7 +447,7 @@ final class AgentCursors {
             self.pendingState = nil
             for (session, cursor) in self.cursors {
                 cursor.drawing.busy = busy.contains(session)
-                cursor.drawing.thinking = !self.plain && !busy.contains(session) && active.contains(session)
+                cursor.drawing.thinking = !self.plain && UserSettings.shared.values.cursorThinking && !busy.contains(session) && active.contains(session)
                 if busy.contains(session) { cursor.lastAction = Date() }
                 self.watch(cursor)
             }
@@ -324,6 +455,8 @@ final class AgentCursors {
     }
     func hide(_ cursor: AgentCursor) {
         cursor.panel.orderOut(nil)
+        cursor.shadow.hide()
+        cursor.shadowPending = nil
         cursor.covered = false
         cursor.drawing.updateMotion()
         watch(cursor)
@@ -336,6 +469,7 @@ final class AgentCursors {
         guard let cursor = cursors.removeValue(forKey: session) else { return }
         hide(cursor)
         cursor.panel.close()
+        cursor.shadow.close()
         watchLock.lock(); watches.removeValue(forKey: session); watchLock.unlock()
     }
     func target(session: String, pid: pid_t) -> Int? {
@@ -354,18 +488,24 @@ final class AgentCursors {
     private func watch(_ cursor: AgentCursor) {
         watchLock.lock()
         if !plain, cursor.shown, let target = cursor.targetWindow, let point = cursor.position {
-            watches[cursor.session] = Watch(session: cursor.session, panel: cursor.panel.windowNumber, target: target, point: point, lastAction: cursor.lastAction, covered: cursor.covered)
+            let shadowed = cursor.shadow.visible || cursor.shadowPending != nil
+            watches[cursor.session] = Watch(session: cursor.session, panel: cursor.panel.windowNumber, target: target, point: point, lastAction: cursor.lastAction, covered: cursor.covered,
+                                            shadowPanel: shadowed ? cursor.shadow.panel.windowNumber : nil, shadowBounds: cursor.shadow.shownBounds, shadowPending: cursor.shadowPending)
         } else {
             watches.removeValue(forKey: cursor.session)
         }
         let needed = !watches.isEmpty
+        // A shown shadow follows its window at 4 Hz; cursors alone are checked at 2 Hz.
+        let interval = watches.values.contains { $0.shadowPanel != nil } ? 0.25 : 0.5
         watchLock.unlock()
-        if needed, monitor == nil {
+        if needed, monitor == nil || monitorInterval != interval {
+            monitor?.cancel()
             let timer = DispatchSource.makeTimerSource(queue: monitorQueue)
-            timer.schedule(deadline: .now() + 0.5, repeating: 0.5, leeway: .milliseconds(100))
+            timer.schedule(deadline: .now() + interval, repeating: interval, leeway: .milliseconds(50))
             timer.setEventHandler { [weak self] in self?.check() }
             timer.resume()
             monitor = timer
+            monitorInterval = interval
         } else if !needed, let timer = monitor {
             timer.cancel()
             monitor = nil
@@ -384,7 +524,7 @@ final class AgentCursors {
         }
         return nil
     }
-    private enum Change { case hide(idle: Bool), cover(Bool), reorder }
+    private enum Change { case hide(idle: Bool), cover(Bool), reorder, shadowMoved(CGRect), shadowReorder }
     /// Runs on the monitor queue every 0.5 s while a cursor is shown.
     private func check() {
         watchLock.lock()
@@ -399,6 +539,14 @@ final class AgentCursors {
             if !above.contains(where: { ($0[kCGWindowNumber as String] as? Int) == watch.panel }) { changes.append((watch.session, watch.target, .reorder)) }
             let covered = AgentCursors.covering(watch.target, at: watch.point) != nil
             if covered != watch.covered { changes.append((watch.session, watch.target, .cover(covered))) }
+            if let shadow = watch.shadowPanel, let bounds = AgentCursors.bounds(of: watch.target) {
+                if bounds != watch.shadowBounds || watch.shadowPending != nil {
+                    changes.append((watch.session, watch.target, .shadowMoved(bounds)))
+                } else {
+                    let below = CGWindowListCopyWindowInfo([.optionOnScreenBelowWindow, .excludeDesktopElements], CGWindowID(watch.target)) as? [[String: Any]] ?? []
+                    if (below.first?[kCGWindowNumber as String] as? Int) != shadow { changes.append((watch.session, watch.target, .shadowReorder)) }
+                }
+            }
         }
         guard !changes.isEmpty else { return }
         DispatchQueue.main.async { self.apply(changes) }
@@ -414,6 +562,18 @@ final class AgentCursors {
             case .reorder:
                 // The user raised the target above the cursor: order the cursor back above it.
                 cursor.panel.order(.above, relativeTo: target)
+            case .shadowReorder:
+                if cursor.shadow.visible { cursor.shadow.panel.order(.below, relativeTo: target) }
+            case .shadowMoved(let bounds):
+                // Moving or resizing: hide at once, return at the new frame once it holds still.
+                if cursor.shadowPending == bounds {
+                    cursor.shadowPending = nil
+                    if UserSettings.shared.values.windowShadow { cursor.shadow.show(below: target, bounds: bounds, color: cursor.drawing.color, animated: !reduceMotion) }
+                } else {
+                    cursor.shadow.hide()
+                    cursor.shadowPending = bounds
+                }
+                watch(cursor)
             case .cover(let covered):
                 cursor.covered = covered
                 let alpha: CGFloat = covered ? 0 : 1
@@ -439,6 +599,8 @@ final class AgentCursors {
                                       "monitorRunning": monitor != nil]
             if let target = cursor.targetWindow { row["targetWindowId"] = target }
             if let pid = cursor.targetPid { row["targetPid"] = Int(pid) }
+            row["scale"] = Double(cursor.drawing.scale)
+            row["shadow"] = cursor.shadow.json()
             return row
         }
     }

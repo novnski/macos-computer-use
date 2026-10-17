@@ -12,6 +12,8 @@ export type NativePacket = {
   tabId?: number;
   taskId?: string;
   taskIds?: string[];
+  /** "policy" packets: the user's blocked website patterns. */
+  blockedSites?: string[];
   transferId?: string;
   messageId?: number;
   sessionId?: string;

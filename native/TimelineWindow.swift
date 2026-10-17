@@ -18,9 +18,8 @@ final class TimelineWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
     private var session: String?
     private var app: String?
     private var reloadScheduled = false
-    private let thumbnailsItem = NSMenuItem(title: "Save Window Thumbnails", action: #selector(toggleThumbnails), keyEquivalent: "")
-    private let displayItem = NSMenuItem(title: "Let Agents Keep the Display On", action: #selector(toggleDisplay), keyEquivalent: "")
-    private let noticesItem = NSMenuItem(title: "Show a Notice When a Task Starts", action: #selector(toggleNotices), keyEquivalent: "")
+    /// The 7C overview above the table (TimelineOverview.swift).
+    private let overview = TimelineOverviewModel()
 
     override init() {
         super.init()
@@ -30,36 +29,19 @@ final class TimelineWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
     // MARK: Menu
 
     /// "Activity Timeline…" and its options, for the menu-bar item.
+    /// "Activity Timeline…" for the menu-bar menu. Its options (thumbnails, display, notices) live in
+    /// Settings now.
     func makeMenuItems() -> [NSMenuItem] {
         let open = NSMenuItem(title: "Activity Timeline…", action: #selector(showFromMenu), keyEquivalent: "")
         open.target = self
         open.image = NSImage(systemSymbolName: "clock.arrow.circlepath", accessibilityDescription: nil)
-        let options = NSMenuItem(title: "Activity Options", action: nil, keyEquivalent: "")
-        options.image = NSImage(systemSymbolName: "slider.horizontal.3", accessibilityDescription: nil)
-        let submenu = NSMenu()
-        for item in [noticesItem, thumbnailsItem, displayItem] { item.target = self; submenu.addItem(item) }
-        if #available(macOS 14.4, *) {
-            thumbnailsItem.subtitle = "Low-resolution, local; turning off deletes them"
-            displayItem.subtitle = "Only when an agent asks during a task"
-            noticesItem.subtitle = "Off by default: the menu-bar icon already shows activity"
-        }
-        options.submenu = submenu
-        return [open, options]
+        return [open]
     }
-    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        let settings = ActivityStore.shared.settings
-        if menuItem === thumbnailsItem { menuItem.state = settings.thumbnails ? .on : .off }
-        if menuItem === displayItem { menuItem.state = settings.displayAwakeAllowed ? .on : .off }
-        if menuItem === noticesItem { menuItem.state = settings.notices ? .on : .off }
-        return true
-    }
-    @objc private func toggleThumbnails() { ActivityStore.shared.update { $0.thumbnails.toggle() } }
-    @objc private func toggleDisplay() {
-        ActivityStore.shared.update { $0.displayAwakeAllowed.toggle() }
-        KeepAwake.shared.policyChanged()
-    }
-    @objc private func toggleNotices() { ActivityStore.shared.update { $0.notices.toggle() } }
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool { true }
     @objc private func showFromMenu() { show(activate: true) }
+    /// Settings' Export… and Clear… open the window and start the same user flows.
+    func beginExport() { exportJSON() }
+    func beginClear() { confirmClear() }
 
     // MARK: Window
 
@@ -85,7 +67,8 @@ final class TimelineWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
         return column
     }
     private func build() -> NSWindow {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 880, height: 520), styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 980, height: 680), styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+        window.minSize = NSSize(width: 860, height: 560)
         window.title = "Activity Timeline"
         window.isReleasedWhenClosed = false
         window.delegate = self
@@ -121,14 +104,17 @@ final class TimelineWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
         footer.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         message.textColor = .systemRed
         message.setAccessibilityIdentifier("activity.message")
-        let stack = NSStackView(views: [bar, scroll, footer, message])
+        let summary = overview.makeView()
+        summary.translatesAutoresizingMaskIntoConstraints = false
+        let stack = NSStackView(views: [summary, bar, scroll, footer, message])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 8
         stack.edgeInsets = NSEdgeInsets(top: 12, left: 14, bottom: 12, right: 14)
         for view in [bar, scroll, footer] { view.translatesAutoresizingMaskIntoConstraints = false }
         window.contentView = stack
-        NSLayoutConstraint.activate([bar.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -28), scroll.widthAnchor.constraint(equalTo: bar.widthAnchor),
+        NSLayoutConstraint.activate([summary.widthAnchor.constraint(equalTo: bar.widthAnchor), summary.heightAnchor.constraint(equalToConstant: 196),
+                                     bar.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -28), scroll.widthAnchor.constraint(equalTo: bar.widthAnchor),
                                      footer.widthAnchor.constraint(equalTo: bar.widthAnchor), scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 200)])
         return window
     }
@@ -146,6 +132,7 @@ final class TimelineWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
     }
     private func reload() {
         all = ActivityStore.shared.current().reversed()
+        overview.update(all)
         // Sessions and apps in order of their latest activity.
         var sessions: [(String, String)] = [], apps: [String] = []
         for entry in all {
@@ -262,7 +249,8 @@ final class TimelineWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
     func testState() -> [String: Any] {
         ["open": window?.isVisible ?? false, "windowNumber": windowNumber, "rows": rows.count,
          "sessions": max(0, sessionFilter.numberOfItems - 1), "apps": max(0, appFilter.numberOfItems - 1),
-         "sessionFilter": session ?? NSNull(), "appFilter": app ?? NSNull(), "message": message.stringValue, "isKey": window?.isKeyWindow ?? false]
+         "sessionFilter": session ?? NSNull(), "appFilter": app ?? NSNull(), "message": message.stringValue, "isKey": window?.isKeyWindow ?? false,
+         "overview": ["today": overview.today, "apps": overview.apps.count, "sessions": overview.sessions.count]]
     }
     func testFilter(session: String?, app: String?) {
         self.session = session
