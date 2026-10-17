@@ -30,6 +30,7 @@ import {
   stageTestWorker,
   waitForConsentSettled,
 } from "../e2e/test-worker.js";
+import { socketPath } from "../e2e/socket-dir.js";
 
 const root = resolve(import.meta.dir, "..");
 const argv = process.argv.slice(2);
@@ -613,8 +614,7 @@ function run(
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const directory = resolve(root, `artifacts/agent-smoke-${stamp}`);
 await mkdir(directory, { recursive: true });
-const socketDir = await mkdtemp(resolve(tmpdir(), "as-"));
-const socket = resolve(socketDir, "w.sock");
+const socket = socketPath();
 const results: Record<string, unknown>[] = [];
 const notes: string[] = [
   `Tools blocked for every CLI: ${blockedTools.join(", ")}.`,

@@ -69,7 +69,7 @@ final class Expectation {
             if object["value"] != nil || object["title"] != nil || object["state"] != nil { try invalid("expect.value/title/state belong to the elementId form") }
             guard let condition = object["wait"] as? [String: Any] else { try invalid("expect.wait must be one macos_wait condition object") }
             let input = waitInput(condition, pid: reference.pid, timeoutMs: timeoutMs)
-            do { _ = try Waiter(input, worker: worker, client: nil) }
+            do { _ = try Waiter(input, worker: worker) }
             catch let failure as Failure { try invalid("expect.wait: \(failure.message)") }
             return Expectation(form: .wait(input), timeoutMs: timeoutMs)
         }
@@ -87,7 +87,7 @@ final class Expectation {
         case .window: baseline = Self.surfaces(worker, pid).map(\.element)
         case .element: break
         case .wait(let input):
-            let waiter = try Waiter(input, worker: worker, client: nil)
+            let waiter = try Waiter(input, worker: worker)
             waiter.holdUntilArmed()
             let box = self.box
             waiter.onReady = { box.ready() }

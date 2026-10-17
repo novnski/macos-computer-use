@@ -160,6 +160,12 @@ final class Consent: NSObject {
             return ["move", "release"].contains(input["action"] as? String ?? "status") ? running("app") : nil
         case "shortcut_run": return StructuredConsent.shortcutTarget(input)
         case "script_run": return StructuredConsent.scriptTarget(worker, input)
+        case "quit_app":
+            // System UI the worker never quits is refused before anything is sent (NativeActions.swift);
+            // asking the user first would only show a prompt for a refusal.
+            guard let identity = input["app"] as? String, let app = try? worker.resolve(identity, allowProtected: true),
+                  !Worker.unquittable.contains(app.bundleIdentifier ?? "") else { return nil }
+            return running("app")
         default:
             return running("app")
         }

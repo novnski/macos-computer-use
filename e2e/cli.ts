@@ -25,6 +25,7 @@ import {
 } from "./focus-guard.js";
 import { startPromptWatch } from "./prompt-watch.js";
 import { signForTests } from "./sign.js";
+import { socketPath } from "./socket-dir.js";
 import {
   removeStoppedSocket,
   stageTestWorker,
@@ -40,9 +41,7 @@ const directory = resolve(
 );
 await mkdir(directory, { recursive: true });
 const app = await stageTestWorker(root);
-const socketDir = resolve(homedir(), "Library/Caches/macos-computer-use");
-await mkdir(socketDir, { recursive: true, mode: 0o700 });
-const socket = resolve(socketDir, `cli-${process.pid}.sock`);
+const socket = socketPath("cli.sock");
 const statePath = resolve(directory, "fixture-state.json");
 // A worker that mcu launches gets the suites' test-only fixture grants and private activity
 // timeline, like every other suite's worker (e2e/test-worker.ts sets both on import). Without
@@ -256,10 +255,7 @@ try {
   const noApp = await mcu(["permissions"], {
     env: {
       MACOS_COMPUTER_USE_APP_PATH: resolve(directory, "missing.app"),
-      MACOS_COMPUTER_USE_SOCKET_PATH: resolve(
-        socketDir,
-        `cli-none-${process.pid}.sock`,
-      ),
+      MACOS_COMPUTER_USE_SOCKET_PATH: socketPath("cli-none.sock"),
     },
   });
   check("a missing worker app exits 2", noApp.exit === 2, noApp.json);
@@ -604,7 +600,7 @@ try {
   }
 
   // ------------------------------------------------------------- lost answer: exit 3, no retry
-  const fakeSocket = resolve(socketDir, `cli-fake-${process.pid}.sock`);
+  const fakeSocket = socketPath("cli-fake.sock");
   await rm(fakeSocket, { force: true });
   const fake = createServer((connection) => {
     let buffer = "";

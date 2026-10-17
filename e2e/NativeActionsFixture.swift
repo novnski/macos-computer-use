@@ -99,7 +99,17 @@ final class MenuTarget: NSView, NSMenuDelegate {
     }
     required init?(coder: NSCoder) { nil }
     @objc func choose(_ sender: NSMenuItem) { record("menu_choose", ["item": sender.title]) }
-    func menuWillOpen(_ menu: NSMenu) { record("menu_open") }
+    func menuWillOpen(_ menu: NSMenu) {
+        record("menu_open")
+        // Holds the next menu open long enough for input from another process to arrive: either
+        // before it shows (the app is busy opening it) or during tracking (busy while it is open).
+        guard let stall = menuStall else { return }
+        menuStall = nil
+        record("menu_stall", ["phase": stall.phase, "ms": stall.ms])
+        if stall.phase == "before" { usleep(useconds_t(stall.ms * 1000)); return }
+        let timer = Timer(timeInterval: 0.02, repeats: false) { _ in usleep(useconds_t(stall.ms * 1000)) }
+        RunLoop.current.add(timer, forMode: .eventTracking)
+    }
     func menuDidClose(_ menu: NSMenu) { record("menu_close") }
     override func rightMouseDown(with event: NSEvent) { record("menu_right_down"); super.rightMouseDown(with: event) }
     override func isAccessibilityElement() -> Bool { true }
@@ -122,6 +132,8 @@ final class Canvas: NSView {
     override func draw(_ dirtyRect: NSRect) { NSColor.systemGray.withAlphaComponent(0.2).setFill(); bounds.fill() }
 }
 
+/// `menu-stall <before|during> <ms>`: stalls the next context menu once (see menuWillOpen).
+var menuStall: (phase: String, ms: Int)?
 /// Stalls the main thread once on the next insertion, by whichever path it arrives, so a test can
 /// kill the worker while an Accessibility insert is in flight.
 var stallNextInsertMs = 0
@@ -308,6 +320,9 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
             canvas.keys = ""
             events.removeAll()
         case "stall": stallNextInsertMs = Int(argument) ?? 0
+        case "menu-stall":
+            let words = argument.split(separator: " ").map(String.init)
+            menuStall = (words.first ?? "before", Int(words.last ?? "") ?? 0)
         case "fill":
             // fill <follow|web-ta> <count>: that many characters of known content.
             let words = argument.split(separator: " ").map(String.init)

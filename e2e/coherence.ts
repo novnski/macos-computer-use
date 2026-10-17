@@ -3,10 +3,10 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { socketPath } from "./socket-dir.js";
 import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -47,11 +47,8 @@ for (const [name, args] of [
   assert.equal(result.status, 0, `Compile ${name}; see ${dir}`);
 }
 process.env.MACOS_COMPUTER_USE_APP_PATH = await stageTestWorker(root);
-// An isolated daemon; a worktree path would exceed the 104-byte Unix socket limit.
-process.env.MACOS_COMPUTER_USE_SOCKET_PATH = resolve(
-  homedir(),
-  `Library/Caches/macos-computer-use/c-${process.pid}.sock`,
-);
+// An isolated daemon on this run's private socket.
+process.env.MACOS_COMPUTER_USE_SOCKET_PATH = socketPath();
 process.env.MACOS_COMPUTER_USE_WORKER_MODE = "daemon";
 const { NativeWorker } = await import("../src/native.js");
 const control = new NativeWorker();

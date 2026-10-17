@@ -1,7 +1,8 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
 import { summaryInput } from "./activity.js";
-import { NativeError, type NativeWorker } from "./native.js";
+import { cancellationScope, NativeError, type NativeWorker } from "./native.js";
+import { dragArgs } from "./native-actions.js";
 
 /** macos_batch, action effects and expectations: see docs/features/batch.md. */
 
@@ -27,7 +28,7 @@ export const expectSchema = z
     timeoutMs: z.number().optional(),
   })
   .describe(
-    "Checked after the action: elementId with value/title/state, a new window, or a macos_wait condition. timeoutMs 0 checks once (met|unmet); up to 10000 waits (met|timeout).",
+    "Checked after the action: elementId with value/title/state, window (new), or wait (a macos_wait condition). timeoutMs 0: met|unmet; up to 10000: met|timeout.",
   );
 
 /** Shared by every native action tool and batch step. */
@@ -36,17 +37,15 @@ export const actionOptions = {
   settleMs: z
     .number()
     .optional()
-    .describe(
-      "Max wait (0-5000 ms) for the app to go quiet before the effect is read.",
-    ),
+    .describe("Full effect or expect: max quiet wait, 0-5000 ms."),
   effect: z
     .literal("full")
     .optional()
-    .describe("Return the effect's change details too."),
+    .describe("Diff the whole window, with details (slower)."),
 };
 
 export const effectDescription =
-  "Results carry effect {kind: changed|no_visible_change|unknown, summary}: an observed accessibility change after a short settle, not proof of intent.";
+  'Results carry effect {kind: changed|no_visible_change|unknown, summary}: a quick check of the target, focus and windows (effect "full" diffs the window), an observation, not proof of intent';
 
 const number = z.number().optional();
 const text = z.string().optional();
@@ -58,6 +57,7 @@ const step = z.strictObject({
     "press_key",
     "scroll",
     "drag",
+    "move",
     "wait",
     "capture",
   ]),
@@ -80,6 +80,12 @@ const step = z.strictObject({
   limit: number,
   depth: number,
   delivery: z.enum(["background", "foreground"]).optional(),
+  target: z.literal("focused").optional(),
+  mode: z.enum(["insert", "replace"]).optional(),
+  overwrite: z.boolean().optional(),
+  disableSubstitutions: z.boolean().optional(),
+  textRoute: z.enum(["auto", "accessibility", "keys", "value"]).optional(),
+  points: z.array(z.object({ x: z.number(), y: z.number() })).optional(),
   pointerRoute: text,
   backgroundModifier: text,
   ...actionOptions,
@@ -89,7 +95,7 @@ export const batchInput = z.object({
   observationId: z
     .string()
     .describe(
-      "Authorizes and is consumed by the whole batch; each step is re-checked against it (stale_target).",
+      "Authorizes and is consumed by the batch; steps are re-checked against it.",
     ),
   windowId: number,
   steps: z
@@ -97,12 +103,13 @@ export const batchInput = z.object({
     .min(1)
     .max(50)
     .describe(
-      "Each step takes its single tool's arguments: click, set_value, type_text, press_key, scroll, drag (+expect, settleMs, effect), wait {ms <= 10000}, capture {windowId, limit, depth}.",
+      "Action steps take their single tool's arguments; wait {ms}; capture {windowId, limit, depth}.",
     ),
   finalCapture: z.boolean().optional(),
   delivery: z.enum(["background", "foreground"]).optional(),
-  settleMs: actionOptions.settleMs,
-  effect: actionOptions.effect,
+  // Defaults for steps that omit them; described on the step fields.
+  settleMs: z.number().optional(),
+  effect: z.literal("full").optional(),
   // One timeline entry per batch, with its step counts (docs/features/activity.md).
   ...summaryInput,
 });
@@ -173,7 +180,7 @@ export function registerBatchTool(server: McpServer, worker: NativeWorker) {
     "macos_batch",
     {
       title: "Run several actions in one call",
-      description: `Run up to 50 steps against one app in order under one action lock, authorized by one observation. capture returns a paired observation and image; finalCapture's observation authorizes one next action. Stops at the first error, refusal or unmet expectation (later steps not_executed, never replayed). ${effectDescription}`,
+      description: `Run up to 50 steps against one app in order under one action lock, authorized by one observation. Steps take the single tools' arguments and checks (click, set_value, type_text, press_key, scroll, drag, move; target "focused"; no foreground leases), plus wait {ms} and capture (paired observation and image). finalCapture's observation authorizes one next action. Stops at the first error, refusal or unmet expectation (later steps not_executed, never replayed). ${effectDescription}`,
       inputSchema: batchInput,
       // No outputSchema or structuredContent (docs/features/batch.md, result shape): Codex shows
       // the model only structuredContent when it is present, which would hide capture images.
@@ -186,11 +193,20 @@ export function registerBatchTool(server: McpServer, worker: NativeWorker) {
     },
     async (args, ctx: { mcpReq?: { signal?: AbortSignal } }) => {
       try {
-        const raw = await worker.request(
-          "batch",
-          { ...args, timeoutMs: batchBudget(args) },
-          ctx?.mcpReq?.signal,
+        // Drag paths go to the worker as [x, y] pairs, as from macos_drag.
+        const steps = args.steps.map((step) =>
+          step.type === "drag" ? dragArgs(step) : step,
         );
+        const signal = ctx?.mcpReq?.signal;
+        const request = () =>
+          worker.request(
+            "batch",
+            { ...args, steps, timeoutMs: batchBudget(args) },
+            signal,
+          );
+        const raw = signal
+          ? await cancellationScope.run(signal, request)
+          : await request();
         const { data, images } = splitImages(raw);
         const stopped = data.status === "stopped";
         const output = stopped

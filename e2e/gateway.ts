@@ -3,31 +3,27 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync } from "node:fs";
 import { mkdir, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { queryWorker } from "../src/native.js";
+import { gatewayDir as gatewayDirectory, socketPath } from "./socket-dir.js";
 import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
-if (process.argv.includes("--native")) {
-  await stageTestWorker(root);
+// Sessions reach the worker in both modes (turn_ended clears its feedback): always the staged test
+// worker on this run's private socket, never the user's own (docs/FAILURE-CONTRACT.md).
+await stageTestWorker(root);
+if (process.argv.includes("--native"))
   process.env.MACOS_COMPUTER_USE_WORKER_MODE = "stdio";
-}
 const directory = resolve(root, `artifacts/gateway-${Date.now()}`);
-// macOS Unix socket paths must fit in sockaddr_un (104 bytes); a worktree's build folder can be
-// too deep, so a private temporary folder is used then.
-const localGateway = resolve(root, `build/gw-${process.pid}`);
-const gatewayDir =
-  Buffer.byteLength(resolve(localGateway, "ipc.sock")) <= 100
-    ? localGateway
-    : resolve(mkdtempSync(resolve(tmpdir(), "mcu-gw-")), "gw");
+const gatewayDir = gatewayDirectory();
 await mkdir(directory, { recursive: true });
 const env = {
   ...process.env,
   MACOS_COMPUTER_USE_GATEWAY_DIR: gatewayDir,
+  MACOS_COMPUTER_USE_SOCKET_PATH: socketPath(),
 } as Record<string, string>;
 const records: unknown[] = [];
 let outcome = "failed";
@@ -309,6 +305,11 @@ try {
   try {
     execFileSync("node", [resolve(root, "dist/gateway.js"), "--stop"], { env });
   } catch {}
+  // The sessions' daemon worker (without --native); the socket helper ends it if it stays.
+  await queryWorker(
+    "shutdown_if_idle",
+    env.MACOS_COMPUTER_USE_SOCKET_PATH,
+  ).catch(() => {});
   await writeFile(
     resolve(directory, "result.json"),
     JSON.stringify({ outcome, gatewayDir, records }, null, 2),

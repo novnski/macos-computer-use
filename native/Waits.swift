@@ -4,8 +4,9 @@ import CoreMedia
 import Darwin
 import ScreenCaptureKit
 
-/// Event-driven waits (docs/features/waits.md). A wait blocks its own client's serve thread, never the
-/// main run loop, so other clients keep being answered and two waits never nest. Main-thread state
+/// Event-driven waits (docs/features/waits.md). A wait blocks a thread of its own, never the main run
+/// loop or the connection's reader, so the same client and other clients keep being answered and two
+/// waits never nest. Main-thread state
 /// (Feedback, the intervention monitor, observers' run-loop sources) is touched only through
 /// `Waits.onMain`; evaluation and blocking happen on the wait thread with an NSCondition.
 enum Waits {
@@ -14,7 +15,7 @@ enum Waits {
     private static var precancelled: [String: (at: Date, reason: String)] = [:]
     private static var live: [String: Int] = [:]
     private static var totals: [String: Int] = [:]
-    static let resourceKeys = ["axObservers", "axRegistrations", "workspaceObservers", "screenStreams", "fileSources", "socketSources"]
+    static let resourceKeys = ["axObservers", "axRegistrations", "workspaceObservers", "screenStreams", "fileSources"]
     static let pausedMessage = "Computer use was paused from the menu bar. The user can resume it there."
 
     static func adjust(_ key: String, _ delta: Int) { lock.lock(); live[key, default: 0] += delta; lock.unlock() }
@@ -64,8 +65,21 @@ enum Waits {
         }
         return ["cancelled": found.count, "precancelled": remembered]
     }
-    /// Handles `wait` and `wait_cancel` on the calling (client serve) thread; nil for other methods.
-    static func response(_ line: String, worker: Worker, client: Int32?) -> Data? {
+    /// Whether a request line is a `wait` (not `wait_cancel`); transports run it on its own thread.
+    static func isWait(_ line: String) -> Bool {
+        guard line.contains("\"wait\""), line.utf8.count <= 1_000_000, let data = line.data(using: .utf8),
+              let input = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return false }
+        return input["method"] as? String == "wait"
+    }
+    /// The connection ended: its waits have no reply to send. Cancels them (again for one that
+    /// registers meanwhile) and returns once every wait thread of the connection has finished, so
+    /// the caller can close the socket no wait thread still writes to.
+    static func endConnection(_ worker: Worker, _ waits: DispatchGroup) {
+        let failure = Failure(code: "cancelled", message: "The client disconnected during the wait; its observers were removed.")
+        repeat { cancel(session: worker.sessionID, failure: failure) } while waits.wait(timeout: .now() + 0.2) == .timedOut
+    }
+    /// Handles `wait` and `wait_cancel` on the calling thread; nil for other methods.
+    static func response(_ line: String, worker: Worker) -> Data? {
         guard line.contains("\"wait") else { return nil }
         return autoreleasepool { () -> Data? in
             guard line.utf8.count <= 1_000_000, let data = line.data(using: .utf8),
@@ -74,7 +88,7 @@ enum Waits {
             let id = input["id"] ?? NSNull()
             var result: [String: Any]
             do {
-                let value = method == "wait" ? try Waiter(input, worker: worker, client: client).run() : try cancelRequest(input)
+                let value = method == "wait" ? try Waiter(input, worker: worker).run() : try cancelRequest(input)
                 result = ["id": id, "ok": true, "result": value]
             } catch let error as Failure {
                 var failure: [String: Any] = ["code": error.code, "message": error.message]
@@ -606,7 +620,6 @@ final class Waiter {
     let session: String
     private(set) var pid: pid_t?
     private let worker: Worker
-    private let client: Int32?
     private let input: [String: Any]
     fileprivate var conditions: [Condition] = []
     private let mode: String
@@ -631,8 +644,6 @@ final class Waiter {
     private var workspaceTokens: [NSObjectProtocol] = []
     private var settle: SettleStream?
     private var files: [Int: FileWatch] = [:]
-    private var socketSource: DispatchSourceRead?
-    private var socketSuspended = false
     private var tornDown = false
     private var framesSeen: Int?
     private var peak: [String: Any] = [:]
@@ -652,10 +663,9 @@ final class Waiter {
     var matchedWhenArmed: Bool? { signal.lock(); defer { signal.unlock() }; return armMatched }
     private var isArmed: Bool { signal.lock(); defer { signal.unlock() }; return armed }
 
-    init(_ input: [String: Any], worker: Worker, client: Int32?) throws {
+    init(_ input: [String: Any], worker: Worker) throws {
         self.input = input
         self.worker = worker
-        self.client = client
         session = worker.sessionID
         if let given = input["waitId"] {
             guard let text = given as? String, !text.isEmpty, text.count <= 100 else { try fail("invalid_condition", "waitId must be a short string") }
@@ -846,13 +856,6 @@ final class Waiter {
     }
 
     private func setupSources() throws {
-        if let client = client {
-            let source = DispatchSource.makeReadSource(fileDescriptor: client, queue: queue)
-            source.setEventHandler { [weak self] in self?.socketReadable() }
-            socketSource = source
-            Waits.adjust("socketSources", 1)
-            source.resume()
-        }
         if let pid = pid, conditions.contains(where: \.usesAXTree) { installAXObserver(pid: pid) }
         for condition in conditions where condition.kind == "file" {
             let watch = FileWatch(path: condition.path, queue: queue, waiter: self)
@@ -867,19 +870,8 @@ final class Waiter {
             try stream.start(queue: queue)
         }
         peak = ["axObserver": axObserver != nil, "axRegistrations": axRegistrations, "workspaceObservers": workspaceTokens.count,
-                "screenStream": settle != nil, "fileSources": files.values.reduce(0) { $0 + $1.count }, "socketWatch": socketSource != nil]
+                "screenStream": settle != nil, "fileSources": files.values.reduce(0) { $0 + $1.count }]
         if let problem = axProblem { peak["axProblem"] = problem }
-    }
-
-    /// Runs on the wait queue only.
-    private func socketReadable() {
-        guard let source = socketSource, !socketSuspended, let client = client else { return }
-        var byte: UInt8 = 0
-        let count = recv(client, &byte, 1, MSG_PEEK | MSG_DONTWAIT)
-        if count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) { return }
-        // EOF or a pipelined request: stop listening (level-triggered sources would spin); EOF cancels.
-        source.suspend(); socketSuspended = true
-        if count <= 0 { cancel(Failure(code: "cancelled", message: "The client disconnected during the wait; its observers were removed.")) }
     }
 
     private func installAXObserver(pid: pid_t) {
@@ -922,14 +914,6 @@ final class Waiter {
         settle = nil
         for watch in files.values { watch.stop() }
         files.removeAll()
-        queue.sync {
-            if let source = socketSource {
-                if socketSuspended { source.resume() }
-                source.cancel()
-                Waits.adjust("socketSources", -1)
-            }
-            socketSource = nil
-        }
         let observer = axObserver
         let tokens = workspaceTokens
         axObserver = nil

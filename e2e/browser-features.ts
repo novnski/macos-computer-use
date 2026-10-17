@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { deflateSync } from "node:zlib";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { socketPath } from "./socket-dir.js";
 
 // Section 6 browser features (docs/features/browser.md): ref snapshots and diffs, find, the
 // isolated managed profile, the sensitive-site guard, traces/network and tab recordings, on real
@@ -39,10 +40,7 @@ await writeFile(
   "# E2E list: the fixture bank and its embedded card frame\n127.0.0.1/bank\nnot a valid entry\n-chase.com\n",
 );
 process.env.MACOS_COMPUTER_USE_SENSITIVE_SITES = sensitiveFile;
-const socket = resolve(
-  homedir(),
-  `Library/Caches/macos-computer-use/bf-${process.pid}.sock`,
-);
+const socket = socketPath();
 
 const { launchBrowserHarness } = await import("./browser-harness.js");
 const { BrowserAPI, endBrowserTask } = await import("../src/browser.js");

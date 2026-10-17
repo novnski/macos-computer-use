@@ -7,15 +7,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import {
-  mkdir,
-  mkdtemp,
-  readFile,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -27,6 +19,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { gatewayDir as gatewayDirectory } from "./socket-dir.js";
 import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -736,7 +729,7 @@ try {
   );
 
   // Through the real gateway (Executor's route): images become private files with a path.
-  const gatewayDir = await mkdtemp(resolve(tmpdir(), "pgw-"));
+  const gatewayDir = gatewayDirectory();
   const gatewayEnv = { MACOS_COMPUTER_USE_GATEWAY_DIR: gatewayDir };
   const gatewayScript = resolve(root, "dist/gateway.js");
   const gateway = await connect(gatewayScript, gatewayEnv, {
