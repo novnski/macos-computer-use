@@ -183,7 +183,11 @@ T16. **Round 2, batch 01** (same branch): an operator default `AutomationPrompt 
     live in `~/Library/Application Support/macos-computer-use/eval/staging/` and are opened in
     place with `open -a UTM`. Status: open (docs/features/evaluation.md).
 13. **Preflight misses a VPN that blocks VM networking.** With NordLayer connected, guests got no
-    DHCP lease; preflight still said GO. Status: open.
+    DHCP lease; preflight still said GO. Cause: NordLayer's profile sets `includeAllNetworks` (a
+    kill switch), so macOS drops the guests' traffic on the vmnet bridge (bootpd never starts) and
+    `excludeLocalNetworks` does not cover that bridge; bridging the guest over Wi-Fi gets no lease
+    either. Fixed in the runner: preflight reads the connected VPNs' profiles and says NO-GO with
+    the reason. The guests themselves need that VPN setting off, or the VPN disconnected.
 14. **The macOSWorld port ran on the wrong image.** MacArena's README pairs OSWorld and macOSWorld
     tasks with `osworld.utm`. Fixed in `9164fa1`: each suite has its own base.
 15. **Grants needed a person.** The MacArena image runs with SIP on and grants nothing to SSH, so
@@ -308,6 +312,23 @@ T16. **Round 2, batch 01** (same branch): an operator default `AutomationPrompt 
     so each prepared base left a window with a play button, and `utmctl` calls relaunched UTM's
     library window. Fixed: the runner closes a VM's window when it stops it and starts guests with
     `--hide`. Images moved to an external SSD (`--vm-dir`) because the clones filled the Mac's disk.
+
+### Found in round 2 (main 0369e2b, guests on the SSD)
+
+42. **Unattended runs cannot script an app the first time.** `cua.runScript` now refuses with
+    `automation_permission_required` unless the call passes `allowAutomationPrompt: true`, and tells
+    the model to ask the user. In the benchmark nobody answers, so every first script against an
+    app fails; in round 1 the prompt appeared and the guest helper allowed it. Status: sent to the
+    fixer (an operator default next to `ForegroundPolicy`).
+43. **A constantly updating app fails every action.** In Xcode, five actions in a row failed with
+    `observation_changed` while the app indexed. Status: sent to the fixer.
+44. **The model does not treat the frontmost app as the task's context.** Two tasks that name no
+    app were set up in Script Editor; the model used VS Code in one and answered in chat in the
+    other. Status: sent to the fixer (SKILL.md); the eval prompt says it from round 3.
+45. **Regression: a `js` cell cannot `return`.** Since cells allow repeated top-level declarations,
+    `return await cua.runScript(...)` fails with "Illegal return statement". Status: sent to the fixer.
+46. **Clicks in Anaconda Navigator (Qt) report success and change nothing.** All five Anaconda tasks
+    failed behind its sign-in dialog and on clicks without effect. Status: sent to the fixer.
 
 ### Runs discarded
 

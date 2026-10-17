@@ -165,6 +165,49 @@ function utmctlPath(): string | undefined {
   return undefined;
 }
 
+/**
+ * A connected VPN whose profile sets includeAllNetworks (a "kill switch") makes macOS drop the
+ * guests' traffic on the vmnet bridge: no DHCP lease, no SSH. Its excludeLocalNetworks does not
+ * cover that bridge, and bridging over Wi-Fi gets no lease either. Reads the system's
+ * Network Extension configurations (NSKeyedArchiver plist, world-readable).
+ */
+async function vpnCheck(): Promise<Check> {
+  const listing = await execLocal("scutil", ["--nc", "list"]);
+  const connected = [
+    ...listing.stdout.matchAll(
+      /\(Connected\)\s+([0-9A-F-]{36})[^"]*"([^"]+)"/g,
+    ),
+  ].map((match) => ({ id: match[1], name: match[2] }));
+  if (!connected.length)
+    return { name: "VPN", ok: true, detail: "no VPN connected" };
+  const script = [
+    "import plistlib, sys, uuid",
+    'd = plistlib.load(open("/Library/Preferences/com.apple.networkextension.plist", "rb"))',
+    'o = d["$objects"]',
+    "r = lambda x: o[x.data] if isinstance(x, plistlib.UID) else x",
+    "for c in o:",
+    '    if isinstance(c, dict) and "Identifier" in c and "VPN" in c:',
+    '        ident = r(c["Identifier"]); vpn = r(c["VPN"]); proto = r(vpn.get("Protocol")) if isinstance(vpn, dict) else None',
+    '        if isinstance(ident, dict) and isinstance(proto, dict) and "NS.uuidbytes" in ident:',
+    '            print(str(uuid.UUID(bytes=ident["NS.uuidbytes"])).upper(), r(proto.get("IncludeAllNetworks", False)))',
+  ].join("\n");
+  const flags = await execLocal("/usr/bin/python3", ["-I", "-c", script]);
+  const blocking = connected.filter((vpn) =>
+    flags.stdout.includes(`${vpn.id} True`),
+  );
+  return blocking.length
+    ? {
+        name: "VPN",
+        ok: false,
+        detail: `${blocking.map((vpn) => vpn.name).join(", ")} routes all networks through the tunnel (a kill switch), which blocks the guests' DHCP and SSH: turn that VPN setting off or disconnect it for the run`,
+      }
+    : {
+        name: "VPN",
+        ok: true,
+        detail: `${connected.map((vpn) => vpn.name).join(", ")} connected; guests stay reachable`,
+      };
+}
+
 export class UtmProvider implements Provider {
   readonly name = "utm" as const;
   constructor(private readonly options: UtmOptions = defaultUtm) {}
@@ -356,6 +399,7 @@ export class UtmProvider implements Provider {
       ok: running < 2,
       detail: `${running} running (Tart: ${guests.tart.join(", ") || "none"}; UTM: ${guests.utm.join(", ") || "none"}); an episode needs one free slot. Stop a Tart VM yourself if needed; the runner never does.`,
     });
+    checks.push(await vpnCheck());
     const df = await execLocal("df", ["-k", this.options.vmDir ?? homedir()]);
     const freeKb = Number(df.stdout.split("\n")[1]?.split(/\s+/)[3] ?? 0);
     checks.push({
@@ -495,6 +539,16 @@ export class UtmProvider implements Provider {
       throw new Error(
         `no free macOS guest slot (Tart: ${guests.tart.join(", ") || "none"}; UTM: ${guests.utm.join(", ") || "none"})`,
       );
+    // A kill-switch VPN would leave the guest without a lease: wait it out instead of failing.
+    for (
+      let vpn = await vpnCheck(), since = Date.now();
+      !vpn.ok;
+      vpn = await vpnCheck()
+    ) {
+      if (Date.now() - since > 4 * 3600000) throw new Error(vpn.detail);
+      console.error(`waiting before ${vm}: ${vpn.detail}`);
+      await Bun.sleep(60000);
+    }
     const dispose = () => this.deleteVm(vm);
     try {
       await this.cloneVm(this.options.base, vm);
@@ -718,8 +772,9 @@ export class UtmProvider implements Provider {
       if (grant.code !== 0)
         throw new Error(`TCC grant failed: ${grant.stderr.slice(-500)}`);
     } else if (!waitForGrant) {
-      throw new Error(
-        `Manual step needed: the guest has SIP enabled, so its TCC database cannot be written. Delete ${this.options.base} (utmctl delete ${this.options.base}) and rerun prepare-base with --wait-for-grant: it prepares the base again and waits 20 minutes while you allow "macOS Computer Use Worker" (${root}) under Privacy & Security > Accessibility and Screen & System Audio Recording in its UTM window.`,
+      // SIP on: the grants may already be in the image (written offline into its disk), so check.
+      log(
+        "SIP is on: checking for grants already in the image (written offline).",
       );
     } else {
       log(
@@ -731,7 +786,8 @@ export class UtmProvider implements Provider {
     const { StdioClientTransport } = await import(
       "@modelcontextprotocol/client/stdio"
     );
-    const waitUntil = Date.now() + 20 * 60000;
+    const waitUntil =
+      Date.now() + (sipOff || waitForGrant ? 20 * 60000 : 60000);
     for (;;) {
       const guest = this.guestFor(this.options.base, ip, async () => {});
       const client = new Client({ name: "eval-prepare", version: "0.1.0" });
@@ -761,7 +817,7 @@ export class UtmProvider implements Provider {
         break;
       if (Date.now() > waitUntil)
         throw new Error(
-          `guest permissions not ready: ${JSON.stringify({ accessibility: data.accessibility, screenRecording: data.screenRecording, policy })}`,
+          `guest permissions not ready: ${JSON.stringify({ accessibility: data.accessibility, screenRecording: data.screenRecording, policy })}${sipOff || waitForGrant ? "" : `. The guest has SIP on and no grants: write them into the stopped image's disk, or delete ${this.options.base} and rerun with --wait-for-grant to allow "macOS Computer Use Worker" (${root}) in its UTM window`}`,
         );
       await Bun.sleep(5000);
     }
