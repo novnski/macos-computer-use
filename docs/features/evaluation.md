@@ -80,7 +80,9 @@ such, never as a number or a pass.
     or unsupported tasks with the reason instead of skipping them silently.
 16. **Running untrusted upstream code.** Cloned repositories are data: the adapter reads
     task JSON and evaluation command strings and never executes their scripts, installs
-    their requirements or imports their Python on the host.
+    their requirements or imports their Python on the host. The one exception is the live
+    runner's OSWorld-port harness, which must run upstream's Python graders; it does so in a
+    sandbox (see "OSWorld port", failure mode 4).
 17. **Action space mismatch.** Their agents emit screenshot-coordinate actions
     (pyautogui-style click, type, hotkey, scroll, drag). Each action maps to exactly one
     of our tool calls; an action with no faithful mapping (for example a raw
@@ -478,8 +480,8 @@ Scoring, progress and artifacts
 
 14. **Grading semantics.** Upstream binary grading: graders with score 100, in order; the
     first whose output contains `true` (case-insensitive) passes. A grader that fails to run
-    is recorded with its output and scores 0 for that grader; OSWorld-format tasks (Python
-    evaluators) are skipped with that reason, not scored.
+    is recorded with its output and scores 0 for that grader. OSWorld-format tasks (Python
+    evaluators) are graded by upstream's own Python (see "OSWorld port").
 15. **Interrupted runs.** Each finished episode appends one line to `progress.jsonl`; `--resume`
     skips finished tasks and keeps the run's spend. An episode interrupted mid-way has no line
     and is rerun from a fresh clone.
@@ -497,7 +499,7 @@ Scoring, progress and artifacts
 | Agent loop | `eval/lib/agent.ts`: every MCP tool as an API tool (schemas checked), a static operating prompt with the task as the first user message, tool results back as text and image blocks, append-only history. Claude Sonnet 5.5 (`claude-sonnet-5-5`) through the official SDK, `@anthropic-ai/sdk` 0.135.0 pinned in `eval/package.json` (`eval/lib/models.ts`, typed with the SDK's beta message types): `effort: medium`, server-side refusal fallback (`fallbacks: "default"`), bounded SDK retries and typed errors (an API failure ends the episode as `infrastructure`). |
 | Prompt caching | Tools + the static system prompt are one prefix shared by every episode, with an explicit breakpoint on the system block; automatic caching (top-level `cache_control`) covers each episode's growing history. Our MCP tools are sent as custom tools, not Anthropic's computer-use toolset (`computer_toolset_20260801` on Sonnet 5.5), because the benchmark measures this tool layer. Token counts in the runner are estimates (4 characters per token, images at 4,784); exact counts need `countTokens`, an API call the runner does not make. |
 | Limits | 15 model turns, 45 tool calls, 15 minutes, $1 per episode and a required run cap (`--max-usd`), each checked before every model call against the worst case of that call. |
-| Scoring | upstream binary grading over SSH: score-100 graders in order, the first printing `true` passes. OSWorld-format tasks are not run. |
+| Scoring | upstream binary grading over SSH: score-100 graders in order, the first printing `true` passes. OSWorld-port tasks: upstream's `DesktopEnv.evaluate` through `eval/osworld/harness.py` (see "OSWorld port"). |
 | Progress and artifacts | `artifacts/macarena-run-<stamp>/plan.json`, `progress.jsonl` (one line per finished episode; `--resume` skips them and keeps the spend), `summary.md`, and per episode `request-1.json` (exact body), `transcript.jsonl`, `tool-calls.jsonl` (timing, bytes, errors), `images/`, `setup.json`, `grade.json`, `summary.json`. |
 
 ### Verified without a VM, a download or model spend

@@ -49,6 +49,8 @@ export interface Guest {
   exec(command: string, timeoutMs?: number, input?: string): Promise<Exec>;
   /** Starts this checkout's MCP server inside the environment, speaking stdio. */
   mcp: McpCommand;
+  /** The guest's address as the host reaches it (UTM); the OSWorld port's Chrome steps use it. */
+  address?: string;
   dispose(): Promise<void>;
 }
 export interface Provider {
@@ -517,6 +519,7 @@ export class UtmProvider implements Provider {
     const app = `${options.guestRoot}/macOS Computer Use Worker.app`;
     return {
       id: vm,
+      address: ip,
       exec: (command, timeoutMs = 120000, input) =>
         execLocal("ssh", [...sshArgs, `bash -lc ${quote(command)}`], {
           timeoutMs,

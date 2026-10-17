@@ -6,8 +6,10 @@
 //   bun eval/runner.ts preflight                    go/no-go checks for a real run (read-only)
 //   bun eval/runner.ts prepare-base --source <vm> --approved-vm [--wait-for-grant]   one-time base image
 //   bun eval/runner.ts run --suite macarena --max-usd 25 --approved [--limit N] [--resume <dir>]
-//       [--suite macarena|macosworld-port|both] [--tasks id,...] [--stop-after N] [--max-steps 15]
+//       [--suite macarena|macosworld-port|osworld-port] [--tasks id,...] [--stop-after N] [--max-steps 15]
 //       [--max-usd-episode 1] [--effort medium] [--exclude-tools a,b] [--delay-scale 1] [--keep-clones]
+//       [--no-agent done|fail]   setup and grading only: every episode ends at once (no model, no spend)
+//   bun eval/runner.ts osworld-support             which OSWorld-port tasks run (host only, no VM)
 //   preflight, prepare-base and run take --vm-dir <folder> (or MCU_EVAL_VM_DIR): sources, bases and
 //       episode clones live there as APFS file clones, such as on an external SSD.
 //   bun eval/runner.ts mock [--policy click-increment|never-done] [--episodes N] [--max-usd X]
@@ -36,8 +38,15 @@ import {
   MockModel,
   type MockPolicy,
   type ModelClient,
+  NoAgentModel,
   prices,
 } from "./lib/models.js";
+import {
+  harnessPython,
+  installHint,
+  runHarness,
+  unsupportedTasks,
+} from "./lib/osworld.js";
 import { loadMacArena, type Task } from "./lib/tasks.js";
 import {
   defaultUtm,
@@ -386,16 +395,17 @@ if (command === "keygen") {
   if (!prices[modelId]) throw new Error(`unknown model ${modelId}`);
   const build = await hostBuild();
   const suite = flag("suite") ?? "macarena";
-  if (suite === "both")
+  if (!["macarena", "macosworld-port", "osworld-port"].includes(suite))
     throw new Error(
-      "run --suite macarena and --suite macosworld-port separately: each uses its own image",
+      "--suite is macarena, macosworld-port or osworld-port (one run per image)",
     );
+  if (suite === "osworld-port" && !existsSync(harnessPython(root)))
+    throw new Error(`no OSWorld-port Python environment: run ${installHint}`);
   const utm = new UtmProvider({
     ...defaultUtm,
     vmDir: flag("vm-dir") ?? defaultUtm.vmDir,
     base:
-      flag("base") ??
-      (suite === "macosworld-port" ? osworldBase : defaultUtm.base),
+      flag("base") ?? (suite === "macarena" ? defaultUtm.base : osworldBase),
     expectedBuild: build,
   });
   const checks = await utm.preflight();
@@ -414,20 +424,24 @@ if (command === "keygen") {
     : await utm.removeLeftovers();
   if (removed.length)
     console.log(`removed leftover clones: ${removed.join(", ")}`);
-  const families =
-    suite === "both"
-      ? ["macarena", "macosworld"]
+  const family =
+    suite === "osworld-port"
+      ? "osworld"
       : suite === "macosworld-port"
-        ? ["macosworld"]
-        : ["macarena"];
+        ? "macosworld"
+        : "macarena";
   const only = flag("tasks")?.split(",");
+  // OSWorld-port tasks the harness runs but that cannot pass on this image (eval/osworld/unsupported.json).
+  const unsupported = await unsupportedTasks(root);
   const all = (
     await loadMacArena(resolve(root, "eval/vendor/MacArena"))
   ).filter(
     (task) =>
-      families.includes(task.family) &&
-      task.evaluator === "shell_commands" &&
-      task.problems.length === 0,
+      task.family === family &&
+      task.evaluator ===
+        (family === "osworld" ? "upstream_python" : "shell_commands") &&
+      task.problems.length === 0 &&
+      !(task.id in unsupported),
   );
   const selected = all
     .filter((task) => !only || only.includes(task.id))
@@ -450,25 +464,72 @@ if (command === "keygen") {
     "ps -axo command= | sed -n 's|^/\\(System/\\)\\{0,1\\}Applications/\\([^/]*\\)\\.app/Contents/MacOS/.*|\\2|p'",
     "true",
   ].join("\n");
-  const tasks: EpisodeTask[] = selected.map((task) => ({
-    id: task.id,
-    instruction: task.instruction,
-    environment,
-    preCommand: task.preCommand,
-    uploads: task.uploads,
-    graders: task.graders,
-    delays: task.delays,
-  }));
+  const tasks: EpisodeTask[] = selected.map((task) =>
+    task.evaluator === "upstream_python"
+      ? {
+          id: task.id,
+          instruction: task.instruction,
+          // Upstream's install.sh turns Spotlight indexing on before every task.
+          environment: `sudo -n mdutil -a -i on >/dev/null 2>&1\n${environment}`,
+          graders: [],
+          // Upstream waits 10 s after setup before the first observation (runners/lib_run_single.py).
+          delays: { beforeAction: 10 },
+          upstreamSetup: async (guest, directory) => {
+            const result = await runHarness({
+              root,
+              phase: "setup",
+              directory,
+              taskFile: task.file,
+              guest,
+            });
+            return { ok: result.ok, error: result.error, summary: result };
+          },
+          upstreamGrade: async (guest, directory, agentFailed) => {
+            const result = await runHarness({
+              root,
+              phase: "evaluate",
+              directory,
+              taskFile: task.file,
+              guest,
+              agentFailed,
+            });
+            return {
+              score: result.ok ? (result.score ?? 0) : 0,
+              error: result.ok ? undefined : result.error,
+              details: result,
+            };
+          },
+        }
+      : {
+          id: task.id,
+          instruction: task.instruction,
+          environment,
+          preCommand: task.preCommand,
+          uploads: task.uploads,
+          graders: task.graders,
+          delays: task.delays,
+        },
+  );
+  const noAgent = argv.includes("--no-agent")
+    ? (flag("no-agent") ?? "done").toUpperCase()
+    : undefined;
+  if (noAgent && noAgent !== "DONE" && noAgent !== "FAIL")
+    throw new Error("--no-agent takes done or fail");
   await execute({
     directory: flag("resume")
       ? resolve(flag("resume") as string)
-      : resolve(root, `artifacts/macarena-run-${stamp()}`),
-    title: `MacArena run (${suite})`,
+      : resolve(
+          root,
+          `artifacts/${noAgent ? "no-agent" : "macarena"}-run-${stamp()}`,
+        ),
+    title: `MacArena run (${suite}${noAgent ? `, no agent: ${noAgent}` : ""})`,
     provider: utm,
-    model: new AnthropicModel({
-      model: modelId,
-      effort: (flag("effort") ?? "medium") as "medium",
-    }),
+    model: noAgent
+      ? new NoAgentModel(noAgent as "DONE" | "FAIL")
+      : new AnthropicModel({
+          model: modelId,
+          effort: (flag("effort") ?? "medium") as "medium",
+        }),
     tasks,
     limits: defaultLimits(),
     maxUsd,
@@ -476,6 +537,50 @@ if (command === "keygen") {
     allowTool: (name) =>
       !(flag("exclude-tools")?.split(",") ?? []).includes(name),
   });
+} else if (command === "osworld-support") {
+  // Which OSWorld-port tasks the runner can run: upstream's own code must resolve every setup
+  // step, getter and metric (checked by importing it, host only), and the task must not be listed
+  // in eval/osworld/unsupported.json (found by no-agent setup and grading checks in a guest).
+  const directory = resolve(root, `artifacts/osworld-support-${stamp()}`);
+  await mkdir(directory, { recursive: true });
+  const checked = await runHarness({ root, phase: "check", directory });
+  if (!checked.tasks) throw new Error(`support check failed: ${checked.error}`);
+  const unsupported = await unsupportedTasks(root);
+  const rows = checked.tasks.map((task) => ({
+    ...task,
+    reasons: [
+      ...task.reasons,
+      ...(unsupported[task.id] ? [unsupported[task.id]] : []),
+    ],
+  }));
+  const runnable = rows.filter((row) => !row.reasons.length);
+  const lines = [
+    "# OSWorld-port support",
+    "",
+    `Runnable: ${runnable.length} of ${rows.length}.`,
+    "",
+    "| Task | Reason |",
+    "| --- | --- |",
+    ...rows
+      .filter((row) => row.reasons.length)
+      .map((row) => `| ${row.file} | ${row.reasons.join("; ")} |`),
+  ];
+  await writeFile(
+    resolve(directory, "support.json"),
+    JSON.stringify(
+      { runnable: runnable.length, total: rows.length, tasks: rows },
+      null,
+      2,
+    ),
+  );
+  await writeFile(resolve(directory, "support.md"), `${lines.join("\n")}\n`);
+  console.log(
+    JSON.stringify({
+      artifact: directory,
+      runnable: runnable.length,
+      total: rows.length,
+    }),
+  );
 } else if (command === "mock") {
   // Local fixture episodes with a scripted model: exercises the loop, grading, caps, progress and
   // artifacts without a VM, a download or model spend.
@@ -553,7 +658,7 @@ if (command === "keygen") {
     : 1;
 } else {
   console.error(
-    "usage: bun eval/runner.ts keygen|preflight|prepare-base|run|mock (see the header)",
+    "usage: bun eval/runner.ts keygen|preflight|prepare-base|run|osworld-support|mock (see the header)",
   );
   process.exitCode = 2;
 }
