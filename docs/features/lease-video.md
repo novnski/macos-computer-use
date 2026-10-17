@@ -131,6 +131,9 @@
   latest report (in the js tool an app is a service handle, so a property set later is not
   readable there).
   Errors keep their code and append the restoration summary.
+  `delivery: "foreground"` on an app in the background runs the same lease when the policy
+  allows it (result `deliveryUpgrade: "foreground_lease"`) and is refused under `never`
+  ([tool loop](tool-loop.md), section 6).
 - Policy: `macos_permissions.foregroundPolicy` = `{mode, idleSeconds, inputIdleSeconds,
   hidIdleTimeAvailable, changeableBy}`; menu-bar "Apps in front" submenu.
 - Video: `macos_record {action: start|stop|status, app, windowId?, recordingId?,

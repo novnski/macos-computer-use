@@ -97,6 +97,9 @@ final class BatchFixture: NSObject, NSApplicationDelegate {
         count.setAccessibilityIdentifier("batch.count")
         name.setAccessibilityIdentifier("batch.name")
         name.placeholderString = "Name"
+        // Return in the field: what a trailing newline in macos_type_text submits.
+        name.target = self
+        name.action = #selector(nameSubmitted)
         name.widthAnchor.constraint(equalToConstant: 260).isActive = true
         slider.setAccessibilityIdentifier("batch.slider")
         slider.target = self
@@ -125,10 +128,12 @@ final class BatchFixture: NSObject, NSApplicationDelegate {
         addSwatch()
         let buttons = NSStackView(views: [button("Increment", "batch.increment", #selector(increment)),
                                           button("No-op", "batch.noop", #selector(noop)),
-                                          button("Open panel", "batch.open-panel", #selector(openPanel))])
+                                          button("Open panel", "batch.open-panel", #selector(openPanel)),
+                                          button("Open now", "batch.open-now", #selector(openNow))])
         let layout = NSStackView(views: [button("Shift target", "batch.shift", #selector(shift)),
                                          button("Remove target", "batch.remove", #selector(removeTarget)),
-                                         button("Grow window", "batch.grow", #selector(grow))])
+                                         button("Grow window", "batch.grow", #selector(grow)),
+                                         button("Slow press", "batch.slow", #selector(slowPress))])
         for view in [count, buttons, name, layout, swatchRow, slider, canvas, scroll] as [NSView] { stack.addArrangedSubview(view) }
         window.contentView = stack
         window.makeKeyAndOrderFront(nil)
@@ -149,6 +154,7 @@ final class BatchFixture: NSObject, NSApplicationDelegate {
 
     @objc func increment() { clicks += 1; count.stringValue = "Count: \(clicks)"; record("increment", ["count": clicks]) }
     @objc func noop() { record("noop") }
+    @objc func nameSubmitted() { record("name_submitted", ["value": name.stringValue]) }
     @objc func slid() { record("slider", ["value": slider.doubleValue]) }
     @objc func openPanel() {
         record("open_panel_requested")
@@ -163,6 +169,25 @@ final class BatchFixture: NSObject, NSApplicationDelegate {
             self.record("panel_opened")
         }
     }
+    /// The panel at once, with a control of its own: an action's next observation lists it
+    /// (docs/features/tool-loop.md, section 1).
+    @objc func openNow() {
+        guard panel == nil else { return }
+        let other = NSWindow(contentRect: NSRect(x: area.minX + 540, y: area.maxY - 300, width: 280, height: 140),
+            styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        other.title = "Batch Panel"
+        other.isReleasedWhenClosed = false
+        let content = NSStackView(views: [button("Close panel", "batch.close-panel", #selector(closePanel))])
+        content.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
+        other.contentView = content
+        other.orderFront(nil)
+        panel = other
+        record("panel_opened", ["now": true])
+    }
+    /// Busy for 7 s inside the press, longer than an AX request waits: AXPress answers -25204
+    /// although the press happens (docs/features/tool-loop.md, section 11j).
+    @objc func slowPress() { Thread.sleep(forTimeInterval: 7); record("slow_pressed") }
+    @objc func closePanel() { panel?.close(); panel = nil; record("panel_closed") }
     @objc func shift() { spacerWidth.constant = spacerWidth.constant == 4 ? 84 : 4; window.layoutIfNeeded(); record("shifted", ["spacer": Double(spacerWidth.constant)]) }
     @objc func removeTarget() { swatch?.removeFromSuperview(); swatch = nil; record("target_removed") }
     @objc func grow() {

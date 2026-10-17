@@ -1013,6 +1013,71 @@ nodeRepl.write(JSON.stringify({ kinds: found.map((item) => item.kind), error }))
       name: "protected stand-in: activating it refused",
       reason: "sends an activation request; foreground-only",
     });
+  // The protected window worded like macOS's Automation prompt for the Scripts helper
+  // (docs/features/tool-loop.md, section 9): the specific code naming the app, the blocker entry,
+  // and the menu-bar panel's line (read through macos_feedback, never by opening the menu).
+  await writeFile(`${guardPath}.cmd`, "automationtext");
+  const prompted = await until(
+    () => blockers(fixtureId),
+    (value) =>
+      value.blockers.some(
+        (item) =>
+          item.ownerBundleId === guardId &&
+          (item as { automationPrompt?: { target?: string } }).automationPrompt
+            ?.target === "Blockers Fixture",
+      ),
+    "automation prompt detected",
+  );
+  check(
+    "automation prompt: the blocker names the helper and the app",
+    prompted.blockers.some((item) => item.ownerBundleId === guardId),
+    prompted.blockers.find((item) => item.ownerBundleId === guardId),
+  );
+  const promptClick = await clickPoint(
+    rect.x + rect.width / 2,
+    rect.y + rect.height / 2,
+  );
+  const promptDetails = promptClick.error?.details?.automationPrompt as
+    | { target?: string; helper?: string }
+    | undefined;
+  check(
+    "automation prompt: a click over it is refused with automation_prompt_pending",
+    promptClick.error?.code === "automation_prompt_pending" &&
+      promptDetails?.target === "Blockers Fixture" &&
+      promptDetails?.helper === "macOS Computer Use Scripts" &&
+      String(promptClick.error?.message).includes("Blockers Fixture"),
+    promptClick.error,
+  );
+  const promptObserve = await call("macos_observe", { app: guardId });
+  check(
+    "automation prompt: observing it is refused with automation_prompt_pending",
+    promptObserve.error?.code === "automation_prompt_pending",
+    promptObserve.error,
+  );
+  const panel = await until(
+    async () =>
+      ((await call("macos_feedback", {})).data ?? {}) as {
+        automationPrompts?: { target?: string }[];
+      },
+    (value) =>
+      value.automationPrompts?.some(
+        (item) => item.target === "Blockers Fixture",
+      ) === true,
+    "menu-bar panel lists the prompt",
+  );
+  check(
+    "automation prompt: the menu-bar panel asks the user to answer it",
+    true,
+    panel.automationPrompts,
+  );
+  await writeFile(`${guardPath}.cmd`, "plaintext");
+  const guardAfterPrompt = await guardState();
+  check(
+    "automation prompt: the guard received no input",
+    guardAfterPrompt.allowClicks === before.guard.allowClicks &&
+      guardAfterPrompt.denyClicks === before.guard.denyClicks,
+    guardAfterPrompt,
+  );
   const ordinary = await blockers(fixtureId, plain);
   const other = ordinary.blockers.find(
     (item) => item.ownerBundleId === guardId,

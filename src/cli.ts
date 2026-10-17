@@ -390,9 +390,15 @@ async function mutate(
   timeoutMs = nativeRequestTimeout(args),
 ) {
   try {
+    // One command per connection: an action's next observation could never be used.
     return await target.request(
       method,
-      { ...args, ...activityClient, ...summary },
+      {
+        ...args,
+        ...(method === "act" ? { successor: false } : {}),
+        ...activityClient,
+        ...summary,
+      },
       timeoutMs,
     );
   } catch (error) {

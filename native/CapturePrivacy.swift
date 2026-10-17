@@ -245,13 +245,26 @@ enum CapturePrivacy {
     }
     /// A plain window capture: scan right after the pixels were taken, map window-relative.
     static func redactWindow(_ frame: CapturedFrame) throws -> CapturedFrame {
+        try redact(frame, windowScan(frame))
+    }
+    private static func windowScan(_ frame: CapturedFrame) -> Scan {
         var (scan, axFrame) = scanWindow(pid: frame.pid, windowId: frame.windowId, captureBounds: frame.bounds)
         if let axFrame = axFrame {
             if abs(axFrame.width - frame.bounds.width) > 2 || abs(axFrame.height - frame.bounds.height) > 2 { scan.incomplete("window_resized") }
             let dx = frame.bounds.minX - axFrame.minX, dy = frame.bounds.minY - axFrame.minY
             scan.regions = scan.regions.map { $0.offsetBy(dx: dx, dy: dy) }
         }
-        return try redact(frame, scan)
+        return scan
+    }
+    /// A paired capture whose observation was truncated: the window scan's fields join the
+    /// observation's (docs/features/tool-loop.md, section 5).
+    static func addWindowScan(_ frame: CapturedFrame, to fields: inout Scan) {
+        let scan = windowScan(frame)
+        for region in scan.regions where !fields.regions.contains(region) { fields.regions.append(region) }
+        fields.scanned += scan.scanned
+        fields.source = "observation+scan"
+        if !scan.complete { fields.incomplete(scan.reason ?? "scan_incomplete") }
+        fields.finished = Date()
     }
 
     /// Fills normalized regions (0…1 of the frame) in a BGRA pixel buffer in place.

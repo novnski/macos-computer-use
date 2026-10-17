@@ -68,7 +68,7 @@ extension Worker {
         targets["focused"] = Target(element: element, role: textAttribute(element, kAXRoleAttribute), title: textAttribute(element, kAXTitleAttribute),
                                     value: secure(element) ? "[REDACTED]" : textAttribute(element, kAXValueAttribute))
         snapshots[state.id] = Snapshot(id: state.id, pid: state.pid, bundle: state.bundle, created: state.created, targets: targets,
-                                       windows: state.windows, interventionToken: state.interventionToken)
+                                       windows: state.windows, interventionToken: state.interventionToken, carried: state.carried, image: state.image)
         output["elementId"] = "focused"
         return output
     }
@@ -119,6 +119,23 @@ extension Worker {
     /// existing route runs unchanged.
     func typeTextAction(_ input: [String: Any], _ state: Snapshot, foreground: Bool) throws -> [String: Any]? {
         let text = try string(input, "text")
+        // A trailing newline into a one-line field means Return, as on a keyboard; inserted through
+        // Accessibility it became part of the value and nothing was submitted (MacArena run, Safari's
+        // address field). The text goes first, then Return, posted to the app like the text.
+        if text.hasSuffix("\n") || text.hasSuffix("\r"), let field = focusedElement(state.pid),
+           [kAXTextFieldRole, kAXComboBoxRole].contains(textAttribute(field, kAXRoleAttribute)), !secure(field) {
+            let body = String(text.dropLast(text.hasSuffix("\r\n") ? 2 : 1))
+            var typed: [String: Any] = [:]
+            if !body.isEmpty {
+                var rest = input
+                rest["text"] = body
+                typed = try typeTextAction(rest, state, foreground: foreground) ?? [:]
+            }
+            try checkAction()
+            try sendKey(["return"], state.pid)
+            typed["submitted"] = "return"
+            return typed
+        }
         let mode = input["mode"] as? String ?? "insert"
         let route = input["textRoute"] as? String ?? "auto"
         guard ["insert", "replace"].contains(mode) else { try fail("invalid_input", "mode must be insert or replace") }
@@ -162,7 +179,8 @@ extension Worker {
         var typing: [String: Any] = ["mode": mode]
         switch route {
         case "keys":
-            try sendText(text, pid: state.pid); used = "keys"
+            if typesLines(text, into: element, pid: state.pid) { try typeLines(text, pid: state.pid); used = "keys_lines" }
+            else { try sendText(text, pid: state.pid); used = "keys" }
         case "value":
             guard try setValueAtSelection(text, element) else {
                 try fail("value_route_unavailable", "The focused element has no settable string value. Nothing was typed; use textRoute auto.")
@@ -176,7 +194,10 @@ extension Worker {
         default:
             // Accessibility insertion is not subject to typing substitutions (measured), so it is
             // also preferred in front when substitutions must not apply or content is replaced.
-            if !foreground || protect || mode == "replace", try confirmedInsert(text, element, typing: &typing) { used = "accessibility" }
+            // Line breaks into an AppKit text area: typed lines and Return (typesLines), unless
+            // substitutions must not apply.
+            if !protect, typesLines(text, into: element, pid: state.pid) { try typeLines(text, pid: state.pid); used = "keys_lines" }
+            else if !foreground || protect || mode == "replace", try confirmedInsert(text, element, typing: &typing) { used = "accessibility" }
             else { try sendText(text, pid: state.pid); used = "keys" }
         }
         typing["route"] = used
@@ -189,8 +210,9 @@ extension Worker {
             }
             // Keys are handled asynchronously and substitutions land while the app processes them:
             // wait until the field stops changing (300 ms after keys, 100 ms after AX; at most 3 s).
-            try hold(used == "keys" ? 300 : 80)
-            let quiet: TimeInterval = used == "keys" ? 0.3 : 0.1
+            let typed = used == "keys" || used == "keys_lines"
+            try hold(typed ? 300 : 80)
+            let quiet: TimeInterval = typed ? 0.3 : 0.1
             var last = stringValue(element)
             var stableSince = Date()
             let deadline = Date().addingTimeInterval(3)

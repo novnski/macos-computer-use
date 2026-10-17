@@ -68,6 +68,11 @@ struct Snapshot {
     let targets: [String: Target]
     let windows: [CGRect]
     let interventionToken: String
+    /// Element IDs taken over from an earlier observation by an action's successor (Successor.swift):
+    /// they were not read again, so using one also checks that its frame has not moved.
+    var carried: Set<String> = []
+    /// Set for a screenshot's captureId (CaptureObservation.swift): x/y are that image's pixels.
+    var image: CaptureSpace? = nil
 }
 
 final class Worker {
@@ -145,11 +150,31 @@ final class Worker {
     func runningApplication(_ pid: pid_t) -> NSRunningApplication? {
         NSRunningApplication(processIdentifier: pid) ?? NSWorkspace.shared.runningApplications.first { $0.processIdentifier == pid }
     }
-    func resolve(_ identity: String, allowProtected: Bool = false) throws -> NSRunningApplication {
-        let found = NSWorkspace.shared.runningApplications.filter {
+    /// Running apps matching an identity: an exact bundle ID, name, path or PID first; only when
+    /// none matches, the names macos_start_app accepts (the bundle's file name, CFBundleDisplayName,
+    /// CFBundleName) and the app's name, ignoring case. "Visual Studio Code" is the process "Code"
+    /// (docs/features/tool-loop.md, section 4).
+    static func runningApps(matching identity: String) -> [NSRunningApplication] {
+        let running = NSWorkspace.shared.runningApplications
+        let exact = running.filter {
             $0.bundleIdentifier == identity || $0.localizedName == identity || $0.bundleURL?.path == identity || String($0.processIdentifier) == identity
         }
+        guard exact.isEmpty, !identity.isEmpty else { return exact }
+        return running.filter { app in
+            guard let url = app.bundleURL, url.pathExtension == "app" else { return false }
+            let bundle = Bundle(url: url)
+            let names = [url.deletingPathExtension().lastPathComponent, bundle?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String,
+                         bundle?.object(forInfoDictionaryKey: "CFBundleName") as? String, app.localizedName].compactMap { $0 }
+            return names.contains { $0.caseInsensitiveCompare(identity) == .orderedSame }
+        }
+    }
+    func resolve(_ identity: String, allowProtected: Bool = false) throws -> NSRunningApplication {
+        let found = Worker.runningApps(matching: identity)
         guard found.count == 1, let app = found.first, !app.isTerminated else {
+            // Agents often observe an app before launching it (MacArena run): say how to start it.
+            if found.isEmpty, let url = try? installedApp(identity) {
+                try fail("app_not_running", "\(identity) is installed (\(url.path)) but not running. Start it with macos_start_app, which opens it in the background, then observe.")
+            }
             try fail(found.isEmpty ? "app_not_running" : "ambiguous_app", "Expected one running app matching \(identity); found \(found.count). Use an exact bundle ID or PID from macos_list_apps.")
         }
         // Its Timeline window lists every session's history (docs/features/activity.md).
@@ -161,8 +186,44 @@ final class Worker {
         ["pid": Int(app.processIdentifier), "bundleId": app.bundleIdentifier ?? "", "name": app.localizedName ?? "", "path": app.bundleURL?.path ?? "", "isFrontmost": app.isActive, "isRunning": !app.isTerminated]
     }
     func installedApps() -> [URL] {
-        let bases = ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities", FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path]
-        return bases.flatMap { (try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath:$0), includingPropertiesForKeys:nil, options:[.skipsHiddenFiles])) ?? [] }.filter { $0.pathExtension == "app" }
+        // macOS 13 and later keep Safari in the App cryptex, outside /Applications (MacArena run:
+        // macos_start_app "Safari" was app_not_found on macOS 15.6.1).
+        let bases = ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities",
+                     "/System/Volumes/Preboot/Cryptexes/App/System/Applications", FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path]
+        // /Applications/Safari.app is a symlink into the cryptex where it exists: one entry per bundle.
+        var seen = Set<String>()
+        return bases.flatMap { (try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath:$0), includingPropertiesForKeys:nil, options:[.skipsHiddenFiles])) ?? [] }
+            .filter { $0.pathExtension == "app" }
+            .map { url in realpath(url.path, nil).map { pointer in defer { free(pointer) }; return URL(fileURLWithPath: String(cString: pointer)) } ?? url }
+            .filter { seen.insert($0.path).inserted }
+    }
+    /// `macos_start_app`'s `open`: existing files or folders, absolute or `~` paths (1-20).
+    func documentURLs(_ raw: Any?) throws -> [URL] {
+        guard let raw = raw, !(raw is NSNull) else { return [] }
+        guard let paths = raw as? [String], (1...20).contains(paths.count) else { try fail("invalid_input", "open lists 1 to 20 file paths") }
+        return try paths.map { path in
+            let expanded = (path as NSString).expandingTildeInPath
+            guard expanded.hasPrefix("/") else { try fail("invalid_input", "open needs absolute or ~ paths; \(path) is relative. Nothing was opened.") }
+            guard FileManager.default.fileExists(atPath: expanded) else { try fail("file_not_found", "No file at \(expanded). Nothing was opened.") }
+            return URL(fileURLWithPath: expanded)
+        }
+    }
+    /// Opens documents in an app as Finder would, without activating it (docs/features/tool-loop.md,
+    /// section 11f). The completion arrives on a background queue while this thread waits.
+    func openDocuments(_ documents: [URL], with app: URL) throws -> NSRunningApplication {
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = false
+        configuration.addsToRecentItems = false
+        configuration.promptsUserIfNeeded = false
+        final class Box { var app: NSRunningApplication?; var error: Error? }
+        let box = Box()
+        let done = DispatchSemaphore(value: 0)
+        NSWorkspace.shared.open(documents, withApplicationAt: app, configuration: configuration) { running, error in
+            box.app = running; box.error = error; done.signal()
+        }
+        guard done.wait(timeout: .now() + 15) == .success else { try fail("open_timeout", "The app did not answer the open request within 15 s; whether the files opened is unknown. Observe before trying again.") }
+        guard let running = box.app else { try fail("open_failed", "macOS could not open the files in the app: \(box.error?.localizedDescription ?? "no process"). Nothing was opened.") }
+        return running
     }
     func installedApp(_ identity: String) throws -> URL {
         if identity.hasPrefix("/") {
@@ -171,6 +232,10 @@ final class Worker {
             return url
         }
         if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier:identity) { return url }
+        // A running app by any of its names: Finder lives in /System/Library/CoreServices, outside
+        // the folders below (macOSWorld: macos_start_app "Finder" was app_not_found). Never system UI.
+        let running = Worker.runningApps(matching: identity).filter { ProtectedSystemUI.protectedKind(bundleId: $0.bundleIdentifier ?? "", pid: $0.processIdentifier) == nil }
+        if running.count == 1, let url = running[0].bundleURL { return url }
         let matches = installedApps().filter { url in
             let names = [url.deletingPathExtension().lastPathComponent, Bundle(url:url)?.object(forInfoDictionaryKey:"CFBundleDisplayName") as? String, Bundle(url:url)?.object(forInfoDictionaryKey:"CFBundleName") as? String].compactMap { $0 }
             return names.contains { $0.caseInsensitiveCompare(identity) == .orderedSame }
@@ -269,9 +334,11 @@ final class Worker {
         var rows: [[String: Any]] = []
         var seen = Set<CFHashCode>()
         var truncated = false
+        var timedOut = false
         let traversalDeadline = min(deadline ?? Date().addingTimeInterval(15), Date().addingTimeInterval(15))
         func visit(_ element: AXUIElement, _ depth: Int, _ parent: String?, children override: [AXUIElement]? = nil) {
-            guard Date() < traversalDeadline, rows.count < limit, depth <= depthLimit else { truncated = true; return }
+            guard Date() < traversalDeadline else { truncated = true; timedOut = true; return }
+            guard rows.count < limit, depth <= depthLimit else { truncated = true; return }
             let hash = CFHash(element)
             guard seen.insert(hash).inserted else { return }
             // macOS 14: NSStepper lists its two arrow parts as children, and they answer every
@@ -319,6 +386,8 @@ final class Worker {
         let currentElements = Set(targets.keys)
         stableIDs[app.processIdentifier] = stableIDs[app.processIdentifier]?.filter { currentElements.contains($0.1) }
         var result: [String: Any] = ["observationId": id, "observedAt": ISO8601DateFormatter().string(from: Date()), "app": appJSON(app), "elements": rows, "windows": observedWindows, "truncated": truncated, "expiresInSeconds": Int(maxAge), "intervention": intervention]
+        // Only a time cut makes two reads incomparable (observeWithScreenshot).
+        if timedOut { result["truncatedByTime"] = true }
         // How much of the window the tree describes, and the suggested route (docs/features/marks.md).
         result["axQuality"] = AXQuality.report(rows, truncated: truncated)
         if let web = webAccessibilityStatus(app.processIdentifier) { result["webAccessibility"] = web }
@@ -342,17 +411,37 @@ final class Worker {
               (secure(item.element) ? "[REDACTED]" : textAttribute(item.element, kAXValueAttribute)) == item.value else {
             try fail("element_changed", "Element changed since observation; observe again")
         }
+        if state.carried.contains(id), let before = item.frame {
+            guard let now = frame(item.element), Worker.sameFrame(before, now) else {
+                try fail("element_changed", "Element \(id) moved since it was observed (an earlier action changed the layout); observe again")
+            }
+        }
         return item.element
     }
     func point(_ input: [String: Any], _ state: Snapshot, prefix: String = "") throws -> CGPoint {
         guard let x = input[prefix + "x"] as? Double, let y = input[prefix + "y"] as? Double, x.isFinite, y.isFinite else { try fail("invalid_coordinates", "Finite x/y coordinates are required") }
         let point = CGPoint(x: x, y: y)
-        guard state.windows.contains(where: { $0.contains(point) }) else { try fail("outside_app_window", "Coordinates must lie inside an observed app window") }
+        guard state.windows.contains(where: { $0.contains(point) }) else {
+            // Name what is there instead (macOSWorld: clicks on the Dock from another app's observation).
+            let front = blockerScreenWindows().first { $0.alpha > 0.01 && $0.bounds.contains(point) && $0.pid != getpid() }
+            if front?.pid == state.pid {
+                try fail("outside_app_window", "(\(Int(x)), \(Int(y))) is in a window of this app that moved, resized or opened after this observation. Nothing was sent; observe again.")
+            }
+            if let owner = front {
+                let identity = ProtectedSystemUI.identity(owner.pid)
+                try fail("outside_app_window", "(\(Int(x)), \(Int(y))) is over \(identity.name) (\(identity.bundleId.isEmpty ? "pid \(owner.pid)" : identity.bundleId)), not inside an observed window of this app. Nothing was sent. To act there, observe \(identity.name) and use its observationId.")
+            }
+            try fail("outside_app_window", "Coordinates must lie inside an observed app window")
+        }
         return point
     }
     func requireForeground(_ state: Snapshot) throws {
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == state.pid else {
-            try fail("foreground_required", "This input route requires the app in front. Explicitly call macos_activate_app, then observe again. Background AX actions remain available.")
+            // Single tools turn delivery "foreground" into a lease (foregroundDelivery); this is a
+            // batch step, or the app left the front in between.
+            try fail("foreground_required", ForegroundPolicy.shared.mode == .never
+                ? "delivery \"foreground\" needs the app in front, and the user's foreground policy is \"never\". Nothing was sent. Use delivery \"background\" (the default)."
+                : "delivery \"foreground\" needs the app in front. Nothing was sent. As a single tool, delivery \"foreground\" (or foreground: \"lease\") brings it to the front for the action; in a batch, use delivery \"background\".")
         }
     }
     func syntheticActivation(_ state: Snapshot, active: Bool) throws {
@@ -445,12 +534,12 @@ final class Worker {
             switch try menuShortcut(parts, pid: pid) {
             case .pressed: return
             case .disabled(let path) where shortcut:
-                try fail("shortcut_disabled", "\(key) is \(path.joined(separator: " > ")), which the app reports disabled; nothing was sent. A background app validates menus without a key window, so commands that act on its focused content stay disabled until it is in front; activate the app if the command should be available.")
+                try fail("shortcut_disabled", "\(key) is \(path.joined(separator: " > ")), which the app reports disabled; nothing was sent. A background app validates menus without a key window, so commands that act on its focused content stay disabled until it is in front. \(ForegroundPolicy.shared.frontRoute)")
             default: break
             }
         }
         if shortcut {
-            try fail("shortcut_requires_foreground", "No menu command matches \(key), and a background app would only play the alert sound for it. Nothing was sent; activate the app to use app-specific shortcuts.")
+            try fail("shortcut_requires_foreground", "No menu command matches \(key), and a background app would only play the alert sound for it. Nothing was sent. \(ForegroundPolicy.shared.frontRoute)")
         }
         guard focusedElement(pid) != nil else { try fail("no_key_focus", "Nothing in the app has keyboard focus, so the key would only play the alert sound. Nothing was sent; click or focus a control first.") }
         try sendKey(parts, pid)
@@ -495,8 +584,24 @@ final class Worker {
     func typeText(_ text: String, pid: pid_t, foreground: Bool) throws {
         guard let element = focusedElement(pid) else { try fail("no_text_focus", "Nothing in the app has keyboard focus, so typing would only play the alert sound. Nothing was typed; click or focus a text field first.") }
         guard !secure(element) else { try fail("secure_field", "Text input into secure fields is not supported") }
+        if typesLines(text, into: element, pid: pid) { try typeLines(text, pid: pid); return }
         if !foreground, try insertText(text, into: element) { return }
         try sendText(text, pid: pid)
+    }
+    /// Line breaks into an AppKit text area are typed like a person types them: each line as key
+    /// events and each break as the Return key. Rich-text editors style paragraphs on Return (a
+    /// new note's first line is Notes' Title); a break inside inserted text or a key event's string
+    /// arrives as text instead (macOSWorld 12c3de99, a1b99040; docs/features/tool-loop.md, 11i).
+    func typesLines(_ text: String, into element: AXUIElement, pid: pid_t) -> Bool {
+        (text.contains("\n") || text.contains("\r")) && textAttribute(element, kAXRoleAttribute) == kAXTextAreaRole
+            && PointerPolicy.kind(runningApplication(pid)) == .appkit
+    }
+    func typeLines(_ text: String, pid: pid_t) throws {
+        let lines = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n").components(separatedBy: "\n")
+        for (index, line) in lines.enumerated() {
+            if index > 0 { try checkAction(); try sendKey(["return"], pid) }
+            if !line.isEmpty { try sendText(line, pid: pid) }
+        }
     }
     // findMenuItem/menuShortcut live in AXActions.swift.
     func sendText(_ text: String, pid: pid_t) throws {
@@ -566,7 +671,7 @@ final class Worker {
         // in front. Plain text without AX insertion is typed instead.
         guard foreground else {
             if format == "text" { try sendText(text, pid: pid); return ["delivery": "keyboard"] }
-            try fail("rich_paste_requires_foreground", "Formatted paste is only delivered to the frontmost app. Nothing was pasted. Call app.activate() and retry, or paste plain text.")
+            try fail("rich_paste_requires_foreground", "Formatted paste is only delivered to the frontmost app. Nothing was pasted. Paste plain text, or retry with {foreground: \"lease\"} if the user's foreground policy allows it (now \"\(ForegroundPolicy.shared.mode.rawValue)\").")
         }
         try ForegroundPolicy.shared.authorizeForegroundInput("formatted paste in front")
         var values: [NSPasteboard.PasteboardType: Data] = [.string: Data(text.utf8)]
@@ -878,7 +983,18 @@ final class Worker {
                     let action = operation == "click" ? kAXPressAction : try string(input, "action")
                     guard actions(element).contains(action) else { try fail("unsupported_action", "Element does not expose \(action); use an observed coordinate if appropriate") }
                     try checkAction()
-                    try axCheck(AXUIElementPerformAction(element, action as CFString), action)
+                    // The effect check reads this element with a 0.5 s timeout (Effects.swift), and the
+                    // timeout belongs to the element reference: a press the app takes longer to handle
+                    // (a dialog opening) answered -25204 although it happened. The action gets 3 s.
+                    AXUIElementSetMessagingTimeout(element, 3)
+                    let code = AXUIElementPerformAction(element, action as CFString)
+                    // -25204: the app did not answer in time (busy), so the press may still land. A
+                    // single tool waits briefly and reports what changed (Effects.swift) instead of
+                    // failing; a batch stops as before (docs/features/tool-loop.md, section 11j).
+                    if code == .cannotComplete, input["reportLateAction"] as? Bool == true {
+                        try hold(500)
+                        extraResult = ["lateAction": ["action": action, "axError": Int(code.rawValue)]]
+                    } else { try axCheck(code, action) }
                 } else {
                     let location: CGPoint
                     if input["elementId"] != nil, let rect = frame(try target(input,state)) { location = CGPoint(x:rect.midX,y:rect.midY) }
@@ -1034,7 +1150,10 @@ final class Worker {
                 }
             default: try fail("unknown_operation", "Unsupported action \(operation)")
             }
-            var result: [String: Any] = ["status": "dispatched", "operation": operation, "requiresObservation": true, "message": "Input was dispatched. Observe the app to verify its effect; do not replay automatically."]
+            // The single tools add the next observation (Successor.swift); batch steps strip these keys.
+            var result: [String: Any] = ["status": "dispatched", "operation": operation, "message": input["coordinateSpace"] as? String == "screenshot"
+                ? "Dispatched, not verified. Never replay it blindly. The screenshot's observation is used up: take a new screenshot or observe for the next action."
+                : "Dispatched, not verified. Never replay it blindly."]
             if let pasteResult = pasteResult { result["paste"] = pasteResult }
             if let focus = input["resolvedFocus"] { result["focusedTarget"] = focus }
             if let extraResult = extraResult { result.merge(extraResult) { current, _ in current } }
@@ -1053,15 +1172,51 @@ final class Worker {
         try feedback.begin(app: app.localizedName ?? "App", operation: "capturing", session: sessionID, pid: app.processIdentifier)
         defer { feedback.finish() }
         let windows = windowInfo(app.processIdentifier)
+        let inputRead = interventions.begin(app, owner: sessionID)
         let selected: Int
+        var choice: String?
         if let requested = input["windowId"] as? Int {
-            guard windows.contains(where: { $0["windowId"] as? Int == requested }) else { try fail("wrong_window", "Requested window does not belong to the app") }
+            guard windows.contains(where: { $0["windowId"] as? Int == requested }) else { try fail("wrong_window", "Requested window does not belong to the app. Its windows: \(Worker.windowList(windows))") }
             selected = requested
-        } else {
-            guard windows.count == 1, let only = windows.first?["windowId"] as? Int else { try fail("window_required", "Select one exact windowId from macos_observe") }
-            selected = only
+        } else { (selected, choice) = try defaultWindow(app.processIdentifier, windows) }
+        var result = try returnImage(CapturePrivacy.redactWindow(captures.capture(selected)), options: options)
+        // The capture is an observation of this window for one action (CaptureObservation.swift).
+        _ = interventions.finish(inputRead, owner: sessionID, acknowledge: true)
+        registerCapture(result, pid: app.processIdentifier, bundle: app.bundleIdentifier ?? "", token: inputRead.token)
+        // Which window was taken, and the others to ask for by windowId (no observe needed).
+        if let choice = choice, windows.count > 1 {
+            result["windowChoice"] = choice
+            result["otherWindows"] = windows.filter { $0["windowId"] as? Int != selected }.prefix(8).map { ["windowId": $0["windowId"] ?? 0, "title": String(($0["title"] as? String ?? "").prefix(80))] }
         }
-        return try returnImage(CapturePrivacy.redactWindow(captures.capture(selected)), options: options)
+        return result
+    }
+    /// `windowId 12 "Title", …` for messages: up to 8 windows, titles cut at 80 characters.
+    static func windowList(_ windows: [[String: Any]]) -> String {
+        let rows = windows.prefix(8).map { "\($0["windowId"] as? Int ?? 0) \"\(String(($0["title"] as? String ?? "").prefix(80)))\"" }
+        return rows.isEmpty ? "none" : rows.joined(separator: ", ") + (windows.count > 8 ? ", …" : "")
+    }
+    /// The window a capture takes when none is named (docs/features/tool-loop.md, section 3): the
+    /// only one, else the focused window, else the main window, else the only one on screen.
+    func defaultWindow(_ pid: pid_t, _ windows: [[String: Any]]) throws -> (Int, String) {
+        let ids = windows.compactMap { $0["windowId"] as? Int }
+        guard !ids.isEmpty else { try fail("window_not_found", "The app has no window to capture (none open, or all minimized or hidden).") }
+        if ids.count == 1 { return (ids[0], "only") }
+        let root = AXUIElementCreateApplication(pid)
+        func id(_ name: String) -> Int? {
+            guard let value = attribute(root, name), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+            let window = unsafeBitCast(value, to: AXUIElement.self)
+            if let number = TopologyPrivate.windowID(window) { return ids.contains(number) ? number : nil }
+            guard let rect = frame(window) else { return nil }
+            return windows.first { row in
+                (row["bounds"] as? [String: Any]).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) }.map { Worker.sameFrame($0, rect) } ?? false
+            }?["windowId"] as? Int
+        }
+        if let focused = id(kAXFocusedWindowAttribute) { return (focused, "focused") }
+        if let main = id(kAXMainWindowAttribute) { return (main, "main") }
+        let onScreen = windows.filter { $0["onScreen"] as? Bool == true }.compactMap { $0["windowId"] as? Int }
+        if onScreen.count == 1 { return (onScreen[0], "on_screen") }
+        throw Failure(code: "window_required", message: "The app has \(ids.count) windows and none is focused, main or alone on screen. Pass one windowId: \(Worker.windowList(windows)).",
+                      details: ["windows": windows.prefix(8).map { ["windowId": $0["windowId"] ?? 0, "title": String(($0["title"] as? String ?? "").prefix(80))] }])
     }
     /// Method dispatch; requests enter through handle() (MandatoryFeedback.swift), which keeps the
     /// menu-bar indicator visible around every non-passive method.
@@ -1091,7 +1246,8 @@ final class Worker {
             }
             let consent = ScreenCaptureConsent.shared
             let privacy = PrivacyStatus.report().merging(["capabilities": Capabilities.report(), "clipboardIdentity": ClipboardService.json(), "consentKeepAlive": ConsentKeepAlive.json()]) { current, _ in current }
-            return TestSimulation.apply(privacy.merging(["accessibility": AXIsProcessTrusted(), "screenRecording": CGPreflightScreenCaptureAccess(), "screenCapture": consent.json, "screenRecordingUsable": CGPreflightScreenCaptureAccess() && consent.state == .ok && !consent.checking, "platform": "macOS", "runtime": "independent-swift", "bundlePath":Bundle.main.bundlePath,"buildId":WorkerMain.buildID, "pid": Int(getpid()), "hardwarePointer": ["x": cursor.x, "y": cursor.y], "frontmostPid": Int(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0), "modifierFlags": Int(CGEventSource.flagsState(.combinedSessionState).rawValue & 0x1e0000), "secondsSinceUserPointerMove": CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .mouseMoved), "pointerInput": PointerPolicy.capability]) { _, base in base })
+            return TestSimulation.apply(privacy.merging(["accessibility": AXIsProcessTrusted(), "screenRecording": CGPreflightScreenCaptureAccess(), "screenCapture": consent.json, "screenRecordingUsable": CGPreflightScreenCaptureAccess() && consent.state == .ok && !consent.checking,
+                "screenRecordingPendingRestart": !TestSimulation.missingGrants && ScreenAccessRestart.pending(), "platform": "macOS", "runtime": "independent-swift", "bundlePath":Bundle.main.bundlePath,"buildId":WorkerMain.buildID, "pid": Int(getpid()), "hardwarePointer": ["x": cursor.x, "y": cursor.y], "frontmostPid": Int(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0), "modifierFlags": Int(CGEventSource.flagsState(.combinedSessionState).rawValue & 0x1e0000), "secondsSinceUserPointerMove": CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .mouseMoved), "pointerInput": PointerPolicy.capability]) { _, base in base })
         case "capabilities": return Capabilities.report()
         case "clipboard": return try ClipboardService.handle(input)
         case "list_apps":
@@ -1121,7 +1277,7 @@ final class Worker {
         case "menu_extras": return try menuExtras(input)
         case "notifications": return try notifications(input)
         case "dock_items": return try dockItems(input)
-        case "feedback": return feedback.state(session: sessionID).merging(["capturedWindows": captures.count, "interventionMonitors": interventions.status(owner: sessionID), "focusGuard": FocusGuard.shared.status(), "waits": Waits.status(session: sessionID), "statusItem": StatusItemProbe.report(feedback.item)].merging(TestWorker.flagged ? ["testWorker": TestWorker.status] : [:]) { current, _ in current }) { _, new in new }
+        case "feedback": return feedback.state(session: sessionID).merging(["capturedWindows": captures.count, "automationPrompts": AutomationPrompt.shown.map(\.json), "interventionMonitors": interventions.status(owner: sessionID), "focusGuard": FocusGuard.shared.status(), "waits": Waits.status(session: sessionID), "statusItem": StatusItemProbe.report(feedback.item)].merging(TestWorker.flagged ? ["testWorker": TestWorker.status] : [:]) { current, _ in current }) { _, new in new }
         case "browser_activity":
             let name = input["name"] as? String ?? "Browser"
             try feedback.begin(app:name,operation:"browser",session:sessionID,pid:Int32(input["app"] as? String ?? ""),taskId:input["taskId"] as? String)
@@ -1159,10 +1315,14 @@ final class Worker {
             let wasRunning = NSWorkspace.shared.runningApplications.contains { $0.bundleURL?.standardizedFileURL == url.standardizedFileURL || (bundleId != nil && $0.bundleIdentifier == bundleId) }
             let onAgentDesk = input["onAgentDesk"] as? Bool == true
             if onAgentDesk { try requireAX(); try AgentDesk.shared.requireEnabled() }
-            let app = try NSWorkspace.shared.launchApplication(at: url, options: [.withoutActivation], configuration: [:])
+            let documents = try documentURLs(input["open"])
+            let app = documents.isEmpty
+                ? try NSWorkspace.shared.launchApplication(at: url, options: [.withoutActivation], configuration: [:])
+                : try openDocuments(documents, with: url)
             try feedback.begin(app: app.localizedName ?? identity, operation: "starting", session: sessionID, pid: app.processIdentifier)
             defer { feedback.finish() }
             var started: [String: Any] = ["status": "dispatched", "app": appJSON(app)]
+            if !documents.isEmpty { started["opened"] = documents.map(\.path) }
             // The Agent Desk manages the windows it adopts; otherwise Placement.swift moves new
             // windows to the agent display (the Agent Desk display when it is enabled).
             if onAgentDesk {
@@ -1196,7 +1356,23 @@ enum WorkerMain {
             worker.progress.begin(input)
             defer { worker.progress.end() }
             result = ["id": id, "ok": true, "result": FocusGuard.shared.annotate(AgentDesk.shared.annotate(try ActivityRecorder.run(worker, input) { try worker.handle(input) }, method: input["method"] as? String, session: worker.sessionID), method: input["method"] as? String, session: worker.sessionID)]
-        } catch let error as Failure {
+        } catch var error as Failure {
+            // Allowed in System Settings after this process started: say so, and restart when idle.
+            if error.code == "screen_recording_permission_required", !TestSimulation.missingGrants, ScreenAccessRestart.pending() {
+                error = Failure(code: "screen_recording_restart_required", message: ScreenAccessRestart.restartMessage)
+                ScreenAccessRestart.restartWhenIdle()
+            }
+            // The protected window is macOS's Automation prompt for the Scripts helper: name it and
+            // the app it asks about (AutomationPrompt.swift); another refusal mentions it.
+            if error.code == "security_dialog_protected", case let prompts = AutomationPrompt.onScreen(), let prompt = prompts.first {
+                AutomationPrompt.note(prompts)
+                var details = error.details ?? [:]
+                details["automationPrompt"] = prompt.json
+                let owner = (error.details?["owner"] as? [String: Any])?["pid"] as? Int
+                error = owner == Int(prompt.ownerPid)
+                    ? Failure(code: "automation_prompt_pending", message: "\(prompt.message) Nothing was sent.", details: details)
+                    : Failure(code: error.code, message: "\(error.message) Also on screen: \(prompt.message)", details: details)
+            }
             var failure: [String: Any] = ["code": error.code, "message": error.message]
             if let details = error.details, JSONSerialization.isValidJSONObject(details) { failure["details"] = details }
             result = ["id": id, "ok": false, "error": failure]
@@ -1208,6 +1384,7 @@ enum WorkerMain {
     }
     static func main() {
         if CommandLine.arguments.contains("--version") { print(BuildInfo.json(buildID: buildID)); return }
+        if CommandLine.arguments.contains(ScreenAccessRestart.probeArgument) { ScreenAccessRestart.runProbe(); return }
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         if CommandLine.arguments.contains("--clipboard-lease") { PasteboardOwner().run(); return }
@@ -1228,6 +1405,8 @@ enum WorkerMain {
         if let index = CommandLine.arguments.firstIndex(of: "--daemon"), CommandLine.arguments.count > index + 1 {
             let daemon = NativeDaemon(path: CommandLine.arguments[index + 1])
             do { try daemon.start() } catch { fputs("\(error)\n", stderr); return }
+            // Reopened by setup to apply Screen Recording (ScreenAccessRestart.swift).
+            if CommandLine.arguments.contains(ScreenAccessRestart.showSetupArgument) { PermissionSetup.shared.show() }
             withExtendedLifetime(daemon) { app.run() }
             return
         }

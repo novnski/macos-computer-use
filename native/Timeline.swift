@@ -290,9 +290,7 @@ final class ActivityStore: @unchecked Sendable {
         var app: NSRunningApplication?
         if let pid = draft.pid { app = NSRunningApplication(processIdentifier: pid) }
         else if let identity = draft.identity {
-            let matches = NSWorkspace.shared.runningApplications.filter {
-                $0.bundleIdentifier == identity || $0.localizedName == identity || $0.bundleURL?.path == identity || String($0.processIdentifier) == identity
-            }
+            let matches = Worker.runningApps(matching: identity)
             app = matches.count == 1 ? matches[0] : nil
         }
         if let app = app {

@@ -6,7 +6,7 @@
 - Old, foreign, or consumed observation: refuse the action and require a fresh observation.
 - Changed UI element: refuse rather than reuse an index against another element.
 - Secure text: redact values and refuse text/value manipulation of secure fields.
-- App not frontmost: deliver only through the selected background route; explicit foreground mode requires activation. Never silently raise another app.
+- App not frontmost: deliver only through the selected background route. Explicit foreground delivery runs as a foreground lease (raise for the action, restore the user's app) only when the user's foreground policy allows it, and is refused under `never` ([tool loop](features/tool-loop.md), section 6). Never silently raise another app.
 - Coordinates outside the observed app windows: refuse before emitting input.
 - Concurrent actions: serialize per MCP server and use a host process lock during native actions.
 - Worker crash/timeout: report an unknown outcome for mutations, close the affected connection, release held input, and never replay. A stuck JavaScript process is terminated.
@@ -17,7 +17,7 @@
 - Successful native dispatch: report dispatched, not that the user's intended result was achieved.
   The result's `effect` and `expectation` are bounded observations after a settle, not proof
   of intent ([batch, effects and expectations](features/batch.md)).
-- After every mutation: invalidate old element references. The caller must observe the result.
+- After every mutation: the observation it used is consumed. A successful single action returns the next observation, whose carried elements are re-checked with fresh reads (frame included) when used and whose coordinates are limited to windows that did not move; after an error or an uncertain outcome there is none and the caller must observe ([tool loop](features/tool-loop.md), section 1).
 - AX traversal stalls/large trees: bound depth, node count, and AX call time; report truncation.
 - App screenshots may contain user data: capture only the exact requested app window. A display
   capture draws only windows of apps the session may use; secure fields are filled in every

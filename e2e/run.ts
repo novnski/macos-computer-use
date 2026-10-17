@@ -567,6 +567,26 @@ try {
     ),
     "formatted background paste is refused, not silently dropped",
   );
+  // Line breaks into an AppKit text area are typed with a real Return between the lines, as a
+  // person types them (docs/features/tool-loop.md, section 11i).
+  await fixtureCommand("clearevents");
+  await Bun.sleep(150);
+  state = await observe();
+  await call("macos_type_text", {
+    observationId: state.observationId,
+    text: "Line one\nLine two",
+  });
+  const typedLines = await eventually(
+    fixtureState,
+    (value) => String(value.richText).includes("Line one\nLine two"),
+    "multi-line text in the rich view",
+  );
+  assert.ok(
+    (typedLines.events as { type: number; key?: number }[]).some(
+      (event) => event.type === 10 && event.key === 36,
+    ),
+    "the line break arrived as the Return key",
+  );
   assert.equal(
     (await call("macos_feedback")).data.statusItemVisible,
     true,

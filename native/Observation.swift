@@ -13,6 +13,8 @@ final class UIChanges {
     private(set) var generation = 0
     private(set) var readFailures = 0
     private(set) var readFailureKinds: [String: Int] = [:]
+    /// Generic failures (-25200) of single reads: counted as the attribute being absent.
+    private(set) var toleratedKinds: [String: Int] = [:]
     var registrationCount: Int { registrations.count }
 
     init(pid: pid_t) throws {
@@ -32,10 +34,15 @@ final class UIChanges {
     static func validateRead(_ code: AXError, element: AXUIElement, operation: String) {
         guard !active.isEmpty, [.cannotComplete, .invalidUIElement, .apiDisabled, .failure].contains(code) else { return }
         // AppKit returns generic failure for an absent optional AXDescription (verified on the
-        // fixture). Transport errors, destroyed elements and failures of substantive reads remain fatal.
+        // fixture), and particular elements of Preview, TextEdit, Safari, Notes, Xcode and Finder fail
+        // AXValue, AXActions, AXSubrole or AXTitle the same way on every read (MacArena run,
+        // docs/features/tool-loop.md, section 5). A generic failure reads as the attribute being
+        // absent; the before/after comparison still refuses a read that changed. Transport errors
+        // (app busy), destroyed elements and a disabled API remain fatal.
         if code == .failure, operation == kAXDescriptionAttribute { return }
         var pid: pid_t = 0
         if AXUIElementGetPid(element, &pid) == .success, let monitor = active[pid] {
+            if code == .failure { monitor.toleratedKinds["\(operation):\(code.rawValue)", default: 0] += 1; return }
             monitor.readFailures += 1
             monitor.readFailureKinds["\(operation):\(code.rawValue)", default: 0] += 1
         }
@@ -137,8 +144,14 @@ extension Worker {
                 interventions.drain()
                 try feedback.check()
                 if isCancelled() { try fail("cancelled", "The client disconnected during capture; no paired observation was returned.") }
-                guard Date() < deadline, changes.readFailures == 0, before["truncated"] as? Bool == false, after["truncated"] as? Bool == false else {
-                    try fail("observation_incomplete", "The complete app state could not be validated within the capture budget (AX errors: \(changes.readFailureKinds)). No paired observation was returned; reduce the app's open UI and read again.")
+                // A tree cut by limit or depth is cut at the same place in both reads, so it can be
+                // compared (and its image is also scanned for secure fields below); one cut by the
+                // traversal time cannot.
+                guard Date() < deadline, changes.readFailures == 0, before["truncatedByTime"] == nil, after["truncatedByTime"] == nil else {
+                    if changes.readFailures > 0 {
+                        try fail("observation_incomplete", "The app did not answer accessibility reads during capture (AX errors: \(changes.readFailureKinds)). No paired observation was returned; read again, or observe without includeScreenshot.")
+                    }
+                    try fail("observation_incomplete", "Reading the app's tree took longer than the capture budget. No paired observation was returned; pass a smaller limit or depth (a tree cut by limit or depth is returned), or a windowId.")
                 }
                 beforeBytes = try fingerprint(before)
                 afterBytes = try fingerprint(after)
@@ -179,8 +192,13 @@ extension Worker {
             var result = after
             result["intervention"] = intervention
             if attempts > 1 { result["captureAttempts"] = attempts }
+            if !changes.toleratedKinds.isEmpty { result["axReadFailures"] = changes.toleratedKinds }
             // The validated after-observation names every secure field in the image (capture-privacy.md, item 15).
-            let redacted = try CapturePrivacy.redact(captured, CapturePrivacy.fromObservation(after["elements"] as? [[String: Any]] ?? [], window: captured.bounds))
+            // A truncated tree may not reach every field, so the window is scanned as well and both
+            // sets are filled (more is filled, never less).
+            var fields = CapturePrivacy.fromObservation(after["elements"] as? [[String: Any]] ?? [], window: captured.bounds)
+            if after["truncated"] as? Bool == true { CapturePrivacy.addWindowScan(captured, to: &fields) }
+            let redacted = try CapturePrivacy.redact(captured, fields)
             if let deliver = deliver {
                 deliver(redacted)
                 result["screenshot"] = ["windowId": selected, "pixelWidth": captured.pixelWidth, "pixelHeight": captured.pixelHeight,

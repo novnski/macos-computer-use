@@ -81,9 +81,12 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     var animation: Timer?
     var animationFrame = 0
     var secondaryWindow: NSWindow?
+    /// Files LaunchServices asked this app to open (macos_start_app open).
+    var opened: [String] = []
     let statePath = CommandLine.arguments.dropFirst().first
     var previous = ""
 
+    func application(_ application: NSApplication, open urls: [URL]) { opened += urls.map(\.path); record() }
     func applicationDidFinishLaunching(_ notification: Notification) {
         let menu = NSMenu()
         let appItem = NSMenuItem()
@@ -222,7 +225,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
         rich.textStorage?.enumerateAttribute(.font, in: NSRange(location: 0, length: rich.textStorage?.length ?? 0)) { value, _, _ in
             if let font = value as? NSFont, font.fontDescriptor.symbolicTraits.contains(.bold) { bold = true }
         }
-        let state: [String: Any] = ["pid": Int(getpid()), "clicks": clicks, "text": field.stringValue, "slider": slider.doubleValue, "stepper": stepper.doubleValue, "scrollY": scroll.contentView.bounds.origin.y, "scrollX": scroll.contentView.bounds.origin.x, "documentHeight":scroll.documentView?.frame.height ?? 0, "documentWidth": scroll.documentView?.frame.width ?? 0,"frontmost": NSApp.isActive, "events": receivedEvents, "attemptedBeeps": fixtureBeepCount() + unhandledKeyDowns, "secureLength": secure.stringValue.count, "richText": rich.string, "richHasBold": bold, "animating": animation != nil, "animationFrame": animationFrame, "secondaryWindow": secondaryWindow != nil]
+        let state: [String: Any] = ["pid": Int(getpid()), "clicks": clicks, "text": field.stringValue, "slider": slider.doubleValue, "stepper": stepper.doubleValue, "scrollY": scroll.contentView.bounds.origin.y, "scrollX": scroll.contentView.bounds.origin.x, "documentHeight":scroll.documentView?.frame.height ?? 0, "documentWidth": scroll.documentView?.frame.width ?? 0,"frontmost": NSApp.isActive, "events": receivedEvents, "attemptedBeeps": fixtureBeepCount() + unhandledKeyDowns, "secureLength": secure.stringValue.count, "richText": rich.string, "richHasBold": bold, "animating": animation != nil, "animationFrame": animationFrame, "secondaryWindow": secondaryWindow != nil, "opened": opened]
         var recordedState = state
         recordedState["pasteMode"] = rich.pasteMode; recordedState["pasteCalls"] = rich.pasteCalls
         if let bytes = try? JSONSerialization.data(withJSONObject: recordedState, options: [.sortedKeys]), let text = String(data: bytes, encoding: .utf8), text != previous {

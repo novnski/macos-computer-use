@@ -301,8 +301,8 @@ are in, plus the new `observationId` for the next action.
 
 | Profile | Tools | `tools/list` |
 | --- | --- | --- |
-| `core` (default) | `js`, `js_reset`, `turn_ended`, `macos_list_apps`, `macos_start_app`, `macos_observe`, `macos_find`, `macos_screenshot`, `macos_zoom`, `macos_click`, `macos_type_text`, `macos_press_key`, `macos_scroll`, `macos_drag`, `macos_menu`, `macos_wait`, `macos_batch` | 17 tools, 42.9 KB (~10.7k tokens) |
-| `full` | every tool | 40 tools, 88.1 KB |
+| `core` (default) | `js`, `js_reset`, `turn_ended`, `macos_list_apps`, `macos_start_app`, `macos_observe`, `macos_find`, `macos_screenshot`, `macos_zoom`, `macos_click`, `macos_type_text`, `macos_press_key`, `macos_scroll`, `macos_drag`, `macos_menu`, `macos_wait`, `macos_batch` | 17 tools, 43.1 KB (~10.8k tokens) |
+| `full` | every tool | 42 tools, 94.7 KB |
 | `js-only` | `js`, `js_reset`, `turn_ended` | 1.8 KB |
 
 Everything outside `core` stays reachable through `js` (the `cua` API), whose description says

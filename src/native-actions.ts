@@ -35,9 +35,7 @@ export type NativeActionToolContext = {
 export const focusedTarget = z
   .literal("focused")
   .optional()
-  .describe(
-    "Act on the app's focused element (canvas editors such as Pages); no_focused_element if none.",
-  );
+  .describe("The app's focused element (canvas editors such as Pages).");
 
 /** Extra macos_type_text fields. */
 export const typeTextOptions = {

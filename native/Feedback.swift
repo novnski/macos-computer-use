@@ -386,9 +386,12 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
     private static let targetRow = 1, stoppedRow = 2, agentRow = 3
     private static let verbs = ["observing": "Looking", "click": "Clicking", "secondary_action": "Using a control", "set_value": "Entering a value", "select_text": "Selecting text", "type_text": "Typing", "paste": "Pasting", "press_key": "Pressing keys", "scroll": "Scrolling", "drag": "Dragging", "browser": "Opening a tab"]
     private func busy(_ key: String) -> Bool { frames.contains { $0.key == key } }
+    /// AutomationPrompt.shown changed: refresh an open menu.
+    func automationPromptsChanged() { syncMenu() }
     private func headerStatus() -> String {
         if stoppedAll && paused { return "Stopped · resume to allow new tasks" }
         if paused { return "Paused · no input until you resume" }
+        if let prompt = AutomationPrompt.shown.first { return "Waiting for you · answer the macOS prompt about \(prompt.targetName)" }
         if let frame = frames.last, let target = targets[frame.key] { return "Working in \(target.name)" }
         if !activeSessions.isEmpty { return activeSessions.count == 1 ? "1 agent working" : "\(activeSessions.count) agents working" }
         return "No agents working"
@@ -445,10 +448,22 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
         let sessions = liveSessions
         var structure = sessions.flatMap { session in ["a:\(session)"] + order.filter { targets[$0]?.sessions[session] != nil }.map { "t:\(session):\($0)" } }
         structure += stopped.keys.sorted().map { "s:\($0)" }
+        structure += AutomationPrompt.shown.map { "p:\($0.targetName)" }
         if structure.isEmpty { structure = ["idle"] }
         if structure != renderedStructure {
             for old in dynamicItems { menu.removeItem(old) }
             var items: [NSMenuItem] = []
+            // macOS's Automation prompt for the Scripts helper waits for the user (AutomationPrompt.swift).
+            if !AutomationPrompt.shown.isEmpty {
+                items.append(NSMenuItem.sectionHeader(title: "Waiting for you"))
+                for prompt in AutomationPrompt.shown {
+                    let row = NSMenuItem(title: "Answer the macOS prompt to let scripts control \(prompt.targetName)", action: nil, keyEquivalent: "")
+                    row.image = symbol("hand.raised.fill")
+                    row.toolTip = prompt.message
+                    row.isEnabled = false
+                    items.append(row)
+                }
+            }
             if !sessions.isEmpty {
                 items.append(NSMenuItem.sectionHeader(title: "Agents"))
                 for session in sessions {
@@ -477,7 +492,7 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
                     items.append(row)
                 }
             }
-            if sessions.isEmpty && stopped.isEmpty {
+            if sessions.isEmpty && stopped.isEmpty && AutomationPrompt.shown.isEmpty {
                 let idle = NSMenuItem(title: "No agents are working", action: nil, keyEquivalent: "")
                 idle.isEnabled = false
                 items.append(idle)

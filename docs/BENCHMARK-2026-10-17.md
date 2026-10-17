@@ -31,35 +31,138 @@ Each entry says where it was seen, what happened and its status. Product bugs co
 2. **A Screen Recording grant is not picked up until the worker restarts.** With the switch
    turned on while the worker ran, `macos_permissions` kept reporting `screenRecording: false`
    until the worker restarted (macOS offers "Quit & Reopen"; setup's own reopen relaunches the
-   app, which shows setup again). Status: open; setup could reopen itself when the switch flips.
+   app, which shows setup again). Status: fixed on branch `claude/benchmark-fixes-7371d4`, not
+   yet verified in a guest: a child of the worker reads the stored grant; setup reopens itself
+   when it flips and nothing is in flight, and a refused capture answers
+   `screen_recording_restart_required` and restarts the idle worker
+   (docs/features/tool-loop.md, section 8).
 3. **"Turn On…" for Screen Recording does not add the worker to the list.** On macOS 15.6.1 the
    Screen & System Audio Recording list stayed empty ("No Items") after the setup button opened
    it, so the worker had to be dragged in from the helper panel. Accessibility's "Turn On…" did
-   list the worker. Status: open.
+   list the worker. Status: changed on the same branch, not yet verified in a guest: "Turn On…"
+   also queries ScreenCaptureKit's shareable content, which registers the app in the list.
 4. **Stale observation ids cost the most steps.** In the 3-task pilot, 7 of 50 tool calls failed
    with `stale_observation`: the model clicked with the observation id it used one action
    earlier, and an action consumes its observation. A successful click answers with an effect
    summary ("AXButton \"Don't Check\" disappeared; a window closed") and `requiresObservation:
    true` but no new id. Expected: an action's result carries a fresh observation id with the
-   changed elements, or the old id stays valid while the window is unchanged. Status: open.
+   changed elements, or the old id stays valid while the window is unchanged. Status: fixed on
+   the same branch: a successful action returns the next `observationId`, with the elements it
+   brought up (docs/features/tool-loop.md, section 1).
 5. **App names that `macos_start_app` accepts fail elsewhere.** `macos_start_app {"app": "Visual
    Studio Code"}` succeeded, then `cua.getApp("Visual Studio Code")` returned `app_not_running`
-   (the process is named "Code"); `macos_observe` worked only with the bundle id. Status: open.
+   (the process is named "Code"); `macos_observe` worked only with the bundle id. Status: fixed
+   on the same branch: running apps also resolve by bundle file name, `CFBundleDisplayName` and
+   `CFBundleName` (section 4).
 6. **A failed `js` cell carries the whole API guide.** An `app_not_running` error inside a cell
-   came back with the 11.8 KB `cua` documentation (about 3,000 tokens). Status: open.
+   came back with the 11.8 KB `cua` documentation (about 3,000 tokens). Status: fixed on the
+   same branch: a failed cell carries a one-line pointer; the next successful cell gets the guide
+   (section 2).
 7. **Keyboard shortcuts in a background app fail with `foreground_required` even when the
    foreground policy is `always`.** The model retried through `js` with `app.activate()`.
-   Status: open.
+   All 12 refusals in the runs passed `delivery: "foreground"`, whose message pointed at
+   `macos_activate_app`, which the default profile does not publish. Status: fixed on the same
+   branch: `delivery: "foreground"` runs as a foreground lease when the policy allows it and
+   names `delivery: "background"` under `never` (section 6).
 8a. **Our scripts helper asks per app, and the agent cannot see why it stalls.** The first
    time the agent scripts an app, macOS asks whether "macOS Computer Use Scripts" may control it.
    Until someone answers, the worker (correctly) refuses to act around the protected dialog, and
    the agent only sees `security_dialog_protected`. Expected: a specific error that names the
    pending Automation prompt and the app, and a line in the menu-bar panel asking the user to
-   answer it. Status: open.
+   answer it. Status: fixed on branch `claude/benchmark-fixes-7371d4`: `automation_prompt_pending`
+   names the app, and the menu-bar panel asks the user to answer the prompt (item T7;
+   docs/features/tool-loop.md, section 9).
 8. **App permission prompts stall tasks.** "“Visual Studio Code” would like to access the
    microphone" (raised by the app under test) stayed on screen; the tool never touches
    protected system UI by design, while screenshot agents click Allow. Status: by design for
    users; the benchmark reports such episodes separately.
+
+### Tool loop (found in the valid run's transcripts)
+
+Across 16 valid episodes, 62 of 248 tool calls (25 %) failed, 122 observe, screenshot or find
+calls served 79 actions, and `macos_batch` was never called. Besides bugs 4 to 7:
+
+T1. **A failed capture blocked every later `js` action.** "The last capture was not validated" came
+    back 6 times in those 16 episodes, for `pressKey("escape")` as much as for coordinates. Fixed on
+    the same branch: only coordinate input from the earlier image is refused (section 2).
+T2. **`let app = …` in a second cell** threw "Identifier 'app' has already been declared" (3 times
+    in the tool-call log). Fixed: top-level `let`, `const` and `class` are re-declarable (section
+    2).
+T3. **`macos_screenshot {app}` refused apps with two windows** (`window_required`, 5 to 7 times per
+    run, mostly after a dialog or panel opened). Fixed: it takes the focused, else main window and
+    lists the others (section 3).
+T4. **`observation_incomplete` refused paired reads in most episodes** (8 in one of them): generic
+    AX failures (`-25200`) of single attributes in Preview, TextEdit, Safari, Notes, Xcode and
+    Finder, and every tree cut by the small `limit`/`depth` the model passed. Fixed: such failures
+    count as absent attributes, and a tree cut by limit or depth is returned (with an extra
+    secure-field scan); a tree cut by time still refuses (section 5).
+T5. **`macos_batch` was never used.** The descriptions now say what it saves, and the skill shows a
+    click, type, Return batch (section 7). Whether models use it shows only in a rerun.
+T6. **`macos_screenshot` gets no new ID field.** The model observed with `limit: 2…5` just to get
+    an ID for a coordinate click; a new field would grow the screenshot's text, which the perf gate
+    keeps from growing. Its existing `captureId` works as an observation instead (item T8), and
+    `macos_observe {includeScreenshot: true}` returns image and ID in one call, now also for
+    truncated trees.
+T7. **A pending Automation prompt looked like any protected dialog.** In episode 92ee67c9 macOS
+    asked whether "macOS Computer Use Scripts" may control "System Events"; the script timed out
+    twice (10 s, 60 s) and actions were refused with `security_dialog_protected`. Fixed on the same
+    branch: such runs and refusals answer `automation_prompt_pending` naming the app, and the
+    menu-bar panel asks the user to answer the prompt (section 9). Still by design: every System
+    Settings sheet, including the Login Items file chooser the agent opened, counts as a permission
+    decision.
+
+T8. **Clicks from screenshots needed an observation and hand arithmetic.** The failure digests
+    show `observationId: "x"` 7 times and repeated pixel-to-point conversions. Fixed on the same
+    branch: a window screenshot's `captureId` authorizes one action at that image's pixel
+    coordinates (section 10).
+T9. **Smaller loop costs** (section 11): `app_not_running` for installed apps now names
+    `macos_start_app`; Safari resolves by name on macOS 15; refusals no longer name tools the
+    default profile hides (`macos_activate_app` was called twice and not found); a trailing
+    newline in a one-line field presses Return. Contacts 554ef923 is not a typing problem: the
+    model reported that the Contacts app had no cards and Export vCard stayed disabled.
+
+T10. **macOSWorld Finder tasks used the whole budget** (1020ae86, 505021cd). The agent read files
+    by opening them in TextEdit, cmd-clicked through the diagnostic `backgroundModifier` and
+    dragged files in the background. Changed on the same branch: `macos_click`'s `key` is
+    documented as the held modifier, and the skill gives a one-script Finder recipe and reading
+    files with Node's `fs` (section 11e). `replace_unsupported` in Automator's script editor is a
+    correct refusal (no readable value to check); its message names insert mode.
+
+T11. **macOSWorld media tasks spent their steps opening the file** (QuickTime e2a6a1ac, VLC
+    bb36c34e: the Open panel, Go to Folder, searching). Changed on the same branch:
+    `macos_start_app` takes `open: [paths]` and opens them in the app in the background
+    (section 11f). The rest of batch 02's errors (`window_required`, `stale_observation`,
+    `observation_incomplete`, `foreground_required`, `observationId: "x"`) came from main
+    db239d0 and are fixed on this branch.
+
+T12. **macOSWorld batch 03** (same branch): A to D were already fixed (T9, T2, the observationId
+    message, the `macos_find` message). New: `macos_start_app "Finder"` resolves while Finder runs
+    (it is outside the application folders), and the screenshot toolbar is reported as
+    `system_capture_toolbar` instead of a permission prompt, still never operated (section 11g,
+    11h).
+
+T13. **macOSWorld batches 04 and 05** (same branch): B, G, H and I were already fixed (re-declarable
+    cells; the js capture block is gone and its coordinate refusal names `app.getScreenshot()`;
+    `delivery: "foreground"` runs as a lease; `shortcut_disabled` names that route). New: line
+    breaks into AppKit text areas are typed with the Return key (Notes Title, E, section 11i;
+    to confirm in a guest), and AXPress no longer times out after the effect check's 0.5 s (F,
+    section 11j).
+
+T14. **macOSWorld batches 06 and 07** (same branch): `observation_incomplete` from `AXActions`
+    `-25200` in System Settings, stale IDs after actions, `foreground_required` and re-declared
+    `js` names were already fixed (T4, T7, T9, T2), and so were scaled-screenshot coordinates
+    (T8: a captureId takes pixel coordinates). New: `cua` actions follow a control SwiftUI
+    re-numbered between two reads (section 11l), and `outside_app_window` names the app under the
+    point, such as the Dock (11m). The two `js` results flagged as errors had thrown after
+    printing (`observation_incomplete`), so the flag was right.
+
+T15. **The core profile could not bring an app to the front** (macOSWorld batches 08 and 09:
+    frontmost-window graders, System Settings ignoring background clicks). On the same branch:
+    `macos_activate_app` is in the core profile (still refused unless the user's policy allows
+    it); background input that changed nothing says some views need the app in front and names
+    `delivery: "foreground"` and `macos_activate_app`; and `includeScreenshot` that cannot pair
+    its image returns the tree alone (sections 11n-11p). The stale IDs and Dock drags in batch 08
+    were already covered (T7, section 11m).
 
 ### Eval runner (`eval/`)
 
@@ -136,14 +239,16 @@ Each entry says where it was seen, what happened and its status. Product bugs co
 
 26. **The core profile points to a tool it hides.** The click and key `delivery` option says
     "foreground needs macos_activate_app", which the core profile does not list; the model called
-    it and got "Tool macos_activate_app not found". Status: sent to the fixer.
+    it and got "Tool macos_activate_app not found". Status: fixed on branch
+    `claude/benchmark-fixes-7371d4` (descriptions and refusals name only published routes; item T9).
 27. **`js` cells share one top-level scope.** A second cell's `const r` failed with "Identifier 'r'
-    has already been declared". Status: sent to the fixer.
+    has already been declared". Status: fixed on the same branch (item T2).
 28. **A placeholder observation id gets a schema error.** With no id at hand the model passed
     `observationId: "x"` and got "expected string to have >=36 characters", which does not say to
-    omit it or to observe first. Status: sent to the fixer.
+    omit it or to observe first. Status: fixed on the same branch: the refusal says where IDs
+    come from and to observe first, and a screenshot's captureId now works as one (item T8).
 29. **`macos_find` refuses an unfiltered listing** ("Supply role, title, value or text") without
-    pointing to `macos_observe`. Status: sent to the fixer.
+    pointing to `macos_observe`. Status: fixed on the same branch: the refusal names it.
 30. **The runner called an unknown tool's error "effect unknown".** A call to a tool the profile
     hides was reported as "failed or timed out; its effect is unknown"; nothing ran. Fixed: the
     runner now says nothing was done.

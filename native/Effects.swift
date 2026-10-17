@@ -517,7 +517,10 @@ extension Worker {
             let settleMs = input["settleMs"] as? Double ?? EffectNotifications.defaultSettleMs
             guard settleMs.isFinite, settleMs >= 0, settleMs <= 5000 else { try fail("invalid_input", "settleMs must be between 0 and 5000") }
             PhaseTimings.mark("validate")
-            if input["effect"] as? String != "full", expectation == nil { return try actWithLightEffect(input, state) }
+            let next = wantsSuccessor(input, reference: reference)
+            var input = input
+            if reference == nil { input["reportLateAction"] = true }
+            if input["effect"] as? String != "full", expectation == nil { return try lateActionReport(actWithLightEffect(input, state, successor: next)) }
             let operation = input["operation"] as? String ?? "act"
             try feedback.begin(app: runningApplication(state.pid)?.localizedName ?? state.bundle, operation: operation, session: sessionID, pid: state.pid)
             defer { feedback.finish() }
@@ -527,6 +530,8 @@ extension Worker {
             defer { monitor?.stop() }
             let target = effectTarget(input, state, before: before)
             let tokenBefore = effectInterventionToken(state.pid)
+            let appElement = AXUIElementCreateApplication(state.pid)
+            let windowsBefore = next ? (EffectRead.copy(appElement, kAXWindowsAttribute).1 as? [AnyObject])?.compactMap { EffectRead.element($0) } : nil
             try expectation?.prepare(worker: self, pid: state.pid)
             defer { expectation?.cancel(worker: self) }
             PhaseTimings.mark("effectBefore")
@@ -552,9 +557,35 @@ extension Worker {
                     if let skipped = outcome["skipped"] as? String { result["expectationSkipped"] = skipped } else { result["expectation"] = outcome }
                 }
             }
+            if next, settle.interrupted == nil, result["lateAction"] == nil {
+                let windowsAfter = (EffectRead.copy(appElement, kAXWindowsAttribute).1 as? [AnyObject])?.compactMap { EffectRead.element($0) }
+                let opened = (windowsAfter ?? []).filter { window in !(windowsBefore ?? []).contains { CFEqual($0, window) } && !isSharingIndicator(window) }
+                let focus = EffectRead.element(EffectRead.copy(appElement, kAXFocusedUIElementAttribute).1)
+                let refreshed = [(input["elementId"] as? String).flatMap { state.targets[$0]?.element }, focus].compactMap { $0 }
+                if let fresh = successor(after: state, refreshed: refreshed, opened: opened + successorRoots(monitor?.notified ?? []), focus: focus, windowsAfter: windowsAfter) {
+                    result.merge(fresh) { current, _ in current }
+                }
+            }
             PhaseTimings.mark("effectAfter")
-            return result
+            return lateActionReport(result)
         }
+    }
+    /// An AX action the app answered late (-25204, see act()): dispatched, outcome shown only by the
+    /// effect, and no next observation.
+    func lateActionReport(_ result: [String: Any]) -> [String: Any] {
+        guard let late = result["lateAction"] as? [String: Any] else { return result }
+        var output = result
+        let kind = (result["effect"] as? [String: Any])?["kind"] as? String
+        output["message"] = "\(late["action"] ?? "The action") got no answer in time (-25204: the app was busy), so it may or may not have happened; the effect is what changed since. \(kind == "changed" ? "It changed, so it most likely happened; observe for the next action." : "Observe before pressing again; never replay blindly.")"
+        return output
+    }
+    /// Elements of notifications that announce new UI to read for the successor: sheets, windows, menus.
+    func successorRoots(_ notified: [(name: String, element: AXUIElement)]) -> [AXUIElement] {
+        var roots: [AXUIElement] = []
+        for item in notified where ["AXSheetCreated", "AXWindowCreated", "AXMenuOpened"].contains(item.name) && !roots.contains(where: { CFEqual($0, item.element) }) {
+            roots.append(item.element)
+        }
+        return roots
     }
 }
 
@@ -595,7 +626,7 @@ extension Worker {
 
     /// The default effect: targeted reads around the action and the notifications already delivered
     /// when it returns. No settle, no window traversal (failure mode 15f).
-    func actWithLightEffect(_ input: [String: Any], _ state: Snapshot) throws -> [String: Any] {
+    func actWithLightEffect(_ input: [String: Any], _ state: Snapshot, successor next: Bool) throws -> [String: Any] {
         let pid = state.pid
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, EffectNotifications.messagingTimeout)
@@ -658,8 +689,10 @@ extension Worker {
                 else if old.title != now.title || old.selection != now.selection { facts.append("\(now.label) changed") }
             }
         }
-        if let old = windowsBefore, let now = windowList() {
-            let opened = now.filter { window in !old.contains { CFEqual($0, window) } && !isSharingIndicator(window) }
+        let windowsAfter = windowList()
+        var opened: [AXUIElement] = []
+        if let old = windowsBefore, let now = windowsAfter {
+            opened = now.filter { window in !old.contains { CFEqual($0, window) } && !isSharingIndicator(window) }
             if !opened.isEmpty { facts.append("a window opened (\(lightState(opened[0])?.label ?? "untitled"))") }
             else if old.contains(where: { window in !now.contains { CFEqual($0, window) } }) { facts.append("a window closed") }
         }
@@ -693,6 +726,16 @@ extension Worker {
             summary = "No change to the target, focus or windows (light check; effect: \"full\" compares the whole window)."
         }
         result["effect"] = ["kind": kind, "summary": summary.count > EffectNotifications.summaryLimit ? String(summary.prefix(EffectNotifications.summaryLimit - 1)) + "…" : summary]
+        // A late AX action (the app was busy) has an uncertain outcome: no next observation.
+        if next, result["lateAction"] == nil {
+            // Focus did not move: the element that had it may still have changed (typed text).
+            let refreshed = [target, focusAfter].compactMap { $0 }
+            var newFocus: AXUIElement?
+            if let now = focusAfter, focusBefore.map({ !CFEqual($0, now) }) ?? true { newFocus = now }
+            if let fresh = successor(after: state, refreshed: refreshed, opened: opened + successorRoots(monitor?.notified ?? []), focus: newFocus, windowsAfter: windowsAfter) {
+                result.merge(fresh) { current, _ in current }
+            }
+        }
         PhaseTimings.mark("effectAfter")
         return result
     }

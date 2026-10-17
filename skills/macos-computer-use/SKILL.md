@@ -11,9 +11,10 @@ without taking the user's focus, pointer or Space. The user keeps working while 
 
 Tools: by default the server publishes a lean core set (`js`, `macos_observe`, `macos_find`,
 `macos_click`, `macos_type_text`, `macos_press_key`, `macos_scroll`, `macos_drag`,
-`macos_menu`, `macos_wait`, `macos_batch`, `macos_screenshot`, `macos_zoom`, app listing and
-launch). Everything else named below is reachable through `js` (the `cua` method in
-parentheses) or as a direct tool when the user sets `MACOS_COMPUTER_USE_TOOL_PROFILE=full`.
+`macos_menu`, `macos_wait`, `macos_batch`, `macos_screenshot`, `macos_zoom`, app listing,
+launch and `macos_activate_app`). Everything else named below is reachable through `js` (the
+`cua` method in parentheses) or as a direct tool when the user sets
+`MACOS_COMPUTER_USE_TOOL_PROFILE=full`.
 
 ## 1. Route the task before touching the UI
 
@@ -27,8 +28,8 @@ Pick the first route that can do the job:
    - `macos_script` (`cua.runScript`) when the app's scripting dictionary covers the task:
      reading or changing Music, Mail, Notes, Finder, Calendar or Reminders data, document
      properties, bulk edits. It addresses one running app and returns data, not pixels.
-   - `macos_shortcuts {action: "app_actions"}` shows which App Intents actions an app exposes to
-     Shortcuts; only a shortcut the user built can run them.
+   - `macos_shortcuts {action: "app_actions"}` (`cua.shortcuts.appActions`) shows which App
+     Intents actions an app exposes to Shortcuts; only a shortcut the user built can run them.
    Prefer these over clicking through menus and dialogs whenever they cover the whole step: one
    call replaces an observe-click-verify loop and does not depend on layout. Stay with the GUI
    when the user asked you to work in the window, when the result must be seen on screen, when
@@ -40,6 +41,26 @@ Pick the first route that can do the job:
    or Helium.
 4. **Native tools** (`macos_observe`, `macos_click`, …, or `cua.getApp(...)` in `js`) for Mac
    apps and for browser chrome the page API cannot reach (permission bubbles, file dialogs).
+
+Finder file tasks (make a folder, move, rename or delete files, find a file by its contents) take
+one script instead of many clicks and drags; drags between files rarely work in the background:
+
+```js
+await cua.runScript("Finder", `tell application "Finder"
+  set here to target of front Finder window
+  make new folder at here with properties {name:"Selected languages"}
+  move {file "a.txt" of here, file "b.txt" of here} to folder "Selected languages" of here
+  delete file "c.txt" of here -- moves it to the Trash
+  return URL of here
+end tell`);
+```
+
+To open a document in an app, pass it to `macos_start_app {app, open: ["~/Desktop/clip.mp4"]}`
+instead of working through the Open panel. To read files, get the folder's URL that way and read them in the same `js` cell with Node's
+`require("fs")`. The first script against an app makes macOS ask the user once
+(`automation_permission_required` until then; `allowAutomationPrompt: true` asks). If you must
+stay in the GUI, `macos_click {key: "cmd"}` adds an item to the selection, and `macos_menu`
+runs File commands on it.
 
 Mix routes in one task: read data with a script, act in the window where only the GUI can, and
 verify with an observation. Do not take screenshots to read text that `macos_observe` or the
@@ -59,17 +80,51 @@ Structured actions have their own rules:
 
 ## 2. Observe, act, verify
 
-Every native action needs a fresh observation of the same app, and consumes it.
+Every native action needs an observation of the same app and uses it up. A successful action
+returns the next one: its `observationId` authorizes the following action, and its `elements`
+list what the action brought up (a dialog's buttons, a menu, the field that took focus) with
+their IDs. Elements you saw earlier stay usable through it; one that moved since is refused
+(`element_changed`), and so are coordinates in a window that moved or resized
+(`outside_app_window`). After an error there is no next ID: observe.
 
 1. `macos_observe {app}` (or `macos_wait` with `observe: true`). Pick an element from the
-   returned list by role and title. Add `includeScreenshot: true` only when the layout or
-   pixels matter; `text: "ocr"` for canvas or image content.
-2. Act once: `macos_click`, `macos_type_text`, `macos_press_key`, `macos_scroll`,
-   `macos_menu {action: "invoke"}`, `macos_drag`; several steps against one app go in one
-   `macos_batch`.
-3. A successful result means **dispatched**, not done. Observe again (or wait for the
-   expected change) and confirm the effect before the next step or before telling the user
-   it worked.
+   returned list by role and title. Add `includeScreenshot: true` when the layout or pixels
+   matter (one call returns the image and the ID, so clicking a point you see needs no second
+   observe); `text: "ocr"` for canvas or image content. A small `limit` or `depth` returns a
+   partial tree marked truncated.
+2. Act: `macos_click`, `macos_type_text`, `macos_press_key`, `macos_scroll`,
+   `macos_menu {action: "invoke"}`, `macos_drag`, then the next action with the returned ID.
+   When you know several steps in advance, send them as one `macos_batch`: one call and one
+   turn instead of one per step.
+
+   ```json
+   {"app": "com.apple.TextEdit", "observationId": "…",
+    "steps": [{"type": "click", "elementId": "12"},
+              {"type": "type_text", "text": "Quarterly report"},
+              {"type": "press_key", "key": "return"}],
+    "finalCapture": true}
+   ```
+
+   Each step is checked against the observation before it runs, the batch stops at the first
+   error, and `finalCapture` returns a paired image and observation for the next action.
+3. A successful result means **dispatched**, not done. Read its `effect` summary; when it is
+   `unknown` or the outcome matters, observe again (or wait for the expected change) and confirm
+   before telling the user it worked.
+
+To click what a screenshot shows, pass the window screenshot's `captureId` as `observationId`
+with `x`/`y` in that image's pixels (no conversion to screen points); it works for one action,
+then capture again or observe. A trailing newline in `macos_type_text` presses Return in a
+one-line field.
+
+Input goes to the app in the background by default. `delivery: "foreground"` (or
+`foreground: "lease"`) brings the app to the front for one action and gives the user's app back
+afterwards, when the user's foreground policy allows it; under `never` it is refused with
+`foreground_blocked_by_policy`. Some views ignore background input while their window is
+inactive (System Settings' sidebar and search results): when a result says nothing changed and
+the app is in the background, retry that step once with `delivery: "foreground"`. When the task
+ends with something the user should see (a settings pane, a document, a page), finish with
+`macos_activate_app` so it is in front; it is refused unless the user's policy allows it. In `js`, top-level `let`, `const` and `class` can be declared
+again in a later cell.
 
 Prefer element IDs over coordinates; for whole-field text use `macos_type_text` with
 `mode: "replace"` (or `app.setValue` / `macos_set_value`), `macos_menu` for commands with a
@@ -115,6 +170,9 @@ continue from what is actually on screen.
 | `stale_observation`, `element_changed`, `unknown_element`, `observation_changed` | The UI moved on | Observe again; pick the element again |
 | `accessibility_permission_required`, `screen_recording_permission_required` | Grant missing | Ask the user to run `mcu doctor` and enable it; do not work around it |
 | `screen_recording_consent_required` | macOS is asking the user to confirm capture | Ask the user to answer the prompt; use observation without screenshots meanwhile |
+| `screen_recording_restart_required` | Allowed in System Settings after the worker started | Call again in a second: the worker restarts by itself when idle |
+| `foreground_required` | `delivery: "foreground"` inside a batch, with the app in the background | Run that step as a single tool, or use background delivery |
+| `window_required` | Several windows, none focused or main | Pass one `windowId` from the list in the message |
 | `foreground_blocked_by_policy` | The user's policy forbids activating apps | Stay in the background; ask the user if foreground is really needed |
 | `no_text_focus`, `no_key_focus`, `shortcut_requires_foreground` | Keys would go nowhere | Focus a field (click it or set its value) or use `macos_menu` |
 | `menu_item_disabled` | The app validates the command as unavailable in the background | Use a non-focus route, or ask before activating |
@@ -122,18 +180,20 @@ continue from what is actually on screen.
 | `consent_denied`, `site_blocked_by_user` | An explicit user blocklist or protected worker UI refuses this target | Stop this route; only the user can change their blocklist. There is no server approval prompt |
 | `app_stopped_by_user`, `operator_paused` | The user stopped or paused computer use | Stop. Ask the user before using that app again |
 | `blocked_by_modal`, `security_dialog_protected` | A dialog blocks the app or is protected | `macos_observe {includeBlockers: true}` (or `app.getBlockers()`); let the user handle security dialogs |
-| `app_not_found`, `ambiguous_app`, `app_terminated` | Wrong or gone target | `macos_list_apps`, then use the exact bundle ID |
+| `app_not_found`, `ambiguous_app`, `app_terminated` | Wrong or gone target | `macos_list_apps`, then use the exact bundle ID (names such as "Visual Studio Code" for the process "Code" also resolve) |
 | `outside_app_window`, `invalid_coordinates` | Coordinates miss the observed windows | Use element IDs, or coordinates from the latest observation |
 | `wait_timeout` | Condition did not hold in time | Observe and decide; widen the condition or the timeout once |
 | `shortcut_not_found`, `shortcut_ambiguous` | No exact shortcut match | List shortcuts; use the exact name or id the user means |
 | `shortcut_timeout`, `script_timeout` | The run was stopped; outcome unknown (`none` if nothing reached the app) | Check the effect; never replay |
 | `script_target_refused`, `script_construct_refused`, `script_event_refused` | The script reached outside its app or used a refused command | Rewrite it against that app's own dictionary only |
+| `automation_prompt_pending` | macOS's Automation prompt for macOS Computer Use Scripts is on screen, unanswered | Ask the user to answer it, then run the script again; never act around it |
 | `automation_permission_required`, `automation_denied` | macOS has not allowed (or the user denied) the Scripts helper to control the app | Tell the user; use the GUI meanwhile |
 
 ## 6. Etiquette
 
 - Work on the user's behalf, in the background. Never activate apps, enter full screen, close
-  windows, send messages, buy, delete or change settings unless the user asked for that action.
+  windows, send messages, buy, delete or change settings unless the user asked for that action
+  (a task that ends with something to show the user asks for its app in front).
 - Call `turn_ended` when the task is done: it hides the cursor and releases temporary tabs.
 - If a tool refuses, report the code and what you will do next instead of guessing.
 - `mcu doctor --json` (exit 0 ok, 1 degraded, 2 unreachable) explains setup problems.

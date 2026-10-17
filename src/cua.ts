@@ -80,6 +80,21 @@ type Element = {
   depth: number;
   bounds?: { x: number; y: number; width: number; height: number };
 };
+/** The same control in two reads: role, title, description, value and frame (within 1 pt). */
+function sameControl(a: Element, b: Element) {
+  const near = (x?: number, y?: number) =>
+    x !== undefined && y !== undefined && Math.abs(x - y) <= 1;
+  return (
+    a.role === b.role &&
+    a.title === b.title &&
+    a.description === b.description &&
+    a.value === b.value &&
+    near(a.bounds?.x, b.bounds?.x) &&
+    near(a.bounds?.y, b.bounds?.y) &&
+    near(a.bounds?.width, b.bounds?.width) &&
+    near(a.bounds?.height, b.bounds?.height)
+  );
+}
 type Window = {
   windowId: number;
   title: string;
@@ -166,8 +181,8 @@ export const documentation = `Computer Use: persistent JavaScript with native ma
 Start with await cua.getState() or let app = await cua.getApp("App name or bundle ID").
 App methods: getAXState({emit?, disableDiffing?}), getScreenshot({emit?, windowId?, ...image}), getAXStateAndScreenshot({emit?, disableDiffing?, windowId?, ...image}), zoom([x,y,w,h], {emit?, ...image}), readText({emit?, windowId?, level?, languages?, languageCorrection?, minConfidence?, region?, includeWords?, structure?, maxLines?}), click(elementIndex | [x,y] | textId, {mouseButton?, clickCount?, key?, durationMs?}), drag([x,y], [x,y]), scroll(elementIndex | [x,y], direction, pages?), selectText(index,text,{prefix?,suffix?,selectionType?}), setValue(index,value), performSecondaryAction(index,action), typeText(text), pressKey(key,{durationMs?}), paste(text,{format?:"text"|"md"|"html"}), getBlockers({emit?}) (sheets, alerts, modal windows and security/permission dialogs; actions on a blocked window throw blocked_by_modal, security UI throws security_dialog_protected and must be left to the user).
 Precise scrolling without wheel events: scrollIntoView(index), scrollTo(index, {vertical?, horizontal?}) with 0-1 fractions, scrollPage(index, direction, pages?); each returns the positions before and after. Menus: getMenu({menu?, depth?}) lists commands with shortcuts and enabled state; invokeMenu("File > Export…") presses one in the background. Background apps report window commands (Copy, Paste, Undo) disabled; pressKey uses a matching enabled menu command.
-Observations emit automatically; pass {emit:false} to read without emitting. Use nodeRepl.write(value) for other output and nodeRepl.emitImage(bytes) for images. Variables persist until js_reset.
-Native screenshot reads validate the app state and exact window around a fresh capture. If the UI changes or the tree is incomplete, no paired image is returned; read again before acting. A failed capture invalidates the previous image's coordinates.
+Observations emit automatically; pass {emit:false} to read without emitting. Use nodeRepl.write(value) for other output and nodeRepl.emitImage(bytes) for images. Variables persist until js_reset; top-level let, const and class may be declared again in later cells.
+Native screenshot reads validate the app state and exact window around a fresh capture. If the UI changes during the read, no paired image is returned; read again. A failed capture invalidates the previous image's coordinates; element and key actions still work.
 Image options (...image): {maxLongEdge?, maxPixels?, scale?, format?:"png"|"jpeg", quality?}; defaults 1568 px long edge, 1.15 MP, PNG, which every Claude model accepts unchanged. zoom([x,y,w,h]) returns that region of the last screenshot (in its pixels) at up to full density without capturing again; it does not change the coordinate space.
 Input defaults to background delivery and never warps the real mouse. A target can still raise its windows while another app remains frontmost; background delivery does not guarantee window stacking order. app.activate() explicitly requests foreground mode. app.background() returns to background delivery without raising or hiding windows.
 readText() runs on-device Vision OCR on a validated full-density window capture (no image is emitted) and returns lines with ids and bounds in the pixels of the app's screenshots (same size options); click(line.id) clicks its centre. OCR can misread, so verify with a fresh read.
@@ -187,7 +202,6 @@ ${structuredActionsDocumentation}`;
 export class NativeApp {
   private observed?: Observation;
   private previousLines?: string[];
-  private requiresFreshState = false;
   private requiresFreshScreenshot = false;
   private imageSpace?: {
     windowId: number;
@@ -224,7 +238,6 @@ export class NativeApp {
   }
   async getAXState(options: Options = {}): Promise<string> {
     const state = await this.observe();
-    this.requiresFreshState = false;
     return this.formatState(state, options);
   }
   private formatState(state: Observation, options: Options): string {
@@ -296,11 +309,9 @@ export class NativeApp {
         windowHeight: result.bounds.height,
         stateSignature: this.stateSignature(state),
       };
-      this.requiresFreshState = false;
       this.requiresFreshScreenshot = false;
       return { state, result, bytes: new Uint8Array(image) };
     } catch (error) {
-      this.requiresFreshState = true;
       this.requiresFreshScreenshot = this.imageSpace !== undefined;
       throw error;
     }
@@ -362,7 +373,6 @@ export class NativeApp {
         includeObservation: true,
       })) as unknown as TextObservation;
     } catch (error) {
-      this.requiresFreshState = true;
       this.requiresFreshScreenshot = this.imageSpace !== undefined;
       throw error;
     }
@@ -381,7 +391,6 @@ export class NativeApp {
       windowHeight: capture.bounds.height,
       stateSignature: this.stateSignature(state),
     };
-    this.requiresFreshState = false;
     this.requiresFreshScreenshot = false;
     const round = (value: number) => Math.round(value * 10) / 10;
     const pixels = (box: Box): [number, number, number, number] => [
@@ -469,7 +478,6 @@ export class NativeApp {
         ...(requested ? { image: requested } : {}),
       })) as unknown as typeof state;
     } catch (error) {
-      this.requiresFreshState = true;
       this.requiresFreshScreenshot = this.imageSpace !== undefined;
       throw error;
     }
@@ -484,7 +492,6 @@ export class NativeApp {
       windowHeight: capture.bounds.height,
       stateSignature: this.stateSignature(state),
     };
-    this.requiresFreshState = false;
     this.requiresFreshScreenshot = false;
     const { result, points, elements, text } = cuaMarks(state);
     this.textSpace = { space: this.imageSpace, points, elements };
@@ -579,16 +586,14 @@ export class NativeApp {
     operation: string,
     args: Record<string, unknown> = {},
   ): Promise<Record<string, unknown>> {
-    if (this.requiresFreshState)
-      throw new Error(
-        "The last capture was not validated. Read fresh state before acting.",
-      );
+    // A failed capture leaves element and key actions alone: each reads fresh state first
+    // (below). Only coordinates taken from the earlier image depend on it.
     if (
       this.requiresFreshScreenshot &&
       (args.relativePoint || args.relativeTo || args.relativePoints)
     )
       throw new Error(
-        "The previous screenshot was invalidated. Get a fresh screenshot before coordinate input.",
+        "The previous screenshot was invalidated (a later capture failed, or the window changed). Take a fresh screenshot with await app.getScreenshot() before coordinate input, or target an element index; key and element actions need no screenshot.",
       );
     const before = this.observed;
     const current = await this.observe(false);
@@ -601,7 +606,7 @@ export class NativeApp {
         : current.windows[0];
       if (!window)
         throw new Error(
-          "Screenshot window is no longer available; get a fresh screenshot.",
+          "Screenshot window is no longer available; take a fresh screenshot with await app.getScreenshot().",
         );
       if (
         this.imageSpace &&
@@ -609,14 +614,14 @@ export class NativeApp {
           Math.abs(window.bounds.Height - this.imageSpace.windowHeight) > 1)
       )
         throw new Error(
-          "Window resized; get a fresh screenshot before coordinate input.",
+          "Window resized; take a fresh screenshot with await app.getScreenshot() before coordinate input.",
         );
       if (
         this.imageSpace &&
         this.imageSpace.stateSignature !== this.stateSignature(current)
       )
         throw new Error(
-          "The app state changed since the screenshot. Get a fresh screenshot before coordinate input.",
+          "The app state changed since the screenshot. Take a fresh screenshot with await app.getScreenshot() before coordinate input, or target an element index.",
         );
       const sx = this.imageSpace
         ? this.imageSpace.width / window.bounds.Width
@@ -661,9 +666,19 @@ export class NativeApp {
         old.role !== fresh.role ||
         old.title !== fresh.title
       ) {
-        throw new Error(
-          "Element changed after the preceding action. Call getAXState and choose a fresh index.",
-        );
+        // Apps that rebuild their accessibility nodes on every read (SwiftUI: System Settings) give
+        // an unchanged control a new index between two reads; follow it only when exactly one
+        // element is the same control (docs/features/tool-loop.md, section 11l).
+        const same = old
+          ? current.elements.filter((item) => sameControl(item, old))
+          : [];
+        if (same.length !== 1)
+          throw new Error(
+            "Element changed after the preceding action. Call getAXState and choose a fresh index.",
+          );
+        if (args.elementId !== undefined)
+          converted.elementId = same[0].elementId;
+        else converted.targetElementId = same[0].elementId;
       }
     }
     const result = await this.native("act", {
@@ -671,6 +686,8 @@ export class NativeApp {
       observationId: current.observationId,
       operation,
       delivery: this.delivery,
+      // Each action observes first (above); the worker's next observation would go unused.
+      successor: false,
     });
     if (args.foreground === "lease" && result.lease) {
       this.lastLease = result.lease as LeaseReport;
@@ -1001,7 +1018,6 @@ export class NativeApp {
       this.emit({ type: "text", text: describeWait({ ...result }) });
     if (observation) {
       this.observed = observation as unknown as Observation;
-      this.requiresFreshState = false;
       this.formatState(this.observed, { emit: options.emit });
     }
     return {

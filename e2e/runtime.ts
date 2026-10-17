@@ -373,6 +373,44 @@ try {
       freshIdentity,
     },
   });
+  // docs/features/tool-loop.md, section 2b: top-level let, const and class declared again in a
+  // later cell; strings and nested blocks are left alone; a class followed by "(" is not called.
+  const declared = await run(
+    'let redeclared = 1; const fixed = "a"; class Shape { size() { return 1; } }',
+  );
+  assert.notEqual(declared.result.isError, true, declared.text);
+  const again = await run(
+    'let redeclared = 2; const fixed = "b"; class Shape { size() { return 2; } }\n(nodeRepl.write(JSON.stringify([redeclared, fixed, new Shape().size()])))',
+  );
+  assert.ok(again.text.includes('[2,"b",2]'), again.text);
+  const untouched = await run(
+    'const quoted = "let x = 1; const y"; { let inner = 1; } nodeRepl.write(quoted + "|" + typeof inner)',
+  );
+  assert.ok(
+    untouched.text.includes("let x = 1; const y|undefined"),
+    untouched.text,
+  );
+  // Section 2c: a failed first entry point carries the error and a pointer, not the API guide;
+  // the guide comes with the next cell that succeeds. Errors are not prefixed twice.
+  await client.callTool({ name: "js_reset", arguments: {} });
+  const failedEntry = await run(
+    'var missing = await cua.getApp("No Such App 4f1c9e");',
+  );
+  results.push({ failedEntryBytes: failedEntry.text.length });
+  assert.equal(failedEntry.result.isError, true);
+  assert.ok(
+    !failedEntry.text.includes("Computer Use: persistent JavaScript"),
+    "the guide is withheld from a failed cell",
+  );
+  assert.ok(failedEntry.text.includes("withheld"), failedEntry.text);
+  assert.ok(!failedEntry.text.includes("Error: Error:"), failedEntry.text);
+  assert.ok(failedEntry.text.length < 1500, failedEntry.text.slice(0, 300));
+  const owed = await run('nodeRepl.write("after-failure")');
+  assert.ok(
+    owed.text.includes("Computer Use: persistent JavaScript") &&
+      owed.text.includes("after-failure"),
+    "the next successful cell carries the guide",
+  );
   outcome = "passed";
 } finally {
   await writeFile(

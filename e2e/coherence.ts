@@ -70,6 +70,8 @@ const fixtureState = async () =>
     text: string;
     animating: boolean;
     secondaryWindow: boolean;
+    opened?: string[];
+    frontmost?: boolean;
   };
 const command = (value: string) => writeFile(`${fixtureStatePath}.cmd`, value);
 async function until<T>(
@@ -148,7 +150,22 @@ type State = {
   };
 };
 let pid = 0;
+let aliasPid = 0;
+const aliasApp = resolve(root, "build/MCU Alias Fixture.app");
 let passed = false;
+/** Ends the alias copy, only while that pid is still the copy. */
+function stopAlias() {
+  if (!aliasPid) return;
+  try {
+    const command = execFileSync(
+      "ps",
+      ["-p", String(aliasPid), "-o", "command="],
+      { encoding: "utf8" },
+    );
+    if (command.includes(aliasApp)) process.kill(aliasPid, "SIGTERM");
+  } catch {}
+  aliasPid = 0;
+}
 try {
   execFileSync("open", ["-g", "-n", fixtureApp, "--args", fixtureStatePath]);
   pid = (
@@ -183,6 +200,89 @@ try {
   const permission = (await call("macos_permissions", {})).data;
   assert.equal(permission.accessibility, true);
   assert.equal(permission.screenRecording, true);
+  // Every tool resolves the names macos_start_app accepts: a copy of the fixture whose bundle file
+  // name, CFBundleName and CFBundleDisplayName all differ (docs/features/tool-loop.md, section 4).
+  await mkdir(resolve(aliasApp, "Contents/MacOS"), { recursive: true });
+  await writeFile(
+    resolve(aliasApp, "Contents/Info.plist"),
+    `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.novnski.macos-computer-use.fixture-alias</string><key>CFBundleName</key><string>MCU Alias Name</string><key>CFBundleDisplayName</key><string>MCU Alias Display</string><key>CFBundleExecutable</key><string>macos-computer-use-fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
+  );
+  await writeFile(
+    resolve(aliasApp, "Contents/MacOS/macos-computer-use-fixture"),
+    await readFile(
+      resolve(fixtureApp, "Contents/MacOS/macos-computer-use-fixture"),
+    ),
+    { mode: 0o755 },
+  );
+  const aliasStatePath = resolve(dir, "alias-fixture.json");
+  execFileSync("open", ["-g", "-n", aliasApp, "--args", aliasStatePath]);
+  aliasPid = (
+    await until(
+      async () =>
+        JSON.parse(await readFile(aliasStatePath, "utf8").catch(() => "{}")),
+      (value) => value.pid > 0,
+    )
+  ).pid;
+  const aliases: Record<string, unknown> = {};
+  for (const name of [
+    "MCU Alias Fixture",
+    "mcu alias name",
+    "MCU Alias Display",
+  ]) {
+    const reply = await call("macos_observe", { app: name, limit: 5 });
+    const observed = reply.data.app as { pid: number; name: string };
+    assert.equal(observed.pid, aliasPid, `${name} resolves to the alias copy`);
+    aliases[name] = observed.name;
+  }
+  const aliasCell = await call("js", {
+    code: 'var aliasApp = await cua.getApp("MCU Alias Fixture"); nodeRepl.write("alias-ok");',
+  });
+  assert.ok(JSON.stringify(aliasCell.result.content).includes("alias-ok"));
+  records.push({ check: "app names", aliases });
+  stopAlias();
+  // Safari lives in the App cryptex on macOS 13+, and /Applications/Safari.app links there: listed
+  // once, found by name, and an app that is installed but not running says how to start it.
+  const listed = (await call("macos_list_apps", {})).data.apps as {
+    bundleId: string;
+    isRunning: boolean;
+  }[];
+  const safari = listed.filter((item) => item.bundleId === "com.apple.Safari");
+  assert.ok(safari.length <= 1, JSON.stringify(safari));
+  if (safari.length === 1 && !safari[0].isRunning) {
+    const notRunning = await call(
+      "macos_observe",
+      { app: "Safari" },
+      "app_not_running",
+    );
+    const message = (
+      notRunning.result.structuredContent as {
+        error?: { message?: string };
+      }
+    )?.error?.message;
+    assert.ok(
+      message?.includes("is installed") && message.includes("macos_start_app"),
+      String(message),
+    );
+  }
+  // macos_start_app open: the running fixture receives the file as from Finder, without being
+  // activated; a missing file opens nothing (docs/features/tool-loop.md, section 11f).
+  const document = resolve(dir, "opened-document.txt");
+  await writeFile(document, "opened by macos_start_app");
+  const launched = await call("macos_start_app", {
+    app: fixtureApp,
+    open: [document],
+  });
+  assert.deepEqual(launched.data.opened, [document]);
+  const openedState = await until(
+    fixtureState,
+    (value) => value.opened?.includes(document) === true,
+  );
+  assert.equal(openedState.frontmost, false);
+  await call(
+    "macos_start_app",
+    { app: fixtureApp, open: [resolve(dir, "missing.txt")] },
+    "file_not_found",
+  );
   let state = (await call("macos_observe", { app })).data as unknown as State;
   const field = state.elements.find(
     (element) => element.description === "Fixture text",
@@ -261,15 +361,52 @@ try {
     { app, includeScreenshot: true, windowId: 2147483647 },
     "wrong_window",
   );
-  await call(
-    "macos_observe",
-    { app, includeScreenshot: true, limit: 1 },
-    "observation_incomplete",
+  // A tree cut by limit is cut at the same place in both reads: the paired read is returned,
+  // marked truncated, and the window is also scanned for secure fields
+  // (docs/features/tool-loop.md, section 5).
+  const limited = await call("macos_observe", {
+    app,
+    includeScreenshot: true,
+    limit: 1,
+  });
+  const limitedShot = limited.data.screenshot as
+    | { redaction?: { source?: string } }
+    | undefined;
+  assert.equal(limited.data.truncated, true);
+  assert.equal(
+    limited.result.content.filter((item) => item.type === "image").length,
+    1,
   );
+  assert.equal(limitedShot?.redaction?.source, "observation+scan");
 
   await command("secondwindow");
   await until(fixtureState, (value) => value.secondaryWindow);
   state = await stableWindows((value) => value.windows.length === 2);
+  // Without windowId a screenshot takes the focused (else main) window and lists the other one
+  // (docs/features/tool-loop.md, section 3).
+  const shot = await call("macos_screenshot", { app });
+  const shotMeta = JSON.parse(
+    (
+      shot.result.content.find((item) => item.type === "text") as {
+        text: string;
+      }
+    ).text,
+  ) as {
+    windowId: number;
+    windowChoice?: string;
+    otherWindows?: { windowId: number }[];
+  };
+  assert.ok(
+    ["focused", "main"].includes(shotMeta.windowChoice ?? ""),
+    JSON.stringify(shotMeta),
+  );
+  assert.equal(shotMeta.otherWindows?.length, 1);
+  assert.notEqual(shotMeta.otherWindows?.[0]?.windowId, shotMeta.windowId);
+  assert.ok(
+    state.windows.some(
+      (window) => window.windowId === shotMeta.otherWindows?.[0]?.windowId,
+    ),
+  );
   const secondary = state.windows.find(
     (window) => window.windowId !== primaryWindow,
   );
@@ -306,14 +443,23 @@ try {
   await until(fixtureState, (value) => value.animating);
   const oldObservation = state.observationId;
   const started = Date.now();
-  await call(
-    "macos_observe",
-    { app, includeScreenshot: true },
+  // The image cannot be paired while the UI animates: the tree comes back alone, marked, and
+  // with no image (docs/features/tool-loop.md, section 11p).
+  const unpaired = await call("macos_observe", {
+    app,
+    includeScreenshot: true,
+  });
+  assert.equal(
+    (unpaired.data.screenshotSkipped as { code?: string } | undefined)?.code,
     "observation_changed",
+  );
+  assert.equal(
+    unpaired.result.content.filter((item) => item.type === "image").length,
+    0,
   );
   assert.ok(
     Date.now() - started < 10000,
-    "busy UI must fail within a bounded capture budget",
+    "busy UI must answer within a bounded capture budget",
   );
   await call(
     "macos_click",
@@ -329,15 +475,20 @@ try {
     failedPair.result.content.filter((item) => item.type === "image").length,
     0,
   );
+  // Coordinates from the earlier image are refused after the failed capture; element actions,
+  // which read state first, still run (docs/features/tool-loop.md, section 2a).
   const refused = await call(
     "js",
     { code: "await coherentApp.click([50,50]);" },
     true,
   );
   assert.ok(
-    JSON.stringify(refused.result.content).includes("Read fresh state"),
+    JSON.stringify(refused.result.content).includes("fresh screenshot"),
   );
-  await call("js", { code: "await coherentApp.getAXState({emit:false});" });
+  await call("js", {
+    code: String.raw`var incrementIndex = Number((await coherentApp.getAXState({emit:false, disableDiffing:true})).split("\n").find((line) => /\] AXButton "Increment"/.test(line)).match(/\[(\d+)\]/)[1]); await coherentApp.click(incrementIndex);`,
+  });
+  await until(fixtureState, (value) => value.clicks === 2);
   const oldCoordinates = await call(
     "js",
     { code: "await coherentApp.click([50,50]);" },
@@ -346,7 +497,7 @@ try {
   assert.ok(
     JSON.stringify(oldCoordinates.result.content).includes("fresh screenshot"),
   );
-  assert.equal((await fixtureState()).clicks, 1);
+  assert.equal((await fixtureState()).clicks, 2);
   await command("animate off\nresize 760 680");
   await until(fixtureState, (value) => !value.animating);
   await stableWindows((value) => value.windows[0]?.bounds.Width === 760);
@@ -372,7 +523,7 @@ try {
       state.screenshot.pixelHeight) /
     state.screenshot.bounds.height;
   await call("js", { code: `await coherentApp.click([${x},${y}]);` });
-  await until(fixtureState, (value) => value.clicks === 2);
+  await until(fixtureState, (value) => value.clicks === 3);
   const changedState = await call(
     "js",
     { code: `await coherentApp.click([${x},${y}]);` },
@@ -381,7 +532,76 @@ try {
   assert.ok(
     JSON.stringify(changedState.result.content).includes("app state changed"),
   );
-  assert.equal((await fixtureState()).clicks, 2);
+  assert.equal((await fixtureState()).clicks, 3);
+  // A window screenshot's captureId authorizes one action at x/y in that image's pixels, and
+  // returns no next observation (docs/features/tool-loop.md, section 10).
+  const before = (await call("macos_observe", { app }))
+    .data as unknown as State;
+  const increment = before.elements.find(
+    (element) => element.title === "Increment",
+  );
+  assert.ok(increment?.bounds);
+  const screenshot = async () => {
+    const reply = await call("macos_screenshot", {
+      app,
+      windowId: primaryWindow,
+      image: { scale: 0.5 },
+    });
+    return JSON.parse(
+      (
+        reply.result.content.find((item) => item.type === "text") as {
+          text: string;
+        }
+      ).text,
+    ) as {
+      captureId: string;
+      pixelWidth: number;
+      pixelHeight: number;
+      bounds: { x: number; y: number; width: number; height: number };
+    };
+  };
+  const capture = await screenshot();
+  const pixel = {
+    x:
+      ((increment.bounds.x + increment.bounds.width / 2 - capture.bounds.x) *
+        capture.pixelWidth) /
+      capture.bounds.width,
+    y:
+      ((increment.bounds.y + increment.bounds.height / 2 - capture.bounds.y) *
+        capture.pixelHeight) /
+      capture.bounds.height,
+  };
+  const pixelClick = await call("macos_click", {
+    observationId: capture.captureId,
+    ...pixel,
+  });
+  assert.equal(pixelClick.data.observationId, undefined);
+  assert.match(String(pixelClick.data.message), /screenshot/);
+  await until(fixtureState, (value) => value.clicks === 4);
+  await call(
+    "macos_click",
+    { observationId: capture.captureId, ...pixel },
+    "stale_observation",
+  );
+  const outside = await screenshot();
+  await call(
+    "macos_click",
+    { observationId: outside.captureId, x: outside.pixelWidth + 50, y: 10 },
+    "outside_app_window",
+  );
+  const batched = await call(
+    "macos_batch",
+    {
+      app,
+      observationId: outside.captureId,
+      steps: [{ type: "click", ...pixel }],
+    },
+    true,
+  );
+  assert.ok(JSON.stringify(batched.result.content).includes("invalid_batch"));
+  await Bun.sleep(300);
+  assert.equal((await fixtureState()).clicks, 4);
+  records.push({ check: "screenshot observation", capture, pixel });
   await pair("final-pair", primaryWindow);
   assert.ok(
     !JSON.stringify(records).includes('"data":"iVBOR'),
@@ -400,6 +620,7 @@ try {
     if (processCommand.includes(fixtureApp) && processCommand.includes(dir))
       process.kill(pid, "SIGTERM");
   }
+  stopAlias();
   await control.request("shutdown_if_idle").catch(() => {});
   control.close();
   await writeFile(

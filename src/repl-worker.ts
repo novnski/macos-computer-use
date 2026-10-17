@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { inspect } from "node:util";
 import { documentation, type Output } from "./cua.js";
 import { validateImage } from "./images.js";
+import { hoistDeclarations } from "./repl-hoist.js";
 import {
   type CallbackCall,
   ServiceClient,
@@ -99,6 +100,13 @@ function createRuntime() {
 }
 const runtime = createRuntime();
 let needsDocumentation = process.argv.includes("--after-reset");
+/**
+ * The API guide is withheld from a failed cell (3,000 tokens next to a one-line error) and given
+ * with the next cell that succeeds (docs/features/tool-loop.md, section 2c).
+ */
+let owedDocumentation = false;
+const withheldNote =
+  "[The cua API guide is withheld from failed cells; it comes with the next cell that succeeds, or call cua.rewriteDocumentation().]";
 function installContext() {
   runtime.context.cua = cua;
   for (const name of ["setTimeout", "setInterval", "setImmediate"] as const) {
@@ -236,6 +244,7 @@ process.on(
       return;
     }
     if (message.type !== "eval" || typeof message.code !== "string") return;
+    const code = hoistDeclarations(message.code);
     output = [];
     namedOutput.clear();
     if (needsDocumentation) {
@@ -255,6 +264,17 @@ process.on(
         else if (output.length === 0 && result !== undefined)
           emit({ type: "text", text: inspect(result, { depth: 4 }) });
         const failed = Boolean(error) || (active?.backgroundErrors ?? 0) > 0;
+        const guide = (item: Output) =>
+          item.type === "text" && item.text === documentation;
+        if (failed && output.some(guide)) {
+          output = output.filter((item) => !guide(item));
+          output.push({ type: "text", text: withheldNote });
+          owedDocumentation = true;
+        } else if (!failed && owedDocumentation) {
+          if (!output.some(guide))
+            output.unshift({ type: "text", text: documentation });
+          owedDocumentation = false;
+        }
         active = undefined;
         process.send?.({
           type: "result",
@@ -266,7 +286,7 @@ process.on(
     };
     active = { id, finish, backgroundErrors: 0 };
     evaluation.run(id, () =>
-      runtime.eval(`${message.code}\n`, runtime.context, "cua_repl", finish),
+      runtime.eval(`${code}\n`, runtime.context, "cua_repl", finish),
     );
   },
 );

@@ -67,6 +67,26 @@ enum ProtectedSystemUI {
     static func permissionWording(_ text: String) -> Bool {
         text.range(of: "would like to|wants to|access|allow|permission|privacy", options: [.regularExpression, .caseInsensitive]) != nil
     }
+    static let captureUI = "com.apple.screencaptureui"
+    static let captureToolbarKind = "system_capture_toolbar"
+    /// screencaptureui shows capture consent prompts and the sharing picker, but also the
+    /// screenshot and recording toolbar (⌘⇧5, QuickTime's New Screen Recording). Its windows (all,
+    /// or the one at `bounds`) without permission wording are that toolbar: still never operated
+    /// (Record captures the whole screen), but reported as what it is. Reads static text only.
+    static func captureToolbar(pid: pid_t, bounds: CGRect? = nil) -> Bool {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.5)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
+              var windows = value as? [AXUIElement], !windows.isEmpty else { return false }
+        if let bounds = bounds { windows = windows.filter { blockerFrame($0).map { blockerSameFrame($0, bounds) } ?? false } }
+        let deadline = Date().addingTimeInterval(0.5)
+        return !windows.isEmpty && windows.allSatisfy { window in
+            let summary = BlockerSummary(window, pid: pid, title: "", deadline: deadline)
+            return !permissionWording((summary.texts + summary.buttons.map(\.title)).joined(separator: "\n"))
+        }
+    }
+    static let captureToolbarMessage = "is macOS's screenshot and screen-recording toolbar (system_capture_toolbar), not a permission prompt. macOS Computer Use never operates it, because Record and Capture take the whole screen. Nothing was sent; ask the user to choose an option or to press Escape to close it."
 }
 
 fileprivate func blockerRead(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
@@ -307,6 +327,13 @@ extension Worker {
             let message = String(texts.joined(separator: "\n").prefix(600))
             var resolvedKind = kind
             if identity.bundleId == "com.apple.UserNotificationCenter", ProtectedSystemUI.permissionWording(displayTitle + "\n" + message) { resolvedKind = "system_permission" }
+            if identity.bundleId == ProtectedSystemUI.captureUI, element != nil,
+               !ProtectedSystemUI.permissionWording(([displayTitle, message] + summary.buttons.map(\.title)).joined(separator: "\n")) {
+                resolvedKind = ProtectedSystemUI.captureToolbarKind
+            }
+            // macOS's Automation prompt for the Scripts helper (AutomationPrompt.swift).
+            let automation = protected && (displayTitle + message).contains(AutomationPrompt.helperName)
+                ? AutomationPrompt.target(in: [displayTitle, message]) : nil
             var (blocks, reason) = relation(window, displayTitle + "\n" + message)
             if !protected, reason == "covers_target_window" { blocks = false; reason = "occludes_target_window" }
             var info: [String: Any] = [
@@ -316,6 +343,9 @@ extension Worker {
                 "protected": protected, "reason": reason, "bounds": rectJSON(window.bounds), "layer": window.layer,
                 "readable": element != nil, "hasSecureField": summary.secure, "textTruncated": summary.truncated,
             ]
+            if protected, (displayTitle + message).contains(AutomationPrompt.helperName) {
+                info["automationPrompt"] = ["helper": AutomationPrompt.helperName, "target": automation.map { $0 as Any } ?? NSNull()] as [String: Any]
+            }
             if let element = element {
                 info["role"] = blockerText(element, kAXRoleAttribute); info["subrole"] = blockerText(element, kAXSubroleAttribute)
                 if let button = blockerElement(blockerRead(element, kAXDefaultButtonAttribute)) { info["defaultButton"] = String(blockerText(button, kAXTitleAttribute).prefix(80)) }
@@ -414,8 +444,12 @@ extension Worker {
         let identity = ProtectedSystemUI.identity(pid)
         let bundle = bundleId.flatMap { $0.isEmpty ? nil : $0 } ?? identity.bundleId
         guard let kind = ProtectedSystemUI.protectedKind(bundleId: bundle, pid: pid) else { return }
+        if bundle == ProtectedSystemUI.captureUI, ProtectedSystemUI.captureToolbar(pid: pid) {
+            throw Failure(code: "security_dialog_protected", message: "\(identity.name) (\(bundle)) \(ProtectedSystemUI.captureToolbarMessage)",
+                details: ["owner": ["pid": Int(pid), "bundleId": bundle, "name": identity.name], "kind": ProtectedSystemUI.captureToolbarKind])
+        }
         throw Failure(code: "security_dialog_protected",
-            message: "\(identity.name) (\(bundle)) presents security, permission or Gatekeeper UI (\(kind)). macOS Computer Use never observes, captures, activates or sends input to it. Nothing was sent; ask the user to answer it. macos_blockers reports its text and buttons.",
+            message: "\(identity.name) (\(bundle)) presents security, permission or Gatekeeper UI (\(kind)). macOS Computer Use never observes, captures, activates or sends input to it. Nothing was sent; ask the user to answer it. macos_observe with includeBlockers reports its text and buttons.",
             details: ["owner": ["pid": Int(pid), "bundleId": bundle, "name": identity.name], "kind": kind])
     }
 
@@ -497,6 +531,11 @@ extension Worker {
         }
         for point in pointer {
             if let hit = protectedWindow(at: point, above: state.pid) {
+                if hit.bundleId == ProtectedSystemUI.captureUI, ProtectedSystemUI.captureToolbar(pid: hit.window.pid, bounds: hit.window.bounds) {
+                    throw Failure(code: "security_dialog_protected",
+                        message: "The point (\(Int(point.x)), \(Int(point.y))) lies in a window that \(ProtectedSystemUI.captureToolbarMessage)",
+                        details: ["owner": ["pid": Int(hit.window.pid), "bundleId": hit.bundleId, "name": hit.name], "kind": ProtectedSystemUI.captureToolbarKind, "windowId": hit.window.id, "bounds": rectJSON(hit.window.bounds)])
+                }
                 throw Failure(code: "security_dialog_protected",
                     message: "The point (\(Int(point.x)), \(Int(point.y))) lies in a \(hit.kind) window of \(hit.name) (\(hit.bundleId)) above the target. Nothing was sent; ask the user to answer that dialog.",
                     details: ["owner": ["pid": Int(hit.window.pid), "bundleId": hit.bundleId, "name": hit.name], "kind": hit.kind, "windowId": hit.window.id, "bounds": rectJSON(hit.window.bounds)])

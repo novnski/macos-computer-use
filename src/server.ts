@@ -26,10 +26,12 @@ import {
 } from "./ocr.js";
 import {
   imageFields,
+  type ObservedElement,
   pickImageOptions,
   presentImage,
   presentObservation,
   registerPerceptionTools,
+  successorLines,
   trackToolProfile,
   withoutImageOptions,
 } from "./perception.js";
@@ -98,6 +100,9 @@ const outputSchema = z.object({
 async function invoke(method: string, args: Record<string, unknown> = {}) {
   try {
     const data = await worker.request(method, args);
+    // An action's next observation lists the elements it brought up as observe's text lines.
+    if (method === "act" && Array.isArray(data.elements))
+      data.elements = successorLines(data.elements as ObservedElement[]);
     const output = { ok: true, data };
     return {
       content: [{ type: "text" as const, text: JSON.stringify(output) }],
@@ -131,10 +136,16 @@ const app = z
   );
 // A plain length check: the worker refuses unknown IDs, and a UUID pattern costs ~250 schema
 // characters in every action tool.
+// The refusal's text reaches the model (MacArena: observationId "x" when it had none).
 const observationId = z
   .string()
-  .length(36)
-  .describe("Fresh macos_observe ID from this server. Any action consumes it.");
+  .length(
+    36,
+    "observationId is the 36-character ID from macos_observe, an action result or a macos_screenshot captureId. Without one, observe first; nothing was sent.",
+  )
+  .describe(
+    "From macos_observe, an action result or a screenshot's captureId (x/y then in its pixels); single use.",
+  );
 const elementId = z
   .string()
   .min(1)
@@ -264,7 +275,7 @@ server.registerTool(
   {
     title: "Observe app accessibility",
     description:
-      "Read an app's accessibility tree (element ids, roles, titles, values, actions, screen-point bounds) and window IDs. Returns an observationId for one action within 60 s; observe again after every action. format text (default) is one line per element, json the fields; structuredContent always has the full JSON. filter interactive keeps actionable elements. includeScreenshot adds a validated window image (image sets its size); text 'ocr' adds OCR lines whose ids macos_click takes as textId; marks adds a numbered set-of-marks image and list for apps with little accessibility (axQuality says when: rich, sparse or empty, with a route); includeBlockers adds macos_blockers' report. distractions lists windows that appeared after your last action or imitate system dialogs. Secure values are redacted.",
+      "Read an app's accessibility tree (element ids, roles, titles, values, actions, screen-point bounds) and window IDs. Returns an observationId for one action within 60 s; each action's result carries the next one. format text (default) is one line per element, json the fields; structuredContent always has the full JSON. filter interactive keeps actionable elements. includeScreenshot adds a validated window image (image sets its size); text 'ocr' adds OCR lines whose ids macos_click takes as textId; marks adds a numbered set-of-marks image and list for apps with little accessibility (axQuality says when: rich, sparse or empty, with a route); includeBlockers adds the blocker report (sheets, alerts, protected prompts). distractions lists windows that appeared after your last action or imitate system dialogs. Secure values are redacted.",
     inputSchema: z.object({
       app,
       limit: z.number().int().min(1).max(2000).default(500),
@@ -293,7 +304,7 @@ server.registerTool(
         .looseObject({})
         .optional()
         .describe(
-          "macos_read_text options: level fast|accurate, languages, languageCorrection, minConfidence, region, includeWords, structure, maxLines, maxChars, minTextHeight, timeoutMs.",
+          "OCR options: level fast|accurate, languages, languageCorrection, minConfidence, region, includeWords, structure, maxLines, maxChars, minTextHeight, timeoutMs.",
         ),
       // Compact: the handler parses these with marksOptionsSchema.
       marks: z
@@ -311,7 +322,7 @@ server.registerTool(
     const marks =
       rawMarks === undefined ? undefined : marksOptionsSchema.parse(rawMarks);
     const withMarks = marks !== undefined && marks !== false;
-    const result = await invoke(
+    let result = await invoke(
       withMarks
         ? "observe_with_screenshot"
         : text === "ocr"
@@ -329,6 +340,30 @@ server.registerTool(
             }
           : observe,
     );
+    // An image that cannot be paired with the tree (the app changed during the capture, or the
+    // read ran out of time) leaves the observation out of reach; return it without the image
+    // (docs/features/tool-loop.md, section 11p).
+    const failed =
+      "error" in result.structuredContent
+        ? result.structuredContent.error
+        : undefined;
+    if (
+      !withMarks &&
+      text !== "ocr" &&
+      args.includeScreenshot &&
+      result.isError &&
+      (failed?.code === "observation_changed" ||
+        failed?.code === "observation_incomplete")
+    ) {
+      const plain = await invoke("observe", observe);
+      if ("data" in plain.structuredContent) {
+        plain.structuredContent.data.screenshotSkipped = {
+          code: failed.code,
+          message: failed.message,
+        };
+        result = plain;
+      }
+    }
     return presentObservation(result, { format, filter });
   },
 );
@@ -353,12 +388,12 @@ for (const [name, method, description] of [
   [
     "macos_start_app",
     "start_app",
-    "Launch an installed app by bundle ID or absolute path without requesting foreground activation. With several displays, the app's new windows move to the agent display (not the user's focus display; see macos_layout); placement 'none' keeps them where they open.",
+    "Launch an installed app by bundle ID or absolute path without requesting foreground activation. With several displays, the app's new windows move to the agent display (not the user's focus display; cua.getLayout() in js); placement 'none' keeps them where they open.",
   ],
   [
     "macos_activate_app",
     "activate_app",
-    "Explicitly bring one running app to the foreground. Changes focus. Observe again before acting. Refused with foreground_blocked_by_policy unless the user's foreground policy allows it (default never).",
+    "Bring an app to the front and leave it there (a task that ends with something to see). Changes focus; observe again after. foreground_blocked_by_policy unless the user's policy allows it (default never).",
   ],
 ] as const) {
   server.registerTool(
@@ -370,6 +405,14 @@ for (const [name, method, description] of [
         method === "start_app"
           ? z.object({
               app,
+              open: z
+                .array(z.string().min(1).max(4096))
+                .min(1)
+                .max(20)
+                .optional()
+                .describe(
+                  "Files or folders to open in the app, as from Finder (absolute or ~ paths); nothing is activated.",
+                ),
               onAgentDesk,
               placement: startPlacement,
               ...summaryInput,
@@ -384,13 +427,14 @@ for (const [name, method, description] of [
 }
 registerAgentDeskTools(server, invoke, outputSchema);
 
+// docs/features/tool-loop.md, sections 1 and 7.
 const actionDescription =
-  "Consumes the observation. Success means dispatched, not verified: observe to verify, and never replay blindly after an error or timeout.";
+  "Returns the next observationId (with new elements): act again without observing. Dispatched, not verified; never replay after an error. Known steps (click a field, type, Return): one macos_batch.";
 const delivery = z
   .enum(["background", "foreground"])
   .default("background")
   .describe(
-    "background: no raise, pointer untouched; foreground needs macos_activate_app.",
+    "background: no raise, pointer untouched. foreground: the app in front for this action, then the user's app back (if the user's policy allows).",
   );
 // Coordinate pointer overrides; auto picks per app type (docs/features/chromium-input.md).
 const pointerRoute = z
@@ -400,7 +444,7 @@ const pointerRoute = z
 const backgroundModifier = z
   .enum(["auto", "command", "none"])
   .default("auto")
-  .describe("Whether a background click carries ⌘; keep auto.");
+  .describe("Diagnostic; keep auto.");
 server.registerTool(
   "macos_click",
   {
@@ -424,7 +468,10 @@ server.registerTool(
         y: z.number().finite().optional(),
         button: z.enum(["left", "right", "middle"]).default("left"),
         count: z.number().int().min(1).max(3).default(1),
-        key: z.string().optional(),
+        key: z
+          .string()
+          .optional()
+          .describe("Held keys: cmd adds to a selection, shift extends it."),
         durationMs: z.number().int().min(0).max(120000).optional(),
         pointerRoute,
         backgroundModifier,
@@ -469,7 +516,7 @@ server.registerTool(
   "macos_type_text",
   {
     title: "Type into focused app",
-    description: `${actionDescription} Insert Unicode text into the target app's focused field. Supports targeted background delivery and does not use the clipboard.`,
+    description: `${actionDescription} Insert Unicode text into the target app's focused field (a trailing newline in a one-line field presses Return). Supports targeted background delivery and does not use the clipboard.`,
     inputSchema: z.object({
       observationId,
       ...actionOptions,
@@ -630,7 +677,7 @@ server.registerTool(
   {
     title: "Capture an app window or a display",
     description:
-      "Capture one app window (app, windowId?) or one display (displayId from macos_layout) as an image (Screen Recording required). A display capture draws every app's windows except the worker's own and never-capture apps (with app rules on, only apps this session may use; apps narrows it further); everything else, including the wallpaper, is a neutral fill, and its text lists the drawn windows. Secure text fields are filled grey in every capture (redactions counts them); never-capture apps (password managers by default) are refused. Defaults fit every Claude model: 1568 px long edge, 1.15 MP, PNG; 2026 models accept maxLongEdge 2576 with maxPixels 3750000. The text block gives returned and source pixel sizes, bounds in screen points and pixelsPerPoint (screen x = bounds.x + px / pixelsPerPoint). macos_zoom reads details of this capture without capturing again.",
+      "Capture one app window (app, windowId?; default the focused, else main window, otherWindows lists the rest) or one display (displayId from cua.getLayout() in js) as an image (Screen Recording required). A window capture's captureId works as observationId for one action, with x/y in this image's pixels (no conversion). A display capture draws every app's windows except the worker's own and never-capture apps (with app rules on, only apps this session may use; apps narrows it further); everything else, including the wallpaper, is a neutral fill, and its text lists the drawn windows. Secure text fields are filled grey in every capture (redactions counts them); never-capture apps (password managers by default) are refused. Defaults fit every Claude model: 1568 px long edge, 1.15 MP, PNG; 2026 models accept maxLongEdge 2576 with maxPixels 3750000. The text block gives returned and source pixel sizes, bounds in screen points and pixelsPerPoint (screen x = bounds.x + px / pixelsPerPoint). macos_zoom reads details of this capture without capturing again.",
     inputSchema: z
       .object({
         app: app.optional(),
@@ -640,7 +687,7 @@ server.registerTool(
           .int()
           .positive()
           .optional()
-          .describe("A display from macos_layout instead of app."),
+          .describe("A display (cua.getLayout() in js) instead of app."),
         apps: z
           .array(z.string().min(1).max(1024))
           .min(1)

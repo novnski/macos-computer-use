@@ -669,6 +669,7 @@ export class Replayer {
     const expectation = this.current?.expect;
     const result = await this.native("act", {
       ...args,
+      successor: false,
       ...this.summary(),
       ...(expectation?.conditions?.length || expectation?.target
         ? { settleMs: 0 }

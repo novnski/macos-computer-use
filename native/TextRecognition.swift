@@ -517,7 +517,7 @@ extension Worker {
     /// after checking the observation is current and the window still has the captured geometry.
     func resolveTextTarget(_ input: [String: Any]) throws -> [String: Any] {
         guard let raw = input["textId"] else { return input }
-        guard let textId = raw as? String, !textId.isEmpty, textId.count <= 64 else { try fail("invalid_input", "textId must be a text id from macos_read_text") }
+        guard let textId = raw as? String, !textId.isEmpty, textId.count <= 64 else { try fail("invalid_input", "textId must be a text id from macos_observe text \"ocr\" or macos_read_text") }
         guard input["elementId"] == nil, input["x"] == nil, input["y"] == nil else { try fail("invalid_input", "Supply one target: textId, elementId, or x and y") }
         guard ["click", "scroll"].contains(input["operation"] as? String ?? "") else { try fail("invalid_input", "textId can target clicks and scrolls only") }
         let state = try validSnapshot(input)

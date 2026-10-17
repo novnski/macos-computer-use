@@ -109,6 +109,13 @@ final class ForegroundPolicy: NSObject, NSMenuDelegate {
         return mode == .whenIdle ? max(requested, idleSeconds) : requested
     }
     func authorizeLease() throws { try requireAllowed("foreground lease") }
+    /// How to send input that needs the app in front, for refusal messages: the exact parameter
+    /// when the policy allows it (docs/features/tool-loop.md, section 6).
+    var frontRoute: String {
+        mode == .never
+            ? "The user's foreground policy is \"never\", so it cannot be brought to the front; use a menu command (macos_menu) or ask the user."
+            : "Pass foreground: \"lease\" (or delivery \"foreground\") to send it with the app in front for this action; the user's app comes back afterwards."
+    }
     /// Re-checked at every lease checkpoint: switching to "never" ends a running lease.
     func checkDuringLease() throws {
         if mode == .never { throw blocked("foreground lease", "The user set the foreground policy to \"never\" during the lease; it was ended and the foreground restored.") }
