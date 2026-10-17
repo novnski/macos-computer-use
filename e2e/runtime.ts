@@ -405,11 +405,19 @@ try {
   assert.ok(failedEntry.text.includes("withheld"), failedEntry.text);
   assert.ok(!failedEntry.text.includes("Error: Error:"), failedEntry.text);
   assert.ok(failedEntry.text.length < 1500, failedEntry.text.slice(0, 300));
-  const owed = await run('nodeRepl.write("after-failure")');
+  const plainCell = await run('nodeRepl.write("after-failure")');
+  assert.equal(
+    plainCell.text,
+    "after-failure",
+    "a cell without an entry point keeps its own output",
+  );
+  const owed = await run(
+    'await cua.getState({emit:false}); nodeRepl.write("entry-point")',
+  );
   assert.ok(
     owed.text.includes("Computer Use: persistent JavaScript") &&
-      owed.text.includes("after-failure"),
-    "the next successful cell carries the guide",
+      owed.text.includes("entry-point"),
+    "the next successful entry point carries the guide",
   );
   outcome = "passed";
 } finally {

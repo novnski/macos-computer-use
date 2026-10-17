@@ -423,13 +423,29 @@ final class Worker {
         let point = CGPoint(x: x, y: y)
         guard state.windows.contains(where: { $0.contains(point) }) else {
             // Name what is there instead (macOSWorld: clicks on the Dock from another app's observation).
-            let front = blockerScreenWindows().first { $0.alpha > 0.01 && $0.bounds.contains(point) && $0.pid != getpid() }
-            if front?.pid == state.pid {
+            // Accessibility's hit test follows where input goes; window bounds do not (the Dock owns
+            // large transparent windows). Ordinary windows are the fallback.
+            // Inside a window of this app, whatever covers it (background targets are often behind
+            // the user's app): the window changed since the observation.
+            if windowInfo(state.pid).contains(where: { row in
+                (row["bounds"] as? [String: Any]).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) }?.contains(point) == true
+            }) {
                 try fail("outside_app_window", "(\(Int(x)), \(Int(y))) is in a window of this app that moved, resized or opened after this observation. Nothing was sent; observe again.")
             }
-            if let owner = front {
-                let identity = ProtectedSystemUI.identity(owner.pid)
-                try fail("outside_app_window", "(\(Int(x)), \(Int(y))) is over \(identity.name) (\(identity.bundleId.isEmpty ? "pid \(owner.pid)" : identity.bundleId)), not inside an observed window of this app. Nothing was sent. To act there, observe \(identity.name) and use its observationId.")
+            var owner: pid_t?
+            var hit: AXUIElement?
+            let systemWide = AXUIElementCreateSystemWide()
+            AXUIElementSetMessagingTimeout(systemWide, 0.5)
+            var hitPid: pid_t = 0
+            if AXUIElementCopyElementAtPosition(systemWide, Float(x), Float(y), &hit) == .success, let hit = hit,
+               AXUIElementGetPid(hit, &hitPid) == .success, hitPid > 0, hitPid != getpid() { owner = hitPid }
+            else { owner = blockerScreenWindows().first { $0.layer == 0 && $0.alpha > 0.01 && $0.bounds.contains(point) && $0.pid != getpid() }?.pid }
+            if owner == state.pid {
+                try fail("outside_app_window", "(\(Int(x)), \(Int(y))) is in a window of this app that moved, resized or opened after this observation. Nothing was sent; observe again.")
+            }
+            if let pid = owner {
+                let identity = ProtectedSystemUI.identity(pid)
+                try fail("outside_app_window", "(\(Int(x)), \(Int(y))) is over \(identity.name) (\(identity.bundleId.isEmpty ? "pid \(pid)" : identity.bundleId)), not inside an observed window of this app. Nothing was sent. To act there, observe \(identity.name) and use its observationId.")
             }
             try fail("outside_app_window", "Coordinates must lie inside an observed app window")
         }
