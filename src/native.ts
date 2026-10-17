@@ -11,6 +11,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { activityArgs } from "./activity.js";
+import { recordNative, timingScope, timingsEnabled } from "./timings.js";
 
 type Reply = {
   id: number;
@@ -495,6 +496,8 @@ export class NativeWorker {
     // A subclass override that forgets to forward the signal (WorkflowWorker did) must not lose
     // cancellation: the caller's scope carries it too (cancellationScope).
     const signal = explicitSignal ?? cancellationScope.getStore();
+    // MACOS_COMPUTER_USE_TIMINGS=1: the calling tool's scope, captured now (replies arrive elsewhere).
+    const timing = timingsEnabled ? timingScope.getStore() : undefined;
     const generation = this.generation;
     const onProgress = NativeWorker.progressMethods.has(method)
       ? this.progressSink?.()
@@ -533,8 +536,15 @@ export class NativeWorker {
               );
           };
           signal?.addEventListener("abort", onAbort, { once: true });
+          let sentAt = 0;
           const resolve = (value: Record<string, unknown>) => {
             signal?.removeEventListener("abort", onAbort);
+            if (timing) {
+              const { timings: worker, ...rest } = value;
+              recordNative(timing, method, performance.now() - sentAt, worker);
+              outerResolve(rest);
+              return;
+            }
             outerResolve(value);
           };
           const reject = (error: unknown) => {
@@ -555,8 +565,9 @@ export class NativeWorker {
           );
           this.pending.set(id, { resolve, reject, timer, onProgress });
           const client = this.clientInfo?.();
+          sentAt = performance.now();
           transport.input.write(
-            `${JSON.stringify({ ...args, ...(client ? { activityClient: { name: client.name, version: client.version } } : {}), ...(onProgress ? { progress: true } : {}), id, method })}\n`,
+            `${JSON.stringify({ ...args, ...(client ? { activityClient: { name: client.name, version: client.version } } : {}), ...(onProgress ? { progress: true } : {}), ...(timing ? { timings: true } : {}), id, method })}\n`,
             (error) => {
               if (error) this.abort(error);
             },

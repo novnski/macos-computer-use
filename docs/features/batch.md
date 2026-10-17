@@ -370,6 +370,20 @@ disconnect ended it.
   (`actionOptions`) for the single tools, moves capture PNGs into image content, and sizes
   the native request timer from every declared wait, hold and expectation.
 
+### Per-phase timings (diagnostics)
+
+With `MACOS_COMPUTER_USE_TIMINGS=1` on the server (for the bench:
+`bun e2e/bench.ts --env MACOS_COMPUTER_USE_TIMINGS=1`), every tool result carries
+`_meta.timings`: `serverMs`; each wrapper's own time (`shapingMs` for result shaping and the tool
+profile, `consentAndLabelsMs`, `progressMs`); `handlerMs`; and per native request its `roundTripMs`
+and, for actions, the worker's phases (`prepare` for mark/text targets and native-action checks,
+`lease`, `validate`, `effectBefore`, `dispatch`, `settle` for the full effect only, `effectAfter`,
+`leaseRestore`, `workerTotal`). The round trip minus `workerTotal` is transport, request handling,
+the focus guard and the activity layer. Timings go to `_meta` only, never to content or
+`structuredContent`, so the measured payloads are unchanged. Off by default: no timing layer is
+installed, requests carry no flag and each worker mark is a nil check. `e2e/bench.ts` records them
+per sample, adds p50/p95 per phase to each scenario and a "Phase timings" table to `summary.md`.
+
 ### No `app.batch` in the `cua` API
 
 A `js` cell already runs any number of actions in one model turn, with loops, conditions

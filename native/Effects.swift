@@ -516,6 +516,7 @@ extension Worker {
             let expectation = try Expectation.parse(input["expect"], reference: reference ?? state, worker: self)
             let settleMs = input["settleMs"] as? Double ?? EffectNotifications.defaultSettleMs
             guard settleMs.isFinite, settleMs >= 0, settleMs <= 5000 else { try fail("invalid_input", "settleMs must be between 0 and 5000") }
+            PhaseTimings.mark("validate")
             if input["effect"] as? String != "full", expectation == nil { return try actWithLightEffect(input, state) }
             let operation = input["operation"] as? String ?? "act"
             try feedback.begin(app: runningApplication(state.pid)?.localizedName ?? state.bundle, operation: operation, session: sessionID, pid: state.pid)
@@ -528,8 +529,11 @@ extension Worker {
             let tokenBefore = effectInterventionToken(state.pid)
             try expectation?.prepare(worker: self, pid: state.pid)
             defer { expectation?.cancel(worker: self) }
+            PhaseTimings.mark("effectBefore")
             var result = try act(input)
+            PhaseTimings.mark("dispatch")
             let settle = effectSettle(monitor, from: Date(), cap: settleMs / 1000)
+            PhaseTimings.mark("settle")
             let after = settle.interrupted == nil ? effectRead(state.pid) : nil
             let tokenAfter = effectInterventionToken(state.pid)
             var effect = effectReport(before: before, after: after, pid: state.pid, target: target, settle: settle,
@@ -548,6 +552,7 @@ extension Worker {
                     if let skipped = outcome["skipped"] as? String { result["expectationSkipped"] = skipped } else { result["expectation"] = outcome }
                 }
             }
+            PhaseTimings.mark("effectAfter")
             return result
         }
     }
@@ -620,7 +625,9 @@ extension Worker {
         let monitor = LightMonitors.monitor(session: sessionID, pid: pid, bundle: state.bundle)
         for _ in 0..<32 where CFRunLoopRunInMode(.defaultMode, 0, true) == .handledSource {}
         monitor?.reset()
+        PhaseTimings.mark("effectBefore")
         var result = try act(input)
+        PhaseTimings.mark("dispatch")
         // Deliver notifications that already arrived; never wait for more.
         for _ in 0..<32 where CFRunLoopRunInMode(.defaultMode, 0, true) == .handledSource {}
         var facts: [String] = []
@@ -686,6 +693,7 @@ extension Worker {
             summary = "No change to the target, focus or windows (light check; effect: \"full\" compares the whole window)."
         }
         result["effect"] = ["kind": kind, "summary": summary.count > EffectNotifications.summaryLimit ? String(summary.prefix(EffectNotifications.summaryLimit - 1)) + "…" : summary]
+        PhaseTimings.mark("effectAfter")
         return result
     }
 }
