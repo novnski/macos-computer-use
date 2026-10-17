@@ -308,6 +308,19 @@ T15. **The core profile could not bring an app to the front** (macOSWorld batche
     library window. Fixed: the runner closes a VM's window when it stops it and starts guests with
     `--hide`. Images moved to an external SSD (`--vm-dir`) because the clones filled the Mac's disk.
 
+### Found in round 2 (main 0369e2b, guests on the SSD)
+
+42. **Unattended runs cannot script an app the first time.** `cua.runScript` now refuses with
+    `automation_permission_required` unless the call passes `allowAutomationPrompt: true`, and tells
+    the model to ask the user. In the benchmark nobody answers, so every first script against an
+    app fails; in round 1 the prompt appeared and the guest helper allowed it. Status: sent to the
+    fixer (an operator default next to `ForegroundPolicy`).
+43. **A constantly updating app fails every action.** In Xcode, five actions in a row failed with
+    `observation_changed` while the app indexed. Status: sent to the fixer.
+44. **The model does not treat the frontmost app as the task's context.** Two tasks that name no
+    app were set up in Script Editor; the model used VS Code in one and answered in chat in the
+    other. Status: sent to the fixer (SKILL.md); the eval prompt says it from round 3.
+
 ### Runs discarded
 
 - The first full MacArena run (11 episodes, 2 passed) was stopped: its base had an unanswered
