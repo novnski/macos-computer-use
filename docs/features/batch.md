@@ -115,7 +115,7 @@ Claude's `app_batch` and OpenAI's `computer_call.actions[]` exist for the same r
 15f. (Speed gate, 2026-10-17: every action was 180–195 ms slower than 7f4529b; the budget is
     +10 ms p50 / +25 ms p95.) The default effect is a light check with no settle and no window
     reads: before and after the action it reads only the target (the element, the element at the
-    point, or keyboard focus for keys), the focused element and the app's window count, and it
+    point, or keyboard focus for keys), the focused element and the app's window list, and it
     collects the accessibility notifications already delivered when the action returns, without
     waiting. The whole-window diff, the adaptive settle and `details` run only with
     `effect: "full"` or an `expect`. Light results: `changed` (the target, focus or window count

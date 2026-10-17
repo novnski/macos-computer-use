@@ -573,8 +573,9 @@ extension Worker {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, EffectNotifications.messagingTimeout)
         func focused() -> AXUIElement? { EffectRead.element(EffectRead.copy(app, kAXFocusedUIElementAttribute).1) }
-        // axWindows skips the screen-sharing indicator a capture attaches to the app.
-        func windowCount() -> Int { axWindows(pid).count }
+        // One IPC for the window list; only a window that appeared is checked for the screen-sharing
+        // indicator a capture attaches to the app (axWindows skips it too).
+        func windowList() -> [AXUIElement]? { (EffectRead.copy(app, kAXWindowsAttribute).1 as? [AnyObject])?.compactMap { EffectRead.element($0) } }
         let operation = input["operation"] as? String ?? ""
         var target: AXUIElement?
         var opaque: String?
@@ -588,7 +589,7 @@ extension Worker {
         let beforeTarget = target.flatMap(lightState)
         if let role = beforeTarget?.role, EffectNotifications.opaqueRoles.contains(role) { opaque = role }
         if target == nil, ["click", "scroll", "drag", "type_text", "press_key", "paste"].contains(operation) { opaque = "none" }
-        let windowsBefore = windowCount()
+        let windowsBefore = windowList()
         let monitor = EffectMonitor(pid: pid, names: EffectNotifications.light)
         defer { monitor?.stop() }
         var result = try act(input)
@@ -615,8 +616,11 @@ extension Worker {
         case (nil, _?), (_?, nil): facts.append("keyboard focus changed")
         default: break
         }
-        let windowsAfter = windowCount()
-        if windowsBefore >= 0, windowsAfter >= 0, windowsBefore != windowsAfter { facts.append(windowsAfter > windowsBefore ? "a window opened" : "a window closed") }
+        if let old = windowsBefore, let now = windowList() {
+            let opened = now.filter { window in !old.contains { CFEqual($0, window) } && !isSharingIndicator(window) }
+            if !opened.isEmpty { facts.append("a window opened (\(lightState(opened[0])?.label ?? "untitled"))") }
+            else if old.contains(where: { window in !now.contains { CFEqual($0, window) } }) { facts.append("a window closed") }
+        }
         if let scroll = result["scroll"] as? [String: Any], let direction = scroll["direction"] as? String {
             if direction == "requested" { facts.append("the scroll area moved") }
             else if direction == "opposite" { facts.append("the scroll area moved away from the requested direction") }
