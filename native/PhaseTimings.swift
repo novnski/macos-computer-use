@@ -35,28 +35,47 @@ extension Worker {
         PhaseTimings.start(input)
         var prepared = try resolveTextTarget(prepareNativeAction(resolveMarkTarget(screenCoordinates(input))))
         let upgraded = try foregroundDelivery(&prepared)
-        let targetPid = (prepared["observationId"] as? String).flatMap { snapshots[$0]?.pid }
+        // Kept for the no-effect hint: the action consumes the observation.
+        let state = (prepared["observationId"] as? String).flatMap { snapshots[$0] }
         PhaseTimings.mark("prepare")
         var result = try ForegroundLease.run(self, prepared) { input in
             PhaseTimings.mark("lease")
             return try self.actWithEffect(input)
         }
         if upgraded { result["deliveryUpgrade"] = "foreground_lease" }
-        if let pid = targetPid { backgroundHint(&result, prepared, pid: pid) }
+        if let state = state { noEffectHint(&result, prepared, state) }
         PhaseTimings.mark("leaseRestore")
         PhaseTimings.finish(into: &result)
         return result
     }
-    /// Input to an app in the background that changed nothing: some views ignore it while their
-    /// window is inactive (System Settings' sidebar and search results, macOSWorld ce71ae98). Say
-    /// so, with the routes the user's policy allows (docs/features/tool-loop.md, section 11o).
-    func backgroundHint(_ result: inout [String: Any], _ input: [String: Any], pid: pid_t) {
-        guard ["click", "press_key", "scroll", "secondary_action", "type_text"].contains(input["operation"] as? String ?? ""),
+    /// Input that changed nothing (docs/features/tool-loop.md, sections 11o and 11t):
+    /// - In a Qt app, Qt's accessibility often accepts AXPress without acting (Anaconda Navigator's
+    ///   tabs, MacArena c377a2d0), so an element click names a coordinate click at the element's
+    ///   center; pointer input may have worked unreported, so the message asks for a screenshot.
+    /// - In the background, some views ignore input while their window is inactive (System
+    ///   Settings' sidebar and search results, macOSWorld ce71ae98): the routes the user's policy
+    ///   allows.
+    func noEffectHint(_ result: inout [String: Any], _ input: [String: Any], _ state: Snapshot) {
+        let operation = input["operation"] as? String ?? ""
+        guard ["click", "press_key", "scroll", "secondary_action", "type_text"].contains(operation),
               ["no_visible_change", "unknown"].contains((result["effect"] as? [String: Any])?["kind"] as? String ?? ""),
-              result["lease"] == nil, ForegroundPolicy.shared.mode != .never,
-              NSWorkspace.shared.frontmostApplication?.processIdentifier != pid else { return }
+              result["lease"] == nil else { return }
+        var hints: [String] = []
+        if QtApps.isQt(state.pid) {
+            let name = runningApplication(state.pid)?.localizedName ?? state.bundle
+            if operation == "click", result["pointer"] == nil,
+               let item = (input["elementId"] as? String).flatMap({ state.targets[$0] }), let rect = frame(item.element) ?? item.frame {
+                hints.append("\(name) is a Qt app, and Qt controls often accept AXPress without acting: if this should have changed something, retry once with a coordinate click at the element's center (x \(Int(rect.midX.rounded())), y \(Int(rect.midY.rounded()))).")
+            } else {
+                hints.append("\(name) is a Qt app, which reports few changes to accessibility (a list's selection often not): look at a screenshot before you retry.")
+            }
+        }
+        if ForegroundPolicy.shared.mode != .never, NSWorkspace.shared.frontmostApplication?.processIdentifier != state.pid {
+            hints.append("The app is in the background, and some views ignore background input while their window is inactive: if this should have changed something, retry once with delivery \"foreground\", or bring the app in front with macos_activate_app (the user's policy allows it).")
+        }
+        guard !hints.isEmpty else { return }
         let message = result["message"] as? String ?? ""
-        result["message"] = message + " The app is in the background, and some views ignore background input while their window is inactive: if this should have changed something, retry once with delivery \"foreground\", or bring the app in front with macos_activate_app (the user's policy allows it)."
+        result["message"] = ((message.isEmpty ? [] : [message]) + hints).joined(separator: " ")
     }
     /// delivery "foreground" for an app in the background (docs/features/tool-loop.md, section 6):
     /// a foreground lease when the user's policy allows it (activate, act, give the user's app back),

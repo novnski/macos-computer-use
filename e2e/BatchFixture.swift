@@ -65,6 +65,7 @@ final class BatchFixture: NSObject, NSApplicationDelegate {
     let spacer = NSView()
     var spacerWidth: NSLayoutConstraint!
     var panel: NSWindow?
+    var qtStandIn: UnsafeMutableRawPointer?
     var clicks = 0
     var events: [[String: Any]] = []
     var processed = Set<String>()
@@ -243,6 +244,13 @@ final class BatchFixture: NSObject, NSApplicationDelegate {
         case "unfocus":
             window.makeFirstResponder(nil)
             record("unfocused")
+        case "qt_stand_in":
+            // A file mapped at a Qt framework's path, as a Qt app maps QtCore (native/QtApps.swift).
+            let fd = open(parts.count > 1 ? parts[1] : "", O_RDONLY)
+            let base = fd >= 0 ? mmap(nil, 4096, PROT_READ, MAP_PRIVATE, fd, 0) : nil
+            if fd >= 0 { close(fd) }
+            if let base = base, base != MAP_FAILED { qtStandIn = base; record("qt_stand_in") }
+            else { record("qt_stand_in_failed", ["errno": Int(errno)]) }
         case "quit": NSApp.terminate(nil)
         default: record("unknown_command", ["command": parts.first ?? ""])
         }

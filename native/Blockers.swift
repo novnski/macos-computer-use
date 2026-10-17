@@ -175,6 +175,8 @@ struct ModalBlocker {
     let scope: String
     let isProtected: Bool
     let buttons: [(title: String, element: AXUIElement)]
+    /// The window's own close button, when it has an enabled one (app blockers only).
+    var closeButton: AXUIElement? = nil
 }
 
 struct BlockerScreenWindow {
@@ -260,8 +262,13 @@ extension Worker {
             if let parentId = windowId(parentFrame) { info["parentWindowId"] = parentId }
             if let button = defaultButton { info["defaultButton"] = String(blockerText(button, kAXTitleAttribute).prefix(80)) }
             if let button = blockerElement(blockerRead(element, kAXCancelButtonAttribute)) { info["cancelButton"] = String(blockerText(button, kAXTitleAttribute).prefix(80)) }
+            let close = blockerElement(blockerRead(element, kAXCloseButtonAttribute)).flatMap { button in
+                blockerRead(button, kAXEnabledAttribute) as? Bool == false ? nil : button
+            }
+            if close != nil { info["closeButton"] = true }
             if let remote = remote { info["remoteService"] = ["pid": Int(remote.pid), "bundleId": remote.bundleId] }
-            result.append(ModalBlocker(info: info, element: element, parent: parent, frame: frame, parentFrame: parentFrame, scope: scope, isProtected: isProtected, buttons: summary.buttons))
+            result.append(ModalBlocker(info: info, element: element, parent: parent, frame: frame, parentFrame: parentFrame, scope: scope, isProtected: isProtected,
+                                       buttons: summary.buttons, closeButton: close))
         }
         for window in axWindows(pid) {
             guard Date() < deadline else { break }
@@ -408,6 +415,7 @@ extension Worker {
             var info = blocker.info
             if let targets = targets {
                 info["buttonElementIds"] = blocker.buttons.compactMap { button in targets.first { CFEqual($0.value.element, button.element) }?.key }
+                if let close = blocker.closeButton, let id = targets.first(where: { CFEqual($0.value.element, close) })?.key { info["closeButtonElementId"] = id }
             }
             return info
         }
@@ -579,8 +587,23 @@ extension Worker {
             return "\(report["kind"] as? String ?? "modal") \(title)\(buttons.isEmpty ? "" : " (buttons: \(buttons))")"
         }
         let app = runningApplication(state.pid).map(appJSON) ?? ["pid": Int(state.pid), "bundleId": state.bundle]
+        // A dialog with no way out among its buttons (Anaconda Navigator's sign-in prompt, MacArena
+        // c377a2d0: Connect to a Repository, Sign In, Sign Up; docs/features/tool-loop.md, 11u).
+        let closed = reports.filter { report in
+            report["cancelButton"] == nil && !(report["buttons"] as? [String] ?? []).contains(where: Worker.dismisses)
+        }
+        let way = closed.isEmpty ? "" : closed.contains(where: { $0["closeButton"] as? Bool == true })
+            ? " None of its buttons cancels or closes it: Escape (macos_press_key \"escape\") dismisses most dialogs, and so does its window's close button (closeButtonElementId in macos_observe includeBlockers)."
+            : " None of its buttons cancels or closes it: Escape (macos_press_key \"escape\") dismisses most dialogs."
         throw Failure(code: "blocked_by_modal",
-            message: "The target is blocked by \(names.isEmpty ? "a modal window" : names.joined(separator: "; ")). Nothing was sent. Act on the blocker's own controls (error.details.blockers, macos_blockers or macos_observe includeBlockers), or ask the user.",
+            message: "The target is blocked by \(names.isEmpty ? "a modal window" : names.joined(separator: "; ")). Nothing was sent. Act on the blocker's own controls (error.details.blockers, macos_blockers or macos_observe includeBlockers), or ask the user.\(way)",
             details: ["blockers": reports, "target": app])
+    }
+    /// A button label that cancels or closes a dialog ("Cancel", "Not Now", "Close Sheet").
+    static func dismisses(_ title: String) -> Bool {
+        let label = title.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " .…!"))
+        let words = ["cancel", "close", "not now", "skip", "later", "maybe later", "remind me later", "no thanks", "no, thanks",
+                     "dismiss", "done", "ok", "got it", "don't allow", "don’t allow", "quit", "exit", "×", "x"]
+        return words.contains { label == $0 || label.hasPrefix($0 + " ") }
     }
 }

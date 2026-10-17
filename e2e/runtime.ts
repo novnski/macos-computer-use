@@ -383,6 +383,21 @@ try {
     'let redeclared = 2; const fixed = "b"; class Shape { size() { return 2; } }\n(nodeRepl.write(JSON.stringify([redeclared, fixed, new Shape().size()])))',
   );
   assert.ok(again.text.includes('[2,"b",2]'), again.text);
+  // A return outside any function ends the cell with its value, and declarations still repeat
+  // in later cells of the same session (round 2: "Illegal return statement").
+  const returned = await run("return 1");
+  assert.equal(
+    returned.text,
+    "1",
+    "a top-level return gives the cell its value",
+  );
+  assert.notEqual(returned.result.isError, true, returned.text);
+  const early = await run(
+    "const r = 1; if (r === 1) { return 'first ' + r }\nreturn 'second'",
+  );
+  assert.equal(early.text, "'first 1'", early.text);
+  const redeclared2 = await run("const r = 2; nodeRepl.write(String(r))");
+  assert.equal(redeclared2.text, "2", redeclared2.text);
   const untouched = await run(
     'const quoted = "let x = 1; const y"; { let inner = 1; } nodeRepl.write(quoted + "|" + typeof inner)',
   );

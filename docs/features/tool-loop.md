@@ -64,6 +64,18 @@ c. **A failed cell returned the 11.8 KB API guide** (about 3,000 tokens) next to
    successful cell that calls an entry point (`cua.getApp`, `cua.getState`), where it normally
    comes. Failure mode: attached to any later cell, it landed in front of that cell's own output
    (the gateway suite parses a cell's JSON).
+d. **A top-level `return` failed** (round 2, macOSWorld 505021cd: `return await cua.runScript(…)`
+   answered "SyntaxError: Illegal return statement"). Node's REPL never allowed it, and b.'s
+   rewrite made it the cell's first error. A `return` outside any function now ends the cell
+   and gives it its value: the cell runs as `var __cellValue; __cell: { … } __cellValue`, and
+   `return x` becomes `{ __cellValue = (x); break __cell; }`, which keeps `var` bindings in the
+   shared scope (a wrapper function would not). Risks: rewriting a `return` inside a function,
+   arrow, method or class body; cutting the returned expression short (a line ending inside
+   it, a continuation on the next line) or running on into the next statement; `return` on its
+   own line before a value (ASI makes that `undefined`); `return` inside `if`/`for`/`switch`/
+   `try` blocks. The scanner tracks what opened each bracket (a function body or a plain block)
+   and ends the expression at `;`, at the closing brace of its block, or at a line end the next
+   line does not continue.
 
 ### 3. `macos_screenshot` with only `app`
 
@@ -290,6 +302,31 @@ r. **Unattended runs could not script apps** (round 2, Finder 1020ae86): a scrip
 s. **A request that names no app went to the wrong app** (75ae61f4 set VS Code's indentation
    while Script Editor was in front; 86b5d27f wrote the AppleScript only in the reply). The skill
    now says the app in front is the context, and results go into the app, not only the reply.
+t. **Qt apps ignored element clicks without a word** (round 2, Anaconda Navigator c377a2d0:
+   two AXPress clicks on its tabs answered `no_visible_change`, the same point clicked with the
+   pointer worked; the app was in front, so o.'s hint never applied). A worker that cannot
+   tell Qt from AppKit gives no reason to try another route. Qt is now recognized from the
+   app's own frameworks (`Contents/Frameworks/QtCore.framework`) or, for apps that load Qt from
+   elsewhere (conda's python maps `lib/libQt5Core.5.dylib`), from the files the process maps
+   (`proc_pidinfo` `PROC_PIDREGIONPATHINFO`, same-user processes, no permission; bounded to
+   50 ms, remembered for the process, an app found not to be Qt checked again after 2 s). A
+   no-effect AXPress in a Qt app names a coordinate click at the element's center (x, y); a
+   no-effect pointer or key action says Qt reports few changes (a list's selection) and asks
+   for a screenshot before a retry. Nothing is retried by the worker. Risks: scanning on every
+   no-effect result (the speed gate); a stale answer after a pid is reused (the key includes
+   the launch time); naming a point that is covered (the click is checked as any other).
+u. **A dialog with no Cancel left the agent guessing** (round 2, Anaconda Navigator's sign-in
+   prompt: Connect to a Repository, Sign In, Sign Up). `blocked_by_modal` now adds, when no
+   blocking dialog has an AX cancel button or a button that cancels or closes it (Cancel,
+   Close, Not Now, Skip, Later, No Thanks, Dismiss, Done, OK…), that Escape dismisses most
+   dialogs, and that the window's close button does when it has an enabled one. App blockers
+   report `closeButton: true`, and with an observation `closeButtonElementId`.
+v. **Two refusals did not name the field** (round 2, d2b53cf2). `macos_wait`'s
+   `{kind: "app", event: "launched"}` without `bundleId` (the schema allows it) now says
+   `conditions[0].bundleId is required with event launched`, with an example; the other
+   condition refusals name their field too (`conditions[i].kind`, `.match`, `pass app`).
+   `macos_start_app`'s `open` called a `file://` URL relative; it now opens `file://` URLs as
+   their paths, and refuses other URLs and relative paths as `open[i]`.
 
 
 ## Behavior
@@ -322,6 +359,13 @@ own `finalCapture` rule), `cua` actions (`successor: false`; each observes first
 command per connection) and actions while a workflow recording runs (its steps need the
 observation they were decided on).
 
+A result whose effect is `no_visible_change` or `unknown` (click, key, scroll, secondary
+action, typing) may end its `message` with hints (native/PhaseTimings.swift `noEffectHint`,
+native/QtApps.swift): in a Qt app, an AXPress names a coordinate click at the element's center
+("… retry once with a coordinate click at the element's center (x 412, y 230)."), and pointer
+or key input asks for a screenshot first; in the background, with a policy that allows the
+foreground, `delivery: "foreground"` and `macos_activate_app` (section 11o).
+
 `macos_screenshot` gets no new ID field (its text counts toward the perf gate's screenshot
 tokens, which may not grow); its existing `captureId` works as an observation for one action
 (section 10), and `macos_observe {includeScreenshot: true}` returns the image and an ID in one
@@ -332,6 +376,9 @@ call.
 - Each cell is rewritten before evaluation: top-level `let`/`const` become `var`, top-level
   `class X …{}` becomes `var X = class X …{};`. Nothing inside strings, templates, comments,
   regular expressions, blocks, functions or `for (…)` heads changes.
+- A `return` outside every function (also inside top-level `if`, `for`, `switch` or `try`
+  blocks) ends the cell with that value, as in a function body; `return` alone returns
+  `undefined`. Returns in functions, arrows, methods and class bodies are left alone.
 - A failed capture no longer blocks element or key actions. Coordinate input from the earlier
   image is still refused ("Get a fresh screenshot before coordinate input, or target an element
   index").
@@ -459,6 +506,10 @@ are run centrally by the orchestrating session; the checks added for each item:
 | 11n | `bun e2e/perception.ts` | the core profile publishes exactly its declared tools (now with `macos_activate_app`); `bun run check` keeps the budget |
 | 11p | `bun e2e/coherence.ts` | while the fixture animates, `macos_observe {includeScreenshot: true}` answers with `screenshotSkipped.code` `observation_changed` and no image (it used to fail) |
 | 11q | `bun e2e/coherence.ts` | a status label changing 100 times a second: the paired read returns one image with `coherence.mode` `validated_layout` and the label in `coherence.volatile`; with the window title changing too, the read still refuses (tree alone) |
+| 2d | `bun e2e/runtime.ts` | `return 1` answers `1`; a cell declaring `const r = 1` that returns early from an `if` answers `'first 1'`; the next cell declares `const r = 2` again |
+| 11t | `bun e2e/batch.ts` | "a Qt app's no-effect click names the next route" (last case): after the fixture maps a file at `…/QtCore.framework/Versions/5/QtCore`, an AXPress on No-op names a point within 1 pt of its center; a coordinate click there presses No-op once and asks for a screenshot |
+| 11u | `bun e2e/blockers.ts` | the AX-modal stand-in (now closable, only "Flagged Done"): the report has `closeButton` and `closeButtonElementId`, the refusal names `macos_press_key "escape"` and `closeButtonElementId`; the alert (with Cancel) gets no Escape line |
+| 11v | `bun e2e/waits.ts`, `bun e2e/coherence.ts` | `launched` without `bundleId` names `conditions[0].bundleId`, an element wait without app says `pass app`; `open` with the document's `file://` URL opens it, `https:` and a relative path are refused as `open[1]` |
 | 11r | `bun e2e/permissions.ts` | `macos_permissions.automationPrompt` is `never` unset and `allow` after `defaults write <test worker ID> AutomationPrompt allow` (removed again; no script runs, nothing prompts) |
 
 ### Not verified here

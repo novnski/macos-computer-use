@@ -197,14 +197,23 @@ final class Worker {
             .map { url in realpath(url.path, nil).map { pointer in defer { free(pointer) }; return URL(fileURLWithPath: String(cString: pointer)) } ?? url }
             .filter { seen.insert($0.path).inserted }
     }
-    /// `macos_start_app`'s `open`: existing files or folders, absolute or `~` paths (1-20).
+    /// `macos_start_app`'s `open`: existing files or folders, absolute or `~` paths or `file://`
+    /// URLs (1-20). Refusals name the entry (round 2, d2b53cf2 sent a `file://` URL).
     func documentURLs(_ raw: Any?) throws -> [URL] {
         guard let raw = raw, !(raw is NSNull) else { return [] }
-        guard let paths = raw as? [String], (1...20).contains(paths.count) else { try fail("invalid_input", "open lists 1 to 20 file paths") }
-        return try paths.map { path in
-            let expanded = (path as NSString).expandingTildeInPath
-            guard expanded.hasPrefix("/") else { try fail("invalid_input", "open needs absolute or ~ paths; \(path) is relative. Nothing was opened.") }
-            guard FileManager.default.fileExists(atPath: expanded) else { try fail("file_not_found", "No file at \(expanded). Nothing was opened.") }
+        guard let paths = raw as? [String], (1...20).contains(paths.count) else { try fail("invalid_input", "open must list 1 to 20 file paths") }
+        return try paths.enumerated().map { index, path in
+            var expanded = (path as NSString).expandingTildeInPath
+            if let url = URL(string: path), let scheme = url.scheme?.lowercased(), scheme.count > 1 {
+                guard url.isFileURL else {
+                    try fail("invalid_input", "open[\(index)] is a \(scheme): URL; open takes files (absolute or ~ paths, or file:// URLs). To load a web page, type it into the browser's address bar. Nothing was opened.")
+                }
+                expanded = url.path
+            }
+            guard expanded.hasPrefix("/") else {
+                try fail("invalid_input", "open[\(index)] is a relative path (\(path)); open takes absolute or ~ paths, or file:// URLs. Nothing was opened.")
+            }
+            guard FileManager.default.fileExists(atPath: expanded) else { try fail("file_not_found", "open[\(index)]: no file at \(expanded). Nothing was opened.") }
             return URL(fileURLWithPath: expanded)
         }
     }

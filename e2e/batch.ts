@@ -1906,6 +1906,60 @@ try {
     },
   );
 
+  // Last: the worker remembers a Qt app for the life of its process.
+  await run("a Qt app's no-effect click names the next route", async () => {
+    await reset();
+    const versions = resolve(dir, "QtCore.framework/Versions/5");
+    await mkdir(versions, { recursive: true });
+    await writeFile(resolve(versions, "QtCore"), new Uint8Array(4096));
+    const mapped = Date.now();
+    await command("qt_stand_in", resolve(versions, "QtCore"));
+    await eventually(
+      readState,
+      (value) => events(value, "qt_stand_in", mapped).length > 0,
+      "Qt stand-in mapped",
+    );
+    // An app found not to be Qt is checked again after 2 s (the No-op clicks above).
+    await Bun.sleep(2100);
+    let observation = await observe();
+    const noop = element(observation, "AXButton", "No-op");
+    const point = center(noop);
+    const pressed = await call("macos_click", {
+      observationId: observation.observationId,
+      elementId: noop.elementId,
+    });
+    ok(pressed, "AXPress on No-op");
+    assert.equal(pressed.data.effect.kind, "no_visible_change");
+    assert.match(pressed.data.message, /is a Qt app/, pressed.data.message);
+    const named = pressed.data.message.match(/x (-?\d+), y (-?\d+)\)/);
+    assert.ok(named, pressed.data.message);
+    assert.ok(
+      Math.abs(Number(named[1]) - point.x) <= 1 &&
+        Math.abs(Number(named[2]) - point.y) <= 1,
+      `${named[0]} versus ${JSON.stringify(point)}`,
+    );
+    // The named point reaches the control; pointer input that changed nothing asks for a look.
+    const before = Date.now();
+    observation = await observe();
+    const clicked = await call("macos_click", {
+      observationId: observation.observationId,
+      x: Number(named[1]),
+      y: Number(named[2]),
+    });
+    ok(clicked, "coordinate click at the named point");
+    assert.match(
+      clicked.data.message,
+      /look at a screenshot/,
+      clicked.data.message,
+    );
+    await eventually(
+      readState,
+      (value) => events(value, "noop", before).length === 1,
+      "the coordinate click pressed No-op once",
+    );
+    return { pressed: pressed.data.message, clicked: clicked.data.message };
+  });
+
   // A test app taking the foreground fails; the user switching apps is only reported.
   cases.push({
     name: "user focus kept",

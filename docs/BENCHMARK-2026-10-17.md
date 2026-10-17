@@ -169,6 +169,15 @@ T16. **Round 2, batch 01** (same branch): an operator default `AutomationPrompt 
     like Xcode that never stop updating status text (11q); the skill says a request that names
     no app means the app in front, with the result in the app (11s).
 
+T17. **Round 2, batch 02** (same branch): a top-level `return` in a `js` cell works again and
+    gives the cell its value, with declarations still repeatable (505021cd's "Illegal return
+    statement", a regression from T13's rewrite; 2d); a no-effect AXPress in a Qt app names a
+    coordinate click at the element's center, and Qt pointer input asks for a screenshot
+    (Anaconda Navigator c377a2d0, cf866135; 11t); `blocked_by_modal` names Escape and the close
+    button when no button dismisses the dialog (Anaconda's sign-in prompt; 11u); the `macos_wait`
+    and `macos_start_app` refusals name their field, and `open` takes `file://` URLs (d2b53cf2;
+    11v). The VS Code step cost (e889968b) needed no change.
+
 ### Eval runner (`eval/`)
 
 9. **Readiness checks called a tool the default profile hides** (`macos_permissions`). Fixed in

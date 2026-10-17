@@ -411,7 +411,7 @@ for (const [name, method, description] of [
                 .max(20)
                 .optional()
                 .describe(
-                  "Files or folders to open in the app, as from Finder (absolute or ~ paths); nothing is activated.",
+                  "Files or folders to open in the app, as from Finder (absolute or ~ paths, or file:// URLs); nothing is activated.",
                 ),
               onAgentDesk,
               placement: startPlacement,

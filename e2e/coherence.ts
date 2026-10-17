@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { socketPath } from "./socket-dir.js";
@@ -283,6 +284,26 @@ try {
     { app: fixtureApp, open: [resolve(dir, "missing.txt")] },
     "file_not_found",
   );
+  // A file:// URL opens like its path; other URLs and relative paths are refused by entry.
+  const byURL = await call("macos_start_app", {
+    app: fixtureApp,
+    open: [pathToFileURL(document).href],
+  });
+  assert.deepEqual(byURL.data.opened, [document]);
+  for (const [entry, pattern] of [
+    ["https://example.com/", /open\[1\] is a https: URL/],
+    ["notes/relative.txt", /open\[1\] is a relative path/],
+  ] as const) {
+    const refused = await call(
+      "macos_start_app",
+      { app: fixtureApp, open: [document, entry] },
+      "invalid_input",
+    );
+    const text = (
+      refused.result.structuredContent as { error?: { message?: string } }
+    )?.error?.message;
+    assert.match(String(text), pattern);
+  }
   let state = (await call("macos_observe", { app })).data as unknown as State;
   const field = state.elements.find(
     (element) => element.description === "Fixture text",
