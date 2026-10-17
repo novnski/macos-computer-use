@@ -58,7 +58,14 @@ never a silent success.
 17. `visualSettle` requires at least one rendered frame. A minimized/hidden window
     whose stream reports only blank/suspended frames never settles (timeout with
     that detail) and a stream that delivers nothing within 3 s fails
-    `visual_settle_unavailable`.
+    `visual_settle_unavailable`. While another app's window overlaps the
+    target, the window server composites only what is visible, and the stream
+    can repeat the window's last pixels until something visible on screen
+    changes (macOS 27: a background window under the user's browser settled
+    2 s into a 2 s animation on an otherwise still screen). Then an on-demand
+    capture every 100 ms renders the window itself and its pixels are compared
+    too (`overlapped`, `captures`, `captureChanges` in the detail); a fully
+    visible window takes no captures.
 18. `notResponding` is a single AX request exceeding `thresholdMs` while the
     process is alive. A terminated process is `terminated`, not unresponsive.
     No final observation is taken of an unresponsive app.
@@ -207,7 +214,8 @@ defaults to a 30 s timeout: pass a larger `timeout_ms` for long waits.
   sheet, created/destroyed, value, title, layout, row count, selected children)
   plus destruction notifications on windows a `closed` condition watches,
   delivered on the main run loop in common modes; `NSWorkspace` launch/terminate
-  notifications; one `SCStream` for `visualSettle`; `DispatchSource` vnode
+  notifications; one `SCStream` for `visualSettle` (plus a quarter-resolution
+  capture every 100 ms while another window overlaps the target); `DispatchSource` vnode
   watchers on the file and its parent directory. Frames wake the waiter only on start and rendering transitions:
   the settle deadline is computed.
 - Safety net: re-evaluation every `recheckMs`; the unresponsive probe runs every

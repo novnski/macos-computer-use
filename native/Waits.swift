@@ -437,7 +437,8 @@ fileprivate final class Condition {
 
 // MARK: - Event sources
 
-/// Frame-status listener for visual settle. Pixels are never read; status and dirty rects only.
+/// Frame listener for visual settle: frame status, dirty rects and in-memory pixel hashes (never
+/// stored), plus on-demand captures while another window overlaps the target.
 fileprivate final class SettleStream: NSObject, SCStreamOutput, SCStreamDelegate {
     struct State {
         var frames = 0, changes = 0, idles = 0, others = 0
@@ -447,12 +448,25 @@ fileprivate final class SettleStream: NSObject, SCStreamOutput, SCStreamDelegate
         var lastChangeAt: Date?
         var lastStatus = "none"
         var stopError: String?
+        /// Another app's window overlaps the target; on-demand captures taken meanwhile and how many changed.
+        var overlapped = false, captures = 0, captureChanges = 0
     }
     private let lock = NSLock()
     private var current = State()
     private var stream: SCStream?
     private var abandoned = false
     private var lastHash: UInt64?
+    // The window server composites only what is visible. While other windows overlap the target,
+    // ScreenCaptureKit's stream can repeat the window's last pixels until something visible on
+    // screen changes: on macOS 27 the waits suite's background fixture, under the user's browser,
+    // settled 2 s into a 2 s animation once nothing else on screen animated (d31278d removed the
+    // worker's menu-bar pulse, which had kept the compositor busy). While the target is
+    // overlapped, an on-demand capture every 100 ms renders the window itself and its pixels are
+    // compared too; a fully visible window never pays for it.
+    private var captureWindow: SCWindow?
+    private var sampler: DispatchSourceTimer?
+    private var capturing = false
+    private var lastCaptureHash: UInt64?
     private weak var waiter: Waiter?
     let windowId: Int
     private(set) var startedAt = Date()
@@ -484,7 +498,8 @@ fileprivate final class SettleStream: NSObject, SCStreamOutput, SCStreamDelegate
                 try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
                 try await stream.startCapture()
                 Waits.adjust("screenStreams", 1)
-                if !self.adopt(stream) { try? await stream.stopCapture(); Waits.adjust("screenStreams", -1) }
+                if !self.adopt(stream, window: window) { try? await stream.stopCapture(); Waits.adjust("screenStreams", -1) }
+                else { self.startSampler(queue: queue) }
                 box.set(.success(stream))
             } catch { box.set(.failure(error)) }
             done.signal()
@@ -502,15 +517,93 @@ fileprivate final class SettleStream: NSObject, SCStreamOutput, SCStreamDelegate
         }
     }
     /// Keeps a stream that started in time; one that started after the caller gave up is stopped.
-    private func adopt(_ started: SCStream) -> Bool {
+    private func adopt(_ started: SCStream, window: SCWindow) -> Bool {
         lock.lock(); defer { lock.unlock() }
         if abandoned { return false }
-        stream = started; startedAt = Date()
+        stream = started; captureWindow = window; startedAt = Date()
         return true
+    }
+    private func startSampler(queue: DispatchQueue) {
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now(), repeating: 0.1, leeway: .milliseconds(20))
+        timer.setEventHandler { [weak self] in self?.sample() }
+        lock.lock()
+        if abandoned { lock.unlock(); return }
+        sampler = timer
+        lock.unlock()
+        timer.resume()
+    }
+    /// One tick: window metadata decides whether the target is overlapped; only then is it captured.
+    private func sample() {
+        lock.lock()
+        guard !abandoned, !capturing, let window = captureWindow else { lock.unlock(); return }
+        lock.unlock()
+        let overlapped = SettleStream.overlapped(windowId)
+        lock.lock()
+        current.overlapped = overlapped
+        capturing = overlapped
+        lock.unlock()
+        guard overlapped else { return }
+        Task.detached { [weak self] in
+            let filter = SCContentFilter(desktopIndependentWindow: window)
+            let configuration = SCStreamConfiguration()
+            let scale = CGFloat(filter.pointPixelScale) / 4
+            configuration.width = max(2, Int(window.frame.width * scale))
+            configuration.height = max(2, Int(window.frame.height * scale))
+            configuration.showsCursor = false
+            configuration.capturesAudio = false
+            configuration.ignoreShadowsSingleWindow = true
+            let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+            self?.record(capture: image)
+        }
+    }
+    private func record(capture image: CGImage?) {
+        let hash = image.flatMap(SettleStream.hash(image:))
+        let now = Date()
+        lock.lock()
+        capturing = false
+        var first = false
+        if let hash = hash, !abandoned {
+            current.captures += 1
+            if let previous = lastCaptureHash, previous != hash { current.changes += 1; current.captureChanges += 1; current.lastChangeAt = now }
+            lastCaptureHash = hash
+            if current.firstFrameAt == nil { current.firstFrameAt = now; current.lastChangeAt = now; first = true }
+            if current.lastStatus == "none" { current.lastStatus = "complete" }
+        }
+        lock.unlock()
+        if first { waiter?.notify("frame") }
+    }
+    /// Whether an on-screen window of another process overlaps the target (window metadata only).
+    /// The worker's own cursor and shadow are translucent and ignored.
+    static func overlapped(_ windowId: Int) -> Bool {
+        func bounds(_ row: [String: Any]) -> CGRect? { (row[kCGWindowBounds as String] as? [String: Any]).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) } }
+        guard let target = (CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(windowId)) as? [[String: Any]])?.first,
+              let frame = bounds(target) else { return false }
+        let above = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow, .excludeDesktopElements], CGWindowID(windowId)) as? [[String: Any]] ?? []
+        let own = Int(getpid()), owner = target[kCGWindowOwnerPID as String] as? Int
+        return above.contains { row in
+            let pid = row[kCGWindowOwnerPID as String] as? Int
+            guard pid != own, pid != owner, (row[kCGWindowAlpha as String] as? Double ?? 1) > 0.01, let rect = bounds(row) else { return false }
+            return rect.intersects(frame)
+        }
+    }
+    /// FNV-1a over a capture drawn into a small BGRA bitmap (quarter resolution, in memory, never stored).
+    static func hash(image: CGImage) -> UInt64? {
+        let width = image.width, height = image.height
+        guard width > 0, height > 0,
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let base = context.data else { return nil }
+        let words = base.assumingMemoryBound(to: UInt64.self)
+        var value: UInt64 = 0xcbf29ce484222325
+        for index in 0..<(width * height * 4 / 8) { value = (value ^ words[index]) &* 0x100000001b3 }
+        return value
     }
     /// Stops and waits (bounded) for ScreenCaptureKit to confirm, so live counts are accurate.
     func stop() {
-        lock.lock(); let stream = self.stream; self.stream = nil; abandoned = true; lock.unlock()
+        lock.lock(); let stream = self.stream; self.stream = nil; abandoned = true; let sampler = self.sampler; self.sampler = nil; lock.unlock()
+        sampler?.cancel()
         guard let stream = stream else { return }
         let done = DispatchSemaphore(value: 0)
         Task.detached { try? await stream.stopCapture(); Waits.adjust("screenStreams", -1); done.signal() }
@@ -805,7 +898,7 @@ final class Waiter {
     private func timeoutFailure(started: Date) -> Failure {
         let summary = conditions.map { condition -> String in
             var text = "[\(condition.index)] \(condition.kind)\(condition.state.isEmpty ? "" : " \(condition.state)"): \(condition.holds ? "held" : "not met")"
-            let keys = ["note", "matches", "frames", "changeFrames", "idleFrames", "unchangedCompleteFrames", "otherFrames", "lastStatus", "quietForMs", "exists", "stableForMs", "axError", "probeMs"]
+            let keys = ["note", "matches", "frames", "changeFrames", "idleFrames", "unchangedCompleteFrames", "otherFrames", "overlapped", "captures", "captureChanges", "lastStatus", "quietForMs", "exists", "stableForMs", "axError", "probeMs"]
             let facts = keys.compactMap { key in condition.detail[key].map { "\(key)=\($0)" } }
             if !facts.isEmpty { text += " (\(facts.joined(separator: ", ")))" }
             return text
@@ -1123,6 +1216,7 @@ final class Waiter {
         let state = stream.state
         var detail: [String: Any] = ["windowId": stream.windowId, "frames": state.frames, "changeFrames": state.changes,
             "idleFrames": state.idles, "otherFrames": state.others, "unchangedCompleteFrames": state.unchangedCompletes,
+            "overlapped": state.overlapped, "captures": state.captures, "captureChanges": state.captureChanges,
             "dirtyRects": ["missing": state.dirtyNil, "empty": state.dirtyEmpty, "nonEmpty": state.dirtyNonEmpty],
             "lastStatus": state.lastStatus, "quietMs": Int(condition.quiet * 1000)]
         if let error = state.stopError { throw Failure(code: "visual_settle_unavailable", message: "The settle stream stopped: \(error)") }
