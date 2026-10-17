@@ -604,7 +604,12 @@ export class UtmProvider implements Provider {
     waitForGrant = false,
   ): Promise<void> {
     const vms = await this.listVms();
-    if (!vms.some((vm) => vm.name === source))
+    // With vmDir the source is read as a file and need not be registered in UTM.
+    if (
+      this.options.vmDir
+        ? !existsSync(this.bundle(source))
+        : !vms.some((vm) => vm.name === source)
+    )
       throw new Error(`UTM VM ${source} not found`);
     if (vms.some((vm) => vm.name === this.options.base))
       throw new Error(
