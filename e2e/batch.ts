@@ -1243,6 +1243,31 @@ try {
     },
   );
 
+  // An AXPress the app answers late (-25204) is reported with its effect, not refused.
+  await run("an AX press the app answers late is reported", async () => {
+    await reset();
+    const startedAt = Date.now();
+    const observation = await observe();
+    const slow = await call("macos_click", {
+      observationId: observation.observationId,
+      elementId: element(observation, "AXButton", "Slow press").elementId,
+    });
+    ok(slow, "late press");
+    assert.match(String(slow.data.message), /-25204/);
+    assert.equal(
+      slow.data.observationId,
+      undefined,
+      "no ID after a late press",
+    );
+    await eventually(
+      readState,
+      (value) => events(value, "slow_pressed", startedAt).length === 1,
+      "the late press landed once",
+      15000,
+    );
+    return { result: slow.data };
+  });
+
   await run("expectations: met, unmet and timeout", async () => {
     await reset();
     const start = await readState();

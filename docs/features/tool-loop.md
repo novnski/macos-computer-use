@@ -227,6 +227,21 @@ h. **The screenshot toolbar was reported as a permission prompt** (1ea85063, Qui
    refusal says it is the toolbar and to ask the user to choose an option or press Escape.
    Consent prompts and the sharing picker keep `system_permission` when their text asks for
    access. Not E2E-checked: it needs the real toolbar on screen.
+i. **Line breaks lost a rich editor's paragraph styles** (macOSWorld 12c3de99, a1b99040: a new
+   note's first line was not Notes' Title, so the grader found no `<h1>`). Both routes sent the
+   break as text: Accessibility insertion, and the keys route's Unicode key strings. In an AppKit
+   text area, text with line breaks is now typed like a person types it: each line as key events,
+   each break as the Return key (route `keys_lines`), unless `disableSubstitutions` asks for
+   Accessibility insertion. One-line fields keep the trailing-newline rule (d). Not verified in
+   Notes: this Mac's Notes holds the user's notes; the orchestrator reproduces it in a guest.
+j. **AXPress answered -25204 although it worked** (4 macOSWorld episodes, `accessibility_error`).
+   The effect check reads the target with a 0.5 s timeout, and Accessibility keeps the timeout on
+   the element reference, so a press the app took longer to handle (a dialog opening) timed out.
+   The action now gets 3 s. A press still unanswered then is reported as dispatched with its
+   effect and "may or may not have happened" (`lateAction`), without a next observation; batch
+   steps still stop on it.
+k. **The `js` coordinate refusals named no call.** They now say to take a fresh screenshot with
+   `await app.getScreenshot()`, or to target an element index.
 
 ## Behavior
 
@@ -388,6 +403,8 @@ are run centrally by the orchestrating session; the checks added for each item:
 | 10 | `bun e2e/coherence.ts` | a click at the Increment button's pixel position in a half-scale screenshot, with its captureId: dispatched without a next ID, the fixture counts it; the same captureId again is stale; pixels outside the image are `outside_app_window`; a batch with a captureId is `invalid_batch` and nothing more is clicked |
 | 11 | `bun e2e/coherence.ts`, `bun e2e/batch.ts` | Safari listed once; observing it while it is not running says it is installed and names `macos_start_app` (coherence); `macos_type_text "Grace Hopper\n"` submits the field once with the text and reports `submitted: "return"` (batch, case "a trailing newline in a one-line field presses Return") |
 | 11f | `bun e2e/coherence.ts` | `macos_start_app {app: <fixture>, open: [file]}` answers `opened`, the running fixture receives the file and stays in the background; a missing file is `file_not_found` |
+| 11i | `bun e2e/run.ts` | `macos_type_text "Line one\nLine two"` into the fixture's rich text view in the background: the view holds both lines and received the Return key (keyDown 36) |
+| 11j | `bun e2e/batch.ts` | "Slow press" blocks the fixture for 7 s: `macos_click` answers ok with the -25204 message and no next ID, and the press lands once |
 
 ### Not verified here
 

@@ -578,7 +578,7 @@ export class NativeApp {
       (args.relativePoint || args.relativeTo || args.relativePoints)
     )
       throw new Error(
-        "The previous screenshot was invalidated (a later capture failed, or the window changed). Get a fresh screenshot before coordinate input, or target an element index.",
+        "The previous screenshot was invalidated (a later capture failed, or the window changed). Take a fresh screenshot with await app.getScreenshot() before coordinate input, or target an element index; key and element actions need no screenshot.",
       );
     const before = this.observed;
     const current = await this.observe(false);
@@ -591,7 +591,7 @@ export class NativeApp {
         : current.windows[0];
       if (!window)
         throw new Error(
-          "Screenshot window is no longer available; get a fresh screenshot.",
+          "Screenshot window is no longer available; take a fresh screenshot with await app.getScreenshot().",
         );
       if (
         this.imageSpace &&
@@ -599,14 +599,14 @@ export class NativeApp {
           Math.abs(window.bounds.Height - this.imageSpace.windowHeight) > 1)
       )
         throw new Error(
-          "Window resized; get a fresh screenshot before coordinate input.",
+          "Window resized; take a fresh screenshot with await app.getScreenshot() before coordinate input.",
         );
       if (
         this.imageSpace &&
         this.imageSpace.stateSignature !== this.stateSignature(current)
       )
         throw new Error(
-          "The app state changed since the screenshot. Get a fresh screenshot before coordinate input.",
+          "The app state changed since the screenshot. Take a fresh screenshot with await app.getScreenshot() before coordinate input, or target an element index.",
         );
       const sx = this.imageSpace
         ? this.imageSpace.width / window.bounds.Width

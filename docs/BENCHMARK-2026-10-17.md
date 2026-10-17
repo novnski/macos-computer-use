@@ -141,6 +141,13 @@ T12. **macOSWorld batch 03** (same branch): A to D were already fixed (T9, T2, t
     `system_capture_toolbar` instead of a permission prompt, still never operated (section 11g,
     11h).
 
+T13. **macOSWorld batches 04 and 05** (same branch): B, G, H and I were already fixed (re-declarable
+    cells; the js capture block is gone and its coordinate refusal names `app.getScreenshot()`;
+    `delivery: "foreground"` runs as a lease; `shortcut_disabled` names that route). New: line
+    breaks into AppKit text areas are typed with the Return key (Notes Title, E, section 11i;
+    to confirm in a guest), and AXPress no longer times out after the effect check's 0.5 s (F,
+    section 11j).
+
 ### Eval runner (`eval/`)
 
 9. **Readiness checks called a tool the default profile hides** (`macos_permissions`). Fixed in

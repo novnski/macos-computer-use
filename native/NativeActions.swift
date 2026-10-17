@@ -179,7 +179,8 @@ extension Worker {
         var typing: [String: Any] = ["mode": mode]
         switch route {
         case "keys":
-            try sendText(text, pid: state.pid); used = "keys"
+            if typesLines(text, into: element, pid: state.pid) { try typeLines(text, pid: state.pid); used = "keys_lines" }
+            else { try sendText(text, pid: state.pid); used = "keys" }
         case "value":
             guard try setValueAtSelection(text, element) else {
                 try fail("value_route_unavailable", "The focused element has no settable string value. Nothing was typed; use textRoute auto.")
@@ -193,7 +194,10 @@ extension Worker {
         default:
             // Accessibility insertion is not subject to typing substitutions (measured), so it is
             // also preferred in front when substitutions must not apply or content is replaced.
-            if !foreground || protect || mode == "replace", try confirmedInsert(text, element, typing: &typing) { used = "accessibility" }
+            // Line breaks into an AppKit text area: typed lines and Return (typesLines), unless
+            // substitutions must not apply.
+            if !protect, typesLines(text, into: element, pid: state.pid) { try typeLines(text, pid: state.pid); used = "keys_lines" }
+            else if !foreground || protect || mode == "replace", try confirmedInsert(text, element, typing: &typing) { used = "accessibility" }
             else { try sendText(text, pid: state.pid); used = "keys" }
         }
         typing["route"] = used
@@ -206,8 +210,9 @@ extension Worker {
             }
             // Keys are handled asynchronously and substitutions land while the app processes them:
             // wait until the field stops changing (300 ms after keys, 100 ms after AX; at most 3 s).
-            try hold(used == "keys" ? 300 : 80)
-            let quiet: TimeInterval = used == "keys" ? 0.3 : 0.1
+            let typed = used == "keys" || used == "keys_lines"
+            try hold(typed ? 300 : 80)
+            let quiet: TimeInterval = typed ? 0.3 : 0.1
             var last = stringValue(element)
             var stableSince = Date()
             let deadline = Date().addingTimeInterval(3)

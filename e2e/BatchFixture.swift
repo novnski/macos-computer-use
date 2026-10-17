@@ -132,7 +132,8 @@ final class BatchFixture: NSObject, NSApplicationDelegate {
                                           button("Open now", "batch.open-now", #selector(openNow))])
         let layout = NSStackView(views: [button("Shift target", "batch.shift", #selector(shift)),
                                          button("Remove target", "batch.remove", #selector(removeTarget)),
-                                         button("Grow window", "batch.grow", #selector(grow))])
+                                         button("Grow window", "batch.grow", #selector(grow)),
+                                         button("Slow press", "batch.slow", #selector(slowPress))])
         for view in [count, buttons, name, layout, swatchRow, slider, canvas, scroll] as [NSView] { stack.addArrangedSubview(view) }
         window.contentView = stack
         window.makeKeyAndOrderFront(nil)
@@ -183,6 +184,9 @@ final class BatchFixture: NSObject, NSApplicationDelegate {
         panel = other
         record("panel_opened", ["now": true])
     }
+    /// Busy for 7 s inside the press, longer than an AX request waits: AXPress answers -25204
+    /// although the press happens (docs/features/tool-loop.md, section 11j).
+    @objc func slowPress() { Thread.sleep(forTimeInterval: 7); record("slow_pressed") }
     @objc func closePanel() { panel?.close(); panel = nil; record("panel_closed") }
     @objc func shift() { spacerWidth.constant = spacerWidth.constant == 4 ? 84 : 4; window.layoutIfNeeded(); record("shifted", ["spacer": Double(spacerWidth.constant)]) }
     @objc func removeTarget() { swatch?.removeFromSuperview(); swatch = nil; record("target_removed") }

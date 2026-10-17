@@ -518,7 +518,9 @@ extension Worker {
             guard settleMs.isFinite, settleMs >= 0, settleMs <= 5000 else { try fail("invalid_input", "settleMs must be between 0 and 5000") }
             PhaseTimings.mark("validate")
             let next = wantsSuccessor(input, reference: reference)
-            if input["effect"] as? String != "full", expectation == nil { return try actWithLightEffect(input, state, successor: next) }
+            var input = input
+            if reference == nil { input["reportLateAction"] = true }
+            if input["effect"] as? String != "full", expectation == nil { return try lateActionReport(actWithLightEffect(input, state, successor: next)) }
             let operation = input["operation"] as? String ?? "act"
             try feedback.begin(app: runningApplication(state.pid)?.localizedName ?? state.bundle, operation: operation, session: sessionID, pid: state.pid)
             defer { feedback.finish() }
@@ -555,7 +557,7 @@ extension Worker {
                     if let skipped = outcome["skipped"] as? String { result["expectationSkipped"] = skipped } else { result["expectation"] = outcome }
                 }
             }
-            if next, settle.interrupted == nil {
+            if next, settle.interrupted == nil, result["lateAction"] == nil {
                 let windowsAfter = (EffectRead.copy(appElement, kAXWindowsAttribute).1 as? [AnyObject])?.compactMap { EffectRead.element($0) }
                 let opened = (windowsAfter ?? []).filter { window in !(windowsBefore ?? []).contains { CFEqual($0, window) } && !isSharingIndicator(window) }
                 let focus = EffectRead.element(EffectRead.copy(appElement, kAXFocusedUIElementAttribute).1)
@@ -565,8 +567,17 @@ extension Worker {
                 }
             }
             PhaseTimings.mark("effectAfter")
-            return result
+            return lateActionReport(result)
         }
+    }
+    /// An AX action the app answered late (-25204, see act()): dispatched, outcome shown only by the
+    /// effect, and no next observation.
+    func lateActionReport(_ result: [String: Any]) -> [String: Any] {
+        guard let late = result["lateAction"] as? [String: Any] else { return result }
+        var output = result
+        let kind = (result["effect"] as? [String: Any])?["kind"] as? String
+        output["message"] = "\(late["action"] ?? "The action") got no answer in time (-25204: the app was busy), so it may or may not have happened; the effect is what changed since. \(kind == "changed" ? "It changed, so it most likely happened; observe for the next action." : "Observe before pressing again; never replay blindly.")"
+        return output
     }
     /// Elements of notifications that announce new UI to read for the successor: sheets, windows, menus.
     func successorRoots(_ notified: [(name: String, element: AXUIElement)]) -> [AXUIElement] {
@@ -715,7 +726,8 @@ extension Worker {
             summary = "No change to the target, focus or windows (light check; effect: \"full\" compares the whole window)."
         }
         result["effect"] = ["kind": kind, "summary": summary.count > EffectNotifications.summaryLimit ? String(summary.prefix(EffectNotifications.summaryLimit - 1)) + "…" : summary]
-        if next {
+        // A late AX action (the app was busy) has an uncertain outcome: no next observation.
+        if next, result["lateAction"] == nil {
             // Focus did not move: the element that had it may still have changed (typed text).
             let refreshed = [target, focusAfter].compactMap { $0 }
             var newFocus: AXUIElement?

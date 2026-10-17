@@ -573,8 +573,24 @@ final class Worker {
     func typeText(_ text: String, pid: pid_t, foreground: Bool) throws {
         guard let element = focusedElement(pid) else { try fail("no_text_focus", "Nothing in the app has keyboard focus, so typing would only play the alert sound. Nothing was typed; click or focus a text field first.") }
         guard !secure(element) else { try fail("secure_field", "Text input into secure fields is not supported") }
+        if typesLines(text, into: element, pid: pid) { try typeLines(text, pid: pid); return }
         if !foreground, try insertText(text, into: element) { return }
         try sendText(text, pid: pid)
+    }
+    /// Line breaks into an AppKit text area are typed like a person types them: each line as key
+    /// events and each break as the Return key. Rich-text editors style paragraphs on Return (a
+    /// new note's first line is Notes' Title); a break inside inserted text or a key event's string
+    /// arrives as text instead (macOSWorld 12c3de99, a1b99040; docs/features/tool-loop.md, 11i).
+    func typesLines(_ text: String, into element: AXUIElement, pid: pid_t) -> Bool {
+        (text.contains("\n") || text.contains("\r")) && textAttribute(element, kAXRoleAttribute) == kAXTextAreaRole
+            && PointerPolicy.kind(runningApplication(pid)) == .appkit
+    }
+    func typeLines(_ text: String, pid: pid_t) throws {
+        let lines = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n").components(separatedBy: "\n")
+        for (index, line) in lines.enumerated() {
+            if index > 0 { try checkAction(); try sendKey(["return"], pid) }
+            if !line.isEmpty { try sendText(line, pid: pid) }
+        }
     }
     // findMenuItem/menuShortcut live in AXActions.swift.
     func sendText(_ text: String, pid: pid_t) throws {
@@ -956,7 +972,18 @@ final class Worker {
                     let action = operation == "click" ? kAXPressAction : try string(input, "action")
                     guard actions(element).contains(action) else { try fail("unsupported_action", "Element does not expose \(action); use an observed coordinate if appropriate") }
                     try checkAction()
-                    try axCheck(AXUIElementPerformAction(element, action as CFString), action)
+                    // The effect check reads this element with a 0.5 s timeout (Effects.swift), and the
+                    // timeout belongs to the element reference: a press the app takes longer to handle
+                    // (a dialog opening) answered -25204 although it happened. The action gets 3 s.
+                    AXUIElementSetMessagingTimeout(element, 3)
+                    let code = AXUIElementPerformAction(element, action as CFString)
+                    // -25204: the app did not answer in time (busy), so the press may still land. A
+                    // single tool waits briefly and reports what changed (Effects.swift) instead of
+                    // failing; a batch stops as before (docs/features/tool-loop.md, section 11j).
+                    if code == .cannotComplete, input["reportLateAction"] as? Bool == true {
+                        try hold(500)
+                        extraResult = ["lateAction": ["action": action, "axError": Int(code.rawValue)]]
+                    } else { try axCheck(code, action) }
                 } else {
                     let location: CGPoint
                     if input["elementId"] != nil, let rect = frame(try target(input,state)) { location = CGPoint(x:rect.midX,y:rect.midY) }
