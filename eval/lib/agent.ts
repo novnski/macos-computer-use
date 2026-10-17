@@ -488,11 +488,20 @@ export async function runEpisode(options: {
               : undefined,
           }),
         );
+        // The API accepts only text in an error result; an error that carries a screenshot (a
+        // blocker's image) goes as a normal result whose first text says it failed.
+        const withImage = blocks.some((block) => block.type !== "text");
         results.push({
           type: "tool_result",
           tool_use_id: use.id,
-          is_error: isError,
-          content: blocks,
+          is_error: isError && !withImage,
+          content:
+            isError && withImage
+              ? [
+                  { type: "text", text: "Tool error (the call failed):" },
+                  ...blocks,
+                ]
+              : blocks,
         });
       }
       messages.push({ role: "user", content: results });

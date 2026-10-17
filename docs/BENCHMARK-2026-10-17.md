@@ -340,6 +340,10 @@ T15. **The core profile could not bring an app to the front** (macOSWorld batche
     text (the model wanted pixel colours); that call alone cost about $0.65 and the episode hit
     the runner's $0.75 cap in 6 steps. Status: sent to the fixer (cap the output, offer a pixel
     colour read).
+51. **The runner sent an error result with an image, which the API rejects.** A failed call that
+    returned a blocker's screenshot was sent with `is_error: true`; the API allows only text there,
+    so the episode ended as infrastructure. Fixed: such a result goes as a normal result that
+    starts with "Tool error". Item 32 (Notes title) passed in round 2.
 
 ### Runs discarded
 
