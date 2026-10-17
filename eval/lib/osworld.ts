@@ -9,12 +9,79 @@ import { createWriteStream, existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
-import type { Guest } from "./vm.js";
+import { execLocal, type Guest } from "./vm.js";
 
+/** Both live in the checkout that runs the runner and are gitignored: `bun eval/runner.ts
+ * setup-osworld` creates them. */
+export const macarenaDir = (root: string) =>
+  resolve(root, "eval/vendor/MacArena");
 export const harnessPython = (root: string) =>
   resolve(root, "eval/.venv-osworld/bin/python");
-export const installHint =
-  "uv venv eval/.venv-osworld --python 3.11 && uv pip install --python eval/.venv-osworld -r eval/osworld/requirements.txt";
+export const installHint = "bun eval/runner.ts setup-osworld";
+/** The MacArena commit the harness, the support list and the docs were checked against. */
+export const macarenaCommit = "dcdc7d366da12641578ab90f085d69db91651c58";
+const macarenaRepository = "https://github.com/MacPaw/MacArena.git";
+
+/**
+ * One-time host setup for the OSWorld port, idempotent: MacArena at the pinned commit in
+ * eval/vendor/MacArena and the graders' venv in eval/.venv-osworld (Python 3.11 through uv, only
+ * eval/osworld/requirements.txt). Refuses to move an existing clone to another commit.
+ */
+export async function setupOsworld(root: string, log: (line: string) => void) {
+  const run = async (command: string, args: string[], timeoutMs = 600000) => {
+    const result = await execLocal(command, args, { cwd: root, timeoutMs });
+    if (result.code !== 0)
+      throw new Error(
+        `${command} ${args.join(" ")} failed: ${(result.stderr || result.stdout).slice(-1500)}`,
+      );
+    return result.stdout.trim();
+  };
+  const vendor = macarenaDir(root);
+  if (!existsSync(resolve(vendor, ".git"))) {
+    log(`cloning MacArena into ${vendor}`);
+    await run("git", ["clone", "--depth", "1", macarenaRepository, vendor]);
+  }
+  let head = await run("git", ["-C", vendor, "rev-parse", "HEAD"]);
+  if (head !== macarenaCommit) {
+    const status = await run("git", ["-C", vendor, "status", "--porcelain"]);
+    if (status)
+      throw new Error(
+        `${vendor} is at ${head} with local changes; check out ${macarenaCommit} there yourself`,
+      );
+    log(
+      `moving MacArena from ${head.slice(0, 7)} to ${macarenaCommit.slice(0, 7)}`,
+    );
+    await run("git", [
+      "-C",
+      vendor,
+      "fetch",
+      "--depth",
+      "1",
+      "origin",
+      macarenaCommit,
+    ]);
+    await run("git", ["-C", vendor, "checkout", "--detach", macarenaCommit]);
+    head = await run("git", ["-C", vendor, "rev-parse", "HEAD"]);
+  }
+  log(`MacArena ${head.slice(0, 7)}`);
+  if ((await execLocal("uv", ["--version"])).code !== 0)
+    throw new Error("uv is not installed (brew install uv)");
+  const venv = resolve(root, "eval/.venv-osworld");
+  if (!existsSync(harnessPython(root))) {
+    log(`creating ${venv}`);
+    await run("uv", ["venv", venv, "--python", "3.11", "--quiet"]);
+  }
+  log("installing eval/osworld/requirements.txt");
+  await run("uv", [
+    "pip",
+    "install",
+    "--quiet",
+    "--python",
+    venv,
+    "-r",
+    resolve(root, "eval/osworld/requirements.txt"),
+  ]);
+}
 
 /** Tasks that run through the harness but cannot pass on this image, with the reason (filled from
  * no-agent setup and grading checks; see eval/osworld/unsupported.json). */
@@ -79,7 +146,7 @@ export async function runHarness(options: {
     throw new Error(`no OSWorld-port Python environment: run ${installHint}`);
   const work = resolve(directory, "osworld");
   await mkdir(resolve(work, "tmp"), { recursive: true });
-  const macarena = resolve(root, "eval/vendor/MacArena");
+  const macarena = macarenaDir(root);
   const args = [
     "-I",
     "-B",

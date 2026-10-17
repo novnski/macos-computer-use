@@ -9,6 +9,7 @@
 //       [--suite macarena|macosworld-port|osworld-port] [--tasks id,...] [--stop-after N] [--max-steps 15]
 //       [--max-usd-episode 1] [--effort medium] [--exclude-tools a,b] [--delay-scale 1] [--keep-clones]
 //       [--no-agent done|fail]   setup and grading only: every episode ends at once (no model, no spend)
+//   bun eval/runner.ts setup-osworld               OSWorld port: MacArena clone and graders' venv (once)
 //   bun eval/runner.ts osworld-support             which OSWorld-port tasks run (host only, no VM)
 //   preflight, prepare-base and run take --vm-dir <folder> (or MCU_EVAL_VM_DIR): sources, bases and
 //       episode clones live there as APFS file clones, such as on an external SSD.
@@ -44,7 +45,10 @@ import {
 import {
   harnessPython,
   installHint,
+  macarenaCommit,
+  macarenaDir,
   runHarness,
+  setupOsworld,
   unsupportedTasks,
 } from "./lib/osworld.js";
 import { loadMacArena, type Task } from "./lib/tasks.js";
@@ -399,8 +403,16 @@ if (command === "keygen") {
     throw new Error(
       "--suite is macarena, macosworld-port or osworld-port (one run per image)",
     );
-  if (suite === "osworld-port" && !existsSync(harnessPython(root)))
-    throw new Error(`no OSWorld-port Python environment: run ${installHint}`);
+  if (suite === "osworld-port") {
+    if (!existsSync(harnessPython(root)))
+      throw new Error(`no OSWorld-port Python environment: run ${installHint}`);
+    // The support list and the docs were checked against one MacArena commit.
+    const head = git(["-C", macarenaDir(root), "rev-parse", "HEAD"]);
+    if (head !== macarenaCommit)
+      throw new Error(
+        `eval/vendor/MacArena is at ${head}, not ${macarenaCommit}: run ${installHint}`,
+      );
+  }
   const utm = new UtmProvider({
     ...defaultUtm,
     vmDir: flag("vm-dir") ?? defaultUtm.vmDir,
@@ -537,6 +549,18 @@ if (command === "keygen") {
     allowTool: (name) =>
       !(flag("exclude-tools")?.split(",") ?? []).includes(name),
   });
+} else if (command === "setup-osworld") {
+  await setupOsworld(root, (line) => console.log(line));
+  const checked = await runHarness({
+    root,
+    phase: "check",
+    directory: resolve(root, `artifacts/osworld-setup-${stamp()}`),
+  });
+  if (!checked.tasks)
+    throw new Error(`upstream's code does not load: ${checked.error}`);
+  console.log(
+    `ready: upstream's code loads; ${checked.tasks.filter((task) => !task.reasons.length).length} of ${checked.tasks.length} tasks resolve (bun eval/runner.ts osworld-support for the list)`,
+  );
 } else if (command === "osworld-support") {
   // Which OSWorld-port tasks the runner can run: upstream's own code must resolve every setup
   // step, getter and metric (checked by importing it, host only), and the task must not be listed
@@ -658,7 +682,7 @@ if (command === "keygen") {
     : 1;
 } else {
   console.error(
-    "usage: bun eval/runner.ts keygen|preflight|prepare-base|run|osworld-support|mock (see the header)",
+    "usage: bun eval/runner.ts keygen|preflight|prepare-base|run|setup-osworld|osworld-support|mock (see the header)",
   );
   process.exitCode = 2;
 }
