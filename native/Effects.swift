@@ -72,8 +72,6 @@ final class EffectMonitor {
         self.observer = nil
     }
     var isValid: Bool { observer != nil }
-    /// When the last light check on this kept observer finished (failure mode 15i).
-    var lastActionEnd: Date?
     /// Forget what arrived so far: a kept observer (LightMonitors) counts per action.
     func reset() { counts.removeAll(); notified.removeAll(); lastAt = nil }
     deinit { stop() }
@@ -611,21 +609,16 @@ extension Worker {
         let focusBefore = focused()
         if ["type_text", "press_key", "paste"].contains(operation) { target = focusBefore }
         let beforeTarget = target.flatMap(lightState)
+        // Kept so a notification about the focused element counts only if it really changed
+        // (failure mode 15i): a late notification from an earlier step about an unchanged field.
+        let sameFocus = focusBefore.flatMap { focus in target.map { CFEqual($0, focus) } } ?? false
+        let beforeFocusState = sameFocus ? beforeTarget : focusBefore.flatMap(lightState)
         if let role = beforeTarget?.role, EffectNotifications.opaqueRoles.contains(role) { opaque = role }
         if target == nil, ["click", "scroll", "drag", "type_text", "press_key", "paste"].contains(operation) { opaque = "none" }
         let windowsBefore = windowList()
         // The kept observer: drop what arrived before this action, then count what arrives during it.
         let monitor = LightMonitors.monitor(session: sessionID, pid: pid, bundle: state.bundle)
         for _ in 0..<32 where CFRunLoopRunInMode(.defaultMode, 0, true) == .handledSource {}
-        // A back-to-back batch step: let the previous step's late notifications arrive first (15 ms
-        // of quiet, at most 60 ms; failure mode 15i). Calls further apart never wait.
-        if let kept = monitor {
-            let deadline = Date().addingTimeInterval(0.06)
-            func quietSince() -> Date { max(kept.lastAt ?? .distantPast, kept.lastActionEnd ?? .distantPast) }
-            while Date().timeIntervalSince(quietSince()) < 0.015, Date() < deadline {
-                RunLoop.current.run(until: Date().addingTimeInterval(0.005))
-            }
-        }
         monitor?.reset()
         var result = try act(input)
         // Deliver notifications that already arrived; never wait for more.
@@ -651,7 +644,12 @@ extension Worker {
         switch (focusBefore, focusAfter) {
         case let (old?, now?) where !CFEqual(old, now): facts.append("focus moved to \(lightState(now)?.label ?? "another element")")
         case (nil, _?), (_?, nil): facts.append("keyboard focus changed")
-        default: break
+        default:
+            // The same focused element (not the target, compared above): did its text change?
+            if !sameFocus, let focus = focusAfter, let old = beforeFocusState, let now = lightState(focus) {
+                if old.value != now.value { facts.append("value of \(now.label) changed: \"\(EffectText.preview(old.value, 40))\" → \"\(EffectText.preview(now.value, 40))\"") }
+                else if old.title != now.title || old.selection != now.selection { facts.append("\(now.label) changed") }
+            }
         }
         if let old = windowsBefore, let now = windowList() {
             let opened = now.filter { window in !old.contains { CFEqual($0, window) } && !isSharingIndicator(window) }
@@ -664,7 +662,10 @@ extension Worker {
         }
         // Notifications about other elements: the app reported a change elsewhere (a label the
         // pressed button updates). Named from a fresh read of the element they concern.
-        let reported = (monitor?.notified ?? []).filter { item in target.map { !CFEqual($0, item.element) } ?? true }
+        // The target's and the focused element's states were compared directly; a notification about
+        // either only counts through that comparison, so a late one about an unchanged element is ignored.
+        let compared = [target, focusBefore].compactMap { $0 }
+        let reported = (monitor?.notified ?? []).filter { item in !compared.contains { CFEqual($0, item.element) } }
         if facts.isEmpty, !reported.isEmpty {
             let first = reported.first { $0.name != "AXUIElementDestroyed" }
             let name = first.flatMap { lightState($0.element) }?.label
@@ -685,7 +686,6 @@ extension Worker {
             summary = "No change to the target, focus or windows (light check; effect: \"full\" compares the whole window)."
         }
         result["effect"] = ["kind": kind, "summary": summary.count > EffectNotifications.summaryLimit ? String(summary.prefix(EffectNotifications.summaryLimit - 1)) + "…" : summary]
-        monitor?.lastActionEnd = Date()
         return result
     }
 }
