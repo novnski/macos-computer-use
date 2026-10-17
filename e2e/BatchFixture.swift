@@ -125,7 +125,8 @@ final class BatchFixture: NSObject, NSApplicationDelegate {
         addSwatch()
         let buttons = NSStackView(views: [button("Increment", "batch.increment", #selector(increment)),
                                           button("No-op", "batch.noop", #selector(noop)),
-                                          button("Open panel", "batch.open-panel", #selector(openPanel))])
+                                          button("Open panel", "batch.open-panel", #selector(openPanel)),
+                                          button("Open now", "batch.open-now", #selector(openNow))])
         let layout = NSStackView(views: [button("Shift target", "batch.shift", #selector(shift)),
                                          button("Remove target", "batch.remove", #selector(removeTarget)),
                                          button("Grow window", "batch.grow", #selector(grow))])
@@ -163,6 +164,22 @@ final class BatchFixture: NSObject, NSApplicationDelegate {
             self.record("panel_opened")
         }
     }
+    /// The panel at once, with a control of its own: an action's next observation lists it
+    /// (docs/features/tool-loop.md, section 1).
+    @objc func openNow() {
+        guard panel == nil else { return }
+        let other = NSWindow(contentRect: NSRect(x: area.minX + 540, y: area.maxY - 300, width: 280, height: 140),
+            styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        other.title = "Batch Panel"
+        other.isReleasedWhenClosed = false
+        let content = NSStackView(views: [button("Close panel", "batch.close-panel", #selector(closePanel))])
+        content.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
+        other.contentView = content
+        other.orderFront(nil)
+        panel = other
+        record("panel_opened", ["now": true])
+    }
+    @objc func closePanel() { panel?.close(); panel = nil; record("panel_closed") }
     @objc func shift() { spacerWidth.constant = spacerWidth.constant == 4 ? 84 : 4; window.layoutIfNeeded(); record("shifted", ["spacer": Double(spacerWidth.constant)]) }
     @objc func removeTarget() { swatch?.removeFromSuperview(); swatch = nil; record("target_removed") }
     @objc func grow() {

@@ -213,6 +213,22 @@ export function elementLine(element: ObservedElement, depth = element.depth) {
     line += ` selection=${element.selectedTextRange.location}+${element.selectedTextRange.length}`;
   return line;
 }
+/**
+ * The elements an action's successor observation adds (a window, sheet or menu the action
+ * opened, the newly focused element; docs/features/tool-loop.md, section 1), as observe's text
+ * lines: controls and labelled text only, at most 40.
+ */
+export function successorLines(rows: ObservedElement[]): string[] {
+  return rows
+    .filter(
+      (row) =>
+        isInteractive(row) ||
+        ((row.role === "AXStaticText" || row.role === "AXHeading") &&
+          Boolean(row.value || row.title)),
+    )
+    .slice(0, 40)
+    .map((row) => elementLine(row));
+}
 /** The JSON element without default-valued fields; depth is implied by parent. */
 export function compactElement(element: ObservedElement) {
   const row: Record<string, unknown> = {

@@ -47,7 +47,7 @@ export const textOptions = {
 export const textOptionsSchema = z.object(textOptions);
 
 export const textIdDescription =
-  "Text id from macos_read_text or macos_observe text 'ocr' with the same observationId.";
+  "Text id from this observation's OCR (text 'ocr' or macos_read_text).";
 
 type Invoke = (
   method: string,

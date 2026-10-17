@@ -1009,8 +1009,11 @@ export class WorkflowWorker extends AppContentWorker {
 
   private async recordAct(recording: Recording, args: Record<string, unknown>) {
     const operation = String(args.operation ?? "");
+    // While recording, each step needs the observation it was decided on (its expectations are
+    // inferred from it), so actions return no next observation (docs/features/tool-loop.md).
+    const plain = { ...args, successor: false };
     if (!recordedOperations.has(operation)) {
-      const result = await super.request("act", args);
+      const result = await super.request("act", plain);
       recording.note(
         `${operation} is not part of compiled workflows and was not recorded; replay does not repeat it`,
       );
@@ -1048,7 +1051,7 @@ export class WorkflowWorker extends AppContentWorker {
       : undefined;
     let result: Record<string, unknown>;
     try {
-      result = await super.request("act", args);
+      result = await super.request("act", plain);
     } catch (error) {
       const code = errorCode(error);
       recording.note(

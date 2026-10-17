@@ -1,4 +1,5 @@
 import AppKit
+import ScreenCaptureKit
 import ApplicationServices
 
 final class PermissionAppIcon: NSImageView, NSDraggingSource {
@@ -168,6 +169,12 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
     private var pending: [Int: Date] = [:]
     private var returnedWithoutGrant: Set<Int> = []
     private var revoked: Set<Int> = []
+    /// Screen Recording is allowed in System Settings, but this process cannot use it until it
+    /// reopens (ScreenAccessRestart.swift). `reopening` once the reopen is under way.
+    private var restartPending = false
+    private var reopening = false
+    private var restartProbe: (running: Bool, at: Date?) = (false, nil)
+    var isShowing: Bool { window?.isVisible == true }
     private var hiddenForHelper = false
     private var notice: (text: String, tone: StatusRow.Tone)?
     private var rowErrors: [Int: String] = [:]
@@ -572,6 +579,14 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
             } else if revoked.contains(index) {
                 row.set(.warning, "Turned off in System Settings")
                 row.button("Open Settings", primary: true)
+            } else if index == 1 && restartPending {
+                // A new process reads the grant this one does not (ScreenAccessRestart.swift).
+                row.set(.waiting, reopening ? "Allowed. Reopening macOS Computer Use Worker to apply it…" : "Allowed in System Settings. macOS applies it when macOS Computer Use Worker reopens, which it does once computer use is idle.")
+                row.button(nil)
+                row.secondary.isHidden = reopening
+                row.secondary.title = "Reopen App"
+                row.secondary.isEnabled = !preview && ScreenAccessRestart.idle
+                row.secondary.toolTip = row.secondary.isEnabled ? "Quit and reopen macOS Computer Use Worker so macOS applies Screen Recording." : "Finish or stop active computer use first."
             } else if index == 1 && unanswered {
                 // macOS applies a new Screen Recording grant after the app reopens; no public API reads the switch.
                 row.set(.warning, "Not active yet. If you already turned it on, reopen macOS Computer Use Worker to apply it.")
@@ -749,7 +764,12 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
         pending[index] = Date()
         if preview { render(animated: true); return }
         if index == 0 { _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary) }
-        else if !CGPreflightScreenCaptureAccess() { _ = CGRequestScreenCaptureAccess() }
+        else if !CGPreflightScreenCaptureAccess() {
+            _ = CGRequestScreenCaptureAccess()
+            // macOS 15.6.1 left the list empty after the request alone (docs/BENCHMARK-2026-10-17.md
+            // bug 3); a ScreenCaptureKit query from the app registers it there.
+            Task.detached { _ = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true) }
+        }
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchors[index])"), NSWorkspace.shared.open(url) {
             if let source = source { showAccessory(for: index, source: source) }
         } else {
@@ -795,9 +815,22 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
         guard !preview, !(Feedback.current?.hasActiveTasks ?? false) else { return }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", "while /bin/kill -0 \"$1\" 2>/dev/null; do /bin/sleep 0.2; done; /usr/bin/open \"$2\"", "sh", String(getpid()), Bundle.main.bundlePath]
+        // The same mode and socket (a daemon's MCP clients reconnect to it), with setup shown again.
+        process.arguments = ["-c", "pid=\"$1\"; app=\"$2\"; shift 2; while /bin/kill -0 \"$pid\" 2>/dev/null; do /bin/sleep 0.2; done; /usr/bin/open -n \"$app\" --args \"$@\"",
+                             "sh", String(getpid()), Bundle.main.bundlePath] + ScreenAccessRestart.reopenArguments
         do { try process.run(); NSApp.terminate(nil) }
-        catch { notice = ("Could not reopen automatically. Quit macOS Computer Use Worker and open it again.", .error); render(animated: true) }
+        catch { reopening = false; notice = ("Could not reopen automatically. Quit macOS Computer Use Worker and open it again.", .error); render(animated: true) }
+    }
+    /// The grant is stored but not active in this process: reopen once idle (ScreenAccessRestart).
+    func reopenForScreenRecording() {
+        guard !preview, !reopening, ScreenAccessRestart.idle else { render(animated: true); return }
+        reopening = true
+        notice = ("Screen Recording is on. Reopening macOS Computer Use Worker to apply it…", .ok)
+        render(animated: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self = self else { return }
+            if ScreenAccessRestart.idle { self.relaunch() } else { self.reopening = false; self.render(animated: true) }
+        }
     }
     func windowWillClose(_ notification: Notification) {
         guard (notification.object as? NSWindow) === window else { return }
@@ -828,6 +861,17 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
         // Screen Recording just turned on: raise the macOS confirmation now, while setup is open,
         // instead of at the agent's first capture.
         if lastGranted?[1] == false, now[1] { probedAt = Date(); recheckScreenCapture(requested: false) }
+        if now[1] { restartPending = false }
+        else if !preview, !restartProbe.running, restartProbe.at.map({ Date().timeIntervalSince($0) >= 2 }) ?? true {
+            restartProbe = (true, Date())
+            ScreenAccessRestart.checkPending { [weak self] granted in
+                guard let self = self else { return }
+                self.restartProbe.running = false
+                guard self.window?.isVisible == true else { return }
+                if granted != self.restartPending { self.restartPending = granted; self.render(animated: true) }
+                if granted { self.reopenForScreenRecording() }
+            }
+        }
         granted = now
         let consentNow = environment.screenCapture()
         if consentNow != consent {

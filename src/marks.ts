@@ -37,9 +37,7 @@ export const markIdSchema = z
     z.string().regex(/^m?[1-9][0-9]{0,3}$/),
     z.number().int().min(1).max(9999),
   ])
-  .describe(
-    'Mark id ("m3" or 3) from macos_observe marks with the same observationId.',
-  );
+  .describe('Mark id ("m3" or 3) from this observation\'s marks.');
 
 export type Mark = {
   id: string;

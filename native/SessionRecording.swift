@@ -475,7 +475,7 @@ final class SessionRecordings {
             guard windows.contains(where: { $0["windowId"] as? Int == requested }) else { try fail("wrong_window", "Requested window does not belong to the app") }
             windowId = requested
         } else {
-            guard windows.count == 1, let only = windows.first?["windowId"] as? Int else { try fail("window_required", "Select one exact windowId from macos_observe") }
+            guard windows.count == 1, let only = windows.first?["windowId"] as? Int else { try fail("window_required", "Pass one windowId; a recording never picks among \(windows.count) windows: \(Worker.windowList(windows)).") }
             windowId = only
         }
         try worker.feedback.begin(app: app.localizedName ?? "App", operation: "recording", session: worker.sessionID, pid: app.processIdentifier)

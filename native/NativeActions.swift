@@ -68,7 +68,7 @@ extension Worker {
         targets["focused"] = Target(element: element, role: textAttribute(element, kAXRoleAttribute), title: textAttribute(element, kAXTitleAttribute),
                                     value: secure(element) ? "[REDACTED]" : textAttribute(element, kAXValueAttribute))
         snapshots[state.id] = Snapshot(id: state.id, pid: state.pid, bundle: state.bundle, created: state.created, targets: targets,
-                                       windows: state.windows, interventionToken: state.interventionToken)
+                                       windows: state.windows, interventionToken: state.interventionToken, carried: state.carried)
         output["elementId"] = "focused"
         return output
     }

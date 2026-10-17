@@ -135,6 +135,17 @@ export function unpack(
   }
 }
 
+/**
+ * The service sends a failure as "Name: message". Rebuilt with its own name, so the cell reports
+ * "Error: app_not_running: …" rather than "Error: Error: app_not_running: …".
+ */
+function remoteError(text: string): Error {
+  const match = /^([A-Za-z]*Error): ([\s\S]*)$/.exec(text);
+  const error = new Error(match ? match[2] : text);
+  if (match && match[1] !== "Error") error.name = match[1];
+  return error;
+}
+
 export class ServiceClient {
   private sequence = 0;
   private closedThrough = 0;
@@ -326,7 +337,7 @@ export class ServiceClient {
   receive(message: ServiceReply) {
     const item = this.pending.get(message.id);
     this.pending.delete(message.id);
-    if (message.error) item?.reject(new Error(message.error));
+    if (message.error) item?.reject(remoteError(message.error));
     else
       item?.resolve(
         this.decode(

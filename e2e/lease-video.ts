@@ -441,6 +441,30 @@ try {
       leaseRefused.error?.code === "foreground_blocked_by_policy",
       leaseRefused.error,
     );
+    // delivery "foreground" on a background app (docs/features/tool-loop.md, section 6): refused
+    // with the exact alternative, and a background shortcut refusal names the route the policy allows.
+    const deliveryRefused = await call("macos_press_key", {
+      observationId: (await observeTarget()).observationId,
+      key: "cmd+k",
+      delivery: "foreground",
+    });
+    check(
+      'policy never refuses delivery "foreground" and names delivery "background"',
+      deliveryRefused.error?.code === "foreground_blocked_by_policy" &&
+        deliveryRefused.error.message.includes('delivery "background"'),
+      deliveryRefused.error,
+    );
+    const shortcutRefused = await call("macos_press_key", {
+      observationId: (await observeTarget()).observationId,
+      key: "cmd+k",
+    });
+    check(
+      "a background shortcut refusal says the policy keeps the app in the background",
+      shortcutRefused.error?.code === "shortcut_requires_foreground" &&
+        shortcutRefused.error.message.includes('"never"') &&
+        !shortcutRefused.error.message.includes("activate the app"),
+      shortcutRefused.error,
+    );
     const activateRefused = await call("macos_activate_app", {
       app: String(pids.target),
     });
@@ -618,6 +642,34 @@ try {
       { report: reportC, before: pointerC, after: pointerAfterC },
     );
     await userRestored("lease shortcut", userBefore);
+
+    // C2. delivery "foreground" on the background target runs as a lease under "always"
+    // (docs/features/tool-loop.md, section 6): one activation, the user's app back afterwards.
+    await quietUser("C2");
+    const beforeC2 = await state("target");
+    const upgraded = await call("macos_press_key", {
+      observationId: (await observeTarget()).observationId,
+      key: "cmd+k",
+      delivery: "foreground",
+      leaseIdleMs: 1000,
+    });
+    const targetC2 = await until(
+      () => state("target"),
+      (row) => row.shortcutCount > beforeC2.shortcutCount,
+      "target handled the key sent with delivery foreground",
+      3000,
+    ).catch(() => state("target"));
+    check(
+      'delivery "foreground" ran as a foreground lease',
+      upgraded.ok &&
+        upgraded.data.deliveryUpgrade === "foreground_lease" &&
+        (upgraded.data.lease as { activated?: boolean } | undefined)
+          ?.activated === true &&
+        targetC2.shortcutCount === beforeC2.shortcutCount + 1 &&
+        targetC2.activations === beforeC2.activations + 1,
+      { result: upgraded.data, error: upgraded.error },
+    );
+    await userRestored("delivery foreground", userBefore);
 
     // D. Abort: external-process input to the leased target (intervention monitor).
     await quietUser("D");

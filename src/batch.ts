@@ -180,7 +180,7 @@ export function registerBatchTool(server: McpServer, worker: NativeWorker) {
     "macos_batch",
     {
       title: "Run several actions in one call",
-      description: `Run up to 50 steps against one app in order under one action lock, authorized by one observation. Steps take the single tools' arguments and checks (click, set_value, type_text, press_key, scroll, drag, move; target "focused"; no foreground leases), plus wait {ms} and capture (paired observation and image). finalCapture's observation authorizes one next action. Stops at the first error, refusal or unmet expectation (later steps not_executed, never replayed). ${effectDescription}`,
+      description: `One call, one model turn, for steps known in advance (click a field, type_text, press_key Return). Up to 50 steps against one app in order under one action lock, authorized by one observation. Steps take the single tools' arguments and checks (click, set_value, type_text, press_key, scroll, drag, move; target "focused"; no foreground leases), plus wait {ms} and capture (paired observation and image). finalCapture's observation authorizes one next action. Stops at the first error, refusal or unmet expectation (later steps not_executed, never replayed). ${effectDescription}`,
       inputSchema: batchInput,
       // No outputSchema or structuredContent (docs/features/batch.md, result shape): Codex shows
       // the model only structuredContent when it is present, which would hide capture images.

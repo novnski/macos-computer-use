@@ -10,6 +10,7 @@
 // restored unless someone else replaced the clipboard meanwhile.
 // Writes artifacts/permissions-<time>/result.json.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
@@ -248,6 +249,37 @@ try {
   const workerPid = first.pid as number;
   evidence.workerPid = workerPid;
   evidence.bundlePath = first.bundlePath;
+
+  // A grant made while the worker runs (docs/features/tool-loop.md, section 8): a child of the
+  // worker reads the stored grant (it only preflights; nothing prompts), and the report says
+  // whether this process waits for a restart to use it.
+  const probeStarted = Date.now();
+  const probe = spawnSync(
+    resolve(app, "Contents/MacOS/macos-computer-use-worker"),
+    ["--screen-access-probe"],
+    { encoding: "utf8", timeout: 5000 },
+  );
+  const probeMs = Date.now() - probeStarted;
+  evidence.screenAccessProbe = {
+    status: probe.status,
+    stdout: probe.stdout.trim(),
+    ms: probeMs,
+  };
+  check(
+    "the screen access probe answers granted or denied and exits",
+    probe.status === 0 && ["granted", "denied"].includes(probe.stdout.trim()),
+    evidence.screenAccessProbe,
+  );
+  check(
+    "the probe agrees with a granted worker, and nothing waits for a restart",
+    first.screenRecording !== true ||
+      (probe.stdout.trim() === "granted" &&
+        first.screenRecordingPendingRestart === false),
+    {
+      screenRecording: first.screenRecording,
+      pending: first.screenRecordingPendingRestart,
+    },
+  );
 
   // Capability report.
   const capabilities = first.capabilities as {

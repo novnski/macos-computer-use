@@ -10,7 +10,7 @@ export const leaseInput = {
     .literal("lease")
     .optional()
     .describe(
-      "Only after background delivery was refused (e.g. shortcut_requires_foreground): raise the app when the user is idle, act, restore focus; user input aborts. foreground_blocked_by_policy unless the user's policy allows it.",
+      "Raise the app once the user is idle, act, restore the user's app; user input aborts (delivery foreground does the same). foreground_blocked_by_policy unless the user's policy allows it.",
     ),
   leaseIdleMs: z
     .number()

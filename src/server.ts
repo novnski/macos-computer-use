@@ -26,10 +26,12 @@ import {
 } from "./ocr.js";
 import {
   imageFields,
+  type ObservedElement,
   pickImageOptions,
   presentImage,
   presentObservation,
   registerPerceptionTools,
+  successorLines,
   trackToolProfile,
   withoutImageOptions,
 } from "./perception.js";
@@ -98,6 +100,9 @@ const outputSchema = z.object({
 async function invoke(method: string, args: Record<string, unknown> = {}) {
   try {
     const data = await worker.request(method, args);
+    // An action's next observation lists the elements it brought up as observe's text lines.
+    if (method === "act" && Array.isArray(data.elements))
+      data.elements = successorLines(data.elements as ObservedElement[]);
     const output = { ok: true, data };
     return {
       content: [{ type: "text" as const, text: JSON.stringify(output) }],
@@ -134,7 +139,9 @@ const app = z
 const observationId = z
   .string()
   .length(36)
-  .describe("Fresh macos_observe ID from this server. Any action consumes it.");
+  .describe(
+    "From macos_observe or the previous action's result; one action uses it up.",
+  );
 const elementId = z
   .string()
   .min(1)
@@ -264,7 +271,7 @@ server.registerTool(
   {
     title: "Observe app accessibility",
     description:
-      "Read an app's accessibility tree (element ids, roles, titles, values, actions, screen-point bounds) and window IDs. Returns an observationId for one action within 60 s; observe again after every action. format text (default) is one line per element, json the fields; structuredContent always has the full JSON. filter interactive keeps actionable elements. includeScreenshot adds a validated window image (image sets its size); text 'ocr' adds OCR lines whose ids macos_click takes as textId; marks adds a numbered set-of-marks image and list for apps with little accessibility (axQuality says when: rich, sparse or empty, with a route); includeBlockers adds macos_blockers' report. distractions lists windows that appeared after your last action or imitate system dialogs. Secure values are redacted.",
+      "Read an app's accessibility tree (element ids, roles, titles, values, actions, screen-point bounds) and window IDs. Returns an observationId for one action within 60 s; each action's result carries the next one. format text (default) is one line per element, json the fields; structuredContent always has the full JSON. filter interactive keeps actionable elements. includeScreenshot adds a validated window image (image sets its size); text 'ocr' adds OCR lines whose ids macos_click takes as textId; marks adds a numbered set-of-marks image and list for apps with little accessibility (axQuality says when: rich, sparse or empty, with a route); includeBlockers adds macos_blockers' report. distractions lists windows that appeared after your last action or imitate system dialogs. Secure values are redacted.",
     inputSchema: z.object({
       app,
       limit: z.number().int().min(1).max(2000).default(500),
@@ -384,13 +391,14 @@ for (const [name, method, description] of [
 }
 registerAgentDeskTools(server, invoke, outputSchema);
 
+// docs/features/tool-loop.md, sections 1 and 7.
 const actionDescription =
-  "Consumes the observation. Success means dispatched, not verified: observe to verify, and never replay blindly after an error or timeout.";
+  "Returns the next observationId (with elements the action brought up): act again without observing. Dispatched, not verified; never replay after an error. Steps known in advance (click a field, type, Return): one macos_batch.";
 const delivery = z
   .enum(["background", "foreground"])
   .default("background")
   .describe(
-    "background: no raise, pointer untouched; foreground needs macos_activate_app.",
+    "background: no raise, pointer untouched. foreground: the app in front for this action, then the user's app back (if the user's policy allows).",
   );
 // Coordinate pointer overrides; auto picks per app type (docs/features/chromium-input.md).
 const pointerRoute = z
@@ -400,7 +408,7 @@ const pointerRoute = z
 const backgroundModifier = z
   .enum(["auto", "command", "none"])
   .default("auto")
-  .describe("Whether a background click carries ⌘; keep auto.");
+  .describe("Diagnostic; keep auto.");
 server.registerTool(
   "macos_click",
   {
@@ -630,7 +638,7 @@ server.registerTool(
   {
     title: "Capture an app window or a display",
     description:
-      "Capture one app window (app, windowId?) or one display (displayId from macos_layout) as an image (Screen Recording required). A display capture draws every app's windows except the worker's own and never-capture apps (with app rules on, only apps this session may use; apps narrows it further); everything else, including the wallpaper, is a neutral fill, and its text lists the drawn windows. Secure text fields are filled grey in every capture (redactions counts them); never-capture apps (password managers by default) are refused. Defaults fit every Claude model: 1568 px long edge, 1.15 MP, PNG; 2026 models accept maxLongEdge 2576 with maxPixels 3750000. The text block gives returned and source pixel sizes, bounds in screen points and pixelsPerPoint (screen x = bounds.x + px / pixelsPerPoint). macos_zoom reads details of this capture without capturing again.",
+      "Capture one app window (app, windowId?; default the focused, else main window, otherWindows lists the rest) or one display (displayId from macos_layout) as an image (Screen Recording required). A display capture draws every app's windows except the worker's own and never-capture apps (with app rules on, only apps this session may use; apps narrows it further); everything else, including the wallpaper, is a neutral fill, and its text lists the drawn windows. Secure text fields are filled grey in every capture (redactions counts them); never-capture apps (password managers by default) are refused. Defaults fit every Claude model: 1568 px long edge, 1.15 MP, PNG; 2026 models accept maxLongEdge 2576 with maxPixels 3750000. The text block gives returned and source pixel sizes, bounds in screen points and pixelsPerPoint (screen x = bounds.x + px / pixelsPerPoint). macos_zoom reads details of this capture without capturing again.",
     inputSchema: z
       .object({
         app: app.optional(),
