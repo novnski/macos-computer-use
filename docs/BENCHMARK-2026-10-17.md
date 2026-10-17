@@ -178,7 +178,11 @@ T15. **The core profile could not bring an app to the front** (macOSWorld batche
     live in `~/Library/Application Support/macos-computer-use/eval/staging/` and are opened in
     place with `open -a UTM`. Status: open (docs/features/evaluation.md).
 13. **Preflight misses a VPN that blocks VM networking.** With NordLayer connected, guests got no
-    DHCP lease; preflight still said GO. Status: open.
+    DHCP lease; preflight still said GO. Cause: NordLayer's profile sets `includeAllNetworks` (a
+    kill switch), so macOS drops the guests' traffic on the vmnet bridge (bootpd never starts) and
+    `excludeLocalNetworks` does not cover that bridge; bridging the guest over Wi-Fi gets no lease
+    either. Fixed in the runner: preflight reads the connected VPNs' profiles and says NO-GO with
+    the reason. The guests themselves need that VPN setting off, or the VPN disconnected.
 14. **The macOSWorld port ran on the wrong image.** MacArena's README pairs OSWorld and macOSWorld
     tasks with `osworld.utm`. Fixed in `9164fa1`: each suite has its own base.
 15. **Grants needed a person.** The MacArena image runs with SIP on and grants nothing to SSH, so
