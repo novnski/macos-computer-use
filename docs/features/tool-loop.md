@@ -1,0 +1,282 @@
+# Tool loop: fewer steps and fewer errors per task
+
+The MacArena run of 2026-10-17 (docs/BENCHMARK-2026-10-17.md) lost most episodes to its 15-step
+limit. Across 16 valid episodes, 62 of 248 tool calls (25 %) failed and 122 observe, screenshot
+or find calls served 79 actions. This document covers the eight fixes that followed, in the order
+they were made: what can go wrong, what the server does now and how each is checked.
+
+## Failure modes, written before implementation
+
+### 1. Fresh state after an action
+
+An action consumes its observation. Until now a successful action answered with an effect
+summary and `requiresObservation: true` but no new ID, so the model reused the old ID
+(`stale_observation`) or spent a step on `macos_observe` just to get one. In the VS Code episode
+four of fifteen steps were `macos_observe {limit: 2..5}` calls made only for an ID.
+
+a. **The next action must not act on state nobody looked at.** A new ID is not a new
+   permission to act blindly. The ID an action returns (a successor) authorizes one action like
+   any observation, on elements the model saw in the previous observation or in the action's
+   own result. Each such element is checked with fresh reads when it is used: role, title and
+   value as for every observation, and also its frame. An element that moved (rows that a
+   scroll recycled, a list that re-sorted) is refused with `element_changed`, as a batch step
+   refuses it (`stale_target` reason `moved`).
+b. **Windows may have moved, closed or opened.** The successor's windows are read after the
+   action, so coordinates are checked against where the windows are now, not where they were.
+c. **New UI has no IDs.** When the action opened a window or moved keyboard focus to a new
+   element, those elements are read (bounded: 60 elements, 120 ms, depth 12) and returned with
+   IDs in the result's `elements`, so the next step can target them without observing.
+d. **An action that failed has an uncertain outcome.** No successor is issued for an error, a
+   cancellation or a timeout: the model must observe (AGENTS.md: never replay after uncertain
+   results).
+e. **User input in between.** The successor keeps the intervention token of the observation
+   it came from. Input from the user after that observation refuses the next action
+   (`user_intervention_requires_observation`) until a real observation acknowledges it.
+f. **Two live IDs for one app.** Creating a successor removes every other observation of the
+   app, so at most one ID per app authorizes the next action.
+g. **Batches.** Steps inside `macos_batch` do not create successors (the batch's own rule:
+   only a capture after the last action authorizes a next action).
+h. **Cost.** The perf gate allows +10 ms (p50) per action and no growth in tokens for the
+   10-step task. In the common case (no new window, focus unchanged) a successor costs one
+   window-list read; the result drops `requiresObservation` and shortens `message`, so it is
+   not larger than before. Reads for new elements happen only when the effect check already saw
+   a new window or a focus change.
+i. **`js` cells.** `cua` observes before each action itself; it asks for no successor.
+
+### 2. `js` cells
+
+a. **A failed capture blocked every later action.** After `getScreenshot()` failed
+   (`observation_incomplete`, `observation_changed`) every action threw "The last capture was
+   not validated" until the cell read state again, including `pressKey("escape")`, which
+   observes before it acts anyway. Only coordinates taken from an image depend on that image;
+   element and key actions are checked against the observation each action reads first.
+b. **`let app = …` in a second cell** threw "Identifier 'app' has already been declared":
+   Node's REPL keeps top-level `let`, `const` and `class` bindings in one lexical scope. Cells
+   are rewritten so top-level declarations become re-declarable (`var`, `var X = class X`).
+   Risks: rewriting text inside strings, template literals, comments or regular expressions;
+   rewriting declarations inside blocks or functions; a `class` expression followed by `(`
+   on the next line turning into a call. The scanner tracks strings, templates, comments,
+   regex literals and bracket depth, rewrites only at statement starts at depth 0, and ends a
+   rewritten class with `;`.
+c. **A failed cell returned the 11.8 KB API guide** (about 3,000 tokens) next to a one-line
+   error, because the first entry point emits the guide before it fails. The guide is withheld
+   from a failed cell (replaced by one line saying how to get it) and delivered with the next
+   successful cell.
+
+### 3. `macos_screenshot` with only `app`
+
+`window_required` ("Select one exact windowId from macos_observe") came back 5 times, mostly
+when a dialog or panel had opened. Without `windowId` the screenshot now takes the focused
+window, else the main window, else the only on-screen window, and lists the app's other
+windows in `otherWindows` (ID and title) so the model can ask for another one directly. Only an
+app with several windows and none focused, main or alone on screen is still refused, and the
+refusal lists the windows in the message and in `details.windows`.
+
+### 4. App names
+
+`macos_start_app {"app": "Visual Studio Code"}` worked (it matches installed bundles by file
+name, `CFBundleDisplayName` and `CFBundleName`), but every other tool matched running apps only
+by bundle ID, `localizedName` ("Code"), path or PID, so `macos_observe` and `cua.getApp` said
+`app_not_running`. Running apps now resolve by the same names: an exact match on the primary
+identity first; only when nothing matches, the bundle's file name, display name and bundle name
+(case-insensitive). Failure modes: a name shared by two running apps stays `ambiguous_app`; the
+fallback reads Info.plist only when the exact match found nothing, so ordinary lookups cost
+nothing more.
+
+### 5. `observation_incomplete`
+
+The paired observation (`includeScreenshot`, `cua.getScreenshot`) was refused in most episodes
+(8 times in one):
+
+- **Generic AX failures (`-25200`)** on optional attributes (`AXValue`, `AXActions`,
+  `AXSubrole`, `AXTitle`) of particular elements in Preview, TextEdit, Safari, Notes, Xcode and
+  Finder. These elements fail the same read every time; they are not a change. They now count
+  as the attribute being absent (as `AXDescription` already did) and are reported in
+  `axReadFailures`. Transport errors (`-25204`, app busy), destroyed elements (`-25202`) and an
+  API that is off stay fatal. The before/after comparison still refuses a read that changed.
+- **Truncation by `limit` or `depth`.** The model passed small limits to save tokens
+  (`limit: 5`, `depth: 3`), and any truncated tree was refused. A tree cut by limit or depth is
+  cut at the same place both times, so it is now accepted when both reads match, with
+  `truncated: true`. Failure mode: secure fields outside the truncated tree would not be
+  redacted from the image, so a truncated paired read also scans the window for secure fields
+  and fills both sets (more is filled, never less). A tree cut by the time budget is still
+  refused: it cannot be compared.
+
+### 6. `foreground_required`
+
+All 12 refusals in the runs came from `delivery: "foreground"` on an app in the background,
+while the user's foreground policy was `always`. The message told the model to call
+`macos_activate_app`, which the default tool profile does not publish, so it retried through
+`js` with `app.activate()`. Now `delivery: "foreground"` on a background app runs the action
+inside a foreground lease when the policy allows it (activate, act, restore the user's app;
+user input aborts it), and says so in the result (`deliveryUpgrade`). Under `never` it is
+refused with `foreground_blocked_by_policy` and the exact alternative (`delivery:
+"background"`). Inside a batch (no leases) the refusal names the single-tool route
+(`foreground: "lease"`). Shortcut refusals in the background name the same parameter instead
+of "activate the app".
+
+### 7. `macos_batch` was never used
+
+0 batch calls in 248. The tool descriptions said nothing about when a batch pays off. The action
+tools' shared sentence now says that a predictable sequence (click a field, type, Return) is one
+`macos_batch` call, and the skill guidance shows one. Failure mode: the default `tools/list`
+must stay within 45 KB (`scripts/check-tool-budget.ts`) and `macos_click` within its 4 KB cap,
+so wording elsewhere in the same tools is shortened by at least as much.
+
+### 8. Screen Recording setup on macOS 15
+
+- **The grant is not picked up until the worker restarts** (`CGPreflightScreenCaptureAccess()`
+  keeps answering false in the running process). A fresh child process of the worker reads
+  the stored grant correctly, so the worker asks one (`--screen-access-probe`, never prompts)
+  while setup shows the Screen Recording step and when a capture is refused. When the child
+  says allowed and the process does not, setup reopens the worker by itself if no computer use
+  is active (the daemon keeps its socket, so MCP clients reconnect), and refusals say
+  `screen_recording_restart_required` instead of asking the user to grant again. Failure modes:
+  restarting during an action (refused while tasks, waits or script runs are active);
+  restarting while a Screen Recording confirmation waits for the user (deferred like
+  `shutdown_if_idle`); probing every second (once per 2 s, only while setup is visible or on a
+  refusal).
+- **"Turn On…" does not add the worker to the list.** `CGRequestScreenCaptureAccess()` alone left
+  the list empty on 15.6.1. "Turn On…" now also asks ScreenCaptureKit for shareable content,
+  which registers the app with the privacy list, before opening System Settings. The helper
+  panel's drag-in remains the fallback. Not verified on macOS 15 from this Mac (this Mac must
+  not show permission prompts); the orchestrator checks it in a guest.
+
+## Behavior
+
+### Action results (native/Successor.swift, native/Effects.swift)
+
+A successful `macos_click`, `macos_type_text`, `macos_press_key`, `macos_scroll`, `macos_drag`,
+`macos_menu {action: "invoke"}` and the other single action tools answer:
+
+```json
+{"ok": true, "data": {"effect": {"kind": "changed", "summary": "A window opened (AXWindow \"Batch Panel\")."},
+  "observationId": "6F0…", "elements": ["[57] AXButton \"Close panel\" actions=AXPress @571,236 96x32"],
+  "message": "Dispatched, not verified. Never replay it blindly.", "operation": "click", "status": "dispatched"}}
+```
+
+- `observationId`: the next observation. It holds the previous observation's elements (each
+  re-checked when used: role, title, value and frame), the action's target and the focused
+  element read again, the elements of windows, sheets and menus the action opened, and the
+  newly focused element. Coordinates are allowed in windows still at the frame the previous
+  observation saw, and in windows the action opened. It replaces every other observation of the
+  app and expires after 60 s like any observation.
+- `elements`: the new elements as `macos_observe` text lines (controls and labelled text, at
+  most 40; `elementsTruncated` when the bounded read stopped early). Absent when nothing new
+  appeared.
+- `requiresObservation` is gone and `message` is shorter, so a result without new elements is
+  10 bytes smaller than before, ID included.
+
+No successor: errors, actions whose settle was interrupted, batch steps (`macos_batch` keeps its
+own `finalCapture` rule), `cua` actions (`successor: false`; each observes first), the CLI (one
+command per connection) and actions while a workflow recording runs (its steps need the
+observation they were decided on).
+
+`macos_screenshot` does not return an observation ID: its text block counts toward the
+perf gate's screenshot tokens, which may not grow. `macos_observe {includeScreenshot: true}`
+returns the image and an ID in one call; the tool descriptions say so.
+
+### `js` cells (src/repl-hoist.ts, src/repl-worker.ts, src/cua.ts)
+
+- Each cell is rewritten before evaluation: top-level `let`/`const` become `var`, top-level
+  `class X …{}` becomes `var X = class X …{};`. Nothing inside strings, templates, comments,
+  regular expressions, blocks, functions or `for (…)` heads changes.
+- A failed capture no longer blocks element or key actions. Coordinate input from the earlier
+  image is still refused ("Get a fresh screenshot before coordinate input, or target an element
+  index").
+- A failed cell that emitted the API guide drops it and adds one line ("The cua API guide is
+  withheld from failed cells; it comes with the next cell that succeeds, or call
+  cua.rewriteDocumentation()"); the next successful cell starts with the guide.
+- Errors from the computer-use service keep their own name: `Error: app_not_running: …`, not
+  `Error: Error: app_not_running: …`.
+
+### Screenshot window (native/Worker.swift)
+
+Without `windowId`, `macos_screenshot` takes the only window, else the focused window, else the
+main window, else the only on-screen window. With more than one window the result says which
+(`windowChoice`: `focused`, `main` or `on_screen`) and lists the others (`otherWindows`, up to
+8, ID and title). `window_required` remains only when none of these applies; its message and
+`details.windows` list the windows. An app without windows fails with `window_not_found`.
+`macos_record` still never picks among several windows; its refusal lists them.
+
+### App names (native/Worker.swift `runningApps(matching:)`)
+
+Used by every tool that names a running app (and by the activity timeline): exact bundle ID,
+`localizedName`, bundle path or PID; when none matches, the bundle's file name,
+`CFBundleDisplayName`, `CFBundleName` and `localizedName`, case-insensitive.
+
+### Paired observations (native/Observation.swift, native/CapturePrivacy.swift)
+
+- Generic failures (`-25200`) of single attribute reads count as absent attributes and are
+  reported as `axReadFailures` (attribute and code with a count). `-25204`, `-25202` and an
+  API that is off still refuse with `observation_incomplete`, which now says the app did not
+  answer and suggests reading again or observing without the image.
+- A tree cut by `limit` or `depth` is returned (`truncated: true`) when both reads match. Its
+  image is redacted from the observation's secure fields and a window scan
+  (`redaction.source: "observation+scan"`). A tree cut by time (`truncatedByTime` on the
+  observation) still refuses, with a message to pass a smaller limit or depth, or a windowId.
+
+### Foreground delivery (native/PhaseTimings.swift, native/ForegroundPolicy.swift)
+
+`delivery: "foreground"` on an app in the background, for any operation that sends events,
+becomes `foreground: "lease"` (activate once the user is idle, act, restore the user's app,
+pointer and Space; user input aborts) when the policy is `always` or `when_idle`. The result
+carries `deliveryUpgrade: "foreground_lease"` and the lease report. Under `never` it is
+refused with `foreground_blocked_by_policy` naming `delivery: "background"`. Pure AX operations
+(`set_value`, `select_text`, `secondary_action`, `scroll_to`, menu invoke) are left as they are.
+`foreground_required` (a batch step) and the shortcut refusals (`shortcut_requires_foreground`,
+`shortcut_disabled`) name the route the current policy allows instead of "activate the app";
+`rich_paste_requires_foreground` names `{foreground: "lease"}`.
+
+### Batch guidance (src/server.ts, src/batch.ts, skills/macos-computer-use/SKILL.md)
+
+The action tools' shared sentence now ends "Steps known in advance (click a field, type,
+Return): one macos_batch", and `macos_batch` starts with what it saves ("One call, one model
+turn, for steps known in advance"). The skill shows a click, type, Return batch. The default
+`tools/list` is 43.1 KB (cap 45 KB), `macos_click` 3,980 B (cap 4,000), `full` 94.7 KB (cap
+95 KB): parameter descriptions that repeated what their enums or errors say were shortened.
+
+### Screen Recording restart (native/ScreenAccessRestart.swift, native/Permissions.swift)
+
+- `macos-computer-use-worker --screen-access-probe` prints `granted` or `denied` (preflight
+  only) and exits.
+- `macos_permissions` reports `screenRecordingPendingRestart` (true when this process reads no
+  grant and a new one would). The probe runs only when this process reads none, at most once
+  per 2 s.
+- A refusal with `screen_recording_permission_required` while a restart is pending becomes
+  `screen_recording_restart_required`, and the worker restarts half a second later if nothing is
+  in flight: with setup showing it reopens with setup (same arguments, so a daemon keeps its
+  socket), otherwise it exits and the next MCP request starts it again.
+- While setup shows Screen Recording off, it probes every 2 s off the main thread. When the
+  probe says allowed, the row reads "Allowed. Reopening macOS Computer Use Worker to apply it…"
+  and setup reopens itself once nothing is in flight; "Reopen App" stays available otherwise.
+- "Turn On…" for Screen Recording also queries ScreenCaptureKit's shareable content after the
+  request, so the worker is listed in Screen & System Audio Recording.
+
+## Verification
+
+Build and checks on macOS 27.0.1 (this session): `bun run build` and `bun run check` pass
+(`check-tool-budget`: default 43.1 KB, `macos_click` 3,980 B). The E2E suites and the speed gate
+are run centrally by the orchestrating session; the checks added for each item:
+
+| Item | Suite | Check |
+| --- | --- | --- |
+| 1 | `bun e2e/batch.ts` | "single actions return the next observation": a 36-character `observationId` and no `requiresObservation`; the used ID is stale; the returned ID clicks again; "Open now" returns the panel's "Close panel" line, whose ID closes it; a carried target that moved is refused with `element_changed` and no ID; after "Grow window" a coordinate click in the resized window is refused with `outside_app_window` and never runs |
+| 2 | `bun e2e/runtime.ts` | `let`/`const`/`class` declared again in a second cell (a class followed by `(`), strings and blocks untouched; after `js_reset`, a failing `cua.getApp` returns under 1,500 characters without the guide or a doubled `Error:`, and the next cell carries the guide |
+| 2 | `bun e2e/coherence.ts` | after a failed paired capture, a coordinate click is refused ("fresh screenshot") and an element click runs |
+| 3 | `bun e2e/coherence.ts` | with two fixture windows, `macos_screenshot {app}` returns `windowChoice` focused or main and the other window in `otherWindows` |
+| 4 | `bun e2e/coherence.ts` | a copy of the fixture with its own file name, `CFBundleName` and `CFBundleDisplayName`: `macos_observe` resolves all three (one in lower case) and `cua.getApp` the file name |
+| 5 | `bun e2e/coherence.ts` | `macos_observe {includeScreenshot, limit: 1}` returns one image with `truncated: true` and `redaction.source` `observation+scan` (it was refused) |
+| 6 | `bun e2e/lease-video.ts` | under `never`: `delivery: "foreground"` is refused with `foreground_blocked_by_policy` naming `delivery "background"`, and a background shortcut refusal names the policy; with `MACOS_COMPUTER_USE_E2E_FOREGROUND=1` under `always`: `delivery: "foreground"` runs as a lease (one activation, the key handled once, the user's app restored) |
+| 7 | `bun run check` | tool budget |
+| 8 | `bun e2e/permissions.ts` | the probe exits with `granted` or `denied`; with Screen Recording granted it says `granted` and nothing is pending |
+
+### Not verified here
+
+- The Screen Recording restart and the "Turn On…" listing need a Mac where the grant changes
+  while the worker runs; this Mac must not show permission prompts. Check in a macOS 15 guest:
+  turn the switch on with setup open (setup should reopen by itself and show Allowed), and with
+  setup closed (a screenshot should answer `screen_recording_restart_required`, then work).
+- The `-25200` tolerance was derived from the MacArena transcripts (Preview, TextEdit, Safari,
+  Notes, Xcode, Finder); the fixture never fails reads that way, so only the MacArena rerun
+  shows it.

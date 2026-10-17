@@ -157,6 +157,16 @@ While pending:
 - `e2e/test-worker.ts` provides `waitForConsentSettled()`. `e2e/paste.ts` uses it before its
   deliberate worker SIGKILL.
 
+### Screen Recording granted while the worker runs
+
+A grant made in System Settings after the worker started reads false in that process until it
+restarts. A child of the worker (`--screen-access-probe`) reads the stored grant; while setup
+shows Screen Recording off it asks one every 2 s and reopens setup's worker by itself once
+nothing is in flight; a refused capture answers `screen_recording_restart_required` and the
+worker restarts when idle; `macos_permissions.screenRecordingPendingRestart` says which.
+"Turn On…" also queries ScreenCaptureKit so the worker appears in the list. Details and what is
+not verified yet: [tool loop](tool-loop.md), section 8.
+
 ### Mandatory feedback
 
 `Worker.handle()` (`native/MandatoryFeedback.swift`) wraps `dispatch()`, the existing

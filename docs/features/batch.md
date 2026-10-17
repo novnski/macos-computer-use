@@ -306,7 +306,8 @@ the whole result as JSON (`{ok, data}`, or `{ok: false, error, data}` with `isEr
 batch stopped: the stopping step's `error`, `stoppedAt`, `notExecuted` and the full step list),
 followed by one image per capture in order; each capture's `screenshot.contentIndex` names its
 image. There is no `structuredContent` (item 15c). `observationId` is set only when a capture follows the last action
-(`requiresObservation: false`).
+(`requiresObservation: false`). Steps never return a next observation of their own; single
+action tools do ([tool loop](tool-loop.md), section 1).
 
 Every native action result (`macos_click`, `macos_set_value`, `macos_type_text`,
 `macos_press_key`, `macos_secondary_action`, `macos_select_text`, `macos_scroll`,

@@ -31,29 +31,68 @@ Each entry says where it was seen, what happened and its status. Product bugs co
 2. **A Screen Recording grant is not picked up until the worker restarts.** With the switch
    turned on while the worker ran, `macos_permissions` kept reporting `screenRecording: false`
    until the worker restarted (macOS offers "Quit & Reopen"; setup's own reopen relaunches the
-   app, which shows setup again). Status: open; setup could reopen itself when the switch flips.
+   app, which shows setup again). Status: fixed on branch `claude/benchmark-fixes-7371d4`, not
+   yet verified in a guest: a child of the worker reads the stored grant; setup reopens itself
+   when it flips and nothing is in flight, and a refused capture answers
+   `screen_recording_restart_required` and restarts the idle worker
+   (docs/features/tool-loop.md, section 8).
 3. **"Turn On…" for Screen Recording does not add the worker to the list.** On macOS 15.6.1 the
    Screen & System Audio Recording list stayed empty ("No Items") after the setup button opened
    it, so the worker had to be dragged in from the helper panel. Accessibility's "Turn On…" did
-   list the worker. Status: open.
+   list the worker. Status: changed on the same branch, not yet verified in a guest: "Turn On…"
+   also queries ScreenCaptureKit's shareable content, which registers the app in the list.
 4. **Stale observation ids cost the most steps.** In the 3-task pilot, 7 of 50 tool calls failed
    with `stale_observation`: the model clicked with the observation id it used one action
    earlier, and an action consumes its observation. A successful click answers with an effect
    summary ("AXButton \"Don't Check\" disappeared; a window closed") and `requiresObservation:
    true` but no new id. Expected: an action's result carries a fresh observation id with the
-   changed elements, or the old id stays valid while the window is unchanged. Status: open.
+   changed elements, or the old id stays valid while the window is unchanged. Status: fixed on
+   the same branch: a successful action returns the next `observationId`, with the elements it
+   brought up (docs/features/tool-loop.md, section 1).
 5. **App names that `macos_start_app` accepts fail elsewhere.** `macos_start_app {"app": "Visual
    Studio Code"}` succeeded, then `cua.getApp("Visual Studio Code")` returned `app_not_running`
-   (the process is named "Code"); `macos_observe` worked only with the bundle id. Status: open.
+   (the process is named "Code"); `macos_observe` worked only with the bundle id. Status: fixed
+   on the same branch: running apps also resolve by bundle file name, `CFBundleDisplayName` and
+   `CFBundleName` (section 4).
 6. **A failed `js` cell carries the whole API guide.** An `app_not_running` error inside a cell
-   came back with the 11.8 KB `cua` documentation (about 3,000 tokens). Status: open.
+   came back with the 11.8 KB `cua` documentation (about 3,000 tokens). Status: fixed on the
+   same branch: a failed cell carries a one-line pointer; the next successful cell gets the guide
+   (section 2).
 7. **Keyboard shortcuts in a background app fail with `foreground_required` even when the
    foreground policy is `always`.** The model retried through `js` with `app.activate()`.
-   Status: open.
+   All 12 refusals in the runs passed `delivery: "foreground"`, whose message pointed at
+   `macos_activate_app`, which the default profile does not publish. Status: fixed on the same
+   branch: `delivery: "foreground"` runs as a foreground lease when the policy allows it and
+   names `delivery: "background"` under `never` (section 6).
 8. **App permission prompts stall tasks.** "“Visual Studio Code” would like to access the
    microphone" (raised by the app under test) stayed on screen; the tool never touches
    protected system UI by design, while screenshot agents click Allow. Status: by design for
    users; the benchmark reports such episodes separately.
+
+### Tool loop (found in the valid run's transcripts)
+
+Across 16 valid episodes, 62 of 248 tool calls (25 %) failed, 122 observe, screenshot or find
+calls served 79 actions, and `macos_batch` was never called. Besides bugs 4 to 7:
+
+22. **A failed capture blocked every later `js` action.** "The last capture was not validated"
+    came back 6 times in those 16 episodes, for `pressKey("escape")` as much as for coordinates. Fixed on the same
+    branch: only coordinate input from the earlier image is refused (section 2).
+23. **`let app = …` in a second cell** threw "Identifier 'app' has already been declared" (3
+    times in the tool-call log). Fixed: top-level `let`, `const` and `class` are re-declarable (section 2).
+24. **`macos_screenshot {app}` refused apps with two windows** (`window_required`, 5 to 7 times per
+    run, mostly after a dialog or panel opened). Fixed: it takes the focused, else main window and lists the
+    others (section 3).
+25. **`observation_incomplete` refused paired reads in most episodes** (8 in one of them): generic AX failures (`-25200`) of single
+    attributes in Preview, TextEdit, Safari, Notes, Xcode and Finder, and every tree cut by the
+    small `limit`/`depth` the model passed. Fixed: such failures count as absent attributes, and a
+    tree cut by limit or depth is returned (with an extra secure-field scan); a tree cut by time
+    still refuses (section 5).
+26. **`macos_batch` was never used.** The descriptions now say what it saves, and the skill shows
+    a click, type, Return batch (section 7). Whether models use it shows only in a rerun.
+27. **Not changed: `macos_screenshot` returns no observation ID.** The model observed with
+    `limit: 2…5` just to get an ID for a coordinate click; a screenshot ID would grow the
+    screenshot's text, which the perf gate keeps from growing. `macos_observe
+    {includeScreenshot: true}` returns both in one call, now also for truncated trees.
 
 ### Eval runner (`eval/`)
 
