@@ -11,6 +11,16 @@ process.env.MACOS_COMPUTER_USE_TOOL_PROFILE ??= "full";
 // Fixture apps need no consent answers in E2E (docs/features/consent.md, "Test-only grants").
 // Set on import, so suites that copy process.env before staging the worker still pass it on.
 process.env.MACOS_COMPUTER_USE_E2E_TEST_GRANTS ??= "1";
+// App rules are off by default. The consent suite turns them on in the test-only defaults domain
+// for its own checks and clears them on exit, but an interrupted run skips that, and every later
+// suite would then see rules on. Every suite starts from the default (consent expects it too).
+try {
+  execFileSync(
+    "defaults",
+    ["delete", "dev.novnski.macos-computer-use.worker.e2e", "ConsentEnforced"],
+    { stdio: "pipe" },
+  );
+} catch {}
 // Test workers keep their activity timeline out of the user's history (docs/features/activity.md).
 // Set on import, so suites that copy process.env before staging still pass it on.
 process.env.MACOS_COMPUTER_USE_ACTIVITY_DIR ??= resolve(
