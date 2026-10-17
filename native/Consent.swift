@@ -240,14 +240,16 @@ final class Consent: NSObject {
     /// Never asks. `ask` means a prompt is needed.
     func evaluate(_ worker: Worker, _ method: String, _ input: [String: Any], _ target: ConsentTarget) -> Outcome {
         let session = worker.sessionID
-        let operation = Consent.describe(method, input)
-        let policy = self.policy(target)
         let name = target.name
         if target.pid == getpid() || target.bundleId == Consent.workerBundle {
-            return .deny(refusal("consent_denied", "worker_ui", "macOS Computer Use never operates its own windows (consent prompts, setup). Nothing was sent.", policy, operation: operation))
+            return .deny(refusal("consent_denied", "worker_ui", "macOS Computer Use never operates its own windows (consent prompts, setup). Nothing was sent.", self.policy(target), operation: Consent.describe(method, input)))
         }
-        // The client approved this call; with app rules off there is nothing more to check.
+        // The client approved this call; with app rules off (the default) there is nothing more to
+        // check, so the app is not classified (that reads its Info.plist) on every request: the
+        // gate and authorize() each evaluate once per call.
         if !enforced { return .allow("client_approved") }
+        let operation = Consent.describe(method, input)
+        let policy = self.policy(target)
         if policy.decision == .deny {
             let byDefault = storedApps[target.key]?["decision"] == nil
             let message = byDefault
