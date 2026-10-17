@@ -1,0 +1,82 @@
+import AppKit
+
+// Capture-privacy E2E fixture (e2e/capture-privacy.ts): one binary in several bundles; the bundle
+// ID's last component is the role. Every window is a solid colour, so a display capture shows at a
+// glance which windows were drawn:
+// - capture-granted: green, with a plain text field and a secure text field holding a value.
+// - capture-denied (a finance-category bundle that consent denies): magenta, over the right part of
+//   the granted window.
+// - capture-sensitive (on the test never-capture list): blue, over the granted window's lower left.
+// Arguments: <state path> [<granted state path> to place the window relative to the granted one].
+// Windows are ordered front without activating anything.
+let role = Bundle.main.bundleIdentifier?.split(separator: ".").last.map(String.init) ?? "capture-granted"
+let positional = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-") }
+let statePath = positional.first ?? ""
+if statePath.isEmpty { exit(2) }
+let anchorPath = positional.dropFirst().first
+
+final class ColorView: NSView {
+    var color = NSColor.white
+    override func draw(_ dirtyRect: NSRect) { color.setFill(); bounds.fill() }
+}
+
+final class Delegate: NSObject, NSApplicationDelegate {
+    var window: NSWindow!
+    let plain = NSTextField(string: "visible-text-4417")
+    let secret = NSSecureTextField(string: "hunter2-secret")
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        var frame: NSRect
+        if let anchorPath = anchorPath, let data = FileManager.default.contents(atPath: anchorPath),
+           let state = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let box = state["frame"] as? [Double], box.count == 4 {
+            let granted = NSRect(x: box[0], y: box[1], width: box[2], height: box[3])
+            frame = role == "capture-denied"
+                ? NSRect(x: granted.minX + granted.width * 0.6, y: granted.minY + granted.height * 0.3, width: 320, height: 240)
+                : NSRect(x: granted.minX - 140, y: granted.minY - 90, width: 260, height: 180)
+        } else {
+            // Away from the user's pointer, like the other fixtures.
+            let mouse = NSEvent.mouseLocation
+            let screen = NSScreen.screens.first { !NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main ?? NSScreen.screens[0]
+            let area = screen.visibleFrame
+            frame = NSRect(x: area.minX + 220, y: area.minY + 180, width: 560, height: 380)
+        }
+        window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.title = "Capture \(role)"
+        window.isReleasedWhenClosed = false
+        let content = ColorView(frame: NSRect(origin: .zero, size: frame.size))
+        switch role {
+        case "capture-denied": content.color = NSColor(srgbRed: 1, green: 0, blue: 1, alpha: 1)
+        case "capture-sensitive": content.color = NSColor(srgbRed: 0.1, green: 0.2, blue: 0.95, alpha: 1)
+        default: content.color = NSColor(srgbRed: 0, green: 0.69, blue: 0.31, alpha: 1)
+        }
+        window.contentView = content
+        if role == "capture-granted" {
+            for (field, y, id) in [(plain as NSTextField, 280.0, "privacy-plain"), (secret as NSTextField, 200.0, "privacy-secret")] {
+                field.frame = NSRect(x: 30, y: y, width: 320, height: 32)
+                field.font = .systemFont(ofSize: 20)
+                field.setAccessibilityIdentifier(id)
+                content.addSubview(field)
+            }
+            let label = NSTextField(labelWithString: "Capture privacy fixture")
+            label.font = .systemFont(ofSize: 22, weight: .semibold)
+            label.textColor = .white
+            label.frame = NSRect(x: 30, y: 100, width: 400, height: 32)
+            content.addSubview(label)
+        }
+        window.orderFrontRegardless()
+        Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { _ in self.write() }
+        write()
+    }
+    func write() {
+        let frame = window.frame
+        let state: [String: Any] = ["pid": Int(getpid()), "role": role, "windowNumber": window.windowNumber,
+                                    "frame": [frame.minX, frame.minY, frame.width, frame.height], "plain": plain.stringValue]
+        if let data = try? JSONSerialization.data(withJSONObject: state) { try? data.write(to: URL(fileURLWithPath: statePath), options: .atomic) }
+    }
+}
+
+let app = NSApplication.shared
+let delegate = Delegate()
+app.delegate = delegate
+app.setActivationPolicy(.regular)
+app.run()

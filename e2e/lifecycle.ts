@@ -3,7 +3,10 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import {
+  getDefaultEnvironment,
+  StdioClientTransport,
+} from "@modelcontextprotocol/client/stdio";
 import { bundleBuildId, NativeWorker } from "../src/native.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -27,6 +30,11 @@ try {
           command: "node",
           args: [resolve(root, "dist/server.js")],
           stderr: "pipe",
+          // The suite calls tools outside the default core profile.
+          env: {
+            ...getDefaultEnvironment(),
+            MACOS_COMPUTER_USE_TOOL_PROFILE: "full",
+          },
         }),
       ),
     ),

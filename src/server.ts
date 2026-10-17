@@ -26,7 +26,6 @@ import {
 } from "./ocr.js";
 import {
   imageFields,
-  imageOptionsSchema,
   pickImageOptions,
   presentImage,
   presentObservation,
@@ -34,12 +33,14 @@ import {
   trackToolProfile,
   withoutImageOptions,
 } from "./perception.js";
+import { currentProgress, installProgress } from "./progress.js";
 import { CuaRepl } from "./repl.js";
 import { trackResultShape } from "./result-shape.js";
 import { registerStructuredActionTools } from "./structured-actions.js";
 import { registerSystemUITools } from "./system-ui.js";
 import { registerTeachTool } from "./teach.js";
 import { registerTopologyTools } from "./topology-tools.js";
+import { serverInstructions } from "./untrusted.js";
 import { registerWaitTool } from "./waits.js";
 import { registerWorkflowTool, WorkflowWorker } from "./workflows.js";
 
@@ -47,7 +48,11 @@ import { registerWorkflowTool, WorkflowWorker } from "./workflows.js";
 // (src/workflows.ts).
 const worker = new WorkflowWorker();
 const runtime = new CuaRepl(worker);
-const server = new McpServer({ name: "macos-computer-use", version: "0.1.0" });
+// The untrusted-data notice is sent once here and on a session's first app-string result.
+const server = new McpServer(
+  { name: "macos-computer-use", version: "0.1.0" },
+  { instructions: serverInstructions },
+);
 // Before any registration: results take the shape the client can use (structuredContent and
 // inline images per client), and tools outside MACOS_COMPUTER_USE_TOOL_PROFILE are removed.
 trackResultShape(server);
@@ -55,6 +60,22 @@ const applyToolProfile = trackToolProfile(server);
 // Installed last, so its wrapper is outermost at registration and runs inside the shaping:
 // consent context and data labels apply to the raw result before it is shaped per client.
 installConsent(server, worker, runtime);
+// Progress for calls whose client passed a token (docs/features/protocol.md); the worker's step
+// lines reach the reporter of the call that made the request.
+installProgress(server);
+worker.progressSink = () => {
+  const progress = currentProgress();
+  if (!progress) return undefined;
+  return (value) => {
+    if (typeof value.done === "number" && typeof value.total === "number")
+      progress.steps(
+        value.done,
+        value.total,
+        typeof value.kind === "string" ? value.kind : undefined,
+      );
+    else if (typeof value.phase === "string") progress.waiting(value.phase);
+  };
+};
 worker.clientInfo = () => server.server.getClientVersion();
 const outputSchema = z.object({
   ok: z.boolean(),
@@ -125,13 +146,20 @@ const mutation = {
   idempotentHint: false,
   openWorldHint: true,
 };
+/** Changes only what the user sees (focus, selection, scroll position, pointer); repeatable. */
+const localChange = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+};
 
 server.registerTool(
   "js",
   {
     title: "Computer Use JavaScript",
     description:
-      'Control native apps and browsers through the persistent cua API. On the first invocation or after reset, call exactly one entry point: await cua.getState(); or let app = await cua.getApp("App name");. The result supplies documentation and initial UI state. Bindings persist across calls. Use nodeRepl.write(value) for text and await nodeRepl.emitImage(bytes) for images. Read fresh UI state after acting. Background mode keeps the real pointer and foreground app available to the user.',
+      'Control native apps and browsers through the persistent cua API. On the first invocation or after reset, call exactly one entry point: await cua.getState(); or let app = await cua.getApp("App name");. The result supplies documentation and initial UI state. Bindings persist across calls. Use nodeRepl.write(value) for text and await nodeRepl.emitImage(bytes) for images. Read fresh UI state after acting. Background mode keeps the real pointer and foreground app available to the user. cua also reaches every capability the server does not publish as a tool.',
     inputSchema: z.object({
       code: z.string(),
       timeout_ms: z.number().int().positive().optional(),
@@ -149,7 +177,13 @@ server.registerTool(
     description:
       "Reset the persistent JavaScript runtime. Bindings are discarded. Apps and tabs remain open. The next js call initializes the cua API again.",
     inputSchema: z.object({}),
-    annotations: { ...mutation, destructiveHint: false, openWorldHint: false },
+    // Resetting twice leaves the same fresh runtime (docs/features/protocol.md, item 15).
+    annotations: {
+      ...mutation,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
   },
   async () => {
     return runtime.reset();
@@ -169,7 +203,7 @@ server.registerTool(
     annotations: { ...readOnly, readOnlyHint: false },
   },
   async () => {
-    // First: a wait blocks the native connection that turn_ended itself needs.
+    // The turn's waits end with it, before its feedback and temporary tabs are released.
     await worker.cancelWaits("turn_ended");
     await endBrowserTask();
     return invoke("turn_ended");
@@ -238,18 +272,38 @@ server.registerTool(
           "Include the app's menu bar; omitted by default to keep unrelated menu content out.",
         ),
       includeScreenshot: z.boolean().default(false),
-      image: imageOptionsSchema.optional(),
+      // Compact: the worker checks image options before capturing (invalid_input).
+      image: z
+        .looseObject({})
+        .optional()
+        .describe(
+          "Size of the included screenshot, as macos_screenshot: maxLongEdge, maxPixels, scale, format png|jpeg, quality.",
+        ),
       includeBlockers: z.boolean().default(false),
       windowId: z.number().int().positive().optional(),
       text: z.enum(["none", "ocr"]).default("none"),
-      ocr: textOptionsSchema.optional(),
-      marks: marksOptionsSchema.optional(),
+      // Compact: the handler parses these with textOptionsSchema (macos_read_text's options).
+      ocr: z
+        .looseObject({})
+        .optional()
+        .describe(
+          "macos_read_text options: level fast|accurate, languages, languageCorrection, minConfidence, region, includeWords, structure, maxLines, maxChars, minTextHeight, timeoutMs.",
+        ),
+      // Compact: the handler parses these with marksOptionsSchema.
+      marks: z
+        .union([z.boolean(), z.looseObject({})])
+        .optional()
+        .describe(
+          "Set-of-marks for apps with little accessibility: numbered AX, OCR and shape boxes on the window image; macos_click takes markId. true or {maxMarks, minSize, sources, annotate, level, timeoutMs}.",
+        ),
     }),
     outputSchema,
     annotations: readOnly,
   },
   async (args) => {
-    const { text, ocr, format, filter, marks, ...observe } = args;
+    const { text, ocr, format, filter, marks: rawMarks, ...observe } = args;
+    const marks =
+      rawMarks === undefined ? undefined : marksOptionsSchema.parse(rawMarks);
     const withMarks = marks !== undefined && marks !== false;
     const result = await invoke(
       withMarks
@@ -316,7 +370,8 @@ for (const [name, method, description] of [
             })
           : z.object({ app, ...summaryInput }),
       outputSchema,
-      annotations: mutation,
+      // Launching or raising an app adds nothing it cannot undo, and repeating it changes nothing.
+      annotations: localChange,
     },
     (args) => invoke(method, args),
   );
@@ -329,22 +384,22 @@ const delivery = z
   .enum(["background", "foreground"])
   .default("background")
   .describe(
-    "background: input to the app's process without raising it or moving the pointer. foreground needs macos_activate_app first.",
+    "background: no raise, pointer untouched; foreground needs macos_activate_app.",
   );
 // Coordinate pointer overrides; auto picks per app type (docs/features/chromium-input.md).
 const pointerRoute = z
   .enum(["auto", "pid", "skylight", "skylight_primer"])
   .default("auto")
-  .describe("Diagnostic override of the coordinate pointer route; keep auto.");
+  .describe("Diagnostic; keep auto.");
 const backgroundModifier = z
   .enum(["auto", "command", "none"])
   .default("auto")
-  .describe("Whether a background coordinate click carries ⌘; keep auto.");
+  .describe("Whether a background click carries ⌘; keep auto.");
 server.registerTool(
   "macos_click",
   {
     title: "Click observed control",
-    description: `Click an element (AXPress), recognized text (textId), a mark (markId) or screen-point x/y. ${actionDescription}`,
+    description: `Click an element (AXPress), text (textId), mark (markId) or screen point x/y. ${actionDescription}`,
     inputSchema: z
       .object({
         observationId,
@@ -398,7 +453,8 @@ server.registerTool(
       ...summaryInput,
     }),
     outputSchema,
-    annotations: mutation,
+    // The same value set twice is the same state.
+    annotations: { ...mutation, idempotentHint: true },
   },
   (args) => invoke("act", { ...args, operation: "set_value" }),
 );
@@ -480,7 +536,7 @@ server.registerTool(
       ...summaryInput,
     }),
     outputSchema,
-    annotations: mutation,
+    annotations: localChange,
   },
   (args) => invoke("act", { ...args, operation: "select_text" }),
 );
@@ -509,7 +565,8 @@ server.registerTool(
         "Supply elementId or x and y",
       ),
     outputSchema,
-    annotations: mutation,
+    // Scrolling moves a view; it changes no content, but each call scrolls further.
+    annotations: { ...localChange, idempotentHint: false },
   },
   (args) => invoke("act", { ...args, operation: "scroll" }),
 );
@@ -565,14 +622,37 @@ registerNativeActionTools(server, {
 server.registerTool(
   "macos_screenshot",
   {
-    title: "Capture one app window",
+    title: "Capture an app window or a display",
     description:
-      "Capture one app window as an image (Screen Recording required). Defaults fit every Claude model: 1568 px long edge, 1.15 MP, PNG; 2026 models accept maxLongEdge 2576 with maxPixels 3750000. The text block gives windowId, returned and source pixel sizes, bounds in screen points and pixelsPerPoint (screen x = bounds.x + px / pixelsPerPoint). macos_zoom reads details of this capture without capturing again.",
-    inputSchema: z.object({
-      app,
-      windowId: z.number().int().positive().optional(),
-      ...imageFields,
-    }),
+      "Capture one app window (app, windowId?) or one display (displayId from macos_layout) as an image (Screen Recording required). A display capture draws every app's windows except the worker's own and never-capture apps (with app rules on, only apps this session may use; apps narrows it further); everything else, including the wallpaper, is a neutral fill, and its text lists the drawn windows. Secure text fields are filled grey in every capture (redactions counts them); never-capture apps (password managers by default) are refused. Defaults fit every Claude model: 1568 px long edge, 1.15 MP, PNG; 2026 models accept maxLongEdge 2576 with maxPixels 3750000. The text block gives returned and source pixel sizes, bounds in screen points and pixelsPerPoint (screen x = bounds.x + px / pixelsPerPoint). macos_zoom reads details of this capture without capturing again.",
+    inputSchema: z
+      .object({
+        app: app.optional(),
+        windowId: z.number().int().positive().optional(),
+        displayId: z
+          .number()
+          .int()
+          .positive()
+          .optional()
+          .describe("A display from macos_layout instead of app."),
+        apps: z
+          .array(z.string().min(1).max(1024))
+          .min(1)
+          .max(50)
+          .optional()
+          .describe(
+            "With displayId: draw only these apps' windows (bundle ID, name or PID). Never adds a window.",
+          ),
+        ...imageFields,
+      })
+      .refine(
+        (v) => (v.app === undefined) !== (v.displayId === undefined),
+        "Supply exactly one of app or displayId",
+      )
+      .refine(
+        (v) => v.apps === undefined || v.displayId !== undefined,
+        "apps narrows a display capture; pass displayId",
+      ),
     annotations: readOnly,
   },
   async (args) => {

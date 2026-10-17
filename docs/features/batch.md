@@ -97,6 +97,39 @@ Claude's `app_batch` and OpenAI's `computer_call.actions[]` exist for the same r
     `macos_screenshot`): `content` holds the complete result as JSON text followed by the
     capture images, and reads the same in every client and with structured content disabled.
 
+### Schema and reply size (found by eval-bench on the integration trunk)
+
+15d. Codex dropped the whole MCP server ("tools aren't available") because the batch input
+    schema was 29,178 bytes: a discriminated union repeating each tool's fields, and `expect`
+    embedding every `macos_wait` condition. `expect` also added about 4 KB to each of the ten
+    action tools. The batch step is now one flat object (`type` plus shared optional fields)
+    and `expect.wait` is a plain object; the worker enforces which fields each step type
+    accepts (`invalid_step` names the stray field) and validates the wait condition
+    (`invalid_expectation`), so nothing is accepted silently. Budget: the batch input schema
+    under 3 KB, `expect`/`settleMs`/`effect` under 1 KB per action tool.
+15e. Effect reports made action replies 3–5 times larger. The default effect is
+    `{kind, summary}` with a one-line summary (at most 160 characters); the change lists, read
+    times and notification counts (`details`) are returned only with `effect: "full"` or when
+    the action has an `expect`.
+
+15f. (Speed gate, 2026-10-17: every action was 180–195 ms slower than 7f4529b; the budget is
+    +10 ms p50 / +25 ms p95.) The default effect is a light check with no settle and no window
+    reads: before and after the action it reads only the target (the element, the element at the
+    point, or keyboard focus for keys), the focused element and the app's window list, and it
+    collects the accessibility notifications already delivered when the action returns, without
+    waiting. The whole-window diff, the adaptive settle and `details` run only with
+    `effect: "full"` or an `expect`. Light results: `changed` (the target, focus or window count
+    changed, a scroll or drag route read back movement, or the app reported a change that names
+    the element), `no_visible_change` scoped to what was read ("no change to the target, focus or
+    windows"), `unknown` for targets that expose nothing. Risk: a change the app makes after the
+    action returns (async work, animations) is not seen; such callers use `expect` with
+    `timeoutMs` or `effect: "full"`. Batch steps run back to back without a settle; a `wait` step
+    or `expect` paces UI that changes asynchronously.
+15g. (Found after merging trunk b9f36c2) `WorkflowWorker.request` overrode the request without
+    the cancellation signal, so a cancelled batch kept running or started later again. The batch
+    handler now also scopes its signal (`cancellationScope`), so every native request made for
+    the call carries it even through a subclass that forgets to forward it.
+
 ### Captures
 
 17. A `capture` step returns the paired observation and image using the existing
@@ -122,6 +155,17 @@ Claude's `app_batch` and OpenAI's `computer_call.actions[]` exist for the same r
 22. Settle after dispatch: wait until no accessibility notification arrived for 120 ms
     (at least 80 ms after dispatch), capped by `settleMs` (default 1000, 0–5000). A cap
     reached while notifications still arrive is reported (`settled: false`).
+22a. (Revised after eval-bench measured replies 160–190 ms slower; since item 15f this applies
+    only to `effect: "full"` and `expect`) The settle is adaptive: it
+    returns once no notification arrived for 40 ms, at least 30 ms after dispatch, and keeps
+    waiting while notifications continue (up to `settleMs`). The fixed 80 ms minimum and 120 ms
+    quiet window were spent on every action that changed nothing. Risk: an app that takes longer
+    than that to process posted input reads as unchanged. Mitigations: posted pointer and key
+    input already spends at least 50–60 ms inside the action (button hold, synthetic
+    activation), AX actions change state synchronously, and `expect` with `timeoutMs` or a
+    larger `settleMs` waits longer when the caller knows the app is slow. The reads skip the
+    separate value request for container roles that carry no value, and each read still
+    stays within its 250 ms budget.
 23. Apps differ in the notifications they post (AppKit posts none for enabled changes);
     the diff of the two reads decides, notifications only pace the settle. Notifications
     that announced a change the reads cannot show (reverted, or outside the bounded read)
@@ -169,6 +213,32 @@ Claude's `app_batch` and OpenAI's `computer_call.actions[]` exist for the same r
 35. In a single tool an unmet expectation is a successful dispatch with
     `expectation: unmet`; it is not an error.
 
+### Native-action preprocessing in steps (follow-up, written before implementation)
+
+After the native-actions merge, single tools run `prepareNativeAction` (native/NativeActions.swift)
+before `act`; batch steps went straight to `actWithEffect`, and the step schema lacked the new
+arguments.
+
+36. Every action step runs the same preprocessing as its single tool, when the step runs
+    (after earlier steps), with the step's one-use authorization.
+37. `target: "focused"` (click, type_text, press_key) acts on the element focused when the
+    step runs and names it in the step result (`focusedTarget`, `resolvedFocus`); no focused
+    element stops the batch with `no_focused_element` before the step starts (`failed`); a
+    focused secure field is refused by the action itself (`secure_field`), before anything is
+    sent. The focused element is not checked
+    against the observation (as in the single tools); an internal "focused" target lives only
+    in the step's authorization.
+38. `target` counts as the step's one target: combined with `elementId`, `textId` or
+    coordinates it refuses the whole batch (`invalid_step`) before anything runs.
+39. `move` steps (hover) run the hover refusal: an AppKit app in the background fails with
+    `hover_requires_foreground` before anything is sent, with `details.help`; the batch stops.
+    Leases stay refused in steps.
+40. Typing options (`mode`, `overwrite`, `disableSubstitutions`, `textRoute`) and drag
+    `points` take the single tools' values; invalid ones refuse the whole batch before the
+    first step. Every drag point must lie inside an observed window, and before the step each
+    point's window must still be at its observed frame (`stale_target`).
+41. A substitution suspension in a step is restored before the next step starts.
+
 ## API
 
 MCP tool `macos_batch`:
@@ -194,9 +264,15 @@ MCP tool `macos_batch`:
 ```
 
 Action steps take the single tools' arguments (`macos_click`, `macos_set_value`,
-`macos_type_text`, `macos_press_key`, `macos_scroll`, `macos_drag`, including `delivery`,
-`textId`, `pointerRoute` and `backgroundModifier`) plus `expect` and `settleMs`; unknown
-arguments are refused. `capture` takes `windowId`, `limit` and `depth`.
+`macos_type_text`, `macos_press_key`, `macos_scroll`, `macos_drag`, and `move` for
+`macos_move`, including `delivery`, `textId`, `pointerRoute`, `backgroundModifier`,
+`target: "focused"`, the typing options `mode`, `overwrite`, `disableSubstitutions` and
+`textRoute`, and drag `points`) plus `expect`, `settleMs` and `effect`, and run the same
+pre-act checks (items 36-41); foreground leases are refused. `capture` takes `windowId`,
+`limit` and `depth`. The published step schema is one flat object (`type` plus every field
+optional) to stay small (item 15d); the worker refuses a field the step's type does not take,
+and out-of-range values, with `invalid_step` before anything runs. Batch-level `delivery`,
+`settleMs` and `effect` are defaults for steps that omit them.
 
 The result lists every step with `status` (`dispatched`, `waited`, `captured`, `failed`,
 `failed_uncertain` for an action that failed after it began, `not_executed`), its
@@ -209,7 +285,13 @@ image. There is no `structuredContent` (item 15c). `observationId` is set only w
 
 Every native action result (`macos_click`, `macos_set_value`, `macos_type_text`,
 `macos_press_key`, `macos_secondary_action`, `macos_select_text`, `macos_scroll`,
-`macos_drag`, `macos_scroll_to`, `macos_menu` invoke, and `cua` actions) carries:
+`macos_drag`, `macos_scroll_to`, `macos_menu` invoke, and `cua` actions) carries an effect.
+By default it comes from the light check (item 15f): the target, focus and window count read
+before and after the action, plus notifications already delivered, with no settle. With
+`effect: "full"` or an `expect`, the action settles and the whole window is diffed. Either way
+the default reply is compact, `{"kind": "changed", "summary": "Value of AXStaticText \"Count: 1\"
+changed: \"Count: 0\" → \"Count: 1\"."}` (summary at most 160 characters, one line). With
+`effect: "full"`, or when the action has an `expect`, it also carries `details`:
 
 ```json
 "effect": {
@@ -240,7 +322,9 @@ disconnect ended it.
 ## Design
 
 - Native: `native/Batch.swift` (`batch`), `native/Effects.swift` (reads, settle, diff and
-  `actWithEffect`, which now wraps every `act`), `native/Expectations.swift`. Dispatch in
+  `actWithEffect`, which now wraps every `act`), `native/Expectations.swift`. Each action step
+  passes `prepareNativeAction` (native/NativeActions.swift) on its one-use authorization before
+  `actWithEffect`, like the single tools. Dispatch in
   `Worker.swift` is two lines; `Target` gained the observed frame.
 - One authorization per step: before each action step the batch re-reads the element
   (role, title, frame, still attached) or the windows under each coordinate (front-to-back
@@ -336,6 +420,14 @@ the same build `bun run e2e:cancellation` (`artifacts/cancellation-1792188866730
 `direction` (`none` gives `no_visible_change`; `opposite` is named in the summary) instead of
 the removed `moved`.
 
+Schema and reply size (items 15d, 15e, 22a), measured with `bun e2e/bench.ts --only schema`
+(no worker): the `macos_batch` input schema went from 29,178 to 2,623 bytes, `macos_set_value`
+from 4,695 to 1,462, and the whole `tools/list` from 151,156 to 92,093 bytes
+(`artifacts/bench-schema-final-2026-10-17T00-10-07-184Z`). The reply-size and latency effect
+of compact effects and the adaptive settle, the suites and a real Codex run were not run in this
+session: from 2026-10-17 only the orchestrator runs suites on this Mac. The pre-change build is
+kept for that comparison (`bun e2e/bench.ts --repeat 5 --checkout <snapshot>`).
+
 Wall time for the same 6 steps (2 clicks of Increment, 2 of No-op, type_text, press_key):
 
 | settle | 6 single actions, each after an observe (12 MCP calls) | observe + one batch (2 MCP calls) | native batch |
@@ -349,6 +441,23 @@ and the settle). The saving that matters is model turns: a direct-tool client ma
 calls, each a model turn of seconds, where the batch needs 2. The effect costs about 130 ms
 per action at the default settle (two reads of about 20 ms for this 26-element window plus
 the quiet period); `settleMs: 0` reads at once.
+
+### Batch-step preprocessing and cancellation (2026-10-17, branch input-fixes)
+
+`bun e2e/batch.ts`: 14 passed, 0 failed, 1 skipped (Stop from the menu, foreground-gated),
+`artifacts/batch-1792191010734/result.json`. "steps run the single tools' native-action checks":
+three `target: "focused"` steps (type, key, click) named the focused AXTextField and the field
+read "Grace"; with nothing focused the batch stopped at the focused step (`no_focused_element`,
+statuses dispatched, failed, not_executed) and nothing was typed; a `move` step was refused with
+`hover_requires_foreground` before anything was sent; a 3-point drag path reached the canvas at
+its first and last points and through the middle one; an element plus `target`, a drag point
+outside the windows and points plus coordinates each refused the whole batch.
+
+Found on integration/build-out: "MCP cancellation stops a running batch" failed there too (the
+third step ran 4.2 s after the cancel), because `ConsentAwareWorker.request` dropped the
+cancellation signal. With the signal passed through, both cancellation cases pass. "a batch
+cancelled while queued never starts" now holds the connection with a batch on a second fixture
+instance: a wait no longer blocks it, and a session keeps one observation per app.
 
 ## Limits
 

@@ -1,18 +1,11 @@
 // Shared setup for e2e/workflows.ts and e2e/teach.ts: the WorkflowsFixture app, a private signed
 // worker daemon, the real MCP server over stdio and the external-process input helper.
 import { execFileSync, spawnSync } from "node:child_process";
-import {
-  mkdir,
-  mkdtemp,
-  readFile,
-  rename,
-  rm,
-  writeFile,
-} from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { socketPath } from "./socket-dir.js";
 import { stageTestWorker } from "./test-worker.js";
 
 export const root = resolve(import.meta.dir, "..");
@@ -45,12 +38,11 @@ export async function setup(label: string) {
   const only = process.argv
     .find((item) => item.startsWith("--only="))
     ?.slice(7);
-  const socketDir = await mkdtemp(resolve(tmpdir(), "wf-"));
   const workflowDir = resolve(dir, "workflows");
   const env = {
     ...process.env,
     MACOS_COMPUTER_USE_APP_PATH: await stageTestWorker(root),
-    MACOS_COMPUTER_USE_SOCKET_PATH: resolve(socketDir, "w.sock"),
+    MACOS_COMPUTER_USE_SOCKET_PATH: socketPath(),
     MACOS_COMPUTER_USE_WORKER_MODE: "daemon",
     MACOS_COMPUTER_USE_WORKFLOW_DIR: workflowDir,
   } as Record<string, string>;
@@ -280,7 +272,6 @@ export async function setup(label: string) {
         error: String(error),
       });
     }
-    await rm(socketDir, { recursive: true, force: true }).catch(() => {});
     const counts = {
       passed: cases.filter((item) => item.status === "passed").length,
       failed: cases.filter((item) => item.status === "failed").length,

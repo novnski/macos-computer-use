@@ -13,6 +13,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { chromium } from "playwright-core";
 import { nativeHostManifest } from "./browser-harness.js";
 import { foregroundSkipReason, foregroundTests } from "./focus-guard.js";
+import { socketPath } from "./socket-dir.js";
 import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -28,8 +29,7 @@ if (!foregroundTests) {
   process.exit(0);
 }
 await mkdir(resolve(dir, "profile/NativeMessagingHosts"), { recursive: true });
-// Unix-domain socket paths must fit sockaddr_un.sun_path (104 bytes on macOS).
-const socket = resolve(root, `build/s-${process.pid}.sock`);
+const socket = socketPath();
 const app = await stageTestWorker(root);
 process.env.MACOS_COMPUTER_USE_SOCKET_PATH = socket;
 process.env.MACOS_COMPUTER_USE_APP_PATH = app;

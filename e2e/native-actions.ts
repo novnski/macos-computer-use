@@ -6,8 +6,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -21,6 +21,7 @@ import {
   launchInBackground,
 } from "./focus-guard.js";
 import { signForTests } from "./sign.js";
+import { socketPath } from "./socket-dir.js";
 import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -29,8 +30,7 @@ const dir = resolve(
   `artifacts/native-actions-${new Date().toISOString().replace(/[:.]/g, "-")}`,
 );
 await mkdir(dir, { recursive: true });
-const socketDir = await mkdtemp(resolve(tmpdir(), "nat-"));
-const socket = resolve(socketDir, "w.sock");
+const socket = socketPath();
 const workerApp = await stageTestWorker(root);
 const fixtureApp = resolve(root, "build/Native Actions Fixture.app");
 const domain = "dev.novnski.macos-computer-use.fixture.native-actions";
@@ -62,6 +62,13 @@ execFileSync(
   { cwd: root, stdio: "pipe" },
 );
 signForTests(fixtureApp);
+// Input from another process, as e2e/intervention.ts sends it (never hardware input).
+const injector = resolve(dir, "external-input");
+execFileSync("xcrun", ["swiftc", "e2e/ExternalInput.swift", "-o", injector], {
+  cwd: root,
+  stdio: "pipe",
+});
+signForTests(injector);
 
 type Element = {
   elementId: string;
@@ -116,8 +123,18 @@ const calls: Record<string, unknown>[] = [];
 const substitutionTable: Record<string, unknown>[] = [];
 const hoverTable: Record<string, unknown>[] = [];
 const contextMenuTable: Record<string, unknown>[] = [];
+const typingRows: Record<string, unknown>[] = [];
+const menuInputTable: Record<string, unknown>[] = [];
+/** The user's own input that interrupted a section-7 menu case (the case then ran once more). */
+const hardwareInterruptions: Record<string, unknown>[] = [];
 const unverified: string[] = [];
+// --only=<text>: run only the checks whose name contains it (the fixture setup always runs).
+const only = process.argv.find((item) => item.startsWith("--only="))?.slice(7);
 async function check(name: string, body: () => Promise<unknown>) {
+  if (only && !name.includes(only) && !name.startsWith("user focus kept")) {
+    checks.push({ name, ok: true, detail: { skipped: `--only=${only}` } });
+    return;
+  }
   try {
     checks.push({ name, ok: true, detail: await body() });
   } catch (error) {
@@ -960,117 +977,334 @@ try {
   await focusKept("hover");
 
   // ---- 7. Context menus ----
-  await check("context menu lists items and closes", async () => {
+  // The user's own input reaching the target while the menu is open makes the call refuse
+  // (section 9 of the doc). That is the user's, not a test failure: record it, wait out the quiet
+  // period and run the case once more.
+  const interruptions = [
+    "user_interaction_active",
+    "user_intervention_requires_observation",
+  ];
+  class UserInterrupted extends Error {}
+  const notInterrupted = (reply: Reply, label: string) => {
+    const report = reply.error?.details?.contextMenu as
+      | { inputSource?: string }
+      | undefined;
+    // Hardware input during the call, or a refusal before the menu opened because such input
+    // is still inside its quiet period (no menu report then).
+    if (
+      interruptions.includes(String(reply.error?.code)) &&
+      (report === undefined || report.inputSource === "hardware_or_system")
+    ) {
+      hardwareInterruptions.push({ label, report });
+      throw new UserInterrupted(JSON.stringify(report));
+    }
+    return reply;
+  };
+  const onceMoreIfUser =
+    <T>(body: () => Promise<T>) =>
+    async () => {
+      try {
+        return await body();
+      } catch (error) {
+        if (!(error instanceof UserInterrupted)) throw error;
+        await Bun.sleep(1500);
+        return { interruptedByUserInput: error.message, retry: await body() };
+      }
+    };
+  await check(
+    "context menu lists items and closes",
+    onceMoreIfUser(async () => {
+      const o = await observe();
+      const target = find(o, "Context target");
+      const t = await fixtureTime();
+      const reply = notInterrupted(
+        await call("macos_context_menu", {
+          observationId: o.observationId,
+          elementId: target.elementId,
+        }),
+        "context menu lists items and closes",
+      );
+      const events = await eventsSince(t, [
+        "menu_open",
+        "menu_close",
+        "menu_choose",
+        "menu_right_down",
+      ]);
+      const row = {
+        case: "list",
+        actions: target.actions,
+        reply: reply.ok ? reply.data?.contextMenu : reply.error,
+        events,
+      };
+      contextMenuTable.push(row);
+      assert.equal(reply.ok, true, JSON.stringify(reply.error));
+      const menu = reply.data?.contextMenu as Record<string, unknown>;
+      assert.equal(menu.closed, true);
+      assert.equal(menu.frontmostChanged, false);
+      assert.equal(menu.pointerMoved, false);
+      assert.deepEqual(
+        (menu.items as { title: string; separator?: boolean }[])
+          .filter((item) => !item.separator)
+          .map((item) => item.title),
+        ["Alpha", "Beta", "More", "Disabled"],
+      );
+      assert.equal(
+        events.some((event) => event.kind === "menu_choose"),
+        false,
+      );
+      return row;
+    }),
+  );
+  await check(
+    "context menu chooses a submenu item",
+    onceMoreIfUser(async () => {
+      const o = await observe();
+      const target = find(o, "Context target");
+      const t = await fixtureTime();
+      const reply = notInterrupted(
+        await call("macos_context_menu", {
+          observationId: o.observationId,
+          elementId: target.elementId,
+          path: ["More", "Gamma"],
+        }),
+        "context menu chooses a submenu item",
+      );
+      const events = await until(
+        () => eventsSince(t, ["menu_open", "menu_close", "menu_choose"]),
+        (e) => e.some((event) => event.kind === "menu_close"),
+        "menu closed",
+      );
+      const row = {
+        case: "choose",
+        reply: reply.ok ? reply.data?.contextMenu : reply.error,
+        events,
+      };
+      contextMenuTable.push(row);
+      assert.equal(reply.ok, true, JSON.stringify(reply.error));
+      assert.ok(
+        events.some(
+          (event) => event.kind === "menu_choose" && event.item === "Gamma",
+        ),
+      );
+      assert.equal(
+        events.some((event) => event.active),
+        false,
+      );
+      return row;
+    }),
+  );
+  await check(
+    "context menu refuses a disabled item and closes",
+    onceMoreIfUser(async () => {
+      const o = await observe();
+      const target = find(o, "Context target");
+      const reply = notInterrupted(
+        await call("macos_context_menu", {
+          observationId: o.observationId,
+          elementId: target.elementId,
+          path: ["Disabled"],
+        }),
+        "context menu refuses a disabled item and closes",
+      );
+      assert.equal(
+        reply.error?.code,
+        "menu_item_disabled",
+        JSON.stringify(reply),
+      );
+      await Bun.sleep(300);
+      const o2 = await observe();
+      assert.equal(
+        o2.elements.some((item) => item.role === "AXMenu"),
+        false,
+      );
+      return "closed";
+    }),
+  );
+  await check(
+    "context menu by right-click",
+    onceMoreIfUser(async () => {
+      const o = await observe();
+      const target = find(o, "Context target");
+      const t = await fixtureTime();
+      const reply = notInterrupted(
+        await call("macos_context_menu", {
+          observationId: o.observationId,
+          ...center(target),
+          method: "right_click",
+          path: ["Beta"],
+        }),
+        "context menu by right-click",
+      );
+      await Bun.sleep(400);
+      const events = await eventsSince(t);
+      const row = {
+        case: "right_click",
+        reply: reply.ok ? reply.data?.contextMenu : reply.error,
+        events: events.map((event) => [event.kind, event.item, event.active]),
+      };
+      contextMenuTable.push(row);
+      return row;
+    }),
+  );
+  await focusKept("context menus");
+
+  // ---- 8. The default typing path never types twice (follow-up; section 8 of the doc) ----
+  // The fixture stalls its main thread inside the next insertion, so the Accessibility insert is
+  // answered late or not at all. No typing option is passed: this is the shared default route.
+  const typedOnce = async (
+    text: string,
+    stallMs: number,
+    afterContextMenu: boolean,
+  ) => {
+    await fixtureCommand("clear");
+    await fixtureCommand("focus follow");
+    if (afterContextMenu) {
+      const o = await observe();
+      await ok("macos_context_menu", {
+        observationId: o.observationId,
+        elementId: find(o, "Context target").elementId,
+      });
+    }
+    await fixtureCommand(`stall ${stallMs}`);
+    const o = await observe();
+    const sent = Date.now();
+    const reply = await call("macos_type_text", {
+      observationId: o.observationId,
+      text,
+    });
+    const replyMs = Date.now() - sent;
+    // Refused before the insert reached the fixture (the user's own input in its quiet period):
+    // nothing was typed, so the case may run once more.
+    if (
+      interruptions.includes(String(reply.error?.code)) &&
+      !(await state()).events.some((event) => event.kind === "stall")
+    ) {
+      hardwareInterruptions.push({
+        label: `typing ${text}`,
+        error: reply.error?.code,
+      });
+      throw new UserInterrupted(String(reply.error?.message));
+    }
+    // Let the stall end and anything still queued (a late insert, fallback keys) arrive.
+    await Bun.sleep(Math.max(0, stallMs - replyMs) + 1500);
+    const settled = await state();
+    const row = {
+      stallMs,
+      afterContextMenu,
+      replyMs,
+      reply: reply.ok ? "ok" : reply.error?.code,
+      field: settled.follow,
+      stalls: settled.events.filter((event) => event.kind === "stall"),
+    };
+    typingRows.push(row);
+    assert.equal(settled.follow, text, `typed once: ${JSON.stringify(row)}`);
+    assert.ok(
+      reply.ok || reply.error?.code === "insert_uncertain",
+      JSON.stringify(row),
+    );
+    return row;
+  };
+  await check(
+    "default type_text after a context menu types a stalled insert once",
+    onceMoreIfUser(() => typedOnce("short", 2500, true)),
+  );
+  await check(
+    "default type_text types an insert stalled past two AX timeouts once",
+    onceMoreIfUser(() => typedOnce("late", 13000, false)),
+  );
+  await focusKept("default typing");
+
+  // ---- 9. The user's own input while our context menu is open (section 9 of the doc) ----
+  // The fixture holds its next menu for 1 s, before it shows or while it tracks, and another
+  // process sends input to the fixture 300 ms into the call.
+  const menuWithUserInput = async (
+    stall: "before" | "during",
+    input: string[],
+    path?: string[],
+  ) => {
+    await fixtureCommand("clear");
+    // An earlier case's interruption needs its quiet period before the next explicit read.
+    await Bun.sleep(900);
     const o = await observe();
     const target = find(o, "Context target");
+    const pad = center(find(o, "Drag pad"));
+    const args =
+      input[0] === "click" ? ["click", String(pad.x), String(pad.y)] : input;
+    await fixtureCommand(`menu-stall ${stall} 1000`);
     const t = await fixtureTime();
-    const reply = await call("macos_context_menu", {
+    const pending = call("macos_context_menu", {
       observationId: o.observationId,
       elementId: target.elementId,
+      ...(path ? { path } : {}),
     });
+    await Bun.sleep(300);
+    execFileSync(injector, [String(fixture?.pid), ...args]);
+    const reply = await pending;
+    await Bun.sleep(1500);
     const events = await eventsSince(t, [
       "menu_open",
       "menu_close",
       "menu_choose",
-      "menu_right_down",
+      "menu_stall",
+      "drag_down",
     ]);
+    await Bun.sleep(800);
+    const after = await observe();
     const row = {
-      case: "list",
-      actions: target.actions,
-      reply: reply.ok ? reply.data?.contextMenu : reply.error,
-      events,
+      stall,
+      input: input.join(" "),
+      path: path ?? null,
+      reply: reply.ok
+        ? { ok: true, contextMenu: reply.data?.contextMenu }
+        : reply.error,
+      fixtureEvents: events.map((event) => [
+        event.kind,
+        event.item ?? event.phase ?? null,
+      ]),
+      menuOpenAfter: after.elements.some((item) => item.role === "AXMenu"),
     };
-    contextMenuTable.push(row);
-    assert.equal(reply.ok, true, JSON.stringify(reply.error));
-    const menu = reply.data?.contextMenu as Record<string, unknown>;
-    assert.equal(menu.closed, true);
-    assert.equal(menu.frontmostChanged, false);
-    assert.equal(menu.pointerMoved, false);
-    assert.deepEqual(
-      (menu.items as { title: string; separator?: boolean }[])
-        .filter((item) => !item.separator)
-        .map((item) => item.title),
-      ["Alpha", "Beta", "More", "Disabled"],
-    );
-    assert.equal(
-      events.some((event) => event.kind === "menu_choose"),
-      false,
-    );
-    return row;
-  });
-  await check("context menu chooses a submenu item", async () => {
-    const o = await observe();
-    const target = find(o, "Context target");
-    const t = await fixtureTime();
-    const reply = await call("macos_context_menu", {
-      observationId: o.observationId,
-      elementId: target.elementId,
-      path: ["More", "Gamma"],
-    });
-    const events = await until(
-      () => eventsSince(t, ["menu_open", "menu_close", "menu_choose"]),
-      (e) => e.some((event) => event.kind === "menu_close"),
-      "menu closed",
-    );
-    const row = {
-      case: "choose",
-      reply: reply.ok ? reply.data?.contextMenu : reply.error,
-      events,
-    };
-    contextMenuTable.push(row);
-    assert.equal(reply.ok, true, JSON.stringify(reply.error));
+    menuInputTable.push(row);
+    assert.equal(reply.ok, false, `never a success: ${JSON.stringify(row)}`);
     assert.ok(
-      events.some(
-        (event) => event.kind === "menu_choose" && event.item === "Gamma",
-      ),
+      interruptions.includes(String(reply.error?.code)),
+      JSON.stringify(row),
+    );
+    const report = reply.error?.details?.contextMenu as
+      | { closed?: boolean; chosen?: unknown }
+      | undefined;
+    assert.equal(report?.closed, true, JSON.stringify(row));
+    // The monitor sees input sent to a busy app only when the app takes it, so a choice sent in
+    // that window can precede it: then the refusal names it. Never a choice the result hides.
+    const ours = events.some(
+      (event) => event.kind === "menu_choose" && event.item === path?.at(-1),
+    );
+    assert.deepEqual(
+      report?.chosen ?? null,
+      ours ? path : null,
+      JSON.stringify(row),
     );
     assert.equal(
-      events.some((event) => event.active),
-      false,
+      events.filter((event) => event.kind === "menu_open").length,
+      events.filter((event) => event.kind === "menu_close").length,
+      `menu left open: ${JSON.stringify(row)}`,
     );
+    assert.equal(row.menuOpenAfter, false, JSON.stringify(row));
     return row;
-  });
-  await check("context menu refuses a disabled item and closes", async () => {
-    const o = await observe();
-    const target = find(o, "Context target");
-    await refused(
-      "macos_context_menu",
-      {
-        observationId: o.observationId,
-        elementId: target.elementId,
-        path: ["Disabled"],
-      },
-      "menu_item_disabled",
+  };
+  for (const [stall, input, path] of [
+    ["before", ["control"], ["Beta"]],
+    ["before", ["escape"], ["Beta"]],
+    ["before", ["down-return"], ["Beta"]],
+    ["before", ["click"], ["Beta"]],
+    ["during", ["control"], ["Beta"]],
+    ["during", ["down-return"], ["Beta"]],
+    ["during", ["control"], undefined],
+  ] as const)
+    await check(
+      `context menu with the user's ${input.join(" ")} ${stall === "before" ? "before it shows" : "while it is open"}${path ? "" : " (list only)"}`,
+      () => menuWithUserInput(stall, [...input], path && [...path]),
     );
-    await Bun.sleep(300);
-    const o2 = await observe();
-    assert.equal(
-      o2.elements.some((item) => item.role === "AXMenu"),
-      false,
-    );
-    return "closed";
-  });
-  await check("context menu by right-click", async () => {
-    const o = await observe();
-    const target = find(o, "Context target");
-    const t = await fixtureTime();
-    const reply = await call("macos_context_menu", {
-      observationId: o.observationId,
-      ...center(target),
-      method: "right_click",
-      path: ["Beta"],
-    });
-    await Bun.sleep(400);
-    const events = await eventsSince(t);
-    const row = {
-      case: "right_click",
-      reply: reply.ok ? reply.data?.contextMenu : reply.error,
-      events: events.map((event) => [event.kind, event.item, event.active]),
-    };
-    contextMenuTable.push(row);
-    return row;
-  });
-  await focusKept("context menus");
+  await focusKept("context menus and user input");
 
   // ---- 8. Quit ----
   const quitInstance = async (which: "quit-clean" | "quit-dirty") => {
@@ -1233,7 +1467,6 @@ try {
     (error) => String(error),
   );
   await Bun.sleep(300);
-  await rm(socketDir, { recursive: true, force: true }).catch(() => undefined);
   // The fixture's own preference domain only.
   const leftover = journals();
   deleteFixtureDomain();
@@ -1257,6 +1490,9 @@ try {
         substitutionTable,
         hoverTable,
         contextMenuTable,
+        typingRows,
+        menuInputTable,
+        hardwareInterruptions,
         leftoverJournals: leftover,
         checks,
         calls,

@@ -232,7 +232,12 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
     private var ready: Bool { !blocked && screen != .checking }
     private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
-    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { show(); return true }
+    /// A test worker ignores reopen events: another checkout's `open` of the shared staged bundle
+    /// must not bring its setup window in front of the user.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if TestWorker.flagged { return false }
+        show(); return true
+    }
     @objc func show() {
         let opening = window?.isVisible != true && !hiddenForHelper
         hiddenForHelper = false
@@ -251,8 +256,13 @@ final class PermissionSetup: NSObject, NSWindowDelegate, NSApplicationDelegate {
             page = blocked ? .permissions : .ready
         }
         render(animated: false)
-        window?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        if TestWorker.flagged {
+            // Suites read the setup window through Accessibility; it never takes the foreground.
+            window?.orderFrontRegardless()
+        } else {
+            window?.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        }
         updateSceneClock()
         timer?.invalidate()
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.refresh() }

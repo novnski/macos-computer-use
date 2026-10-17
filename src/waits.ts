@@ -111,7 +111,11 @@ export const waitCondition = z.discriminatedUnion("kind", [
   }),
   z.object({
     kind: z.literal("focusChanged"),
-    match: match.optional().describe("Optional filter for the new focus."),
+    // Same fields as element.match; the worker validates them (invalid_condition).
+    match: z
+      .looseObject({})
+      .optional()
+      .describe("Filter for the new focus, with element.match's fields."),
   }),
   z.object({
     kind: z.literal("app"),
@@ -181,7 +185,7 @@ const outputSchema = z.object({
     .optional(),
 });
 
-/** One request on a separate connection; the waiting connection is busy until its wait ends. */
+/** One request on a separate connection, answered even while this session's connection runs an action. */
 export function sideRequest(
   payload: Record<string, unknown>,
   path = workerSocket(),
@@ -224,9 +228,10 @@ export function sideRequest(
 }
 
 /**
- * Tracks this server's in-flight wait IDs so MCP request cancellation and turn_ended can end a wait
- * that blocks the serialized native connection. Cell timeouts, js_reset and client shutdown already
- * close that connection, which the worker treats as cancellation.
+ * Tracks this server's in-flight wait IDs so MCP request cancellation and turn_ended can end a wait.
+ * A wait runs beside the session's other requests on its native connection (NativeWorker); cell
+ * timeouts, js_reset and client shutdown close that connection, which the worker treats as
+ * cancellation.
  */
 export class WaitAwareWorker extends NativeWorker {
   private readonly inflight = new Set<string>();

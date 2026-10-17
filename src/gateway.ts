@@ -46,10 +46,11 @@ type Packet = {
  */
 type Interim =
   | { elicit: { id: number; params: Record<string, unknown> } }
-  | { progress: { progress: number; message?: string } };
+  | { progress: ProgressValue };
+type ProgressValue = { progress: number; total?: number; message?: string };
 type CallChannel = {
   elicit(params: Record<string, unknown>): Promise<Record<string, unknown>>;
-  progress(value: { progress: number; message?: string }): void;
+  progress(value: ProgressValue): void;
   /** Aborted when the requesting client disconnects: cancels a running call (MCP cancellation). */
   signal?: AbortSignal;
 };
@@ -153,7 +154,7 @@ function rpc(
       if (answered) return;
       const interim = value as Partial<{
         elicit: { id: number; params: Record<string, unknown> };
-        progress: { progress: number; message?: string };
+        progress: ProgressValue;
       }>;
       if (interim.progress) {
         arm();
@@ -426,7 +427,7 @@ async function daemon() {
             timeout: Math.min(timeout, 2 ** 31 - 1),
             // A client that went away cancels the running call; it is never replayed.
             signal: channel?.signal,
-            // A consent prompt sends progress while it waits for the user.
+            // Long calls and consent prompts send progress (docs/features/protocol.md, item 9).
             resetTimeoutOnProgress: true,
             onprogress: (progress) => channel?.progress(progress),
           },
@@ -466,7 +467,11 @@ async function daemon() {
         }),
       progress: (value) =>
         send({
-          progress: { progress: value.progress, message: value.message },
+          progress: {
+            progress: value.progress,
+            total: value.total,
+            message: value.message,
+          },
         }),
       signal: disconnected.signal,
     };
@@ -581,7 +586,7 @@ async function proxy() {
       annotations: {
         destructiveHint: true,
         readOnlyHint: false,
-        idempotentHint: false,
+        idempotentHint: true,
         openWorldHint: false,
       },
     },

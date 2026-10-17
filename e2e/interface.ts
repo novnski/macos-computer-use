@@ -4,9 +4,8 @@
 // (…worker.e2e); fixtures launch in the background and move their own windows from a control
 // file, the way a user handles an app. Nothing activates an app and no window takes focus.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -18,6 +17,7 @@ import {
   launchInBackground,
 } from "./focus-guard.js";
 import { signForTests } from "./sign.js";
+import { socketPath } from "./socket-dir.js";
 import {
   endFixtureProcesses,
   removeStoppedSocket,
@@ -29,8 +29,8 @@ await stageTestWorker(root);
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const directory = resolve(root, `artifacts/interface-${stamp}`);
 await mkdir(directory, { recursive: true });
-const sockets = mkdtempSync(resolve(tmpdir(), "mcu-interface-"));
-const socket = resolve(sockets, "w.sock");
+// This run's private worker socket (e2e/socket-dir.ts).
+const socket = socketPath();
 process.env.MACOS_COMPUTER_USE_SOCKET_PATH = socket;
 process.env.MACOS_COMPUTER_USE_WORKER_MODE = "daemon";
 const domain = "dev.novnski.macos-computer-use.worker.e2e";
@@ -615,7 +615,6 @@ try {
   for (const app of Object.values(apps)) app?.kill();
   records.endedFixtures = endFixtureProcesses(fixtureDir);
   deleteDomain();
-  rmSync(sockets, { recursive: true, force: true });
   const passed = checks.filter((entry) => entry.ok).length;
   const failed = checks.length - passed;
   await writeFile(

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { CDPSession, ElementHandle, Locator, Page } from "playwright-core";
+import { passwordMask } from "./browser-privacy.js";
 
 export type BrowserSession = { page: Page; cdp: Pick<CDPSession, "send"> };
 type Run = <T>(fn: (session: BrowserSession) => Promise<T>) => Promise<T>;
@@ -493,7 +494,9 @@ export class TabSurfaces {
         { targets, point: options, token },
       );
       try {
-        return new Uint8Array(await page.screenshot({ type: "png" }));
+        return new Uint8Array(
+          await page.screenshot({ type: "png", ...passwordMask(page) }),
+        );
       } finally {
         await page
           .evaluate(

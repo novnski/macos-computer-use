@@ -118,6 +118,7 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
     override init() {
         super.init()
         Feedback.current = self
+        cursors.state = { [unowned self] in (Set(self.frames.map(\.session)), Set(self.activeSessions.keys)) }
         // A Space change (for example into a full-screen video) must not carry the cursor along.
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
             self?.hideCursor()

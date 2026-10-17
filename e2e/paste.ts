@@ -5,6 +5,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { foregroundSkipReason, foregroundTests } from "./focus-guard.js";
+import { socketPath } from "./socket-dir.js";
 import { stageTestWorker, waitForConsentSettled } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -48,10 +49,7 @@ for (const [name, args] of [
   assert.equal(result.status, 0, `Compile ${name}; see ${dir}`);
 }
 process.env.MACOS_COMPUTER_USE_APP_PATH = await stageTestWorker(root);
-process.env.MACOS_COMPUTER_USE_SOCKET_PATH = resolve(
-  root,
-  `build/p-${process.pid}.sock`,
-);
+process.env.MACOS_COMPUTER_USE_SOCKET_PATH = socketPath();
 process.env.MACOS_COMPUTER_USE_WORKER_MODE = "daemon";
 const { NativeWorker, NativeError, queryWorker, bundleBuildId } = await import(
   "../src/native.js"

@@ -9,6 +9,12 @@ The `macos-computer-use` MCP server (and the `mcu` CLI over the same worker) rea
 Accessibility, captures single windows, and sends input to a target app in the background
 without taking the user's focus, pointer or Space. The user keeps working while you act.
 
+Tools: by default the server publishes a lean core set (`js`, `macos_observe`, `macos_find`,
+`macos_click`, `macos_type_text`, `macos_press_key`, `macos_scroll`, `macos_drag`,
+`macos_menu`, `macos_wait`, `macos_batch`, `macos_screenshot`, `macos_zoom`, app listing and
+launch). Everything else named below is reachable through `js` (the `cua` method in
+parentheses) or as a direct tool when the user sets `MACOS_COMPUTER_USE_TOOL_PROFILE=full`.
+
 ## 1. Route the task before touching the UI
 
 Pick the first route that can do the job:
@@ -58,15 +64,17 @@ Every native action needs a fresh observation of the same app, and consumes it.
 1. `macos_observe {app}` (or `macos_wait` with `observe: true`). Pick an element from the
    returned list by role and title. Add `includeScreenshot: true` only when the layout or
    pixels matter; `text: "ocr"` for canvas or image content.
-2. Act once: `macos_click`, `macos_set_value`, `macos_type_text`, `macos_press_key`,
-   `macos_scroll`, `macos_scroll_to`, `macos_menu {action: "invoke"}`, `macos_drag`.
+2. Act once: `macos_click`, `macos_type_text`, `macos_press_key`, `macos_scroll`,
+   `macos_menu {action: "invoke"}`, `macos_drag`; several steps against one app go in one
+   `macos_batch`.
 3. A successful result means **dispatched**, not done. Observe again (or wait for the
    expected change) and confirm the effect before the next step or before telling the user
    it worked.
 
-Prefer element IDs over coordinates; prefer `macos_set_value` for whole-field text,
-`macos_menu` for commands with a menu item (it works in the background), and
-`macos_scroll_to` for exact scroll positions. Secure fields are never written or read.
+Prefer element IDs over coordinates; for whole-field text use `macos_type_text` with
+`mode: "replace"` (or `app.setValue` / `macos_set_value`), `macos_menu` for commands with a
+menu item (it works in the background), and `app.scrollTo` (`macos_scroll_to`) for exact scroll
+positions. Secure fields are never written or read.
 
 With the CLI each command is one connection, so IDs do not carry between commands: target
 by attributes instead.
@@ -113,7 +121,7 @@ continue from what is actually on screen.
 | `action_busy` | Another session is acting on this app | Wait and observe; do not fight over the app |
 | `consent_required`, `consent_denied`, `consent_timeout` | The user's app rules (Apps in the menu-bar item) ask, refuse or limit this app | Wait for the user's answer or ask them; never retry to get around a refusal |
 | `app_stopped_by_user`, `operator_paused` | The user stopped or paused computer use | Stop. Ask the user before using that app again |
-| `blocked_by_modal`, `security_dialog_protected` | A dialog blocks the app or is protected | `macos_blockers`; let the user handle security dialogs |
+| `blocked_by_modal`, `security_dialog_protected` | A dialog blocks the app or is protected | `macos_observe {includeBlockers: true}` (or `app.getBlockers()`); let the user handle security dialogs |
 | `app_not_found`, `ambiguous_app`, `app_terminated` | Wrong or gone target | `macos_list_apps`, then use the exact bundle ID |
 | `outside_app_window`, `invalid_coordinates` | Coordinates miss the observed windows | Use element IDs, or coordinates from the latest observation |
 | `wait_timeout` | Condition did not hold in time | Observe and decide; widen the condition or the timeout once |

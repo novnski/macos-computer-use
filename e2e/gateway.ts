@@ -3,36 +3,38 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync } from "node:fs";
 import { mkdir, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { queryWorker } from "../src/native.js";
+import { gatewayDir as gatewayDirectory, socketPath } from "./socket-dir.js";
 import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
-if (process.argv.includes("--native")) {
-  await stageTestWorker(root);
+// Sessions reach the worker in both modes (turn_ended clears its feedback): always the staged test
+// worker on this run's private socket, never the user's own (docs/FAILURE-CONTRACT.md).
+await stageTestWorker(root);
+if (process.argv.includes("--native"))
   process.env.MACOS_COMPUTER_USE_WORKER_MODE = "stdio";
-}
 const directory = resolve(root, `artifacts/gateway-${Date.now()}`);
-// macOS Unix socket paths must fit in sockaddr_un (104 bytes); a worktree's build folder can be
-// too deep, so a private temporary folder is used then.
-const localGateway = resolve(root, `build/gw-${process.pid}`);
-const gatewayDir =
-  Buffer.byteLength(resolve(localGateway, "ipc.sock")) <= 100
-    ? localGateway
-    : resolve(mkdtempSync(resolve(tmpdir(), "mcu-gw-")), "gw");
+const gatewayDir = gatewayDirectory();
 await mkdir(directory, { recursive: true });
 const env = {
   ...process.env,
   MACOS_COMPUTER_USE_GATEWAY_DIR: gatewayDir,
+  MACOS_COMPUTER_USE_SOCKET_PATH: socketPath(),
 } as Record<string, string>;
 const records: unknown[] = [];
 let outcome = "failed";
-const call = async (name: string, args: Record<string, unknown> = {}) => {
+type Note = { at: number; progress: number; total?: number; message?: string };
+const call = async (
+  name: string,
+  args: Record<string, unknown> = {},
+  notes?: Note[],
+) => {
   const client = new Client({ name: "gateway-e2e", version: "1" });
+  const started = Date.now();
   const transport = new StdioClientTransport({
     command: "node",
     args: [resolve(root, "dist/gateway.js")],
@@ -47,7 +49,15 @@ const call = async (name: string, args: Record<string, unknown> = {}) => {
     await client.connect(transport);
     const result = await client.callTool(
       { name, arguments: args },
-      { timeout: 120000 },
+      {
+        timeout: 120000,
+        ...(notes
+          ? {
+              onprogress: (value: Omit<Note, "at">) =>
+                notes.push({ at: Date.now() - started, ...value }),
+            }
+          : {}),
+      },
     );
     const text = result.content
       .filter((item) => item.type === "text")
@@ -184,15 +194,46 @@ try {
       );
     });
     try {
-      const waited = await call("macos_wait", {
-        session_id: a.session_id,
-        conditions: [{ kind: "file", path: marker, state: "exists" }],
-        timeoutMs: 55000,
-        observe: false,
-      });
+      // The proxy relays the session server's progress (docs/features/protocol.md, item 9).
+      const notes: Note[] = [];
+      const waited = await call(
+        "macos_wait",
+        {
+          session_id: a.session_id,
+          conditions: [{ kind: "file", path: marker, state: "exists" }],
+          timeoutMs: 55000,
+          observe: false,
+        },
+        notes,
+      );
       assert.ok(!waited.result.isError, waited.text);
       assert.equal(JSON.parse(waited.text).data.matched, true);
       records.push({ nativeWaitBeyondGatewayDefault: true });
+      // ~29 at one per second, then one per 5 s after 30 s, over a 42 s wait.
+      assert.ok(
+        notes.length >= 25 && notes.length <= 40,
+        `${notes.length} relayed notifications`,
+      );
+      for (const [index, note] of notes.entries()) {
+        assert.equal(note.total, 55, "total is the wait's timeout in seconds");
+        assert.match(note.message ?? "", /^macos_wait: /);
+        if (index > 0) {
+          const previous = notes[index - 1] as Note;
+          assert.ok(
+            note.progress > previous.progress,
+            "relayed progress increases",
+          );
+          assert.ok(
+            note.at - previous.at >= (previous.at > 32000 ? 4000 : 700),
+            `gap ${note.at - previous.at} ms at ${previous.at} ms`,
+          );
+        }
+      }
+      records.push({
+        relayedProgress: notes.length,
+        first: notes[0],
+        last: notes.at(-1),
+      });
     } finally {
       await writer;
     }
@@ -264,6 +305,11 @@ try {
   try {
     execFileSync("node", [resolve(root, "dist/gateway.js"), "--stop"], { env });
   } catch {}
+  // The sessions' daemon worker (without --native); the socket helper ends it if it stays.
+  await queryWorker(
+    "shutdown_if_idle",
+    env.MACOS_COMPUTER_USE_SOCKET_PATH,
+  ).catch(() => {});
   await writeFile(
     resolve(directory, "result.json"),
     JSON.stringify({ outcome, gatewayDir, records }, null, 2),

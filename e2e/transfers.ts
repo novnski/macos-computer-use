@@ -20,6 +20,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { chromium } from "playwright-core";
 import { nativeHostManifest } from "./browser-harness.js";
+import { socketPath } from "./socket-dir.js";
 import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -34,11 +35,7 @@ for (const path of [
 ])
   await mkdir(path, { recursive: true });
 process.env.MACOS_COMPUTER_USE_APP_PATH = await stageTestWorker(root);
-// Short enough for sun_path (104 bytes) from any checkout or worktree.
-process.env.MACOS_COMPUTER_USE_SOCKET_PATH = resolve(
-  homedir(),
-  `Library/Caches/macos-computer-use/t-${process.pid}.sock`,
-);
+process.env.MACOS_COMPUTER_USE_SOCKET_PATH = socketPath();
 process.env.MACOS_COMPUTER_USE_WORKER_MODE = "daemon";
 process.env.MACOS_COMPUTER_USE_ARTIFACT_DIR = downloads;
 const { NativeWorker } = await import("../src/native.js");

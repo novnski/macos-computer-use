@@ -20,6 +20,7 @@ import {
 } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
+import { socketPath } from "./socket-dir.js";
 
 const root = resolve(import.meta.dir, "..");
 const cli = resolve(root, "dist/cli.js");
@@ -695,7 +696,7 @@ model = "gpt-5-mini"
       PATH: process.env.PATH ?? "",
       HOME: home,
       MACOS_COMPUTER_USE_APP_PATH: resolve(home, "no-worker.app"),
-      MACOS_COMPUTER_USE_SOCKET_PATH: resolve(home, "no-worker.sock"),
+      MACOS_COMPUTER_USE_SOCKET_PATH: socketPath("no-worker.sock"),
     },
     stdin: "pipe",
     stdout: "pipe",

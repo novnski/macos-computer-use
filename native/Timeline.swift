@@ -443,7 +443,7 @@ final class ActivityStore: @unchecked Sendable {
     }
     /// A low-resolution JPEG of the exact target window, taken shortly after the action without
     /// delaying its reply. One capture per window at a time; a busy window is skipped.
-    func captureThumbnail(windowId: Int, entryId: String) {
+    func captureThumbnail(windowId: Int, entryId: String, pid: pid_t) {
         guard CGPreflightScreenCaptureAccess() else { return }
         let destination = thumbnailURL(entryId)
         queue.async { [self] in
@@ -463,7 +463,10 @@ final class ActivityStore: @unchecked Sendable {
                         configuration.showsCursor = false
                         configuration.ignoreShadowsSingleWindow = true
                         let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
-                        guard let jpeg = NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.6]) else { return }
+                        // Secure fields are filled like in every other capture (capture-privacy.md, item 18).
+                        let raw = CapturedFrame(image: image, windowId: windowId, pid: pid, bounds: window.frame, pixelWidth: image.width, pixelHeight: image.height, capturedAt: Date())
+                        guard CapturePrivacy.exclusion(pid: pid) == nil, let filled = try? CapturePrivacy.redactWindow(raw),
+                              let jpeg = NSBitmapImageRep(cgImage: filled.image).representation(using: .jpeg, properties: [.compressionFactor: 0.6]) else { return }
                         self.queue.async {
                             guard self.settings.thumbnails, self.entries.contains(where: { $0["id"] as? String == entryId }) else { return }
                             try? self.locked { try self.writeExport(jpeg, to: destination) }
@@ -526,11 +529,13 @@ enum ActivityRecorder {
             // Opt-in thumbnails: the window is chosen after the reply, on the main queue.
             let session = worker.sessionID
             DispatchQueue.main.async {
-                let window = Feedback.current?.cursorTarget(session: session, pid: target)
+                // Never-capture apps get no thumbnail; without Accessibility no field could be filled.
+                let allowed = CapturePrivacy.exclusion(pid: target) == nil && AXIsProcessTrusted()
+                let window = !allowed ? nil : Feedback.current?.cursorTarget(session: session, pid: target)
                     ?? worker.windowInfo(target, cached: true).first(where: { $0["onScreen"] as? Bool == true })?["windowId"] as? Int
                 let id = UUID().uuidString.lowercased()
                 store.record(draft, id: id, thumbnail: window != nil)
-                if let window = window { store.captureThumbnail(windowId: window, entryId: id) }
+                if let window = window { store.captureThumbnail(windowId: window, entryId: id, pid: target) }
             }
         }
         do {

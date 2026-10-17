@@ -9,7 +9,7 @@
   },
   "scripts": {
     "build": "bun scripts/build.ts",
-    "check": "tsc --noEmit && bun scripts/check-chrome-launches.ts && bun scripts/check-test-fixtures.ts && biome check src scripts e2e extension package.json tsconfig.json biome.json",
+    "check": "tsc --noEmit && bun scripts/check-chrome-launches.ts && bun scripts/check-test-fixtures.ts && bun scripts/check-tool-budget.ts && biome check src scripts e2e extension package.json tsconfig.json biome.json",
     "format": "biome check --write src scripts e2e extension package.json tsconfig.json biome.json",
     "e2e": "bun e2e/run.ts",
     "start": "node dist/server.js",
@@ -46,6 +46,8 @@
     "e2e:interface": "bun e2e/interface.ts",
     "e2e:workflows": "bun e2e/workflows.ts",
     "e2e:teach": "bun e2e/teach.ts",
+    "e2e:capture-privacy": "bun e2e/capture-privacy.ts",
+    "e2e:protocol": "bun e2e/protocol.ts",
     "e2e:structured-actions": "bun e2e/structured-actions.ts",
     "e2e:marks": "bun e2e/marks.ts"
   },

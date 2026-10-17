@@ -19,7 +19,13 @@
   of intent ([batch, effects and expectations](features/batch.md)).
 - After every mutation: invalidate old element references. The caller must observe the result.
 - AX traversal stalls/large trees: bound depth, node count, and AX call time; report truncation.
-- App screenshots may contain user data: capture only the exact requested app window.
+- App screenshots may contain user data: capture only the exact requested app window. A display
+  capture draws only windows of apps the session may use; secure fields are filled in every
+  image before it leaves the worker, never-capture apps are refused, and a partial field scan
+  is reported as such ([capture privacy](features/capture-privacy.md)).
+- Progress notifications are bounded per call (rate, count, budget) and never carry app text;
+  large text results are linked, never truncated without a way to read the rest
+  ([protocol](features/protocol.md)).
 - MCP shutdown: dispose the owned session and close its connection; do not terminate a shared native daemon or other agents' processes.
 - Activity timeline: record metadata only (never typed text, values, key names, clipboard contents, error messages or screenshots unless the user turned thumbnails on); a store failure never fails or delays the action; agents read only their own session's entries and cannot clear or export history (docs/features/activity.md).
 - Structured actions (shortcuts, AppleScript/JXA, App Intents discovery): runs are bounded in time and output and cancellable; scripts run in a helper without the worker's privacy grants, reach only the app they name and never raise an Automation prompt unasked; timeouts and cancellations after anything reached the target report an unknown outcome and are never replayed (docs/features/structured-actions.md).
@@ -134,3 +140,35 @@ screenshot when permission exists; clean client/server/worker shutdown.
 - Simultaneous GUI and MCP startup must converge on one worker. A losing process
   must never unlink the socket of a running worker. Only the process holding the
   daemon lock may remove an owned, verified-stale socket.
+
+## E2E socket directories (planned before implementation)
+
+- A Unix socket path longer than 103 bytes (104 with its NUL) cannot be bound; a suite whose
+  socket lives under the checkout's `build/` fails to start its worker in a worktree. Every
+  suite gets its sockets from one helper (`e2e/socket-dir.ts`), which refuses a path that does
+  not fit before anything is launched.
+- The directory is private and per run: created with `mkdtemp` (mode 0700, owned by the
+  user) under `$TMPDIR`, or under `/tmp` when `$TMPDIR` is too deep. Never the user's
+  `~/Library/Caches/macos-computer-use`, where the shared `control.sock` lives; two suites
+  never share a socket or its lock file.
+- The gateway directory is a not-yet-existing child of such a directory, so the gateway
+  creates it with its own private-mode check.
+- The directory is removed when the suite exits. Suites still ask their worker to
+  `shutdown_if_idle` first; a worker still deferring its exit keeps its open socket.
+- No per-suite length checks or fallbacks remain.
+
+## Test workers and suite cleanup (found on the integration tree, 2026-10-17)
+
+- A test process (MACOS_COMPUTER_USE_E2E_TEST_GRANTS, set by e2e/test-worker.ts) that has no
+  private socket must fail (`test_socket_required`) instead of connecting to or launching a worker
+  on the user's control.sock. Found: e2e/gateway.ts without `--native` passed the test flags but no
+  socket, so `turn_ended` started a test worker on the user's socket. A worker started with
+  `--e2e-test-grants` on control.sock exits at once (64).
+- Servers a suite starts get the private socket explicitly: StdioClientTransport without `env`
+  passes only the SDK's default variables, so such a server would use the user's worker.
+- A test worker never takes the foreground: it ignores reopen events, shows its setup window
+  without activating, and if anything activates it anyway the previous app gets the foreground
+  back at once; `macos_feedback.testWorker` counts such incidents.
+- Every exit path of a suite ends what it started: workers serving a socket of the run's private
+  directory (e2e/socket-dir.ts) and fixtures running from the checkout's build folder
+  (`stageTestWorker` registers it), besides each suite's own shutdown and quit steps.

@@ -21,8 +21,18 @@ enum EffectNotifications {
     static let depthLimit = 30
     static let readBudget: TimeInterval = 0.25
     static let messagingTimeout: Float = 0.5
-    static let quiet: TimeInterval = 0.12
-    static let minimumSettle: TimeInterval = 0.08
+    /// Adaptive settle (failure mode 22a): done once no notification arrived for `quiet`.
+    static let quiet: TimeInterval = 0.04
+    static let minimumSettle: TimeInterval = 0.03
+    /// Roles whose value is not state worth comparing; skipping their value read halves the IPC.
+    static let valueless: Set<String> = ["AXWindow", "AXSheet", "AXDrawer", "AXGroup", "AXSplitGroup", "AXSplitter",
+        "AXToolbar", "AXScrollArea", "AXLayoutArea", "AXList", "AXTable", "AXOutline", "AXBrowser", "AXImage",
+        "AXMenuBar", "AXMenu", "AXApplication", "AXButton", "AXGrowArea", "AXRow", "AXColumn"]
+    /// Default effects are compact (failure mode 15e).
+    static let summaryLimit = 160
+    /// The light default check (failure mode 15f) registers only these on the application element.
+    static let light: Set<String> = ["AXValueChanged", "AXTitleChanged", "AXUIElementDestroyed", "AXCreated",
+        "AXWindowCreated", "AXSelectedTextChanged", "AXSelectedChildrenChanged", "AXMenuOpened", "AXSheetCreated"]
     static let defaultSettleMs = 1000.0
 }
 
@@ -36,7 +46,7 @@ final class EffectMonitor {
     private(set) var lastAt: Date?
     private(set) var registrations = 0
 
-    init?(pid: pid_t) {
+    init?(pid: pid_t, names: Set<String> = EffectNotifications.substantive.union(EffectNotifications.pacing)) {
         var value: AXObserver?
         guard AXObserverCreate(pid, { _, element, name, context in
             guard let context = context else { return }
@@ -45,7 +55,7 @@ final class EffectMonitor {
         observer = value
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, EffectNotifications.messagingTimeout)
-        for name in EffectNotifications.substantive.union(EffectNotifications.pacing)
+        for name in names
         where AXObserverAddNotification(value, app, name as CFString, Unmanaged.passUnretained(self).toOpaque()) == .success {
             registrations += 1
         }
@@ -170,7 +180,7 @@ enum EffectRead {
         let secure = subrole == kAXSecureTextFieldSubrole
         var value: String?
         if secure { value = "[REDACTED]" }
-        else {
+        else if !EffectNotifications.valueless.contains(string(values[0]) ?? "") {
             let (valueCode, rawValue) = copy(element, kAXValueAttribute)
             if valueCode == .success { value = string(rawValue as AnyObject?).map { String($0.prefix(100_000)) } }
         }
@@ -484,6 +494,7 @@ extension Worker {
             let expectation = try Expectation.parse(input["expect"], reference: reference ?? state, worker: self)
             let settleMs = input["settleMs"] as? Double ?? EffectNotifications.defaultSettleMs
             guard settleMs.isFinite, settleMs >= 0, settleMs <= 5000 else { try fail("invalid_input", "settleMs must be between 0 and 5000") }
+            if input["effect"] as? String != "full", expectation == nil { return try actWithLightEffect(input, state) }
             let operation = input["operation"] as? String ?? "act"
             try feedback.begin(app: runningApplication(state.pid)?.localizedName ?? state.bundle, operation: operation, session: sessionID, pid: state.pid)
             defer { feedback.finish() }
@@ -499,8 +510,15 @@ extension Worker {
             let settle = effectSettle(monitor, from: Date(), cap: settleMs / 1000)
             let after = settle.interrupted == nil ? effectRead(state.pid) : nil
             let tokenAfter = effectInterventionToken(state.pid)
-            result["effect"] = effectReport(before: before, after: after, pid: state.pid, target: target, settle: settle,
+            var effect = effectReport(before: before, after: after, pid: state.pid, target: target, settle: settle,
                 monitor: monitor, externalInput: tokenBefore != nil && tokenBefore != tokenAfter, result: result)
+            // Compact unless asked for: kind and a one-line summary (failure mode 15e).
+            if input["effect"] as? String != "full", expectation == nil {
+                let summary = effect["summary"] as? String ?? ""
+                effect = ["kind": effect["kind"] ?? "unknown",
+                          "summary": summary.count > EffectNotifications.summaryLimit ? String(summary.prefix(EffectNotifications.summaryLimit - 1)) + "…" : summary]
+            }
+            result["effect"] = effect
             if let expectation = expectation {
                 if let interrupted = settle.interrupted { result["expectationSkipped"] = interrupted.code }
                 else {
@@ -510,5 +528,126 @@ extension Worker {
             }
             return result
         }
+    }
+}
+
+// MARK: - Light default check (failure mode 15f)
+
+/// What the light check compares on one element: one multi-attribute read plus the value.
+struct LightState: Equatable {
+    var role = "", title = "", label = "", value = "", enabled = "", selected = "", selection = ""
+}
+
+extension Worker {
+    func lightState(_ element: AXUIElement) -> LightState? {
+        AXUIElementSetMessagingTimeout(element, EffectNotifications.messagingTimeout)
+        let names = [kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute,
+            kAXIdentifierAttribute, kAXEnabledAttribute, kAXSelectedAttribute, kAXSelectedTextRangeAttribute] as CFArray
+        var raw: CFArray?
+        guard AXUIElementCopyMultipleAttributeValues(element, names, [], &raw) == .success, let values = raw as? [AnyObject],
+              values.count == 8, !EffectRead.isError(values[0]) else { return nil }
+        var state = LightState()
+        state.role = EffectRead.string(values[0]) ?? ""
+        let secure = EffectRead.string(values[1]) == kAXSecureTextFieldSubrole
+        state.title = EffectRead.string(values[2]) ?? ""
+        state.enabled = EffectRead.bool(values[5]).map { "\($0)" } ?? ""
+        state.selected = EffectRead.bool(values[6]).map { "\($0)" } ?? ""
+        if !secure, CFGetTypeID(values[7]) == AXValueGetTypeID(), AXValueGetType(unsafeBitCast(values[7], to: AXValue.self)) == .cfRange {
+            var range = CFRange()
+            if AXValueGetValue(unsafeBitCast(values[7], to: AXValue.self), .cfRange, &range) { state.selection = "\(range.location):\(range.length)" }
+        }
+        if secure { state.value = "[REDACTED]" }
+        else if !EffectNotifications.valueless.contains(state.role) {
+            state.value = String((EffectRead.string(EffectRead.copy(element, kAXValueAttribute).1 as AnyObject?) ?? "").prefix(100_000))
+        }
+        let name = [state.title, EffectRead.string(values[3]) ?? "", state.role == "AXStaticText" ? state.value : "", EffectRead.string(values[4]) ?? ""]
+            .first { !$0.isEmpty } ?? ""
+        state.label = name.isEmpty ? state.role : "\(state.role) \"\(EffectText.preview(name, 60))\""
+        return state
+    }
+
+    /// The default effect: targeted reads around the action and the notifications already delivered
+    /// when it returns. No settle, no window traversal (failure mode 15f).
+    func actWithLightEffect(_ input: [String: Any], _ state: Snapshot) throws -> [String: Any] {
+        let pid = state.pid
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, EffectNotifications.messagingTimeout)
+        func focused() -> AXUIElement? { EffectRead.element(EffectRead.copy(app, kAXFocusedUIElementAttribute).1) }
+        // One IPC for the window list; only a window that appeared is checked for the screen-sharing
+        // indicator a capture attaches to the app (axWindows skips it too).
+        func windowList() -> [AXUIElement]? { (EffectRead.copy(app, kAXWindowsAttribute).1 as? [AnyObject])?.compactMap { EffectRead.element($0) } }
+        let operation = input["operation"] as? String ?? ""
+        var target: AXUIElement?
+        var opaque: String?
+        if let id = (input["elementId"] ?? input["targetElementId"]) as? String { target = state.targets[id]?.element }
+        else if ["click", "scroll", "drag"].contains(operation), let x = input["x"] as? Double, let y = input["y"] as? Double {
+            var hit: AXUIElement?
+            if AXUIElementCopyElementAtPosition(app, Float(x), Float(y), &hit) == .success { target = hit }
+        }
+        let focusBefore = focused()
+        if ["type_text", "press_key", "paste"].contains(operation) { target = focusBefore }
+        let beforeTarget = target.flatMap(lightState)
+        if let role = beforeTarget?.role, EffectNotifications.opaqueRoles.contains(role) { opaque = role }
+        if target == nil, ["click", "scroll", "drag", "type_text", "press_key", "paste"].contains(operation) { opaque = "none" }
+        let windowsBefore = windowList()
+        let monitor = EffectMonitor(pid: pid, names: EffectNotifications.light)
+        defer { monitor?.stop() }
+        var result = try act(input)
+        // Deliver notifications that already arrived; never wait for more.
+        for _ in 0..<32 where CFRunLoopRunInMode(.defaultMode, 0, true) == .handledSource {}
+        var facts: [String] = []
+        var kind = "no_visible_change"
+        if !effectProcessAlive(pid) {
+            result["effect"] = ["kind": "changed", "summary": "The app terminated."]
+            return result
+        }
+        let afterTarget = target.flatMap(lightState)
+        if let old = beforeTarget {
+            if let now = afterTarget {
+                if old.value != now.value { facts.append("value of \(now.label) changed: \"\(EffectText.preview(old.value, 40))\" → \"\(EffectText.preview(now.value, 40))\"") }
+                else if old.title != now.title { facts.append("title changed: \"\(EffectText.preview(old.title, 40))\" → \"\(EffectText.preview(now.title, 40))\"") }
+                else if old.selection != now.selection { facts.append("text selection of \(now.label) changed") }
+                else if old.enabled != now.enabled || old.selected != now.selected { facts.append("\(now.label) changed state") }
+            } else { facts.append("\(old.label) disappeared") }
+        }
+        let focusAfter = focused()
+        switch (focusBefore, focusAfter) {
+        case let (old?, now?) where !CFEqual(old, now): facts.append("focus moved to \(lightState(now)?.label ?? "another element")")
+        case (nil, _?), (_?, nil): facts.append("keyboard focus changed")
+        default: break
+        }
+        if let old = windowsBefore, let now = windowList() {
+            let opened = now.filter { window in !old.contains { CFEqual($0, window) } && !isSharingIndicator(window) }
+            if !opened.isEmpty { facts.append("a window opened (\(lightState(opened[0])?.label ?? "untitled"))") }
+            else if old.contains(where: { window in !now.contains { CFEqual($0, window) } }) { facts.append("a window closed") }
+        }
+        if let scroll = result["scroll"] as? [String: Any], let direction = scroll["direction"] as? String {
+            if direction == "requested" { facts.append("the scroll area moved") }
+            else if direction == "opposite" { facts.append("the scroll area moved away from the requested direction") }
+        }
+        // Notifications about other elements: the app reported a change elsewhere (a label the
+        // pressed button updates). Named from a fresh read of the element they concern.
+        let reported = (monitor?.notified ?? []).filter { item in target.map { !CFEqual($0, item.element) } ?? true }
+        if facts.isEmpty, !reported.isEmpty {
+            let first = reported.first { $0.name != "AXUIElementDestroyed" }
+            let name = first.flatMap { lightState($0.element) }?.label
+            let names = Set(reported.map(\.name)).sorted().joined(separator: ", ")
+            facts.append(name.map { "\($0) changed (\(names))" } ?? "the app reported \(names)")
+        }
+        if !facts.isEmpty { kind = "changed" }
+        let summary: String
+        if kind == "changed" {
+            let text = String(facts.prefix(3).joined(separator: "; "))
+            summary = text.prefix(1).uppercased() + text.dropFirst() + "."
+        } else if (result["scroll"] as? [String: Any])?["direction"] as? String == "none" {
+            summary = "The scroll area did not move (already at its end, or the input was ignored)."
+        } else if let opaque = opaque, result["route"] as? String != "menu" {
+            kind = "unknown"
+            summary = "No change reported, but the target (\(opaque)) exposes no accessible state; a screenshot or effect: \"full\" can show more."
+        } else {
+            summary = "No change to the target, focus or windows (light check; effect: \"full\" compares the whole window)."
+        }
+        result["effect"] = ["kind": kind, "summary": summary.count > EffectNotifications.summaryLimit ? String(summary.prefix(EffectNotifications.summaryLimit - 1)) + "…" : summary]
+        return result
     }
 }

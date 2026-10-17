@@ -15,11 +15,14 @@
 // Performance gate: --gate <baseline result.json> after a run (exit 1 on a breach), or with
 // --candidate <result.json> to gate a recorded run; --gate-noise <fraction> (default 0.05).
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile } from "node:fs/promises";
-import { loadavg, tmpdir } from "node:os";
+import { mkdir, readFile } from "node:fs/promises";
+import { loadavg } from "node:os";
 import { basename, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import {
+  getDefaultEnvironment,
+  StdioClientTransport,
+} from "@modelcontextprotocol/client/stdio";
 import {
   assertUserFocusKept,
   type FrontmostApp,
@@ -31,6 +34,7 @@ import {
   startFixture,
 } from "./native-fixture.js";
 import { type BenchResult, defaultBudgets, gate } from "./perf-gate.js";
+import { socketPath } from "./socket-dir.js";
 import {
   removeStoppedSocket,
   stageTestWorker,
@@ -87,10 +91,17 @@ const clientProfiles = ["claudeCode", "codex", "executor"] as const;
 type ClientProfile = (typeof clientProfiles)[number];
 const clientLabels: Record<ClientProfile, string> = {
   claudeCode: "Claude Code (content)",
-  codex: "Codex (structuredContent if present, else content)",
+  codex:
+    "Codex (structuredContent if present, else content; the server serves codex-mcp-client content only when its catalog for that client has no output schemas)",
   executor: "Executor (whole result, upper bound)",
 };
 type Visible = { bytes: number; images: number; tokens: number };
+/**
+ * Whether the server under test serves Codex (clientInfo.name "codex-mcp-client") one form:
+ * then Codex receives `content` (text and images), not structuredContent, whatever this bench's
+ * own client receives (docs/features/perception-budget.md). Set from a probe before any call.
+ */
+let codexSingleForm = false;
 /** Reads pixel size from a PNG IHDR or JPEG SOF header; anything else is "unknown". */
 function inspectImage(mimeType: string, base64: string): ImageInfo {
   const data = Buffer.from(base64, "base64");
@@ -224,13 +235,14 @@ function account(
   );
   const visible: Record<ClientProfile, Visible> = {
     claudeCode: contentView,
-    codex: hasStructured
-      ? {
-          bytes: structuredBytes,
-          images: 0,
-          tokens: Math.ceil(structuredBytes / bytesPerToken),
-        }
-      : contentView,
+    codex:
+      hasStructured && !codexSingleForm
+        ? {
+            bytes: structuredBytes,
+            images: 0,
+            tokens: Math.ceil(structuredBytes / bytesPerToken),
+          }
+        : contentView,
     executor: {
       bytes: wholeBytes,
       images: 0,
@@ -726,8 +738,7 @@ const directory = resolve(
 await mkdir(directory, { recursive: true });
 
 const { bundleBuildId, queryWorker } = await import("../src/native.js");
-const socketDir = await mkdtemp(resolve(tmpdir(), "bn-"));
-const socket = resolve(socketDir, "w.sock");
+const socket = socketPath();
 const appPath = schemaOnly
   ? resolve(checkout, "build/macOS Computer Use Worker.app")
   : await stageTestWorker(checkout);
@@ -942,6 +953,33 @@ async function scenario(
   );
 }
 
+/**
+ * The server as a client's own configuration starts it: the SDK's safe environment plus this
+ * run's --env values, without the E2E harness's suite settings (e2e/test-worker.ts selects
+ * MACOS_COMPUTER_USE_TOOL_PROFILE=full so suites reach every tool). tools/list needs no worker.
+ */
+async function probeCatalog(name: string) {
+  const probe = new Client({ name, version: "1" });
+  await probe.connect(
+    new StdioClientTransport({
+      command: runtime === "bun" ? process.execPath : "node",
+      args: [serverPath],
+      stderr: "pipe",
+      env: { ...getDefaultEnvironment(), ...serverEnv },
+    }),
+  );
+  const tools: Record<string, unknown>[] = [];
+  let pages = 0;
+  let cursor: string | undefined;
+  do {
+    const page = await probe.listTools(cursor ? { cursor } : undefined);
+    pages++;
+    tools.push(...(page.tools as unknown as Record<string, unknown>[]));
+    cursor = page.nextCursor;
+  } while (cursor && pages < 100);
+  return { probe, tools, pages };
+}
+
 let permissions: { accessibility?: boolean; screen?: boolean } = {};
 try {
   await client.connect(transport);
@@ -959,13 +997,28 @@ try {
       throw new Error("tools/list cursor repeated");
     if (cursor) seen.add(cursor);
   } while (cursor);
-  result.schema = schemaReport(tools, pages);
+  // Scenarios run against the catalog this bench's server publishes (the harness selects the
+  // full profile); the footprint is the default catalog a client's own configuration gets.
   available = new Set(tools.map((tool) => String(tool.name)));
+  const defaults = await probeCatalog("macos-computer-use-bench");
+  result.schema = schemaReport(defaults.tools, defaults.pages);
+  const codex = await probeCatalog("codex-mcp-client");
+  codexSingleForm = codex.tools.every(
+    (tool) => tool.outputSchema === undefined,
+  );
+  await codex.probe.close();
+  (result.environment as Record<string, unknown>).codexShape = codexSingleForm
+    ? "content only (no output schemas for codex-mcp-client)"
+    : "structuredContent when present";
+  (result.environment as Record<string, unknown>).catalogUnderTest = {
+    tools: tools.length,
+    bytes: Buffer.byteLength(JSON.stringify(tools)),
+  };
   if (selected("schema")) {
     const samples: Sample[] = [];
     for (let iteration = 0; iteration <= repeat; iteration++) {
       const started = performance.now();
-      const page = await client.listTools();
+      const page = await defaults.probe.listTools();
       const wallMs = performance.now() - started;
       samples.push({
         ...account("schema", "tools/list", iteration, iteration === 0, wallMs, {
@@ -978,6 +1031,7 @@ try {
       summarize("schema.tools_list", "tools/list", samples),
     );
   }
+  await defaults.probe.close();
   if (!schemaOnly) {
     userFront = frontmostApp();
     // permissions first: its warm-up call launches the worker (cold start).

@@ -63,7 +63,7 @@ final class Consent: NSObject {
         change(&row)
         if let name = name { row["name"] = name }
         if let path = path { row["path"] = path }
-        let meaningful = row.keys.contains { ["decision", "tier", "dangerousInput"].contains($0) }
+        let meaningful = row.keys.contains { ["decision", "tier", "dangerousInput", "neverCapture"].contains($0) }
         apps[key] = meaningful ? row : nil
         write(Consent.appsKey, apps)
     }
@@ -86,7 +86,7 @@ final class Consent: NSObject {
         return ConsentPolicy(target: target, category: category, categorySource: source, defaultDecision: defaultDecision, defaultTier: baseTier,
                              decision: userDecision ?? defaultDecision, tier: userTier ?? baseTier,
                              dangerousInputAllowed: row["dangerousInput"] as? Bool ?? false, browserAPI: browserAPI,
-                             userChanged: userDecision != nil || userTier != nil || row["dangerousInput"] != nil)
+                             userChanged: userDecision != nil || userTier != nil || row["dangerousInput"] != nil || row["neverCapture"] != nil)
     }
 
     // MARK: Session state (main thread)
@@ -160,6 +160,12 @@ final class Consent: NSObject {
             return ["move", "release"].contains(input["action"] as? String ?? "status") ? running("app") : nil
         case "shortcut_run": return StructuredConsent.shortcutTarget(input)
         case "script_run": return StructuredConsent.scriptTarget(worker, input)
+        case "quit_app":
+            // System UI the worker never quits is refused before anything is sent (NativeActions.swift);
+            // asking the user first would only show a prompt for a refusal.
+            guard let identity = input["app"] as? String, let app = try? worker.resolve(identity, allowProtected: true),
+                  !Worker.unquittable.contains(app.bundleIdentifier ?? "") else { return nil }
+            return running("app")
         default:
             return running("app")
         }
@@ -240,21 +246,24 @@ final class Consent: NSObject {
     /// Never asks. `ask` means a prompt is needed.
     func evaluate(_ worker: Worker, _ method: String, _ input: [String: Any], _ target: ConsentTarget) -> Outcome {
         let session = worker.sessionID
-        let operation = Consent.describe(method, input)
-        let policy = self.policy(target)
         let name = target.name
         if target.pid == getpid() || target.bundleId == Consent.workerBundle {
-            return .deny(refusal("consent_denied", "worker_ui", "macOS Computer Use never operates its own windows (consent prompts, setup). Nothing was sent.", policy, operation: operation))
+            return .deny(refusal("consent_denied", "worker_ui", "macOS Computer Use never operates its own windows (consent prompts, setup). Nothing was sent.", self.policy(target), operation: Consent.describe(method, input)))
         }
-        // The user's own block list refuses without asking, with app rules on or off.
+        // The user's own block list refuses without asking, with app rules on or off. It is a cached
+        // lookup; the app is classified only when a category is blocked or a refusal is built.
         if let reason = UserSettings.shared.blockReason(target) {
-            var details: [String: Any] = ["reason": "blocked_by_user", "app": target.json, "operation": operation,
+            let details: [String: Any] = ["reason": "blocked_by_user", "app": target.json, "operation": Consent.describe(method, input),
+                                          "category": self.policy(target).category.rawValue,
                                           "changeableBy": "the user, in Settings > Blocked in the macOS Computer Use menu-bar item"]
-            details["category"] = policy.category.rawValue
             return .deny(Failure(code: "consent_denied", message: "\(reason). macOS Computer Use refuses it without asking; nothing was sent. Do not retry or work around it; only the user can change it, in Settings.", details: details))
         }
-        // The client approved this call; with app rules off there is nothing more to check.
+        // The client approved this call; with app rules off (the default) there is nothing more to
+        // check, so the app is not classified (that reads its Info.plist) on every request: the
+        // gate and authorize() each evaluate once per call.
         if !enforced { return .allow("client_approved") }
+        let operation = Consent.describe(method, input)
+        let policy = self.policy(target)
         if policy.decision == .deny {
             let byDefault = storedApps[target.key]?["decision"] == nil
             let message = byDefault
@@ -387,8 +396,9 @@ final class Consent: NSObject {
         let session = worker.sessionID
         var always: [[String: Any]] = [], denied: [[String: Any]] = [], restricted: [[String: Any]] = []
         for (key, row) in storedApps.sorted(by: { $0.key < $1.key }) {
-            let entry: [String: Any] = ["key": key, "name": row["name"] as? String ?? key, "decision": row["decision"] as? String ?? "ask", "tier": row["tier"] as? String ?? NSNull(),
+            var entry: [String: Any] = ["key": key, "name": row["name"] as? String ?? key, "decision": row["decision"] as? String ?? "ask", "tier": row["tier"] as? String ?? NSNull(),
                                         "dangerousInputAllowed": row["dangerousInput"] as? Bool ?? false]
+            if let never = row["neverCapture"] as? Bool { entry["neverCapture"] = never }
             switch row["decision"] as? String {
             case "always": always.append(entry)
             case "deny": denied.append(entry)
@@ -404,6 +414,9 @@ final class Consent: NSObject {
             "pending": pending.map { $0.json(includeSession: $0.session == session) },
             "settings": ["enforced": enforced, "promptSeconds": Int(promptSeconds), "acceptElicitation": acceptsElicitation, "domain": domain],
             "abortHotkey": AbortHotkey.shared.json,
+            "neverCapture": ["defaults": ["password_manager", "keychain"],
+                             "apps": storedApps.filter { $0.value["neverCapture"] as? Bool == true }.keys.sorted(),
+                             "removedDefaults": storedApps.filter { $0.value["neverCapture"] as? Bool == false }.keys.sorted()],
             "testMode": Consent.testMode,
             "changeableBy": "the user, in Apps in the macOS Computer Use menu-bar item; callers can only read",
         ]
@@ -414,6 +427,9 @@ final class Consent: NSObject {
                     ?? ConsentTarget(key: id, bundleId: id, name: id, pid: nil, url: nil)
                 var row = policy(target).json
                 row["installed"] = target.url != nil
+                let never = CapturePrivacy.exclusion(target)
+                row["neverCapture"] = never != nil
+                if let never = never { row["neverCaptureReason"] = never }
                 return row
             }
         }

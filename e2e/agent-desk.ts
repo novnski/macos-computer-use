@@ -5,7 +5,6 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/client";
@@ -16,6 +15,7 @@ import {
   foregroundTests,
   frontmostApp,
 } from "./focus-guard.js";
+import { socketPath } from "./socket-dir.js";
 import { stageTestWorker } from "./test-worker.js";
 
 const mode = process.argv.includes("crash")
@@ -30,10 +30,7 @@ const dir = resolve(
   `artifacts/agent-desk-${mode === "normal" ? "" : `${mode}-`}${stamp}`,
 );
 await mkdir(dir, { recursive: true });
-// sockaddr_un allows 104 bytes; the worktree path is too long for the socket.
-const runtime = resolve(tmpdir(), `dua-${process.pid}`);
-await mkdir(runtime, { recursive: true, mode: 0o700 });
-const socket = resolve(runtime, "w.sock");
+const socket = socketPath();
 // The stable staged copy keeps the one Screen Recording approval (keyed by executable path).
 const workerApp = await stageTestWorker(root);
 const fixtureDir = resolve(root, "build/agent-desk-fixture");
@@ -1090,7 +1087,6 @@ try {
       status: "fail",
       detail: leftover,
     });
-  await rm(runtime, { recursive: true, force: true });
   try {
     const kept = assertUserFocusKept(suiteFront, "agent-desk");
     checks.push({

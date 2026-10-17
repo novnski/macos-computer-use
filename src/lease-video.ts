@@ -1,4 +1,5 @@
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
 import { summaryArg, summaryInput } from "./activity.js";
@@ -9,7 +10,7 @@ export const leaseInput = {
     .literal("lease")
     .optional()
     .describe(
-      "Opt-in foreground lease for this one action, only after background delivery was refused (e.g. shortcut_requires_foreground): waits for an idle user, raises the app, acts, restores the previous app, window, focus and pointer. User input aborts it. Refused with foreground_blocked_by_policy unless the user's foreground policy allows it.",
+      "Only after background delivery was refused (e.g. shortcut_requires_foreground): raise the app when the user is idle, act, restore focus; user input aborts. foreground_blocked_by_policy unless the user's policy allows it.",
     ),
   leaseIdleMs: z
     .number()
@@ -17,14 +18,14 @@ export const leaseInput = {
     .min(250)
     .max(60000)
     .optional()
-    .describe("User idle time before a lease, default 2000."),
+    .describe("ms, default 2000."),
   leaseTimeoutMs: z
     .number()
     .int()
     .min(0)
     .max(30000)
     .optional()
-    .describe("Longest wait for the user to become idle, default 15000."),
+    .describe("ms, default 15000."),
 };
 export type LeaseOptions = {
   foreground?: "lease";
@@ -134,7 +135,7 @@ export function registerLeaseVideoTools(server: McpServer, invoke: Invoke) {
           .enum(["auto", "recording_output", "asset_writer"])
           .optional()
           .describe(
-            "auto uses SCRecordingOutput on macOS 15+ and AVAssetWriter on 14.x; asset_writer forces the fallback.",
+            "auto and asset_writer use AVAssetWriter, which fills secure text fields in every frame; recording_output is refused (it cannot).",
           ),
         ...summaryInput,
       }),
@@ -146,10 +147,37 @@ export function registerLeaseVideoTools(server: McpServer, invoke: Invoke) {
         openWorldHint: false,
       },
     },
-    ({ action, app, summary, ...options }) =>
-      invoke("record", {
-        ...recordArgs(action, app, options),
-        ...summaryArg({ summary }),
-      }),
+    async ({ action, app, summary, ...options }) =>
+      withRecordingLinks(
+        await invoke("record", {
+          ...recordArgs(action, app, options),
+          ...summaryArg({ summary }),
+        }),
+      ),
   );
+}
+
+/**
+ * Finished recordings as resource links to their files (docs/features/protocol.md, item 14). The
+ * file is not served through resources/read; the link names the path, type and size.
+ */
+function withRecordingLinks(result: CallToolResult): CallToolResult {
+  const data = (result.structuredContent as { data?: Record<string, unknown> })
+    ?.data;
+  const rows = [
+    data?.recording,
+    ...((data?.recordings as unknown[] | undefined) ?? []),
+  ] as { state?: string; path?: string; bytes?: number }[];
+  const links = rows
+    .filter((row) => row?.state === "finished" && typeof row.path === "string")
+    .map((row) => ({
+      type: "resource_link" as const,
+      uri: pathToFileURL(row.path as string).href,
+      name: basename(row.path as string),
+      mimeType: "video/mp4",
+      ...(typeof row.bytes === "number" ? { size: row.bytes } : {}),
+    }));
+  return links.length
+    ? { ...result, content: [...result.content, ...links] }
+    : result;
 }

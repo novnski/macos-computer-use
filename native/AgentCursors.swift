@@ -279,6 +279,9 @@ final class AgentCursors {
     private var monitor: DispatchSourceTimer?
     private var monitorInterval: Double = 0
     private var pendingState: (busy: Set<String>, active: Set<String>)?
+    /// The sessions with an action in flight and with an active task (Feedback sets this), read when
+    /// a cursor is placed after the reply: a cursor created then has missed every refresh.
+    var state: () -> (busy: Set<String>, active: Set<String>) = { ([], []) }
 
     init() {
         // The wallpaper's location is read here (AppKit, main thread); decoding it happens off the main
@@ -407,6 +410,9 @@ final class AgentCursors {
             cursor.lastMove = "glide"
         }
         cursor.position = point
+        let (busy, active) = state()
+        cursor.drawing.busy = busy.contains(session)
+        cursor.drawing.thinking = !plain && settings.cursorThinking && !busy.contains(session) && active.contains(session)
         cursor.drawing.updateMotion()
         placeShadow(cursor, settings: settings)
         watch(cursor)

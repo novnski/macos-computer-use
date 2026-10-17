@@ -12,6 +12,7 @@ import { BrowserAPI } from "../src/browser";
 import { queryWorker } from "../src/native";
 import { nativeHostManifest } from "./browser-harness.js";
 import { foregroundTests } from "./focus-guard.js";
+import { socketPath } from "./socket-dir.js";
 import { removeStoppedSocket, stageTestWorker } from "./test-worker.js";
 
 // Failure contracts: research/feature-audit-20261015/IMPLEMENTATION-PLAN.md.
@@ -21,12 +22,9 @@ const directory = resolve(root, `artifacts/surfaces-${Date.now()}`);
 await mkdir(resolve(directory, "profile/NativeMessagingHosts"), {
   recursive: true,
 });
-// This checkout's native host and worker on a private daemon socket (short enough for sun_path),
-// so the run never exercises another checkout's host or the shared worker.
-const socket = resolve(
-  homedir(),
-  `Library/Caches/macos-computer-use/s-${process.pid}.sock`,
-);
+// This checkout's native host and worker on a private daemon socket, so the run never
+// exercises another checkout's host or the shared worker.
+const socket = socketPath();
 // The worker launches from the shared stable test path (one capture approval for all checkouts).
 process.env.MACOS_COMPUTER_USE_APP_PATH = await stageTestWorker(root);
 process.env.MACOS_COMPUTER_USE_SOCKET_PATH = socket;

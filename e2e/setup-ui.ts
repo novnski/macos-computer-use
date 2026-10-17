@@ -22,6 +22,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { foregroundSkipReason, foregroundTests } from "./focus-guard.js";
 import { signForTests } from "./sign.js";
+import { socketPath } from "./socket-dir.js";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const mode = process.argv[2] ?? "preview";
@@ -333,8 +334,8 @@ async function buildLive() {
   return { directory, app };
 }
 /** Starts the build on its own daemon socket, so the installed worker is never restarted. */
-async function startLive(directory: string, app: string) {
-  const socket = resolve(directory, "control.sock");
+async function startLive(_directory: string, app: string) {
+  const socket = socketPath("control.sock");
   await rm(socket, { force: true });
   await run(["open", "-n", "-g", app, "--args", "--daemon", socket]);
   for (let i = 0; i < 50 && !existsSync(socket); i++) await sleep(100);

@@ -9,11 +9,26 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { validateImage } from "./images.js";
+import { ResultLinks } from "./result-links.js";
 
 /** Clients that hand the model only structuredContent when it is present. */
 export const singleFormClients = ["codex-mcp-client"];
-/** The client name this repository's gateway (dist/gateway.js) uses for its sessions. */
+/** Clients that render inline images for their model, also behind the gateway. */
+export const imageClients = ["claude-code", "codex-mcp-client"];
+/**
+ * This repository's gateway (dist/gateway.js) names its session clients
+ * "<outer client> via macos-computer-use-gateway", or just the suffix's name when the outer
+ * client is unknown (its catalog client).
+ */
 export const gatewayClient = "macos-computer-use-gateway";
+const viaGateway = ` via ${gatewayClient}`;
+/** The client behind this connection, and whether it comes through the gateway. */
+export function clientIdentity(name: string) {
+  if (name === gatewayClient) return { gateway: true, outer: "" };
+  if (name.endsWith(viaGateway))
+    return { gateway: true, outer: name.slice(0, -viaGateway.length) };
+  return { gateway: false, outer: name };
+}
 const imageTtlMs = 30 * 60 * 1000;
 
 function choice<T extends string>(name: string, allowed: readonly T[]): T {
@@ -49,18 +64,23 @@ export function trackResultShape(server: McpServer) {
     "inline",
     "file",
   ] as const);
-  const client = () => server.server.getClientVersion()?.name ?? "";
+  const client = () =>
+    clientIdentity(server.server.getClientVersion()?.name ?? "");
   const singleForm = () =>
     structured === "off" ||
-    (structured === "auto" && singleFormClients.includes(client()));
+    (structured === "auto" && singleFormClients.includes(client().outer));
+  // Through the gateway, images become files unless the client behind it renders them (an
+  // Executor script would otherwise see base64 text).
   const imageFiles = () =>
     images === "file" ||
     (images === "auto" &&
-      // The gateway names its session clients "<outer client> via macos-computer-use-gateway".
-      (client() === gatewayClient ||
-        client().endsWith(` via ${gatewayClient}`)));
+      client().gateway &&
+      !imageClients.includes(client().outer));
   const tools = new Map<string, Tool>();
   const files = new ImageFiles();
+  // Text blocks too large for a model: a resource link, or a file for gateway sessions
+  // (docs/features/protocol.md, items 10–13).
+  const links = new ResultLinks(server);
 
   // tools/list follows initialize: once the client is known, a single-form client is listed
   // without output schemas (the SDK reads them live, so no list_changed is needed).
@@ -88,6 +108,11 @@ export function trackResultShape(server: McpServer) {
         );
       shaped = { ...shaped, content };
     }
+    shaped = (await links.apply(
+      name,
+      shaped,
+      imageFiles() ? (text) => files.saveText(text) : undefined,
+    )) as Result;
     // Only for tools without a published schema: the SDK rejects a schema without the field.
     if (
       singleForm() &&
@@ -139,6 +164,30 @@ class ImageFiles {
   private count = 0;
   private ready = false;
 
+  /** A large text result for a gateway session, in the same private directory as its images. */
+  async saveText(text: string) {
+    await mkdir(this.directory, { recursive: true, mode: 0o700 });
+    this.onExit();
+    const path = resolve(
+      this.directory,
+      `result-${Date.now()}-${++this.count}.txt`,
+    );
+    await writeFile(path, text, { mode: 0o600, flag: "wx" });
+    void this.sweep();
+    return {
+      path,
+      bytes: Buffer.byteLength(text),
+      expiresInSeconds: imageTtlMs / 1000,
+    };
+  }
+  private onExit() {
+    if (this.ready) return;
+    process.once("exit", () => {
+      rmSync(this.directory, { recursive: true, force: true });
+    });
+    this.ready = true;
+  }
+
   async save(item: Content): Promise<Content[]> {
     const bytes = Buffer.from(item.data ?? "", "base64");
     const mimeType = item.mimeType ?? "application/octet-stream";
@@ -151,12 +200,7 @@ class ImageFiles {
       // Every time: another session's sweep may have removed this directory once its files
       // expired.
       await mkdir(this.directory, { recursive: true, mode: 0o700 });
-      if (!this.ready) {
-        process.once("exit", () => {
-          rmSync(this.directory, { recursive: true, force: true });
-        });
-        this.ready = true;
-      }
+      this.onExit();
       const extension =
         { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif" }[
           mimeType

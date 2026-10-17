@@ -5,6 +5,9 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
+// Suites exercise every tool, so they get the full catalog unless a run names a profile
+// (benchmarks and agent smoke runs pass core, the default, to measure what agents get).
+process.env.MACOS_COMPUTER_USE_TOOL_PROFILE ??= "full";
 // Fixture apps need no consent answers in E2E (docs/features/consent.md, "Test-only grants").
 // Set on import, so suites that copy process.env before staging the worker still pass it on.
 process.env.MACOS_COMPUTER_USE_E2E_TEST_GRANTS ??= "1";
@@ -24,6 +27,7 @@ process.env.MACOS_COMPUTER_USE_ACTIVITY_DIR ??= resolve(
  * wins, for example to test the installed app.
  */
 export async function stageTestWorker(root: string): Promise<string> {
+  endFixturesOnExit(resolve(root, "build"));
   if (process.env.MACOS_COMPUTER_USE_APP_PATH)
     return process.env.MACOS_COMPUTER_USE_APP_PATH;
   const source = resolve(root, "build/macOS Computer Use Worker.app");
@@ -133,6 +137,19 @@ async function retireStagedWorkers(destination: string): Promise<void> {
  * instance, and a stray fixture makes another checkout's suite see two apps with one bundle ID.
  * Never touches anything outside `directory`. Synchronous, so it also works in signal handlers.
  */
+const endOnExit = new Set<string>();
+/**
+ * Every exit path of the suite, normal or not, ends the fixtures and helpers it started from
+ * `directory` (this checkout's build folder: suites run one at a time under the shared lock).
+ */
+export function endFixturesOnExit(directory: string): void {
+  if (endOnExit.has(directory)) return;
+  if (endOnExit.size === 0)
+    process.once("exit", () => {
+      for (const item of endOnExit) endFixtureProcesses(item);
+    });
+  endOnExit.add(directory);
+}
 export function endFixtureProcesses(directory: string): number[] {
   const prefix = `${resolve(directory)}/`;
   const listing = execFileSync("ps", ["-axo", "pid=,command="], {

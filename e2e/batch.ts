@@ -6,16 +6,7 @@
 // Flags: --only=<case text> runs matching cases (outcome "partial").
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync } from "node:fs";
-import {
-  mkdir,
-  mkdtemp,
-  readFile,
-  rename,
-  rm,
-  writeFile,
-} from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { inflateSync } from "node:zlib";
 import { Client } from "@modelcontextprotocol/client";
@@ -26,6 +17,7 @@ import {
   foregroundTests,
   frontmostApp,
 } from "./focus-guard.js";
+import { gatewayDir, socketPath } from "./socket-dir.js";
 import { stageTestWorker, waitForConsentSettled } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -33,12 +25,11 @@ const dir = resolve(root, `artifacts/batch-${Date.now()}`);
 await mkdir(dir, { recursive: true });
 const only = process.argv.find((item) => item.startsWith("--only="))?.slice(7);
 const userFront = frontmostApp();
-// A private daemon (short socket path, own launch lock) keeps this suite off the shared worker.
-const socketDir = await mkdtemp(resolve(tmpdir(), "bw-"));
+// A private daemon (own socket and launch lock) keeps this suite off the shared worker.
 const env = {
   ...process.env,
   MACOS_COMPUTER_USE_APP_PATH: await stageTestWorker(root),
-  MACOS_COMPUTER_USE_SOCKET_PATH: resolve(socketDir, "w.sock"),
+  MACOS_COMPUTER_USE_SOCKET_PATH: socketPath(),
   MACOS_COMPUTER_USE_WORKER_MODE: "daemon",
 } as Record<string, string>;
 
@@ -882,6 +873,25 @@ try {
         "no_visible_change",
         JSON.stringify(quiet.data.effect),
       );
+      // Compact by default: kind and a one-line summary; details only with effect: "full".
+      for (const effect of [changed.data.effect, quiet.data.effect]) {
+        assert.deepEqual(Object.keys(effect).sort(), ["kind", "summary"]);
+        assert.ok(
+          effect.summary.length <= 160 && !effect.summary.includes("\n"),
+        );
+      }
+      observation = await observe();
+      const full = await call("macos_click", {
+        observationId: observation.observationId,
+        elementId: element(observation, "AXButton", "Increment").elementId,
+        effect: "full",
+      });
+      ok(full, "full effect");
+      assert.equal(full.data.effect.kind, "changed");
+      assert.ok(
+        full.data.effect.details?.changes?.values?.length,
+        JSON.stringify(full.data.effect),
+      );
       // A canvas click changes pixels that accessibility cannot see: unknown, never "no change".
       const beforeCanvas = await observe();
       // The canvas (no accessibility element) sits between the slider and the scroll area.
@@ -909,12 +919,194 @@ try {
       );
       return {
         changed: changed.data.effect,
+        full: full.data.effect,
         noVisibleChange: quiet.data.effect,
         unknown: opaque.data.effect,
         canvasDots: after.canvasDots,
       };
     },
   );
+
+  // docs/features/batch.md items 36-41: the single tools' pre-act checks in steps.
+  await run("steps run the single tools' native-action checks", async () => {
+    const results: Record<string, unknown> = {};
+    const since = async (at: number, names: string[]) =>
+      (await readState()).events.filter(
+        (item) => item.at >= at && names.includes(item.name),
+      );
+    // target "focused": the field the reset focused, named in every step's result.
+    await reset();
+    let observation = await observe();
+    const focused = await call("macos_batch", {
+      app: app(),
+      observationId: observation.observationId,
+      steps: [
+        { type: "type_text", text: "Grace", target: "focused" },
+        { type: "press_key", key: "left", target: "focused" },
+        { type: "click", target: "focused" },
+      ],
+    });
+    ok(focused, "focused steps");
+    for (const step of focused.data.steps)
+      assert.equal(
+        step.result?.focusedTarget?.role,
+        "AXTextField",
+        JSON.stringify(step),
+      );
+    // Typing records no fixture event, so the field is read back through an observation.
+    assert.equal(element(await observe(), "AXTextField").value, "Grace");
+    results.focused = focused.data.steps.map((step: Json) => ({
+      status: step.status,
+      focusedTarget: step.result.focusedTarget,
+    }));
+
+    // Nothing focused: the step is refused before anything is sent; later steps never run.
+    await reset();
+    let at = Date.now();
+    await command("unfocus");
+    await eventually(
+      async () => since(at, ["unfocused"]),
+      (events) => events.length > 0,
+      "fixture unfocused",
+    );
+    observation = await observe();
+    let increment = element(observation, "AXButton", "Increment");
+    let start = await readState();
+    const unfocused = await call("macos_batch", {
+      app: app(),
+      observationId: observation.observationId,
+      steps: [
+        { type: "click", elementId: increment.elementId },
+        { type: "type_text", text: "nowhere", target: "focused" },
+        { type: "click", elementId: increment.elementId },
+      ],
+    });
+    assert.equal(unfocused.ok, false);
+    assert.equal(unfocused.error?.code, "no_focused_element");
+    assert.deepEqual(
+      unfocused.data.steps.map((step: Json) => step.status),
+      ["dispatched", "failed", "not_executed"],
+    );
+    await Bun.sleep(400);
+    let state = await readState();
+    assert.equal(state.count, start.count + 1, "only the first click ran");
+    assert.equal(
+      element(await observe(), "AXTextField").value ?? "",
+      "",
+      "nothing was typed",
+    );
+    results.unfocused = unfocused.data.steps.map((step: Json) => step.status);
+
+    // Hover in the background on an AppKit app: refused like macos_move, nothing sent.
+    await reset();
+    observation = await observe();
+    increment = element(observation, "AXButton", "Increment");
+    start = await readState();
+    const hover = await call("macos_batch", {
+      app: app(),
+      observationId: observation.observationId,
+      steps: [
+        { type: "click", elementId: increment.elementId },
+        { type: "move", elementId: increment.elementId },
+        { type: "click", elementId: increment.elementId },
+      ],
+    });
+    assert.equal(hover.ok, false);
+    assert.equal(hover.error?.code, "hover_requires_foreground");
+    assert.deepEqual(
+      hover.data.steps.map((step: Json) => step.status),
+      ["dispatched", "failed", "not_executed"],
+    );
+    await Bun.sleep(400);
+    state = await readState();
+    assert.equal(state.count, start.count + 1, "only the first click ran");
+    results.hover = hover.data.steps[1].error;
+
+    // A drag path across the canvas: down at the first point, drags through the middle one, up at
+    // the last (canvas coordinates are not flipped: y grows upwards).
+    await reset();
+    observation = await observe();
+    const slider = element(observation, "AXSlider");
+    const scroll = element(observation, "AXScrollArea");
+    const y = (slider.bounds.y + slider.bounds.height + scroll.bounds.y) / 2;
+    const path = [
+      { x: slider.bounds.x + 40, y: y - 15 },
+      { x: slider.bounds.x + 120, y: y + 15 },
+      { x: slider.bounds.x + 200, y: y - 10 },
+    ];
+    at = Date.now();
+    const drag = await call("macos_batch", {
+      app: app(),
+      observationId: observation.observationId,
+      steps: [{ type: "drag", points: path }],
+    });
+    ok(drag, "drag path");
+    const delivered = await eventually(
+      async () => since(at, ["canvas_click", "canvas_drag", "canvas_up"]),
+      (events) => events.some((item) => item.name === "canvas_up"),
+      "drag delivered",
+    );
+    const down = delivered.find((item) => item.name === "canvas_click");
+    const up = delivered.find((item) => item.name === "canvas_up");
+    assert.ok(down && up, JSON.stringify(delivered));
+    const near = (item: Json, point: { x: number; y: number }, tolerance = 3) =>
+      Math.abs(Number(item.x) - Number(down?.x) - (point.x - path[0].x)) <=
+        tolerance &&
+      Math.abs(Number(item.y) - Number(down?.y) + (point.y - path[0].y)) <=
+        tolerance;
+    assert.ok(near(up, path[2]), JSON.stringify({ down, up }));
+    assert.ok(
+      delivered.some(
+        (item) => item.name === "canvas_drag" && near(item, path[1]),
+      ),
+      JSON.stringify(delivered),
+    );
+    results.drag = {
+      route: drag.data.steps[0].result?.drag,
+      events: delivered.length,
+    };
+
+    // Invalid combinations refuse the whole batch before anything runs.
+    await reset();
+    observation = await observe();
+    increment = element(observation, "AXButton", "Increment");
+    start = await readState();
+    const refusals: Record<string, string | undefined> = {};
+    for (const [label, step] of [
+      [
+        "element and focused",
+        { type: "click", elementId: increment.elementId, target: "focused" },
+      ],
+      [
+        "drag point outside",
+        {
+          type: "drag",
+          points: [path[0], { x: -5000, y: -5000 }],
+        },
+      ],
+      [
+        "drag points and coordinates",
+        { type: "drag", points: path, x: path[0].x, y: path[0].y },
+      ],
+    ] as const) {
+      const reply = await call("macos_batch", {
+        app: app(),
+        observationId: observation.observationId,
+        steps: [{ type: "click", elementId: increment.elementId }, step],
+      });
+      assert.equal(reply.ok, false, label);
+      refusals[label] = reply.error?.code;
+    }
+    assert.deepEqual(refusals, {
+      "element and focused": "invalid_step",
+      "drag point outside": "outside_app_window",
+      "drag points and coordinates": "invalid_step",
+    });
+    await Bun.sleep(300);
+    assert.equal((await readState()).count, start.count, "nothing ran");
+    results.refusals = refusals;
+    return results;
+  });
 
   await run("expectations: met, unmet and timeout", async () => {
     await reset();
@@ -1081,11 +1273,72 @@ try {
       "workspaceObservers",
       "screenStreams",
       "fileSources",
-      "socketSources",
     ])
       assert.equal(waits[key], 0, `${key}: ${JSON.stringify(waits)}`);
     results.waits = waits;
     return results;
+  });
+
+  // docs/features/protocol.md, items 2–4 and 7: the worker's step lines become progress with
+  // total = steps, bounded in rate.
+  await run("progress notifications report batch steps", async () => {
+    await reset();
+    const start = await readState();
+    const observation = await observe();
+    const increment = element(observation, "AXButton", "Increment");
+    type Note = {
+      at: number;
+      progress: number;
+      total?: number;
+      message?: string;
+    };
+    const notes: Note[] = [];
+    const started = Date.now();
+    const result = await client.callTool(
+      {
+        name: "macos_batch",
+        arguments: {
+          app: app(),
+          observationId: observation.observationId,
+          steps: [
+            { type: "click", elementId: increment.elementId },
+            { type: "wait", ms: 1500 },
+            { type: "wait", ms: 1500 },
+            { type: "click", elementId: increment.elementId },
+          ],
+        },
+      },
+      {
+        timeout: 60000,
+        onprogress: (value) =>
+          notes.push({ at: Date.now() - started, ...value }),
+      },
+    );
+    assert.ok(!result.isError, JSON.stringify(result.content).slice(0, 400));
+    assert.ok(
+      notes.length >= 2 && notes.length <= 5,
+      `${notes.length} notifications`,
+    );
+    assert.ok((notes[0]?.at ?? 0) >= 900, `first after ${notes[0]?.at} ms`);
+    for (const [index, note] of notes.entries()) {
+      assert.equal(note.total, 4, "total is the step count");
+      assert.ok(note.progress >= 0 && note.progress <= 4);
+      assert.match(note.message ?? "", /^macos_batch: step \d of 4/);
+      if (index > 0) {
+        const previous = notes[index - 1] as Note;
+        assert.ok(note.progress > previous.progress, "progress increases");
+        assert.ok(
+          note.at - previous.at >= 800,
+          `gap ${note.at - previous.at} ms`,
+        );
+      }
+    }
+    assert.ok(
+      notes.some((note) => /\(wait\)/.test(note.message ?? "")),
+      "names the running step kind",
+    );
+    assert.equal((await readState()).count, start.count + 2);
+    return { notes };
   });
 
   await run("external input interrupts a batch", async () => {
@@ -1175,10 +1428,20 @@ try {
     assert.equal(result.ok, false);
     // Past the wait's end: the third step never ran.
     await Bun.sleep(4500);
+    const after = await readState();
     assert.equal(
-      (await readState()).count,
+      after.count,
       start.count + 1,
-      "the step after the cancelled wait never ran",
+      `the step after the cancelled wait never ran: ${JSON.stringify({
+        error: result.error,
+        resultMs: result.ms,
+        incrementsAfterCancelMs: after.events
+          .filter(
+            (item) =>
+              item.name === "increment" && item.at >= cancelledAt - 5000,
+          )
+          .map((item) => Math.round(item.at - cancelledAt)),
+      })}`,
     );
     // The server opens a new native connection for the next request.
     const fresh = await observe();
@@ -1189,55 +1452,78 @@ try {
   await run("a batch cancelled while queued never starts", async () => {
     await reset();
     const start = await readState();
-    const observation = await observe();
-    const increment = element(observation, "AXButton", "Increment");
-    // A wait occupies this server's native connection; the batch queues behind it.
-    const blocking = call("macos_wait", {
-      app: app(),
-      timeoutMs: 1500,
-      observe: false,
-      conditions: [
-        { kind: "element", state: "appears", match: { title: "Never shown" } },
-      ],
-    });
-    await Bun.sleep(200);
-    const controller = new AbortController();
-    const queued = call(
-      "macos_batch",
-      {
-        app: app(),
-        observationId: observation.observationId,
-        steps: [{ type: "click", elementId: increment.elementId }],
-      },
-      controller.signal,
+    // A batch on a second fixture instance holds this server's native connection; observations are
+    // per app, so the first instance's stays valid. (A wait no longer holds the connection: it runs
+    // beside the session's other requests.)
+    const holderState = resolve(dir, "holder.json");
+    execFileSync("open", ["-g", "-n", bundle, "--args", holderState]);
+    const holder = await eventually(
+      () =>
+        readFile(holderState, "utf8")
+          .then((text) => JSON.parse(text) as FixtureState)
+          .catch(() => ({ pid: 0 }) as FixtureState),
+      (value) => value.pid > 0,
+      "second fixture launch",
+      10000,
     );
-    await Bun.sleep(200);
-    controller.abort();
-    const [wait, batch] = await Promise.all([blocking, queued]);
-    assert.equal(wait.error?.code, "wait_timeout", JSON.stringify(wait.error));
-    assert.equal(batch.ok, false);
-    await Bun.sleep(800);
-    assert.equal((await readState()).count, start.count, "the batch never ran");
-    // It was never sent, so its observation was not consumed.
-    const single = await call("macos_click", {
-      observationId: observation.observationId,
-      elementId: increment.elementId,
-    });
-    ok(single, "observation still valid");
-    return { wait: wait.error?.code, batch: batch.error };
+    try {
+      await Bun.sleep(500);
+      const held = await call("macos_observe", { app: String(holder.pid) });
+      ok(held, "observe the second instance");
+      const observation = await observe();
+      const increment = element(observation, "AXButton", "Increment");
+      const blocking = call("macos_batch", {
+        app: String(holder.pid),
+        observationId: held.data.observationId,
+        steps: [{ type: "wait", ms: 1500 }],
+      });
+      await Bun.sleep(200);
+      const controller = new AbortController();
+      const queued = call(
+        "macos_batch",
+        {
+          app: app(),
+          observationId: observation.observationId,
+          steps: [{ type: "click", elementId: increment.elementId }],
+        },
+        controller.signal,
+      );
+      await Bun.sleep(200);
+      controller.abort();
+      const [first, batch] = await Promise.all([blocking, queued]);
+      ok(first, "the holding batch");
+      assert.equal(batch.ok, false);
+      await Bun.sleep(800);
+      assert.equal(
+        (await readState()).count,
+        start.count,
+        "the batch never ran",
+      );
+      // It was never sent, so its observation was not consumed.
+      const single = await call("macos_click", {
+        observationId: observation.observationId,
+        elementId: increment.elementId,
+      });
+      ok(single, "observation still valid");
+      return { holder: first.data?.status, batch: batch.error };
+    } finally {
+      await writeFile(`${holderState}.cmd.1`, "quit");
+      await Bun.sleep(500);
+      try {
+        process.kill(holder.pid, 0);
+        process.kill(holder.pid);
+      } catch {}
+    }
   });
 
   await run("gateway: cancelling a running batch stops it", async () => {
     await reset();
     const start = await readState();
     // Executor's path: every call is a fresh stdio client of dist/gateway.js, which keeps the
-    // session's server in its daemon. A short private directory keeps the socket path valid.
+    // session's server in its daemon, on this run's private socket directory.
     const gatewayEnv = {
       ...env,
-      MACOS_COMPUTER_USE_GATEWAY_DIR: resolve(
-        mkdtempSync(resolve(tmpdir(), "mcu-bgw-")),
-        "gw",
-      ),
+      MACOS_COMPUTER_USE_GATEWAY_DIR: gatewayDir(),
     };
     const gatewayCall = async (
       name: string,
@@ -1505,7 +1791,6 @@ try {
       error: String(error),
     });
   }
-  await rm(socketDir, { recursive: true, force: true }).catch(() => {});
   const counts = {
     passed: cases.filter((item) => item.status === "passed").length,
     failed: cases.filter((item) => item.status === "failed").length,

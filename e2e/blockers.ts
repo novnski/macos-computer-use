@@ -132,7 +132,19 @@ async function call(
   via = client,
 ): Promise<Result & { images: number }> {
   const result = await via.callTool({ name, arguments: args });
-  const structured = (result.structuredContent ?? {}) as Result;
+  // A result without structuredContent (an SDK output-validation error, say) keeps its text.
+  const structured = (result.structuredContent ?? {
+    ok: !result.isError,
+    error: result.isError
+      ? {
+          code: "no_structured_content",
+          message: result.content
+            .map((item) => (item.type === "text" ? item.text : item.type))
+            .join("\n")
+            .slice(0, 2000),
+        }
+      : undefined,
+  }) as Result;
   const images = result.content.filter((item) => item.type === "image");
   steps.push({
     name,

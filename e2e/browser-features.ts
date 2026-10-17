@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { deflateSync } from "node:zlib";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { socketPath } from "./socket-dir.js";
 
 // Section 6 browser features (docs/features/browser.md): ref snapshots and diffs, find, the
 // isolated managed profile, the sensitive-site guard, traces/network and tab recordings, on real
@@ -39,10 +40,7 @@ await writeFile(
   "# E2E list: the fixture bank and its embedded card frame\n127.0.0.1/bank\nnot a valid entry\n-chase.com\n",
 );
 process.env.MACOS_COMPUTER_USE_SENSITIVE_SITES = sensitiveFile;
-const socket = resolve(
-  homedir(),
-  `Library/Caches/macos-computer-use/bf-${process.pid}.sock`,
-);
+const socket = socketPath();
 
 const { launchBrowserHarness } = await import("./browser-harness.js");
 const { BrowserAPI, endBrowserTask } = await import("../src/browser.js");
@@ -1276,6 +1274,121 @@ try {
         `progress starts low (${report.firstBar})`,
       );
       assert.ok(report.lastBar > 0.9, `progress ends full (${report.lastBar})`);
+      await decoder.close();
+    },
+  );
+  // docs/features/capture-privacy.md, items 29–30: password inputs are filled in recordings and
+  // tab screenshots; the raw Playwright screenshot is the control that shows the field.
+  await check(
+    "recording and tab screenshots fill the password input",
+    async () => {
+      assert.ok(recording);
+      const box = await recordPageHandle.locator("#secret").boundingBox();
+      assert.ok(box);
+      const viewportWidth = await recordPageHandle.evaluate(() => innerWidth);
+      const masked = Buffer.from(
+        await recordTab.getScreenshot({ emit: false }),
+      ).toString("base64");
+      const raw = (await recordPageHandle.screenshot()).toString("base64");
+      const decoder = await harness.context.newPage();
+      await decoder.goto(`${base}/decoder`);
+      const report = await decoder.evaluate(
+        async ({ gif, masked, raw, box, viewportWidth }) => {
+          const fill = (img: ImageData, scale: number) => {
+            let n = 0;
+            let total = 0;
+            const inset = 4;
+            for (
+              let y = Math.floor((box.y + inset) * scale);
+              y < (box.y + box.height - inset) * scale;
+              y++
+            )
+              for (
+                let x = Math.floor((box.x + inset) * scale);
+                x < (box.x + box.width - inset) * scale;
+                x++
+              ) {
+                const i = (y * img.width + x) * 4;
+                total++;
+                if (
+                  Math.abs(img.data[i] - 120) <= 20 &&
+                  Math.abs(img.data[i + 1] - 120) <= 20 &&
+                  Math.abs(img.data[i + 2] - 120) <= 20
+                )
+                  n++;
+              }
+            return total ? n / total : 0;
+          };
+          const draw = (
+            image: CanvasImageSource,
+            width: number,
+            height: number,
+          ) => {
+            const canvas = new OffscreenCanvas(width, height);
+            const context = canvas.getContext(
+              "2d",
+            ) as OffscreenCanvasRenderingContext2D;
+            context.drawImage(image, 0, 0);
+            return context.getImageData(0, 0, width, height);
+          };
+          const png = async (base64: string) => {
+            const bitmap = await createImageBitmap(
+              new Blob([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))]),
+            );
+            const img = draw(bitmap, bitmap.width, bitmap.height);
+            return fill(img, bitmap.width / viewportWidth);
+          };
+          const Decoder = (
+            globalThis as unknown as {
+              ImageDecoder: new (
+                init: unknown,
+              ) => {
+                tracks: {
+                  ready: Promise<void>;
+                  selectedTrack: { frameCount: number };
+                };
+                decode: (options: {
+                  frameIndex: number;
+                }) => Promise<{ image: VideoFrame }>;
+              };
+            }
+          ).ImageDecoder;
+          const decoder = new Decoder({
+            data: Uint8Array.from(atob(gif), (c) => c.charCodeAt(0)),
+            type: "image/gif",
+          });
+          await decoder.tracks.ready;
+          const count = decoder.tracks.selectedTrack.frameCount;
+          const frame = async (index: number) => {
+            const { image } = await decoder.decode({ frameIndex: index });
+            const img = draw(image, image.displayWidth, image.displayHeight);
+            const scale = image.displayWidth / viewportWidth;
+            image.close();
+            return fill(img, scale);
+          };
+          return {
+            first: await frame(0),
+            last: await frame(count - 1),
+            masked: await png(masked),
+            raw: await png(raw),
+          };
+        },
+        {
+          gif: (await readFile(recording.path)).toString("base64"),
+          masked,
+          raw,
+          box,
+          viewportWidth,
+        },
+      );
+      data.passwordFill = report;
+      assert.ok(report.first > 0.9, `first frame filled: ${report.first}`);
+      assert.ok(report.last > 0.9, `last frame filled: ${report.last}`);
+      assert.ok(
+        report.masked > 0.95,
+        `tab screenshot masked: ${report.masked}`,
+      );
+      assert.ok(report.raw < 0.2, `control shows the field: ${report.raw}`);
       await decoder.close();
     },
   );

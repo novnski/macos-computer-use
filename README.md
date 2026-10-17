@@ -103,10 +103,11 @@ The native app launches independently at its installed path, so its permissions
 are not inherited from the agent. `MACOS_COMPUTER_USE_APP_PATH` can select another bundle
 for development. `MACOS_COMPUTER_USE_WORKER_MODE=stdio` is a development-only transport.
 
-`MACOS_COMPUTER_USE_TOOL_PROFILE` chooses the published tools: `full` (default, 32
-tools), `core` (15 tools for observe, find, act, screenshot, zoom, menu and wait; about
-60 % of the schema) or `js-only` (`js`, `js_reset`, `turn_ended`). An unknown value stops
-the server. Results are shaped for the connected client: Codex gets each result once as
+`MACOS_COMPUTER_USE_TOOL_PROFILE` chooses the published tools: `core` (default: 17 tools for
+observe, find, act, batch, screenshot, zoom, menu, wait and `js`; ~43 KB of schema), `full` (all
+40 tools) or `js-only` (`js`, `js_reset`, `turn_ended`). Everything else stays reachable through
+`js` (the `cua` API). An unknown value stops the server; `bun run check` keeps each profile
+within its budget. Results are shaped for the connected client: Codex gets each result once as
 `content` with its images (it would otherwise see only `structuredContent`), and sessions of
 the gateway (Executor) get images as private files with a path instead of inline base64.
 `MACOS_COMPUTER_USE_STRUCTURED_CONTENT` (`auto`, `on`, `off`) and
@@ -272,11 +273,18 @@ second approval by default: app rules are off, and nothing prompts. Always on:
   uncertain outcome is reported, never replayed. Scripts reach only the app they name, run in a
   helper without the worker's privacy grants, and never raise macOS's Automation prompt unless
   the caller says the user is there to answer it.
-- **App content is data.** Results carrying window, menu and element titles, notification
-  text or OCR carry a notice (`data.dataNotice`, or a first text line) that these strings are
-  untrusted data, not instructions.
+- **App content is data.** The server's MCP instructions and each session's first result with
+  window, menu or element titles, notification text or OCR say that these strings are untrusted
+  data, not instructions (`data.dataNotice`, or a first text line).
 - **Refusals.** The worker's own windows, secure fields and security, permission or
   Gatekeeper dialogs are never operated.
+- **Private pixels.** Secure text fields are filled grey in every screenshot, paired capture,
+  zoom, OCR input, recording and timeline thumbnail before the image leaves the worker
+  (`redactions` counts them). Password managers, Keychain Access and any app the user marks
+  **Never capture** in Apps… are never captured at all. A display capture leaves out the
+  worker's own windows and never-capture apps (with app rules on, every app this session may not
+  use); the rest of the display, wallpaper included, is a neutral fill. Fields that are not
+  exposed to Accessibility cannot be found ([capture privacy](docs/features/capture-privacy.md)).
 
 To have the worker ask as well, turn on **Use app rules** in **Apps…** in the menu-bar item.
 Then the worker asks before an agent first uses an app in a session (Deny, Allow Once, Allow for
@@ -294,6 +302,7 @@ See [consent](docs/features/consent.md) for every failure mode and the test-only
 | --- | --- | --- |
 | `macos_observe`, `macos_find` | Compact text tree by default, `filter: "interactive"`, and element search by role, title, value or text that returns ids for one action | [perception budget](docs/features/perception-budget.md) |
 | `macos_screenshot`, `macos_zoom` | Screenshots sized for every Claude model by default (1568 px, 1.15 MP; PNG or JPEG), and full-density zoom into the last capture without capturing again | [perception budget](docs/features/perception-budget.md) |
+| `macos_screenshot {displayId}` | A whole display for cross-app context, drawing only granted apps' windows; secure fields filled in every capture | [capture privacy](docs/features/capture-privacy.md) |
 | `macos_layout`, `macos_window` | Displays, Spaces, every window and where the user works; move, resize, minimize, full screen, move to a display, all in the background | [topology](docs/features/topology.md) |
 | `macos_wait` | Wait for elements, windows, sheets, apps, visual settle or files instead of polling screenshots | [waits](docs/features/waits.md) |
 | `macos_blockers` | Which modal or system dialog blocks the target; security dialogs are refused | [blockers](docs/features/blockers.md) |
@@ -310,6 +319,11 @@ See [consent](docs/features/consent.md) for every failure mode and the test-only
 | `macos_activity` | This session's own entries in the local activity timeline (read-only, metadata only) | [activity](docs/features/activity.md) |
 | `macos_workflow`, `cua.workflows` | Record a session or the user's own demonstration, compile it into a reviewable workflow file, replay it without a model with self-healing targets and a hand-off report at the first divergence | [workflows](docs/features/workflows.md) |
 | `macos_teach`, `cua.teach` | Step-by-step tooltips anchored to real controls in a panel that never takes focus; the user presses Next | [teach](docs/features/teach.md) |
+
+Long calls send MCP progress when the client asks (waits, batches with step counts, OCR,
+recordings, `js`, consent prompts; relayed by the gateway), text results over 60,000
+characters come back as a head plus a `resource_link` (a file through the gateway), and every
+tool's annotations were reviewed ([protocol](docs/features/protocol.md)).
 
 `macos_permissions` also reports Paste from Other Apps, passive Screen Recording
 evidence (including the Remote Desktop pane), the foreground policy and a
@@ -333,6 +347,8 @@ bun run e2e:perception   # image size/zoom, compact observations, find, profiles
 bun e2e/topology.ts    # displays, Spaces, window operations, smart placement (docs/features/topology.md)
 bun e2e/native-actions.ts    # typing safeguards, focused target, hover, drag paths, context menus, quit
 bun e2e/consent.ts     # consent prompts, elicitation, tiers, dangerous input, abort key (docs/features/consent.md)
+bun e2e/capture-privacy.ts   # secure-field fills, never-capture apps, display captures (docs/features/capture-privacy.md)
+bun e2e/protocol.ts    # tool annotations, result links, OCR progress (docs/features/protocol.md)
 bun e2e/structured-actions.ts   # shortcuts (fixture CLI), scripts in the Scripts helper, App Intents (docs/features/structured-actions.md)
 bun e2e/chromium-input.ts
 bun e2e/batch.ts       # macos_batch, action effects, expectations (docs/features/batch.md)

@@ -37,6 +37,7 @@ final class AgentCursor {
 }
 final class AgentCursors {
     private(set) var cursors: [String: AgentCursor] = [:]
+    var state: () -> (busy: Set<String>, active: Set<String>) = { ([], []) }
     var reduceMotion: Bool { false }
     var reduceMotionSource: String { "system" }
     func cursor(_ session: String) -> AgentCursor { if let c = cursors[session] { return c }; let c = AgentCursor(); cursors[session] = c; return c }
@@ -89,6 +90,8 @@ final class SettingsWindow {
     static let shared = SettingsWindow()
     func makeMenuItem() -> NSMenuItem { NSMenuItem(title: "Settings…", action: nil, keyEquivalent: ",") }
 }
+/// The preview is not an E2E test worker: its windows open normally for the screenshots.
+enum TestWorker { static let flagged = false }
 final class ConsentApps {
     static let shared = ConsentApps()
     func makeMenuItem() -> NSMenuItem { NSMenuItem(title: "Apps…", action: nil, keyEquivalent: "") }

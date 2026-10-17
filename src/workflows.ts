@@ -923,15 +923,17 @@ export class WorkflowWorker extends ConsentAwareWorker {
   override async request(
     method: string,
     args: Record<string, unknown> = {},
+    signal?: AbortSignal,
   ): Promise<Record<string, unknown>> {
     if (method === "workflow") return this.workflowAction(args);
     const recording = this.recording;
-    if (!recording) return super.request(method, args);
+    // MCP request cancellation (macos_batch) must reach the native request.
+    if (!recording) return super.request(method, args, signal);
     if (method === "act") return this.recordAct(recording, args);
     if (method === "browser_activity") recording.browserCall();
     let result: Record<string, unknown>;
     try {
-      result = await super.request(method, args);
+      result = await super.request(method, args, signal);
     } catch (error) {
       if (["start_app", "activate_app", "window"].includes(method))
         recording.note(`${method} was not recorded: ${errorCode(error)}`);
