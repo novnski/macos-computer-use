@@ -188,6 +188,37 @@ calls served 79 actions, and `macos_batch` was never called. Besides bugs 4 to 7
     0.5 s and asks System Events only about the processes that present permission prompts; it
     answered an Automation prompt in under 2 s. Episodes that ended with a dialog are rerun.
 
+23. **SSH sessions went to the wrong guest.** The host's `~/.ssh/config` sets `ControlMaster
+    auto` for every host, keyed by user@host. Episode clones reuse addresses with new host keys,
+    so with two runners in parallel, sessions went to a stale master of a deleted guest or to the
+    other runner's guest, and the guest server exited when its stdin closed: 4 of 6 parallel
+    macOSWorld episodes lost their MCP connection. Fixed in `afb1e3c` (`ControlMaster=no`,
+    `ControlPath=none` on every runner ssh). The sequential MacArena run had no lost connection.
+24. **The runner kept no guest server logs.** Fixed in `616e302`: `server-stderr.log` per episode.
+
+25. **Parallel clones shared a MAC address.** `utmctl clone` keeps the base's MAC, so two
+    runners' episode guests got the same DHCP address and reset each other's connections
+    (server-stderr.log: "Connection reset by peer"). MacArena's own provider gives each clone a
+    random MAC. Worked around by giving the second runner its own base (`osworld-mcu-base-2`,
+    built from a copy with a new MAC); status: open in the runner (clones should get a fresh MAC,
+    which needs a UTM AppleScript call since its container is not writable).
+
+### Found in the macOSWorld run
+
+26. **The core profile points to a tool it hides.** The click and key `delivery` option says
+    "foreground needs macos_activate_app", which the core profile does not list; the model called
+    it and got "Tool macos_activate_app not found". Status: sent to the fixer.
+27. **`js` cells share one top-level scope.** A second cell's `const r` failed with "Identifier 'r'
+    has already been declared". Status: sent to the fixer.
+28. **A placeholder observation id gets a schema error.** With no id at hand the model passed
+    `observationId: "x"` and got "expected string to have >=36 characters", which does not say to
+    omit it or to observe first. Status: sent to the fixer.
+29. **`macos_find` refuses an unfiltered listing** ("Supply role, title, value or text") without
+    pointing to `macos_observe`. Status: sent to the fixer.
+30. **The runner called an unknown tool's error "effect unknown".** A call to a tool the profile
+    hides was reported as "failed or timed out; its effect is unknown"; nothing ran. Fixed: the
+    runner now says nothing was done.
+
 ### Runs discarded
 
 - The first full MacArena run (11 episodes, 2 passed) was stopped: its base had an unanswered
@@ -197,3 +228,6 @@ calls served 79 actions, and `macos_batch` was never called. Besides bugs 4 to 7
 - The second full run (16 episodes, 2 passed) was stopped when a grader's Automation prompt
   showed that setup and grading stalled (bug 20). The base was rebuilt from a fully granted image
   and the suite restarted again.
+- The first parallel macOSWorld runs (12 episodes) were discarded for bug 23 and restarted.
+- The second parallel macOSWorld attempt (8 episodes) was discarded for bug 25; both halves were
+  restarted on separate bases.

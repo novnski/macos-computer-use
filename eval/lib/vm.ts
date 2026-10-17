@@ -170,6 +170,13 @@ export class UtmProvider implements Provider {
       "ConnectTimeout=5",
       "-o",
       "ServerAliveInterval=15",
+      // Never share a connection: episode clones reuse addresses with new host keys, and a user's
+      // `ControlMaster auto` (keyed by user@host) sent sessions to a stale master of a deleted
+      // guest or to the other runner's guest ("Connection closed" mid-episode).
+      "-o",
+      "ControlMaster=no",
+      "-o",
+      "ControlPath=none",
       `${this.options.user}@${ip}`,
     ];
   }
@@ -445,6 +452,10 @@ export class UtmProvider implements Provider {
         const result = await execLocal(
           "ssh",
           [
+            "-o",
+            "ControlMaster=no",
+            "-o",
+            "ControlPath=none",
             "-o",
             "PubkeyAuthentication=no",
             "-o",
