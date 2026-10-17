@@ -154,6 +154,18 @@ Each entry says where it was seen, what happened and its status. Product bugs co
     the list before it stops a base, and each episode records `appsAtStart` in setup.json.
     Round-1 scores therefore come from a dirtier start than the published images; round 2 starts
     clean.
+32. **Typed text with newlines skips a rich-text app's own formatting.** `macos_type_text` of
+    "My Journey\nDay 1" into a new Notes note did not give the first line Notes' Title style
+    (`<h1>`), which typing by hand does; the grader checks for it, so a correct-looking note
+    scored 0. Status: sent to the fixer.
+33. **AXPress error -25204 is reported as a failure.** The code usually means the app answered
+    late, not that the press failed; the model spends a step observing each time (4 episodes).
+    Status: sent to the fixer.
+34. **The `js` capture check names no remedy.** "The last capture was not validated. Read fresh
+    state before acting." does not say which call validates. Status: sent to the fixer.
+35. **The screen-capture toolbar is classified as a permission prompt.** QuickTime's New Screen
+    Recording bar (`com.apple.screencaptureui`) is refused as `system_permission`. Status: sent
+    to the fixer (low priority).
 
 ### Runs discarded
 
