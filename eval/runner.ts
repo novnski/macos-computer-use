@@ -423,9 +423,23 @@ if (command === "keygen") {
   const selected = all
     .filter((task) => !only || only.includes(task.id))
     .slice(0, flag("limit") ? Number(flag("limit")) : undefined);
+  // MacArena's UTM provider starts vm_files/allow_permission.py in the guest before every task: it
+  // clicks Allow/OK on permission dialogs that task setup, graders and apps raise. It is upstream
+  // code, run only inside the disposable guest (never on the host), every 0.5 s instead of 0.1 s.
+  const allowScript = await readFile(
+    resolve(root, "eval/vendor/MacArena/vm_files/allow_permission.py"),
+    "utf8",
+  );
+  const environment = [
+    "pkill -f allow_permission.py >/dev/null 2>&1",
+    `cat > /tmp/allow_permission.py <<'MACARENA_ALLOW'\n${allowScript}\nMACARENA_ALLOW`,
+    "nohup /usr/bin/python3 /tmp/allow_permission.py --interval 0.5 > /tmp/allow_permission.log 2>&1 &",
+    "true",
+  ].join("\n");
   const tasks: EpisodeTask[] = selected.map((task) => ({
     id: task.id,
     instruction: task.instruction,
+    environment,
     preCommand: task.preCommand,
     graders: task.graders,
     delays: task.delays,
