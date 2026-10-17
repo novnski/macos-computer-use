@@ -377,6 +377,14 @@ for (const [name, method, description] of [
         method === "start_app"
           ? z.object({
               app,
+              open: z
+                .array(z.string().min(1).max(4096))
+                .min(1)
+                .max(20)
+                .optional()
+                .describe(
+                  "Files or folders to open in the app, as from Finder (absolute or ~ paths); nothing is activated.",
+                ),
               onAgentDesk,
               placement: startPlacement,
               ...summaryInput,

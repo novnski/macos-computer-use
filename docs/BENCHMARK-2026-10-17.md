@@ -127,6 +127,13 @@ calls served 79 actions, and `macos_batch` was never called. Besides bugs 4 to 7
     files with Node's `fs` (section 11e). `replace_unsupported` in Automator's script editor is a
     correct refusal (no readable value to check); its message names insert mode.
 
+33. **macOSWorld media tasks spent their steps opening the file** (QuickTime e2a6a1ac, VLC
+    bb36c34e: the Open panel, Go to Folder, searching). Changed on the same branch:
+    `macos_start_app` takes `open: [paths]` and opens them in the app in the background
+    (section 11f). The rest of batch 02's errors (`window_required`, `stale_observation`,
+    `observation_incomplete`, `foreground_required`, `observationId: "x"`) came from main
+    db239d0 and are fixed on this branch.
+
 ### Eval runner (`eval/`)
 
 9. **Readiness checks called a tool the default profile hides** (`macos_permissions`). Fixed in

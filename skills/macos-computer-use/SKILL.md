@@ -54,7 +54,8 @@ await cua.runScript("Finder", `tell application "Finder"
 end tell`);
 ```
 
-To read files, get the folder's URL that way and read them in the same `js` cell with Node's
+To open a document in an app, pass it to `macos_start_app {app, open: ["~/Desktop/clip.mp4"]}`
+instead of working through the Open panel. To read files, get the folder's URL that way and read them in the same `js` cell with Node's
 `require("fs")`. The first script against an app makes macOS ask the user once
 (`automation_permission_required` until then; `allowAutomationPrompt: true` asks). If you must
 stay in the GUI, `macos_click {key: "cmd"}` adds an item to the selection, and `macos_menu`

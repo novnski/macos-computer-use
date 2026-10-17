@@ -208,6 +208,14 @@ e. **Finder file tasks ran out of steps** (macOSWorld 1020ae86, 505021cd: delete
    make a folder, move, delete to the Trash, the front window's folder URL) plus reading files
    with Node's `fs` in `js`. Finder windows report no `AXDocument`, so the folder comes from
    Finder's own scripting.
+f. **Opening a file took most of a task.** QuickTime and VLC episodes (macOSWorld e2a6a1ac,
+   bb36c34e) spent their steps in the Open panel: background double-clicks on folders, Go to
+   Folder, searching. `macos_start_app {app, open: [paths]}` now opens files or folders in the
+   app as Finder would (LaunchServices, not activated, the running instance if there is one),
+   and answers `opened`. Failure modes: a relative or missing path opens nothing
+   (`invalid_input`, `file_not_found`); an app that does not answer within 15 s is
+   `open_timeout`, outcome unknown. Sliders such as a progress bar need no change: a drag whose
+   mouse events a slider ignores already sets the slider's value at the end point.
 
 ## Behavior
 
@@ -367,6 +375,7 @@ are run centrally by the orchestrating session; the checks added for each item:
 | 9 | `bun e2e/blockers.ts` | the protected stand-in worded like the prompt ("“macOS Computer Use Scripts” wants access to control “Blockers Fixture”"): its blocker entry names the app, a click over it and observing it fail with `automation_prompt_pending` (target, helper, the app in the message), `macos_feedback.automationPrompts` lists it, and the stand-in received no input |
 | 10 | `bun e2e/coherence.ts` | a click at the Increment button's pixel position in a half-scale screenshot, with its captureId: dispatched without a next ID, the fixture counts it; the same captureId again is stale; pixels outside the image are `outside_app_window`; a batch with a captureId is `invalid_batch` and nothing more is clicked |
 | 11 | `bun e2e/coherence.ts`, `bun e2e/batch.ts` | Safari listed once; observing it while it is not running says it is installed and names `macos_start_app` (coherence); `macos_type_text "Grace Hopper\n"` submits the field once with the text and reports `submitted: "return"` (batch, case "a trailing newline in a one-line field presses Return") |
+| 11f | `bun e2e/coherence.ts` | `macos_start_app {app: <fixture>, open: [file]}` answers `opened`, the running fixture receives the file and stays in the background; a missing file is `file_not_found` |
 
 ### Not verified here
 

@@ -70,6 +70,8 @@ const fixtureState = async () =>
     text: string;
     animating: boolean;
     secondaryWindow: boolean;
+    opened?: string[];
+    frontmost?: boolean;
   };
 const command = (value: string) => writeFile(`${fixtureStatePath}.cmd`, value);
 async function until<T>(
@@ -262,6 +264,25 @@ try {
       String(message),
     );
   }
+  // macos_start_app open: the running fixture receives the file as from Finder, without being
+  // activated; a missing file opens nothing (docs/features/tool-loop.md, section 11f).
+  const document = resolve(dir, "opened-document.txt");
+  await writeFile(document, "opened by macos_start_app");
+  const launched = await call("macos_start_app", {
+    app: fixtureApp,
+    open: [document],
+  });
+  assert.deepEqual(launched.data.opened, [document]);
+  const openedState = await until(
+    fixtureState,
+    (value) => value.opened?.includes(document) === true,
+  );
+  assert.equal(openedState.frontmost, false);
+  await call(
+    "macos_start_app",
+    { app: fixtureApp, open: [resolve(dir, "missing.txt")] },
+    "file_not_found",
+  );
   let state = (await call("macos_observe", { app })).data as unknown as State;
   const field = state.elements.find(
     (element) => element.description === "Fixture text",

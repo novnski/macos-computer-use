@@ -197,6 +197,34 @@ final class Worker {
             .map { url in realpath(url.path, nil).map { pointer in defer { free(pointer) }; return URL(fileURLWithPath: String(cString: pointer)) } ?? url }
             .filter { seen.insert($0.path).inserted }
     }
+    /// `macos_start_app`'s `open`: existing files or folders, absolute or `~` paths (1-20).
+    func documentURLs(_ raw: Any?) throws -> [URL] {
+        guard let raw = raw, !(raw is NSNull) else { return [] }
+        guard let paths = raw as? [String], (1...20).contains(paths.count) else { try fail("invalid_input", "open lists 1 to 20 file paths") }
+        return try paths.map { path in
+            let expanded = (path as NSString).expandingTildeInPath
+            guard expanded.hasPrefix("/") else { try fail("invalid_input", "open needs absolute or ~ paths; \(path) is relative. Nothing was opened.") }
+            guard FileManager.default.fileExists(atPath: expanded) else { try fail("file_not_found", "No file at \(expanded). Nothing was opened.") }
+            return URL(fileURLWithPath: expanded)
+        }
+    }
+    /// Opens documents in an app as Finder would, without activating it (docs/features/tool-loop.md,
+    /// section 11f). The completion arrives on a background queue while this thread waits.
+    func openDocuments(_ documents: [URL], with app: URL) throws -> NSRunningApplication {
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = false
+        configuration.addsToRecentItems = false
+        configuration.promptsUserIfNeeded = false
+        final class Box { var app: NSRunningApplication?; var error: Error? }
+        let box = Box()
+        let done = DispatchSemaphore(value: 0)
+        NSWorkspace.shared.open(documents, withApplicationAt: app, configuration: configuration) { running, error in
+            box.app = running; box.error = error; done.signal()
+        }
+        guard done.wait(timeout: .now() + 15) == .success else { try fail("open_timeout", "The app did not answer the open request within 15 s; whether the files opened is unknown. Observe before trying again.") }
+        guard let running = box.app else { try fail("open_failed", "macOS could not open the files in the app: \(box.error?.localizedDescription ?? "no process"). Nothing was opened.") }
+        return running
+    }
     func installedApp(_ identity: String) throws -> URL {
         if identity.hasPrefix("/") {
             let url = URL(fileURLWithPath:identity)
@@ -1245,10 +1273,14 @@ final class Worker {
             let wasRunning = NSWorkspace.shared.runningApplications.contains { $0.bundleURL?.standardizedFileURL == url.standardizedFileURL || (bundleId != nil && $0.bundleIdentifier == bundleId) }
             let onAgentDesk = input["onAgentDesk"] as? Bool == true
             if onAgentDesk { try requireAX(); try AgentDesk.shared.requireEnabled() }
-            let app = try NSWorkspace.shared.launchApplication(at: url, options: [.withoutActivation], configuration: [:])
+            let documents = try documentURLs(input["open"])
+            let app = documents.isEmpty
+                ? try NSWorkspace.shared.launchApplication(at: url, options: [.withoutActivation], configuration: [:])
+                : try openDocuments(documents, with: url)
             try feedback.begin(app: app.localizedName ?? identity, operation: "starting", session: sessionID, pid: app.processIdentifier)
             defer { feedback.finish() }
             var started: [String: Any] = ["status": "dispatched", "app": appJSON(app)]
+            if !documents.isEmpty { started["opened"] = documents.map(\.path) }
             // The Agent Desk manages the windows it adopts; otherwise Placement.swift moves new
             // windows to the agent display (the Agent Desk display when it is enabled).
             if onAgentDesk {
