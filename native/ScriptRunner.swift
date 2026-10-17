@@ -58,6 +58,8 @@ final class Run {
     var prompted = false
     var refusal: [String: Any]?
     var delivered = 0, refused = 0
+    /// Activation events answered without being sent (docs/features/tool-loop.md, section 11y).
+    var activationsSkipped: [String] = []
     var addressTypes = Set<String>()
     var logs: [String] = []
     var logBytes = 0
@@ -89,7 +91,9 @@ final class Run {
         payload["runnerBundleId"] = Bundle.main.bundleIdentifier ?? NSNull()
         payload["runnerPath"] = Bundle.main.bundlePath
         payload["automation"] = ["status": automation, "prompted": prompted, "target": targetName]
-        payload["events"] = ["delivered": delivered, "refused": refused, "addressTypes": addressTypes.sorted()]
+        var events: [String: Any] = ["delivered": delivered, "refused": refused, "addressTypes": addressTypes.sorted()]
+        if !activationsSkipped.isEmpty { events["activationsSkipped"] = activationsSkipped }
+        payload["events"] = events
         if !logs.isEmpty { payload["logs"] = ["lines": logs, "truncated": logsTruncated] }
         payload["elapsedMs"] = Int(Date().timeIntervalSince(started) * 1000)
         let data = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{\"ok\":false}".utf8)
@@ -128,6 +132,11 @@ final class Run {
         let status = AEDeterminePermissionToAutomateTarget(&address, AEEventClass(typeWildCard), AEEventID(typeWildCard), false)
         if status == noErr { permitted = true }
         return status
+    }
+    /// macOS refused an event the up-front check allowed: Automation for this pair is not settled.
+    func notAuthorized(_ event: String, status: Int) -> [String: Any] {
+        ["code": "automation_permission_required", "event": event, "prompt": promptText, "status": status,
+         "message": "macOS refused macOS Computer Use Scripts' Apple events to \(targetName) (\(status), not authorized). That command was not carried out. Ask the user: they can allow it in System Settings > Privacy & Security > Automation, or, while they are at the Mac, run again with allowAutomationPrompt: true and they will see: \(promptText)"]
     }
     var promptText: String {
         "“macOS Computer Use Scripts” wants access to control “\(targetName)”. Allowing control will provide access to documents and data in “\(targetName)”, and to perform actions within that app."
@@ -208,8 +217,13 @@ final class Run {
             }
             return AESend(event, reply, mode, priority, clamp(timeout), nil, nil)
         case .target:
+            // `activate` (and `reopen`) never reach the app: computer use does not take the user's
+            // focus from a script. Refusing them failed whole scripts whose other commands work in
+            // the background (round 2, Keynote 00b5dad9), so they are answered as done, unsent,
+            // and the result says so.
             if Run.activation.contains(name) {
-                return refuse("activation", name, "The script tried to bring \(targetName) to the front (\(name)). Computer use never takes the user's focus from a script; send input with delivery \"foreground\" (a foreground lease) when the user's policy allows it.")
+                if !activationsSkipped.contains(name) { activationsSkipped.append(name) }
+                return OSErr(noErr)
             }
             if Run.blockedTargetClasses.contains(fourCC(eventClass)) {
                 return refuse("standard_additions", name, "The script sent a Standard Additions command (\(name)) through \(targetName). Only \(targetName)'s own scripting commands are allowed.")
@@ -236,7 +250,16 @@ final class Run {
             }
             delivered += 1
             if delivered == 1 { FileManager.default.createFile(atPath: directory.appendingPathComponent("delivered").path, contents: Data(), attributes: [.posixPermissions: 0o600]) }
-            return AESend(event, reply, mode | AESendMode(kAEDoNotPromptForUserConsent), priority, clamp(timeout), nil, nil)
+            let sent = AESend(event, reply, mode | AESendMode(kAEDoNotPromptForUserConsent), priority, clamp(timeout), nil, nil)
+            // The up-front check can pass and the send still be refused (round 2, Calendar
+            // 1de17bab: "Not authorized to send Apple events", -1743): the same remedy as above.
+            if [Int(errAEEventNotPermitted), Int(errAEEventWouldRequireUserConsent)].contains(Int(sent)) {
+                delivered -= 1
+                refused += 1
+                automation = Run.automationName(OSStatus(sent))
+                if refusal == nil { refusal = notAuthorized(name, status: Int(sent)) }
+            }
+            return sent
         case .other(let description):
             return refuse("other_app", name, "The script addressed \(description), but this run is granted for \(targetName) only. Nothing was sent to it.", extra: ["addressee": description])
         }
@@ -283,6 +306,11 @@ final class Run {
                 let code = refusal.removeValue(forKey: "code") as? String ?? "script_event_refused"
                 let text = refusal.removeValue(forKey: "message") as? String ?? "An Apple Event was refused."
                 failure(code, text, refusal.merging(["scriptError": message(error)]) { $1 })
+            } else if let status = number(error), [Int(errAEEventNotPermitted), Int(errAEEventWouldRequireUserConsent)].contains(status) {
+                var row = notAuthorized("unknown", status: status)
+                let text = row.removeValue(forKey: "message") as? String ?? ""
+                row.removeValue(forKey: "code")
+                failure("automation_permission_required", text, row.merging(["scriptError": message(error)]) { $1 })
             } else {
                 failure("script_error", "The script failed: \(message(error)).", location(error).merging(["number": number(error) ?? NSNull()]) { $1 })
             }

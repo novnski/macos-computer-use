@@ -21,7 +21,10 @@ launch and `macos_activate_app`). Everything else named below is reachable throu
 When a request names no app ("make Tab indent by two spaces", "write one line of AppleScript"),
 the app in front is the context: `macos_list_apps` marks it `isFrontmost`. Do the work there, not
 in another app that could do it too. The result belongs in the app or document (the setting
-changed, the text in the editor), not only in your reply.
+changed, the text in the editor), not only in your reply. When the request names an app or a way
+to do it ("with the built-in Calculator", "using Adjust Color"), use that one even when a
+shortcut exists: the result is checked there too. When the task says to copy text, select and
+copy it from its source (the document, PDF or page) and paste it; never retype it from memory.
 
 Pick the first route that can do the job:
 
@@ -114,7 +117,8 @@ their IDs. Elements you saw earlier stay usable through it; one that moved since
    error, and `finalCapture` returns a paired image and observation for the next action.
 3. A successful result means **dispatched**, not done. Read its `effect` summary; when it is
    `unknown` or the outcome matters, observe again (or wait for the expected change) and confirm
-   before telling the user it worked.
+   before telling the user it worked. Before saying a task is done, check its output once: read
+   the file it wrote, observe the setting or document it changed.
 
 To click what a screenshot shows, pass the window screenshot's `captureId` as `observationId`
 with `x`/`y` in that image's pixels (no conversion to screen points); it works for one action,
@@ -129,12 +133,15 @@ inactive (System Settings' sidebar and search results): when a result says nothi
 the app is in the background, retry that step once with `delivery: "foreground"`. When the task
 ends with something the user should see (a settings pane, a document, a page), finish with
 `macos_activate_app` so it is in front; it is refused unless the user's policy allows it. In `js`, top-level `let`, `const` and `class` can be declared
-again in a later cell.
+again in a later cell, and a top-level `return` gives the cell its value. A cell's text is cut
+at 24 KB: write a summary, not raw bytes; `app.getPixel(x, y)` reads a screenshot pixel's colour.
 
 Prefer element IDs over coordinates; for whole-field text use `macos_type_text` with
 `mode: "replace"` (or `app.setValue` / `macos_set_value`), `macos_menu` for commands with a
 menu item (it works in the background), and `app.scrollTo` (`macos_scroll_to`) for exact scroll
-positions. Secure fields are never written or read.
+positions. Secure fields are never written or read. A drag that selects an area (a crop, a
+marquee) goes from one corner to the opposite corner; look at the selection before acting on it
+(crop, delete).
 
 With the CLI each command is one connection, so IDs do not carry between commands: target
 by attributes instead.

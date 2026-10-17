@@ -108,6 +108,62 @@ let needsDocumentation = process.argv.includes("--after-reset");
 let owedDocumentation = false;
 const withheldNote =
   "[The cua API guide is withheld from failed cells; it comes with the next successful cua.getApp() or cua.getState(), or call cua.rewriteDocumentation().]";
+/**
+ * A cell's text goes to the model whole, so it is capped (docs/features/tool-loop.md, section 2e):
+ * a screenshot's bytes written out as text (549 KB, macOSWorld 5d72e772) spent an episode's budget
+ * in one step. The API guide is not counted; images are not text.
+ */
+const textCap = 24 * 1024;
+function capText(items: Output[], exempt: (item: Output) => boolean) {
+  const counted = (item: Output) => item.type === "text" && !exempt(item);
+  let total = 0;
+  for (const item of items)
+    if (counted(item))
+      total += Buffer.byteLength((item as { text: string }).text);
+  if (total <= textCap) return items;
+  let left = textCap;
+  let encoded = false;
+  const kept: Output[] = [];
+  for (const item of items) {
+    if (!counted(item)) {
+      kept.push(item);
+      continue;
+    }
+    const text = (item as { text: string }).text;
+    // Base64 (a long run mixing cases and digits), or bytes listed as numbers
+    // (Array.from(png).join(), Object.keys(bytes)).
+    const sample = text.slice(0, 20_000);
+    const run = /[A-Za-z0-9+/]{4000}/.exec(sample)?.[0] ?? "";
+    if (
+      (/\d/.test(run) && /[A-Z]/.test(run) && /[a-z]/.test(run)) ||
+      /(?:\d{1,6}, ?){1000}/.test(sample)
+    )
+      encoded = true;
+    if (left <= 0) continue;
+    const bytes = Buffer.from(text);
+    if (bytes.length <= left) {
+      kept.push(item);
+      left -= bytes.length;
+      continue;
+    }
+    kept.push({
+      type: "text",
+      text: bytes
+        .subarray(0, left)
+        .toString("utf8")
+        .replace(/\uFFFD$/, ""),
+    });
+    left = 0;
+  }
+  const hint = encoded
+    ? " It looks like image or binary data: a screenshot reaches the model as an image (getScreenshot() emits it), and app.getPixel(x, y) reads one pixel's colour."
+    : "";
+  kept.push({
+    type: "text",
+    text: `[output truncated: ${total.toLocaleString("en-US")} bytes of text, the first ${textCap.toLocaleString("en-US")} shown. Write a summary (a count, a slice, the matches) instead, or save it to a file and read the part you need.${hint}]`,
+  });
+  return kept;
+}
 function installContext() {
   runtime.context.cua = cua;
   for (const name of ["setTimeout", "setInterval", "setImmediate"] as const) {
@@ -287,7 +343,7 @@ process.on(
           type: "result",
           id,
           isError: failed,
-          content: output,
+          content: capText(output, guide),
         });
       })();
     };

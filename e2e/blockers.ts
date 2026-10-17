@@ -570,6 +570,11 @@ try {
 
   await scenario("alert sheet", async () => {
     const { blocker } = await present("alertsheet", "app_sheet");
+    check(
+      "alert sheet: not a file panel",
+      (blocker as { filePanel?: boolean }).filePanel === undefined,
+      blocker,
+    );
     const current = await state();
     check(
       "alert sheet: classified",
@@ -754,6 +759,12 @@ nodeRepl.write(JSON.stringify({ kinds: found.map((item) => item.kind), error }))
       "save sheet: panel sheet",
       blocker.style === "panel" &&
         ["Cancel", "Save"].every((item) => blocker.buttons.includes(item)),
+      blocker,
+    );
+    // A file chooser is ordinary UI, also as a System Settings sheet (section 11ab).
+    check(
+      "save sheet: reported as a file panel",
+      (blocker as { filePanel?: boolean }).filePanel === true,
       blocker,
     );
     check(

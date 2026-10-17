@@ -457,6 +457,11 @@ enum ScriptRuns {
         var shared: [String: Any] = ["app": target.json, "language": language, "automation": reply["automation"] ?? NSNull(), "events": reply["events"] ?? NSNull(),
                                      "runner": runner, "elapsedMs": Int(Date().timeIntervalSince(started) * 1000)]
         if let logs = reply["logs"] { shared["logs"] = logs }
+        if let skipped = (reply["events"] as? [String: Any])?["activationsSkipped"] as? [String], !skipped.isEmpty {
+            let front = ForegroundPolicy.shared.mode == .never ? "" : " If the task needs it in front, call macos_activate_app (the user's policy allows it)."
+            shared["activationSkipped"] = ["events": skipped,
+                "note": "The script's activate was not sent: computer use never brings an app forward from a script. \(target.name) stayed where it was, and its scripting commands work in the background.\(front)"]
+        }
         if reply["ok"] as? Bool != true {
             let error = reply["error"] as? [String: Any] ?? [:]
             var details = shared

@@ -1132,6 +1132,18 @@ try {
       elementId: increment.elementId,
     });
     assert.equal(reused.error?.code, "stale_observation");
+    // The refusal names the action that used it and the ID it returned; the ID leads the
+    // result (section 11aa).
+    assert.match(
+      reused.error?.message ?? "",
+      new RegExp(
+        `used by an earlier click.*observationId it returned \\(${next}\\) is the current observation`,
+      ),
+    );
+    assert.ok(
+      Object.keys(first.data).indexOf("observationId") <= 1,
+      Object.keys(first.data).join(),
+    );
     // The returned ID authorizes the next action on an element seen before.
     const second = await call("macos_click", {
       observationId: next,
@@ -1905,6 +1917,120 @@ try {
       return { rows };
     },
   );
+
+  await run("a target resized in place is still pressed", async () => {
+    await reset();
+    const observation = await observe();
+    const target = element(observation, "AXButton", "Target");
+    const widened = Date.now();
+    await command("widen_target");
+    await eventually(
+      readState,
+      (value) => events(value, "target_widened", widened).length > 0,
+      "target widened",
+    );
+    const result = await call("macos_batch", {
+      app: app(),
+      observationId: observation.observationId,
+      steps: [{ type: "click", elementId: target.elementId }],
+    });
+    ok(result, "batch on the widened target");
+    await eventually(
+      readState,
+      (value) =>
+        events(value, "target_pressed", widened).length +
+          events(value, "target_clicked", widened).length ===
+        1,
+      "the widened target pressed once",
+    );
+    return { observed: target.bounds };
+  });
+
+  await run("observing an app between windows waits for one", async () => {
+    await reset();
+    try {
+      let before = Date.now();
+      await command("hide_window", "1000");
+      await eventually(
+        readState,
+        (value) => events(value, "window_hidden", before).length > 0,
+        "window hidden",
+      );
+      const back = await call("macos_observe", {
+        app: app(),
+        includeScreenshot: true,
+      });
+      ok(back, "observe while the window comes back");
+      assert.equal(
+        back.images.length,
+        1,
+        JSON.stringify(back.data).slice(0, 400),
+      );
+      before = Date.now();
+      await command("hide_window", "0");
+      await eventually(
+        readState,
+        (value) => events(value, "window_hidden", before).length > 0,
+        "window hidden for good",
+      );
+      const started = Date.now();
+      const gone = await call("macos_observe", {
+        app: app(),
+        includeScreenshot: true,
+      });
+      ok(gone, "the tree alone");
+      assert.equal(gone.images.length, 0);
+      assert.equal(gone.data.screenshotSkipped?.code, "window_not_found");
+      assert.ok(Date.now() - started >= 2500, "waited for a window");
+      return { skipped: gone.data.screenshotSkipped };
+    } finally {
+      const shown = Date.now();
+      await command("show_window");
+      await eventually(
+        readState,
+        (value) => events(value, "window_shown", shown).length > 0,
+        "window back",
+      );
+      await Bun.sleep(300);
+    }
+  });
+
+  await run("js: getPixel reads the latest screenshot's pixels", async () => {
+    await reset();
+    const shotPath = resolve(dir, "pixel-shot.png");
+    const pixelsPath = resolve(dir, "pixels.json");
+    const shot = await call("js", {
+      code: `var pixelApp = await cua.getApp(${JSON.stringify(bundleId)}); var pixelShot = await pixelApp.getScreenshot({ emit: false, format: "png" }); require("fs").writeFileSync(${JSON.stringify(shotPath)}, pixelShot);`,
+    });
+    ok(shot, "screenshot cell");
+    const png = decodePng(await readFile(shotPath));
+    const box = magentaBox(png);
+    const cy = Math.round((box.minY + box.maxY) / 2);
+    const points = [
+      [Math.round((box.minX + box.maxX) / 2), cy],
+      [Math.max(0, box.minX - 8), cy],
+      [png.width - 1, png.height - 1],
+    ];
+    const read = await call("js", {
+      code: `var found = []; for (const [x, y] of ${JSON.stringify(points)}) found.push(await pixelApp.getPixel(x, y)); var outside = ""; try { await pixelApp.getPixel(${png.width}, 0); } catch (error) { outside = String(error); } require("fs").writeFileSync(${JSON.stringify(pixelsPath)}, JSON.stringify({ found, outside }));`,
+    });
+    ok(read, "getPixel cell");
+    const { found, outside } = JSON.parse(await readFile(pixelsPath, "utf8"));
+    points.forEach(([x, y], index) => {
+      const at = (y * png.width + x) * png.channels;
+      const [r, g, b] = png.pixels.subarray(at, at + 3);
+      assert.deepEqual(
+        [found[index].r, found[index].g, found[index].b],
+        [r, g, b],
+        `pixel (${x}, ${y})`,
+      );
+      assert.match(found[index].hex, /^#[0-9a-f]{6}$/);
+    });
+    const target = found[0];
+    assert.ok(target.r > 200 && target.g < 100 && target.b > 200, target.hex);
+    assert.match(outside, /outside the \d+x\d+ screenshot/);
+    return { points, found };
+  });
 
   // Last: the worker remembers a Qt app for the life of its process.
   await run("a Qt app's no-effect click names the next route", async () => {

@@ -5,7 +5,8 @@ import Darwin
 /// Qt's accessibility bridge often accepts AXPress without acting, and reports few state changes
 /// (a list's selection), so a "no visible change" there says so. Found from the app's own
 /// frameworks, else from the files its process maps: conda's python loads lib/libQt5Core.5.dylib
-/// after launch. proc_pidinfo reads a same-user process's mappings without any permission.
+/// after launch. proc_pidinfo reads a same-user process's mappings without any permission
+/// (about 20 µs a region; bounded to 200 ms).
 enum QtApps {
     private static let lock = NSLock()
     /// Qt by process (pid and launch time); an app found not to be Qt is checked again after 2 s.
@@ -24,7 +25,7 @@ enum QtApps {
         if app?.bundleIdentifier?.hasPrefix("com.apple.") == true { return false }
         if let url = app?.bundleURL,
            FileManager.default.fileExists(atPath: url.appendingPathComponent("Contents/Frameworks/QtCore.framework").path) { return true }
-        return mapsQtCore(pid, seconds: 0.05)
+        return mapsQtCore(pid, seconds: 0.2)
     }
     static func isQtCore(_ path: String) -> Bool {
         let name = (path as NSString).lastPathComponent

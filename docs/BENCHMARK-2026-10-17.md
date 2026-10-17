@@ -178,6 +178,37 @@ T17. **Round 2, batch 02** (same branch): a top-level `return` in a `js` cell wo
     and `macos_start_app` refusals name their field, and `open` takes `file://` URLs (d2b53cf2;
     11v). The VS Code step cost (e889968b) needed no change.
 
+T18. **Round 2, batches 03 to 05 and the 549 KB cell** (same branch): a `js` cell's text is
+    capped at 24 KB with a note, and `app.getPixel(x, y)` reads a colour without decoding PNGs
+    in the cell (5d72e772; 2e); a regular app's unreadable menu bar is waited for and no longer
+    called absent (Preview 6b2f9a53; 11w); an observe or screenshot that names no window waits
+    for the app's first window and falls back to the tree (Obsidian, Keynote; 11x); a script's
+    `activate` is skipped instead of failing the script (Keynote 00b5dad9; 11y); menu paths
+    accept a stray trailing ellipsis and list the level's items (Preview 95575366; 11z); a
+    reused observation ID's refusal names the action that used it and its successor, which now
+    leads the result (Obsidian dc6870aa, Shortcuts 2131d094; 11aa); the skill says to use the
+    app or method a task names and to drag selections corner to corner (899e5b70, d012561d).
+    The repeated `automation_permission_required` (6 episodes) needs T16's
+    `AutomationPrompt allow` in the guests. The `macos_key` call is unchanged (11aa).
+
+T19. **Round 2, batches 06 and 07** (same branch): System Settings file choosers are ordinary UI
+    (92ee67c9; 11ab); `js` coordinates survive changes that move nothing until the agent sends
+    input (Automator 2c38b942; 11ac); paired reads wait for a settling UI and try again
+    (System Settings 385645e8, Automator 89d5a9b2; 11ad); a batch target resized in place is
+    accepted (Chrome beec16eb; 11ae); `open` takes web pages for browsers and Settings links
+    (11af); -1743 from a script is `automation_permission_required`, and an Option alternate no
+    longer makes a menu path ambiguous (Calendar 1de17bab, Keynote 3b6fddf4; 11ag). The skill
+    says to copy from the source and to check the output before DONE (a8d64db5, 2c38b942).
+    The Contacts merge (450f6f33) is a model outcome, unchanged.
+
+T20. **Round 2 report, the rest** (same branch, from eval/rounds/round-2/report.md): the `await`
+    SyntaxError (554ef923, ddba99e4) was the same `return` regression as T17 and passes with it
+    (now in runtime.ts); `cua.runScript` starts an app that is not running, as `getApp` does
+    (`js:app_not_running`, 7 tasks; 11ah); a refused AXPress names a coordinate click (Contacts
+    9e632e2e; 11ai); "Rename Group" (bf14258a) gets the menu's items (11z). Left as they are:
+    `observationId: "x"` placeholders (the schema refusal already says to observe first), and
+    Notes' View items disabled in the background (the refusal explains it).
+
 ### Eval runner (`eval/`)
 
 9. **Readiness checks called a tool the default profile hides** (`macos_permissions`). Fixed in

@@ -34,7 +34,8 @@ final class Canvas: NSView {
 /// A solid magenta button: AX sees a button titled "Target"; the suite finds it in images by color.
 final class Swatch: NSView {
     weak var fixture: BatchFixture?
-    override var intrinsicContentSize: NSSize { NSSize(width: 90, height: 34) }
+    var width: CGFloat = 90
+    override var intrinsicContentSize: NSSize { NSSize(width: width, height: 34) }
     override func draw(_ dirtyRect: NSRect) {
         NSColor(srgbRed: 1, green: 0, blue: 1, alpha: 1).setFill()
         bounds.fill()
@@ -232,6 +233,8 @@ final class BatchFixture: NSObject, NSApplicationDelegate {
         case "reset":
             panel?.close(); panel = nil
             if swatch == nil { addSwatch() }
+            swatch?.width = 90
+            swatch?.invalidateIntrinsicContentSize()
             spacerWidth.constant = 4
             name.stringValue = ""
             slider.doubleValue = 20
@@ -244,6 +247,24 @@ final class BatchFixture: NSObject, NSApplicationDelegate {
         case "unfocus":
             window.makeFirstResponder(nil)
             record("unfocused")
+        case "widen_target":
+            // Wider in place: the same left edge (a field narrowing or growing as a toolbar changes).
+            swatch?.width = 140
+            swatch?.invalidateIntrinsicContentSize()
+            window.layoutIfNeeded()
+            record("target_widened")
+        case "hide_window":
+            // No window on screen for a while (an app between windows): the app hides, which never
+            // changes the user's front app, and comes back without activating after <ms>; 0 keeps
+            // it hidden until show_window.
+            NSApp.hide(nil)
+            record("window_hidden")
+            if let ms = Double(parts.count > 1 ? parts[1] : "0"), ms > 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + ms / 1000) { NSApp.unhideWithoutActivation(); self.record("window_shown") }
+            }
+        case "show_window":
+            NSApp.unhideWithoutActivation()
+            record("window_shown")
         case "qt_stand_in":
             // A file mapped at a Qt framework's path, as a Qt app maps QtCore (native/QtApps.swift).
             let fd = open(parts.count > 1 ? parts[1] : "", O_RDONLY)

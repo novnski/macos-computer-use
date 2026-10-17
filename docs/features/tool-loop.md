@@ -76,6 +76,18 @@ d. **A top-level `return` failed** (round 2, macOSWorld 505021cd: `return await 
    `try` blocks. The scanner tracks what opened each bracket (a function body or a plain block)
    and ends the expression at `;`, at the closing brace of its block, or at a line end the next
    line does not continue.
+e. **One cell returned 549 KB of text** (round 2, macOSWorld 5d72e772: `Object.keys()` of the
+   PNG bytes `getScreenshot()` returns, written out to decode pixels in the cell; the episode hit
+   its cost cap in 6 steps). A cell's text is now capped at 24 KB (the API guide not counted,
+   images are not text): the first 24 KB, then "[output truncated: N bytes of text, the first
+   24,576 shown. Write a summary … or save it to a file and read the part you need.]". When the
+   text looks like encoded data (a 4,000-character base64 run mixing cases and digits, or 1,000
+   numbers in a row), the note adds that a screenshot reaches the model as an image and names
+   `app.getPixel(x, y)`, which reads one pixel of the latest screenshot (the `[x, y]` space
+   `click` takes) as `{r, g, b, a, hex}`, from that PNG or from a PNG captured at the same size.
+   Risks: cutting a multi-byte character (the cut ends on a whole one), counting the guide
+   (exempt), flagging long plain text as data (needs mixed case and digits), a slow scan of a
+   huge output (only the first 20 KB of each item is sampled).
 
 ### 3. `macos_screenshot` with only `app`
 
@@ -327,6 +339,89 @@ v. **Two refusals did not name the field** (round 2, d2b53cf2). `macos_wait`'s
    condition refusals name their field too (`conditions[i].kind`, `.match`, `pass app`).
    `macos_start_app`'s `open` called a `file://` URL relative; it now opens `file://` URLs as
    their paths, and refuses other URLs and relative paths as `open[i]`.
+w. **A regular app's menu bar was called absent** (round 2, Preview 6b2f9a53: `macos_menu list`
+   right after `macos_start_app` opened a file in the background answered "exposes no menu bar
+   … (agent and accessory apps have none)"; the same call worked after activation). For an app
+   with the regular activation policy, a missing `AXMenuBar` is now read again for up to 2 s;
+   then `menu_bar_unavailable` says the menu bar is not readable yet (still launching, when it
+   is), that a regular app has one, and, when the policy allows it, that `macos_activate_app`
+   makes its menus readable. Agent and accessory apps keep the old answer at once. The shortcut
+   lookup behind `macos_press_key` does not wait.
+x. **An observe that named no window was refused as if it had** (round 2, Obsidian 57d79cb5
+   and 5649b5ef, Keynote 00b5dad9: `macos_observe {includeScreenshot: true}` right after
+   `macos_start_app`, before the first window, answered `wrong_window` "The requested app
+   window is unavailable"). Without `windowId`, a paired observe and `macos_screenshot` now wait
+   up to 3 s for a window; the paired observe takes the focused, else the main, else the front
+   window (as `macos_screenshot`). Still none: `window_not_found` ("… may still be launching"),
+   and `macos_observe` returns the tree alone with `screenshotSkipped` (as in p.). A `windowId`
+   that is gone stays `wrong_window`, now listing the app's windows.
+y. **A script's `activate` failed the whole script** (round 2, Keynote 00b5dad9:
+   `script_event_refused` "tried to bring Keynote to the front", under policy `always`). The
+   Scripts helper now answers `activate` and `reopen` to the target as done without sending
+   them: the script goes on, nothing comes forward, and the result carries
+   `activationSkipped` {events, note} (the note names `macos_activate_app` when the policy
+   allows it). Letting it through as a lease would have fought the focus guard, which reverts
+   a target's own activation. docs/features/structured-actions.md, item 16.
+z. **A menu path with one wrong character said only "not found"** (round 2, Preview 95575366:
+   `["File", "Save…"]`; Preview's item is "Save"). A segment that differs from exactly one item
+   only by a trailing ellipsis now matches it, and `menu_item_not_found` names the level and
+   lists its items (up to 40).
+aa. **Spent observation IDs were sent again** (round 2, Obsidian dc6870aa: `press_key` returned
+   a new ID and the next call, in the same turn, reused the old one; Shortcuts 2131d094: a
+   failed AXPress used the ID, then the same click was sent with it). The worker remembers which
+   single action used an ID (10 minutes, 64 IDs), so `stale_observation` now says so and gives
+   the ID that action returned ("Read that action's result first: the observationId it returned
+   (…) is the current observation"), or that the action failed and returned none; an expired ID
+   says it is older than 60 s. Action results put `observationId` first, after the data notice.
+   The unknown tool `macos_key` (2131d094) is answered by the MCP SDK itself; it has no public
+   hook for unknown names, and an alias would cost tools/list bytes, so it is unchanged.
+ab. **A file chooser in System Settings was refused as a permission decision** (round 2,
+   92ee67c9: Login Items' "+" open panel answered `security_dialog_protected`). Every System
+   Settings sheet was protected. A sheet that is an open or save panel (window identifier
+   "…-panel", or a view hosted by the open-and-save panel service, read within 60 elements) is
+   now ordinary UI; app blockers report `filePanel: true`. Risk: a file chooser that adds an app
+   to a Privacy & Security list. macOS asks for the user's password or Touch ID before such a
+   change, and that prompt (SecurityAgent) stays protected.
+ac. **`js` coordinates were refused after changes that move nothing** (round 2, Automator
+   2c38b942: `app.activate()` then a click from the screenshot answered "The app state changed
+   since the screenshot"). Until the app gets input through `cua` after a screenshot, its
+   coordinates now need only the same layout (windows with their frames, each element's role and
+   frame), so activation, focus and text that updates by itself pass. After input the whole
+   state must match as before, so a second click from the same image after the first changed a
+   value is still refused.
+ad. **A paired read failed while the UI was still settling** (round 2, System Settings
+   385645e8: a sidebar click, 1.5 s, then `getScreenshot()` answered `observation_changed` twice;
+   Automator 89d5a9b2). The read now waits for accessibility to be quiet for 250 ms (at most
+   1 s) and reads again, three attempts at most and only with more than 2.5 s of its 8 s budget
+   left; input from anyone else never retries, and every check still applies. `captureAttempts`
+   says how many it took. The `js` results of 385645e8 were flagged correctly: `cua.getApp`
+   printed the state, then `getScreenshot()` threw. A UI that never stops changing still
+   refuses, now after up to about 3 s.
+ae. **A batch stopped on a field that only changed width** (round 2, Chrome beec16eb: the address
+   field went from 739 to 642 pt wide, same corner: `stale_target` "moved"). A target with the
+   same role and title whose top-left corner stayed within 1 pt is now accepted; a step clicks
+   its current center. A target whose corner moved still stops the batch.
+af. **`open` refused a web page for a browser and a Settings link** (round 2, beec16eb and
+   92ee67c9). `macos_start_app`'s `open` now passes http and https URLs to an app registered to
+   open them (a browser), as typing them into its address bar, and `x-apple.systempreferences:`
+   links to System Settings only. Other URLs, and these in other apps, are refused as `open[i]`.
+ag. **Two smaller ones.** A script whose Apple event macOS refused after the up-front check passed
+   (round 2, Calendar 1de17bab: "Not authorized to send Apple events", -1743) failed as
+   `script_error`; the Scripts helper now answers `automation_permission_required` with the same
+   remedy, from the refused send or from the script error's number. A menu path segment matching
+   two items with one title (Keynote's "New…" and its Option alternate, 3b6fddf4) takes the one
+   without Option, else the only enabled one, instead of `ambiguous_menu_item`. The skill now says
+   to copy text from its source rather than retype it (a8d64db5) and to check a task's output
+   once before saying it is done (2c38b942).
+ah. **`cua.runScript` on an app that was not running failed** (round 2, `js:app_not_running` in 7
+   tasks: Calendar, Reminders, Contacts, System Events). `cua.getApp` already started such an
+   app; `runScript` now does the same: on `app_not_running` it starts the app in the background
+   once (`start_app`) and runs the script, which reached nothing the first time. App names that
+   the folder search misses ("System Events" lives in /System/Library/CoreServices) resolve
+   through Launch Services' name lookup, never to protected system UI.
+ai. **A refused AXPress said only "observe again"** (round 2, Contacts 9e632e2e: AXPress on two
+   fields answered -25200). The refusal now says the app refused it (so it most likely did not
+   happen) and names the element's center for a coordinate click after observing again.
 
 
 ## Behavior
@@ -379,6 +474,8 @@ call.
 - A `return` outside every function (also inside top-level `if`, `for`, `switch` or `try`
   blocks) ends the cell with that value, as in a function body; `return` alone returns
   `undefined`. Returns in functions, arrows, methods and class bodies are left alone.
+- A cell's text is cut at 24 KB with a note (src/repl-worker.ts `capText`); `app.getPixel(x, y)`
+  reads a pixel's colour (src/png-pixel.ts).
 - A failed capture no longer blocks element or key actions. Coordinate input from the earlier
   image is still refused ("Get a fresh screenshot before coordinate input, or target an element
   index").
@@ -510,6 +607,18 @@ are run centrally by the orchestrating session; the checks added for each item:
 | 11t | `bun e2e/batch.ts` | "a Qt app's no-effect click names the next route" (last case): after the fixture maps a file at `…/QtCore.framework/Versions/5/QtCore`, an AXPress on No-op names a point within 1 pt of its center; a coordinate click there presses No-op once and asks for a screenshot |
 | 11u | `bun e2e/blockers.ts` | the AX-modal stand-in (now closable, only "Flagged Done"): the report has `closeButton` and `closeButtonElementId`, the refusal names `macos_press_key "escape"` and `closeButtonElementId`; the alert (with Cancel) gets no Escape line |
 | 11v | `bun e2e/waits.ts`, `bun e2e/coherence.ts` | `launched` without `bundleId` names `conditions[0].bundleId`, an element wait without app says `pass app`; `open` with the document's `file://` URL opens it, `https:` and a relative path are refused as `open[1]` |
+| 2d | `bun e2e/runtime.ts` | round 2's "await is only valid in async functions" (554ef923, ddba99e4) was the `return` in the same cell defeating Node's top-level-await detection: four cells with `await` and a `return` (optional call, loop, async callbacks, a block) answer their values |
+| 2e | `bun e2e/runtime.ts`, `bun e2e/batch.ts` | 1 MB written comes back under 26 KB with "[output truncated: 1,000,000 bytes of text, the first 24,576 shown" and no data hint; 200,000 bytes listed as numbers name `app.getPixel`; 20,000 characters pass whole (runtime). `getPixel` at the magenta target, beside it and at the last pixel equals the suite's own PNG decoding, the target reads magenta, and a point outside the image throws (batch) |
+| 11x | `bun e2e/batch.ts` | with the fixture's window hidden for 1 s, `macos_observe {includeScreenshot}` waits and returns one image; hidden for good, it returns the tree alone with `screenshotSkipped.code` `window_not_found` after at least 2.5 s |
+| 11y | `bun e2e/structured-actions.ts` | `tell application id "<fixture>" to activate` then `return 7`: the script answers 7 with `activationSkipped` naming `misc/actv`, and the fixture is not frontmost |
+| 11z | `bun e2e/ax-actions.ts` | `["Actions", "Delegate Command…"]` runs Delegate Command; `["Actions", "No Such Command"]` lists the menu's items |
+| 11aa | `bun e2e/batch.ts` | reusing a spent ID names "an earlier click" and the returned ID; `observationId` is among the first two keys of an action result |
+| 11ab | `bun e2e/blockers.ts` | the save sheet reports `filePanel: true`, the alert sheet does not (System Settings itself is not driven on this Mac) |
+| 11ac | `bun e2e/coherence.ts` | after a screenshot, with the status label changing 100 times a second, a `js` click at the image's Increment point runs; a second click after input from the same image is still refused |
+| 11ad | `bun e2e/coherence.ts` | the window title animates for 0.6 s while `macos_observe {includeScreenshot}` runs: one image, `captureAttempts` ≥ 2; animating throughout, the tree alone as before |
+| 11ae | `bun e2e/batch.ts` | the target widened in place after the observation: a batch click on it presses it once |
+| 11af | `bun e2e/coherence.ts` | for the fixture, an https URL is refused as not opening web pages, `ftp:` as a URL, an `x-apple.systempreferences:` link as one for System Settings (no Settings window is opened here) |
+| 11ag | `bun e2e/ax-actions.ts`, `bun e2e/structured-actions.ts` | "Twin Command" and its Option alternate: the path runs the primary. The -1743 mapping needs a target that refuses after the check passes; it is not reproduced here |
 | 11r | `bun e2e/permissions.ts` | `macos_permissions.automationPrompt` is `never` unset and `allow` after `defaults write <test worker ID> AutomationPrompt allow` (removed again; no script runs, nothing prompts) |
 
 ### Not verified here
@@ -521,6 +630,12 @@ are run centrally by the orchestrating session; the checks added for each item:
 - A real Automation prompt (and a script run ending as `automation_prompt_pending`) needs a
   Mac whose Scripts helper has not been allowed for the app; this Mac must not prompt. The
   blockers suite uses a protected stand-in with the prompt's wording.
+- The menu-bar wait (11w): AppKit keeps an Accessibility menu bar even with no main menu, so
+  the fixture cannot produce a regular app without one; only a guest run (Preview opened in the
+  background) shows it.
+- `runScript` starting a stopped app and the System Events lookup (11ah), and -1743 from a send
+  (11ag): this Mac's Scripts helper is not set up for runs (structured-actions suite), and no app
+  here refuses an event after the check passes.
 - The `-25200` tolerance was derived from the MacArena transcripts (Preview, TextEdit, Safari,
   Notes, Xcode, Finder); the fixture never fails reads that way, so only the MacArena rerun
   shows it.

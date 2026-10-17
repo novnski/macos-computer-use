@@ -38,15 +38,30 @@ extension Worker {
         // Kept for the no-effect hint: the action consumes the observation.
         let state = (prepared["observationId"] as? String).flatMap { snapshots[$0] }
         PhaseTimings.mark("prepare")
-        var result = try ForegroundLease.run(self, prepared) { input in
-            PhaseTimings.mark("lease")
-            return try self.actWithEffect(input)
+        let used = prepared["observationId"] as? String
+        let operation = prepared["operation"] as? String ?? "action"
+        var result: [String: Any]
+        do {
+            result = try ForegroundLease.run(self, prepared) { input in
+                PhaseTimings.mark("lease")
+                return try self.actWithEffect(input)
+            }
+        } catch {
+            if let id = used, state != nil, snapshots[id] == nil { retire(id, operation, successor: nil, failure: (error as? Failure)?.code) }
+            throw error
         }
+        if let id = used, state != nil, snapshots[id] == nil { retire(id, operation, successor: result["observationId"] as? String, failure: nil) }
         if upgraded { result["deliveryUpgrade"] = "foreground_lease" }
         if let state = state { noEffectHint(&result, prepared, state) }
         PhaseTimings.mark("leaseRestore")
         PhaseTimings.finish(into: &result)
         return result
+    }
+    func retire(_ id: String, _ operation: String, successor: String?, failure: String?) {
+        let now = Date()
+        retired = retired.filter { now.timeIntervalSince($0.value.at) < 600 }
+        if retired.count >= 64, let oldest = retired.min(by: { $0.value.at < $1.value.at })?.key { retired.removeValue(forKey: oldest) }
+        retired[id] = (operation.replacingOccurrences(of: "_", with: " "), successor, failure, now)
     }
     /// Input that changed nothing (docs/features/tool-loop.md, sections 11o and 11t):
     /// - In a Qt app, Qt's accessibility often accepts AXPress without acting (Anaconda Navigator's

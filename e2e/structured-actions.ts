@@ -1183,6 +1183,25 @@ try {
         clipboard.error?.details?.event === "Jons/gClp",
       clipboard.error,
     );
+    // activate is answered as done without being sent: the script goes on, nothing comes forward.
+    const activated = await b.call("macos_script", {
+      app: scripted.id,
+      script: `tell application id "${scripted.id}" to activate\nreturn 7`,
+    });
+    check(
+      "activate is skipped, not refused, and the script goes on",
+      activated.ok === true &&
+        scriptValue(activated) === 7 &&
+        JSON.stringify(
+          (activated.data as { activationSkipped?: unknown }).activationSkipped,
+        ).includes("misc/actv"),
+      activated.error ?? activated.data,
+    );
+    check(
+      "the skipped activate brought nothing forward",
+      frontmostApp().bundleId !== scripted.id,
+      frontmostApp(),
+    );
     const allowed = await b.call("macos_script", {
       app: scripted.id,
       script:

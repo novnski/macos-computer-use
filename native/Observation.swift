@@ -34,6 +34,27 @@ final class UIChanges {
         }
     }
     var registrationCount: Int { registrations.count }
+    /// Waits until no notification arrived for `quiet` seconds, `atMost` seconds in all.
+    func waitForQuiet(_ quiet: TimeInterval, atMost limit: TimeInterval) {
+        let end = Date().addingTimeInterval(limit)
+        var last = generation
+        var since = Date()
+        // Requests run on the main thread, where notifications are delivered: spin, never sleep.
+        while Date() < end {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+            if generation != last { last = generation; since = Date() }
+            else if Date().timeIntervalSince(since) >= quiet { return }
+        }
+    }
+    /// A clean count for another attempt: what notified before it does not belong to it.
+    func reset() {
+        generation = 0
+        events = []
+        dropped = false
+        readFailures = 0
+        readFailureKinds = [:]
+        toleratedKinds = [:]
+    }
 
     init(pid: pid_t) throws {
         self.pid = pid
@@ -137,10 +158,20 @@ extension Worker {
             defer { if !accepted { snapshots = snapshots.filter { $0.value.pid != app.processIdentifier } } }
             let inputRead = interventions.begin(app, owner: sessionID)
             guard inputRead.target.available else { try fail("intervention_monitor_unavailable", "App input cannot be monitored, so a paired state and image cannot be validated.") }
-            let windows = windowInfo(app.processIdentifier)
-            guard let selected = (input["windowId"] as? Int) ?? (windows.first?["windowId"] as? Int),
-                  windows.contains(where: { $0["windowId"] as? Int == selected }) else {
-                try fail("wrong_window", "The requested app window is unavailable. Read its current windows before capture.")
+            var windows = windowInfo(app.processIdentifier)
+            let requested = input["windowId"] as? Int
+            // No window asked for and none yet: the app is launching or between windows (Obsidian's
+            // vault picker closing, a Keynote document opening; round 2, 57d79cb5 and 00b5dad9;
+            // docs/features/tool-loop.md, section 11x). Wait briefly for one.
+            if requested == nil, !windows.contains(where: { $0["onScreen"] as? Bool == true }) { windows = awaitWindow(app.processIdentifier) }
+            if requested == nil { windows = windows.filter { $0["onScreen"] as? Bool == true } }
+            let name = app.localizedName ?? "The app"
+            // As macos_screenshot: the focused, else the main window, else the frontmost.
+            guard let selected = requested ?? (try? defaultWindow(app.processIdentifier, windows))?.0 ?? (windows.first?["windowId"] as? Int) else {
+                try fail("window_not_found", "\(name) has no window on screen to capture (it may still be launching, or it shows none). Nothing was captured; observe again in a moment.")
+            }
+            guard windows.contains(where: { $0["windowId"] as? Int == selected }) else {
+                try fail("wrong_window", "Window \(selected) is not one of \(name)'s windows now. \(windows.isEmpty ? "It has none on screen." : "Its windows: \(Worker.windowList(windows)).") Omit windowId to capture its frontmost window.")
             }
             captures.onUserStop = { [weak self] in self?.feedback.captureStoppedByUser() }
             try captures.ensure(selected)
@@ -192,8 +223,20 @@ extension Worker {
                 // button's tiling group). The re-read passes every check below; nothing from the
                 // first attempt is returned.
                 let token = (after["observationId"] as? String).flatMap { snapshots[$0]?.interventionToken }
-                guard attempts == 1, beforeBytes != afterBytes, changes.generation == 0, token == inputRead.token, Date() < deadline,
-                      Array(Worker.stateDifference(before, after).keys) == ["elements"] else { break }
+                if attempts == 1, beforeBytes != afterBytes, changes.generation == 0, token == inputRead.token, Date() < deadline,
+                   Array(Worker.stateDifference(before, after).keys) == ["elements"] { continue }
+                // A UI still settling (a pane loading after a click, a panel rebuilding itself;
+                // round 2, System Settings 385645e8, Automator 2c38b942; docs/features/tool-loop.md,
+                // section 11ad): wait until accessibility is quiet, then read again, three attempts
+                // at most within the budget. Input from anyone else never retries.
+                let strictNow = changes.generation == 0 && beforeBytes == afterBytes
+                let volatileNow = !strictNow && changes.onlyVolatileValues && (try? layout(before)) == (try? layout(after)) && (try? layout(after)) != nil
+                if !strictNow, !volatileNow, token == inputRead.token, attempts < 3, deadline.timeIntervalSinceNow > 2.5 {
+                    changes.waitForQuiet(0.25, atMost: 1)
+                    changes.reset()
+                    continue
+                }
+                break
             } while true
             // Strict: no notification and identical reads. Otherwise only values of volatile
             // elements may differ (status text, progress); everything that places pixels (windows,

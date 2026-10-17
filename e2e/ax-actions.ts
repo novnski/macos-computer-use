@@ -738,6 +738,10 @@ try {
     before?: string;
   }[] = [
     { path: ["Actions", "Delegate Command"], ran: "delegate" },
+    // Only a trailing ellipsis differs: the same command (section 11z).
+    { path: ["Actions", "Delegate Command…"], ran: "delegate" },
+    // Two items with one title, the second its Option alternate: the primary runs.
+    { path: ["Actions", "Twin Command"], ran: "twin" },
     { path: ["Actions", "More", "Nested Command"], ran: "nested" },
     { path: ["Actions", "Window Command"], error: "menu_item_disabled" },
     {
@@ -763,6 +767,11 @@ try {
       let report: unknown;
       if (item.error) report = await refused("macos_menu", args, item.error);
       else report = (await ok("macos_menu", args)).menu;
+      if (item.error === "menu_item_not_found")
+        assert.match(
+          String((report as { message?: string }).message),
+          /in "Actions"\. Its items: .*Delegate Command \| Window Command/,
+        );
       await Bun.sleep(400);
       const ran = await invocationsSince(count);
       if (item.before) await fixtureCommand("context off");

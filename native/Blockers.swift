@@ -103,6 +103,21 @@ fileprivate func blockerElement(_ value: CFTypeRef?) -> AXUIElement? {
     guard let value = value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
     return unsafeBitCast(value, to: AXUIElement.self)
 }
+/// An open or save panel (a file chooser): AppKit names its window "…-panel", and its view is
+/// hosted by the open-and-save panel service. Bounded: 60 elements, depth 4.
+fileprivate func blockerFilePanel(_ element: AXUIElement, pid: pid_t) -> Bool {
+    if blockerText(element, kAXIdentifierAttribute).hasSuffix("-panel") { return true }
+    var budget = 60
+    func remote(_ node: AXUIElement, _ depth: Int) -> Bool {
+        budget -= 1
+        guard budget > 0, depth <= 4 else { return false }
+        var owner: pid_t = 0
+        if depth > 0, AXUIElementGetPid(node, &owner) == .success, owner != pid,
+           ProtectedSystemUI.identity(owner).bundleId.hasPrefix("com.apple.appkit.xpc.openAndSavePanelService") { return true }
+        return (blockerRead(node, kAXChildrenAttribute) as? [AXUIElement] ?? []).contains { remote($0, depth + 1) }
+    }
+    return remote(element, 0)
+}
 fileprivate func blockerFrame(_ element: AXUIElement) -> CGRect? {
     guard let position = blockerRead(element, kAXPositionAttribute), let size = blockerRead(element, kAXSizeAttribute),
           CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() else { return nil }
@@ -224,7 +239,12 @@ extension Worker {
             let frame = blockerFrame(element)
             let parentFrame = parent.flatMap(blockerFrame)
             let scope = sheet ? "window" : modal ? "app" : "none"
-            let isProtected = settings && sheet
+            // System Settings sheets ask for permission decisions, except a file chooser (Login
+            // Items' "+"; round 2, 92ee67c9; docs/features/tool-loop.md, 11ab). Adding an app to a
+            // privacy list through one still needs the authentication that follows, which stays
+            // protected.
+            let filePanel = settings && sheet && blockerFilePanel(element, pid: pid)
+            let isProtected = settings && sheet && !filePanel
             guard detailed else {
                 result.append(ModalBlocker(info: [:], element: element, parent: parent, frame: frame, parentFrame: parentFrame, scope: scope, isProtected: isProtected, buttons: []))
                 return
@@ -259,6 +279,7 @@ extension Worker {
                 "role": role, "subrole": subrole, "hasSecureField": summary.secure, "textTruncated": summary.truncated,
             ]
             if let frame = frame { info["bounds"] = rectJSON(frame) }
+            if filePanel || blockerFilePanel(element, pid: pid) { info["filePanel"] = true }
             if let parentId = windowId(parentFrame) { info["parentWindowId"] = parentId }
             if let button = defaultButton { info["defaultButton"] = String(blockerText(button, kAXTitleAttribute).prefix(80)) }
             if let button = blockerElement(blockerRead(element, kAXCancelButtonAttribute)) { info["cancelButton"] = String(blockerText(button, kAXTitleAttribute).prefix(80)) }

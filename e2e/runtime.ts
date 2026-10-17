@@ -398,6 +398,45 @@ try {
   assert.equal(early.text, "'first 1'", early.text);
   const redeclared2 = await run("const r = 2; nodeRepl.write(String(r))");
   assert.equal(redeclared2.text, "2", redeclared2.text);
+  // Round 2's "await is only valid in async functions" (554ef923, ddba99e4): a cell with await
+  // and a return, also inside blocks, loops and callbacks.
+  for (const [code, expected] of [
+    [
+      "let w = await Promise.resolve({ n: 4 }); return await w.observe?.() ?? w.n + 1;",
+      "5",
+    ],
+    [
+      "for (const n of [1, 2, 3]) { const x = await Promise.resolve(n); if (x === 2) return x * 10 }",
+      "20",
+    ],
+    [
+      "const all = await Promise.all([1, 2].map(async (n) => (await Promise.resolve(n)) + 1)); return all.join()",
+      "'2,3'",
+    ],
+    ["if (true) { await Promise.resolve(); }\nreturn 6", "6"],
+  ] as const) {
+    const cell = await run(code);
+    assert.notEqual(cell.result.isError, true, `${code}: ${cell.text}`);
+    assert.equal(cell.text, expected, code);
+  }
+  // A cell's text is capped (section 2e): 1 MB written comes back as 24 KB and a note.
+  const flood = await run('nodeRepl.write("x".repeat(1_000_000))');
+  assert.ok(
+    Buffer.byteLength(flood.text) < 26 * 1024,
+    `${Buffer.byteLength(flood.text)} bytes`,
+  );
+  assert.match(
+    flood.text,
+    /\[output truncated: 1,000,000 bytes of text, the first 24,576 shown/,
+  );
+  assert.doesNotMatch(flood.text, /image or binary data/);
+  // Bytes listed as numbers (5d72e772 wrote a screenshot's keys) name getPixel.
+  const listed = await run(
+    "nodeRepl.write(Array.from(new Uint8Array(200_000), (_, i) => i % 256).join())",
+  );
+  assert.match(listed.text, /image or binary data.*app\.getPixel/);
+  const small = await run("nodeRepl.write('y'.repeat(20_000))");
+  assert.equal(small.text.length, 20_000, "under the cap, nothing changes");
   const untouched = await run(
     'const quoted = "let x = 1; const y"; { let inner = 1; } nodeRepl.write(quoted + "|" + typeof inner)',
   );

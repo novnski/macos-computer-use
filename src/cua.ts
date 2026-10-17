@@ -21,6 +21,7 @@ import {
   nativeActionsDocumentation,
   type TypeTextOptions,
 } from "./native-actions.js";
+import { pngPixel } from "./png-pixel.js";
 import {
   createStructuredActions,
   structuredActionsDocumentation,
@@ -179,7 +180,7 @@ const aliases: Record<string, string> = {
 
 export const documentation = `Computer Use: persistent JavaScript with native macOS apps.
 Start with await cua.getState() or let app = await cua.getApp("App name or bundle ID").
-App methods: getAXState({emit?, disableDiffing?}), getScreenshot({emit?, windowId?, ...image}), getAXStateAndScreenshot({emit?, disableDiffing?, windowId?, ...image}), zoom([x,y,w,h], {emit?, ...image}), readText({emit?, windowId?, level?, languages?, languageCorrection?, minConfidence?, region?, includeWords?, structure?, maxLines?}), click(elementIndex | [x,y] | textId, {mouseButton?, clickCount?, key?, durationMs?}), drag([x,y], [x,y]), scroll(elementIndex | [x,y], direction, pages?), selectText(index,text,{prefix?,suffix?,selectionType?}), setValue(index,value), performSecondaryAction(index,action), typeText(text), pressKey(key,{durationMs?}), paste(text,{format?:"text"|"md"|"html"}), getBlockers({emit?}) (sheets, alerts, modal windows and security/permission dialogs; actions on a blocked window throw blocked_by_modal, security UI throws security_dialog_protected and must be left to the user).
+App methods: getAXState({emit?, disableDiffing?}), getScreenshot({emit?, windowId?, ...image}), getAXStateAndScreenshot({emit?, disableDiffing?, windowId?, ...image}), getPixel(x, y) ({r, g, b, a, hex} at screenshot pixel x, y), zoom([x,y,w,h], {emit?, ...image}), readText({emit?, windowId?, level?, languages?, languageCorrection?, minConfidence?, region?, includeWords?, structure?, maxLines?}), click(elementIndex | [x,y] | textId, {mouseButton?, clickCount?, key?, durationMs?}), drag([x,y], [x,y]), scroll(elementIndex | [x,y], direction, pages?), selectText(index,text,{prefix?,suffix?,selectionType?}), setValue(index,value), performSecondaryAction(index,action), typeText(text), pressKey(key,{durationMs?}), paste(text,{format?:"text"|"md"|"html"}), getBlockers({emit?}) (sheets, alerts, modal windows and security/permission dialogs; actions on a blocked window throw blocked_by_modal, security UI throws security_dialog_protected and must be left to the user).
 Precise scrolling without wheel events: scrollIntoView(index), scrollTo(index, {vertical?, horizontal?}) with 0-1 fractions, scrollPage(index, direction, pages?); each returns the positions before and after. Menus: getMenu({menu?, depth?}) lists commands with shortcuts and enabled state; invokeMenu("File > Export…") presses one in the background. Background apps report window commands (Copy, Paste, Undo) disabled; pressKey uses a matching enabled menu command.
 Observations emit automatically; pass {emit:false} to read without emitting. Use nodeRepl.write(value) for other output and nodeRepl.emitImage(bytes) for images. Variables persist until js_reset; top-level let, const and class may be declared again in later cells.
 Native screenshot reads validate the app state and exact window around a fresh capture. If the UI changes during the read, no paired image is returned; read again. A failed capture invalidates the previous image's coordinates; element and key actions still work.
@@ -210,9 +211,14 @@ export class NativeApp {
     windowWidth: number;
     windowHeight: number;
     stateSignature: string;
+    layoutSignature: string;
   };
+  /** Input sent through this app since the latest screenshot (section 11ac). */
+  private inputSinceImage = false;
   /** The latest screenshot's image options: readText reports in the same pixel space. */
   private imageOptions?: ImageOptions;
+  /** The latest screenshot itself (not getMarks' annotated image), for getPixel. */
+  private lastImage?: { bytes: Uint8Array; mimeType: string };
   private delivery: "background" | "foreground" = "background";
   /** The last action's foreground lease report, when it was called with {foreground:"lease"}. */
   lastLease?: LeaseReport;
@@ -308,10 +314,17 @@ export class NativeApp {
         windowWidth: result.bounds.width,
         windowHeight: result.bounds.height,
         stateSignature: this.stateSignature(state),
+        layoutSignature: this.layoutSignature(state),
       };
       this.requiresFreshScreenshot = false;
+      this.inputSinceImage = false;
+      this.lastImage = {
+        bytes: new Uint8Array(image),
+        mimeType: result.mimeType,
+      };
       return { state, result, bytes: new Uint8Array(image) };
     } catch (error) {
+      this.lastImage = undefined;
       this.requiresFreshScreenshot = this.imageSpace !== undefined;
       throw error;
     }
@@ -325,6 +338,21 @@ export class NativeApp {
         mimeType: result.mimeType,
       });
     return bytes;
+  }
+  /**
+   * One pixel's colour in the latest screenshot's pixel space (the [x, y] that click takes):
+   * read from that screenshot when it is a PNG, else from a PNG captured at the same size.
+   */
+  async getPixel(x: number, y: number) {
+    let image = this.lastImage;
+    if (image?.mimeType !== "image/png" || this.requiresFreshScreenshot) {
+      const { bytes } = await this.capture({
+        ...(this.imageOptions ?? {}),
+        format: "png",
+      });
+      image = { bytes, mimeType: "image/png" };
+    }
+    return pngPixel(image.bytes, x, y);
   }
   async getAXStateAndScreenshot(
     options: CaptureOptions = {},
@@ -390,8 +418,10 @@ export class NativeApp {
       windowWidth: capture.bounds.width,
       windowHeight: capture.bounds.height,
       stateSignature: this.stateSignature(state),
+      layoutSignature: this.layoutSignature(state),
     };
     this.requiresFreshScreenshot = false;
+    this.inputSinceImage = false;
     const round = (value: number) => Math.round(value * 10) / 10;
     const pixels = (box: Box): [number, number, number, number] => [
       round((box.x - capture.bounds.x) * sx),
@@ -484,6 +514,7 @@ export class NativeApp {
     const capture = state.marks.capture;
     this.observed = state;
     this.imageOptions = requested;
+    this.lastImage = undefined;
     this.imageSpace = {
       windowId: capture.windowId,
       width: capture.imageWidth,
@@ -491,8 +522,10 @@ export class NativeApp {
       windowWidth: capture.bounds.width,
       windowHeight: capture.bounds.height,
       stateSignature: this.stateSignature(state),
+      layoutSignature: this.layoutSignature(state),
     };
     this.requiresFreshScreenshot = false;
+    this.inputSinceImage = false;
     const { result, points, elements, text } = cuaMarks(state);
     this.textSpace = { space: this.imageSpace, points, elements };
     if (emit !== false) {
@@ -618,7 +651,9 @@ export class NativeApp {
         );
       if (
         this.imageSpace &&
-        this.imageSpace.stateSignature !== this.stateSignature(current)
+        (this.inputSinceImage
+          ? this.imageSpace.stateSignature !== this.stateSignature(current)
+          : this.imageSpace.layoutSignature !== this.layoutSignature(current))
       )
         throw new Error(
           "The app state changed since the screenshot. Take a fresh screenshot with await app.getScreenshot() before coordinate input, or target an element index.",
@@ -681,14 +716,19 @@ export class NativeApp {
         else converted.targetElementId = same[0].elementId;
       }
     }
-    const result = await this.native("act", {
-      ...converted,
-      observationId: current.observationId,
-      operation,
-      delivery: this.delivery,
-      // Each action observes first (above); the worker's next observation would go unused.
-      successor: false,
-    });
+    let result: Record<string, unknown>;
+    try {
+      result = await this.native("act", {
+        ...converted,
+        observationId: current.observationId,
+        operation,
+        delivery: this.delivery,
+        // Each action observes first (above); the worker's next observation would go unused.
+        successor: false,
+      });
+    } finally {
+      this.inputSinceImage = true;
+    }
     if (args.foreground === "lease" && result.lease) {
       this.lastLease = result.lease as LeaseReport;
       this.emit({
@@ -710,6 +750,19 @@ export class NativeApp {
   }
   private stateSignature(state: Observation): string {
     return JSON.stringify([state.app, state.elements, state.windows]);
+  }
+  /**
+   * Where things are: the windows and each element's role and frame, not values, titles or focus
+   * (docs/features/tool-loop.md, section 11ac). Until this app sends input, a screenshot's
+   * coordinates need only this: activating the app, or a pane that keeps updating its text,
+   * refused every click (round 2, Automator 2c38b942). After input, the whole state must match.
+   */
+  private layoutSignature(state: Observation): string {
+    return JSON.stringify([
+      state.app.pid,
+      state.windows.map((window) => [window.windowId, window.bounds]),
+      state.elements.map((element) => [element.role, element.bounds]),
+    ]);
   }
   click(
     target: number | Vec2 | string | { focused: true },

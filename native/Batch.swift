@@ -354,7 +354,11 @@ extension Worker {
             let now = frame(item.element)
             if let before = item.frame {
                 guard let now = now else { try stale("vanished", "element \(id) no longer has a frame (hidden or removed).", ["observed": observed]) }
-                guard Self.sameFrame(before, now) else {
+                // A target that kept its corner and changed only its size (Chrome's address field
+                // narrowing as toolbar icons appear; round 2, beec16eb) is still where the click
+                // goes: its current center. One whose origin moved means the layout shifted.
+                let resizedInPlace = abs(before.minX - now.minX) <= 1 && abs(before.minY - now.minY) <= 1 && now.width >= 1 && now.height >= 1
+                guard Self.sameFrame(before, now) || resizedInPlace else {
                     try stale("moved", "element \(id) moved from \(Int(before.minX)),\(Int(before.minY)) \(Int(before.width))×\(Int(before.height)) to \(Int(now.minX)),\(Int(now.minY)) \(Int(now.width))×\(Int(now.height)).",
                         ["observed": observed, "observedFrame": rectJSON(before), "currentFrame": rectJSON(now)])
                 }
