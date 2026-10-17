@@ -115,8 +115,25 @@ async function writeSettings(values: Record<string, unknown>) {
   );
   execFileSync("plutil", ["-convert", "xml1", "-o", plist, json]);
   execFileSync("defaults", ["import", domain, plist]);
-  // The worker reads the domain again at most once a second.
-  await sleep(1300);
+  // A read that finds the worker's copy over a second old refreshes it in the background (never on
+  // the request), so poll the settings the worker reports until they show the change.
+  await sleep(1100);
+  const key = (item: unknown) =>
+    typeof item === "object" && item ? (item as { key?: unknown }).key : item;
+  const same = (have: unknown, want: unknown) =>
+    Array.isArray(want)
+      ? Array.isArray(have) &&
+        JSON.stringify(have.map(key)) === JSON.stringify(want.map(key))
+      : have === want;
+  const applied = await until(feedback, (state) =>
+    Object.entries(values).every(([name, want]) =>
+      same(state.settings?.[name], want),
+    ),
+  );
+  if (!applied.ok)
+    throw new Error(
+      `the worker did not apply ${JSON.stringify(values)}: ${JSON.stringify(applied.value.settings)}`,
+    );
 }
 
 // Fixtures: one binary in several bundles.

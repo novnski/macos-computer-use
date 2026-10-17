@@ -18,8 +18,9 @@ and stopped when idle, no work while the menu is closed, and no new on-screen no
    still run `defaults write`; that is not a security boundary (as documented for consent).
 2. **Tests change the user's settings.** A test worker (private transport with `--activity-dir` or
    `--e2e-test-grants`) uses the `….worker.e2e` domain, never the user's. Suites clear it on exit.
-3. **Reads on the action path.** Block-list and appearance checks read a cached copy refreshed on
-   change notifications, never `cfprefsd` per request.
+3. **Reads on the action path.** Block-list and appearance checks read a cached copy, never
+   `cfprefsd` on the request: a read that finds it over a second old refreshes it in the background,
+   and the Settings window updates it at once.
 4. **Corrupt or foreign values** (a hand edit, an older or newer build). Unknown keys are kept,
    invalid values fall back to defaults, numbers are clamped, and lists are bounded (500 apps,
    1,000 sites).
@@ -77,7 +78,8 @@ and stopped when idle, no work while the menu is closed, and no new on-screen no
     found Pause pressed but not applied), so every command is a standard item: the 6C header row
     only shows the state, and the app rows are views only to open their standard submenus.
 23. **Work while closed.** Nothing: rows are rebuilt on open from feedback state; while open one
-    1 Hz timer in the common modes updates durations and activity.
+    1 Hz timer in the common modes updates durations and activity. The icon's visibility changes at
+    once (the action path reads it); its glyph, tooltip and pulse change once after the reply.
 24. **Durations.** Measured from a session's first action in each app; cleared when its task ends.
 
 ### Agent cursor (5B)
@@ -96,7 +98,8 @@ and stopped when idle, no work while the menu is closed, and no new on-screen no
     window above the target also covers the shadow, and it never draws over the target itself.
 29. **Stale position.** A background check (only while a shadow is shown, 4 Hz) compares the
     target's bounds: a move or resize hides the shadow at once and shows it again at the new frame
-    once the window is still; a lost order is restored.
+    once the window is still; a lost order is restored. Each tick reads the window list once for
+    every cursor, and an action whose shadow is already shown reads no window metadata for it.
 30. **Hidden, minimized, other Space, full screen, closed, quit.** The target is no longer on screen,
     so the shadow hides; a Space change hides it at once.
 31. **After the task.** It goes with the session's cursor: turn end, Stop, Pause, idle limit, Stop

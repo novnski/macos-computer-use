@@ -90,6 +90,7 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
     private let permissionItem = NSMenuItem(title: "Permissions and setup…", action: #selector(PermissionSetup.show), keyEquivalent: "")
     private let pulse = MenuBarPulse()
     private var shownGlyph: MenuBarGlyph.State?
+    private var statusPending = false
     /// Sessions in the order they started, and when (the menu's durations).
     private var sessionOrder: [String] = []
     private var sessionStarted: [String: Date] = [:]
@@ -198,10 +199,21 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
     /// Settings can keep the icon shown while idle. Only a change of state touches the status item.
     private func updateVisibility() {
         let active = !frames.isEmpty || !activeSessions.isEmpty
+        // Visibility stays immediate: the action path reads it (StatusItemProbe's fallback cursor).
         let visible = paused || active || UserSettings.shared.values.menuBarAlways
         if item.isVisible != visible { item.isVisible = visible }
         KeepAwake.shared.update(active: !paused && !activeSessions.isEmpty, inFlight: !frames.isEmpty)
         if !cursors.cursors.isEmpty { cursors.refresh(busy: Set(frames.map(\.session)), active: Set(activeSessions.keys)) }
+        // The glyph, tooltip and pulse change once after the reply (requests run on the main queue):
+        // an action's begin and finish then leave them as they were, at no cost on its path.
+        guard !statusPending else { return }
+        statusPending = true
+        DispatchQueue.main.async { [weak self] in self?.applyStatus() }
+    }
+    private func applyStatus() {
+        statusPending = false
+        let active = !frames.isEmpty || !activeSessions.isEmpty
+        let visible = item.isVisible
         let glyph: MenuBarGlyph.State = paused ? .paused : active ? .active : .idle
         if glyph != shownGlyph {
             shownGlyph = glyph
@@ -549,6 +561,7 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
     }
     /// cursorVisible and cursorWindowId describe the calling session's own cursor; `cursors` lists all.
     func state(session: String = "default") -> [String: Any] {
+        if statusPending { applyStatus() }
         syncMenu(force: true)
         let own = cursors.cursors[session]
         return ["paused": paused, "activeApp": activeApp, "activeApps": Array(Set(activeSessions.values)), "activeSessions": activeSessions.count, "operation": operation, "cursorVisible": own?.shown ?? false, "cursorWindowId": own.map { $0.panel.windowNumber as Any } ?? NSNull(), "statusItemVisible": item.isVisible, "recentApps": recent, "realPointerWarping": false,
