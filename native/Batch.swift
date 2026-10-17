@@ -36,6 +36,9 @@ extension Worker {
         let app = try resolve(string(input, "app"))
         return try withActionLock {
             let authority = try validSnapshot(input)
+            guard authority.image == nil else {
+                try fail("invalid_batch", "A screenshot's captureId authorizes one single action (its x/y are that image's pixels), not a batch. Observe with macos_observe for a batch. Nothing was sent.")
+            }
             guard authority.pid == app.processIdentifier else {
                 try fail("app_mismatch", "The observation belongs to process \(authority.pid), not \(app.localizedName ?? "the app") (\(app.processIdentifier)). Nothing was sent.")
             }

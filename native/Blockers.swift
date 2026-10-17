@@ -421,7 +421,7 @@ extension Worker {
         let bundle = bundleId.flatMap { $0.isEmpty ? nil : $0 } ?? identity.bundleId
         guard let kind = ProtectedSystemUI.protectedKind(bundleId: bundle, pid: pid) else { return }
         throw Failure(code: "security_dialog_protected",
-            message: "\(identity.name) (\(bundle)) presents security, permission or Gatekeeper UI (\(kind)). macOS Computer Use never observes, captures, activates or sends input to it. Nothing was sent; ask the user to answer it. macos_blockers reports its text and buttons.",
+            message: "\(identity.name) (\(bundle)) presents security, permission or Gatekeeper UI (\(kind)). macOS Computer Use never observes, captures, activates or sends input to it. Nothing was sent; ask the user to answer it. macos_observe with includeBlockers reports its text and buttons.",
             details: ["owner": ["pid": Int(pid), "bundleId": bundle, "name": identity.name], "kind": kind])
     }
 

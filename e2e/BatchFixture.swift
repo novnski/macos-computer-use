@@ -97,6 +97,9 @@ final class BatchFixture: NSObject, NSApplicationDelegate {
         count.setAccessibilityIdentifier("batch.count")
         name.setAccessibilityIdentifier("batch.name")
         name.placeholderString = "Name"
+        // Return in the field: what a trailing newline in macos_type_text submits.
+        name.target = self
+        name.action = #selector(nameSubmitted)
         name.widthAnchor.constraint(equalToConstant: 260).isActive = true
         slider.setAccessibilityIdentifier("batch.slider")
         slider.target = self
@@ -150,6 +153,7 @@ final class BatchFixture: NSObject, NSApplicationDelegate {
 
     @objc func increment() { clicks += 1; count.stringValue = "Count: \(clicks)"; record("increment", ["count": clicks]) }
     @objc func noop() { record("noop") }
+    @objc func nameSubmitted() { record("name_submitted", ["value": name.stringValue]) }
     @objc func slid() { record("slider", ["value": slider.doubleValue]) }
     @objc func openPanel() {
         record("open_panel_requested")

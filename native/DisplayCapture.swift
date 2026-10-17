@@ -26,12 +26,12 @@ extension Worker {
         if input["windowId"] != nil, !(input["windowId"] is NSNull) { try fail("invalid_input", "windowId selects a window of app; a display capture takes displayId only") }
         guard let number = input["displayId"] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
               number.doubleValue.rounded() == number.doubleValue, number.doubleValue > 0, number.doubleValue <= Double(UInt32.max) else {
-            try fail("invalid_input", "displayId must be a display ID from macos_layout")
+            try fail("invalid_input", "displayId must be a display ID from macos_layout (cua.getLayout() in js)")
         }
         let displayID = CGDirectDisplayID(number.uint32Value)
         let active = activeDisplays()
         guard active.contains(displayID) else {
-            throw Failure(code: "display_not_found", message: "Display \(displayID) is not active. Use a displayId from macos_layout.",
+            throw Failure(code: "display_not_found", message: "Display \(displayID) is not active. Use a displayId from macos_layout (cua.getLayout() in js).",
                           details: ["activeDisplayIds": active.map { Int($0) }])
         }
         guard CGPreflightScreenCaptureAccess() else { try fail("screen_recording_permission_required", "Enable Screen & System Audio Recording permission for macOS Computer Use Worker, then restart this MCP server.") }

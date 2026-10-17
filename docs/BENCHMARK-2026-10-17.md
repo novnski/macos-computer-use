@@ -102,6 +102,16 @@ calls served 79 actions, and `macos_batch` was never called. Besides bugs 4 to 7
     Settings sheet, including the Login Items file chooser the agent opened, counts as a permission
     decision.
 
+29. **Clicks from screenshots needed an observation and hand arithmetic.** The failure digests
+    show `observationId: "x"` 7 times and repeated pixel-to-point conversions. Fixed on the same
+    branch: a window screenshot's `captureId` authorizes one action at that image's pixel
+    coordinates (section 10).
+30. **Smaller loop costs** (section 11): `app_not_running` for installed apps now names
+    `macos_start_app`; Safari resolves by name on macOS 15; refusals no longer name tools the
+    default profile hides (`macos_activate_app` was called twice and not found); a trailing
+    newline in a one-line field presses Return. Contacts 554ef923 is not a typing problem: the
+    model reported that the Contacts app had no cards and Export vCard stayed disabled.
+
 ### Eval runner (`eval/`)
 
 9. **Readiness checks called a tool the default profile hides** (`macos_permissions`). Fixed in

@@ -238,6 +238,30 @@ try {
   assert.ok(JSON.stringify(aliasCell.result.content).includes("alias-ok"));
   records.push({ check: "app names", aliases });
   stopAlias();
+  // Safari lives in the App cryptex on macOS 13+, and /Applications/Safari.app links there: listed
+  // once, found by name, and an app that is installed but not running says how to start it.
+  const listed = (await call("macos_list_apps", {})).data.apps as {
+    bundleId: string;
+    isRunning: boolean;
+  }[];
+  const safari = listed.filter((item) => item.bundleId === "com.apple.Safari");
+  assert.ok(safari.length <= 1, JSON.stringify(safari));
+  if (safari.length === 1 && !safari[0].isRunning) {
+    const notRunning = await call(
+      "macos_observe",
+      { app: "Safari" },
+      "app_not_running",
+    );
+    const message = (
+      notRunning.result.structuredContent as {
+        error?: { message?: string };
+      }
+    )?.error?.message;
+    assert.ok(
+      message?.includes("is installed") && message.includes("macos_start_app"),
+      String(message),
+    );
+  }
   let state = (await call("macos_observe", { app })).data as unknown as State;
   const field = state.elements.find(
     (element) => element.description === "Fixture text",
@@ -479,6 +503,75 @@ try {
     JSON.stringify(changedState.result.content).includes("app state changed"),
   );
   assert.equal((await fixtureState()).clicks, 3);
+  // A window screenshot's captureId authorizes one action at x/y in that image's pixels, and
+  // returns no next observation (docs/features/tool-loop.md, section 10).
+  const before = (await call("macos_observe", { app }))
+    .data as unknown as State;
+  const increment = before.elements.find(
+    (element) => element.title === "Increment",
+  );
+  assert.ok(increment?.bounds);
+  const screenshot = async () => {
+    const reply = await call("macos_screenshot", {
+      app,
+      windowId: primaryWindow,
+      image: { scale: 0.5 },
+    });
+    return JSON.parse(
+      (
+        reply.result.content.find((item) => item.type === "text") as {
+          text: string;
+        }
+      ).text,
+    ) as {
+      captureId: string;
+      pixelWidth: number;
+      pixelHeight: number;
+      bounds: { x: number; y: number; width: number; height: number };
+    };
+  };
+  const capture = await screenshot();
+  const pixel = {
+    x:
+      ((increment.bounds.x + increment.bounds.width / 2 - capture.bounds.x) *
+        capture.pixelWidth) /
+      capture.bounds.width,
+    y:
+      ((increment.bounds.y + increment.bounds.height / 2 - capture.bounds.y) *
+        capture.pixelHeight) /
+      capture.bounds.height,
+  };
+  const pixelClick = await call("macos_click", {
+    observationId: capture.captureId,
+    ...pixel,
+  });
+  assert.equal(pixelClick.data.observationId, undefined);
+  assert.match(String(pixelClick.data.message), /screenshot/);
+  await until(fixtureState, (value) => value.clicks === 4);
+  await call(
+    "macos_click",
+    { observationId: capture.captureId, ...pixel },
+    "stale_observation",
+  );
+  const outside = await screenshot();
+  await call(
+    "macos_click",
+    { observationId: outside.captureId, x: outside.pixelWidth + 50, y: 10 },
+    "outside_app_window",
+  );
+  const batched = await call(
+    "macos_batch",
+    {
+      app,
+      observationId: outside.captureId,
+      steps: [{ type: "click", ...pixel }],
+    },
+    true,
+  );
+  assert.ok(JSON.stringify(batched.result.content).includes("invalid_batch"));
+  await Bun.sleep(300);
+  assert.equal((await fixtureState()).clicks, 4);
+  records.push({ check: "screenshot observation", capture, pixel });
   await pair("final-pair", primaryWindow);
   assert.ok(
     !JSON.stringify(records).includes('"data":"iVBOR'),

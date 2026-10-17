@@ -33,7 +33,7 @@ extension Worker {
     /// validate, effectBefore, dispatch, settle (full effect only), effectAfter, leaseRestore.
     func actEntry(_ input: [String: Any]) throws -> [String: Any] {
         PhaseTimings.start(input)
-        var prepared = try resolveTextTarget(prepareNativeAction(resolveMarkTarget(input)))
+        var prepared = try resolveTextTarget(prepareNativeAction(resolveMarkTarget(screenCoordinates(input))))
         let upgraded = try foregroundDelivery(&prepared)
         PhaseTimings.mark("prepare")
         var result = try ForegroundLease.run(self, prepared) { input in

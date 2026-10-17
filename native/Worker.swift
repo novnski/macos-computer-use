@@ -71,6 +71,8 @@ struct Snapshot {
     /// Element IDs taken over from an earlier observation by an action's successor (Successor.swift):
     /// they were not read again, so using one also checks that its frame has not moved.
     var carried: Set<String> = []
+    /// Set for a screenshot's captureId (CaptureObservation.swift): x/y are that image's pixels.
+    var image: CaptureSpace? = nil
 }
 
 final class Worker {
@@ -169,6 +171,10 @@ final class Worker {
     func resolve(_ identity: String, allowProtected: Bool = false) throws -> NSRunningApplication {
         let found = Worker.runningApps(matching: identity)
         guard found.count == 1, let app = found.first, !app.isTerminated else {
+            // Agents often observe an app before launching it (MacArena run): say how to start it.
+            if found.isEmpty, let url = try? installedApp(identity) {
+                try fail("app_not_running", "\(identity) is installed (\(url.path)) but not running. Start it with macos_start_app, which opens it in the background, then observe.")
+            }
             try fail(found.isEmpty ? "app_not_running" : "ambiguous_app", "Expected one running app matching \(identity); found \(found.count). Use an exact bundle ID or PID from macos_list_apps.")
         }
         // Its Timeline window lists every session's history (docs/features/activity.md).
@@ -180,8 +186,16 @@ final class Worker {
         ["pid": Int(app.processIdentifier), "bundleId": app.bundleIdentifier ?? "", "name": app.localizedName ?? "", "path": app.bundleURL?.path ?? "", "isFrontmost": app.isActive, "isRunning": !app.isTerminated]
     }
     func installedApps() -> [URL] {
-        let bases = ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities", FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path]
-        return bases.flatMap { (try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath:$0), includingPropertiesForKeys:nil, options:[.skipsHiddenFiles])) ?? [] }.filter { $0.pathExtension == "app" }
+        // macOS 13 and later keep Safari in the App cryptex, outside /Applications (MacArena run:
+        // macos_start_app "Safari" was app_not_found on macOS 15.6.1).
+        let bases = ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities",
+                     "/System/Volumes/Preboot/Cryptexes/App/System/Applications", FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path]
+        // /Applications/Safari.app is a symlink into the cryptex where it exists: one entry per bundle.
+        var seen = Set<String>()
+        return bases.flatMap { (try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath:$0), includingPropertiesForKeys:nil, options:[.skipsHiddenFiles])) ?? [] }
+            .filter { $0.pathExtension == "app" }
+            .map { url in realpath(url.path, nil).map { pointer in defer { free(pointer) }; return URL(fileURLWithPath: String(cString: pointer)) } ?? url }
+            .filter { seen.insert($0.path).inserted }
     }
     func installedApp(_ identity: String) throws -> URL {
         if identity.hasPrefix("/") {
@@ -1067,7 +1081,9 @@ final class Worker {
             default: try fail("unknown_operation", "Unsupported action \(operation)")
             }
             // The single tools add the next observation (Successor.swift); batch steps strip these keys.
-            var result: [String: Any] = ["status": "dispatched", "operation": operation, "message": "Dispatched, not verified. Never replay it blindly."]
+            var result: [String: Any] = ["status": "dispatched", "operation": operation, "message": input["coordinateSpace"] as? String == "screenshot"
+                ? "Dispatched, not verified. Never replay it blindly. The screenshot's observation is used up: take a new screenshot or observe for the next action."
+                : "Dispatched, not verified. Never replay it blindly."]
             if let pasteResult = pasteResult { result["paste"] = pasteResult }
             if let focus = input["resolvedFocus"] { result["focusedTarget"] = focus }
             if let extraResult = extraResult { result.merge(extraResult) { current, _ in current } }
@@ -1086,6 +1102,7 @@ final class Worker {
         try feedback.begin(app: app.localizedName ?? "App", operation: "capturing", session: sessionID, pid: app.processIdentifier)
         defer { feedback.finish() }
         let windows = windowInfo(app.processIdentifier)
+        let inputRead = interventions.begin(app, owner: sessionID)
         let selected: Int
         var choice: String?
         if let requested = input["windowId"] as? Int {
@@ -1093,6 +1110,9 @@ final class Worker {
             selected = requested
         } else { (selected, choice) = try defaultWindow(app.processIdentifier, windows) }
         var result = try returnImage(CapturePrivacy.redactWindow(captures.capture(selected)), options: options)
+        // The capture is an observation of this window for one action (CaptureObservation.swift).
+        _ = interventions.finish(inputRead, owner: sessionID, acknowledge: true)
+        registerCapture(result, pid: app.processIdentifier, bundle: app.bundleIdentifier ?? "", token: inputRead.token)
         // Which window was taken, and the others to ask for by windowId (no observe needed).
         if let choice = choice, windows.count > 1 {
             result["windowChoice"] = choice

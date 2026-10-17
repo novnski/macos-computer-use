@@ -140,7 +140,7 @@ const observationId = z
   .string()
   .length(36)
   .describe(
-    "From macos_observe or the previous action's result; one action uses it up.",
+    "From macos_observe, an action result or a screenshot's captureId (x/y then in its pixels); single use.",
   );
 const elementId = z
   .string()
@@ -393,7 +393,7 @@ registerAgentDeskTools(server, invoke, outputSchema);
 
 // docs/features/tool-loop.md, sections 1 and 7.
 const actionDescription =
-  "Returns the next observationId (with elements the action brought up): act again without observing. Dispatched, not verified; never replay after an error. Steps known in advance (click a field, type, Return): one macos_batch.";
+  "Returns the next observationId (with new elements): act again without observing. Dispatched, not verified; never replay after an error. Known steps (click a field, type, Return): one macos_batch.";
 const delivery = z
   .enum(["background", "foreground"])
   .default("background")
@@ -477,7 +477,7 @@ server.registerTool(
   "macos_type_text",
   {
     title: "Type into focused app",
-    description: `${actionDescription} Insert Unicode text into the target app's focused field. Supports targeted background delivery and does not use the clipboard.`,
+    description: `${actionDescription} Insert Unicode text into the target app's focused field (a trailing newline in a one-line field presses Return). Supports targeted background delivery and does not use the clipboard.`,
     inputSchema: z.object({
       observationId,
       ...actionOptions,
@@ -638,7 +638,7 @@ server.registerTool(
   {
     title: "Capture an app window or a display",
     description:
-      "Capture one app window (app, windowId?; default the focused, else main window, otherWindows lists the rest) or one display (displayId from macos_layout) as an image (Screen Recording required). A display capture draws every app's windows except the worker's own and never-capture apps (with app rules on, only apps this session may use; apps narrows it further); everything else, including the wallpaper, is a neutral fill, and its text lists the drawn windows. Secure text fields are filled grey in every capture (redactions counts them); never-capture apps (password managers by default) are refused. Defaults fit every Claude model: 1568 px long edge, 1.15 MP, PNG; 2026 models accept maxLongEdge 2576 with maxPixels 3750000. The text block gives returned and source pixel sizes, bounds in screen points and pixelsPerPoint (screen x = bounds.x + px / pixelsPerPoint). macos_zoom reads details of this capture without capturing again.",
+      "Capture one app window (app, windowId?; default the focused, else main window, otherWindows lists the rest) or one display (displayId from macos_layout) as an image (Screen Recording required). A window capture's captureId works as observationId for one action, with x/y in this image's pixels (no conversion). A display capture draws every app's windows except the worker's own and never-capture apps (with app rules on, only apps this session may use; apps narrows it further); everything else, including the wallpaper, is a neutral fill, and its text lists the drawn windows. Secure text fields are filled grey in every capture (redactions counts them); never-capture apps (password managers by default) are refused. Defaults fit every Claude model: 1568 px long edge, 1.15 MP, PNG; 2026 models accept maxLongEdge 2576 with maxPixels 3750000. The text block gives returned and source pixel sizes, bounds in screen points and pixelsPerPoint (screen x = bounds.x + px / pixelsPerPoint). macos_zoom reads details of this capture without capturing again.",
     inputSchema: z
       .object({
         app: app.optional(),

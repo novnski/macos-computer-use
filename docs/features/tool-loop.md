@@ -2,7 +2,7 @@
 
 The MacArena run of 2026-10-17 (docs/BENCHMARK-2026-10-17.md) lost most episodes to its 15-step
 limit. Across 16 valid episodes, 62 of 248 tool calls (25 %) failed and 122 observe, screenshot
-or find calls served 79 actions. This document covers the nine fixes that followed, in the order
+or find calls served 79 actions. This document covers the fixes that followed, in the order
 they were made: what can go wrong, what the server does now and how each is checked.
 
 ## Failure modes, written before implementation
@@ -164,6 +164,41 @@ d. **A present user.** A run with `allowAutomationPrompt: true` still waits for 
 e. **The panel line outlives the prompt.** The menu-bar panel's line is refreshed every 2 s
    while a prompt shows and removed when it is gone.
 
+### 10. Clicking what a screenshot shows
+
+In the first full run's failure digests the model passed `observationId: "x"` seven times to
+click a point it saw in a screenshot, observed with `limit: 2…5` only to get an ID, and turned
+pixels into screen points by hand ("(494,345)/0.6567 → (752,525) → screen (987,647)"). A window
+screenshot is an observation of that window, so its `captureId` now authorizes one action whose
+coordinates are that image's pixels. Failure modes:
+
+a. **Mixed coordinate spaces.** Pixels apply only with a captureId; every other ID takes screen
+   points. The action returns no next observation (its coordinates would be screen points), and
+   says to capture again or observe.
+b. **Stale pixels.** The capture covers one window at its frame then: points must lie inside the
+   image, and the window must still be where it was (the usual window check). A later observation
+   of the app replaces it; the user's input after the capture refuses it.
+c. **Elements.** It has none: element, text and mark targets are refused as unknown, and
+   `macos_batch` refuses it (`invalid_batch`).
+d. **Tokens.** The screenshot's text does not grow: `captureId` was already there.
+
+### 11. Smaller fixes from the failure digests
+
+a. **Observing an app before starting it** (`app_not_running`, 8 episodes): when the name is an
+   installed app, the error says so and names `macos_start_app`.
+b. **Safari was `app_not_found` by name** on macOS 15.6.1: it lives in the App cryptex
+   (`/System/Volumes/Preboot/Cryptexes/App/System/Applications`), which is now searched;
+   bundles are deduplicated by real path, since `/Applications/Safari.app` links there on
+   newer systems.
+c. **Messages named tools the default profile does not publish**, and the model called
+   `macos_activate_app` twice ("Tool not found"). Refusals now name a published route
+   (`macos_observe includeBlockers`, `delivery: "foreground"`, background delivery,
+   `cua.getLayout()`).
+d. **A trailing newline did not submit.** `macos_type_text "example.com\n"` into Safari's
+   address field inserted the newline as text. In a one-line field (`AXTextField`,
+   `AXComboBox`), a trailing newline is now Return, posted after the text (`submitted:
+   "return"`); text areas keep it as text.
+
 ## Behavior
 
 ### Action results (native/Successor.swift, native/Effects.swift)
@@ -292,6 +327,16 @@ turn, for steps known in advance"). The skill shows a click, type, Return batch.
   Events" while the prompt shows (polled every 2 s; while a run with `allowAutomationPrompt`
   waits, once a second). `macos_feedback.automationPrompts` lists the same.
 
+### Screenshot observations (native/CaptureObservation.swift)
+
+`macos_screenshot {app}` registers its capture under `captureId`: one window, its frame at
+capture time, no elements, the user's input monitored from the capture on. An action with
+`observationId: <captureId>` reads `x`/`y`, `to_x`/`to_y` and `points` as pixels of that image
+(refused with `outside_app_window` outside it), converts them to screen points, and then runs
+every usual check. Its result has no `observationId` and its message says to capture again or
+observe. A later `macos_observe` or action on the app replaces it; display captures register
+nothing.
+
 ## Verification
 
 Build and checks on macOS 27.0.1 (this session): `bun run build` and `bun run check` pass
@@ -310,6 +355,8 @@ are run centrally by the orchestrating session; the checks added for each item:
 | 7 | `bun run check` | tool budget |
 | 8 | `bun e2e/permissions.ts` | the probe exits with `granted` or `denied`; with Screen Recording granted it says `granted` and nothing is pending |
 | 9 | `bun e2e/blockers.ts` | the protected stand-in worded like the prompt ("“macOS Computer Use Scripts” wants access to control “Blockers Fixture”"): its blocker entry names the app, a click over it and observing it fail with `automation_prompt_pending` (target, helper, the app in the message), `macos_feedback.automationPrompts` lists it, and the stand-in received no input |
+| 10 | `bun e2e/coherence.ts` | a click at the Increment button's pixel position in a half-scale screenshot, with its captureId: dispatched without a next ID, the fixture counts it; the same captureId again is stale; pixels outside the image are `outside_app_window`; a batch with a captureId is `invalid_batch` and nothing more is clicked |
+| 11 | `bun e2e/coherence.ts`, `bun e2e/batch.ts` | Safari listed once; observing it while it is not running says it is installed and names `macos_start_app` (coherence); `macos_type_text "Grace Hopper\n"` submits the field once with the text and reports `submitted: "return"` (batch, case "a trailing newline in a one-line field presses Return") |
 
 ### Not verified here
 

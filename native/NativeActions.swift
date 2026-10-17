@@ -68,7 +68,7 @@ extension Worker {
         targets["focused"] = Target(element: element, role: textAttribute(element, kAXRoleAttribute), title: textAttribute(element, kAXTitleAttribute),
                                     value: secure(element) ? "[REDACTED]" : textAttribute(element, kAXValueAttribute))
         snapshots[state.id] = Snapshot(id: state.id, pid: state.pid, bundle: state.bundle, created: state.created, targets: targets,
-                                       windows: state.windows, interventionToken: state.interventionToken, carried: state.carried)
+                                       windows: state.windows, interventionToken: state.interventionToken, carried: state.carried, image: state.image)
         output["elementId"] = "focused"
         return output
     }
@@ -119,6 +119,23 @@ extension Worker {
     /// existing route runs unchanged.
     func typeTextAction(_ input: [String: Any], _ state: Snapshot, foreground: Bool) throws -> [String: Any]? {
         let text = try string(input, "text")
+        // A trailing newline into a one-line field means Return, as on a keyboard; inserted through
+        // Accessibility it became part of the value and nothing was submitted (MacArena run, Safari's
+        // address field). The text goes first, then Return, posted to the app like the text.
+        if text.hasSuffix("\n") || text.hasSuffix("\r"), let field = focusedElement(state.pid),
+           [kAXTextFieldRole, kAXComboBoxRole].contains(textAttribute(field, kAXRoleAttribute)), !secure(field) {
+            let body = String(text.dropLast(text.hasSuffix("\r\n") ? 2 : 1))
+            var typed: [String: Any] = [:]
+            if !body.isEmpty {
+                var rest = input
+                rest["text"] = body
+                typed = try typeTextAction(rest, state, foreground: foreground) ?? [:]
+            }
+            try checkAction()
+            try sendKey(["return"], state.pid)
+            typed["submitted"] = "return"
+            return typed
+        }
         let mode = input["mode"] as? String ?? "insert"
         let route = input["textRoute"] as? String ?? "auto"
         guard ["insert", "replace"].contains(mode) else { try fail("invalid_input", "mode must be insert or replace") }

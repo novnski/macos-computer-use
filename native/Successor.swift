@@ -93,7 +93,9 @@ extension Worker {
 
     /// Whether this action should return a successor: single tools only (not batch steps, not
     /// `cua`, which observes before each action itself).
+    /// An action authorized by a screenshot (CaptureObservation.swift) returns none either: the
+    /// next action's coordinates would no longer be that image's pixels.
     func wantsSuccessor(_ input: [String: Any], reference: Snapshot?) -> Bool {
-        reference == nil && input["successor"] as? Bool != false
+        reference == nil && input["successor"] as? Bool != false && input["coordinateSpace"] as? String != "screenshot"
     }
 }

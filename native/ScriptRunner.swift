@@ -209,7 +209,7 @@ final class Run {
             return AESend(event, reply, mode, priority, clamp(timeout), nil, nil)
         case .target:
             if Run.activation.contains(name) {
-                return refuse("activation", name, "The script tried to bring \(targetName) to the front (\(name)). Computer use never takes the user's focus; use macos_activate_app under the foreground policy.")
+                return refuse("activation", name, "The script tried to bring \(targetName) to the front (\(name)). Computer use never takes the user's focus from a script; send input with delivery \"foreground\" (a foreground lease) when the user's policy allows it.")
             }
             if Run.blockedTargetClasses.contains(fourCC(eventClass)) {
                 return refuse("standard_additions", name, "The script sent a Standard Additions command (\(name)) through \(targetName). Only \(targetName)'s own scripting commands are allowed.")

@@ -90,6 +90,11 @@ their IDs. Elements you saw earlier stay usable through it; one that moved since
    `unknown` or the outcome matters, observe again (or wait for the expected change) and confirm
    before telling the user it worked.
 
+To click what a screenshot shows, pass the window screenshot's `captureId` as `observationId`
+with `x`/`y` in that image's pixels (no conversion to screen points); it works for one action,
+then capture again or observe. A trailing newline in `macos_type_text` presses Return in a
+one-line field.
+
 Input goes to the app in the background by default. `delivery: "foreground"` (or
 `foreground: "lease"`) brings the app to the front for one action and gives the user's app back
 afterwards, when the user's foreground policy allows it; under `never` it is refused with
