@@ -81,6 +81,7 @@ extension Worker {
     /// observation an action uses. A clipboard request acts on the system clipboard, not on the
     /// browser that sent it, so its row names the browser without making it a focus-guard target.
     func feedbackTarget(_ method: String, _ input: [String: Any]) -> (name: String, pid: pid_t?) {
+        if method == "shortcut_run", let label = input["activityLabel"] as? String { return (label, nil) }
         if method == "clipboard" {
             let browser = (input["requester"] as? Int).flatMap { $0 > 0 ? runningApplication(pid_t($0))?.localizedName : nil }
             return (browser.map { "Clipboard for \($0)" } ?? "Clipboard", nil)

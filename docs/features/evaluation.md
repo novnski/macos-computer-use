@@ -589,3 +589,53 @@ No-go conditions: a NO-GO line in preflight, two macOS guests already running (s
 yourself; the runner never does), a base built from another commit (prepare it again), or
 spend approaching the approved cap. UTM shows a window for each running VM, so run it when
 windows appearing on this Mac are acceptable.
+
+## Performance gate (`bun e2e/bench.ts --gate <baseline result.json>`)
+
+Speed is a merge requirement: nothing merges into main that is slower than the
+`main-7f4529b` baseline. The gate compares a fresh bench run (or `--candidate <result.json>`)
+with a baseline result and exits non-zero on any breach.
+
+| Check | Budget |
+| --- | --- |
+| Actions (click, type, press_key, scroll, set_value) | p50 ≤ baseline + 10 ms and p95 ≤ baseline + 25 ms; the scenario must pass |
+| Observe and screenshot (`observe.default`, `observe.limit10`, `observe.screenshot`, `screenshot`) | p50 no slower (5 % noise allowance, `--gate-noise`); model-visible tokens ≤ baseline for each client profile |
+| `tools/list` in the default profile | ≤ 45,000 bytes |
+| 10-step task (single tools and one `js` cell) | every run passes; median wall time no worse (same noise allowance); tokens per client profile ≤ baseline |
+
+### Failure modes, written before implementation
+
+1. **Load flakes.** Timings come from medians and p95 over the run's repetitions (use
+   `--repeat 20` for a gate run); the 5 % allowance applies only to the "no slower" checks,
+   never to the fixed +10/+25 ms action budgets. Both runs' load averages are printed.
+2. **Missing measurements.** A check whose scenario is missing, blocked or failing in the
+   candidate fails (the gate cannot prove it is not slower); a check the baseline cannot
+   support is reported `n/a`, never as a pass.
+3. **Baselines without client profiles.** Results older than the per-client profiles are
+   gated through the same derivation for both sides: Claude Code = text + image tokens,
+   Codex = `structuredContent` tokens when present (else the content view). The Executor
+   profile needs the whole raw result, so it is `n/a` against such a baseline.
+4. **p95 from few samples.** p95 is taken from measured samples (nearest rank); with 10
+   repetitions it is the maximum, so a gate run should use at least 20.
+5. **Mismatched runs.** The table prints both commits, worker builds and repetition counts;
+   a candidate with fewer than 10 measured repetitions is flagged in the header.
+
+### Gate run on the trunk (integration/build-out 90bd2f9)
+
+`artifacts/bench-trunk-90bd2f9-2026-10-16T23-17-48-309Z/gate.md` (20 repetitions, load 4.9–6.8,
+lower than the baseline's 7.5–11.8): **FAIL, 23 breaches.**
+
+| Area | Baseline → trunk (p50) | Budget | Likely cause |
+| --- | --- | --- | --- |
+| click / type / press_key / scroll / set_value | 302 → 499, 164 → 343, 161 → 339, 521 → 702, 123 → 316 ms (p95 +180–286 ms) | +10 ms p50, +25 ms p95 | a constant ~180–195 ms per action: the effect report's settle wait and before/after reads |
+| observe default / limit 10 / with screenshot | 41 → 59, 38 → 51, 224 → 240 ms | no slower | compact formatting and the untrusted-data notice |
+| screenshot | 103 → 131 ms | no slower | downscaling before encoding |
+| Codex tokens (observe, observe+screenshot, 10-step task) | +13 %, +13 %, +19 % | ≤ baseline | larger `structuredContent` (notice and new fields) |
+| `tools/list`, default profile (`full`) | 58,456 → 151,156 bytes (30 → 40 tools) | ≤ 45,000 | new tools; `macos_batch` alone is 29 KB. The baseline itself is over this budget |
+| 10-step task wall | 2,128 → 3,189 ms (single tools), 2,343 → 3,249 ms (`js` cell) | no worse | the per-action cost × 5 |
+| `js` cell reply | 1 → 70 tokens | ≤ baseline | the untrusted-data notice on every cell |
+
+Passing: Claude Code tokens for observe (−69 %), observe with screenshot (−54 %), screenshot
+(−32 %) and the single-tools task (−61 %); Codex screenshot tokens (−32 %); every task run
+passed (20/20 each, scroll fixed). Executor checks are `n/a` against this baseline (it predates
+the profiles). `read_text` had one `observation_changed` failure in 20 (not a gated check).

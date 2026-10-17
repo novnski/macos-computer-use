@@ -11,13 +11,23 @@ final class CaptureResult: @unchecked Sendable {
 
 /// One window capture at full pixel density. Callers encode (and scale) only what they return.
 struct CapturedFrame {
-    let image: CGImage
+    var image: CGImage
     let windowId: Int
     let pid: pid_t
     let bounds: CGRect
     let pixelWidth: Int
     let pixelHeight: Int
     let capturedAt: Date
+    /// Secure-field frames filled in `image`, in screen points, and how they were found
+    /// (CapturePrivacy.swift).
+    var redactedRegions: [CGRect] = []
+    var redaction: [String: Any]? = nil
+    /// Set for a whole-display capture (DisplayCapture.swift); `windowId` is then 0.
+    var displayId: Int? = nil
+    /// Apps whose windows a display capture drew; zoom re-checks them against the never-capture list.
+    var pids: [pid_t] = []
+    /// Extra metadata returned with the image (the drawn windows of a display capture).
+    var extra: [String: Any] = [:]
 }
 
 final class ImageResult: @unchecked Sendable {

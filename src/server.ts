@@ -9,6 +9,7 @@ import { registerBlockersTool } from "./blockers.js";
 import { endBrowserTask } from "./browser.js";
 import { installConsent, registerConsentTool } from "./consent.js";
 import { leaseInput, registerLeaseVideoTools } from "./lease-video.js";
+import { markIdSchema, marksOptionsSchema } from "./marks.js";
 import { NativeError } from "./native.js";
 import {
   dragArgs,
@@ -33,8 +34,10 @@ import {
   trackToolProfile,
   withoutImageOptions,
 } from "./perception.js";
+import { currentProgress, installProgress } from "./progress.js";
 import { CuaRepl } from "./repl.js";
 import { trackResultShape } from "./result-shape.js";
+import { registerStructuredActionTools } from "./structured-actions.js";
 import { registerSystemUITools } from "./system-ui.js";
 import { registerTeachTool } from "./teach.js";
 import { registerTopologyTools } from "./topology-tools.js";
@@ -53,6 +56,22 @@ const applyToolProfile = trackToolProfile(server);
 // Installed last, so its wrapper is outermost at registration and runs inside the shaping:
 // consent context and data labels apply to the raw result before it is shaped per client.
 installConsent(server, worker, runtime);
+// Progress for calls whose client passed a token (docs/features/protocol.md); the worker's step
+// lines reach the reporter of the call that made the request.
+installProgress(server);
+worker.progressSink = () => {
+  const progress = currentProgress();
+  if (!progress) return undefined;
+  return (value) => {
+    if (typeof value.done === "number" && typeof value.total === "number")
+      progress.steps(
+        value.done,
+        value.total,
+        typeof value.kind === "string" ? value.kind : undefined,
+      );
+    else if (typeof value.phase === "string") progress.waiting(value.phase);
+  };
+};
 worker.clientInfo = () => server.server.getClientVersion();
 const outputSchema = z.object({
   ok: z.boolean(),
@@ -123,6 +142,13 @@ const mutation = {
   idempotentHint: false,
   openWorldHint: true,
 };
+/** Changes only what the user sees (focus, selection, scroll position, pointer); repeatable. */
+const localChange = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+};
 
 server.registerTool(
   "js",
@@ -147,7 +173,13 @@ server.registerTool(
     description:
       "Reset the persistent JavaScript runtime. Bindings are discarded. Apps and tabs remain open. The next js call initializes the cua API again.",
     inputSchema: z.object({}),
-    annotations: { ...mutation, destructiveHint: false, openWorldHint: false },
+    // Resetting twice leaves the same fresh runtime (docs/features/protocol.md, item 15).
+    annotations: {
+      ...mutation,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
   },
   async () => {
     return runtime.reset();
@@ -222,7 +254,7 @@ server.registerTool(
   {
     title: "Observe app accessibility",
     description:
-      "Read an app's accessibility tree (element ids, roles, titles, values, actions, screen-point bounds) and window IDs. Returns an observationId for one action within 60 s; observe again after every action. format text (default) is one line per element, json the fields; structuredContent always has the full JSON. filter interactive keeps actionable elements. includeScreenshot adds a validated window image (image sets its size); text 'ocr' adds OCR lines whose ids macos_click takes as textId; includeBlockers adds macos_blockers' report. Secure values are redacted.",
+      "Read an app's accessibility tree (element ids, roles, titles, values, actions, screen-point bounds) and window IDs. Returns an observationId for one action within 60 s; observe again after every action. format text (default) is one line per element, json the fields; structuredContent always has the full JSON. filter interactive keeps actionable elements. includeScreenshot adds a validated window image (image sets its size); text 'ocr' adds OCR lines whose ids macos_click takes as textId; marks adds a numbered set-of-marks image and list for apps with little accessibility (axQuality says when: rich, sparse or empty, with a route); includeBlockers adds macos_blockers' report. distractions lists windows that appeared after your last action or imitate system dialogs. Secure values are redacted.",
     inputSchema: z.object({
       app,
       limit: z.number().int().min(1).max(2000).default(500),
@@ -241,25 +273,31 @@ server.registerTool(
       windowId: z.number().int().positive().optional(),
       text: z.enum(["none", "ocr"]).default("none"),
       ocr: textOptionsSchema.optional(),
+      marks: marksOptionsSchema.optional(),
     }),
     outputSchema,
     annotations: readOnly,
   },
   async (args) => {
-    const { text, ocr, format, filter, ...observe } = args;
+    const { text, ocr, format, filter, marks, ...observe } = args;
+    const withMarks = marks !== undefined && marks !== false;
     const result = await invoke(
-      text === "ocr"
-        ? "read_text"
-        : args.includeScreenshot
-          ? "observe_with_screenshot"
-          : "observe",
-      text === "ocr"
-        ? {
-            ...observe,
-            ...textOptionsSchema.parse(ocr ?? {}),
-            includeObservation: true,
-          }
-        : observe,
+      withMarks
+        ? "observe_with_screenshot"
+        : text === "ocr"
+          ? "read_text"
+          : args.includeScreenshot
+            ? "observe_with_screenshot"
+            : "observe",
+      withMarks
+        ? { ...observe, marks }
+        : text === "ocr"
+          ? {
+              ...observe,
+              ...textOptionsSchema.parse(ocr ?? {}),
+              includeObservation: true,
+            }
+          : observe,
     );
     return presentObservation(result, { format, filter });
   },
@@ -279,6 +317,7 @@ registerBlockersTool(server, invoke, {
   annotations: readOnly,
 });
 registerWaitTool(server, worker);
+registerStructuredActionTools(server, worker, outputSchema);
 
 for (const [name, method, description] of [
   [
@@ -307,7 +346,8 @@ for (const [name, method, description] of [
             })
           : z.object({ app, ...summaryInput }),
       outputSchema,
-      annotations: mutation,
+      // Launching or raising an app adds nothing it cannot undo, and repeating it changes nothing.
+      annotations: localChange,
     },
     (args) => invoke(method, args),
   );
@@ -335,7 +375,7 @@ server.registerTool(
   "macos_click",
   {
     title: "Click observed control",
-    description: `Click an element (AXPress), recognized text (textId) or screen-point x/y. ${actionDescription}`,
+    description: `Click an element (AXPress), recognized text (textId), a mark (markId) or screen-point x/y. ${actionDescription}`,
     inputSchema: z
       .object({
         observationId,
@@ -349,6 +389,7 @@ server.registerTool(
           .max(64)
           .optional()
           .describe(textIdDescription),
+        markId: markIdSchema.optional(),
         x: z.number().finite().optional(),
         y: z.number().finite().optional(),
         button: z.enum(["left", "right", "middle"]).default("left"),
@@ -365,8 +406,9 @@ server.registerTool(
           v.target !== undefined ||
           v.elementId !== undefined ||
           v.textId !== undefined ||
+          v.markId !== undefined ||
           (v.x !== undefined && v.y !== undefined),
-        "Supply elementId, textId, x and y, or target focused",
+        "Supply elementId, textId, markId, x and y, or target focused",
       ),
     outputSchema,
     annotations: mutation,
@@ -387,7 +429,8 @@ server.registerTool(
       ...summaryInput,
     }),
     outputSchema,
-    annotations: mutation,
+    // The same value set twice is the same state.
+    annotations: { ...mutation, idempotentHint: true },
   },
   (args) => invoke("act", { ...args, operation: "set_value" }),
 );
@@ -469,7 +512,7 @@ server.registerTool(
       ...summaryInput,
     }),
     outputSchema,
-    annotations: mutation,
+    annotations: localChange,
   },
   (args) => invoke("act", { ...args, operation: "select_text" }),
 );
@@ -498,7 +541,8 @@ server.registerTool(
         "Supply elementId or x and y",
       ),
     outputSchema,
-    annotations: mutation,
+    // Scrolling moves a view; it changes no content, but each call scrolls further.
+    annotations: { ...localChange, idempotentHint: false },
   },
   (args) => invoke("act", { ...args, operation: "scroll" }),
 );
@@ -554,14 +598,37 @@ registerNativeActionTools(server, {
 server.registerTool(
   "macos_screenshot",
   {
-    title: "Capture one app window",
+    title: "Capture an app window or a display",
     description:
-      "Capture one app window as an image (Screen Recording required). Defaults fit every Claude model: 1568 px long edge, 1.15 MP, PNG; 2026 models accept maxLongEdge 2576 with maxPixels 3750000. The text block gives windowId, returned and source pixel sizes, bounds in screen points and pixelsPerPoint (screen x = bounds.x + px / pixelsPerPoint). macos_zoom reads details of this capture without capturing again.",
-    inputSchema: z.object({
-      app,
-      windowId: z.number().int().positive().optional(),
-      ...imageFields,
-    }),
+      "Capture one app window (app, windowId?) or one display (displayId from macos_layout) as an image (Screen Recording required). A display capture draws every app's windows except the worker's own and never-capture apps (with app rules on, only apps this session may use; apps narrows it further); everything else, including the wallpaper, is a neutral fill, and its text lists the drawn windows. Secure text fields are filled grey in every capture (redactions counts them); never-capture apps (password managers by default) are refused. Defaults fit every Claude model: 1568 px long edge, 1.15 MP, PNG; 2026 models accept maxLongEdge 2576 with maxPixels 3750000. The text block gives returned and source pixel sizes, bounds in screen points and pixelsPerPoint (screen x = bounds.x + px / pixelsPerPoint). macos_zoom reads details of this capture without capturing again.",
+    inputSchema: z
+      .object({
+        app: app.optional(),
+        windowId: z.number().int().positive().optional(),
+        displayId: z
+          .number()
+          .int()
+          .positive()
+          .optional()
+          .describe("A display from macos_layout instead of app."),
+        apps: z
+          .array(z.string().min(1).max(1024))
+          .min(1)
+          .max(50)
+          .optional()
+          .describe(
+            "With displayId: draw only these apps' windows (bundle ID, name or PID). Never adds a window.",
+          ),
+        ...imageFields,
+      })
+      .refine(
+        (v) => (v.app === undefined) !== (v.displayId === undefined),
+        "Supply exactly one of app or displayId",
+      )
+      .refine(
+        (v) => v.apps === undefined || v.displayId !== undefined,
+        "apps narrows a display capture; pass displayId",
+      ),
     annotations: readOnly,
   },
   async (args) => {

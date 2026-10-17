@@ -76,7 +76,12 @@ export function registerAxActionTools(
           "position needs vertical and/or horizontal; page needs direction",
         ),
       outputSchema,
-      annotations: mutation,
+      // Scrolls a view without changing content; page mode moves further on each call.
+      annotations: {
+        ...mutation,
+        destructiveHint: false,
+        openWorldHint: false,
+      },
     },
     ({ elementId: target, ...args }) =>
       invoke("act", {

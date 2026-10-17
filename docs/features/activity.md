@@ -11,9 +11,12 @@ Recommendations 9 and 10, the presence items of section 4 and keep-awake from se
 - Each session draws its own agent cursor, with its own color and a label naming the client.
   Several cursors can be on screen at once, and each idles with a "thinking" motion between
   actions.
-- A one-time notice per task names the client, the app and how to stop it. A completion notice
-  follows at the end. Both appear in the worker's own non-activating HUD panel.
+- Optional, off by default: a one-time notice per task names the client, the app and how to stop
+  it, and a completion notice follows at the end. Both appear in the worker's own
+  non-activating HUD panel. The user decided the menu-bar icon already shows activity.
 - While a task is active, the worker holds a power assertion that prevents idle system sleep.
+- None of this delays an action: the action thread only reads a few values and enqueues work
+  that runs after the reply (see "Action-path cost").
 
 ## Failure modes, written before implementation
 
@@ -146,6 +149,28 @@ Recommendations 9 and 10, the presence items of section 4 and keep-awake from se
     ("macOS Computer Use: computer-use task active") and never names apps or summaries.
 43. **Creation failure.** It is reported in `macos_feedback.keepAwake.error`, and actions proceed.
 
+### Action-path cost (added 2026-10-17, after the user's decision)
+
+44. **Milliseconds on every action.** Activity features must not delay input or the reply.
+    - On the action thread: one draft of raw values for the timeline, one cached boolean check
+      for notices, a few comparisons for keep-awake, and an enqueued cursor update.
+    - After the reply, on a background queue: app naming, timestamp formatting, summary
+      cleaning, file writes (batched within about 50 ms) and pruning.
+45. **Notices cost nothing when off.** There is no panel, no timer and no per-task bookkeeping;
+    `began` returns after reading the cached setting.
+46. **Cursor animation blocking input.** Before this change, the glide (12 steps of 8 ms) and the
+    80 ms click flash ran synchronously before input was sent. Both now run after the reply, so
+    the cursor reaches the target just after the action. The thinking motion is a Core Animation
+    layer animation drawn by the render server. Coverage and idle checks run on a background
+    timer that exists only while a cursor is shown and reaches the main thread only on a change.
+47. **Settings reads.** Settings are cached and checked against the file at most once a second, so
+    a changed setting applies within a second.
+48. **Lost writes.** A crash can lose the last unflushed batch (at most about 50 ms of entries).
+    Earlier entries are already on disk.
+49. **Measuring.** `--activity-off` (`MACOS_COMPUTER_USE_ACTIVITY=off`, private transports only)
+    turns off the timeline, notices, keep-awake and cursor extras, so `e2e/bench.ts` can compare
+    the same build with the features on and off.
+
 ## Behavior
 
 ### Summaries
@@ -153,12 +178,18 @@ Recommendations 9 and 10, the presence items of section 4 and keep-awake from se
 `src/activity.ts` defines `summaryInput`, one schema fragment spread into every mutating tool:
 `macos_click`, `macos_set_value`, `macos_type_text`, `macos_press_key`, `macos_secondary_action`,
 `macos_select_text`, `macos_scroll`, `macos_drag`, `macos_scroll_to`, `macos_menu`,
-`macos_start_app`, `macos_activate_app`, `macos_window`, `macos_menu_extras`, `macos_record` and
-`macos_agent_desk`. Branches that add tools spread the same fragment. In `cua`, every app action
-takes `{summary}` in its options: `click`, `drag`, `scroll`, `typeText`, `pressKey`, `paste` and
-`selectText`, plus a new last options argument for `setValue`, `performSecondaryAction`,
-`invokeMenu`, `scrollPage` and `activate`. Window methods take it in their `{windowId}` target, and
-`record` takes it in its options.
+`macos_start_app`, `macos_activate_app`, `macos_window`, `macos_menu_extras`, `macos_record`,
+`macos_agent_desk`, `macos_move`, `macos_context_menu`, `macos_quit_app` and `macos_batch`. Branches
+that add tools spread the same fragment. In `cua`, every app action takes `{summary}` in its
+options: `click`, `drag`, `scroll`, `typeText`, `pressKey`, `paste`, `selectText`, `hover`,
+`contextMenu` and `quit`, plus a new last options argument for `setValue`,
+`performSecondaryAction`, `invokeMenu`, `scrollPage` and `activate`. Window methods take it in
+their `{windowId}` target, and `record` takes it in its options.
+
+A batch has one summary for the whole batch, not one per step. The user sees a batch as one
+action ("Fills in the sign-up form"), and the timeline records one entry per request. The entry
+adds `steps` and `stepsCompleted`. A stopped batch is recorded as `error` with its stop code, even
+though the worker returns it as a result rather than a thrown failure.
 
 ### Timeline store
 
@@ -170,7 +201,7 @@ takes `{summary}` in its options: `click`, `drag`, `scroll`, `typeText`, `pressK
   `e2e/test-worker.ts` sets it for every suite.
 - Entry fields: `id`, `time`, `t` (epoch ms), `session`, `client`, `app`, `bundleId`, `pid`,
   `method`, `operation`, `summary`, `outcome` (`ok` or `error`), `error` (code), `effect` (kind),
-  `durationMs` and `thumbnail`. Nothing else is written.
+  `durationMs`, `thumbnail`, and for a batch `steps` and `stepsCompleted`. Nothing else is written.
 - The worker records in `ActivityRecorder.run`, which wraps `worker.handle` in
   `WorkerMain.response`. The same layer answers `activity` (`list` and `status`) and
   `keep_awake`, so the method switch in `Worker.dispatch` is unchanged.
@@ -180,6 +211,9 @@ takes `{summary}` in its options: `click`, `drag`, `scroll`, `typeText`, `pressK
 
 The menu-bar item has **Activity Timeline…** and an **Activity Options** submenu:
 
+- **Show a Notice When a Task Starts** (off by default). The notice position is in
+  `settings.json` under `notices.position`: `top-center`, `top-right`, `bottom-center` or
+  `bottom-right`. The design session puts both in Settings.
 - **Save Window Thumbnails** (off by default). Turning it off deletes the saved thumbnails.
 - **Let Agents Keep the Display On** (off by default).
 
@@ -197,23 +231,27 @@ showing a save panel.
 - **Color.** The first session's color is derived from a system wallpaper, or else it is the
   accent color. Later sessions take palette colors, and each live cursor holds a distinct color.
 - **Label.** A pill shows the client name, truncated to 24 characters.
-- **Movement.** The cursor follows an eased path with a slight arc over 12 steps. Under Reduce
-  Motion it takes one step.
-- **Thinking.** Between actions, a breathing ring and a 1.5 pt bob (a static ring under Reduce
-  Motion).
-- **Coverage.** A 30 Hz timer runs only while a cursor is shown. It checks coverage every 0.25 s
-  and re-orders the cursor above its target when the user raised the target. After 30 s without
-  an action, the cursor hides.
+- **Movement.** After the action's reply, a shown cursor glides to the new point in 0.14 s
+  (`lastMove: "glide"`). A cursor that was hidden, or any cursor under Reduce Motion, jumps
+  (`"jump"`). The click flash also runs after the reply.
+- **Thinking.** Between actions, a breathing ring and a 1.5 pt bob, run as a layer animation by
+  the render server (a static ring under Reduce Motion). The animation is removed whenever the
+  cursor hides.
+- **Coverage.** A background timer runs every 0.5 s, only while a cursor is shown. It checks
+  coverage and whether the user raised the target above the cursor (then the cursor is ordered
+  back), and it hides a cursor idle for 30 s. It reaches the main thread only when something
+  changed.
 - **State.** `macos_feedback.cursorVisible` and `cursorWindowId` now describe the calling
   session's cursor. `cursors` lists every cursor: session, label, color, panel window ID, target
-  window, visible, alpha, covered, motion, last move steps.
+  window, visible, alpha, covered, motion, last move and whether the monitor runs.
 
 ### Presence
 
-`native/Presence.swift` runs the presence notices:
+`native/Presence.swift` runs the presence notices. They are off unless the user turns them on;
+off, `macos_feedback.presence.enabled` is false and nothing is created.
 
-- **Start notice.** "<client> is using <app> · Stop all computer use in the menu bar", shown for 4 s at the top
-  center of the display with the pointer.
+- **Start notice.** "<client> is using <app> · Stop all computer use in the menu bar", shown for 4 s at the
+  chosen position on the display with the pointer.
 - **Finish notice.** "<client> finished using <apps>", shown for 2.5 s.
 - **Stop hint.** `Presence.stopShortcut` is the hook for the abort-hotkey branch. After both
   branches merge, set it to return `AbortHotkey.shared.symbol` while the hotkey is registered, and
@@ -226,6 +264,8 @@ showing a save panel.
 `KeepAwake` holds `PreventUserIdleSystemSleep` named "macOS Computer Use: computer-use task
 active" while any task is active and computer use is not paused.
 
+- It is taken once per task: between task changes, `update` costs a few comparisons and never
+  reads settings.
 - The assertion is released when the last task ends, on Stop or Pause, and after 15 minutes
   without a request or an active wait. The idle limit is
   `MACOS_COMPUTER_USE_E2E_KEEP_AWAKE_IDLE_S` in E2E.
@@ -253,8 +293,9 @@ It checks:
 - **Schemas.** `macos_activity` is read-only, and every mutating tool has `summary`.
 - **Two sessions, two cursors.** Both are visible. Each panel is the worker's window, in front of
   its own fixture window in the window list. Colors differ, and the labels name the clients. The
-  thinking state shows between actions, and the path is animated.
-- **Presence.** Each session gets one start notice with the exact text. The notices are
+  thinking state shows between actions, and a shown cursor glides to its next target after the
+  action.
+- **Presence (opted in).** Each session gets one start notice with the exact text. The notices are
   non-activating, click-through and on screen. There is no repeat within a task. The notices
   close on their own and leave the window list. A completion notice follows `turn_ended`, and a
   new task notifies again.
@@ -288,8 +329,10 @@ It checks:
   The frontmost app is unchanged, and agents have no clear operation.
 - **Retention.** With `maxEntries` 20, 25 actions leave at most 22 lines on disk, and reads return
   steps 5 to 24.
-- **Reduce Motion.** The cursor jumps (one step) and shows the static thinking ring, and the
-  notice still appears.
+- **Reduce Motion.** The cursor jumps and shows the static thinking ring.
+- **Notices off by default.** A worker with default settings shows no notice and keeps no
+  presence state. The main phase opts in through `settings.json`, which is the file the menu
+  toggle writes.
 - **Linked store.** A symbolic link at the store path is refused and reported, while the action
   still succeeds and nothing is written through the link.
 - **Focus.** No test app takes the foreground.

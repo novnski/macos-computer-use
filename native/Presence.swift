@@ -1,10 +1,11 @@
 import AppKit
 import IOKit.pwr_mgt
 
-/// Presence notices and keep-awake (docs/features/activity.md): a one-time notice per task and app
-/// ("<client> is using <app> · <stop> to stop"), a short completion notice, both in the worker's own
-/// non-activating, click-through HUD panel (never Notification Center, which would ask for
-/// notification permission), and a power assertion held only while a task is active.
+/// Presence notices and keep-awake (docs/features/activity.md). Notices are opt-in (settings:
+/// notices.enabled and notices.position): a one-time notice per task and app ("<client> is using
+/// <app> · <stop> to stop") and a short completion notice in the worker's own non-activating,
+/// click-through HUD panel, never Notification Center. Off, they cost one cached boolean check:
+/// no panel, no timer, no bookkeeping. The power assertion is held only while a task is active.
 
 final class NoticePanel: NSPanel {
     override var canBecomeKey: Bool { false }
@@ -39,9 +40,11 @@ final class Presence {
 
     private var reduceMotion: Bool { ActivityLaunch.reduceMotionOverride || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
+    /// Off unless the user turned notices on (and never in the measurement mode).
+    static var enabled: Bool { !ActivityLaunch.activityOff && ActivityStore.shared.settings.notices }
     /// A frame began for an app: the first one per task and app shows the notice.
     func began(session: String, key: String, name: String, pid: pid_t?) {
-        guard pid != nil else { return }
+        guard pid != nil, Presence.enabled else { return }
         var apps = announced[session] ?? []
         guard !apps.contains(where: { $0.key == key }) else { return }
         apps.append((key, name))
@@ -101,15 +104,18 @@ final class Presence {
                                      stack.topAnchor.constraint(equalTo: background.topAnchor), stack.bottomAnchor.constraint(equalTo: background.bottomAnchor)])
         panel.contentView = background
         let width = min(560, ceil(stack.fittingSize.width))
-        // The display the user is looking at (the pointer's), just below the menu bar.
+        // The display the user is looking at (the pointer's), at the position the user chose.
         let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main ?? NSScreen.screens.first
         let area = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
         let id = nextId
         nextId += 1
         // At most three stacked notices; the oldest goes first.
         while visible.count >= 3, let oldest = visible.first { dismiss(oldest.id, animated: false) }
-        let y = area.maxY - 10 - 34 - CGFloat(visible.count) * 40
-        panel.setFrame(NSRect(x: area.midX - width / 2, y: y, width: width, height: 34), display: true)
+        let position = ActivityStore.shared.settings.noticePosition
+        let offset = CGFloat(visible.count) * 40
+        let y = position.hasPrefix("bottom") ? area.minY + 10 + offset : area.maxY - 10 - 34 - offset
+        let x = position.hasSuffix("right") ? area.maxX - 12 - width : area.midX - width / 2
+        panel.setFrame(NSRect(x: x, y: y, width: width, height: 34), display: true)
         panel.alphaValue = reduceMotion ? 1 : 0
         panel.orderFrontRegardless()
         if !reduceMotion { NSAnimationContext.runAnimationGroup { $0.duration = 0.2; panel.animator().alphaValue = 1 } }
@@ -139,7 +145,8 @@ final class Presence {
         return row
     }
     func state() -> [String: Any] {
-        ["stopHint": Presence.stopHint, "visible": visible.map { json($0, visible: $0.panel.isVisible) }, "recent": recent,
+        ["enabled": Presence.enabled, "position": ActivityStore.shared.settings.noticePosition,
+         "stopHint": Presence.stopHint, "visible": visible.map { json($0, visible: $0.panel.isVisible) }, "recent": recent,
          "announced": announced.mapValues { $0.map(\.name) }, "reduceMotion": reduceMotion, "channel": "worker HUD panel (no Notification Center)"]
     }
 }
@@ -163,14 +170,21 @@ final class KeepAwake {
     private var idleTimer: Timer?
     let idleLimit: TimeInterval = ActivityLaunch.keepAwakeIdleOverride ?? 15 * 60
 
-    /// Called on every feedback change: tasks active and not paused.
+    /// Called on every feedback change: tasks active and not paused. The assertion is taken once
+    /// per task; between changes this costs a few comparisons.
     func update(active: Bool, inFlight: Bool) {
-        if inFlight { lastActivity = Date(); idleReleased = false }
-        self.active = active
+        guard !ActivityLaunch.activityOff else { return }
+        if inFlight { lastActivity = Date() }
+        let wasWanted = wanted
+        if inFlight { idleReleased = false }
         if !active { displaySessions.removeAll() }
-        apply()
+        let changed = self.active != active || wasWanted != (active && !idleReleased)
+        self.active = active
+        if changed { apply() }
     }
     func sessionEnded(_ session: String) { displaySessions.remove(session); apply() }
+    /// The user changed the display policy from the menu.
+    func policyChanged() { apply() }
     private var wanted: Bool { active && !idleReleased }
     private func apply() {
         if wanted, system == IOPMAssertionID(kIOPMNullAssertionID) {
@@ -182,6 +196,7 @@ final class KeepAwake {
             system = IOPMAssertionID(kIOPMNullAssertionID)
             since = nil
         }
+        // The settings are read only when a caller asked for the display.
         let wantsDisplay = wanted && !displaySessions.isEmpty && ActivityStore.shared.settings.displayAwakeAllowed
         if wantsDisplay, display == IOPMAssertionID(kIOPMNullAssertionID) {
             var id = IOPMAssertionID(kIOPMNullAssertionID)

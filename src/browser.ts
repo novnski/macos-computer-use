@@ -23,6 +23,7 @@ import {
   closeIsolatedBrowsers,
   launchIsolatedBrowser,
 } from "./browser-isolated.js";
+import { passwordMask } from "./browser-privacy.js";
 import { type RecordedAction, TabRecording } from "./browser-recording.js";
 import { rankElements, TabRefs } from "./browser-snapshot.js";
 import { capabilities, TabSurfaces } from "./browser-surfaces.js";
@@ -754,7 +755,7 @@ class BrowserTab {
       await toggle(true);
       let data: Buffer;
       try {
-        data = await page.screenshot({ type: "png" });
+        data = await page.screenshot({ type: "png", ...passwordMask(page) });
       } finally {
         await toggle(false);
       }
@@ -1437,7 +1438,13 @@ class BrowserTab {
       return this.getScreenshot({ emit: false });
     return this.guard(
       async ({ page }) =>
-        new Uint8Array(await page.screenshot({ type: "png", ...options })),
+        new Uint8Array(
+          await page.screenshot({
+            type: "png",
+            ...options,
+            ...passwordMask(page),
+          }),
+        ),
     );
   }
   goto(url: string) {

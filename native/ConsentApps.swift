@@ -203,6 +203,12 @@ final class ConsentApps: NSObject, NSWindowDelegate {
         dangerous.identifier = NSUserInterfaceItemIdentifier(target.key)
         dangerous.setAccessibilityIdentifier("consent-dangerous-\(target.key)")
         dangerous.controlSize = .small
+        // Never capture: no screenshot, OCR, recording or thumbnail of this app (capture-privacy.md, item 25).
+        let neverCapture = NSButton(checkboxWithTitle: "Never capture", target: self, action: #selector(toggleNeverCapture(_:)))
+        neverCapture.state = CapturePrivacy.exclusion(target) != nil ? .on : .off
+        neverCapture.identifier = NSUserInterfaceItemIdentifier(target.key)
+        neverCapture.setAccessibilityIdentifier("consent-never-capture-\(target.key)")
+        neverCapture.controlSize = .small
         let reset = NSButton(title: "Reset", target: self, action: #selector(reset(_:)))
         reset.bezelStyle = .rounded
         reset.controlSize = .small
@@ -211,7 +217,7 @@ final class ConsentApps: NSObject, NSWindowDelegate {
         reset.isEnabled = policy.userChanged
         let controls = NSStackView(views: [decision, tier])
         controls.spacing = 6
-        let side = NSStackView(views: [controls, NSStackView(views: [dangerous, reset])])
+        let side = NSStackView(views: [controls, NSStackView(views: [neverCapture, dangerous, reset])])
         side.orientation = .vertical
         side.alignment = .trailing
         side.spacing = 4
@@ -251,6 +257,15 @@ final class ConsentApps: NSObject, NSWindowDelegate {
         let current = policy(key)
         Consent.shared.setApp(key, name: current.target.name, path: current.target.url?.path) { row in
             row["dangerousInput"] = sender.state == .on ? true : nil
+        }
+    }
+    @objc private func toggleNeverCapture(_ sender: NSButton) {
+        guard let key = key(sender) else { return }
+        let current = policy(key)
+        let byDefault = [ConsentCategory.passwordManager, .keychain].contains(current.category)
+        Consent.shared.setApp(key, name: current.target.name, path: current.target.url?.path) { row in
+            let wanted = sender.state == .on
+            row["neverCapture"] = wanted == byDefault ? nil : wanted
         }
     }
     @objc private func reset(_ sender: NSButton) {
