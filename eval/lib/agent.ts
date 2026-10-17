@@ -416,11 +416,13 @@ export async function runEpisode(options: {
           content = result.content as typeof content;
           isError = Boolean(result.isError);
         } catch (callError) {
-          // Never replayed: the model decides after observing again.
+          // Never replayed: the model decides after observing again. An unknown tool did nothing.
           content = [
             {
               type: "text",
-              text: `Tool call failed or timed out; its effect is unknown. Observe before deciding: ${String(callError)}`,
+              text: /Tool \S+ not found/.test(String(callError))
+                ? `${String(callError)}. Nothing was done; use one of the listed tools.`
+                : `Tool call failed or timed out; its effect is unknown. Observe before deciding: ${String(callError)}`,
             },
           ];
           isError = true;

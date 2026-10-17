@@ -130,6 +130,22 @@ Each entry says where it was seen, what happened and its status. Product bugs co
     built from a copy with a new MAC); status: open in the runner (clones should get a fresh MAC,
     which needs a UTM AppleScript call since its container is not writable).
 
+### Found in the macOSWorld run
+
+26. **The core profile points to a tool it hides.** The click and key `delivery` option says
+    "foreground needs macos_activate_app", which the core profile does not list; the model called
+    it and got "Tool macos_activate_app not found". Status: sent to the fixer.
+27. **`js` cells share one top-level scope.** A second cell's `const r` failed with "Identifier 'r'
+    has already been declared". Status: sent to the fixer.
+28. **A placeholder observation id gets a schema error.** With no id at hand the model passed
+    `observationId: "x"` and got "expected string to have >=36 characters", which does not say to
+    omit it or to observe first. Status: sent to the fixer.
+29. **`macos_find` refuses an unfiltered listing** ("Supply role, title, value or text") without
+    pointing to `macos_observe`. Status: sent to the fixer.
+30. **The runner called an unknown tool's error "effect unknown".** A call to a tool the profile
+    hides was reported as "failed or timed out; its effect is unknown"; nothing ran. Fixed: the
+    runner now says nothing was done.
+
 ### Runs discarded
 
 - The first full MacArena run (11 episodes, 2 passed) was stopped: its base had an unanswered
