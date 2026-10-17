@@ -18,6 +18,23 @@ export type McpCommand = {
   args: string[];
   env?: Record<string, string>;
 };
+/**
+ * The same server with every tool published. The default profile (core) hides
+ * macos_permissions, which only the runner's own readiness checks call; the model keeps the
+ * default profile users get.
+ */
+export function withFullProfile(mcp: McpCommand): McpCommand {
+  const setting = "MACOS_COMPUTER_USE_TOOL_PROFILE";
+  if (mcp.command === "ssh") {
+    const args = [...mcp.args];
+    const last = args.length - 1;
+    if (!args[last]?.startsWith("env "))
+      throw new Error("guest MCP command does not start with env");
+    args[last] = `env ${setting}=full ${args[last].slice(4)}`;
+    return { ...mcp, args };
+  }
+  return { ...mcp, env: { ...mcp.env, [setting]: "full" } };
+}
 export interface Guest {
   id: string;
   /** Runs a shell command in the task environment. */
@@ -95,8 +112,17 @@ export type UtmOptions = {
   guestRoot: string;
   readyTimeoutMs: number;
   /** Host build that episodes must match (see BASE.json written by prepareBase). */
-  expectedBuild?: { commit: string; workerBuildId: string };
+  expectedBuild?: { commit: string; serverTree: string; workerBuildId: string };
 };
+/** The prepared base for each image: MacArena tasks use MacArena.utm, the OSWorld and
+ * macOSWorld ports use osworld.utm (MacArena's bucket README). */
+export const osworldBase = "osworld-mcu-base";
+/** Where prepare-base records which build a base holds (the MacArena base keeps base.json). */
+export const baseRecordPath = (base: string) =>
+  resolve(
+    runnerState,
+    base === "macarena-mcu-base" ? "base.json" : `base-${base}.json`,
+  );
 export const defaultUtm: UtmOptions = {
   base: "macarena-mcu-base",
   user: "admin",
@@ -235,16 +261,28 @@ export class UtmProvider implements Provider {
     });
     if (this.options.expectedBuild) {
       const base = await readFile(
-        resolve(runnerState, "base.json"),
+        baseRecordPath(this.options.base),
         "utf8",
       ).catch(() => "");
       const recorded = base
-        ? (JSON.parse(base) as { commit?: string; workerBuildId?: string })
+        ? (JSON.parse(base) as {
+            commit?: string;
+            serverTree?: string;
+            workerBuildId?: string;
+          })
         : {};
+      // Bases prepared before serverTree was recorded: read it from their commit.
+      const recordedTree =
+        recorded.serverTree ??
+        (recorded.commit
+          ? (
+              await execLocal("git", ["rev-parse", `${recorded.commit}:src`])
+            ).stdout.trim()
+          : undefined);
       checks.push({
         name: "base matches host build",
         ok:
-          recorded.commit === this.options.expectedBuild.commit &&
+          recordedTree === this.options.expectedBuild.serverTree &&
           recorded.workerBuildId === this.options.expectedBuild.workerBuildId,
         detail: `base ${recorded.commit ?? "unknown"} / ${recorded.workerBuildId ?? "unknown"}, host ${this.options.expectedBuild.commit} / ${this.options.expectedBuild.workerBuildId}`,
       });
@@ -455,7 +493,7 @@ export class UtmProvider implements Provider {
   async prepareBase(
     source: string,
     checkout: string,
-    build: { commit: string; workerBuildId: string },
+    build: { commit: string; serverTree: string; workerBuildId: string },
     log: (line: string) => void,
     password: string,
     waitForGrant = false,
@@ -578,7 +616,7 @@ export class UtmProvider implements Provider {
         throw new Error(`TCC grant failed: ${grant.stderr.slice(-500)}`);
     } else if (!waitForGrant) {
       throw new Error(
-        `Manual step needed: the guest has SIP enabled, so its TCC database cannot be written. Open the ${this.options.base} window in UTM and allow "macOS Computer Use Worker" (${root}) under Privacy & Security > Accessibility and Screen & System Audio Recording, then rerun prepare-base with --wait-for-grant (the base VM is left running).`,
+        `Manual step needed: the guest has SIP enabled, so its TCC database cannot be written. Delete ${this.options.base} (utmctl delete ${this.options.base}) and rerun prepare-base with --wait-for-grant: it prepares the base again and waits 20 minutes while you allow "macOS Computer Use Worker" (${root}) under Privacy & Security > Accessibility and Screen & System Audio Recording in its UTM window.`,
       );
     } else {
       log(
@@ -595,7 +633,10 @@ export class UtmProvider implements Provider {
       const guest = this.guestFor(this.options.base, ip, async () => {});
       const client = new Client({ name: "eval-prepare", version: "0.1.0" });
       await client.connect(
-        new StdioClientTransport({ ...guest.mcp, stderr: "pipe" }),
+        new StdioClientTransport({
+          ...withFullProfile(guest.mcp),
+          stderr: "pipe",
+        }),
       );
       const reply = await client.callTool({
         name: "macos_permissions",
@@ -632,7 +673,7 @@ export class UtmProvider implements Provider {
     );
     await mkdir(runnerState, { recursive: true });
     await writeFile(
-      resolve(runnerState, "base.json"),
+      baseRecordPath(this.options.base),
       JSON.stringify(record, null, 2),
     );
     await this.utmctl(["stop", this.options.base]);
