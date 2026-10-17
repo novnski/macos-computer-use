@@ -166,6 +166,12 @@ Each entry says where it was seen, what happened and its status. Product bugs co
 35. **The screen-capture toolbar is classified as a permission prompt.** QuickTime's New Screen
     Recording bar (`com.apple.screencaptureui`) is refused as `system_permission`. Status: sent
     to the fixer (low priority).
+36. **The core profile has no way to bring an app to the front.** `delivery: "foreground"`
+    answers `foreground_required` ("call macos_activate_app"), and menu shortcuts in a background
+    app answer `shortcut_disabled`, but the core profile hides `macos_activate_app`. The model
+    called the hidden tool in 4 episodes, and a bullet-list task failed on it. Same root as 26.
+    Status: sent to the fixer. Item 32 also failed with `textRoute: "keys"`, so it is not
+    about the text route.
 
 ### Runs discarded
 
