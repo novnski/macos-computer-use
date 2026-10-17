@@ -344,6 +344,13 @@ T15. **The core profile could not bring an app to the front** (macOSWorld batche
     returned a blocker's screenshot was sent with `is_error: true`; the API allows only text there,
     so the episode ended as infrastructure. Fixed: such a result goes as a normal result that
     starts with "Tool error". Item 32 (Notes title) passed in round 2.
+52. **An Automation denial surfaces as a generic `script_error`.** Calendar scripts failed with
+    "Not authorized to send Apple events to Calendar" instead of `automation_permission_required`.
+    Status: sent to the fixer.
+53. **A System Settings file chooser is refused as a permission decision.** The Login Items "+"
+    open panel was classified as a protected sheet. Status: sent to the fixer.
+54. **`macos_start_app` refuses System Settings deep links** (`x-apple.systempreferences:`) as
+    relative paths. Status: sent to the fixer.
 
 ### Runs discarded
 
