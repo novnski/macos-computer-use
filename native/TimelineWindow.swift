@@ -249,7 +249,8 @@ final class TimelineWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
     func testState() -> [String: Any] {
         ["open": window?.isVisible ?? false, "windowNumber": windowNumber, "rows": rows.count,
          "sessions": max(0, sessionFilter.numberOfItems - 1), "apps": max(0, appFilter.numberOfItems - 1),
-         "sessionFilter": session ?? NSNull(), "appFilter": app ?? NSNull(), "message": message.stringValue, "isKey": window?.isKeyWindow ?? false]
+         "sessionFilter": session ?? NSNull(), "appFilter": app ?? NSNull(), "message": message.stringValue, "isKey": window?.isKeyWindow ?? false,
+         "overview": ["today": overview.today, "apps": overview.apps.count, "sessions": overview.sessions.count]]
     }
     func testFilter(session: String?, app: String?) {
         self.session = session
