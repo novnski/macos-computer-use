@@ -353,9 +353,17 @@ observation took 38.3 µs bare and 45.3 µs wrapped. They do not explain the slo
 the trunk speed gate measured (41 → 59 ms); that time is native. Each gated request evaluated
 consent twice (the gate and `authorize()` before dispatch), and each evaluation classified the
 app (its Info.plist, the browser extension) before returning `client_approved` for the
-default rules-off case; classification now runs only when app rules are on. The gate's main
-thread hop and the new observation fields (`axQuality`, web accessibility status, capture
-privacy check) remain; `axQuality` no longer repeats its fixed sentence for rich trees.
+default rules-off case; classification now runs only when app rules are on, and with rules
+off the gate only notes the client and passes, leaving the one app resolution to `authorize()`
+right before dispatch (which still refuses the worker's own windows). The gate's main-thread hop
+and the new observation fields (`axQuality`, web accessibility status, capture privacy check)
+remain; `axQuality` no longer repeats its fixed sentence for rich trees.
+
+`e2e/bench.ts` measures `tools/list` from a server started the way a client's configuration
+starts it (the SDK's safe environment plus `--env`), not with the E2E harness's suite-only
+`full` profile, and it takes the Codex view from a probe connected as `codex-mcp-client`: when
+that catalog carries no output schemas, Codex is served `content` (text and images), so its
+tokens are the content view rather than this bench client's `structuredContent`.
 
 The untrusted-data notice is one sentence (99 characters instead of 226), sent in the server's
 MCP `instructions` and on each session's first result with app strings instead of on every one:
