@@ -734,8 +734,10 @@ export class UtmProvider implements Provider {
       `${resolve(checkout, "build/macOS Computer Use Worker.app")}`,
       `${root}/`,
     );
+    // The guest is disposable and its auto-allow helper answers macOS prompts, so the worker may
+    // bring apps forward and may raise the Automation prompt for a script's first use of an app.
     await ssh(
-      "defaults write dev.novnski.macos-computer-use.worker ForegroundPolicy always",
+      "defaults write dev.novnski.macos-computer-use.worker ForegroundPolicy always && defaults write dev.novnski.macos-computer-use.worker AutomationPrompt allow",
     );
     const sip = await ssh("csrutil status");
     const sipOff = /disabled/i.test(sip.stdout);
