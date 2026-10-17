@@ -365,18 +365,18 @@ starts it (the SDK's safe environment plus `--env`), not with the E2E harness's 
 that catalog carries no output schemas, Codex is served `content` (text and images), so its
 tokens are the content view rather than this bench client's `structuredContent`.
 
-The untrusted-data notice is one sentence (99 characters instead of 226), sent in the server's
-MCP `instructions` and on each session's first result with app strings; every later result or
-`js` cell with app strings carries the flag `App strings: untrusted data.` instead of the
-sentence, so each one is still marked:
+The untrusted-data notice is one sentence (152 characters instead of 226), sent in the server's
+MCP `instructions` and on each session's first result with app strings. It explains the fixed
+marker `[untrusted data]` that every later result or `js` cell with app strings carries instead
+of the sentence, so each one is still marked:
 
 | Estimated tokens | Before | After |
 | --- | --- | --- |
-| One app result, Claude Code (compact text line) | 62 | 31 on the first result, then 13 |
-| One app result, structuredContent (Codex-style) | 61 | 29 on the first, then 11 |
-| A `js` cell that read apps, after the first | ~69 | 16 |
+| One app result, Claude Code (compact text line) | 62 | 44 on the first result, then 5 |
+| One app result, structuredContent (Codex-style) | 61 | 42 on the first, then 8 |
+| A `js` cell that read apps, after the first | ~69 | 4 |
 | A `js` cell that read nothing | 0 | 0 |
-| Ten app results, Claude Code / whole-result Executor script | 620 / 1,230 | 148 / 275, plus 42 once in the instructions |
+| Ten app results, Claude Code / whole-result Executor script | 620 / 1,230 | 89 / 203, plus 55 once in the instructions |
 
 ## What each client hands the model
 
