@@ -12,14 +12,15 @@ struct BatchStep {
 }
 
 extension Worker {
-    static let batchActions: Set<String> = ["click", "set_value", "type_text", "press_key", "scroll", "drag"]
+    static let batchActions: Set<String> = ["click", "set_value", "type_text", "press_key", "scroll", "drag", "move"]
     static let batchKeys: [String: Set<String>] = [
-        "click": ["elementId", "textId", "markId", "x", "y", "button", "count", "key", "durationMs", "pointerRoute", "backgroundModifier"],
+        "click": ["elementId", "textId", "markId", "x", "y", "target", "button", "count", "key", "durationMs", "pointerRoute", "backgroundModifier"],
         "set_value": ["elementId", "text"],
-        "type_text": ["text"],
-        "press_key": ["key", "durationMs"],
+        "type_text": ["text", "target", "mode", "overwrite", "disableSubstitutions", "textRoute"],
+        "press_key": ["key", "durationMs", "target"],
         "scroll": ["elementId", "textId", "markId", "x", "y", "direction", "amount"],
-        "drag": ["x", "y", "to_x", "to_y", "pointerRoute", "backgroundModifier"],
+        "drag": ["x", "y", "to_x", "to_y", "points", "pointerRoute", "backgroundModifier"],
+        "move": ["elementId", "x", "y", "durationMs", "pointerRoute"],
         "wait": ["ms"],
         "capture": ["windowId", "limit", "depth"],
     ]
@@ -74,7 +75,14 @@ extension Worker {
                         record["capture"] = paired
                         if let id = paired["observationId"] as? String { lastCapture = (step.index, id) }
                     default:
-                        let stepInput = try batchStepInput(step, authority: authority)
+                        // The single tools' pre-act checks (target "focused", the background-hover
+                        // refusal) on the step's own authorization, which a refusal discards.
+                        let checked = try batchStepInput(step, authority: authority)
+                        let stepInput: [String: Any]
+                        do { stepInput = try prepareNativeAction(checked) } catch {
+                            if let id = checked["observationId"] as? String { snapshots.removeValue(forKey: id) }
+                            throw error
+                        }
                         lastMutation = step.index
                         record["status"] = "attempted"
                         // Any action consumes every observation of the app (earlier captures included),
@@ -217,16 +225,18 @@ extension Worker {
         }
         let delivery = step["delivery"] as? String ?? defaults["delivery"] as? String ?? "background"
         guard ["background", "foreground"].contains(delivery) else { try invalid("delivery must be background or foreground") }
+        if let target = step["target"], !(target is NSNull), target as? String != "focused" { try invalid("target accepts only \"focused\"") }
+        let focused = step["target"] as? String == "focused"
         step["delivery"] = delivery
         if step["settleMs"] == nil, let settle = defaults["settleMs"] { step["settleMs"] = settle }
         if step["effect"] == nil, let effect = defaults["effect"] { step["effect"] = effect }
         if let effect = step["effect"], effect as? String != "full" { try invalid("effect accepts only \"full\"") }
         _ = try number("settleMs", 0...5000)
         _ = try number("durationMs", 0...120000)
-        let targets = ["elementId", "textId", "markId"].filter { step[$0] != nil }.count + (step["x"] != nil || step["y"] != nil ? 1 : 0)
+        let targets = ["elementId", "textId", "markId"].filter { step[$0] != nil }.count + (step["x"] != nil || step["y"] != nil ? 1 : 0) + (focused ? 1 : 0)
         switch type {
         case "click":
-            guard targets == 1 else { try invalid("click needs exactly one target: elementId, textId, markId, or x and y") }
+            guard targets == 1 else { try invalid("click needs exactly one target: elementId, textId, markId, x and y, or target \"focused\"") }
             if let button = step["button"], !["left", "right", "middle"].contains(button as? String ?? "") { try invalid("button must be left, right or middle") }
             _ = try number("count", 1...3)
             if step["key"] != nil { _ = try text("key", max: 100) }
@@ -234,14 +244,36 @@ extension Worker {
         case "set_value":
             guard step["elementId"] is String else { try invalid("set_value needs elementId") }
             guard let value = step["text"] as? String, value.count <= 100000 else { try invalid("text must be a string of at most 100000 characters") }
-        case "type_text": _ = try text("text", max: 100000)
+        case "type_text":
+            _ = try text("text", max: 100000)
+            if let mode = step["mode"], !["insert", "replace"].contains(mode as? String ?? "") { try invalid("mode must be insert or replace") }
+            if let route = step["textRoute"], !["auto", "accessibility", "keys", "value"].contains(route as? String ?? "") { try invalid("textRoute must be auto, accessibility, keys or value") }
+            for key in ["overwrite", "disableSubstitutions"] where step[key] != nil && !(step[key] is Bool) { try invalid("\(key) must be true or false") }
         case "press_key": _ = try text("key", max: 100)
         case "scroll":
             guard targets == 1 else { try invalid("scroll needs exactly one target: elementId, textId, markId, or x and y") }
             guard ["up", "down", "left", "right"].contains(step["direction"] as? String ?? "") else { try invalid("direction must be up, down, left or right") }
             _ = try number("amount", 1...3000)
         case "drag":
-            for key in ["x", "y", "to_x", "to_y"] { guard try number(key, -1e7...1e7) != nil else { try invalid("drag needs x, y, to_x and to_y") } }
+            if let raw = step["points"], !(raw is NSNull) {
+                guard ["x", "y", "to_x", "to_y"].allSatisfy({ step[$0] == nil }) else { try invalid("supply points or x, y, to_x and to_y, not both") }
+                guard let items = raw as? [Any], (2...20).contains(items.count) else { try invalid("points needs 2 to 20 [x, y] pairs") }
+                let path = rawDragPoints(step)
+                guard path.count == items.count, path.allSatisfy({ $0.x.isFinite && $0.y.isFinite && abs($0.x) <= 1e7 && abs($0.y) <= 1e7 }) else {
+                    try invalid("every point must be a pair of finite numbers")
+                }
+                for (offset, point) in path.enumerated() {
+                    guard authority.windows.contains(where: { $0.contains(point) }), windowLimit.map({ $0.frame.contains(point) }) ?? true else {
+                        try invalid("points[\(offset)] (\(point.x), \(point.y)) is outside the observed app windows", code: "outside_app_window")
+                    }
+                }
+            } else {
+                for key in ["x", "y", "to_x", "to_y"] { guard try number(key, -1e7...1e7) != nil else { try invalid("drag needs points, or x, y, to_x and to_y") } }
+            }
+        case "move":
+            guard targets == 1 else { try invalid("move needs exactly one target: elementId, or x and y") }
+            _ = try number("durationMs", 0...10000)
+            if step["pointerRoute"] != nil && !(step["pointerRoute"] is String) { try invalid("pointerRoute must be a string") }
         default: break
         }
         step["operation"] = type
@@ -323,9 +355,13 @@ extension Worker {
             targets[id] = Target(element: item.element, role: role, title: title, value: value, frame: now)
         }
         let current = batchWindows(authority.pid)
-        for prefix in ["", "to_"] {
-            guard let x = input[prefix + "x"] as? Double, let y = input[prefix + "y"] as? Double else { continue }
-            let point = CGPoint(x: x, y: y)
+        var points = ["", "to_"].compactMap { prefix -> CGPoint? in
+            guard let x = input[prefix + "x"] as? Double, let y = input[prefix + "y"] as? Double else { return nil }
+            return CGPoint(x: x, y: y)
+        }
+        points += rawDragPoints(input)
+        for point in points {
+            let (x, y) = (point.x, point.y)
             let observed = authority.windows.filter { $0.contains(point) }
             guard let front = current.first(where: { $0.frame.contains(point) }) else {
                 try stale("window_closed", "no window of the app is at (\(x), \(y)) any more.")

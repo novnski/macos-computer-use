@@ -927,7 +927,7 @@ export class WorkflowWorker extends ConsentAwareWorker {
   ): Promise<Record<string, unknown>> {
     if (method === "workflow") return this.workflowAction(args);
     const recording = this.recording;
-    // Forward MCP cancellation (macos_batch); see NativeWorker.request.
+    // MCP request cancellation (macos_batch) must reach the native request.
     if (!recording) return super.request(method, args, signal);
     if (method === "act") return this.recordAct(recording, args);
     if (method === "browser_activity") recording.browserCall();

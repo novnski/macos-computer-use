@@ -11,7 +11,6 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -22,6 +21,7 @@ import {
   frontmostApp,
 } from "./focus-guard.js";
 import { signForTests } from "./sign.js";
+import { socketPath } from "./socket-dir.js";
 import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -31,11 +31,8 @@ const recordings = resolve(dir, "recordings");
 await mkdir(recordings, { recursive: true });
 // The one stable test-worker path keeps a single Screen Recording approval for every suite.
 const workerApp = await stageTestWorker(root);
-// An isolated daemon; a worktree path would exceed the 104-byte Unix socket limit.
-const socket = resolve(
-  homedir(),
-  `Library/Caches/macos-computer-use/lv-${process.pid}.sock`,
-);
+// An isolated daemon on this run's private socket.
+const socket = socketPath();
 
 type Check = {
   name: string;

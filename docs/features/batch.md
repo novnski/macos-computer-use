@@ -213,6 +213,32 @@ Claude's `app_batch` and OpenAI's `computer_call.actions[]` exist for the same r
 35. In a single tool an unmet expectation is a successful dispatch with
     `expectation: unmet`; it is not an error.
 
+### Native-action preprocessing in steps (follow-up, written before implementation)
+
+After the native-actions merge, single tools run `prepareNativeAction` (native/NativeActions.swift)
+before `act`; batch steps went straight to `actWithEffect`, and the step schema lacked the new
+arguments.
+
+36. Every action step runs the same preprocessing as its single tool, when the step runs
+    (after earlier steps), with the step's one-use authorization.
+37. `target: "focused"` (click, type_text, press_key) acts on the element focused when the
+    step runs and names it in the step result (`focusedTarget`, `resolvedFocus`); no focused
+    element stops the batch with `no_focused_element` before the step starts (`failed`); a
+    focused secure field is refused by the action itself (`secure_field`), before anything is
+    sent. The focused element is not checked
+    against the observation (as in the single tools); an internal "focused" target lives only
+    in the step's authorization.
+38. `target` counts as the step's one target: combined with `elementId`, `textId` or
+    coordinates it refuses the whole batch (`invalid_step`) before anything runs.
+39. `move` steps (hover) run the hover refusal: an AppKit app in the background fails with
+    `hover_requires_foreground` before anything is sent, with `details.help`; the batch stops.
+    Leases stay refused in steps.
+40. Typing options (`mode`, `overwrite`, `disableSubstitutions`, `textRoute`) and drag
+    `points` take the single tools' values; invalid ones refuse the whole batch before the
+    first step. Every drag point must lie inside an observed window, and before the step each
+    point's window must still be at its observed frame (`stale_target`).
+41. A substitution suspension in a step is restored before the next step starts.
+
 ## API
 
 MCP tool `macos_batch`:
@@ -238,12 +264,15 @@ MCP tool `macos_batch`:
 ```
 
 Action steps take the single tools' arguments (`macos_click`, `macos_set_value`,
-`macos_type_text`, `macos_press_key`, `macos_scroll`, `macos_drag`, including `delivery`,
-`textId`, `pointerRoute` and `backgroundModifier`) plus `expect`, `settleMs` and `effect`.
-`capture` takes `windowId`, `limit` and `depth`. The published step schema is one flat object
-(`type` plus every field optional) to stay small (item 15d); the worker refuses a field the
-step's type does not take, and out-of-range values, with `invalid_step` before anything runs.
-Batch-level `delivery`, `settleMs` and `effect` are defaults for steps that omit them.
+`macos_type_text`, `macos_press_key`, `macos_scroll`, `macos_drag`, and `move` for
+`macos_move`, including `delivery`, `textId`, `pointerRoute`, `backgroundModifier`,
+`target: "focused"`, the typing options `mode`, `overwrite`, `disableSubstitutions` and
+`textRoute`, and drag `points`) plus `expect`, `settleMs` and `effect`, and run the same
+pre-act checks (items 36-41); foreground leases are refused. `capture` takes `windowId`,
+`limit` and `depth`. The published step schema is one flat object (`type` plus every field
+optional) to stay small (item 15d); the worker refuses a field the step's type does not take,
+and out-of-range values, with `invalid_step` before anything runs. Batch-level `delivery`,
+`settleMs` and `effect` are defaults for steps that omit them.
 
 The result lists every step with `status` (`dispatched`, `waited`, `captured`, `failed`,
 `failed_uncertain` for an action that failed after it began, `not_executed`), its
@@ -293,7 +322,9 @@ disconnect ended it.
 ## Design
 
 - Native: `native/Batch.swift` (`batch`), `native/Effects.swift` (reads, settle, diff and
-  `actWithEffect`, which now wraps every `act`), `native/Expectations.swift`. Dispatch in
+  `actWithEffect`, which now wraps every `act`), `native/Expectations.swift`. Each action step
+  passes `prepareNativeAction` (native/NativeActions.swift) on its one-use authorization before
+  `actWithEffect`, like the single tools. Dispatch in
   `Worker.swift` is two lines; `Target` gained the observed frame.
 - One authorization per step: before each action step the batch re-reads the element
   (role, title, frame, still attached) or the windows under each coordinate (front-to-back
@@ -410,6 +441,23 @@ and the settle). The saving that matters is model turns: a direct-tool client ma
 calls, each a model turn of seconds, where the batch needs 2. The effect costs about 130 ms
 per action at the default settle (two reads of about 20 ms for this 26-element window plus
 the quiet period); `settleMs: 0` reads at once.
+
+### Batch-step preprocessing and cancellation (2026-10-17, branch input-fixes)
+
+`bun e2e/batch.ts`: 14 passed, 0 failed, 1 skipped (Stop from the menu, foreground-gated),
+`artifacts/batch-1792191010734/result.json`. "steps run the single tools' native-action checks":
+three `target: "focused"` steps (type, key, click) named the focused AXTextField and the field
+read "Grace"; with nothing focused the batch stopped at the focused step (`no_focused_element`,
+statuses dispatched, failed, not_executed) and nothing was typed; a `move` step was refused with
+`hover_requires_foreground` before anything was sent; a 3-point drag path reached the canvas at
+its first and last points and through the middle one; an element plus `target`, a drag point
+outside the windows and points plus coordinates each refused the whole batch.
+
+Found on integration/build-out: "MCP cancellation stops a running batch" failed there too (the
+third step ran 4.2 s after the cancel), because `ConsentAwareWorker.request` dropped the
+cancellation signal. With the signal passed through, both cancellation cases pass. "a batch
+cancelled while queued never starts" now holds the connection with a batch on a second fixture
+instance: a wait no longer blocks it, and a session keeps one observation per app.
 
 ## Limits
 

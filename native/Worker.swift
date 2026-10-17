@@ -524,15 +524,18 @@ final class Worker {
     /// Replaces the element's selection with text through AX and confirms the value changed.
     /// Chromium accepts AXSelectedText without applying it to an inactive window, so a confirmed
     /// whole-value replacement at the caret (which fires the page's input event) is the fallback.
+    /// An insert the app answers late still lands, so no other route runs before `awaitInsert` has
+    /// confirmed it did not (docs/features/native-actions.md, section 8): a fallback after a late
+    /// insert typed the text twice. Returns false only when nothing can have been applied.
     func insertText(_ text: String, into field: AXUIElement) throws -> Bool {
         try checkAction()
-        let before = textAttribute(field, kAXValueAttribute)
+        let readable = stringValue(field)
         var settable: DarwinBoolean = false
-        if AXUIElementIsAttributeSettable(field, kAXSelectedTextAttribute as CFString, &settable) == .success, settable.boolValue,
-           AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, text as CFString) == .success {
-            if text.isEmpty || textAttribute(field, kAXValueAttribute) != before { return true }
+        if AXUIElementIsAttributeSettable(field, kAXSelectedTextAttribute as CFString, &settable) == .success, settable.boolValue {
+            let code = AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, text as CFString)
+            if code == .success || code == .cannotComplete, try awaitInsert(text, field, code: code, before: readable) { return true }
         }
-        guard [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(textAttribute(field, kAXRoleAttribute)),
+        guard let before = readable, [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(textAttribute(field, kAXRoleAttribute)),
               AXUIElementIsAttributeSettable(field, kAXValueAttribute as CFString, &settable) == .success, settable.boolValue else { return false }
         var range = CFRange(location: (before as NSString).length, length: 0)
         if let selected = attribute(field, kAXSelectedTextRangeAttribute), CFGetTypeID(selected) == AXValueGetTypeID() {
@@ -1113,7 +1116,7 @@ final class Worker {
         case "menu_extras": return try menuExtras(input)
         case "notifications": return try notifications(input)
         case "dock_items": return try dockItems(input)
-        case "feedback": return feedback.state(session: sessionID).merging(["capturedWindows": captures.count, "interventionMonitors": interventions.status(owner: sessionID), "focusGuard": FocusGuard.shared.status(), "waits": Waits.status(session: sessionID), "statusItem": StatusItemProbe.report(feedback.item)]) { _, new in new }
+        case "feedback": return feedback.state(session: sessionID).merging(["capturedWindows": captures.count, "interventionMonitors": interventions.status(owner: sessionID), "focusGuard": FocusGuard.shared.status(), "waits": Waits.status(session: sessionID), "statusItem": StatusItemProbe.report(feedback.item)].merging(TestWorker.flagged ? ["testWorker": TestWorker.status] : [:]) { current, _ in current }) { _, new in new }
         case "browser_activity":
             let name = input["name"] as? String ?? "Browser"
             try feedback.begin(app:name,operation:"browser",session:sessionID,pid:Int32(input["app"] as? String ?? ""),taskId:input["taskId"] as? String)
@@ -1206,6 +1209,11 @@ enum WorkerMain {
         if CommandLine.arguments.contains("--substitution-guard") { SubstitutionGuard.run(); return }
         ScrollerStyle.prime()
         if CommandLine.arguments.contains("--clipboard-child") { ClipboardCore.serve(); return }
+        if TestWorker.wantsSharedSocket {
+            fputs("macos-computer-use: a test worker (--e2e-test-grants) never serves the user's shared control.sock; use a private socket.\n", stderr)
+            exit(64)
+        }
+        TestWorker.guardForeground()
         Substitutions.recoverAbandoned()
         app.delegate = PermissionSetup.shared
         AgentDesk.recoverAtLaunch()
@@ -1230,13 +1238,25 @@ enum WorkerMain {
             return
         }
         let worker = Worker()
-        worker.progress.write = { data in FileHandle.standardOutput.write(data) }
+        let writer = ReplyWriter { data in FileHandle.standardOutput.write(data); return true }
+        // As in the daemon: waits run on their own threads; end of stdin ends them (no reply).
+        let waits = DispatchGroup()
+        worker.progress.write = { data in _ = writer.write(Data(data.dropLast())) }
         DispatchQueue.global(qos: .userInitiated).async {
             while let received = readLine() {
                 let (refused, line) = Consent.gate(received, worker: worker, client: nil)
-                let data = refused ?? Waits.response(line, worker: worker, client: nil) ?? StructuredActions.response(line, worker: worker, client: nil) ?? DispatchQueue.main.sync { response(line, worker: worker) }
-                FileHandle.standardOutput.write(data); FileHandle.standardOutput.write(Data([10]))
+                if refused == nil, Waits.isWait(line) {
+                    waits.enter()
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        defer { waits.leave() }
+                        if let output = Waits.response(line, worker: worker) { _ = writer.write(output) }
+                    }
+                    continue
+                }
+                _ = writer.write(refused ?? Waits.response(line, worker: worker) ?? StructuredActions.response(line, worker: worker, client: nil)
+                    ?? DispatchQueue.main.sync { response(line, worker: worker) })
             }
+            Waits.endConnection(worker, waits)
             DispatchQueue.main.async { ConsentKeepAlive.exitWhenSettled() }
         }
         app.run()

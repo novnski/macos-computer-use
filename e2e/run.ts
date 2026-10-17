@@ -11,6 +11,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { socketPath } from "./socket-dir.js";
 import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -20,7 +21,7 @@ await stageTestWorker(root);
 const privateSocket =
   process.env.MACOS_COMPUTER_USE_WORKER_MODE === "daemon" &&
   !process.env.MACOS_COMPUTER_USE_SOCKET_PATH
-    ? resolve(root, `build/n-${process.pid}.sock`)
+    ? socketPath()
     : undefined;
 if (privateSocket) process.env.MACOS_COMPUTER_USE_SOCKET_PATH = privateSocket;
 const directory = resolve(

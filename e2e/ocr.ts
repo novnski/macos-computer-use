@@ -16,6 +16,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { socketPath } from "./socket-dir.js";
 import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -23,8 +24,7 @@ const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const dir = resolve(root, `artifacts/ocr-${stamp}`);
 const fixtureApp = resolve(root, "build/macOS Computer Use OCR Fixture.app");
 const caches = resolve(homedir(), "Library/Caches/macos-computer-use");
-// Unix socket paths are limited to 104 bytes; worktree paths are too long for build/.
-const socket = resolve(caches, `ocr-e2e-${process.pid}.sock`);
+const socket = socketPath();
 await mkdir(resolve(fixtureApp, "Contents/MacOS"), { recursive: true });
 await mkdir(dir, { recursive: true });
 await mkdir(caches, { recursive: true, mode: 0o700 });

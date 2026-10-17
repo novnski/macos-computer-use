@@ -10,6 +10,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { NativeWorker } from "../src/native.js";
+import { socketPath } from "./socket-dir.js";
 import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -18,10 +19,16 @@ await mkdir(directory, { recursive: true });
 const records: unknown[] = [];
 let outcome = "failed";
 const client = new Client({ name: "cancellation-e2e", version: "1" });
+// A private socket even though these cells never reach the worker: a test process never uses
+// the user's own (docs/FAILURE-CONTRACT.md).
 const transport = new StdioClientTransport({
   command: "node",
   args: [resolve(root, "dist/server.js")],
   stderr: "pipe",
+  env: {
+    ...process.env,
+    MACOS_COMPUTER_USE_SOCKET_PATH: socketPath(),
+  } as Record<string, string>,
 });
 const native = new NativeWorker();
 const waitForFile = async (path: string) => {
@@ -130,21 +137,37 @@ try {
         observe: false,
       })
       .catch((error: Error) => ({ error: error.message }));
-    const queued = native.request("list_apps").then(
-      (result) => ({ result }),
-      (error: Error) => ({ error: error.message }),
-    );
+    // A wait runs beside the connection's other requests (docs/features/waits.md item 30).
     await sleep(200);
+    const besideStarted = Date.now();
+    await native.request("list_apps");
+    const besideMs = Date.now() - besideStarted;
+    assert.ok(besideMs < 3000, `answered during the wait after ${besideMs} ms`);
+    // Requests queued behind another request are still discarded when the connection closes.
+    const settle = (request: Promise<unknown>) =>
+      request.then(
+        (result) => ({ result }),
+        (error: Error) => ({ error: error.message }),
+      );
+    const ahead = settle(native.request("list_apps"));
+    const queued = settle(native.request("list_apps"));
     native.close();
     const result = await queued;
+    const waited = await waiting;
     records.push({
       mode: "native-close",
-      waiting: await waiting,
+      besideMs,
+      waiting: waited,
+      ahead: await ahead,
       queued: result,
     });
     assert.ok(
       "error" in result,
       "closing native transport must discard its queued request",
+    );
+    assert.ok(
+      "error" in waited,
+      "closing native transport ends the wait in flight",
     );
     assert.ok(
       (await native.request("permissions")).buildId,

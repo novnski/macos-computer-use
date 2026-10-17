@@ -52,9 +52,27 @@ export function nativeRequestTimeout(
  */
 export function workerSocket(): string {
   return resolve(
-    process.env.MACOS_COMPUTER_USE_SOCKET_PATH ??
-      resolve(homedir(), "Library/Caches/macos-computer-use/control.sock"),
+    process.env.MACOS_COMPUTER_USE_SOCKET_PATH ?? sharedWorkerSocket(),
   );
+}
+/** The user's own worker socket, shared by every client they run. */
+export function sharedWorkerSocket(): string {
+  return resolve(homedir(), "Library/Caches/macos-computer-use/control.sock");
+}
+/**
+ * A test process (MACOS_COMPUTER_USE_E2E_TEST_GRANTS, set by e2e/test-worker.ts) never connects
+ * to or launches the user's shared worker: a suite that forgot its private socket fails here
+ * instead of starting a test worker on the user's control.sock (docs/FAILURE-CONTRACT.md).
+ */
+function refuseSharedSocketInTests(path: string): void {
+  if (
+    process.env.MACOS_COMPUTER_USE_E2E_TEST_GRANTS === "1" &&
+    resolve(path) === sharedWorkerSocket()
+  )
+    throw new NativeError(
+      "test_socket_required",
+      "A test process must use a private worker socket (MACOS_COMPUTER_USE_SOCKET_PATH from e2e/socket-dir.ts), never the user's shared control.sock. Nothing was started.",
+    );
 }
 /**
  * The worker bundle a client launches: an explicit override, the bundle this runtime is embedded
@@ -165,6 +183,17 @@ export class NativeError extends Error {
   }
 }
 export type ProgressSink = (value: Record<string, unknown>) => void;
+/**
+ * Requests that do not queue behind the connection's other requests: the worker runs a wait on its
+ * own thread and answers other requests meanwhile (docs/features/waits.md items 30-39).
+ */
+const concurrentMethods = new Set(["wait"]);
+type Pending = {
+  resolve: (reply: Record<string, unknown>) => void;
+  reject: (error: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+  onProgress?: ProgressSink;
+};
 export class NativeWorker {
   /** The MCP client's clientInfo, sent with every request for timeline rows, cursor labels and notices. */
   clientInfo?: () => { name: string; version?: string } | undefined;
@@ -178,14 +207,11 @@ export class NativeWorker {
   private transport?: Transport;
   private nextId = 0;
   private queue: Promise<unknown> = Promise.resolve();
+  /** Startups run one at a time, so concurrent first requests share one connection. */
+  private starting: Promise<unknown> = Promise.resolve();
   private generation = 0;
-  private pending?: {
-    id: number;
-    resolve: (reply: Record<string, unknown>) => void;
-    reject: (error: Error) => void;
-    timer: ReturnType<typeof setTimeout>;
-    onProgress?: ProgressSink;
-  };
+  /** Requests in flight on the current connection; replies can arrive in any order. */
+  private readonly pending = new Map<number, Pending>();
   private install(
     input: Writable,
     output: Readable,
@@ -198,19 +224,19 @@ export class NativeWorker {
       if (this.transport !== transport) return;
       try {
         const reply = JSON.parse(line) as Reply;
-        const pending = this.pending;
-        if (reply.progress && pending && pending.id === reply.id) {
+        const pending = this.pending.get(reply.id);
+        if (reply.progress && pending) {
           pending.onProgress?.(reply.progress);
           return;
         }
-        if (!pending || pending.id !== reply.id) {
+        if (!pending) {
           this.abort(
             new NativeError("worker_protocol_error", "Unexpected native reply"),
           );
           return;
         }
         clearTimeout(pending.timer);
-        this.pending = undefined;
+        this.pending.delete(reply.id);
         if (reply.ok && reply.result) pending.resolve(reply.result);
         else
           pending.reject(
@@ -288,6 +314,7 @@ export class NativeWorker {
       return transport;
     }
     const path = workerSocket();
+    refuseSharedSocketInTests(path);
     const directory = dirname(path);
     await this.replaceOutdatedWorker(app, path);
     try {
@@ -415,18 +442,46 @@ export class NativeWorker {
       await sleep(100);
     }
   }
-  private abort(error: Error, graceful = false): void {
+  /**
+   * Ends the connection. `cause` is the request whose timeout or cancellation ended it: it gets
+   * `error`, and every other request in flight on the connection (a pending wait, say) a disconnect.
+   */
+  private abort(error: Error, graceful = false, cause?: number): void {
     // Requests already queued belong to the connection being ended, even if it is still
     // starting. They must never reconnect and dispatch after reset, cancellation or timeout.
     this.generation++;
     const transport = this.transport;
     this.transport = undefined;
-    if (this.pending) {
-      clearTimeout(this.pending.timer);
-      this.pending.reject(error);
-      this.pending = undefined;
+    for (const [id, pending] of this.pending) {
+      clearTimeout(pending.timer);
+      pending.reject(
+        cause === undefined || id === cause
+          ? error
+          : new NativeError(
+              "worker_disconnected",
+              `Native connection closed because another request on it ended (${error instanceof NativeError ? error.code : error.message}). Observe before deciding what to do; never replay an uncertain action.`,
+            ),
+      );
     }
+    this.pending.clear();
     transport?.close(graceful);
+  }
+  /** This generation's connection, started at most once at a time. */
+  private connection(generation: number, cancelled: () => Error) {
+    const started = this.starting.then(async () => {
+      if (generation !== this.generation) throw cancelled();
+      const transport = this.transport ?? (await this.start());
+      if (generation !== this.generation) {
+        // Startup may finish after close(). Dispose that unused transport without invalidating
+        // fresh requests submitted after close() in the new generation.
+        if (this.transport === transport) this.transport = undefined;
+        transport.close();
+        throw cancelled();
+      }
+      return transport;
+    });
+    this.starting = started.catch(() => {});
+    return started;
   }
   /**
    * `signal` (MCP request cancellation): a request cancelled while queued is never sent; one
@@ -454,28 +509,27 @@ export class NativeWorker {
         "request_cancelled",
         "The request was cancelled before it was sent; nothing ran.",
       );
-    const operation = this.queue.then(async () => {
+    const run = async () => {
       if (generation !== this.generation) throw cancelled();
       if (signal?.aborted) throw unsent();
-      const transport = await this.start();
-      if (generation !== this.generation) {
-        // Startup may finish after close(). Dispose that unused transport without invalidating
-        // fresh requests submitted after close() in the new generation.
-        if (this.transport === transport) this.transport = undefined;
-        transport.close();
+      const transport = await this.connection(generation, cancelled);
+      // A close in the microtask since the connection resolved must not leave this request
+      // pending on a connection that no longer delivers replies.
+      if (generation !== this.generation || this.transport !== transport)
         throw cancelled();
-      }
       if (signal?.aborted) throw unsent();
       return new Promise<Record<string, unknown>>(
         (outerResolve, outerReject) => {
           const id = ++this.nextId;
           const onAbort = () => {
-            if (this.pending?.id === id)
+            if (this.pending.has(id))
               this.abort(
                 new NativeError(
                   "request_cancelled",
                   "The request was cancelled while it ran; the worker stops it at its next check. The step in progress has an unknown outcome: observe before acting and never replay.",
                 ),
+                false,
+                id,
               );
           };
           signal?.addEventListener("abort", onAbort, { once: true });
@@ -494,10 +548,12 @@ export class NativeWorker {
                   "worker_timeout",
                   "Native request timed out. Mutation outcome is unknown; observe again and do not automatically retry.",
                 ),
+                false,
+                id,
               ),
             nativeRequestTimeout(args),
           );
-          this.pending = { id, resolve, reject, timer, onProgress };
+          this.pending.set(id, { resolve, reject, timer, onProgress });
           const client = this.clientInfo?.();
           transport.input.write(
             `${JSON.stringify({ ...args, ...(client ? { activityClient: { name: client.name, version: client.version } } : {}), ...(onProgress ? { progress: true } : {}), id, method })}\n`,
@@ -507,7 +563,9 @@ export class NativeWorker {
           );
         },
       );
-    });
+    };
+    if (concurrentMethods.has(method)) return run();
+    const operation = this.queue.then(run);
     this.queue = operation.catch(() => {});
     return operation;
   }
@@ -515,7 +573,7 @@ export class NativeWorker {
     // Idle: let a stdio worker exit itself (see install). Mid-request: stop it as before.
     this.abort(
       new NativeError("server_closed", "MCP server closed"),
-      this.pending === undefined,
+      this.pending.size === 0,
     );
   }
 }

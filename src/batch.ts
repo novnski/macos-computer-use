@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
 import { summaryInput } from "./activity.js";
 import { cancellationScope, NativeError, type NativeWorker } from "./native.js";
+import { dragArgs } from "./native-actions.js";
 
 /** macos_batch, action effects and expectations: see docs/features/batch.md. */
 
@@ -36,15 +37,11 @@ export const actionOptions = {
   settleMs: z
     .number()
     .optional()
-    .describe(
-      'With effect "full" or expect: max wait (0-5000 ms) for the app to go quiet.',
-    ),
+    .describe("Full effect or expect: max quiet wait, 0-5000 ms."),
   effect: z
     .literal("full")
     .optional()
-    .describe(
-      "Diff the whole window after a settle and return details (slower).",
-    ),
+    .describe("Diff the whole window, with details (slower)."),
 };
 
 export const effectDescription =
@@ -60,6 +57,7 @@ const step = z.strictObject({
     "press_key",
     "scroll",
     "drag",
+    "move",
     "wait",
     "capture",
   ]),
@@ -82,6 +80,12 @@ const step = z.strictObject({
   limit: number,
   depth: number,
   delivery: z.enum(["background", "foreground"]).optional(),
+  target: z.literal("focused").optional(),
+  mode: z.enum(["insert", "replace"]).optional(),
+  overwrite: z.boolean().optional(),
+  disableSubstitutions: z.boolean().optional(),
+  textRoute: z.enum(["auto", "accessibility", "keys", "value"]).optional(),
+  points: z.array(z.object({ x: z.number(), y: z.number() })).optional(),
   pointerRoute: text,
   backgroundModifier: text,
   ...actionOptions,
@@ -91,7 +95,7 @@ export const batchInput = z.object({
   observationId: z
     .string()
     .describe(
-      "Authorizes and is consumed by the whole batch; steps are re-checked against it.",
+      "Authorizes and is consumed by the batch; steps are re-checked against it.",
     ),
   windowId: number,
   steps: z
@@ -103,8 +107,9 @@ export const batchInput = z.object({
     ),
   finalCapture: z.boolean().optional(),
   delivery: z.enum(["background", "foreground"]).optional(),
-  settleMs: actionOptions.settleMs,
-  effect: actionOptions.effect,
+  // Defaults for steps that omit them; described on the step fields.
+  settleMs: z.number().optional(),
+  effect: z.literal("full").optional(),
   // One timeline entry per batch, with its step counts (docs/features/activity.md).
   ...summaryInput,
 });
@@ -175,7 +180,7 @@ export function registerBatchTool(server: McpServer, worker: NativeWorker) {
     "macos_batch",
     {
       title: "Run several actions in one call",
-      description: `Run up to 50 steps against one app in order under one action lock, authorized by one observation. capture returns a paired observation and image; finalCapture's observation authorizes one next action. Stops at the first error, refusal or unmet expectation (later steps not_executed, never replayed). ${effectDescription}`,
+      description: `Run up to 50 steps against one app in order under one action lock, authorized by one observation. Steps take the single tools' arguments and checks (click, set_value, type_text, press_key, scroll, drag, move; target "focused"; no foreground leases), plus wait {ms} and capture (paired observation and image). finalCapture's observation authorizes one next action. Stops at the first error, refusal or unmet expectation (later steps not_executed, never replayed). ${effectDescription}`,
       inputSchema: batchInput,
       // No outputSchema or structuredContent (docs/features/batch.md, result shape): Codex shows
       // the model only structuredContent when it is present, which would hide capture images.
@@ -188,11 +193,15 @@ export function registerBatchTool(server: McpServer, worker: NativeWorker) {
     },
     async (args, ctx: { mcpReq?: { signal?: AbortSignal } }) => {
       try {
+        // Drag paths go to the worker as [x, y] pairs, as from macos_drag.
+        const steps = args.steps.map((step) =>
+          step.type === "drag" ? dragArgs(step) : step,
+        );
         const signal = ctx?.mcpReq?.signal;
         const request = () =>
           worker.request(
             "batch",
-            { ...args, timeoutMs: batchBudget(args) },
+            { ...args, steps, timeoutMs: batchBudget(args) },
             signal,
           );
         const raw = signal

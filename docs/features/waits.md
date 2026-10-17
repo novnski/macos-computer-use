@@ -106,6 +106,51 @@ never a silent success.
     dirty rects decide only when a frame carries no image. A caret blinking in a
     key window is a real change, so such a window does not settle.
 
+### Requests from the same client during a wait (written before implementation)
+
+Measured before (`docs/features/evaluation.md`): a `macos_click` the same MCP client sent
+200 ms into a pending `macos_wait` was answered only after the wait ended (3.43 s for a 3 s
+timeout), because the wait held the session's one native connection on both sides: the
+server queued every request behind it and the worker read the next line only after it.
+
+30. A request from the same session while its wait is pending is dispatched and answered
+    without waiting for the wait, and the wait can match the effect of that request. The wait
+    stays on the session's own connection (a second connection would be another worker
+    session, with its own observations, consent and intervention owner, so its returned
+    observation could not authorize the session's next action).
+31. Only `wait` runs concurrently. Every other request keeps today's order: one at a time per
+    connection, queued in the client and handled in order by the worker. Two actions of one
+    session never run at once, and an action of another client while one is running is still
+    refused with `action_busy` (waits never take the action lock).
+32. Replies can arrive out of order on one connection. The client matches each reply by its
+    `id`; an unknown id is a protocol error that ends the connection, never delivered to
+    another request.
+33. Replies are written whole: one write lock per connection, so a wait's reply never
+    interleaves with the bytes of another reply.
+34. Disconnect is detected by the connection's reader alone. With requests still being read,
+    a peek on the socket can see the next request's bytes or nothing (`EAGAIN`), neither of
+    which is end of file; the wait's own socket watcher must not run on such a connection.
+    On EOF the reader cancels the connection's waits (no reply), waits for their threads to
+    finish, and only then closes the socket and disposes the session, so no wait thread can
+    use a descriptor that has been closed or reused by another client.
+35. A timeout, cancellation or close that ends the connection rejects every request in flight
+    on it, the wait included, with an explicit error (the one that caused it keeps its own
+    code; a wait ended this way reports `worker_disconnected` or `wait_cancelled`, never a
+    match). Requests of an older connection generation never resolve with a newer
+    connection's replies, and a connection is not closed gracefully while a wait is pending.
+36. Two first requests at once (a wait and a click) share one worker startup and one
+    connection.
+37. The returned observation is the session's. Like any `macos_observe`, it replaces the
+    session's earlier observation of that app (a session holds one per app), so an action that
+    had not yet started with the older one is refused (`stale_observation`). An action that ran
+    during the wait and finished after the wait's final read invalidates the returned one like
+    any other observation of the app; the caller observes again.
+38. MCP cancellation and `turn_ended` (`wait_cancel` on a side connection), Stop, Pause,
+    per-app Stop, gateway deadlines and `shutdown_if_idle` refusing during a wait keep working
+    unchanged. The development stdio transport gets the same concurrency (waits on their own
+    thread, whole-line writes to stdout); end of stdin cancels the session's waits.
+39. Concurrent waits stay bounded by the worker-wide limit of 64; one thread per wait.
+
 ## API
 
 MCP tool `macos_wait` (read-only):
@@ -140,7 +185,7 @@ stay satisfied once seen. A match returns `matchedConditions`, `elapsedMs`,
 resources it used, and (with `app` and `observe`) a fresh `observation`.
 `macos_feedback` reports live counts under `waits` (`active`,
 `axObservers`, `axRegistrations`, `workspaceObservers`, `screenStreams`,
-`fileSources`, `socketSources`) plus lifetime `totals`.
+`fileSources`) plus lifetime `totals`.
 
 JavaScript: `await app.waitFor(conditionOrList, {mode, timeoutMs, recheckMs, observe,
 emit})` adopts the returned observation for the next action;
@@ -150,17 +195,20 @@ defaults to a 30 s timeout: pass a larger `timeout_ms` for long waits.
 ## Design
 
 - Native: `native/Waits.swift`. The daemon (and the stdio development transport)
-  hands `wait`/`wait_cancel` lines to `Waits.response` on the client's own serve
-  thread instead of the main run loop, so two waits never nest and other clients
-  are answered. Setup and teardown hop to the main run loop; evaluation and
-  blocking happen on the serve thread with an `NSCondition`.
+  runs each `wait` line on a thread of its own and keeps reading the connection,
+  so the same client's other requests (handled in order, as before) and other
+  clients are answered while it waits, and two waits never nest. Replies go out
+  whole through the connection's `ReplyWriter` lock (native/Daemon.swift). The
+  reader alone sees end of file: `Waits.endConnection` cancels the connection's
+  waits and returns once their threads finished, then the socket closes.
+  `wait_cancel` is answered inline. Setup and teardown hop to the main run loop;
+  evaluation and blocking happen on the wait's thread with an `NSCondition`.
 - Event sources: one `AXObserver` per wait on the app element (focus, window,
   sheet, created/destroyed, value, title, layout, row count, selected children)
   plus destruction notifications on windows a `closed` condition watches,
   delivered on the main run loop in common modes; `NSWorkspace` launch/terminate
   notifications; one `SCStream` for `visualSettle`; `DispatchSource` vnode
-  watchers on the file and its parent directory; a read source on the client
-  socket for EOF. Frames wake the waiter only on start and rendering transitions:
+  watchers on the file and its parent directory. Frames wake the waiter only on start and rendering transitions:
   the settle deadline is computed.
 - Safety net: re-evaluation every `recheckMs`; the unresponsive probe runs every
   500 ms (or `recheckMs` if lower) on the wait thread.
@@ -175,8 +223,13 @@ defaults to a 30 s timeout: pass a larger `timeout_ms` for long waits.
 - TypeScript: `src/waits.ts` registers `macos_wait`, adds `waitFor` to the
   `cua` API, and `WaitAwareWorker` tracks in-flight wait IDs; MCP request
   cancellation and `turn_ended` send `wait_cancel` on a side connection (an ID
-  that has not arrived yet is refused when it does). The native request timer
-  includes `timeoutMs`.
+  that has not arrived yet is refused when it does). `NativeWorker`
+  (src/native.ts) sends a `wait` without queueing it behind the session's other
+  requests, matches replies by `id`, runs connection startups one at a time, and
+  when one request's timeout or cancellation ends the connection rejects the
+  others in flight with `worker_disconnected`. The development stdio transport
+  still cancels by closing its connection. The native request timer includes
+  `timeoutMs`.
 
 ## Verification
 
@@ -227,6 +280,29 @@ worker answers, and a not-yet-arrived ID is refused on arrival); and visual sett
 trusted dirty rects (item 29). The standard native suite passed alongside:
 `artifacts/e2e-2026-10-16T13-14-04-190Z/result.json`.
 
+### Same-client requests during a wait (2026-10-17, branch input-fixes)
+
+`bun e2e/waits.ts` on the integration build plus these changes (macOS 27.0.1, Apple M3 Max,
+background only): 28 passed, 0 failed, 2 skipped (status-menu Stop/Pause, foreground-gated),
+`artifacts/waits-1792190950817/result.json`. A `macos_click` sent by the same client 200 ms into
+a `valueChanged` wait (3 s timeout):
+
+| | click reply after sending | wait | wait matched the click |
+| --- | --- | --- | --- |
+| before (`artifacts/waits-1792188063161`) | 3296–3329 ms | `wait_timeout` at ~3.5 s | no |
+| after (`artifacts/waits-1792190950817`) | 474–486 ms | matched at 676–687 ms | yes, `ax:AXValueChanged` ~110 ms after the press |
+
+The eval-bench probe agrees: click reply 3534–3535 ms from the wait's start and the wait missed it
+before (`artifacts/bench-before-input-fixes-2026-10-16T22-01-25-399Z`), 691–692 ms with the wait
+matching after (`artifacts/bench-after-input-fixes-2026-10-16T22-56-06-335Z`). With a wait pending,
+a batch of the same client ran at once (1558 ms for its 1.5 s wait step), another client's click
+during that batch was refused with `action_busy`, and the same client's next request waited for
+the batch (answered after 1151 ms), not for the wait. `turn_ended`, MCP cancellation and client
+disconnect still end a wait and release its resources; `bun run e2e:cancellation` passed with and
+without `--native` (`artifacts/cancellation-1792190998673`, `artifacts/cancellation-1792191004046`),
+and the gateway suite passed with and without `--native` (42 and 44 records,
+`artifacts/gateway-1792191265262`, `artifacts/gateway-1792191295063`).
+
 ## Limits
 
 - AppKit posts no notification for an added subview or a changed enabled state;
@@ -236,3 +312,6 @@ trusted dirty rects (item 29). The standard native suite passed alongside:
 - A wait without a target app does not register a menu row, so the status item
   can be hidden while it runs; Pause/Stop all still cancel it.
 - `shutdown_if_idle` refuses while any client has a wait in progress.
+- Through the Executor gateway, calls of one gateway session stay serialized by the
+  gateway itself (its documented rule), so there a wait still delays that session's
+  next call; the native connection behind it no longer does.

@@ -15,8 +15,8 @@
 // Performance gate: --gate <baseline result.json> after a run (exit 1 on a breach), or with
 // --candidate <result.json> to gate a recorded run; --gate-noise <fraction> (default 0.05).
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile } from "node:fs/promises";
-import { loadavg, tmpdir } from "node:os";
+import { mkdir, readFile } from "node:fs/promises";
+import { loadavg } from "node:os";
 import { basename, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -31,6 +31,7 @@ import {
   startFixture,
 } from "./native-fixture.js";
 import { type BenchResult, defaultBudgets, gate } from "./perf-gate.js";
+import { socketPath } from "./socket-dir.js";
 import {
   removeStoppedSocket,
   stageTestWorker,
@@ -726,8 +727,7 @@ const directory = resolve(
 await mkdir(directory, { recursive: true });
 
 const { bundleBuildId, queryWorker } = await import("../src/native.js");
-const socketDir = await mkdtemp(resolve(tmpdir(), "bn-"));
-const socket = resolve(socketDir, "w.sock");
+const socket = socketPath();
 const appPath = schemaOnly
   ? resolve(checkout, "build/macOS Computer Use Worker.app")
   : await stageTestWorker(checkout);

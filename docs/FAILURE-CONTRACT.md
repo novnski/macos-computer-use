@@ -140,3 +140,35 @@ screenshot when permission exists; clean client/server/worker shutdown.
 - Simultaneous GUI and MCP startup must converge on one worker. A losing process
   must never unlink the socket of a running worker. Only the process holding the
   daemon lock may remove an owned, verified-stale socket.
+
+## E2E socket directories (planned before implementation)
+
+- A Unix socket path longer than 103 bytes (104 with its NUL) cannot be bound; a suite whose
+  socket lives under the checkout's `build/` fails to start its worker in a worktree. Every
+  suite gets its sockets from one helper (`e2e/socket-dir.ts`), which refuses a path that does
+  not fit before anything is launched.
+- The directory is private and per run: created with `mkdtemp` (mode 0700, owned by the
+  user) under `$TMPDIR`, or under `/tmp` when `$TMPDIR` is too deep. Never the user's
+  `~/Library/Caches/macos-computer-use`, where the shared `control.sock` lives; two suites
+  never share a socket or its lock file.
+- The gateway directory is a not-yet-existing child of such a directory, so the gateway
+  creates it with its own private-mode check.
+- The directory is removed when the suite exits. Suites still ask their worker to
+  `shutdown_if_idle` first; a worker still deferring its exit keeps its open socket.
+- No per-suite length checks or fallbacks remain.
+
+## Test workers and suite cleanup (found on the integration tree, 2026-10-17)
+
+- A test process (MACOS_COMPUTER_USE_E2E_TEST_GRANTS, set by e2e/test-worker.ts) that has no
+  private socket must fail (`test_socket_required`) instead of connecting to or launching a worker
+  on the user's control.sock. Found: e2e/gateway.ts without `--native` passed the test flags but no
+  socket, so `turn_ended` started a test worker on the user's socket. A worker started with
+  `--e2e-test-grants` on control.sock exits at once (64).
+- Servers a suite starts get the private socket explicitly: StdioClientTransport without `env`
+  passes only the SDK's default variables, so such a server would use the user's worker.
+- A test worker never takes the foreground: it ignores reopen events, shows its setup window
+  without activating, and if anything activates it anyway the previous app gets the foreground
+  back at once; `macos_feedback.testWorker` counts such incidents.
+- Every exit path of a suite ends what it started: workers serving a socket of the run's private
+  directory (e2e/socket-dir.ts) and fixtures running from the checkout's build folder
+  (`stageTestWorker` registers it), besides each suite's own shutdown and quit steps.

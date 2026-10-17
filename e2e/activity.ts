@@ -18,7 +18,6 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { createConnection } from "node:net";
-import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -30,6 +29,7 @@ import {
   launchInBackground,
 } from "./focus-guard.js";
 import { signForTests } from "./sign.js";
+import { socketPath } from "./socket-dir.js";
 import {
   removeStoppedSocket,
   stageTestWorker,
@@ -81,10 +81,7 @@ signForTests(timelineAX);
 const workerApp = await stageTestWorker(root);
 const store = resolve(dir, "store");
 const reduceMotionStore = resolve(dir, "store-reduce-motion");
-const socket = resolve(
-  homedir(),
-  `Library/Caches/macos-computer-use/a-${process.pid}.sock`,
-);
+const socket = socketPath();
 
 // ---------- results ----------
 const checks: { check: string; passed: boolean; detail?: unknown }[] = [];

@@ -21,6 +21,14 @@ final class Canvas: NSView {
         needsDisplay = true
         fixture?.record("canvas_click", ["x": Double(point.x), "y": Double(point.y)])
     }
+    override func mouseDragged(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        fixture?.record("canvas_drag", ["x": Double(point.x), "y": Double(point.y)])
+    }
+    override func mouseUp(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        fixture?.record("canvas_up", ["x": Double(point.x), "y": Double(point.y)])
+    }
 }
 
 /// A solid magenta button: AX sees a button titled "Target"; the suite finds it in images by color.
@@ -207,6 +215,9 @@ final class BatchFixture: NSObject, NSApplicationDelegate {
             window.makeFirstResponder(name)
             window.layoutIfNeeded()
             record("reset")
+        case "unfocus":
+            window.makeFirstResponder(nil)
+            record("unfocused")
         case "quit": NSApp.terminate(nil)
         default: record("unknown_command", ["command": parts.first ?? ""])
         }

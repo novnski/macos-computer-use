@@ -7,8 +7,7 @@
 // Run: bun run build && "$HOME/Library/Application Support/macos-computer-use/e2e-lock.sh" bun e2e/capture-privacy.ts
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
@@ -21,17 +20,17 @@ import {
   launchInBackground,
 } from "./focus-guard.js";
 import { signForTests } from "./sign.js";
+import { socketPath } from "./socket-dir.js";
 import { removeStoppedSocket, stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const dir = resolve(root, `artifacts/capture-privacy-${stamp}`);
 await mkdir(dir, { recursive: true });
-const socketDir = await mkdtemp(resolve(tmpdir(), "cp-"));
 const env = {
   ...process.env,
   MACOS_COMPUTER_USE_APP_PATH: await stageTestWorker(root),
-  MACOS_COMPUTER_USE_SOCKET_PATH: resolve(socketDir, "w.sock"),
+  MACOS_COMPUTER_USE_SOCKET_PATH: socketPath(),
   MACOS_COMPUTER_USE_WORKER_MODE: "daemon",
 } as Record<string, string>;
 const domain = "dev.novnski.macos-computer-use.worker.e2e";
@@ -1104,6 +1103,5 @@ try {
   process.stdout.write(
     `${JSON.stringify({ outcome: summary.outcome, passed: summary.passed, failed: summary.failed, dir })}\n`,
   );
-  await rm(socketDir, { recursive: true, force: true });
   process.exitCode = failed.length === 0 ? 0 : 1;
 }
