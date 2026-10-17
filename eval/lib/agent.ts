@@ -226,6 +226,8 @@ export async function runEpisode(options: {
   /** PNGs saved from the latest tool results (the message the next request ends with). */
   let savedImages: string[] = [];
   let client: Client | undefined;
+  // The guest server's stderr (worker crashes, SSH drops), kept with the episode's artifacts.
+  const serverStderr: string[] = [];
   const sleep = (seconds?: number) =>
     seconds && limits.delayScale > 0
       ? Bun.sleep(seconds * 1000 * limits.delayScale)
@@ -254,9 +256,14 @@ export async function runEpisode(options: {
       name: "macos-computer-use-eval-runner",
       version: "0.1.0",
     });
-    await client.connect(
-      new StdioClientTransport({ ...guest.mcp, stderr: "pipe" }),
-    );
+    const transport = new StdioClientTransport({
+      ...guest.mcp,
+      stderr: "pipe",
+    });
+    transport.stderr?.on("data", (chunk: Buffer) => {
+      serverStderr.push(chunk.toString());
+    });
+    await client.connect(transport);
     const listed: Record<string, unknown>[] = [];
     let cursor: string | undefined;
     do {
@@ -516,6 +523,10 @@ export async function runEpisode(options: {
   await writeFile(
     resolve(directory, "tool-calls.jsonl"),
     `${toolLog.join("\n")}\n`,
+  );
+  await writeFile(
+    resolve(directory, "server-stderr.log"),
+    serverStderr.join("").slice(-200000),
   );
   await writeFile(
     resolve(directory, "setup.json"),
