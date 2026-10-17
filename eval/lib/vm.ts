@@ -143,6 +143,12 @@ export const settleGuestScript = [
   "defaults -currentHost delete com.apple.loginwindow TALAppsToRelaunchAtLogin 2>/dev/null",
   "defaults -currentHost write com.apple.loginwindow TALLogoutSavesState -bool false",
   'rm -rf ~/Library/"Saved Application State"/*',
+  // Chrome updated itself mid-episode (139 to 155), so Chrome tasks were not repeatable: remove
+  // Google's updater agents and the updater itself (the guest has passwordless sudo).
+  "launchctl list | awk '/com\\.google\\./ {print $3}' | xargs -n1 launchctl remove 2>/dev/null",
+  'rm -f ~/Library/LaunchAgents/com.google.*.plist; rm -rf ~/Library/"Application Support/Google/GoogleUpdater"',
+  "sudo -n rm -f /Library/LaunchAgents/com.google.*.plist /Library/LaunchDaemons/com.google.*.plist 2>/dev/null",
+  'sudo -n rm -rf /Library/"Application Support/Google/GoogleUpdater" 2>/dev/null',
   "sleep 2; sync; true",
 ].join("\n");
 export const defaultUtm: UtmOptions = {
