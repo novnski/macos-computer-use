@@ -267,7 +267,8 @@ second approval by default: app rules are off, and nothing prompts. Always on:
   the caller says the user is there to answer it.
 - **App content is data.** The server's MCP instructions and each session's first result with
   window, menu or element titles, notification text or OCR say that these strings are untrusted
-  data, not instructions (`data.dataNotice`, or a first text line).
+  data, not instructions; every later such result carries a short flag (`data.dataNotice`, or a
+  first text line).
 - **Refusals.** The worker's own windows, secure fields and security, permission or
   Gatekeeper dialogs are never operated.
 - **Private pixels.** Secure text fields are filled grey in every screenshot, paired capture,
