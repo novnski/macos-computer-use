@@ -441,6 +441,8 @@ if (command === "keygen") {
     "pkill -f mcu-allow.js >/dev/null 2>&1; pkill -f allow_permission.py >/dev/null 2>&1",
     `cat > /tmp/mcu-allow.js <<'MCU_ALLOW'\n${allowScript}\nMCU_ALLOW`,
     "nohup /usr/bin/osascript -l JavaScript /tmp/mcu-allow.js > /tmp/mcu-allow.log 2>&1 &",
+    // Apps already running before the task's own setup (a clean base starts none but Finder).
+    "ps -axo command= | sed -n 's|^/\\(System/\\)\\{0,1\\}Applications/\\([^/]*\\)\\.app/Contents/MacOS/.*|\\2|p'",
     "true",
   ].join("\n");
   const tasks: EpisodeTask[] = selected.map((task) => ({

@@ -250,6 +250,7 @@ export async function runEpisode(options: {
       const started = await guest.exec(task.environment, 60000);
       setupLog.environment = {
         code: started.code,
+        appsAtStart: started.stdout.split("\n").filter(Boolean),
         stderr: started.stderr.slice(-2000),
       };
     }
