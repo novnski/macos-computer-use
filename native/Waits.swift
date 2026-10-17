@@ -863,6 +863,7 @@ final class Waiter {
             files[condition.index] = watch
         }
         if let visual = conditions.first(where: { $0.kind == "visualSettle" }), let pid = pid {
+            try Waits.onMain { try CapturePrivacy.refuseExcluded(pid: pid) }
             let windowId = try selectWindow(pid: pid, requested: visual.windowId)
             let stream = SettleStream(waiter: self, windowId: windowId)
             settle = stream

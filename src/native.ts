@@ -14,6 +14,8 @@ import { activityArgs } from "./activity.js";
 type Reply = {
   id: number;
   ok: boolean;
+  /** An interim line before the reply: the worker's progress for this request (protocol.md, item 7). */
+  progress?: Record<string, unknown>;
   result?: Record<string, unknown>;
   error?: {
     code: string;
@@ -155,9 +157,14 @@ export function queryWorker(
  * flag only on a private transport and only for fixture bundle IDs (docs/features/consent.md).
  */
 function testGrantFlag(): string[] {
-  return process.env.MACOS_COMPUTER_USE_E2E_TEST_GRANTS === "1"
-    ? ["--e2e-test-grants"]
-    : [];
+  if (process.env.MACOS_COMPUTER_USE_E2E_TEST_GRANTS !== "1") return [];
+  // A fixture `shortcuts` CLI for the structured actions suite (docs/features/structured-actions.md),
+  // honored only by a test worker on a private transport.
+  const shortcuts = process.env.MACOS_COMPUTER_USE_E2E_SHORTCUTS_CLI;
+  return [
+    "--e2e-test-grants",
+    ...(shortcuts ? ["--e2e-shortcuts-cli", shortcuts] : []),
+  ];
 }
 export class NativeError extends Error {
   constructor(
@@ -168,6 +175,7 @@ export class NativeError extends Error {
     super(message);
   }
 }
+export type ProgressSink = (value: Record<string, unknown>) => void;
 /**
  * Requests that do not queue behind the connection's other requests: the worker runs a wait on its
  * own thread and answers other requests meanwhile (docs/features/waits.md items 30-39).
@@ -177,10 +185,18 @@ type Pending = {
   resolve: (reply: Record<string, unknown>) => void;
   reject: (error: Error) => void;
   timer: ReturnType<typeof setTimeout>;
+  onProgress?: ProgressSink;
 };
 export class NativeWorker {
   /** The MCP client's clientInfo, sent with every request for timeline rows, cursor labels and notices. */
   clientInfo?: () => { name: string; version?: string } | undefined;
+  /**
+   * The progress sink of the tool call making a request, if its client asked for progress
+   * (src/progress.ts). Read when a request is made, inside the call's async context.
+   */
+  progressSink?: () => ProgressSink | undefined;
+  /** Methods whose worker handlers send progress lines when asked. */
+  static readonly progressMethods = new Set(["batch", "read_text", "record"]);
   private transport?: Transport;
   private nextId = 0;
   private queue: Promise<unknown> = Promise.resolve();
@@ -202,6 +218,10 @@ export class NativeWorker {
       try {
         const reply = JSON.parse(line) as Reply;
         const pending = this.pending.get(reply.id);
+        if (reply.progress && pending) {
+          pending.onProgress?.(reply.progress);
+          return;
+        }
         if (!pending) {
           this.abort(
             new NativeError("worker_protocol_error", "Unexpected native reply"),
@@ -466,6 +486,9 @@ export class NativeWorker {
     signal?: AbortSignal,
   ): Promise<Record<string, unknown>> {
     const generation = this.generation;
+    const onProgress = NativeWorker.progressMethods.has(method)
+      ? this.progressSink?.()
+      : undefined;
     const cancelled = () =>
       new NativeError(
         "server_closed",
@@ -520,10 +543,10 @@ export class NativeWorker {
               ),
             nativeRequestTimeout(args),
           );
-          this.pending.set(id, { resolve, reject, timer });
+          this.pending.set(id, { resolve, reject, timer, onProgress });
           const client = this.clientInfo?.();
           transport.input.write(
-            `${JSON.stringify({ ...args, ...(client ? { activityClient: { name: client.name, version: client.version } } : {}), id, method })}\n`,
+            `${JSON.stringify({ ...args, ...(client ? { activityClient: { name: client.name, version: client.version } } : {}), ...(onProgress ? { progress: true } : {}), id, method })}\n`,
             (error) => {
               if (error) this.abort(error);
             },

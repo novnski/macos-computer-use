@@ -18,7 +18,7 @@ for (const file of (await readdir(resolve(root, "native")))
   digest.update(await readFile(resolve(root, "native", file)));
 const buildId = digest.digest("hex").slice(0, 16);
 // Every native source except standalone helpers with their own entry point is part of the worker.
-const standaloneHelpers = new Set(["Clipboard.swift"]);
+const standaloneHelpers = new Set(["Clipboard.swift", "ScriptRunner.swift"]);
 const workerSources = (await readdir(resolve(root, "native")))
   .filter((name) => name.endsWith(".swift") && !standaloneHelpers.has(name))
   .sort()
@@ -107,6 +107,33 @@ await run([
   "-o",
   `${bundle}/Resources/AppIcon.icns`,
 ]);
+// The Scripts helper (docs/features/structured-actions.md): a separate background-only app the
+// worker launches through LaunchServices, so scripts never inherit the worker's privacy grants.
+const scriptsHelper = `${bundle}/Helpers/macOS Computer Use Scripts.app/Contents`;
+await mkdir(`${scriptsHelper}/MacOS`, { recursive: true });
+await Bun.write(
+  `${scriptsHelper}/Info.plist`,
+  `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.novnski.macos-computer-use.scripts</string><key>CFBundleName</key><string>macOS Computer Use Scripts</string><key>CFBundleExecutable</key><string>macos-computer-use-scripts</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleVersion</key><string>1</string><key>CFBundleShortVersionString</key><string>0.1.0</string><key>MacOSComputerUseBuildID</key><string>${buildId}</string><key>LSMinimumSystemVersion</key><string>14.2</string><key>LSBackgroundOnly</key><true/><key>NSAppleEventsUsageDescription</key><string>macOS Computer Use runs the scripts you allow against this app.</string></dict></plist>`,
+);
+await swiftc(
+  [
+    "-parse-as-library",
+    "-swift-version",
+    "5",
+    "-O",
+    "-framework",
+    "AppKit",
+    "-framework",
+    "Carbon",
+    "-framework",
+    "OSAKit",
+    "native/ScriptRunner.swift",
+  ],
+  `${scriptsHelper}/MacOS/macos-computer-use-scripts`,
+  minimumTarget,
+);
 const identitiesProcess = Bun.spawn(
   ["security", "find-identity", "-v", "-p", "codesigning"],
   { stdout: "pipe", stderr: "pipe" },
@@ -125,6 +152,17 @@ if (!identity)
   throw new Error(
     "Select MACOS_COMPUTER_USE_SIGNING_IDENTITY from security find-identity -v -p codesigning. Ad-hoc builds require explicit '-'.",
   );
+// Nested code first: the worker's signature seals the signed helper.
+await run([
+  "codesign",
+  "--force",
+  "--sign",
+  identity,
+  "--timestamp=none",
+  "--identifier",
+  "dev.novnski.macos-computer-use.scripts",
+  resolve(scriptsHelper, ".."),
+]);
 await run([
   "codesign",
   "--force",

@@ -27,8 +27,14 @@ const env = {
 } as Record<string, string>;
 const records: unknown[] = [];
 let outcome = "failed";
-const call = async (name: string, args: Record<string, unknown> = {}) => {
+type Note = { at: number; progress: number; total?: number; message?: string };
+const call = async (
+  name: string,
+  args: Record<string, unknown> = {},
+  notes?: Note[],
+) => {
   const client = new Client({ name: "gateway-e2e", version: "1" });
+  const started = Date.now();
   const transport = new StdioClientTransport({
     command: "node",
     args: [resolve(root, "dist/gateway.js")],
@@ -43,7 +49,15 @@ const call = async (name: string, args: Record<string, unknown> = {}) => {
     await client.connect(transport);
     const result = await client.callTool(
       { name, arguments: args },
-      { timeout: 120000 },
+      {
+        timeout: 120000,
+        ...(notes
+          ? {
+              onprogress: (value: Omit<Note, "at">) =>
+                notes.push({ at: Date.now() - started, ...value }),
+            }
+          : {}),
+      },
     );
     const text = result.content
       .filter((item) => item.type === "text")
@@ -180,15 +194,46 @@ try {
       );
     });
     try {
-      const waited = await call("macos_wait", {
-        session_id: a.session_id,
-        conditions: [{ kind: "file", path: marker, state: "exists" }],
-        timeoutMs: 55000,
-        observe: false,
-      });
+      // The proxy relays the session server's progress (docs/features/protocol.md, item 9).
+      const notes: Note[] = [];
+      const waited = await call(
+        "macos_wait",
+        {
+          session_id: a.session_id,
+          conditions: [{ kind: "file", path: marker, state: "exists" }],
+          timeoutMs: 55000,
+          observe: false,
+        },
+        notes,
+      );
       assert.ok(!waited.result.isError, waited.text);
       assert.equal(JSON.parse(waited.text).data.matched, true);
       records.push({ nativeWaitBeyondGatewayDefault: true });
+      // ~29 at one per second, then one per 5 s after 30 s, over a 42 s wait.
+      assert.ok(
+        notes.length >= 25 && notes.length <= 40,
+        `${notes.length} relayed notifications`,
+      );
+      for (const [index, note] of notes.entries()) {
+        assert.equal(note.total, 55, "total is the wait's timeout in seconds");
+        assert.match(note.message ?? "", /^macos_wait: /);
+        if (index > 0) {
+          const previous = notes[index - 1] as Note;
+          assert.ok(
+            note.progress > previous.progress,
+            "relayed progress increases",
+          );
+          assert.ok(
+            note.at - previous.at >= (previous.at > 32000 ? 4000 : 700),
+            `gap ${note.at - previous.at} ms at ${previous.at} ms`,
+          );
+        }
+      }
+      records.push({
+        relayedProgress: notes.length,
+        first: notes[0],
+        last: notes.at(-1),
+      });
     } finally {
       await writer;
     }

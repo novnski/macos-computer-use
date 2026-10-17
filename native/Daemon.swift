@@ -92,6 +92,9 @@ final class NativeDaemon {
                 return true
             }
         }
+        // Progress lines (written on the main thread while a request runs) go through the same
+        // writer, so they never interleave with a wait's reply. They arrive with their newline.
+        worker.progress.write = { data in _ = writer.write(Data(data.dropLast())) }
         // Waits run on their own threads while this one keeps reading the client's requests
         // (docs/features/waits.md items 30-39). Only this reader detects end of file: it ends the
         // connection's waits and closes the socket after their threads have finished with it.
@@ -123,7 +126,9 @@ final class NativeDaemon {
                     }
                     continue
                 }
-                let output = refused ?? Waits.response(line, worker: worker) ?? onMain { WorkerMain.response(line, worker: worker) }
+                // Structured actions run on this thread (native/StructuredActions.swift).
+                let output = refused ?? Waits.response(line, worker: worker) ?? StructuredActions.response(line, worker: worker, client: client)
+                    ?? onMain { WorkerMain.response(line, worker: worker) }
                 if !writer.write(output) { return }
             }
             scanned = pending.count

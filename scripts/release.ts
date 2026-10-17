@@ -328,8 +328,39 @@ async function sign(
     path,
   ]);
 }
+// The Scripts helper (docs/features/structured-actions.md) is nested code: signed first, with the
+// hardened runtime and the Apple Events entitlement it needs to send events to the granted app.
+const scriptsHelper = resolve(
+  stageApp,
+  "Contents/Helpers/macOS Computer Use Scripts.app",
+);
+async function signScriptsHelper(identity: string, distribution: boolean) {
+  if (!existsSync(scriptsHelper)) return;
+  const entitlements = resolve(out, "scripts-helper.entitlements");
+  await writeFile(
+    entitlements,
+    `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>com.apple.security.automation.apple-events</key><true/></dict></plist>`,
+  );
+  await run([
+    "codesign",
+    "--force",
+    "--options",
+    "runtime",
+    distribution ? "--timestamp" : "--timestamp=none",
+    "--entitlements",
+    entitlements,
+    "--identifier",
+    "dev.novnski.macos-computer-use.scripts",
+    "--sign",
+    identity,
+    scriptsHelper,
+  ]);
+}
 await stage("sign", async () => {
   if (releaseIdentity) {
+    await signScriptsHelper(releaseIdentity.hash, true);
     await sign(stageApp, releaseIdentity.hash, true, bundleId);
     await run([
       "codesign",
@@ -349,6 +380,7 @@ await stage("sign", async () => {
     );
   // Embedding the runtime changed the bundle; re-sign it so the preview verifies, with the same
   // hardened-runtime flags a release uses.
+  await signScriptsHelper(previewIdentity, false);
   await sign(stageApp, previewIdentity, false, bundleId);
   await run([
     "codesign",

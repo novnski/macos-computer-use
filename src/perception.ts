@@ -2,11 +2,15 @@
 // compact observations, element search and tool profiles.
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
+import { type BlockerReport, formatBlockers } from "./blockers.js";
 import {
-  type Blocker,
-  type BlockerReport,
-  formatBlockers,
-} from "./blockers.js";
+  type AXQualityData,
+  axQualityLine,
+  type Distraction,
+  distractionLines,
+  type MarksData,
+  marksLines,
+} from "./marks.js";
 
 /** Returned-image options. The worker scales and encodes; captures stay at full density. */
 export const imageFields = {
@@ -118,8 +122,7 @@ export type ObservationData = {
     requiresRequery?: boolean;
     quietRemainingMs?: number;
   };
-  /** An observation with includeBlockers carries the blocker list itself (native/Blockers.swift). */
-  blockers?: Blocker[] | BlockerReport;
+  blockers?: BlockerReport | BlockerReport["blockers"];
   screenshot?: Record<string, unknown>;
   ocr?: {
     level?: string;
@@ -128,6 +131,9 @@ export type ObservationData = {
     blankCapture?: boolean;
     structure?: unknown;
   };
+  axQuality?: AXQualityData;
+  marks?: MarksData;
+  distractions?: Distraction[];
 };
 
 // Elements an agent can act on directly. Windows and sheets stay as anchors so the filtered
@@ -250,17 +256,23 @@ function headerLines(data: ObservationData): string[] {
       `screenshot window ${shot.windowId}: ${shot.pixelWidth}x${shot.pixelHeight} ${shot.mimeType ?? ""} from ${shot.sourcePixelWidth ?? shot.pixelWidth}x${shot.sourcePixelHeight ?? shot.pixelHeight}; screen x = ${bounds ? round(bounds.x) : "?"} + px / ${shot.pixelsPerPoint}, y = ${bounds ? round(bounds.y) : "?"} + py / ${shot.pixelsPerPoint}`,
     );
   }
-  if (Array.isArray(data.blockers))
+  // includeBlockers returns the blocker list itself; macos_blockers returns a whole report.
+  if (data.blockers)
     lines.push(
-      formatBlockers({
-        target: data.app ?? null,
-        blockers: data.blockers,
-        blocked: data.blockers.some((item) => item.blocksTarget),
-        checkedAt: "",
-        windowNamesReadable: true,
-      }),
+      formatBlockers(
+        Array.isArray(data.blockers)
+          ? {
+              target: data.app,
+              blockers: data.blockers,
+              blocked: data.blockers.some((item) => item.blocksTarget),
+              checkedAt: "",
+              windowNamesReadable: true,
+            }
+          : data.blockers,
+      ),
     );
-  else if (data.blockers) lines.push(formatBlockers(data.blockers));
+  if (data.distractions) lines.push(...distractionLines(data.distractions));
+  if (data.axQuality) lines.push(axQualityLine(data.axQuality));
   return lines;
 }
 function statusLines(data: ObservationData): string[] {
@@ -323,6 +335,7 @@ export function observationText(
   } else for (const element of all) lines.push(elementLine(element));
   lines.push(...statusLines(data));
   if (data.ocr) lines.push(...ocrLines(data.ocr));
+  if (data.marks) lines.push(...marksLines(data.marks));
   return lines.join("\n");
 }
 
@@ -567,6 +580,10 @@ export function registerPerceptionTools(
             return `${elementLine(element, 0)}${where ? ` in ${where}` : ""}`;
           }),
           ...statusLines(observed),
+          ...(observed.distractions
+            ? distractionLines(observed.distractions)
+            : []),
+          ...(observed.axQuality ? [axQualityLine(observed.axQuality)] : []),
         ];
         text = lines.join("\n");
       }

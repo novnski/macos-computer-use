@@ -12,6 +12,8 @@
 // Flags: --repeat N, --checkout <dir>, --server <server.js>, --label <name>, --runtime node|bun,
 // --only <scenario or prefix,...>, --out <dir>, --env KEY=VALUE (repeatable; passed to the server,
 // e.g. --env MACOS_COMPUTER_USE_STRUCTURED_CONTENT=off for a separate configuration).
+// Performance gate: --gate <baseline result.json> after a run (exit 1 on a breach), or with
+// --candidate <result.json> to gate a recorded run; --gate-noise <fraction> (default 0.05).
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile } from "node:fs/promises";
 import { loadavg } from "node:os";
@@ -28,6 +30,7 @@ import {
   type RunningFixture,
   startFixture,
 } from "./native-fixture.js";
+import { type BenchResult, defaultBudgets, gate } from "./perf-gate.js";
 import { socketPath } from "./socket-dir.js";
 import {
   removeStoppedSocket,
@@ -638,6 +641,48 @@ if (argv[0] === "--compare") {
   console.log(lines.join("\n"));
   console.log(JSON.stringify({ artifact: out }));
   process.exit(0);
+}
+
+// ---------------------------------------------------------------- performance gate
+const gateBaseline = flag("gate");
+const gateBudgets = {
+  ...defaultBudgets,
+  noise: Number(flag("gate-noise") ?? defaultBudgets.noise),
+};
+/** Gates `candidate` against the --gate baseline, writes gate.md/gate.json, returns the breaches. */
+async function runGate(
+  candidate: BenchResult,
+  outDir: string,
+): Promise<number> {
+  const baseline = JSON.parse(
+    await readFile(gateBaseline as string, "utf8"),
+  ) as BenchResult;
+  const verdict = gate(baseline, candidate, gateBudgets);
+  await Bun.write(resolve(outDir, "gate.md"), verdict.markdown);
+  await Bun.write(
+    resolve(outDir, "gate.json"),
+    JSON.stringify(
+      {
+        baseline: gateBaseline,
+        budgets: gateBudgets,
+        failed: verdict.failed,
+        rows: verdict.rows,
+      },
+      null,
+      2,
+    ),
+  );
+  console.log(verdict.markdown);
+  return verdict.failed;
+}
+// --gate <baseline> --candidate <result>: gate a recorded run without measuring.
+if (gateBaseline && flag("candidate")) {
+  const candidatePath = resolve(flag("candidate") as string);
+  const candidate = JSON.parse(
+    await readFile(candidatePath, "utf8"),
+  ) as BenchResult;
+  const failed = await runGate(candidate, resolve(candidatePath, ".."));
+  process.exit(failed ? 1 : 0);
 }
 
 // ---------------------------------------------------------------- setup
@@ -1487,4 +1532,10 @@ nodeRepl.write("done");
   console.log(JSON.stringify({ outcome: result.outcome, artifact: directory }));
   process.exitCode =
     result.outcome === "passed" ? 0 : result.outcome === "blocked" ? 2 : 1;
+  // A gate breach fails the run even when every scenario passed.
+  if (
+    gateBaseline &&
+    (await runGate(result as unknown as BenchResult, directory))
+  )
+    process.exitCode = 1;
 }

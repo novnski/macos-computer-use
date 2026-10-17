@@ -75,6 +75,13 @@ final class SessionRecording: NSObject, SCStreamOutput, SCStreamDelegate {
     // macOS 15+: SCRecordingOutput and its observer, untyped for the 14.2 deployment target.
     private var recordingOutput: AnyObject?
     private var recordingObserver: AnyObject?
+    /// Secure-field frames as fractions of the window (CapturePrivacy.swift), refreshed from the main
+    /// thread; a frame is appended only while they are fresh. Confined to `queue`.
+    private var masks: [CGRect] = []
+    private var masksUptime: TimeInterval = 0
+    private var maskedFrames = 0, staleFrames = 0, maxRegions = 0, scans = 0, incompleteScans = 0
+    private var lastScanReason: String?
+    static let maskLifetime: TimeInterval = 1
 
     init(session: String, pid: pid_t, bundleId: String, windowId: Int, engine: Engine, directory: URL, baseName: String,
          maxDuration: TimeInterval, maxBytes: Int64, fps: Int) {
@@ -180,10 +187,13 @@ final class SessionRecording: NSObject, SCStreamOutput, SCStreamDelegate {
         guard engine == .assetWriter, accepting, let writer = writer, writer.status == .writing else { return }
         // A frame of another size than the input was configured for fails the whole writer.
         guard CVPixelBufferGetWidth(image) == pixelWidth, CVPixelBufferGetHeight(image) == pixelHeight else { droppedFrames += 1; return }
+        // Never append a frame whose secure-field masks may be out of date (capture-privacy.md, item 21).
+        guard ProcessInfo.processInfo.systemUptime - masksUptime <= Self.maskLifetime else { staleFrames += 1; return }
         if firstPTS == nil { writer.startSession(atSourceTime: .zero); firstPTS = pts }
         let target = slot(pts)
         if let last = lastSlot, target <= last { droppedFrames += 1; return }
         guard let copy = copyFrame(image) else { droppedFrames += 1; return }
+        if !masks.isEmpty { CapturePrivacy.fill(copy, normalized: masks); maskedFrames += 1 }
         fillSlots(through: target - 1)
         if appendFrame(copy, slot: target) { previousFrame = copy; lastAppendUptime = ProcessInfo.processInfo.systemUptime; appendedFrames += 1 }
         else { droppedFrames += 1 }
@@ -246,6 +256,27 @@ final class SessionRecording: NSObject, SCStreamOutput, SCStreamDelegate {
                 return image
             }
             RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+        return nil
+    }
+    /// Main thread: rescans the recorded window for secure fields and hands the masks to the sample
+    /// queue. Returns the never-capture reason when the app was added to the list.
+    func refreshMasks() -> String? {
+        if let reason = CapturePrivacy.exclusion(pid: pid) { return reason }
+        let row = (CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(windowId)) as? [[String: Any]])?.first
+        let bounds = (row?[kCGWindowBounds as String] as? [String: Any]).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) } ?? .zero
+        guard bounds.width > 0, bounds.height > 0 else { return nil }
+        let (scan, axFrame) = CapturePrivacy.scanWindow(pid: pid, windowId: windowId, captureBounds: bounds, timeLimit: 0.1)
+        let origin = axFrame?.origin ?? bounds.origin
+        let normalized = scan.regions.map { rect in
+            CGRect(x: (rect.minX - origin.x) / bounds.width, y: (rect.minY - origin.y) / bounds.height,
+                   width: rect.width / bounds.width, height: rect.height / bounds.height)
+        }.filter { $0.intersects(CGRect(x: 0, y: 0, width: 1, height: 1)) }
+        let now = ProcessInfo.processInfo.systemUptime
+        queue.async { [self] in
+            masks = normalized; masksUptime = now; scans += 1
+            maxRegions = max(maxRegions, normalized.count)
+            if !scan.complete { incompleteScans += 1; lastScanReason = scan.reason }
         }
         return nil
     }
@@ -353,6 +384,13 @@ final class SessionRecording: NSObject, SCStreamOutput, SCStreamDelegate {
             "pixelWidth": pixelWidth, "pixelHeight": pixelHeight, "bytes": currentBytes,
             "elapsedMs": Int(((stoppedAt ?? Date()).timeIntervalSince(startedAt)) * 1000)]
         if engine == .assetWriter { row["frames"] = frames } else { row["frames"] = ["complete": frames["complete"] ?? 0, "idle": frames["idle"] ?? 0] }
+        var redaction: [String: Any] = queue.sync {
+            ["maskedFrames": maskedFrames, "staleFramesSkipped": staleFrames, "maxRegions": maxRegions, "scans": scans, "incompleteScans": incompleteScans,
+             "currentRegions": masks.count, "fill": CapturePrivacy.fillHex]
+        }
+        if let reason = queue.sync(execute: { lastScanReason }) { redaction["lastIncompleteReason"] = reason }
+        row["redactions"] = redaction["maxRegions"]
+        row["redaction"] = redaction
         if #available(macOS 15.0, *), let observer = recordingObserver as? RecordingOutputObserver { row["recordingStarted"] = observer.started.result != nil }
         if let seconds = recordedSeconds, seconds.isFinite { row["recordedMs"] = Int(seconds * 1000) }
         if let reason = stopReason { row["stopReason"] = reason }
@@ -376,8 +414,8 @@ final class SessionRecordings {
     private var active: [SessionRecording] { order.compactMap { recordings[$0] }.filter { $0.isActive } }
 
     static var capabilities: [String: Any] {
-        var engines = ["asset_writer"]
-        if #available(macOS 15.0, *) { engines.insert("recording_output", at: 0) }
+        // recording_output exists on macOS 15+ but cannot fill secure fields, so it is refused.
+        let engines = ["asset_writer"]
         return ["engines": engines, "defaultEngine": engines[0], "screenRecording": CGPreflightScreenCaptureAccess(),
             "maxActivePerSession": maxPerSession, "maxActive": maxActive]
     }
@@ -387,6 +425,7 @@ final class SessionRecordings {
         switch try string(input, "action") {
         case "start": return try start(input, worker: worker)
         case "stop":
+            worker.progress.report(["phase": "finalizing the recording"])
             if let id = input["recordingId"] as? String, !id.isEmpty {
                 guard let recording = recordings[id], recording.session == session else { try fail("recording_not_found", "No recording \(id) in this session") }
                 recording.finish(reason: "stop_requested")
@@ -407,14 +446,16 @@ final class SessionRecordings {
     private func start(_ input: [String: Any], worker: Worker) throws -> [String: Any] {
         guard CGPreflightScreenCaptureAccess() else { try fail("screen_recording_permission_required", "Enable Screen & System Audio Recording permission for the launching app or macOS Computer Use Worker, then restart this MCP server.") }
         let app = try worker.resolve(string(input, "app"))
+        try CapturePrivacy.refuseExcluded(app)
+        try CapturePrivacy.requireAccessibility("A recording")
         let engine: SessionRecording.Engine
         switch input["engine"] as? String ?? "auto" {
-        case "auto":
-            if #available(macOS 15.0, *) { engine = .recordingOutput } else { engine = .assetWriter }
-        case "asset_writer": engine = .assetWriter
+        // SCRecordingOutput writes frames straight to the file, so secure fields could not be filled:
+        // every recording uses the asset writer (docs/features/capture-privacy.md, item 21).
+        case "auto", "asset_writer": engine = .assetWriter
         case "recording_output":
             guard #available(macOS 15.0, *) else { try fail("recording_engine_unavailable", "SCRecordingOutput requires macOS 15; use engine \"asset_writer\" or \"auto\"") }
-            engine = .recordingOutput
+            try fail("recording_redaction_unsupported", "SCRecordingOutput writes frames straight to the file, so secure text fields could not be filled. Use engine \"auto\" or \"asset_writer\". Nothing was recorded.")
         default: try fail("invalid_input", "engine must be auto, recording_output or asset_writer")
         }
         let directory = try string(input, "directory")
@@ -450,6 +491,8 @@ final class SessionRecordings {
             maxDuration: maxDurationMs / 1000, maxBytes: Int64(maxBytes), fps: fps)
         recording.onStreamStopped = { [weak self] recording, reason in recording.finish(reason: reason); self?.releaseIfIdle() }
         installLifecycleHooks()
+        // Masks exist before the first frame can be appended.
+        _ = recording.refreshMasks()
         do { try recording.start() } catch { releaseIfIdle(); throw error }
         recordings[recording.id] = recording
         order.append(recording.id)
@@ -479,7 +522,10 @@ final class SessionRecordings {
         if timer == nil {
             let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
                 guard let self = self else { return }
-                for recording in self.active { if let reason = recording.exceededBound() { recording.finish(reason: reason) } }
+                for recording in self.active {
+                    if let reason = recording.exceededBound() { recording.finish(reason: reason); continue }
+                    if recording.state == "recording", recording.refreshMasks() != nil { recording.finish(reason: "capture_excluded") }
+                }
                 self.releaseIfIdle()
             }
             RunLoop.main.add(timer, forMode: .common)

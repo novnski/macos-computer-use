@@ -182,7 +182,7 @@ const outputSchema = z.object({
 });
 
 /** One request on a separate connection, answered even while this session's connection runs an action. */
-function sideRequest(
+export function sideRequest(
   payload: Record<string, unknown>,
   path = workerSocket(),
 ): Promise<Record<string, unknown>> {

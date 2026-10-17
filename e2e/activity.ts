@@ -28,6 +28,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { signForTests } from "./sign.js";
 import { socketPath } from "./socket-dir.js";
 import {
   removeStoppedSocket,
@@ -74,6 +75,9 @@ await copyFile(
   fixtureBinary,
   resolve(fixtureApp, "Contents/MacOS/activity-fixture"),
 );
+// The build's identity, never ad-hoc (e2e/sign.ts).
+signForTests(fixtureApp);
+signForTests(timelineAX);
 const workerApp = await stageTestWorker(root);
 const store = resolve(dir, "store");
 const reduceMotionStore = resolve(dir, "store-reduce-motion");
@@ -152,13 +156,20 @@ await writeFile(
 await writeFile(resolve(store, "thumbnails/orphan.jpg"), "not a thumbnail", {
   mode: 0o600,
 });
+/** The user's settings file: notices are opt-in, and this suite opts in to test them. */
 async function settings(value: Record<string, unknown>) {
-  await writeFile(resolve(store, "settings.json"), JSON.stringify(value), {
-    mode: 0o600,
-  });
-  // The worker notices a changed file by inode, size and modification time.
-  await sleep(50);
+  await writeFile(
+    resolve(store, "settings.json"),
+    JSON.stringify({
+      notices: { enabled: true, position: "top-center" },
+      ...value,
+    }),
+    { mode: 0o600 },
+  );
+  // The worker rereads a changed file (inode, size, modification time) at most once a second.
+  await sleep(1100);
 }
+await settings({});
 async function storeEntries(): Promise<Record<string, unknown>[]> {
   const text = await readFile(resolve(store, "timeline.jsonl"), "utf8").catch(
     () => "",
@@ -397,7 +408,7 @@ type Cursor = {
   alpha: number;
   covered: boolean;
   motion: string;
-  lastMoveSteps: number;
+  lastMove: string;
 };
 type Notice = {
   kind: string;
@@ -585,11 +596,6 @@ try {
     cursorA?.motion === (systemReduceMotion ? "thinking_static" : "thinking"),
     cursorA?.motion,
   );
-  check(
-    "cursor path is animated without Reduce Motion",
-    cursorA?.lastMoveSteps === (systemReduceMotion ? 1 : 12),
-    cursorA?.lastMoveSteps,
-  );
 
   // ---------- presence ----------
   const starts = both.presence.visible.filter(
@@ -622,6 +628,14 @@ try {
     both.presence.stopHint,
   );
   await press(agentA, "Press A", "Presses A again in the same task");
+  const glided = (await feedback(agentA)).cursors.find(
+    (cursor) => cursor.session === sessionA,
+  );
+  check(
+    "a shown cursor glides to the next target after the action (jumps under Reduce Motion)",
+    glided?.lastMove === (systemReduceMotion ? "jump" : "glide"),
+    glided?.lastMove,
+  );
   const repeat = await feedback(agentA);
   const startsForA = [...repeat.presence.visible, ...repeat.presence.recent]
     .filter((notice) => notice.kind === "start" && notice.session === sessionA)
@@ -760,7 +774,12 @@ try {
       stale.error?.code === "stale_observation",
     { select: select.error?.code, stale: stale.error?.code },
   );
-  const entries = await storeEntries();
+  // Timeline writes are batched off the action path: wait for the last action's line.
+  const entries = (
+    await until(storeEntries, (rows) =>
+      rows.some((entry) => entry.summary === "Sets field A through cua"),
+    )
+  ).value;
   evidence.storeEntries = redact(entries);
   const mine = entries.filter((entry) => entry.session === sessionA);
   const summaryOf = (text: string) =>
@@ -865,9 +884,14 @@ try {
     await settings({ thumbnails: true });
     await press(agentA, "Press A", "Presses A with thumbnails on");
     const entryId = String(
-      (await storeEntries()).find(
-        (entry) => entry.summary === "Presses A with thumbnails on",
-      )?.id,
+      (
+        await until(storeEntries, (rows) =>
+          rows.some(
+            (entry) => entry.summary === "Presses A with thumbnails on",
+          ),
+        )
+      ).value.find((entry) => entry.summary === "Presses A with thumbnails on")
+        ?.id,
     );
     const thumbnail = resolve(store, `thumbnails/${entryId}.jpg`);
     const appeared = await until(
@@ -905,7 +929,13 @@ try {
     );
     await settings({ thumbnails: false });
     await workerRequest("activity", { operation: "status" });
-    const remaining = await readdir(resolve(store, "thumbnails"));
+    const remaining = (
+      await until(
+        () => readdir(resolve(store, "thumbnails")),
+        (names) => names.length === 0,
+        3000,
+      )
+    ).value;
     check(
       "turning thumbnails off deletes them",
       remaining.length === 0,
@@ -1017,6 +1047,7 @@ try {
 
   // ---------- Timeline window (test transport: behind other windows, no activation) ----------
   const frontBefore = frontmostApp();
+  await sleep(200); // the last batch reaches the file
   const opened = await workerRequest("activity", { operation: "open_window" });
   const total = (await storeEntries()).length;
   check(
@@ -1127,6 +1158,38 @@ try {
       (await workerRequest("activity", { operation: "clear" })).ok === false,
   );
 
+  // ---------- the mcu CLI records its own summary ----------
+  const cli = spawnSync(
+    "node",
+    [
+      resolve(root, "dist/cli.js"),
+      "click",
+      fixtureId,
+      "--title",
+      "Press B",
+      "--no-launch",
+      "--summary",
+      "Presses B through mcu",
+    ],
+    {
+      encoding: "utf8",
+      env: { ...process.env, MACOS_COMPUTER_USE_SOCKET_PATH: socket },
+    },
+  );
+  const cliEntry = (
+    await until(storeEntries, (rows) =>
+      rows.some((entry) => entry.summary === "Presses B through mcu"),
+    )
+  ).value.find((entry) => entry.summary === "Presses B through mcu");
+  check(
+    "mcu --summary lands in the timeline under the mcu client",
+    cli.status === 0 &&
+      cliEntry?.client === "mcu" &&
+      cliEntry.operation === "click" &&
+      cliEntry.outcome === "ok",
+    { exit: cli.status, stderr: cli.stderr.slice(-400), entry: cliEntry },
+  );
+
   // ---------- retention by count ----------
   await settings({ maxEntries: 20 });
   for (let step = 0; step < 25; step++) {
@@ -1138,7 +1201,11 @@ try {
       summary: `Retention step ${step}`,
     });
   }
-  const retained = await storeEntries();
+  const retained = (
+    await until(storeEntries, (rows) =>
+      rows.some((entry) => entry.summary === "Retention step 24"),
+    )
+  ).value;
   const listed = (await activity(agentA)).entries.map((entry) => entry.summary);
   check(
     "the store keeps at most the limit plus 10% and reads return the limit",
@@ -1167,6 +1234,7 @@ try {
       "-o",
       menuControl,
     ]);
+    signForTests(menuControl);
     await press(agentA, "Press A", "Acts before Stop");
     const held = own().some(
       (item) => item.type === "PreventUserIdleSystemSleep",
@@ -1252,13 +1320,24 @@ try {
     reducedClick.ok &&
       calm.reduceMotion.enabled === true &&
       calm.reduceMotion.source === "test_override" &&
-      calmCursor?.lastMoveSteps === 1 &&
+      calmCursor?.lastMove === "jump" &&
       calmCursor?.motion === "thinking_static",
     { reduceMotion: calm.reduceMotion, cursor: calmCursor },
   );
+  // This worker's store has default settings: notices are off and nothing is shown or kept.
+  const presence = calm.presence as unknown as {
+    enabled: boolean;
+    visible: unknown[];
+    recent: unknown[];
+    announced: Record<string, unknown>;
+  };
   check(
-    "Reduce Motion: the notice still appears",
-    calm.presence.visible.some((notice) => notice.kind === "start"),
+    "notices are off by default: no notice, no bookkeeping",
+    presence.enabled === false &&
+      presence.visible.length === 0 &&
+      presence.recent.length === 0 &&
+      Object.keys(presence.announced).length === 0,
+    presence,
   );
   const refusedStore = calm.activity;
   check(

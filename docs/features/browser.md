@@ -131,6 +131,9 @@ page. Nothing is replayed after an uncertain result.
 39. **Duplicated cursor.** The page's activity cursor is hidden for the recording (overlays
     draw the clicks instead) and restored afterwards; `cursorHidden` reports whether hiding
     worked.
+    The same stylesheet paints password inputs as solid `#787878` boxes with transparent text,
+    and tab screenshots mask them, so no frame or screenshot shows their characters or length
+    ([capture privacy](capture-privacy.md), items 29–30).
 40. **Bounds.** Duration (default 60 s, at most 300 s), rate (default 5 fps, at most 10),
     width (default 800 px, 320–1600), frame bytes (300 MiB) and output size (50 MiB:
     `recording_too_large`) are capped.

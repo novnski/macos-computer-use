@@ -63,7 +63,7 @@ final class Consent: NSObject {
         change(&row)
         if let name = name { row["name"] = name }
         if let path = path { row["path"] = path }
-        let meaningful = row.keys.contains { ["decision", "tier", "dangerousInput"].contains($0) }
+        let meaningful = row.keys.contains { ["decision", "tier", "dangerousInput", "neverCapture"].contains($0) }
         apps[key] = meaningful ? row : nil
         write(Consent.appsKey, apps)
     }
@@ -86,7 +86,7 @@ final class Consent: NSObject {
         return ConsentPolicy(target: target, category: category, categorySource: source, defaultDecision: defaultDecision, defaultTier: baseTier,
                              decision: userDecision ?? defaultDecision, tier: userTier ?? baseTier,
                              dangerousInputAllowed: row["dangerousInput"] as? Bool ?? false, browserAPI: browserAPI,
-                             userChanged: userDecision != nil || userTier != nil || row["dangerousInput"] != nil)
+                             userChanged: userDecision != nil || userTier != nil || row["dangerousInput"] != nil || row["neverCapture"] != nil)
     }
 
     // MARK: Session state (main thread)
@@ -128,7 +128,8 @@ final class Consent: NSObject {
     /// Methods that never need a grant: status, inventories and lifecycle.
     static let ungated: Set<String> = ["permissions", "capabilities", "feedback", "shutdown_if_idle", "turn_ended", "list_apps",
                                        "request_permissions", "clipboard", "browser_activity", "macos_layout", "notifications",
-                                       "dock_items", "focus_guard", "wait_cancel", "activity", "keep_awake"]
+                                       "dock_items", "focus_guard", "wait_cancel", "activity", "keep_awake",
+                                       "shortcuts", "app_actions", "structured_cancel"]
 
     /// The app a request acts on, or nil when it targets no app (or cannot be resolved: the normal
     /// path then reports the exact error).
@@ -157,6 +158,8 @@ final class Consent: NSObject {
             return ConsentTarget.of(app)
         case "agent_desk":
             return ["move", "release"].contains(input["action"] as? String ?? "status") ? running("app") : nil
+        case "shortcut_run": return StructuredConsent.shortcutTarget(input)
+        case "script_run": return StructuredConsent.scriptTarget(worker, input)
         case "quit_app":
             // System UI the worker never quits is refused before anything is sent (NativeActions.swift);
             // asking the user first would only show a prompt for a refusal.
@@ -178,6 +181,7 @@ final class Consent: NSObject {
             default: return .input
             }
         case "window", "menu_extras", "agent_desk": return .click
+        case "shortcut_run", "script_run": return .input
         default: return .read
         }
     }
@@ -195,6 +199,8 @@ final class Consent: NSObject {
         case "window": return "move, resize or arrange its windows"
         case "menu_extras": return "open its menu-bar item"
         case "agent_desk": return "move its windows to the Agent Desk"
+        case "shortcut_run": return "run the shortcut \"\(input["name"] as? String ?? "")\""
+        case "script_run": return "run \((input["language"] as? String) == "javascript" ? "JavaScript (JXA)" : "AppleScript") against it"
         case "act":
             let operation = input["operation"] as? String ?? ""
             switch operation {
@@ -380,8 +386,9 @@ final class Consent: NSObject {
         let session = worker.sessionID
         var always: [[String: Any]] = [], denied: [[String: Any]] = [], restricted: [[String: Any]] = []
         for (key, row) in storedApps.sorted(by: { $0.key < $1.key }) {
-            let entry: [String: Any] = ["key": key, "name": row["name"] as? String ?? key, "decision": row["decision"] as? String ?? "ask", "tier": row["tier"] as? String ?? NSNull(),
+            var entry: [String: Any] = ["key": key, "name": row["name"] as? String ?? key, "decision": row["decision"] as? String ?? "ask", "tier": row["tier"] as? String ?? NSNull(),
                                         "dangerousInputAllowed": row["dangerousInput"] as? Bool ?? false]
+            if let never = row["neverCapture"] as? Bool { entry["neverCapture"] = never }
             switch row["decision"] as? String {
             case "always": always.append(entry)
             case "deny": denied.append(entry)
@@ -397,6 +404,9 @@ final class Consent: NSObject {
             "pending": pending.map { $0.json(includeSession: $0.session == session) },
             "settings": ["enforced": enforced, "promptSeconds": Int(promptSeconds), "acceptElicitation": acceptsElicitation, "domain": domain],
             "abortHotkey": AbortHotkey.shared.json,
+            "neverCapture": ["defaults": ["password_manager", "keychain"],
+                             "apps": storedApps.filter { $0.value["neverCapture"] as? Bool == true }.keys.sorted(),
+                             "removedDefaults": storedApps.filter { $0.value["neverCapture"] as? Bool == false }.keys.sorted()],
             "testMode": Consent.testMode,
             "changeableBy": "the user, in Apps in the macOS Computer Use menu-bar item; callers can only read",
         ]
@@ -407,6 +417,9 @@ final class Consent: NSObject {
                     ?? ConsentTarget(key: id, bundleId: id, name: id, pid: nil, url: nil)
                 var row = policy(target).json
                 row["installed"] = target.url != nil
+                let never = CapturePrivacy.exclusion(target)
+                row["neverCapture"] = never != nil
+                if let never = never { row["neverCaptureReason"] = never }
                 return row
             }
         }

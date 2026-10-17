@@ -3,6 +3,7 @@
 import { execFileSync } from "node:child_process";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
+import { summaryInput } from "./activity.js";
 
 type ToolResult = {
   content: { type: "text"; text: string }[];
@@ -153,6 +154,7 @@ export function registerNativeActionTools(
           y: z.number().finite().optional(),
           durationMs: z.number().int().min(0).max(10000).optional(),
           pointerRoute,
+          ...summaryInput,
         })
         .refine(
           (v) =>
@@ -161,7 +163,13 @@ export function registerNativeActionTools(
           "Supply elementId, or x and y",
         ),
       outputSchema,
-      annotations: { ...mutation, destructiveHint: false },
+      // Hovering again at the same point changes nothing more.
+      annotations: {
+        ...mutation,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
     },
     (args) => invoke("act", { ...args, operation: "move" }),
   );
@@ -183,6 +191,7 @@ export function registerNativeActionTools(
             .max(4)
             .optional()
             .describe("Item to choose; omit to only list the items."),
+          ...summaryInput,
         })
         .refine(
           (v) =>
@@ -211,9 +220,11 @@ export function registerNativeActionTools(
         app,
         force: z.boolean().default(false),
         timeoutMs: z.number().int().min(500).max(30000).default(5000),
+        ...summaryInput,
       }),
       outputSchema,
-      annotations: mutation,
+      // Quitting may lose unsaved work; a second call finds nothing to quit.
+      annotations: { ...mutation, idempotentHint: true, openWorldHint: false },
     },
     (args) => invoke("quit_app", { ...args, protectedPids: ancestorPids() }),
   );

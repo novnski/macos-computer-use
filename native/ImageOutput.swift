@@ -139,10 +139,14 @@ extension Worker {
     /// window's screen points: x = bounds.x + px / pixelsPerPoint.
     func imageJSON(_ encoded: EncodedImage, _ frame: CapturedFrame, captureId: String) -> [String: Any] {
         let perPoint = frame.bounds.width > 0 ? (Double(encoded.width) / Double(frame.bounds.width) * 10000).rounded() / 10000 : 0
-        return ["mimeType": encoded.mimeType, "data": encoded.data.base64EncodedString(), "windowId": frame.windowId,
+        var row: [String: Any] = ["mimeType": encoded.mimeType, "data": encoded.data.base64EncodedString(), "windowId": frame.windowId,
                 "pixelWidth": encoded.width, "pixelHeight": encoded.height,
                 "sourcePixelWidth": frame.pixelWidth, "sourcePixelHeight": frame.pixelHeight, "pixelsPerPoint": perPoint,
                 "bounds": rectJSON(frame.bounds), "capturedAt": ISO8601DateFormatter().string(from: frame.capturedAt), "captureId": captureId]
+        if let display = frame.displayId { row["displayId"] = display; row["windowId"] = NSNull() }
+        row.merge(CapturePrivacy.json(frame)) { _, new in new }
+        row.merge(frame.extra) { current, _ in current }
+        return row
     }
     /// Encodes a capture for the client and keeps the full-density frame for macos_zoom.
     func returnImage(_ frame: CapturedFrame, options: ImageOutputOptions) throws -> [String: Any] {
@@ -164,8 +168,13 @@ extension Worker {
             try fail("no_capture", "This session has no screenshot to zoom into. Call macos_screenshot or macos_observe with includeScreenshot first; zoom never captures.")
         }
         let frame = capture.frame
+        // The never-capture list may have changed since (docs/features/capture-privacy.md, item 27).
+        for pid in frame.displayId == nil ? [frame.pid] : frame.pids {
+            do { try CapturePrivacy.refuseExcluded(pid: pid) } catch { lastCapture = nil; throw error }
+        }
         if let wanted = input["windowId"] as? Int, wanted != frame.windowId {
-            try fail("capture_mismatch", "The last screenshot shows window \(frame.windowId), not \(wanted). Capture that window first.")
+            try fail("capture_mismatch", frame.displayId != nil ? "The last screenshot shows display \(frame.displayId!), not window \(wanted). Capture that window first."
+                : "The last screenshot shows window \(frame.windowId), not \(wanted). Capture that window first.")
         }
         let bounds = frame.bounds
         guard bounds.width > 0, bounds.height > 0 else { try fail("capture_mismatch", "The last screenshot has no window geometry to map a region") }
@@ -198,12 +207,18 @@ extension Worker {
                             width: Double(pixels.width) / perPointX, height: Double(pixels.height) / perPointY)
         let toImageX = Double(capture.imageWidth) / Double(frame.pixelWidth), toImageY = Double(capture.imageHeight) / Double(frame.pixelHeight)
         let inImage = CGRect(x: Double(pixels.minX) * toImageX, y: Double(pixels.minY) * toImageY, width: Double(pixels.width) * toImageX, height: Double(pixels.height) * toImageY)
-        return ["mimeType": encoded.mimeType, "data": encoded.data.base64EncodedString(), "windowId": frame.windowId, "captureId": capture.id,
+        var row: [String: Any] = ["mimeType": encoded.mimeType, "data": encoded.data.base64EncodedString(), "windowId": frame.windowId, "captureId": capture.id,
                 "pixelWidth": encoded.width, "pixelHeight": encoded.height,
                 "pixelsPerPoint": (Double(encoded.width) / Double(points.width) * 10000).rounded() / 10000,
                 "region": roundedRect(points), "imageRegion": roundedRect(inImage), "sourceRegion": rectJSON(pixels),
                 "capturedAt": ISO8601DateFormatter().string(from: frame.capturedAt),
                 "ageMs": Int(Date().timeIntervalSince(frame.capturedAt) * 1000),
                 "actedSince": actionGeneration != capture.actionGeneration]
+        if let display = frame.displayId { row["displayId"] = display; row["windowId"] = NSNull() }
+        // The retained frame is already filled; report the filled regions inside this crop.
+        let inside = frame.redactedRegions.filter { $0.intersects(points) }
+        row["redactions"] = inside.count
+        row["redactedRegions"] = inside.map { roundedRect($0.intersection(points)) }
+        return row
     }
 }
