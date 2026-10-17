@@ -112,7 +112,7 @@ export type UtmOptions = {
   guestRoot: string;
   readyTimeoutMs: number;
   /** Host build that episodes must match (see BASE.json written by prepareBase). */
-  expectedBuild?: { commit: string; workerBuildId: string };
+  expectedBuild?: { commit: string; serverTree: string; workerBuildId: string };
 };
 /** The prepared base for each image: MacArena tasks use MacArena.utm, the OSWorld and
  * macOSWorld ports use osworld.utm (MacArena's bucket README). */
@@ -265,12 +265,24 @@ export class UtmProvider implements Provider {
         "utf8",
       ).catch(() => "");
       const recorded = base
-        ? (JSON.parse(base) as { commit?: string; workerBuildId?: string })
+        ? (JSON.parse(base) as {
+            commit?: string;
+            serverTree?: string;
+            workerBuildId?: string;
+          })
         : {};
+      // Bases prepared before serverTree was recorded: read it from their commit.
+      const recordedTree =
+        recorded.serverTree ??
+        (recorded.commit
+          ? (
+              await execLocal("git", ["rev-parse", `${recorded.commit}:src`])
+            ).stdout.trim()
+          : undefined);
       checks.push({
         name: "base matches host build",
         ok:
-          recorded.commit === this.options.expectedBuild.commit &&
+          recordedTree === this.options.expectedBuild.serverTree &&
           recorded.workerBuildId === this.options.expectedBuild.workerBuildId,
         detail: `base ${recorded.commit ?? "unknown"} / ${recorded.workerBuildId ?? "unknown"}, host ${this.options.expectedBuild.commit} / ${this.options.expectedBuild.workerBuildId}`,
       });
@@ -481,7 +493,7 @@ export class UtmProvider implements Provider {
   async prepareBase(
     source: string,
     checkout: string,
-    build: { commit: string; workerBuildId: string },
+    build: { commit: string; serverTree: string; workerBuildId: string },
     log: (line: string) => void,
     password: string,
     waitForGrant = false,

@@ -74,6 +74,8 @@ async function hostBuild() {
   const { bundleBuildId } = await import("../src/native.js");
   return {
     commit: git(["rev-parse", "HEAD"]),
+    // What the guest runs: the server's source tree and the worker build (eval-only commits keep the base).
+    serverTree: git(["rev-parse", "HEAD:src"]),
     workerBuildId:
       (await bundleBuildId(
         resolve(root, "build/macOS Computer Use Worker.app"),
