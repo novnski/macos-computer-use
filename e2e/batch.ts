@@ -1200,6 +1200,7 @@ try {
       "outside_app_window",
       JSON.stringify(point.error),
     );
+    assert.match(String(point.error?.message), /moved, resized or opened/);
     await Bun.sleep(300);
     const after = await readState();
     assert.equal(after.count, countBefore, "the coordinate click never ran");

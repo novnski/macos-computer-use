@@ -80,6 +80,21 @@ type Element = {
   depth: number;
   bounds?: { x: number; y: number; width: number; height: number };
 };
+/** The same control in two reads: role, title, description, value and frame (within 1 pt). */
+function sameControl(a: Element, b: Element) {
+  const near = (x?: number, y?: number) =>
+    x !== undefined && y !== undefined && Math.abs(x - y) <= 1;
+  return (
+    a.role === b.role &&
+    a.title === b.title &&
+    a.description === b.description &&
+    a.value === b.value &&
+    near(a.bounds?.x, b.bounds?.x) &&
+    near(a.bounds?.y, b.bounds?.y) &&
+    near(a.bounds?.width, b.bounds?.width) &&
+    near(a.bounds?.height, b.bounds?.height)
+  );
+}
 type Window = {
   windowId: number;
   title: string;
@@ -651,9 +666,19 @@ export class NativeApp {
         old.role !== fresh.role ||
         old.title !== fresh.title
       ) {
-        throw new Error(
-          "Element changed after the preceding action. Call getAXState and choose a fresh index.",
-        );
+        // Apps that rebuild their accessibility nodes on every read (SwiftUI: System Settings) give
+        // an unchanged control a new index between two reads; follow it only when exactly one
+        // element is the same control (docs/features/tool-loop.md, section 11l).
+        const same = old
+          ? current.elements.filter((item) => sameControl(item, old))
+          : [];
+        if (same.length !== 1)
+          throw new Error(
+            "Element changed after the preceding action. Call getAXState and choose a fresh index.",
+          );
+        if (args.elementId !== undefined)
+          converted.elementId = same[0].elementId;
+        else converted.targetElementId = same[0].elementId;
       }
     }
     const result = await this.native("act", {

@@ -421,7 +421,18 @@ final class Worker {
     func point(_ input: [String: Any], _ state: Snapshot, prefix: String = "") throws -> CGPoint {
         guard let x = input[prefix + "x"] as? Double, let y = input[prefix + "y"] as? Double, x.isFinite, y.isFinite else { try fail("invalid_coordinates", "Finite x/y coordinates are required") }
         let point = CGPoint(x: x, y: y)
-        guard state.windows.contains(where: { $0.contains(point) }) else { try fail("outside_app_window", "Coordinates must lie inside an observed app window") }
+        guard state.windows.contains(where: { $0.contains(point) }) else {
+            // Name what is there instead (macOSWorld: clicks on the Dock from another app's observation).
+            let front = blockerScreenWindows().first { $0.alpha > 0.01 && $0.bounds.contains(point) && $0.pid != getpid() }
+            if front?.pid == state.pid {
+                try fail("outside_app_window", "(\(Int(x)), \(Int(y))) is in a window of this app that moved, resized or opened after this observation. Nothing was sent; observe again.")
+            }
+            if let owner = front {
+                let identity = ProtectedSystemUI.identity(owner.pid)
+                try fail("outside_app_window", "(\(Int(x)), \(Int(y))) is over \(identity.name) (\(identity.bundleId.isEmpty ? "pid \(owner.pid)" : identity.bundleId)), not inside an observed window of this app. Nothing was sent. To act there, observe \(identity.name) and use its observationId.")
+            }
+            try fail("outside_app_window", "Coordinates must lie inside an observed app window")
+        }
         return point
     }
     func requireForeground(_ state: Snapshot) throws {

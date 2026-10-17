@@ -242,6 +242,15 @@ j. **AXPress answered -25204 although it worked** (4 macOSWorld episodes, `acces
    steps still stop on it.
 k. **The `js` coordinate refusals named no call.** They now say to take a fresh screenshot with
    `await app.getScreenshot()`, or to target an element index.
+l. **Unchanged controls changed their index in `js`** (macOSWorld 957ae859, System Settings):
+   SwiftUI rebuilds its accessibility nodes on each read, so `getApp()` followed by
+   `click(113)` was refused with "Element changed after the preceding action" though nothing had
+   changed. A `cua` action now follows the index when exactly one element of the fresh read is the
+   same control (role, title, description, value and frame within 1 pt); otherwise it refuses as
+   before. Not E2E-checked: the fixtures keep stable nodes.
+m. **Points outside the observation said only that** (5a6b33d6, clicks on the Dock from another
+   app's observation). `outside_app_window` now names the app whose window is at that point and
+   says to observe it, or says that the app's own window moved, resized or opened since.
 
 ## Behavior
 
@@ -405,6 +414,7 @@ are run centrally by the orchestrating session; the checks added for each item:
 | 11f | `bun e2e/coherence.ts` | `macos_start_app {app: <fixture>, open: [file]}` answers `opened`, the running fixture receives the file and stays in the background; a missing file is `file_not_found` |
 | 11i | `bun e2e/run.ts` | `macos_type_text "Line one\nLine two"` into the fixture's rich text view in the background: the view holds both lines and received the Return key (keyDown 36) |
 | 11j | `bun e2e/batch.ts` | "Slow press" blocks the fixture for 7 s: `macos_click` answers ok with the -25204 message and no next ID, and the press lands once |
+| 11m | `bun e2e/batch.ts` | the coordinate click after "Grow window" is refused with a message saying the window moved, resized or opened |
 
 ### Not verified here
 

@@ -148,6 +148,14 @@ T13. **macOSWorld batches 04 and 05** (same branch): B, G, H and I were already 
     to confirm in a guest), and AXPress no longer times out after the effect check's 0.5 s (F,
     section 11j).
 
+T14. **macOSWorld batches 06 and 07** (same branch): `observation_incomplete` from `AXActions`
+    `-25200` in System Settings, stale IDs after actions, `foreground_required` and re-declared
+    `js` names were already fixed (T4, T7, T9, T2), and so were scaled-screenshot coordinates
+    (T8: a captureId takes pixel coordinates). New: `cua` actions follow a control SwiftUI
+    re-numbered between two reads (section 11l), and `outside_app_window` names the app under the
+    point, such as the Dock (11m). The two `js` results flagged as errors had thrown after
+    printing (`observation_incomplete`), so the flag was right.
+
 ### Eval runner (`eval/`)
 
 9. **Readiness checks called a tool the default profile hides** (`macos_permissions`). Fixed in
