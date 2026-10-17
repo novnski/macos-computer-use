@@ -463,7 +463,9 @@ try {
             text: "Ada",
             expect: { elementId: field.elementId, value: "Ada" },
           },
-          { type: "press_key", key: "left" },
+          // A background arrow key's caret move lands after the action returns, which the
+          // light default check does not wait for (docs/features/batch.md item 15f).
+          { type: "press_key", key: "left", effect: "full" },
           { type: "wait", ms: 100 },
           { type: "capture" },
           { type: "scroll", ...center(lines), direction: "down", amount: 300 },

@@ -124,7 +124,10 @@ Claude's `app_batch` and OpenAI's `computer_call.actions[]` exist for the same r
     windows"), `unknown` for targets that expose nothing. Risk: a change the app makes after the
     action returns (async work, animations) is not seen; such callers use `expect` with
     `timeoutMs` or `effect: "full"`. Batch steps run back to back without a settle; a `wait` step
-    or `expect` paces UI that changes asynchronously.
+    or `expect` paces UI that changes asynchronously. (Found by the central run on trunk ddd7821:
+    a background `left` arrow moved the caret after the action returned, so the light check
+    reported `no_visible_change` where the full diff sees `3:0` → `2:0`; the success path now asks
+    for `effect: "full"` on that step.)
 15g. (Found after merging trunk b9f36c2) `WorkflowWorker.request` overrode the request without
     the cancellation signal, so a cancelled batch kept running or started later again. The batch
     handler now also scopes its signal (`cancellationScope`), so every native request made for
