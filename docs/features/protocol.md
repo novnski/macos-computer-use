@@ -15,7 +15,8 @@ in `e2e/waits.ts`, `e2e/batch.ts` and `e2e/gateway.ts`; links and annotations in
 2. **Notification floods.** One reporter per call owns every notification for that call
    (heartbeat, worker steps, consent prompt), so sources cannot double the rate. Nothing is sent
    in the first second (short calls send nothing); then at most one per second for the first
-   30 s and one per 5 s after that, at most 300 per call.
+   30 s and one per 5 s after that, at most 300 per call. A new phase or wait note (OCR,
+   recording, consent; a handful per call) goes out at once, so it is never lost to the interval.
 3. **Progress that goes backwards.** MCP requires a strictly increasing `progress`. A call with
    countable units (batch steps) reports units done, plus a fraction below one for the step that
    is running; every other call reports elapsed seconds. The reporter never sends a value at or
@@ -78,7 +79,8 @@ in `e2e/waits.ts`, `e2e/batch.ts` and `e2e/gateway.ts`; links and annotations in
 - `total`: steps for `macos_batch`; seconds of budget for `macos_wait` (`timeoutMs`),
   `js` (`timeout_ms`, default 30 s) and `macos_read_text` (`timeoutMs` + 8 s); omitted otherwise.
 - Timing: nothing in the first second, then ≤ 1 per second until 30 s, ≤ 1 per 5 s after,
-  ≤ 300 per call, none after the call's budget + 10 s (+ an open consent prompt's wait).
+  ≤ 300 per call, none after the call's budget + 10 s (+ an open consent prompt's wait). A
+  changed phase or wait note is sent at once (after the first second).
 - Worker lines: `{"id": n, "progress": {"done", "total", "kind"}}` before each batch step and
   after the last; `{"phase": "recognizing text" | "reading document structure"}` in OCR;
   `{"phase": "finalizing the recording"}` on `macos_record stop`. The server asks for them
