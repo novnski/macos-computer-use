@@ -64,6 +64,14 @@ Each entry says where it was seen, what happened and its status. Product bugs co
    `macos_activate_app`, which the default profile does not publish. Status: fixed on the same
    branch: `delivery: "foreground"` runs as a foreground lease when the policy allows it and
    names `delivery: "background"` under `never` (section 6).
+8a. **Our scripts helper asks per app, and the agent cannot see why it stalls.** The first
+   time the agent scripts an app, macOS asks whether "macOS Computer Use Scripts" may control it.
+   Until someone answers, the worker (correctly) refuses to act around the protected dialog, and
+   the agent only sees `security_dialog_protected`. Expected: a specific error that names the
+   pending Automation prompt and the app, and a line in the menu-bar panel asking the user to
+   answer it. Status: fixed on branch `claude/benchmark-fixes-7371d4`: `automation_prompt_pending`
+   names the app, and the menu-bar panel asks the user to answer the prompt (item 29;
+   docs/features/tool-loop.md, section 9).
 8. **App permission prompts stall tasks.** "“Visual Studio Code” would like to access the
    microphone" (raised by the app under test) stayed on screen; the tool never touches
    protected system UI by design, while screenshot agents click Allow. Status: by design for
@@ -74,27 +82,27 @@ Each entry says where it was seen, what happened and its status. Product bugs co
 Across 16 valid episodes, 62 of 248 tool calls (25 %) failed, 122 observe, screenshot or find
 calls served 79 actions, and `macos_batch` was never called. Besides bugs 4 to 7:
 
-22. **A failed capture blocked every later `js` action.** "The last capture was not validated" came
+23. **A failed capture blocked every later `js` action.** "The last capture was not validated" came
     back 6 times in those 16 episodes, for `pressKey("escape")` as much as for coordinates. Fixed on
     the same branch: only coordinate input from the earlier image is refused (section 2).
-23. **`let app = …` in a second cell** threw "Identifier 'app' has already been declared" (3 times
+24. **`let app = …` in a second cell** threw "Identifier 'app' has already been declared" (3 times
     in the tool-call log). Fixed: top-level `let`, `const` and `class` are re-declarable (section
     2).
-24. **`macos_screenshot {app}` refused apps with two windows** (`window_required`, 5 to 7 times per
+25. **`macos_screenshot {app}` refused apps with two windows** (`window_required`, 5 to 7 times per
     run, mostly after a dialog or panel opened). Fixed: it takes the focused, else main window and
     lists the others (section 3).
-25. **`observation_incomplete` refused paired reads in most episodes** (8 in one of them): generic
+26. **`observation_incomplete` refused paired reads in most episodes** (8 in one of them): generic
     AX failures (`-25200`) of single attributes in Preview, TextEdit, Safari, Notes, Xcode and
     Finder, and every tree cut by the small `limit`/`depth` the model passed. Fixed: such failures
     count as absent attributes, and a tree cut by limit or depth is returned (with an extra
     secure-field scan); a tree cut by time still refuses (section 5).
-26. **`macos_batch` was never used.** The descriptions now say what it saves, and the skill shows a
+27. **`macos_batch` was never used.** The descriptions now say what it saves, and the skill shows a
     click, type, Return batch (section 7). Whether models use it shows only in a rerun.
-27. **Not changed: `macos_screenshot` returns no observation ID.** The model observed with `limit:
+28. **Not changed: `macos_screenshot` returns no observation ID.** The model observed with `limit:
     2…5` just to get an ID for a coordinate click; a screenshot ID would grow the screenshot's text,
     which the perf gate keeps from growing. `macos_observe {includeScreenshot: true}` returns both
     in one call, now also for truncated trees.
-28. **A pending Automation prompt looked like any protected dialog.** In episode 92ee67c9 macOS
+29. **A pending Automation prompt looked like any protected dialog.** In episode 92ee67c9 macOS
     asked whether "macOS Computer Use Scripts" may control "System Events"; the script timed out
     twice (10 s, 60 s) and actions were refused with `security_dialog_protected`. Fixed on the same
     branch: such runs and refusals answer `automation_prompt_pending` naming the app, and the
@@ -102,11 +110,11 @@ calls served 79 actions, and `macos_batch` was never called. Besides bugs 4 to 7
     Settings sheet, including the Login Items file chooser the agent opened, counts as a permission
     decision.
 
-29. **Clicks from screenshots needed an observation and hand arithmetic.** The failure digests
+30. **Clicks from screenshots needed an observation and hand arithmetic.** The failure digests
     show `observationId: "x"` 7 times and repeated pixel-to-point conversions. Fixed on the same
     branch: a window screenshot's `captureId` authorizes one action at that image's pixel
     coordinates (section 10).
-30. **Smaller loop costs** (section 11): `app_not_running` for installed apps now names
+31. **Smaller loop costs** (section 11): `app_not_running` for installed apps now names
     `macos_start_app`; Safari resolves by name on macOS 15; refusals no longer name tools the
     default profile hides (`macos_activate_app` was called twice and not found); a trailing
     newline in a one-line field presses Return. Contacts 554ef923 is not a typing problem: the
@@ -156,8 +164,15 @@ calls served 79 actions, and `macos_batch` was never called. Besides bugs 4 to 7
     access; every episode also starts upstream's helper (`4404e68`). Checked on the base:
     AppleScript to Contacts, Calendar, Reminders and Notes answered with no prompt, and the
     helper answered the Screen Recording confirmation on its own.
-21. **Five scripted apps are not in the image.** Keynote, Numbers, Pages, Xcode and LibreOffice
-    tasks cannot pass for any agent on the published MacArena.utm. Status: noted per task.
+21. **Four scripted apps are not in the image.** Keynote, Numbers, Pages and LibreOffice tasks
+    cannot pass for any agent on the published MacArena.utm (Xcode is there, as
+    `Xcode_16.4.app`). Status: noted per task; the agent correctly reports the app missing.
+22. **MacArena's auto-allow script times out.** `allow_permission.py` walks every process's
+    windows through System Events; with a few apps open each pass hit its 5 s timeout, so a
+    "macOS Computer Use Scripts wants access to control System Events" prompt stayed up and
+    blocked an episode. Fixed in `6aaa345`: `eval/lib/guest-allow.js` reads the window list every
+    0.5 s and asks System Events only about the processes that present permission prompts; it
+    answered an Automation prompt in under 2 s. Episodes that ended with a dialog are rerun.
 
 ### Runs discarded
 
