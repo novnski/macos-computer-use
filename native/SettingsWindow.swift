@@ -115,7 +115,7 @@ final class SettingsModel: ObservableObject {
         Binding(get: { self.activity[keyPath: keyPath] }, set: { value in
             ActivityStore.shared.update { $0[keyPath: keyPath] = value }
             self.activity = ActivityStore.shared.settings
-            if keyPath == \ActivitySettings.displayAwakeAllowed { KeepAwake.shared.update(active: Feedback.current?.hasActiveTasks ?? false, inFlight: false) }
+            if keyPath == \ActivitySettings.displayAwakeAllowed { KeepAwake.shared.policyChanged() }
         })
     }
     func soundEvent(_ event: String) -> Binding<Bool> {

@@ -63,6 +63,8 @@ struct FeedbackTarget {
     var operation = "idle"
     /// Session → browser task IDs reported for this target (empty for native apps).
     var sessions: [String: Set<String>] = [:]
+    /// Session → its first action in this app, for the menu's durations.
+    var started: [String: Date] = [:]
     func json(busy: Bool) -> [String: Any] {
         var row: [String: Any] = ["key": key, "name": name, "kind": kind, "operation": operation, "busy": busy, "sessions": Array(sessions.keys).sorted(), "taskIds": Array(sessions.values.joined()).sorted()]
         if let bundleId = bundleId { row["bundleId"] = bundleId }
@@ -78,11 +80,20 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     /// One agent cursor per session (native/AgentCursors.swift).
     private let cursors = AgentCursors()
-    private let header = NSMenuItem(title: "macOS Computer Use", action: nil, keyEquivalent: "")
-    private let headerView = MenuRowView(height: 48, iconSize: 30, selectable: false, submenu: false, bold: true)
-    // e2e/browser.ts presses these exact titles through Accessibility.
+    // Design 6C (docs/features/interface.md). The header row with the switch is the pause item: suites
+    // and VoiceOver press these exact titles through Accessibility.
+    private let headerView = MenuHeaderView()
     private let pauseItem = NSMenuItem(title: "Pause computer use", action: #selector(togglePause), keyEquivalent: "")
-    private let stopItem = NSMenuItem(title: "Stop all computer use", action: #selector(stopSession), keyEquivalent: "")
+    private let stopItem = NSMenuItem(title: "Stop all computer use", action: #selector(stopSession), keyEquivalent: ".")
+    private let permissionView = MenuPermissionView()
+    private let permissionItem = NSMenuItem(title: "Permissions and setup…", action: #selector(PermissionSetup.show), keyEquivalent: "")
+    private let pulse = MenuBarPulse()
+    private var shownGlyph: MenuBarGlyph.State?
+    /// Sessions in the order they started, and when (the menu's durations).
+    private var sessionOrder: [String] = []
+    private var sessionStarted: [String: Date] = [:]
+    /// Session → app keys that already played the "started" sound in its current task.
+    private var soundAnnounced: [String: Set<String>] = [:]
     private var dynamicItems: [NSMenuItem] = []
     private var renderedStructure: [String] = []
     private var menuOpen = false
@@ -114,27 +125,25 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
         let menu = NSMenu()
         menu.autoenablesItems = true
         menu.delegate = self
-        header.isEnabled = false
-        headerView.icon.image = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
-        headerView.title.stringValue = "macOS Computer Use"
-        header.view = headerView
-        menu.addItem(header)
-        menu.addItem(.separator())
         pauseItem.target = self
-        pauseItem.image = symbol("pause.fill")
+        pauseItem.view = headerView
+        headerView.onToggle = { [weak self] in self?.togglePause() }
         menu.addItem(pauseItem)
+        menu.addItem(.separator())
         stopItem.target = self
-        stopItem.image = symbol("stop.fill")
-        if #available(macOS 14.4, *) { stopItem.subtitle = "Ends every task and pauses until you resume" }
+        stopItem.keyEquivalentModifierMask = [.control, .option, .command]
+        stopItem.image = symbol("stop.circle.fill")
+        stopItem.toolTip = "Ends every task and pauses until you resume"
         menu.addItem(stopItem)
         menu.addItem(.separator())
-        let setup = NSMenuItem(title: "Permissions and setup…", action: #selector(PermissionSetup.show), keyEquivalent: "")
-        setup.target = PermissionSetup.shared
-        setup.image = symbol("checklist")
-        menu.addItem(setup)
         for entry in TimelineWindow.shared.makeMenuItems() { menu.addItem(entry) }
-        menu.addItem(ForegroundPolicy.shared.makeMenuItem())
+        menu.addItem(SettingsWindow.shared.makeMenuItem())
         menu.addItem(ConsentApps.shared.makeMenuItem())
+        menu.addItem(.separator())
+        permissionItem.target = PermissionSetup.shared
+        permissionItem.view = permissionView
+        permissionView.onPress = { PermissionSetup.shared.show() }
+        menu.addItem(permissionItem)
         item.menu = menu
         item.button?.setAccessibilityTitle("macOS Computer Use")
         item.isVisible = false
@@ -142,6 +151,7 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
             guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
             self?.targetExited(app)
         }
+        NotificationCenter.default.addObserver(forName: UserSettings.changed, object: nil, queue: .main) { [weak self] _ in self?.updateVisibility() }
         updateVisibility()
     }
     private func symbol(_ name: String) -> NSImage? {
@@ -184,30 +194,37 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
     /// The menu-bar item is shown only while computer use is active (as in the reference app, which
     /// creates its status item hidden): for the whole task, from its first action until it ends
     /// (turn_ended, client exit or Stop), and while paused.
+    /// Settings can keep the icon shown while idle. Only a change of state touches the status item.
     private func updateVisibility() {
-        item.isVisible = paused || !frames.isEmpty || !activeSessions.isEmpty
+        let active = !frames.isEmpty || !activeSessions.isEmpty
+        let visible = paused || active || UserSettings.shared.values.menuBarAlways
+        if item.isVisible != visible { item.isVisible = visible }
         KeepAwake.shared.update(active: !paused && !activeSessions.isEmpty, inFlight: !frames.isEmpty)
         if !cursors.cursors.isEmpty { cursors.refresh(busy: Set(frames.map(\.session)), active: Set(activeSessions.keys)) }
-        let image = NSImage(systemSymbolName: paused ? "pause.circle" : "cursorarrow.rays", accessibilityDescription: paused ? "macOS Computer Use paused" : "macOS Computer Use active")
-        image?.isTemplate = true
-        item.button?.image = image
-        item.button?.appearsDisabled = paused
-        item.button?.toolTip = "macOS Computer Use — \(headerStatus())"
+        let glyph: MenuBarGlyph.State = paused ? .paused : active ? .active : .idle
+        if glyph != shownGlyph {
+            shownGlyph = glyph
+            item.button?.image = MenuBarGlyph.image(glyph)
+            item.button?.toolTip = "macOS Computer Use — \(headerStatus())"
+        }
+        pulse.update(button: item.button, active: glyph == .active && visible, reduceMotion: cursors.reduceMotion)
     }
     @objc private func togglePause() {
         paused.toggle()
-        if !paused { stoppedAll = false }
+        if !paused { stoppedAll = false } else { InterfaceSounds.shared.play("stopped") }
         if paused { hideCursor(); for handler in stopHandlers.values { handler() } }
         updateVisibility(); syncMenu()
     }
     /// Stops every running task: input pauses until the user resumes, and the agent must start a new
     /// task (its sessions end) instead of continuing where it was.
     @objc private func stopSession() {
+        if !paused { InterfaceSounds.shared.play("stopped") }
         paused = true; stoppedAll = true; hideCursor()
         for handler in stopHandlers.values { handler() }
         for session in Array(cursors.cursors.keys) { cursors.remove(session: session) }
         Presence.shared.stopped()
         activeSessions.removeAll(); activeApp = ""; operation = "idle"
+        sessionOrder.removeAll(); sessionStarted.removeAll(); soundAnnounced.removeAll()
         targets.removeAll(); order.removeAll(); stopped.removeAll(); frames.removeAll()
         updateVisibility(); syncMenu()
     }
@@ -270,7 +287,9 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
         }
         activeApp = app
         activeSessions[session] = app
+        if sessionStarted[session] == nil { sessionStarted[session] = Date(); sessionOrder.append(session) }
         var target = targets[identity.key] ?? identity
+        if target.started[session] == nil { target.started[session] = Date() }
         target.operation = operation
         target.pid = identity.pid ?? target.pid
         target.pids.formUnion(identity.pids)
@@ -285,6 +304,7 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
         if recent.last != app { recent.append(app); recent = Array(recent.suffix(8)) }
         updateVisibility(); syncMenu()
         Presence.shared.began(session: session, key: identity.key, name: target.name, pid: target.pid)
+        if target.pid != nil, soundAnnounced[session, default: []].insert(identity.key).inserted { InterfaceSounds.shared.play("started") }
     }
     /// Moves the acting session's cursor (the innermost frame's session) above its target window.
     func move(to point: CGPoint, above windowId: Int?, pressed: Bool = false) throws {
@@ -312,10 +332,14 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
         return rows?.first?[kCGWindowIsOnscreen as String] as? Bool ?? false
     }
     func endTurn(session: String = "default") {
+        if soundAnnounced.removeValue(forKey: session)?.isEmpty == false { InterfaceSounds.shared.play("finished") }
+        sessionStarted.removeValue(forKey: session)
+        sessionOrder.removeAll { $0 == session }
         activeSessions.removeValue(forKey: session)
         frames.removeAll { $0.session == session }
         for key in Array(targets.keys) {
             targets[key]?.sessions.removeValue(forKey: session)
+            targets[key]?.started.removeValue(forKey: session)
             if targets[key]?.sessions.isEmpty == true { targets.removeValue(forKey: key) }
         }
         order.removeAll { targets[$0] == nil }
@@ -341,20 +365,26 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
 
     // MARK: Menu
 
-    private static let targetRow = 1, stoppedRow = 2
+    private static let targetRow = 1, stoppedRow = 2, agentRow = 3
     private static let verbs = ["observing": "Looking", "click": "Clicking", "secondary_action": "Using a control", "set_value": "Entering a value", "select_text": "Selecting text", "type_text": "Typing", "paste": "Pasting", "press_key": "Pressing keys", "scroll": "Scrolling", "drag": "Dragging", "browser": "Opening a tab"]
     private func busy(_ key: String) -> Bool { frames.contains { $0.key == key } }
     private func headerStatus() -> String {
         if stoppedAll && paused { return "Stopped · resume to allow new tasks" }
         if paused { return "Paused · no input until you resume" }
         if let frame = frames.last, let target = targets[frame.key] { return "Working in \(target.name)" }
-        if !activeSessions.isEmpty { return activeSessions.count == 1 ? "1 task active" : "\(activeSessions.count) tasks active" }
-        return "Idle"
+        if !activeSessions.isEmpty { return activeSessions.count == 1 ? "1 agent working" : "\(activeSessions.count) agents working" }
+        return "No agents working"
     }
-    private func tasks(_ count: Int) -> String { count == 1 ? "1 task" : "\(count) tasks" }
-    private func rowStatus(_ target: FeedbackTarget) -> String {
+    private static func elapsed(_ since: Date?) -> String {
+        guard let since = since else { return "" }
+        let minutes = Int(Date().timeIntervalSince(since) / 60)
+        if minutes < 1 { return "under a minute" }
+        return minutes < 60 ? "\(minutes) min" : "\(minutes / 60) h \(minutes % 60) min"
+    }
+    private func rowStatus(_ target: FeedbackTarget, session: String?) -> String {
         let activity = paused ? "Paused" : busy(target.key) ? "\(Feedback.verbs[target.operation] ?? "Working")…" : "Idle"
-        return "\(activity) · \(tasks(target.sessions.count))"
+        guard let session = session, let started = target.started[session] else { return activity }
+        return "\(activity) · \(Feedback.elapsed(started))"
     }
     private func icon(_ target: FeedbackTarget, size: CGFloat) -> NSImage? {
         let image: NSImage?
@@ -363,17 +393,16 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
         image?.size = NSSize(width: size, height: size)
         return image
     }
-    private func text(_ item: NSMenuItem, _ title: String, _ subtitle: String) {
-        if #available(macOS 14.4, *) { item.title = title; item.subtitle = subtitle }
-        else { item.title = "\(title) — \(subtitle)" }
-    }
-    private func row(_ target: FeedbackTarget) -> NSMenuItem {
+    /// One app under an agent. Its submenu holds "Stop using <App>", which stops the app for every
+    /// task running now (the app row of each agent using it acts the same).
+    private func row(_ target: FeedbackTarget, session: String) -> NSMenuItem {
         let row = NSMenuItem(title: target.name, action: nil, keyEquivalent: "")
-        let view = MenuRowView(height: 40, iconSize: 24, selectable: true, submenu: true)
-        view.icon.image = icon(target, size: 24)
+        let view = MenuRowView(height: 34, iconSize: 20, selectable: true, submenu: true)
+        view.icon.image = icon(target, size: 20)
         view.title.stringValue = target.name
         row.view = view
         row.representedObject = target.key
+        row.identifier = NSUserInterfaceItemIdentifier(session)
         row.tag = Feedback.targetRow
         let submenu = NSMenu()
         submenu.autoenablesItems = true
@@ -389,24 +418,37 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
         row.submenu = submenu
         return row
     }
-    /// Rebuilds the target rows when the set of rows changes and updates text in place otherwise, so
-    /// the open menu stays live without closing an open submenu.
-    private func syncMenu() {
-        guard let menu = item.menu else { return }
-        let structure = order.map { "t:\($0)" } + stopped.keys.sorted().map { "s:\($0)" }
+    private var liveSessions: [String] { sessionOrder.filter { activeSessions[$0] != nil } }
+    /// Builds the agent rows only while the menu is open (or when a caller reads it): no menu work
+    /// on an action's path. Rebuilds rows when the set changes and updates text in place otherwise,
+    /// so the open menu stays live without closing an open submenu.
+    private func syncMenu(force: Bool = false) {
+        guard menuOpen || force, let menu = item.menu else { return }
+        let sessions = liveSessions
+        var structure = sessions.flatMap { session in ["a:\(session)"] + order.filter { targets[$0]?.sessions[session] != nil }.map { "t:\(session):\($0)" } }
+        structure += stopped.keys.sorted().map { "s:\($0)" }
+        if structure.isEmpty { structure = ["idle"] }
         if structure != renderedStructure {
             for old in dynamicItems { menu.removeItem(old) }
             var items: [NSMenuItem] = []
-            if !order.isEmpty {
-                items.append(NSMenuItem.sectionHeader(title: "In use"))
-                items += order.compactMap { targets[$0] }.map(row)
+            if !sessions.isEmpty {
+                items.append(NSMenuItem.sectionHeader(title: "Agents"))
+                for session in sessions {
+                    let agent = NSMenuItem(title: SessionClients.shared.display(session), action: nil, keyEquivalent: "")
+                    agent.view = MenuAgentView(color: cursorColor(session: session))
+                    agent.isEnabled = false
+                    agent.representedObject = session
+                    agent.tag = Feedback.agentRow
+                    items.append(agent)
+                    for key in order { if let target = targets[key], target.sessions[session] != nil { items.append(row(target, session: session)) } }
+                }
             }
             if !stopped.isEmpty {
                 items.append(NSMenuItem.sectionHeader(title: "Stopped by you"))
                 for entry in stopped.keys.sorted().compactMap({ stopped[$0] }) {
                     let row = NSMenuItem(title: entry.name, action: nil, keyEquivalent: "")
-                    let view = MenuRowView(height: 40, iconSize: 24, selectable: false, submenu: false)
-                    view.icon.image = icon(entry, size: 24)
+                    let view = MenuRowView(height: 34, iconSize: 20, selectable: false, submenu: false)
+                    view.icon.image = icon(entry, size: 20)
                     view.icon.alphaValue = 0.45
                     view.title.stringValue = entry.name
                     view.title.textColor = .secondaryLabelColor
@@ -417,31 +459,47 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
                     items.append(row)
                 }
             }
-            if !items.isEmpty { items.append(.separator()) }
+            if sessions.isEmpty && stopped.isEmpty {
+                let idle = NSMenuItem(title: "No agents are working", action: nil, keyEquivalent: "")
+                idle.isEnabled = false
+                items.append(idle)
+            }
+            items.append(.separator())
             for (offset, entry) in items.enumerated() { menu.insertItem(entry, at: 2 + offset) }
             dynamicItems = items
             renderedStructure = structure
         }
-        text(header, "macOS Computer Use", headerStatus())
-        headerView.subtitle.stringValue = headerStatus()
         pauseItem.title = paused ? "Resume computer use" : "Pause computer use"
-        pauseItem.image = symbol(paused ? "play.fill" : "pause.fill")
+        headerView.set(paused: paused, status: headerStatus())
         for entry in dynamicItems {
-            guard let key = entry.representedObject as? String else { continue }
-            let view = entry.view as? MenuRowView
-            // The view draws the status; the item title stays the app name for Accessibility.
-            if entry.tag == Feedback.targetRow, let target = targets[key] {
+            switch entry.tag {
+            case Feedback.agentRow:
+                guard let session = entry.representedObject as? String, let view = entry.view as? MenuAgentView else { continue }
+                let apps = order.compactMap { targets[$0] }.filter { $0.sessions[session] != nil }.map(\.name)
+                view.title.stringValue = SessionClients.shared.display(session)
+                view.detail.stringValue = paused ? "Paused" : ([apps.joined(separator: ", ")] + [Feedback.elapsed(sessionStarted[session])]).filter { !$0.isEmpty }.joined(separator: " · ")
+            case Feedback.targetRow:
+                guard let key = entry.representedObject as? String, let target = targets[key] else { continue }
+                let status = rowStatus(target, session: entry.identifier?.rawValue)
+                // The view draws the status; the item title stays the app name for Accessibility.
                 entry.title = target.name
-                entry.toolTip = rowStatus(target)
-                view?.subtitle.stringValue = rowStatus(target)
-                entry.submenu?.items.first?.title = rowStatus(target)
-            } else if entry.tag == Feedback.stoppedRow, let target = stopped[key] {
+                entry.toolTip = status
+                (entry.view as? MenuRowView)?.subtitle.stringValue = status
+                entry.submenu?.items.first?.title = status
+            case Feedback.stoppedRow:
+                guard let key = entry.representedObject as? String, let target = stopped[key] else { continue }
                 let status = target.sessions.count == 1 ? "Stopped for its running task" : "Stopped for \(target.sessions.count) running tasks"
                 entry.title = target.name
                 entry.toolTip = status
-                view?.subtitle.stringValue = status
+                (entry.view as? MenuRowView)?.subtitle.stringValue = status
+            default: break
             }
-            view?.needsDisplay = true
+            entry.view?.needsDisplay = true
+        }
+        if menuOpen {
+            var chips: [(String, Bool)] = [("Accessibility", AXIsProcessTrusted()), ("Screen Recording", CGPreflightScreenCaptureAccess())]
+            if case .connected(let browser) = PermissionSetup.shared.chrome { chips.append((browser, true)) }
+            permissionView.set(chips)
         }
     }
     func menuWillOpen(_ menu: NSMenu) {
@@ -449,7 +507,8 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
         menuOpen = true
         syncMenu()
         liveTimer?.invalidate()
-        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in self?.syncMenu() }
+        // One timer while open, in the common modes so it runs during menu tracking.
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.syncMenu() }
         RunLoop.main.add(timer, forMode: .common)
         liveTimer = timer
     }
@@ -471,7 +530,7 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
     }
     /// cursorVisible and cursorWindowId describe the calling session's own cursor; `cursors` lists all.
     func state(session: String = "default") -> [String: Any] {
-        syncMenu()
+        syncMenu(force: true)
         let own = cursors.cursors[session]
         return ["paused": paused, "activeApp": activeApp, "activeApps": Array(Set(activeSessions.values)), "activeSessions": activeSessions.count, "operation": operation, "cursorVisible": own?.shown ?? false, "cursorWindowId": own.map { $0.panel.windowNumber as Any } ?? NSNull(), "statusItemVisible": item.isVisible, "recentApps": recent, "realPointerWarping": false,
                 "cursors": cursors.json(), "reduceMotion": ["enabled": cursors.reduceMotion, "source": cursors.reduceMotionSource], "presence": Presence.shared.state(), "keepAwake": KeepAwake.shared.json(), "activity": ActivityStore.shared.status(),

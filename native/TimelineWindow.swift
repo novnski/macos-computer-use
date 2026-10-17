@@ -18,9 +18,6 @@ final class TimelineWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
     private var session: String?
     private var app: String?
     private var reloadScheduled = false
-    private let thumbnailsItem = NSMenuItem(title: "Save Window Thumbnails", action: #selector(toggleThumbnails), keyEquivalent: "")
-    private let displayItem = NSMenuItem(title: "Let Agents Keep the Display On", action: #selector(toggleDisplay), keyEquivalent: "")
-    private let noticesItem = NSMenuItem(title: "Show a Notice When a Task Starts", action: #selector(toggleNotices), keyEquivalent: "")
 
     override init() {
         super.init()
@@ -30,35 +27,15 @@ final class TimelineWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
     // MARK: Menu
 
     /// "Activity Timeline…" and its options, for the menu-bar item.
+    /// "Activity Timeline…" for the menu-bar menu. Its options (thumbnails, display, notices) live in
+    /// Settings now.
     func makeMenuItems() -> [NSMenuItem] {
         let open = NSMenuItem(title: "Activity Timeline…", action: #selector(showFromMenu), keyEquivalent: "")
         open.target = self
         open.image = NSImage(systemSymbolName: "clock.arrow.circlepath", accessibilityDescription: nil)
-        let options = NSMenuItem(title: "Activity Options", action: nil, keyEquivalent: "")
-        options.image = NSImage(systemSymbolName: "slider.horizontal.3", accessibilityDescription: nil)
-        let submenu = NSMenu()
-        for item in [noticesItem, thumbnailsItem, displayItem] { item.target = self; submenu.addItem(item) }
-        if #available(macOS 14.4, *) {
-            thumbnailsItem.subtitle = "Low-resolution, local; turning off deletes them"
-            displayItem.subtitle = "Only when an agent asks during a task"
-            noticesItem.subtitle = "Off by default: the menu-bar icon already shows activity"
-        }
-        options.submenu = submenu
-        return [open, options]
+        return [open]
     }
-    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        let settings = ActivityStore.shared.settings
-        if menuItem === thumbnailsItem { menuItem.state = settings.thumbnails ? .on : .off }
-        if menuItem === displayItem { menuItem.state = settings.displayAwakeAllowed ? .on : .off }
-        if menuItem === noticesItem { menuItem.state = settings.notices ? .on : .off }
-        return true
-    }
-    @objc private func toggleThumbnails() { ActivityStore.shared.update { $0.thumbnails.toggle() } }
-    @objc private func toggleDisplay() {
-        ActivityStore.shared.update { $0.displayAwakeAllowed.toggle() }
-        KeepAwake.shared.policyChanged()
-    }
-    @objc private func toggleNotices() { ActivityStore.shared.update { $0.notices.toggle() } }
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool { true }
     @objc private func showFromMenu() { show(activate: true) }
     /// Settings' Export… and Clear… open the window and start the same user flows.
     func beginExport() { exportJSON() }
