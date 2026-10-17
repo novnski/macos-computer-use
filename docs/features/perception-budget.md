@@ -345,6 +345,28 @@ noise).
 | `full` | — | 40 tools, 151.1 KB | 40 tools, 88.1 KB |
 | largest tool | `macos_wait` 5.2 KB | `macos_batch` 30.0 KB | `macos_batch` 6.2 KB |
 
+## Per-call overhead and the data notice (2026-10-17)
+
+The registration wrappers (result shaping, tool profile, consent context and data labels,
+progress) add about 7 µs per call: an in-process loop over a stub tool returning a 7 KB
+observation took 38.3 µs bare and 45.3 µs wrapped. They do not explain the slower observations
+the trunk speed gate measured (41 → 59 ms); that time is native. Each gated request evaluated
+consent twice (the gate and `authorize()` before dispatch), and each evaluation classified the
+app (its Info.plist, the browser extension) before returning `client_approved` for the
+default rules-off case; classification now runs only when app rules are on. The gate's main
+thread hop and the new observation fields (`axQuality`, web accessibility status, capture
+privacy check) remain; `axQuality` no longer repeats its fixed sentence for rich trees.
+
+The untrusted-data notice is one sentence (99 characters instead of 226), sent in the server's
+MCP `instructions` and on each session's first result with app strings instead of on every one:
+
+| Estimated tokens | Before | After |
+| --- | --- | --- |
+| One app result, Claude Code (compact text line) | 62 | 31 on the first result, then 0 |
+| One app result, structuredContent (Codex-style) | 61 | 29 on the first, then 0 |
+| A `js` cell after an app read | ~70 | 0 (once per session) |
+| Ten app results, Claude Code / whole-result Executor script | 620 / 1,230 | 31 / 59, plus 42 once in the instructions |
+
 ## What each client hands the model
 
 Every tool that declares an output schema returns the same result twice: a text block and
