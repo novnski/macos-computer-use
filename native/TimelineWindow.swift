@@ -18,6 +18,8 @@ final class TimelineWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
     private var session: String?
     private var app: String?
     private var reloadScheduled = false
+    /// The 7C overview above the table (TimelineOverview.swift).
+    private let overview = TimelineOverviewModel()
 
     override init() {
         super.init()
@@ -65,7 +67,8 @@ final class TimelineWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
         return column
     }
     private func build() -> NSWindow {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 880, height: 520), styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 980, height: 680), styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+        window.minSize = NSSize(width: 860, height: 560)
         window.title = "Activity Timeline"
         window.isReleasedWhenClosed = false
         window.delegate = self
@@ -101,14 +104,17 @@ final class TimelineWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
         footer.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         message.textColor = .systemRed
         message.setAccessibilityIdentifier("activity.message")
-        let stack = NSStackView(views: [bar, scroll, footer, message])
+        let summary = overview.makeView()
+        summary.translatesAutoresizingMaskIntoConstraints = false
+        let stack = NSStackView(views: [summary, bar, scroll, footer, message])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 8
         stack.edgeInsets = NSEdgeInsets(top: 12, left: 14, bottom: 12, right: 14)
         for view in [bar, scroll, footer] { view.translatesAutoresizingMaskIntoConstraints = false }
         window.contentView = stack
-        NSLayoutConstraint.activate([bar.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -28), scroll.widthAnchor.constraint(equalTo: bar.widthAnchor),
+        NSLayoutConstraint.activate([summary.widthAnchor.constraint(equalTo: bar.widthAnchor), summary.heightAnchor.constraint(equalToConstant: 196),
+                                     bar.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -28), scroll.widthAnchor.constraint(equalTo: bar.widthAnchor),
                                      footer.widthAnchor.constraint(equalTo: bar.widthAnchor), scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 200)])
         return window
     }
@@ -126,6 +132,7 @@ final class TimelineWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate
     }
     private func reload() {
         all = ActivityStore.shared.current().reversed()
+        overview.update(all)
         // Sessions and apps in order of their latest activity.
         var sessions: [(String, String)] = [], apps: [String] = []
         for entry in all {
