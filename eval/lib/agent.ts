@@ -22,6 +22,8 @@ export type EpisodeTask = {
   id: string;
   instruction: string;
   preCommand?: string;
+  /** Host files copied into the guest after preCommand (upstream pre_upload_files). */
+  uploads?: { local: string; path: string }[];
   /** Guest command run before preCommand: the upstream harness's own background helpers. */
   environment?: string;
   /** Upstream graders; binary grading uses the score-100 ones in order. */
@@ -263,6 +265,28 @@ export async function runEpisode(options: {
         stderr: pre.stderr.slice(-4000),
         ms: pre.ms,
       };
+    }
+    // Upstream copies these after pre_command (which often deletes the previous copy). Streamed as
+    // base64 on the SSH command's stdin: a command line is capped by SSH's 256 KB packet size.
+    if (task.uploads?.length) {
+      const uploads: Record<string, unknown>[] = [];
+      for (const upload of task.uploads) {
+        const target = upload.path.replace(/^~\//, "$HOME/");
+        const quoted = `"${target.replaceAll('"', '\\"')}"`;
+        const sent = await guest.exec(
+          `mkdir -p "$(dirname ${quoted})" && base64 -D > ${quoted}`,
+          120000,
+          readFileSync(upload.local).toString("base64"),
+        );
+        uploads.push({
+          path: upload.path,
+          code: sent.code,
+          stderr: sent.stderr.slice(-500),
+        });
+        if (sent.code !== 0)
+          throw new Error(`upload of ${upload.path} failed: ${sent.stderr}`);
+      }
+      setupLog.uploads = uploads;
     }
     await sleep(task.delays.beforeAction);
     client = new Client({

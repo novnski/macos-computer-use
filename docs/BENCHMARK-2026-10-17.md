@@ -324,6 +324,12 @@ T15. **The core profile could not bring an app to the front** (macOSWorld batche
     `return await cua.runScript(...)` fails with "Illegal return statement". Status: sent to the fixer.
 46. **Clicks in Anaconda Navigator (Qt) report success and change nothing.** All five Anaconda tasks
     failed behind its sign-in dialog and on clicks without effect. Status: sent to the fixer.
+47. **The runner skipped upstream's input files.** MacArena tasks can list `pre_upload_files`,
+    which the harness copies into the guest after `pre_command`; the runner ignored them, so the
+    Preview task's PDF was missing and the model rightly reported it. One MacArena task uses them.
+    Fixed: the runner streams each file over the episode's SSH (a command line would hit SSH's
+    256 KB packet limit) and logs it in setup.json. The bundle osworld-src2 was deleted (random MACs
+    made it unnecessary).
 
 ### Runs discarded
 
