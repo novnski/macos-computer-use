@@ -336,6 +336,10 @@ T15. **The core profile could not bring an app to the front** (macOSWorld batche
 49. **A script's `activate` is refused even under the `always` foreground policy**
     (`script_event_refused`), although `delivery: "foreground"` is allowed. Status: sent to the
     fixer.
+50. **A `js` cell's text output has no cap.** One cell wrote a PNG screenshot out as 549 KB of
+    text (the model wanted pixel colours); that call alone cost about $0.65 and the episode hit
+    the runner's $0.75 cap in 6 steps. Status: sent to the fixer (cap the output, offer a pixel
+    colour read).
 
 ### Runs discarded
 
