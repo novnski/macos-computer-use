@@ -1,8 +1,9 @@
 # Benchmark run, 2026-10-17
 
-Main `db239d0` benched on public computer-use suites from a MacArena UTM guest (macOS 15.6.1,
+Main `db239d0` benched on public computer-use suites from MacArena UTM guests (macOS 15.6.1,
 Apple Virtualization, 8 GB) on an Apple M3 Max host (macOS 27.0.1). The model is Claude Sonnet 5.5
-through `eval/runner.ts`, with prompt caching and the server's default (core) tool profile.
+through `eval/runner.ts`, with prompt caching, 15 steps per task (MacArena's own default) and the
+server's default (core) tool profile.
 
 ## Bugs found while running it
 
@@ -10,66 +11,86 @@ Each entry says where it was seen, what happened and its status. Product bugs co
 
 ### Product
 
-1. **A Screen Recording grant is not picked up until the worker restarts.** In the guest the
-   switch was turned on while the worker was running. macOS showed "may not be able to record
-   the contents of your screen until it is quit", the setup window stayed on "Waiting for the
-   Screen Recording switch…", and `macos_permissions` kept reporting `screenRecording: false`
-   until the worker process was restarted over SSH. Expected: setup notices the switch and
-   relaunches the worker itself (or "Quit & Reopen" brings it back in the same mode).
-   Status: open.
-2. **"Turn On…" for Screen Recording does not add the worker to the list.** On macOS 15.6.1 the
+1. **macOS 15's Screen Recording confirmation went unnoticed.** After a grant, the first capture
+   of a worker process raises "…is requesting to bypass the system private window picker…". On
+   macOS 15 ScreenCaptureKit keeps working while it is unanswered, so no capture result showed
+   it: setup said Ready, the keep-alive never engaged, and the user's Allow was lost whenever
+   the worker exited first, so macOS asked again on the next launch. Every episode of the first
+   MacArena run cloned a base where it was never answered, and the alert sat over the apps the
+   agent drove (one episode's `macos_observe` was refused with `security_dialog_protected`).
+   Fixed on branch `claude/capture-confirmation` (`a6389c5`): after a process's first
+   successful capture the worker looks for a protected system alert naming it (1, 3 and 6 s
+   later, off the request path, then every 2 s only while one shows); a showing confirmation
+   keeps the worker alive, is reported as `screenCapture.confirmationShowing`, and holds setup on
+   the Screen Recording step; setup raises the confirmation as soon as Screen Recording turns on.
+   Verified on a fresh macOS 15.6.1 guest: the first capture reported the confirmation within
+   2 s with the keep-alive pending, Allow cleared both, and after a reboot a capture raised
+   nothing. macOS still asks about once a month by design; only Apple's
+   `com.apple.developer.persistent-content-capture` entitlement (granted on request, meant for
+   remote-desktop apps) removes that.
+2. **A Screen Recording grant is not picked up until the worker restarts.** With the switch
+   turned on while the worker ran, `macos_permissions` kept reporting `screenRecording: false`
+   until the worker restarted (macOS offers "Quit & Reopen"; setup's own reopen relaunches the
+   app, which shows setup again). Status: open; setup could reopen itself when the switch flips.
+3. **"Turn On…" for Screen Recording does not add the worker to the list.** On macOS 15.6.1 the
    Screen & System Audio Recording list stayed empty ("No Items") after the setup button opened
    it, so the worker had to be dragged in from the helper panel. Accessibility's "Turn On…" did
-   list the worker. Expected: the request registers the worker so only the switch is needed.
-   Status: open.
-
-3. **Stale observation ids cost the most steps.** In the 3-task pilot, 7 of 50 tool calls failed
+   list the worker. Status: open.
+4. **Stale observation ids cost the most steps.** In the 3-task pilot, 7 of 50 tool calls failed
    with `stale_observation`: the model clicked with the observation id it used one action
-   earlier, and an action consumes its observation. Each one costs a step (of 15) plus a fresh
-   `macos_observe`. A successful click answers with an effect summary ("AXButton \"Don't
-   Check\" disappeared; a window closed") and `requiresObservation: true` but no new id, so the
-   model reuses the old one. Expected: an action's result carries a fresh observation id with
-   the changed elements (which still satisfies "observe before deciding"), or the old id stays
-   valid while the window is unchanged. Status: open.
-4. **App names that `macos_start_app` accepts fail elsewhere.** `macos_start_app {"app": "Visual
+   earlier, and an action consumes its observation. A successful click answers with an effect
+   summary ("AXButton \"Don't Check\" disappeared; a window closed") and `requiresObservation:
+   true` but no new id. Expected: an action's result carries a fresh observation id with the
+   changed elements, or the old id stays valid while the window is unchanged. Status: open.
+5. **App names that `macos_start_app` accepts fail elsewhere.** `macos_start_app {"app": "Visual
    Studio Code"}` succeeded, then `cua.getApp("Visual Studio Code")` returned `app_not_running`
-   (the process is named "Code"); `macos_observe` worked only with the bundle id. Expected: every
-   tool resolves the names `macos_start_app` resolves. Status: open.
-5. **A failed `js` cell carries the whole API guide.** An `app_not_running` error inside a cell
-   came back with the 11.8 KB `cua` documentation (about 3,000 tokens) between the flag and the
-   one-line error. Expected: the error alone, or a short pointer to the guide. Status: open.
-6. **Keyboard shortcuts in a background app fail with `foreground_required` even when the
-   foreground policy is `always`.** The model had to retry through `js` with `app.activate()`.
-   Expected: with the policy at `always`, the route brings the app forward itself, or the error
-   says which `delivery` value to pass. Status: open.
+   (the process is named "Code"); `macos_observe` worked only with the bundle id. Status: open.
+6. **A failed `js` cell carries the whole API guide.** An `app_not_running` error inside a cell
+   came back with the 11.8 KB `cua` documentation (about 3,000 tokens). Status: open.
+7. **Keyboard shortcuts in a background app fail with `foreground_required` even when the
+   foreground policy is `always`.** The model retried through `js` with `app.activate()`.
+   Status: open.
+8. **App permission prompts stall tasks.** "“Visual Studio Code” would like to access the
+   microphone" (raised by the app under test) stayed on screen; the tool never touches
+   protected system UI by design, while screenshot agents click Allow. Status: by design for
+   users; the benchmark reports such episodes separately.
 
 ### Eval runner (`eval/`)
 
-3. **Readiness checks called a tool the default profile hides.** `prepare-base` and every episode
-   called `macos_permissions`, which the core tool profile no longer publishes ("Tool
-   macos_permissions not found"). Fixed in `0263a40`: those checks use a separate full-profile
-   connection, and the model keeps the default profile.
-4. **The SIP message asked for an impossible rerun.** It said to rerun `prepare-base
-   --wait-for-grant`, but `prepare-base` refuses while the base exists. The message now says to
-   delete the base first (`0263a40`). Still open: a rerun clones again, so a grant made after the
-   20-minute wait expires is lost with the old base.
-5. **The IP fallback cannot read UTM's files.** When `utmctl ip-address` returns nothing, the
-   runner reads the clone's MAC address from UTM's container, which macOS refuses ("you don't
-   have permission to view it"). It works only while `utmctl ip-address` answers. Status: open.
-6. **The download instructions write into UTM's container.** macOS refuses writes into another
-   app's container ("Operation not permitted"), so the image was downloaded to
-   `~/Library/Application Support/macos-computer-use/eval/staging/` and opened in place with
-   `open -a UTM`. Status: open (docs/features/evaluation.md).
-7. **Preflight misses a VPN that blocks VM networking.** With NordLayer connected (default route
-   through `utun6`), guests got no DHCP lease and self-assigned 169.254 addresses; preflight
-   still said GO. Status: open (preflight should warn when the default route is a VPN tunnel).
+9. **Readiness checks called a tool the default profile hides** (`macos_permissions`). Fixed in
+   `0263a40`: they use a separate full-profile connection; the model keeps the default profile.
+10. **The SIP message asked for an impossible rerun** (`prepare-base` refuses an existing base).
+    Message fixed in `0263a40`. Superseded: worker grants can now be written into a stopped
+    guest's disk from the host (see 15), so no manual step remains.
+11. **The IP fallback cannot read UTM's files** (macOS refuses reads of UTM's container). It
+    works only while `utmctl ip-address` answers. Status: open.
+12. **The download instructions write into UTM's container**, which macOS refuses. Images now
+    live in `~/Library/Application Support/macos-computer-use/eval/staging/` and are opened in
+    place with `open -a UTM`. Status: open (docs/features/evaluation.md).
+13. **Preflight misses a VPN that blocks VM networking.** With NordLayer connected, guests got no
+    DHCP lease; preflight still said GO. Status: open.
+14. **The macOSWorld port ran on the wrong image.** MacArena's README pairs OSWorld and macOSWorld
+    tasks with `osworld.utm`. Fixed in `9164fa1`: each suite has its own base.
+15. **Grants needed a person.** The MacArena image runs with SIP on and grants nothing to SSH, so
+    the worker's permissions needed an admin authentication in the guest. A stopped guest's ASIF
+    disk can be attached on the host and the worker's TCC rows written into its Data volume;
+    a base prepared that way passed the readiness check with no manual step. Status: works as a
+    script; to fold into `prepare-base`.
+16. **Unanswered system dialogs were invisible to the results.** Fixed in `9164fa1`: each episode
+    checks `macos_blockers`; a system dialog before the task is an infrastructure failure, one at
+    the end is listed in the episode and the run summary.
+17. **The base check compared whole commits**, so every eval-only commit forced a new base and
+    its grants. Fixed in `76a9ca5`: it compares the server source tree and the worker build.
+18. **Staging into the guest can be silently incomplete.** On a second base, `rsync` (the host's
+    openrsync) exited 0 but left 135 of 2,941 `node_modules` files and no worker app; a rerun
+    copied everything. The MacArena base was checked (2,941 files, worker present). Status:
+    open; staging should verify file counts.
+19. **The tool-call log keeps only the first text item of an error**, which was the
+    "[untrusted data]" flag; the model saw the full error. Status: open.
 
-8. **The macOSWorld port ran on the wrong image.** `--suite macosworld-port` clones the one
-   prepared base (MacArena.utm), but MacArena's bucket README says OSWorld and macOSWorld tasks
-   use `osworld.utm` (`--vm_name osworld`). Status: open; each suite needs its own base.
+### Runs discarded
 
-### Environment notes (not bugs in this repo)
-
-- The MacArena image runs with SIP on and grants nothing to SSH sessions, so the worker's
-  Accessibility and Screen Recording need one admin authentication in the guest. That was the
-  only manual step; every episode clones the granted base.
+- The first full MacArena run (11 episodes, 2 passed) was stopped: its base had an unanswered
+  Screen Recording confirmation and a System Settings window left from the manual grant, and
+  every episode started from that. The base was cleaned (confirmation answered once, windows
+  closed, clean reboot) and the suite restarted from scratch.
