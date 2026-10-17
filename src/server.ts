@@ -434,7 +434,7 @@ const delivery = z
   .enum(["background", "foreground"])
   .default("background")
   .describe(
-    "background: no raise, pointer untouched. foreground: the app in front for this action, then the user's app back (if the user's policy allows).",
+    "background: no raise, pointer untouched. foreground: the app in front for this action, then the user's app back.",
   );
 // Coordinate pointer overrides; auto picks per app type (docs/features/chromium-input.md).
 const pointerRoute = z

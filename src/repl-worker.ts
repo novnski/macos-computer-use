@@ -102,11 +102,12 @@ const runtime = createRuntime();
 let needsDocumentation = process.argv.includes("--after-reset");
 /**
  * The API guide is withheld from a failed cell (3,000 tokens next to a one-line error) and given
- * with the next cell that succeeds (docs/features/tool-loop.md, section 2c).
+ * with the next successful cell that calls an entry point, where it normally comes, so other
+ * cells' output stays their own (docs/features/tool-loop.md, section 2c).
  */
 let owedDocumentation = false;
 const withheldNote =
-  "[The cua API guide is withheld from failed cells; it comes with the next cell that succeeds, or call cua.rewriteDocumentation().]";
+  "[The cua API guide is withheld from failed cells; it comes with the next successful cua.getApp() or cua.getState(), or call cua.rewriteDocumentation().]";
 function installContext() {
   runtime.context.cua = cua;
   for (const name of ["setTimeout", "setInterval", "setImmediate"] as const) {
@@ -270,7 +271,13 @@ process.on(
           output = output.filter((item) => !guide(item));
           output.push({ type: "text", text: withheldNote });
           owedDocumentation = true;
-        } else if (!failed && owedDocumentation) {
+        } else if (
+          !failed &&
+          owedDocumentation &&
+          /\bcua\s*\.\s*(getApp|getState|initialize)\s*\(/.test(
+            message.code ?? "",
+          )
+        ) {
           if (!output.some(guide))
             output.unshift({ type: "text", text: documentation });
           owedDocumentation = false;

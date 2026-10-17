@@ -10,7 +10,7 @@ export const leaseInput = {
     .literal("lease")
     .optional()
     .describe(
-      "As delivery foreground: raise the app once the user is idle, act, restore; user input aborts. Only if the user's policy allows it.",
+      "As delivery foreground: raise the app once the user is idle, act, restore; user input aborts. foreground_blocked_by_policy unless the user's policy allows it.",
     ),
   leaseIdleMs: z
     .number()

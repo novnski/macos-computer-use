@@ -61,7 +61,9 @@ b. **`let app = …` in a second cell** threw "Identifier 'app' has already been
 c. **A failed cell returned the 11.8 KB API guide** (about 3,000 tokens) next to a one-line
    error, because the first entry point emits the guide before it fails. The guide is withheld
    from a failed cell (replaced by one line saying how to get it) and delivered with the next
-   successful cell.
+   successful cell that calls an entry point (`cua.getApp`, `cua.getState`), where it normally
+   comes. Failure mode: attached to any later cell, it landed in front of that cell's own output
+   (the gateway suite parses a cell's JSON).
 
 ### 3. `macos_screenshot` with only `app`
 
@@ -249,8 +251,11 @@ l. **Unchanged controls changed their index in `js`** (macOSWorld 957ae859, Syst
    same control (role, title, description, value and frame within 1 pt); otherwise it refuses as
    before. Not E2E-checked: the fixtures keep stable nodes.
 m. **Points outside the observation said only that** (5a6b33d6, clicks on the Dock from another
-   app's observation). `outside_app_window` now names the app whose window is at that point and
-   says to observe it, or says that the app's own window moved, resized or opened since.
+   app's observation). `outside_app_window` now names the app under that point and says to
+   observe it, or says that the app's own window moved, resized or opened since. The owner comes
+   from Accessibility's hit test, which follows where input goes; window bounds do not (the Dock
+   owns large transparent windows, so a bounds test named it for points far from its tiles).
+   Ordinary windows (layer 0) are the fallback; the worker's own overlay never counts.
 n. **The core profile could not leave an app in front** (macOSWorld batch 09: 4 tasks done right
    and graded 0 because the grader reads the frontmost window; batches 07-08: System Settings
    ignored background clicks). `macos_activate_app` joins the core profile. It stays refused
@@ -313,8 +318,9 @@ call.
   image is still refused ("Get a fresh screenshot before coordinate input, or target an element
   index").
 - A failed cell that emitted the API guide drops it and adds one line ("The cua API guide is
-  withheld from failed cells; it comes with the next cell that succeeds, or call
-  cua.rewriteDocumentation()"); the next successful cell starts with the guide.
+  withheld from failed cells; it comes with the next successful cua.getApp() or cua.getState(),
+  or call cua.rewriteDocumentation()"); that next entry-point cell starts with the guide, and
+  other cells keep their own output.
 - Errors from the computer-use service keep their own name: `Error: app_not_running: …`, not
   `Error: Error: app_not_running: …`.
 
@@ -417,7 +423,7 @@ are run centrally by the orchestrating session; the checks added for each item:
 | Item | Suite | Check |
 | --- | --- | --- |
 | 1 | `bun e2e/batch.ts` | "single actions return the next observation": a 36-character `observationId` and no `requiresObservation`; the used ID is stale; the returned ID clicks again; "Open now" returns the panel's "Close panel" line, whose ID closes it; a carried target that moved is refused with `element_changed` and no ID; after "Grow window" a coordinate click in the resized window is refused with `outside_app_window` and never runs |
-| 2 | `bun e2e/runtime.ts` | `let`/`const`/`class` declared again in a second cell (a class followed by `(`), strings and blocks untouched; after `js_reset`, a failing `cua.getApp` returns under 1,500 characters without the guide or a doubled `Error:`, and the next cell carries the guide |
+| 2 | `bun e2e/runtime.ts` | `let`/`const`/`class` declared again in a second cell (a class followed by `(`), strings and blocks untouched; after `js_reset`, a failing `cua.getApp` returns under 1,500 characters without the guide or a doubled `Error:`; the next plain cell keeps its own output and the next `cua.getState` cell carries the guide |
 | 2 | `bun e2e/coherence.ts` | after a failed paired capture, a coordinate click is refused ("fresh screenshot") and an element click runs |
 | 3 | `bun e2e/coherence.ts` | with two fixture windows, `macos_screenshot {app}` returns `windowChoice` focused or main and the other window in `otherWindows` |
 | 4 | `bun e2e/coherence.ts` | a copy of the fixture with its own file name, `CFBundleName` and `CFBundleDisplayName`: `macos_observe` resolves all three (one in lower case) and `cua.getApp` the file name |
