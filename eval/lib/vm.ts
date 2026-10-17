@@ -45,8 +45,8 @@ export function withFullProfile(mcp: McpCommand): McpCommand {
 }
 export interface Guest {
   id: string;
-  /** Runs a shell command in the task environment. */
-  exec(command: string, timeoutMs?: number): Promise<Exec>;
+  /** Runs a shell command in the task environment; `input` is its stdin. */
+  exec(command: string, timeoutMs?: number, input?: string): Promise<Exec>;
   /** Starts this checkout's MCP server inside the environment, speaking stdio. */
   mcp: McpCommand;
   dispose(): Promise<void>;
@@ -517,9 +517,10 @@ export class UtmProvider implements Provider {
     const app = `${options.guestRoot}/macOS Computer Use Worker.app`;
     return {
       id: vm,
-      exec: (command, timeoutMs = 120000) =>
+      exec: (command, timeoutMs = 120000, input) =>
         execLocal("ssh", [...sshArgs, `bash -lc ${quote(command)}`], {
           timeoutMs,
+          input,
         }),
       mcp: {
         command: "ssh",
@@ -874,8 +875,8 @@ export class LocalProvider implements Provider {
     );
     return {
       id: `local-${episode}`,
-      exec: (command, timeoutMs = 60000) =>
-        execLocal("/bin/sh", ["-c", command], { timeoutMs }),
+      exec: (command, timeoutMs = 60000, input) =>
+        execLocal("/bin/sh", ["-c", command], { timeoutMs, input }),
       mcp: {
         command: "node",
         args: [resolve(this.checkout, "dist/server.js")],

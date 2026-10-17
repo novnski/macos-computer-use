@@ -338,6 +338,22 @@ T17. **Round 2, batch 02** (same branch): a top-level `return` in a `js` cell wo
     `return await cua.runScript(...)` fails with "Illegal return statement". Status: sent to the fixer.
 46. **Clicks in Anaconda Navigator (Qt) report success and change nothing.** All five Anaconda tasks
     failed behind its sign-in dialog and on clicks without effect. Status: sent to the fixer.
+47. **The runner skipped upstream's input files.** MacArena tasks can list `pre_upload_files`,
+    which the harness copies into the guest after `pre_command`; the runner ignored them, so the
+    Preview task's PDF was missing and the model rightly reported it. One MacArena task uses them.
+    Fixed: the runner streams each file over the episode's SSH (a command line would hit SSH's
+    256 KB packet limit) and logs it in setup.json. The bundle osworld-src2 was deleted (random MACs
+    made it unnecessary).
+48. **`macos_observe` with no window id fails with `wrong_window` after an app swaps windows.**
+    Obsidian (vault picker to vault) and Keynote (new document) both hit it; Obsidian failed both
+    of its tasks. Status: sent to the fixer.
+49. **A script's `activate` is refused even under the `always` foreground policy**
+    (`script_event_refused`), although `delivery: "foreground"` is allowed. Status: sent to the
+    fixer.
+50. **A `js` cell's text output has no cap.** One cell wrote a PNG screenshot out as 549 KB of
+    text (the model wanted pixel colours); that call alone cost about $0.65 and the episode hit
+    the runner's $0.75 cap in 6 steps. Status: sent to the fixer (cap the output, offer a pixel
+    colour read).
 
 ### Runs discarded
 
