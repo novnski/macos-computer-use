@@ -69,7 +69,7 @@ type Quality = {
   text: number;
   coverage: number;
   opaque: number;
-  reason: string;
+  reason?: string;
   marksWhereAXIsBlind?: number;
 };
 type Distraction = {

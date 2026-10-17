@@ -133,7 +133,9 @@ enum AXQuality {
         if truncated, level == "empty" { level = "sparse"; reason = "The tree was truncated, so it may be richer than it looks." }
         func round2(_ value: Double) -> Double { (value * 100).rounded() / 100 }
         var result: [String: Any] = ["level": level, "route": level == "rich" ? "ax" : "marks", "nodes": content.count, "interactive": interactiveCount,
-                                     "labeled": labeled, "text": textCount, "coverage": round2(coverage), "opaque": round2(opaque), "reason": reason]
+                                     "labeled": labeled, "text": textCount, "coverage": round2(coverage), "opaque": round2(opaque)]
+        // Every observation carries this report; a rich tree needs no explanation (~55 bytes).
+        if level != "rich" { result["reason"] = reason }
         if let frame = opaqueFrame, opaque >= 0.2 { result["opaqueBounds"] = roundedRect(frame) }
         if truncated { result["truncated"] = true }
         return result
