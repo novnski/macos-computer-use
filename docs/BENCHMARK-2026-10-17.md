@@ -88,9 +88,26 @@ Each entry says where it was seen, what happened and its status. Product bugs co
 19. **The tool-call log keeps only the first text item of an error**, which was the
     "[untrusted data]" flag; the model saw the full error. Status: open.
 
+20. **Task setup and grading stalled on permission prompts.** All 49 MacArena tasks script apps
+    with AppleScript over SSH (`sshd-keygen-wrapper`), for 21 apps from Notes and Contacts to
+    Obsidian and OBS. The image grants SSH nothing, so setup and graders stopped at "wants access
+    to control Notes" or "would like to access your contacts" and a correct episode could grade as
+    a failure. MacArena's own provider runs `vm_files/allow_permission.py` to answer such prompts,
+    but it needs Accessibility, which SSH lacked, so it could not have worked either. Fixed: the
+    base image now holds, written offline, Accessibility, Full Disk Access and PostEvent for
+    SSH, Automation for each scripted app, and Contacts, Calendars, Reminders, Photos and Media
+    access; every episode also starts upstream's helper (`4404e68`). Checked on the base:
+    AppleScript to Contacts, Calendar, Reminders and Notes answered with no prompt, and the
+    helper answered the Screen Recording confirmation on its own.
+21. **Five scripted apps are not in the image.** Keynote, Numbers, Pages, Xcode and LibreOffice
+    tasks cannot pass for any agent on the published MacArena.utm. Status: noted per task.
+
 ### Runs discarded
 
 - The first full MacArena run (11 episodes, 2 passed) was stopped: its base had an unanswered
   Screen Recording confirmation and a System Settings window left from the manual grant, and
   every episode started from that. The base was cleaned (confirmation answered once, windows
   closed, clean reboot) and the suite restarted from scratch.
+- The second full run (16 episodes, 2 passed) was stopped when a grader's Automation prompt
+  showed that setup and grading stalled (bug 20). The base was rebuilt from a fully granted image
+  and the suite restarted again.
