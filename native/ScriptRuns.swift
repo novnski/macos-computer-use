@@ -56,10 +56,24 @@ enum ScriptCheck {
     /// dictionaries rather than an app name: application file(s), application process(es),
     /// application support (a `path to` folder), application responses (`ignoring`).
     static let applicationClassWords: Set<String> = ["file", "files", "process", "processes", "support", "responses"]
+    /// Declarations that would make file, files, process or processes a variable (review of
+    /// 56dc0c8: `property process : "Finder"` then `application process of me` is application
+    /// "Finder"). Refused outright, so the class-word skip cannot be reached through a name.
+    static let classWordVariables: [String] = [
+        "\\bset\\s+(my\\s+)?(file|files|process|processes)\\s+to\\b",
+        "\\bset\\s*\\{[^}]*\\b(file|files|process|processes)\\b[^}]*\\}\\s*to\\b",
+        "(?m)\\bcopy\\b[^\\n]*\\bto\\s+(my\\s+)?(file|files|process|processes)\\s*$",
+        "\\bproperty\\s+(file|files|process|processes)\\s*:",
+        "(?m)^\\s*(global|local)\\b[^\\n]*\\b(file|files|process|processes)\\b",
+        "\\brepeat\\s+with\\s+(file|files|process|processes)\\s+(in|from)\\b",
+        "(?m)^\\s*(on|to)\\s+[a-z_][a-z0-9_]*\\s*\\([^)\\n]*\\b(file|files|process|processes)\\b[^)\\n]*\\)",
+    ]
     /// Whether `application <word>` is the class or constant there rather than `application <variable>`.
     /// `support` and `responses` are compiled constants; `file(s)` and `process(es)` count only after
-    /// every/count/first/last/some/middle/each/exists, or before a string literal, an index, `id`,
-    /// `of`, `whose`, `where` or `named`. Never right after `tell` or `using terms from`.
+    /// every/count/first/last/some/middle/each/exists, or before a string literal, an index or `id`,
+    /// where a variable would not compile. `of`, `whose`, `where` and `named` do not count: `application
+    /// process of me` with `process` set to an app name compiles to that app (review of 56dc0c8).
+    /// Never right after `tell` or `using terms from`.
     static func classUse(_ word: String, before: String, after: String) -> Bool {
         let words = before.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).suffix(3).map(String.init)
         if words.last == "tell" || words == ["using", "terms", "from"] { return false }
@@ -67,7 +81,7 @@ enum ScriptCheck {
         let tail = after.trimmingCharacters(in: CharacterSet(charactersIn: " \t"))
         if tail.hasPrefix("\"") { return true }
         if let next = tail.range(of: "^[a-z0-9]+", options: .regularExpression).map({ String(tail[$0]) }),
-           ["id", "of", "whose", "where", "named"].contains(next) || Int(next) != nil { return true }
+           next == "id" || Int(next) != nil { return true }
         return ["every", "count", "first", "last", "some", "middle", "each", "exists"].contains(words.last ?? "")
     }
 
@@ -129,7 +143,7 @@ enum ScriptCheck {
             ("\\bcurrent\\s+application\\b", "current application (the AppleScriptObjC bridge and the runner itself)"),
             ("\\b(run|load|store)\\s+script\\b", "run/load/store script"),
             ("\\bdo\\s+shell\\s+script\\b", "do shell script"),
-        ]
+        ] + Self.classWordVariables.map { ($0, "file, files, process or processes as a variable, property or parameter name (`application process` would then name another app)") }
         for (pattern, name) in constructs {
             if let range = first(pattern) {
                 let offset = characterOffset(range.location)

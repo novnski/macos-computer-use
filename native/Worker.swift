@@ -1023,9 +1023,18 @@ final class Worker {
             // policy decides; its menu (right-click, AXShowMenu) takes no focus (review of 56dc0c8).
             if input["elementId"] != nil, (operation == "click" && (input["button"] as? String ?? "left") == "left") || (operation == "secondary_action" && input["action"] as? String == kAXPressAction),
                let item = try? target(input, state), textAttribute(item, kAXRoleAttribute) == "AXDockItem" {
-                do { _ = try ForegroundPolicy.shared.authorizeActivation("pressing a Dock item") }
+                let previous: NSRunningApplication?
+                do { previous = try ForegroundPolicy.shared.authorizeActivation("pressing a Dock item") }
                 catch let failure as Failure {
                     throw Failure(code: failure.code, message: "Pressing a Dock item opens its app or brings it to the front. \(failure.message)", details: failure.details, sentNothing: true)
+                }
+                // Allowed: the item's app, when it runs, comes forward like an explicit activation
+                // (the focus guard lets it, and when_idle gives the user's app back at turn end).
+                if let url = (attribute(item, kAXURLAttribute) as? URL) ?? (attribute(item, kAXURLAttribute) as? NSURL).map({ $0 as URL }),
+                   let bundle = Bundle(url: url)?.bundleIdentifier,
+                   let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first {
+                    FocusGuard.shared.allowActivation(app.processIdentifier)
+                    ForegroundPolicy.shared.didActivate(app, previous: previous, session: sessionID)
                 }
             }
             let specialClick = (input["button"] as? String ?? "left") != "left" || (input["count"] as? Int ?? 1) != 1 || input["key"] != nil || duration > 0

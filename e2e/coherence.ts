@@ -73,6 +73,7 @@ const fixtureState = async () =>
     secondaryWindow: boolean;
     sheet?: boolean;
     sheetFilling?: boolean;
+    sheetReads?: number;
     opened?: string[];
     frontmost?: boolean;
   };
@@ -511,15 +512,25 @@ try {
     Number(settledPair.data.captureAttempts ?? 1) >= 2,
     `captureAttempts ${settledPair.data.captureAttempts}`,
   );
-  // A sheet that keeps filling in for 1.5 s after it opens (an open panel populating; Notes'
-  // Attach File…, round 3, 3a7c8361): the paired read waits for it to settle and retries
-  // (docs/features/tool-loop.md, section 12e).
+  // A sheet that keeps filling in (an open panel populating; Notes' Attach File…, round 3,
+  // 3a7c8361): the paired read waits for it to settle and retries (docs/features/tool-loop.md,
+  // section 12e). The fill stops once the read's first attempt has read the sheet before and
+  // after its capture (the fixture counts the reads), so no clock decides.
   await command("sheet");
-  await until(fixtureState, (value) => value.sheetFilling === true);
-  const sheetPair = await call("macos_observe", {
+  const filling = await until(
+    fixtureState,
+    (value) => value.sheetFilling === true,
+  );
+  const pendingPair = call("macos_observe", {
     app,
     includeScreenshot: true,
   });
+  await until(
+    fixtureState,
+    (value) => (value.sheetReads ?? 0) >= (filling.sheetReads ?? 0) + 2,
+  );
+  await command("stopfill");
+  const sheetPair = await pendingPair;
   assert.equal(
     sheetPair.result.content.filter((item) => item.type === "image").length,
     1,

@@ -119,12 +119,32 @@ final class UIChanges {
 }
 
 extension Worker {
-    /// A window opened or closed between the reads, or a sheet is in either read (it may still be
-    /// opening or filling in). A title that changes alone does not count.
+    /// A window opened or closed between the reads, or a sheet's own elements differ between them
+    /// (a sheet or open panel still opening or filling in). A stable sheet, or a change elsewhere
+    /// (a title, a list beside the sheet), does not count.
     static func windowsChanging(_ before: [String: Any], _ after: [String: Any]) -> Bool {
-        let sheets = { (state: [String: Any]) in (state["elements"] as? [[String: Any]] ?? []).contains { ($0["role"] as? String) == kAXSheetRole } }
         let ids = { (state: [String: Any]) in Set((state["windows"] as? [[String: Any]] ?? []).compactMap { $0["windowId"] as? Int }) }
-        return ids(before) != ids(after) || sheets(before) || sheets(after)
+        return ids(before) != ids(after) || sheetChanging(before, after)
+    }
+    static func sheetChanging(_ before: [String: Any], _ after: [String: Any]) -> Bool {
+        func rows(_ state: [String: Any]) -> [String: [String: Any]] {
+            Dictionary((state["elements"] as? [[String: Any]] ?? []).compactMap { row in (row["elementId"] as? String).map { ($0, row) } }) { first, _ in first }
+        }
+        let earlier = rows(before), later = rows(after)
+        func underSheet(_ id: String, _ table: [String: [String: Any]]) -> Bool {
+            var current: String? = id
+            for _ in 0..<40 {
+                guard let key = current, let row = table[key] else { return false }
+                if row["role"] as? String == kAXSheetRole { return true }
+                current = row["parent"] as? String
+            }
+            return false
+        }
+        func data(_ row: [String: Any]?) -> Data? { row.flatMap { try? JSONSerialization.data(withJSONObject: $0, options: [.sortedKeys]) } }
+        for id in Set(earlier.keys).union(later.keys) where data(earlier[id]) != data(later[id]) {
+            if underSheet(id, later) || underSheet(id, earlier) { return true }
+        }
+        return false
     }
     /// Which parts of two reads differ, by key and role only (no titles, values or other app
     /// content), so an observation_changed failure says what moved.
@@ -241,10 +261,10 @@ extension Worker {
                 // round 2, System Settings 385645e8, Automator 2c38b942; docs/features/tool-loop.md,
                 // section 11ad): wait until accessibility is quiet, then read again, three attempts
                 // at most, whenever one more attempt fits the budget. Input from anyone else never
-                // retries. A sheet, panel or window opening or filling in (an open panel listing
-                // files; round 3, Notes 3a7c8361; section 12e) takes longer, and its rows can change
-                // without a notification (the fixture's sheet): up to 8 attempts, each after a quiet
-                // of at least 0.5 s, started within 5 s of the read. A retry starts only while 1.5
+                // retries. A sheet, panel or window still opening or filling in (an open panel
+                // listing files; round 3, Notes 3a7c8361; section 12e) takes longer, and its rows can
+                // change without a notification (the fixture's sheet): up to 8 attempts, each after a
+                // quiet of at least 0.5 s, started within 5 s of the read. A retry starts only while 1.5
                 // times the last attempt still fits after its wait, so a slow tree ends as
                 // observation_changed, not as a read cut by the budget.
                 let strictNow = changes.generation == 0 && beforeBytes == afterBytes

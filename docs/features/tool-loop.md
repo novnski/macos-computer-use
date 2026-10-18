@@ -477,13 +477,14 @@ e. **A capture racing a sheet or panel failed** (3a7c8361: Notes Edit > Attach F
    `getScreenshot()` answered `observation_changed`; an open panel lists files for seconds). A
    paired read now retries while 1.5 times its last attempt still fits the 8 s budget after the
    wait (it needed 2.5 s left), so a slow tree ends as `observation_changed`, not as a read cut by
-   the budget. When a window opened or closed, a window was created, or a sheet is in either read
-   (an open panel already showing and still filling), it makes up to 8 attempts, each after 0.4 s
-   of quiet (up to 3 s) and at least 0.5 s, started within 5 s of the read, instead of 3 attempts
-   after 0.25 s of quiet (up to 1 s): a sheet's rows can change without any notification (found by
-   the coherence suite's sheet), so quiet alone is not proof. Other churn (a title, recycled rows)
-   keeps the short form. A UI that never settles still refuses, after about 5.5 s at most when a
-   sheet is open.
+   the budget. When a window opened or closed, a window was created, or a sheet's own elements
+   differ between the two reads (a sheet or open panel still opening or filling in), it makes up
+   to 8 attempts, each after 0.4 s of quiet (up to 3 s) and at least 0.5 s, started within 5 s of
+   the read, instead of 3 attempts after 0.25 s of quiet (up to 1 s): a sheet's rows can change
+   without any notification (found by the coherence suite's sheet), so quiet alone is not proof.
+   A stable sheet and other churn (a title, recycled rows elsewhere) keep the short form, and a
+   read that does not change never retries, so the speed gate's captures are untouched. A UI that
+   never settles still refuses, after about 5.5 s at most while a sheet keeps changing.
 f. **Qt dialogs could not be captured or clicked** (Anaconda 0/4: a08d4ef6, c377a2d0, d2b53cf2).
    From the transcripts: Escape in the background did close the sign-in dialog in two episodes
    (the result said no visible change: Qt reports little), and the tasks then ran out of steps;
@@ -505,8 +506,10 @@ g. **The Dock could not be driven** (1dac89be, 5a6b33d6: remove apps from the Do
    says it is system UI and names the display capture. The read-only `macos_dock` tool is
    unchanged; actions on Dock elements go through the ordinary action tools and checks. Pressing a
    Dock item (a left click or AXPress) opens or brings an app to the front, so it needs the user's
-   foreground policy like `macos_activate_app` (`foreground_blocked_by_policy` under `never`); its
-   menu (right-click, AXShowMenu) takes no focus and is not gated (review of 56dc0c8).
+   foreground policy like `macos_activate_app` (`foreground_blocked_by_policy` under `never`).
+   When allowed, the item's running app is let through by the focus guard and recorded for the
+   `when_idle` restore, as an explicit activation is. Its menu (right-click, AXShowMenu) takes no
+   focus and is not gated (review of 56dc0c8).
 h. **Sliders took text** (2c70d1c2, eac769c0: System Settings' Output volume, `setValue(168,
    "0.5")` → -25200). `set_value` on an `AXSlider` takes a number (checked against its range):
    set as a number when AXValue is settable, else stepped with AXIncrement/AXDecrement (200
@@ -722,7 +725,7 @@ are run centrally by the orchestrating session; the checks added for each item:
 | 12b, 12i | `bun e2e/batch.ts` | "stale IDs name what replaced them": a captureId sent after a click returned the next observation names it ("replaced by a newer observation" and the ID); an unknown ID says "not known to this session"; screen points passed with a captureId name the pixel they are and "pixels per point", and the same capture then clicks Increment. In the 9-step batch, the replaced mid-batch capture has no `observationId`, and reusing the batch's authorizing ID names "earlier macos_batch" and the batch's ID |
 | 12c | `bun e2e/agent-desk.ts guard` (foreground mode) | `macos_activate_app` of the activator fixture answers `status: "frontmost"`, `isFrontmost: true`, an `activation.method`, and the fixture is in front; it is not reverted |
 | 12d | `bun e2e/batch.ts` | "a press that opens a dialog and answers late": "Dialog press" keeps its press running while a dialog is up; `macos_click` answers ok with "-25204 … unconfirmed", a next observation and the dialog's "Dismiss dialog" line, whose ID dismisses it; a batch [Dialog press, Increment] answers `status: "unconfirmed"` (not an error), step 0 dispatched, step 1 not executed, the final capture lists the dialog and dismisses it, and the count is unchanged. 11j's Slow press still answers without an ID |
-| 12e | `bun e2e/coherence.ts` | a sheet that fills in for 1.5 s after it opens, without notifications: `macos_observe {includeScreenshot}` returns one image with `captureAttempts` ≥ 2 |
+| 12e | `bun e2e/coherence.ts` | a sheet that keeps filling in, without notifications, until the fixture has counted the paired read's first before-and-after reads of it, then stops: `macos_observe {includeScreenshot}` returns one image with `captureAttempts` ≥ 2 |
 | 12f | `bun e2e/blockers.ts` (foreground mode) | the modally run alert's window is in the observation's `windows` |
 | 12g | `bun e2e/system-ui.ts` | `macos_observe {app: "com.apple.dock"}` lists Finder's `AXDockItem` with AXPress and AXShowMenu; a coordinate click at its center is refused (`outside_app_window`, no window to click, or the app under an auto-hidden Dock); under the `never` policy, a click on the Finder item is `foreground_blocked_by_policy` naming the Dock item; `macos_screenshot` of the Dock says it is system UI. Nothing is pressed |
 | 11r | `bun e2e/permissions.ts` | `macos_permissions.automationPrompt` is `never` unset and `allow` after `defaults write <test worker ID> AutomationPrompt allow` (removed again; no script runs, nothing prompts) |

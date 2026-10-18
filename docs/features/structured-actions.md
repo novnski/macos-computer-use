@@ -168,9 +168,13 @@ consent targets and their sentinels were removed. Everything else below stands.
     (5457a409, 71479950). `application support` (`path to`) and `application responses`
     (`ignoring`) are compiled constants and pass. `application file(s)` and `application
     process(es)` pass only where the word cannot be a variable: after every, count, first, last,
-    some, middle, each or exists, or before a string literal, an index, `id`, `of`, `whose`,
-    `where` or `named`. Right after `tell` or `using terms from` they stay references (a variable
-    named `process` holding an app name compiles there; review of 56dc0c8). The send procedure
+    some, middle, each or exists, or before a string literal, an index or `id`, where a variable
+    would not compile. Right after `tell` or `using terms from`, or before `of` (`application
+    process of me`), they stay references: a variable named `process` holding an app name
+    compiles there (review of 56dc0c8). So that no name can reach the skip, a script that uses
+    file, files, process or processes as a variable, property or parameter name (`set … to`,
+    `set {…} to`, `copy … to`, `property … :`, `global`, `local`, `repeat with`, a handler's
+    parameters) is refused as `script_construct_refused` before it runs. The send procedure
     still refuses any event addressed to another app, whatever the text compiled to.
 35. **A timeout left the helper "ended without a reply".** The helper's timeout timer and the
     script's own end could reply at the same moment; the loser called `exit` while the winner was
@@ -333,7 +337,9 @@ declares every usage description of item 32 and `LSBackgroundOnly`; `path to hom
 level and in a tell block to the fixture, and `current date` with `offset` in a tell block, answer
 (item 33); `application file`, `application file id`, `application processes` and `path to
 application support` are never `script_target_refused`, while `tell application "Finder"` and a
-variable named `process`, `processes` or `file` after `tell` or `using terms from` still are
+bare `tell application process` still is, and scripts declaring `process`, `processes` or `file`
+as a name (the review's `property process : "Finder"` / `application process of me` among them)
+are `script_construct_refused`
 (item 34); six scripts ending right at their 1 s timeout answer their value or the helper's own
 `script_timeout`, never the worker's fallback for a missing reply, a timed-out script naming
 `entire contents` points to Node's fs, and the next script runs (item 35). The `privacy_permission_required` mapping needs one of the five apps

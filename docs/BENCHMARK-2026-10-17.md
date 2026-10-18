@@ -550,7 +550,10 @@ checks are in docs/features/tool-loop.md, section 12, unless noted.
 70. **The Dock could not be driven** (1dac89be, 5a6b33d6). Apps without Accessibility windows are
     observed through their own children, so Dock items are elements with AXPress and AXShowMenu;
     coordinate and screenshot refusals over the Dock say it has no window and point at its
-    elements (system-ui.md). Suite: system-ui (read-only observe and refusals; nothing pressed).
+    elements (system-ui.md). Pressing a Dock item needs the user's foreground policy (review of
+    56dc0c8). Suite: system-ui (read-only observe and refusals; nothing pressed). Open: an item of
+    a Dock item's menu (AXShowMenu, then Open or New Window) can still bring an app to the front
+    under the `never` policy; only the Dock item press itself is gated.
 71. **Slider values could not be set** (2c70d1c2, eac769c0). A slider takes a number; when AXValue
     is not settable it steps with AXIncrement/AXDecrement and reports the value read back
     (native-actions.md, section 10). Suite: batch (a fixture slider whose value is not settable).

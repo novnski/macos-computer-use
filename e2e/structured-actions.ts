@@ -1255,24 +1255,45 @@ try {
           codes[4] !== "script_target_refused",
         codes,
       );
-      // A variable named like a class word stays an application reference (review of 56dc0c8).
-      const variables: unknown[] = [];
-      for (const script of [
-        'set process to "Finder"\ntell application process\nget name\nend tell',
-        'set processes to "Finder"\ntell application processes to get name',
-        'set file to "Finder"\nusing terms from application file\nend using terms from',
-      ]) {
+      // A class word used as a name cannot reach the class-word skip (review of 56dc0c8): declaring
+      // it is refused, and `tell application process` is still a reference.
+      const named: [string, string][] = [
+        [
+          'property process : "Finder"\nset a to application process of me\ntell a\nget name\nend tell',
+          "script_construct_refused",
+        ],
+        [
+          'set process to "Finder"\ntell application process\nget name\nend tell',
+          "script_construct_refused",
+        ],
+        [
+          'set processes to "Finder"\ntell application processes to get name',
+          "script_construct_refused",
+        ],
+        [
+          'repeat with file in {"Finder"}\ntell application file to get name\nend repeat',
+          "script_construct_refused",
+        ],
+        [
+          "tell application process\nget name\nend tell",
+          "script_target_refused",
+        ],
+      ];
+      const namedCodes: unknown[] = [];
+      for (const [script, code] of named) {
         const result = await b.call("macos_script", {
           app: scripted.id,
           script,
         });
-        variables.push(result.ok ? "ok" : result.error?.code);
+        namedCodes.push(result.ok ? "ok" : result.error?.code);
+        check(
+          `refused before running: ${script.split("\n")[0]}`,
+          result.error?.code === code &&
+            result.error?.details?.outcome === "none",
+          result.error ?? result.data,
+        );
       }
-      check(
-        "a variable named process or file after tell or using terms from is still refused",
-        variables.every((code) => code === "script_target_refused"),
-        variables,
-      );
+      records.classWordNames = namedCodes;
       const other = await b.call("macos_script", {
         app: scripted.id,
         script: 'tell application "Finder" to get name',
