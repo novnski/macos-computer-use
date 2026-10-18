@@ -1023,6 +1023,8 @@ try {
   let recording:
     | Awaited<ReturnType<typeof recordTab.recording.stop>>
     | undefined;
+  /** Each decoded GIF frame's start and the GIF's end, in ms from its first frame. */
+  let decodedTimes: { times: number[]; end: number } | undefined;
   await check(
     "recording: actions with overlays saved as a verified GIF",
     async () => {
@@ -1138,9 +1140,11 @@ try {
           await decoder.tracks.ready;
           const count = decoder.tracks.selectedTrack.frameCount;
           const times: number[] = [];
+          let end = 0;
           for (let i = 0; i < count; i++) {
             const { image } = await decoder.decode({ frameIndex: i });
             times.push(image.timestamp / 1000);
+            end = (image.timestamp + (image.duration ?? 0)) / 1000;
             image.close();
           }
           const pixels = async (index: number) => {
@@ -1210,6 +1214,8 @@ try {
             img.width;
           return {
             count,
+            times,
+            end,
             checks,
             firstBar: bar(firstImage),
             lastBar: bar(lastImage),
@@ -1223,7 +1229,9 @@ try {
           scale: recording.width / viewportWidth,
         },
       );
-      data.recordingPixels = report;
+      const { times, end, ...pixels } = report;
+      data.recordingPixels = pixels;
+      decodedTimes = { times, end };
       assert.equal(
         report.count,
         recording.frames,
@@ -1249,6 +1257,63 @@ try {
       );
       assert.ok(report.lastBar > 0.9, `progress ends full (${report.lastBar})`);
       await decoder.close();
+    },
+  );
+  // docs/features/browser.md, "Recordings": the GIF keeps real time. Per-frame delays (rounded,
+  // stretched to 20 ms, 100 ms for two frames in one millisecond) had run it 122 ms ahead within
+  // 5 s, so a frame from before a drag played at the drag's time without its overlay (a5787ea).
+  await check(
+    "recording: GIF frames play at their capture times; the GIF lasts the wall time",
+    async () => {
+      assert.ok(recording && decodedTimes);
+      const manifest = JSON.parse(
+        await readFile(recording.manifest, "utf8"),
+      ) as {
+        frameTimes?: { capturedMs: number; startMs: number }[];
+      };
+      const frames = manifest.frameTimes ?? [];
+      const { times, end } = decodedTimes;
+      const first = recording.firstFrameMs;
+      assert.equal(
+        frames.length,
+        times.length,
+        "recording.json lists each GIF frame's capture and start time",
+      );
+      const rows = frames.map((frame, index) => ({
+        ...frame,
+        playsAtMs: times[index] + first,
+      }));
+      for (const [index, row] of rows.entries()) {
+        // The GIF plays the frame at its listed start, to the decoder's microsecond rounding.
+        assert.ok(
+          Math.abs(row.playsAtMs - row.startMs) <= 1,
+          `frame ${index} plays at its start: ${JSON.stringify(row)}`,
+        );
+        // At its capture time on the 10 ms grid, or later in a burst (20 ms apart at least).
+        assert.ok(
+          row.startMs - row.capturedMs >= -5 &&
+            row.startMs - row.capturedMs < 60,
+          `frame ${index} starts at its capture time: ${JSON.stringify(row)}`,
+        );
+        if (index > 0)
+          assert.ok(
+            row.startMs - rows[index - 1].startMs >= 20,
+            `frame ${index} starts 20 ms after the previous: ${JSON.stringify([rows[index - 1], row])}`,
+          );
+      }
+      // The last frame lasts until the stop (at least 20 ms, so it may end a little later).
+      const endMs = end + first;
+      assert.ok(
+        endMs - recording.durationMs >= -5 &&
+          endMs - recording.durationMs <= 45,
+        `the GIF ends at the stop: ${JSON.stringify({ endMs, durationMs: recording.durationMs })}`,
+      );
+      return {
+        frames: rows.length,
+        maxLateMs: Math.max(...rows.map((row) => row.startMs - row.capturedMs)),
+        endMs,
+        durationMs: recording.durationMs,
+      };
     },
   );
   // docs/features/capture-privacy.md, items 29–30: password inputs are filled in recordings and
