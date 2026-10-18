@@ -242,10 +242,11 @@ The user keeps working while it runs, so it follows `e2e/focus-guard.ts`:
 - **Other skips.** Foreground cases, and the ⌘-click Chrome link case (measured to
   activate Chrome), also need `MACOS_COMPUTER_USE_E2E_FOREGROUND=1`. Otherwise they are
   recorded as skipped.
-- **The route matrix runs on request.** Of the explicit-route rows (pid, skylight,
-  skylight_primer, with and without ⌘), only the button click runs by default: it keeps the
-  suite-wide "no test app came to the front" check for every route an agent can name. The other
-  actions repeat that check and measure delivery, which nothing asserts; they run with
+- **Measurement rows run on request.** Every background and occluded row runs by default, all
+  actions on every explicit route (pid, skylight, skylight_primer, with and without ⌘): the
+  suite-wide "no test app came to the front" check applies to them, and any of them may raise its
+  app (a ⌘-click on a link does). Explicit-route rows with the app already in front cannot show
+  that and only measure delivery, which nothing asserts; they run with
   `MACOS_COMPUTER_USE_E2E_ROUTE_MATRIX=1` (or any `MACOS_COMPUTER_USE_E2E_FILTER`). The adopted
   policy's rows (route `auto`) and the AX rows always run.
 - **AppKit target window.** The target fixture is shown at launch as its app's key

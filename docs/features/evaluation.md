@@ -882,10 +882,10 @@ waits 66 s, marks 60 s, ax-actions 55 s, lease-video 51 s and browser-features 4
 | Suite | Change | Before (s) | After (s) |
 | --- | --- | --- | --- |
 | native-actions | fixture commands await the fixture's acknowledgement (36 calls, 350 ms each before); a killed worker is followed by its exit and a new pid (2 × 4.2 s before); page script results are awaited; the drag path tolerates one coalesced sample (failed in the VM) | 178 (failed) | 157 |
-| native-daemon | skips the blocks the stdio run covers: foreground activation, the full-screen Space and the forced-inversion scroll (which starts its own stdio server); the tool round trips, images and refusals still go over the socket | 38 | 14 |
+| native-daemon | (reversed after the review, below) skips the blocks the stdio run covers: foreground activation, the full-screen Space and the forced-inversion scroll (which starts its own stdio server); the tool round trips, images and refusals still go over the socket | 38 | 14 |
 | native | the full-screen Space waits follow the fixture window's on-screen state (3 s and 2 s before) | 43 | 34 |
 | batch | the cancellation cases interrupt a 1.5 s wait step and wait only past its end (2 × 4.5 s before) | 106 | 93 |
-| agent-desk | the causal-window waits read the focus guard's status (2 × 3.5 s before); "no user window moved" compares origins | 14 (failed once) | 16 |
+| agent-desk | the causal-window waits read the focus guard's status (2 × 3.5 s before); "no user window moved" compares origins (narrowed to a resize under 2 % after the review, below) | 14 (failed once) | 16 |
 | lease-video | one 3 s recording per engine (2 × 5 s before), upper bound the measured wall time | 51 (failed once) | 51 |
 | ocr | the model warm-up retry polls every second (5 s before) | 12 | 15 |
 | setup-ui-preview | compiles again (stubs for `ScreenAccessRestart`, `AutomationPrompt`, `ProtectedSystemUI`, `BlockerSummary`) | 2 (did not compile) | 78 (73 checks pass) |
@@ -894,7 +894,7 @@ Second pass:
 
 | Suite | Change | Before (s) | After (s) |
 | --- | --- | --- | --- |
-| chromium-input | of the explicit-route rows only the button click runs by default (it keeps the "no test app came to the front" check for every route an agent can name with `pointerRoute`); the other actions measure delivery, which nothing asserts, and run with `MACOS_COMPUTER_USE_E2E_ROUTE_MATRIX=1` (91 of 150 rows skipped, 52 pass) | 143 | 67 |
+| chromium-input | (widened after the review, below) of the explicit-route rows only the button click runs by default (it keeps the "no test app came to the front" check for every route an agent can name with `pointerRoute`); the other actions measure delivery, which nothing asserts, and run with `MACOS_COMPUTER_USE_E2E_ROUTE_MATRIX=1` (91 of 150 rows skipped, 52 pass) | 143 | 67 |
 | waits | the cancellation cases wait until the worker lists the wait (five 0.7-0.8 s pauses before) | 66 | 62 |
 | browser-features | the duration-cap trace waits for its own status; the perf page appends "Perf work done" after its layout shift and slow request, and the trace waits for it (the Busy button alone came too early and lost the layout shift in the VM) | 49 (failed) | 47 |
 | marks | the occluded Electron window waits for the page's visibilityState | 60 (failed) | 31 (fails as before: "at least 90 % of drawn controls marked exactly once", a VM rendering result unrelated to timing) |
@@ -904,8 +904,7 @@ touched suites went from 760 s to 587 s (-23 %), and the matrix from 1512 s to a
 (-6 %, with setup-ui-preview's 78 s now counted). Every touched suite passes except marks, which
 fails its marks-quality check as on main.
 
-After the review of 62f1fb3 (it supersedes the native-daemon and chromium-input rows above;
-before = the gate of 62f1fb3):
+After the review of 62f1fb3 (before = the gate of 62f1fb3; the totals above are from before it):
 
 | Suite | Change | Before (s) |
 | --- | --- | --- |
@@ -915,6 +914,9 @@ before = the gate of 62f1fb3):
 | agent-desk | a window that kept its origin counts as unmoved only when width and height changed by under 2 % (the Terminal snap was 1.6 %); the causal window must close 2.5-4 s after the action (3.0 s measured) | 13, guard 16 |
 | waits | each cancellation case starts its wait once the worker lists no active wait (an earlier case's wait can deregister up to 3 s after its reply), then waits until the new one is listed | 61 |
 | batch | the read after a cancelled wait comes 1 s past the wait's end (0.7 s before): an uncancelled next step needs the light effect check and the click, and batch steps take no settle | 96 |
+
+`bun run e2e` is the stdio run (native): with foreground on, its foreground block and the
+full-screen Space are skipped, and `bun run e2e:native` (the daemon run, native-daemon) runs them.
 
 What a 40 % cut still needs, by size (not done in this pass):
 
