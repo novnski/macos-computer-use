@@ -62,6 +62,7 @@ extension Worker {
             if result["observationId"] == nil { needsObservation.insert(pid) } else { needsObservation.remove(pid) }
         }
         if input["implicitObservation"] as? Bool == true { result["implicitObservation"] = true }
+        if let key = input["shortcut"] as? String { result["shortcut"] = ["key": key, "pressedAs": input["path"] ?? []] }
         if let id = used, state != nil, snapshots[id] == nil {
             let next = result["observationId"] as? String
             // Dispatched without a next observation: say why, instead of calling it a failure (258922d0).
@@ -98,11 +99,25 @@ extension Worker {
                 try refuse("observation_required", "Without an observation, only a shortcut of one of \(name)'s menu commands runs; \(key) is none, so it would go to whatever has focus. Nothing was sent. Observe the app and pass its observationId.")
             }
             guard attribute(item, kAXEnabledAttribute) as? Bool != false else {
-                try refuse("observation_required", "\(key) is \(path.joined(separator: " > ")), which \(name) reports disabled. Nothing was sent. A background app validates menus without a key window; observe the app and pass its observationId, or use delivery \"foreground\".")
+                try refuse("observation_required", "\(key) is \(path.joined(separator: " > ")), which \(name) reports disabled. Nothing was sent. A background app validates menus without a key window; observe the app, then pass its observationId (with delivery \"foreground\" if the command needs the app in front).")
             }
+            // The menu command itself, pressed through Accessibility, never as key events: a focused
+            // field or web page takes key equivalents before the menu (cmd+backspace in Finder's
+            // rename field; review of f6158fc). durationMs and foreground delivery do not apply.
+            var output = input
+            for key in ["key", "durationMs", "delivery", "foreground", "target", "leaseTimeoutMs"] { output.removeValue(forKey: key) }
+            output["operation"] = "menu_invoke"
+            output["path"] = path
+            output["shortcut"] = key
+            return try implicitlyObserved(output, app)
         }
+        return try implicitlyObserved(input, app)
+    }
+    /// The bounded, AX-only observation an observation-free call runs on: no window capture
+    /// stream, no recording indicator, and the user's own input left unacknowledged.
+    private func implicitlyObserved(_ input: [String: Any], _ app: NSRunningApplication) throws -> [String: Any] {
         var output = input
-        output["observationId"] = try observe(["app": String(app.processIdentifier), "limit": 1, "acknowledgeIntervention": false])["observationId"]
+        output["observationId"] = try observe(["app": String(app.processIdentifier), "limit": 1, "acknowledgeIntervention": false], captureIndicator: false)["observationId"]
         output["implicitObservation"] = true
         return output
     }

@@ -893,6 +893,10 @@ try {
       const data = await ok("macos_press_key", { app: app(), key: "cmd+j" });
       await ranAfter(count, "delegate");
       assert.equal(data.implicitObservation, true);
+      assert.deepEqual((data.shortcut as { pressedAs?: string[] }).pressedAs, [
+        "Actions",
+        "Delegate Command",
+      ]);
       return data;
     },
   );
@@ -960,6 +964,54 @@ try {
       });
       await ranAfter(count, "delegate");
       return error;
+    },
+  );
+  // The menu command itself, never key events: foreground delivery does not apply, so the app
+  // is not activated and the command runs as an AX press (review of f6158fc).
+  await check(
+    "an observation-free shortcut presses its menu command, also with delivery foreground",
+    async () => {
+      const count = (await state()).invocations.length;
+      const data = await ok("macos_press_key", {
+        app: app(),
+        key: "cmd+j",
+        delivery: "foreground",
+      });
+      const ran = await ranAfter(count, "delegate");
+      const entry = ran.find((item) => item.name === "delegate");
+      assert.equal(entry?.active, false, JSON.stringify(entry));
+      assert.equal(data.deliveryUpgrade, undefined, JSON.stringify(data));
+      return { data, entry };
+    },
+  );
+  await check(
+    "a batch that stops after a dispatched step leaves an observation-free command waiting for a look",
+    async () => {
+      const o = await observe();
+      const field = find(o, (item) => item.role === "AXTextField", "field");
+      const batch = await ok("macos_batch", {
+        app: app(),
+        observationId: o.observationId,
+        steps: [
+          { type: "click", elementId: field.elementId },
+          { type: "click", elementId: "99999" },
+        ],
+      });
+      assert.equal(batch.requiresObservation, true, JSON.stringify(batch));
+      const error = await refused(
+        "macos_menu",
+        { action: "invoke", app: app(), path: ["Actions", "Delegate Command"] },
+        "observation_required",
+      );
+      await observe();
+      const count = (await state()).invocations.length;
+      await ok("macos_menu", {
+        action: "invoke",
+        app: app(),
+        path: ["Actions", "Delegate Command"],
+      });
+      await ranAfter(count, "delegate");
+      return { batch: batch.status, error };
     },
   );
   await focusKept("observation-free menu commands");

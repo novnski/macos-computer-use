@@ -119,7 +119,16 @@ enum StructuredActions {
         case "shortcuts": return try ShortcutsCLI.listResult(input)
         case "app_actions": return try AppActions.report(input)
         case "shortcut_run": return try recorded(worker, input) { try ShortcutsCLI.run(input, worker: worker) }
-        case "script_run": return try recorded(worker, input) { try ScriptRuns.run(input, worker: worker) }
+        case "script_run":
+            // A script whose outcome is unknown leaves its app for a fresh look before an
+            // observation-free command (docs/features/tool-loop.md, section 14).
+            do { return try recorded(worker, input) { try ScriptRuns.run(input, worker: worker) } }
+            catch let failure as Failure {
+                if failure.details?["outcome"] as? String == "unknown", let pid = (failure.details?["app"] as? [String: Any])?["pid"] as? Int {
+                    worker.needsObservation.insert(pid_t(pid))
+                }
+                throw failure
+            }
         default: try fail("unknown_method", "Unknown native method")
         }
     }

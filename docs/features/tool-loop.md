@@ -627,15 +627,22 @@ placeholder that is no ID counts as none). What the observation guarded, and how
    elements, and its effect says which window changed.
 2. **A shortcut into the wrong focused field.** A plain key (Return, Delete, a letter) goes to
    whatever has focus, and Return can press a dialog's default Delete button. Without an
-   observation, only a chord that the app's menu bar maps to an enabled item runs (it is that
-   menu command); any other key is refused before sending (`observation_required`).
+   observation, only a chord that the app's menu bar maps to an enabled item runs, and it runs
+   as that menu command, pressed through Accessibility, never as key events: a focused field or
+   web page takes key equivalents before the menu (cmd+backspace in Finder's rename field;
+   review of f6158fc), so `durationMs` and foreground delivery do not apply. The result names
+   the command (`shortcut.pressedAs`). Any other key is refused before sending
+   (`observation_required`).
 3. **A replay after an uncertain result.** Every action uses up its observation, so the agent
    must look again after a result it cannot trust; without one, nothing would stop a second
    "Delete" after a first one failed. An observation-free call is refused on an app whose last
-   action failed after sending something (no next observation came back), until the app is
-   observed again.
+   action ended without a next observation (it failed after sending something, a batch stopped
+   or went unconfirmed after a dispatched step, a script's outcome is unknown), until this
+   session observes the app again; each session has its own worker state, so another session's
+   observation does not count.
 4. **External input in between.** The implicit observation never acknowledges the user's own
    input, so a pending intervention still refuses with `user_intervention_requires_observation`.
+   It reads Accessibility only: no window capture stream and no recording indicator.
 5. Element- and coordinate-targeted actions and typing still need an observation: their targets
    come from what the agent saw. Batch steps keep the batch's observation.
 
