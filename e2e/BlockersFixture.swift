@@ -195,6 +195,9 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
             second.beginSheet(sheet) { _ in
                 self.permSheet = nil
                 if let frame = self.secondFrame { self.second.setFrame(frame, display: true); self.secondFrame = nil }
+                // The main window (with the chooser) is key again, as before the detour: keys
+                // such as the chooser's ⌘⇧G go to the key window.
+                self.main.makeKeyAndOrderFront(nil)
                 self.finish("permsheet", "closed")
             }
         case "closepermsheet": closePermSheet()
