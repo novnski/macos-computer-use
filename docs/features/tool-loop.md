@@ -377,25 +377,32 @@ aa. **Spent observation IDs were sent again** (round 2, Obsidian dc6870aa: `pres
    hook for unknown names, and an alias would cost tools/list bytes, so it is unchanged.
 ab. **A file chooser in System Settings was refused as a permission decision** (round 2,
    92ee67c9: Login Items' "+" open panel answered `security_dialog_protected`). Every System
-   Settings sheet was protected. A sheet that is an open or save panel (window identifier
-   "…-panel", or a view hosted by the open-and-save panel service, read within 60 elements) is
+   Settings sheet was protected. A sheet that is an open or save panel (window identifier exactly
+   "open-panel" or "save-panel", or a view hosted by the open-and-save panel service, read within
+   60 elements; no other "-panel", review of 1eea602) is
    now ordinary UI; app blockers report `filePanel: true`. Risk: a file chooser that adds an app
    to a Privacy & Security list. macOS asks for the user's password or Touch ID before such a
    change, and that prompt (SecurityAgent) stays protected.
    Smoke-1 on 6f91869 (92ee67c9 again): the chooser passed, but ⌘⇧G opened its Go to Folder
    sheet, which counted as a System Settings sheet, so typing the path and Escape were refused.
    A sheet attached to a chooser (its AX parent), or drawn inside a chooser's frame, is part of
-   the chooser too, unless its title, text or buttons ask for a permission or authorization
-   (`permissionWording`): such a sheet is never part of a chooser (review of d59fbd7). The
+   the chooser too only when it has the Go to Folder sheet's shape, an allow-list (review of
+   1eea602: a wording deny-list let a restart notice, a password prompt, other languages and
+   image-only prompts through): exactly one text input and no secure one, the whole sheet read
+   (a summary cut by its budget fails), no view of a process other than the open and save panel
+   service, and either no buttons (macOS 27's sheet is a field and a list of folders, measured)
+   or a default and a cancel button among at most three. Permission wording still vetoes it
+   (review of d59fbd7); everything else stays protected. The
    chooser itself is identified by its panel-service content, not geometry, and the test runs on
    all of the app's sheets first, because the Go to Folder sheet can be listed before the
    chooser. System Settings sheets above another app get
    the same exception. blockers covers it with an open panel shown as a sheet in a fixture that
    counts as System Settings for one client (`MACOS_COMPUTER_USE_EXTRA_SETTINGS_BUNDLE_IDS`,
    which can only add protection): the chooser and its Go to Folder sheet are file panels and
-   take typing, a permission-worded sheet drawn inside the chooser (on the fixture's second
-   window, moved over the main one) stays protected and its Allow is refused, and the fixture's
-   ordinary sheet stays `security_dialog_protected`.
+   take typing; a permission-worded sheet, a restart notice without permission words (Later /
+   Quit & Reopen) and a sheet with a secure field, each drawn inside the chooser (on the
+   fixture's second window, moved over the main one), stay protected and their buttons are
+   refused; and the fixture's ordinary sheet stays `security_dialog_protected`.
 ac. **`js` coordinates were refused after changes that move nothing** (round 2, Automator
    2c38b942: `app.activate()` then a click from the screenshot answered "The app state changed
    since the screenshot"). Until the app gets input through `cua` after a screenshot, its

@@ -124,6 +124,29 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
         let timer = Timer(timeInterval: 0.01, repeats: false) { _ in body() }
         RunLoop.main.add(timer, forMode: .common)
     }
+    func detourSheet(_ name: String, _ text: String, buttons: [String], secure: Bool = false) {
+        presenting.append(name)
+        secondFrame = second.frame
+        second.setFrame(main.frame, display: true)
+        let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 140), styleMask: [.titled], backing: .buffered, defer: false)
+        let label = NSTextField(labelWithString: text)
+        label.frame = NSRect(x: 20, y: 96, width: 290, height: 24)
+        sheet.contentView?.addSubview(label)
+        if secure {
+            let field = NSSecureTextField(frame: NSRect(x: 20, y: 60, width: 280, height: 24))
+            sheet.contentView?.addSubview(field)
+        }
+        for (index, title) in buttons.enumerated() { button(title, in: sheet.contentView!, x: 30 + CGFloat(index) * 140, action: #selector(closePermSheet)) }
+        permSheet = sheet
+        second.beginSheet(sheet) { _ in
+            self.permSheet = nil
+            if let frame = self.secondFrame { self.second.setFrame(frame, display: true); self.secondFrame = nil }
+            // The main window (with the chooser) is key again, as before the detour: keys
+            // such as the chooser's ⌘⇧G go to the key window.
+            self.main.makeKeyAndOrderFront(nil)
+            self.finish(name, "closed")
+        }
+    }
     func button(_ title: String, in content: NSView, x: CGFloat, action: Selector) {
         let item = NSButton(title: title, target: self, action: action)
         item.frame = NSRect(x: x, y: 16, width: 130, height: 32)
@@ -181,25 +204,12 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
                 self.alert = nil
                 self.finish("alertsheet", response == .alertFirstButtonReturn ? "Sheet OK" : response == .alertSecondButtonReturn ? "Sheet Cancel" : "aborted")
             }
-        case "permsheet":
-            presenting.append("permsheet")
-            secondFrame = second.frame
-            second.setFrame(main.frame, display: true)
-            let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 140), styleMask: [.titled], backing: .buffered, defer: false)
-            let label = NSTextField(labelWithString: "“Blockers Fixture” would like to access your camera.")
-            label.frame = NSRect(x: 20, y: 80, width: 290, height: 24)
-            sheet.contentView?.addSubview(label)
-            button("Don’t Allow", in: sheet.contentView!, x: 30, action: #selector(closePermSheet))
-            button("Allow", in: sheet.contentView!, x: 170, action: #selector(closePermSheet))
-            permSheet = sheet
-            second.beginSheet(sheet) { _ in
-                self.permSheet = nil
-                if let frame = self.secondFrame { self.second.setFrame(frame, display: true); self.secondFrame = nil }
-                // The main window (with the chooser) is key again, as before the detour: keys
-                // such as the chooser's ⌘⇧G go to the key window.
-                self.main.makeKeyAndOrderFront(nil)
-                self.finish("permsheet", "closed")
-            }
+        // Sheets on the second window, moved over the main one so they lie inside its chooser:
+        // a permission request, and two without permission words that are no Go to Folder sheet
+        // either (a restart notice; a secure code entry). All must stay protected.
+        case "permsheet": detourSheet("permsheet", "“Blockers Fixture” would like to access your camera.", buttons: ["Don’t Allow", "Allow"])
+        case "quitsheet": detourSheet("quitsheet", "Blockers Fixture needs to restart before the change applies.", buttons: ["Later", "Quit & Reopen"])
+        case "securesheet": detourSheet("securesheet", "Enter the code to continue.", buttons: ["Cancel", "OK"], secure: true)
         case "closepermsheet": closePermSheet()
         case "sheet":
             presenting.append("sheet")

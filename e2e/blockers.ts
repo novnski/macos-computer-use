@@ -90,6 +90,7 @@ type Element = {
   elementId: string;
   role: string;
   title: string;
+  parent?: string;
   bounds?: { x: number; y: number; width: number; height: number };
 };
 type Observation = {
@@ -864,6 +865,55 @@ nodeRepl.write(JSON.stringify({ kinds: found.map((item) => item.kind), error }))
       (value) => value.responses.includes("permsheet:closed"),
       "permission sheet closed",
     );
+    // Without permission words, and no Go to Folder sheet either: a restart notice (Later / Quit &
+    // Reopen) and a secure code entry inside the chooser stay protected (allow-list, review of
+    // 1eea602: a wording deny-list let such sheets through).
+    for (const [name, text, button, label] of [
+      ["quitsheet", "needs to restart", "Quit & Reopen", "restart notice"],
+      ["securesheet", "Enter the code", "OK", "secure code sheet"],
+    ] as const) {
+      await command(name);
+      await until(state, (value) => value.presenting?.includes(name), name);
+      const withSheet = await until(
+        () => blockers(fixtureId, settingsLike),
+        (value) => sheets(value).some((item) => item.message.includes(text)),
+        `${name} listed`,
+      );
+      const detour = sheets(withSheet).find((item) =>
+        item.message.includes(text),
+      );
+      check(
+        `Settings-like chooser: a ${label} inside the chooser stays protected`,
+        detour?.protected === true && detour.filePanel !== true,
+        sheets(withSheet),
+      );
+      const view = (
+        await call(
+          "macos_observe",
+          { app: fixtureId, windowId: secondWindow, limit: 200 },
+          settingsLike,
+        )
+      ).data as unknown as Observation;
+      const target = view.elements.find(
+        (item) => item.role === "AXButton" && item.title === button,
+      );
+      const refusedButton = await call(
+        "macos_click",
+        { observationId: view.observationId, elementId: target?.elementId },
+        settingsLike,
+      );
+      check(
+        `Settings-like chooser: the ${label}'s ${button} button is refused as security_dialog_protected`,
+        refusedButton.error?.code === "security_dialog_protected",
+        refusedButton.error ?? target,
+      );
+      await command("closepermsheet");
+      await until(
+        state,
+        (value) => value.responses.includes(`${name}:closed`),
+        `${name} closed`,
+      );
+    }
     await call("macos_activate_app", { app: fixtureId }, settingsLike);
     const observe = async () =>
       (
@@ -890,12 +940,31 @@ nodeRepl.write(JSON.stringify({ kinds: found.map((item) => item.kind), error }))
       "Go to Folder sheet listed",
       5000,
     );
+    // The sheet's shape, which the allow-list matches (native/Blockers.swift, blockerGoToFolder).
+    const tree = (await observe()).elements;
+    const sheetRows = tree.filter((item) => item.role === "AXSheet");
+    const goToSheet = sheetRows.at(-1);
+    const inside = (row: (typeof tree)[number]) => {
+      for (
+        let parent = row.parent;
+        parent;
+        parent = tree.find((item) => item.elementId === parent)?.parent
+      )
+        if (parent === goToSheet?.elementId) return true;
+      return false;
+    };
     check(
       "Settings-like chooser: its Go to Folder sheet is part of the chooser",
       sheets(nested).every(
         (item) => item.filePanel === true && item.protected === false,
       ),
-      sheets(nested),
+      {
+        sheets: sheets(nested),
+        shape: tree
+          .filter(inside)
+          .map((row) => `${row.role}${row.title ? ` "${row.title}"` : ""}`)
+          .slice(0, 40),
+      },
     );
     const typed = await call(
       "macos_type_text",

@@ -108,10 +108,11 @@ fileprivate func blockerElement(_ value: CFTypeRef?) -> AXUIElement? {
     guard let value = value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
     return unsafeBitCast(value, to: AXUIElement.self)
 }
-/// An open or save panel (a file chooser): AppKit names its window "…-panel", and its view is
-/// hosted by the open-and-save panel service. Bounded: 60 elements, depth 4.
+/// An open or save panel (a file chooser): AppKit identifies its window exactly as "open-panel" or
+/// "save-panel", and its view is hosted by the open-and-save panel service; any other "-panel" is
+/// not one (review of 1eea602). Bounded: 60 elements, depth 4.
 fileprivate func blockerFilePanel(_ element: AXUIElement, pid: pid_t) -> Bool {
-    if blockerText(element, kAXIdentifierAttribute).hasSuffix("-panel") { return true }
+    if ["open-panel", "save-panel"].contains(blockerText(element, kAXIdentifierAttribute)) { return true }
     var budget = 60
     func remote(_ node: AXUIElement, _ depth: Int) -> Bool {
         budget -= 1
@@ -123,17 +124,34 @@ fileprivate func blockerFilePanel(_ element: AXUIElement, pid: pid_t) -> Bool {
     }
     return remote(element, 0)
 }
-/// A System Settings sheet that belongs to a file chooser: the chooser itself (identified by its
-/// panel-service content), or a sheet attached to it or drawn inside its frame (its Go to Folder
-/// sheet; smoke-1 on 6f91869, 92ee67c9) whose text asks for no permission or authorization: such a
-/// sheet is never part of a chooser, wherever it is (review of d59fbd7).
+/// A System Settings sheet that belongs to a file chooser: the chooser itself (blockerFilePanel), or
+/// its Go to Folder sheet (smoke-1 on 6f91869, 92ee67c9), attached to it or drawn inside its frame.
+/// Everything else stays a protected permission decision.
 fileprivate func blockerPartOfFileChooser(_ sheet: AXUIElement, parent: AXUIElement?, choosers: [AXUIElement], pid: pid_t) -> Bool {
     if choosers.contains(where: { CFEqual($0, sheet) }) { return true }
     let attached = parent.map { parent in choosers.contains { CFEqual($0, parent) } } ?? false
     let inside = blockerFrame(sheet).map { frame in choosers.compactMap(blockerFrame).contains { $0.insetBy(dx: -2, dy: -2).contains(frame) } } ?? false
     guard attached || inside else { return false }
+    return blockerGoToFolder(sheet, pid: pid)
+}
+/// The Go to Folder sheet, by shape: an allow-list, because a wording deny-list let a restart
+/// notice, a password prompt, other languages and image-only prompts through (review of 1eea602).
+/// Exactly one text input and no secure one; the whole sheet read (a cut summary fails); no view of
+/// another process than the open and save panel service (a remote view of LocalAuthentication
+/// fails); and either no buttons (macOS 27's sheet, a field and a list of folders) or a default
+/// and a cancel button among at most three (Go, Cancel). Permission wording still vetoes it.
+fileprivate func blockerGoToFolder(_ sheet: AXUIElement, pid: pid_t) -> Bool {
     let title = blockerText(sheet, kAXTitleAttribute)
     let summary = BlockerSummary(sheet, pid: pid, title: title, deadline: Date().addingTimeInterval(0.5))
+    guard !summary.truncated, !summary.secure, summary.textInputs == 1 else { return false }
+    if let remote = summary.remotePid,
+       !ProtectedSystemUI.identity(remote).bundleId.hasPrefix("com.apple.appkit.xpc.openAndSavePanelService") { return false }
+    if !summary.buttons.isEmpty {
+        guard summary.buttons.count <= 3,
+              let defaultButton = blockerElement(blockerRead(sheet, kAXDefaultButtonAttribute)),
+              let cancelButton = blockerElement(blockerRead(sheet, kAXCancelButtonAttribute)),
+              !CFEqual(defaultButton, cancelButton) else { return false }
+    }
     return !ProtectedSystemUI.permissionWording(([title] + summary.texts + summary.buttons.map(\.title)).joined(separator: "\n"))
 }
 fileprivate func blockerFrame(_ element: AXUIElement) -> CGRect? {
@@ -275,7 +293,7 @@ extension Worker {
             let remote = summary.remotePid.map { (pid: $0, bundleId: ProtectedSystemUI.identity($0).bundleId) }
             let defaultButton = blockerElement(blockerRead(element, kAXDefaultButtonAttribute))
             let style: String
-            if identifier.hasSuffix("-panel") || remote?.bundleId.hasPrefix("com.apple.appkit.xpc.") == true { style = "panel" }
+            if ["open-panel", "save-panel"].contains(identifier) || remote?.bundleId.hasPrefix("com.apple.appkit.xpc.") == true { style = "panel" }
             // NSAlert: untitled, only text and buttons, and always a default (Return) button.
             else if title.isEmpty, defaultButton != nil, summary.textInputs == 0, summary.contentViews == 0, !summary.buttons.isEmpty, !summary.texts.isEmpty { style = "alert" }
             else { style = "custom" }
