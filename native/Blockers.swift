@@ -136,18 +136,23 @@ fileprivate func blockerPartOfFileChooser(_ sheet: AXUIElement, parent: AXUIElem
 }
 /// The Go to Folder sheet, by shape: an allow-list, because a wording deny-list let a restart
 /// notice, a password prompt, other languages and image-only prompts through (review of 1eea602).
-/// Exactly one text input and no secure one; the whole sheet read (a cut summary fails); no view of
-/// another process than the open and save panel service (a remote view of LocalAuthentication
-/// fails); and either no buttons (macOS 27's sheet, a field and a list of folders) or a default
-/// and a cancel button among at most three (Go, Cancel). Permission wording still vetoes it.
+/// Exactly one text input and no secure one; the whole sheet read (a cut summary fails); every view
+/// of another process the open and save panel service's (a remote view of LocalAuthentication
+/// fails, also after one of the panel's). Then either macOS 27's shape, a field and the list of
+/// folders with no button of any kind (untitled and pop-up buttons count), or an older sheet's Go
+/// and Cancel (a default and a cancel button among at most three) only when the panel service
+/// draws it, since a sheet of the app's own (a code entry with OK and Cancel) has that shape too
+/// (review of fc721cf). Permission wording still vetoes it.
 fileprivate func blockerGoToFolder(_ sheet: AXUIElement, pid: pid_t) -> Bool {
     let title = blockerText(sheet, kAXTitleAttribute)
     let summary = BlockerSummary(sheet, pid: pid, title: title, deadline: Date().addingTimeInterval(0.5))
     guard !summary.truncated, !summary.secure, summary.textInputs == 1 else { return false }
-    if let remote = summary.remotePid,
-       !ProtectedSystemUI.identity(remote).bundleId.hasPrefix("com.apple.appkit.xpc.openAndSavePanelService") { return false }
-    if !summary.buttons.isEmpty {
-        guard summary.buttons.count <= 3,
+    let panelService = { (remote: pid_t) in ProtectedSystemUI.identity(remote).bundleId.hasPrefix("com.apple.appkit.xpc.openAndSavePanelService") }
+    guard summary.remotePids.allSatisfy(panelService) else { return false }
+    if summary.buttonCount == 0 {
+        guard summary.contentViews >= 1 else { return false }
+    } else {
+        guard !summary.remotePids.isEmpty, summary.buttonCount <= 3,
               let defaultButton = blockerElement(blockerRead(sheet, kAXDefaultButtonAttribute)),
               let cancelButton = blockerElement(blockerRead(sheet, kAXCancelButtonAttribute)),
               !CFEqual(defaultButton, cancelButton) else { return false }
@@ -176,6 +181,10 @@ struct BlockerSummary {
     var contentViews = 0
     var secure = false
     var remotePid: pid_t?
+    /// Every other process whose view the blocker hosts (remotePid is the first).
+    var remotePids = Set<pid_t>()
+    /// Every button, titled or not, pop-up and menu buttons included (window controls excepted).
+    var buttonCount = 0
     var truncated = false
 
     init() {}
@@ -191,7 +200,10 @@ struct BlockerSummary {
             budget -= 1
             guard budget > 0, depth <= 10, Date() < stop else { truncated = true; return }
             var elementPid: pid_t = 0
-            if remotePid == nil, AXUIElementGetPid(element, &elementPid) == .success, elementPid != pid { remotePid = elementPid }
+            if AXUIElementGetPid(element, &elementPid) == .success, elementPid != pid {
+                if remotePid == nil { remotePid = elementPid }
+                remotePids.insert(elementPid)
+            }
             let role = blockerText(element, kAXRoleAttribute)
             let subrole = blockerText(element, kAXSubroleAttribute)
             if subrole == kAXSecureTextFieldSubrole { secure = true; textInputs += 1; return }
@@ -204,11 +216,12 @@ struct BlockerSummary {
                 return
             }
             if role == kAXButtonRole {
+                if !windowControls.contains(subrole) { buttonCount += 1 }
                 let label = blockerText(element, kAXTitleAttribute).trimmingCharacters(in: .whitespacesAndNewlines)
                 if !windowControls.contains(subrole), !label.isEmpty, buttons.count < 12 { buttons.append((String(label.prefix(80)), element)) }
                 return
             }
-            if [kAXPopUpButtonRole, kAXMenuButtonRole].contains(role) { return }
+            if [kAXPopUpButtonRole, kAXMenuButtonRole].contains(role) { buttonCount += 1; return }
             for child in blockerRead(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] { visit(child, depth + 1) }
         }
         visit(root, 0)

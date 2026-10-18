@@ -124,7 +124,8 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
         let timer = Timer(timeInterval: 0.01, repeats: false) { _ in body() }
         RunLoop.main.add(timer, forMode: .common)
     }
-    func detourSheet(_ name: String, _ text: String, buttons: [String], secure: Bool = false) {
+    enum DetourField { case none, plain, secure }
+    func detourSheet(_ name: String, _ text: String, buttons: [String], field kind: DetourField = .none) {
         presenting.append(name)
         secondFrame = second.frame
         second.setFrame(main.frame, display: true)
@@ -132,11 +133,17 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
         let label = NSTextField(labelWithString: text)
         label.frame = NSRect(x: 20, y: 96, width: 290, height: 24)
         sheet.contentView?.addSubview(label)
-        if secure {
-            let field = NSSecureTextField(frame: NSRect(x: 20, y: 60, width: 280, height: 24))
+        if kind != .none {
+            let field = kind == .secure ? NSSecureTextField(frame: NSRect(x: 20, y: 60, width: 280, height: 24)) : NSTextField(frame: NSRect(x: 20, y: 60, width: 280, height: 24))
             sheet.contentView?.addSubview(field)
         }
-        for (index, title) in buttons.enumerated() { button(title, in: sheet.contentView!, x: 30 + CGFloat(index) * 140, action: #selector(closePermSheet)) }
+        for (index, title) in buttons.enumerated() {
+            let item = NSButton(title: title, target: self, action: #selector(closePermSheet))
+            item.frame = NSRect(x: 30 + CGFloat(index) * 140, y: 16, width: 130, height: 32)
+            // With a field, OK and Cancel are the sheet's default and cancel buttons.
+            if kind != .none { item.keyEquivalent = title == "OK" ? "\r" : title == "Cancel" ? "\u{1b}" : "" }
+            sheet.contentView?.addSubview(item)
+        }
         permSheet = sheet
         second.beginSheet(sheet) { _ in
             self.permSheet = nil
@@ -209,7 +216,10 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
         // either (a restart notice; a secure code entry). All must stay protected.
         case "permsheet": detourSheet("permsheet", "“Blockers Fixture” would like to access your camera.", buttons: ["Don’t Allow", "Allow"])
         case "quitsheet": detourSheet("quitsheet", "Blockers Fixture needs to restart before the change applies.", buttons: ["Later", "Quit & Reopen"])
-        case "securesheet": detourSheet("securesheet", "Enter the code to continue.", buttons: ["Cancel", "OK"], secure: true)
+        case "securesheet": detourSheet("securesheet", "Enter the code to continue.", buttons: ["Cancel", "OK"], field: .secure)
+        // One plain field with OK (Return) and Cancel (Escape): the shape of an old Go to Folder
+        // sheet, drawn by the app itself (review of fc721cf).
+        case "codesheet": detourSheet("codesheet", "Enter the one-time code.", buttons: ["Cancel", "OK"], field: .plain)
         case "closepermsheet": closePermSheet()
         case "sheet":
             presenting.append("sheet")

@@ -84,6 +84,8 @@ type Blocker = {
   style?: string;
   remoteService?: { bundleId: string };
   filePanel?: boolean;
+  defaultButton?: string;
+  cancelButton?: string;
   bounds?: { x: number; y: number; width: number; height: number };
 };
 type Element = {
@@ -866,11 +868,18 @@ nodeRepl.write(JSON.stringify({ kinds: found.map((item) => item.kind), error }))
       "permission sheet closed",
     );
     // Without permission words, and no Go to Folder sheet either: a restart notice (Later / Quit &
-    // Reopen) and a secure code entry inside the chooser stay protected (allow-list, review of
-    // 1eea602: a wording deny-list let such sheets through).
+    // Reopen), a secure code entry, and a plain code entry with OK and Cancel as its default and
+    // cancel buttons (an old Go to Folder sheet's shape, drawn by the app itself) inside the
+    // chooser stay protected (allow-list, reviews of 1eea602 and fc721cf).
     for (const [name, text, button, label] of [
       ["quitsheet", "needs to restart", "Quit & Reopen", "restart notice"],
       ["securesheet", "Enter the code", "OK", "secure code sheet"],
+      [
+        "codesheet",
+        "one-time code",
+        "OK",
+        "plain code sheet with default and cancel buttons",
+      ],
     ] as const) {
       await command(name);
       await until(state, (value) => value.presenting?.includes(name), name);
@@ -884,7 +893,11 @@ nodeRepl.write(JSON.stringify({ kinds: found.map((item) => item.kind), error }))
       );
       check(
         `Settings-like chooser: a ${label} inside the chooser stays protected`,
-        detour?.protected === true && detour.filePanel !== true,
+        detour?.protected === true &&
+          detour.filePanel !== true &&
+          (name !== "codesheet" ||
+            (detour.defaultButton === "OK" &&
+              detour.cancelButton === "Cancel")),
         sheets(withSheet),
       );
       const view = (

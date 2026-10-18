@@ -389,10 +389,13 @@ ab. **A file chooser in System Settings was refused as a permission decision** (
    the chooser too only when it has the Go to Folder sheet's shape, an allow-list (review of
    1eea602: a wording deny-list let a restart notice, a password prompt, other languages and
    image-only prompts through): exactly one text input and no secure one, the whole sheet read
-   (a summary cut by its budget fails), no view of a process other than the open and save panel
-   service, and either no buttons (macOS 27's sheet is a field and a list of folders, measured)
-   or a default and a cancel button among at most three. Permission wording still vetoes it
-   (review of d59fbd7); everything else stays protected. The
+   (a summary cut by its budget fails), every view of another process the open and save panel
+   service's, and then either macOS 27's shape (a field and the list of folders, with no button
+   of any kind, untitled and pop-up buttons counted; measured) or an older sheet's Go and Cancel
+   (a default and a cancel button among at most three) only when the panel service draws it,
+   since a code entry of the app's own with OK and Cancel has that shape too (review of
+   fc721cf). Permission wording still vetoes it (review of d59fbd7); everything else stays
+   protected. The
    chooser itself is identified by its panel-service content, not geometry, and the test runs on
    all of the app's sheets first, because the Go to Folder sheet can be listed before the
    chooser. System Settings sheets above another app get
@@ -400,7 +403,8 @@ ab. **A file chooser in System Settings was refused as a permission decision** (
    counts as System Settings for one client (`MACOS_COMPUTER_USE_EXTRA_SETTINGS_BUNDLE_IDS`,
    which can only add protection): the chooser and its Go to Folder sheet are file panels and
    take typing; a permission-worded sheet, a restart notice without permission words (Later /
-   Quit & Reopen) and a sheet with a secure field, each drawn inside the chooser (on the
+   Quit & Reopen), a sheet with a secure field and a plain code entry with OK and Cancel as its
+   default and cancel buttons, each drawn inside the chooser (on the
    fixture's second window, moved over the main one), stay protected and their buttons are
    refused; and the fixture's ordinary sheet stays `security_dialog_protected`.
 ac. **`js` coordinates were refused after changes that move nothing** (round 2, Automator
