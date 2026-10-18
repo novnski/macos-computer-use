@@ -970,6 +970,31 @@ try {
   });
   await focusKept("drag");
 
+  // Screenshot pixels passed as screen points landed on another app (smoke-1 on 6f91869,
+  // Anaconda a08d4ef6): the refusal names the screen point those pixels are.
+  await check(
+    "a point refused outside the app names the screen point its screenshot pixels are",
+    async () => {
+      const shot = await call("macos_screenshot", {
+        app: app(),
+        image: { maxLongEdge: 400 },
+      });
+      assert.equal(shot.ok, true, JSON.stringify(shot.error));
+      const o = await observe();
+      // (5, 5) is in the menu bar as a screen point, inside the window as a pixel.
+      const error = await refused(
+        "macos_click",
+        { observationId: o.observationId, x: 5, y: 5 },
+        "outside_app_window",
+      );
+      assert.match(
+        String(error?.message),
+        /pixels of the last screenshot of this app \(\d+x\d+\), they are the screen point \(\d+, \d+\)/,
+      );
+      return error?.message;
+    },
+  );
+
   // ---- 6. Hover ----
   // Measurement with an explicit pointer route (the default refuses AppKit hover, below). Two
   // passes: one run after the drag delivered no events to its first two targets.
