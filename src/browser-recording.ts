@@ -31,6 +31,8 @@ type Frame = {
   file: string;
   source: "screencast" | "capture";
   cssWidth: number;
+  /** A frame inserted at an action's time repeats the image captured at this time. */
+  copiedFromMs?: number;
 };
 
 function fail(code: string, message: string): never {
@@ -428,7 +430,7 @@ export class TabRecording {
         continue;
       const before =
         [...frames].reverse().find((frame) => frame.t <= action.t) ?? frames[0];
-      timeline.push({ ...before, t: action.t });
+      timeline.push({ ...before, t: action.t, copiedFromMs: before.t });
     }
     timeline.sort((a, b) => a.t - b.t);
     const decoded = new Map<string, Image>();
@@ -452,12 +454,18 @@ export class TabRecording {
     // starts at its capture time on the 10 ms grid, so the GIF keeps real time. Per-frame delays
     // (each rounded, at least 20 ms, and 100 ms for two frames in the same millisecond) had put it
     // 122 ms ahead within 5 s, and a frame from before a drag played at the drag's time (gate of
-    // a5787ea). A frame that follows the
-    // previous one within 20 ms starts 20 ms after it, and the next longer gap takes that back.
-    // Overlays are drawn by the same start, so the frame playing at an action's time shows it.
+    // a5787ea). A frame that follows the previous one within 20 ms starts 20 ms after it, and the
+    // next longer gap takes that back. Overlays are drawn by the same start, so the frame playing
+    // at an action's time shows it.
     let start = Number.NEGATIVE_INFINITY;
-    // Each GIF frame's capture and start time, for recording.json (identical frames merge).
-    const frameTimes: { capturedMs: number; startMs: number }[] = [];
+    // Every frame's capture and start time, for recording.json; a frame identical to the one
+    // before it is merged into it (shown as part of it, no GIF frame of its own).
+    const frameTimes: {
+      capturedMs: number;
+      startMs: number;
+      copiedFromMs?: number;
+      merged?: true;
+    }[] = [];
     for (const [index, frame] of timeline.entries()) {
       start = Math.max(tick(frame.t), start + 20);
       const next = timeline[index + 1];
@@ -472,12 +480,20 @@ export class TabRecording {
       };
       const scale = frame.cssWidth > 0 ? width / frame.cssWidth : 1;
       this.overlay(image, session, start, duration, scale);
+      const times = {
+        capturedMs: frame.t,
+        startMs: start,
+        ...(frame.copiedFromMs === undefined
+          ? {}
+          : { copiedFromMs: frame.copiedFromMs }),
+      };
       if (gif.add(image, span)) {
         lastDelay = span;
-        frameTimes.push({ capturedMs: frame.t, startMs: start });
+        frameTimes.push(times);
       } else {
         lastDelay += span;
         gif.extendLast(lastDelay);
+        frameTimes.push({ ...times, merged: true });
       }
       if (gif.bytes > maxOutputBytes)
         fail(

@@ -1269,48 +1269,66 @@ try {
       const manifest = JSON.parse(
         await readFile(recording.manifest, "utf8"),
       ) as {
-        frameTimes?: { capturedMs: number; startMs: number }[];
+        frameTimes?: {
+          capturedMs: number;
+          startMs: number;
+          copiedFromMs?: number;
+          merged?: boolean;
+        }[];
       };
       const frames = manifest.frameTimes ?? [];
       const { times, end } = decodedTimes;
       const first = recording.firstFrameMs;
       assert.equal(
         frames.length,
-        times.length,
-        "recording.json lists each GIF frame's capture and start time",
+        recording.sources.screencast + recording.sources.capture,
+        "recording.json lists every frame the GIF was made of",
       );
-      const rows = frames.map((frame, index) => ({
-        ...frame,
-        playsAtMs: times[index] + first,
-      }));
-      for (const [index, row] of rows.entries()) {
-        // The GIF plays the frame at its listed start, to the decoder's microsecond rounding.
-        assert.ok(
-          Math.abs(row.playsAtMs - row.startMs) <= 1,
-          `frame ${index} plays at its start: ${JSON.stringify(row)}`,
+      const grid = (ms: number) => Math.round(ms / 10) * 10;
+      // Each frame starts at its capture time on the 10 ms grid, or 20 ms after the frame before
+      // it when that is later (docs/features/browser.md, "Recordings").
+      let previous = Number.NEGATIVE_INFINITY;
+      for (const [index, frame] of frames.entries()) {
+        assert.equal(
+          frame.startMs,
+          Math.max(grid(frame.capturedMs), previous + 20),
+          `frame ${index} starts at its capture time: ${JSON.stringify({ previous, frame })}`,
         );
-        // At its capture time on the 10 ms grid, or later in a burst (20 ms apart at least).
+        // A frame inserted at an action's time repeats an earlier capture.
         assert.ok(
-          row.startMs - row.capturedMs >= -5 &&
-            row.startMs - row.capturedMs < 60,
-          `frame ${index} starts at its capture time: ${JSON.stringify(row)}`,
+          frame.copiedFromMs === undefined ||
+            frame.copiedFromMs <= frame.capturedMs,
+          `frame ${index} repeats an earlier capture: ${JSON.stringify(frame)}`,
         );
-        if (index > 0)
-          assert.ok(
-            row.startMs - rows[index - 1].startMs >= 20,
-            `frame ${index} starts 20 ms after the previous: ${JSON.stringify([rows[index - 1], row])}`,
-          );
+        previous = frame.startMs;
       }
-      // The last frame lasts until the stop (at least 20 ms, so it may end a little later).
+      // The GIF plays every frame that is not merged into the one before at its start.
+      const shown = frames.filter((frame) => !frame.merged);
+      assert.equal(
+        shown.length,
+        times.length,
+        "one GIF frame per unmerged frame",
+      );
+      for (const [index, frame] of shown.entries())
+        assert.ok(
+          Math.abs(times[index] + first - frame.startMs) <= 1,
+          `GIF frame ${index} plays at its start: ${JSON.stringify({ playsAtMs: times[index] + first, frame })}`,
+        );
+      // The last frame lasts until the stop, 20 ms at least.
       const endMs = end + first;
+      const stopMs = Math.max(grid(recording.durationMs), previous + 20);
       assert.ok(
-        endMs - recording.durationMs >= -5 &&
-          endMs - recording.durationMs <= 45,
-        `the GIF ends at the stop: ${JSON.stringify({ endMs, durationMs: recording.durationMs })}`,
+        Math.abs(endMs - stopMs) <= 1,
+        `the GIF ends at the stop: ${JSON.stringify({ endMs, stopMs, durationMs: recording.durationMs })}`,
       );
       return {
-        frames: rows.length,
-        maxLateMs: Math.max(...rows.map((row) => row.startMs - row.capturedMs)),
+        frames: frames.length,
+        merged: frames.length - shown.length,
+        copied: frames.filter((frame) => frame.copiedFromMs !== undefined)
+          .length,
+        maxLateMs: Math.max(
+          ...frames.map((frame) => frame.startMs - grid(frame.capturedMs)),
+        ),
         endMs,
         durationMs: recording.durationMs,
       };
