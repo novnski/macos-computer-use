@@ -747,6 +747,42 @@ try {
     await fixtureCommand("tab-to none");
     return { error, field: s.field };
   });
+  // The rest of the text waits for focus to settle on another editable field of the same window
+  // (review of 90cee1b): a Tab that moves nothing stops the typing there.
+  await check("text stops after a Tab that does not move focus", async () => {
+    await fixtureCommand("clear");
+    await fixtureCommand("tab-to none");
+    await fixtureCommand("focus field");
+    const o = await observe();
+    const error = await refused(
+      "macos_type_text",
+      { observationId: o.observationId, text: "ab\tcd" },
+      "focus_not_moved",
+    );
+    await Bun.sleep(300);
+    const s = await state();
+    assert.ok(
+      !s.field.includes("cd") && !s.prefilled.includes("cd"),
+      JSON.stringify(s.field),
+    );
+    return { error, field: s.field };
+  });
+  await check(
+    "a line break before the end of the text into a one-line field is refused before typing",
+    async () => {
+      await fixtureCommand("clear");
+      await fixtureCommand("focus field");
+      const o = await observe();
+      const error = await refused(
+        "macos_type_text",
+        { observationId: o.observationId, text: "ab\ncd" },
+        "invalid_input",
+      );
+      await Bun.sleep(300);
+      assert.equal((await state()).field, "");
+      return error;
+    },
+  );
   await check(
     "replace returns at most 500 characters of long content",
     async () => {
@@ -1529,6 +1565,21 @@ try {
         0,
       );
       return error;
+    },
+  );
+  await check(
+    "a background scroll in an app that reads the real pointer is refused before sending",
+    async () => {
+      const o = await observe(vcl.id);
+      return refused(
+        "macos_scroll",
+        {
+          observationId: o.observationId,
+          ...center(find(o, "Pointer probe")),
+          direction: "down",
+        },
+        "pointer_requires_foreground",
+      );
     },
   );
   await check(

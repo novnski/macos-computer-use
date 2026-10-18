@@ -750,27 +750,85 @@ final class Worker {
     }
     func typeFields(_ text: String, from element: AXUIElement, pid: pid_t) throws {
         let normalized = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
-        var focused: AXUIElement? = element
+        // A line break before the end presses Return mid-text, which can send a message or submit a
+        // form and type the rest wherever focus lands: only a grid cell moves on to the next row
+        // (review of 90cee1b). A trailing one is Return, as before.
+        if normalized.dropLast().contains("\n"), !gridCell(element) {
+            try refuse("invalid_input", "The text has a line break before its end, and the focused element is a one-line field, where it would press Return (send or submit) and type the rest wherever focus lands. Nothing was typed. Type the parts separately, and press Return with macos_press_key when you mean it.")
+        }
+        let window = windowOf(element)
+        var focused = element
         var run = "", typed = 0
-        for character in normalized {
+        let characters = Array(normalized)
+        for (index, character) in characters.enumerated() {
             guard character == "\t" || character == "\n" else { run.append(character); continue }
-            if !run.isEmpty { try sendText(run, pid: pid); typed += run.count; run = "" }
+            if !run.isEmpty {
+                try sendText(run, pid: pid)
+                typed += run.count
+                // Typing can move focus itself (Calc edits a cell in a new text area): the key's own
+                // move is measured from where focus is once the run has arrived.
+                focused = try focusAfterText(run, pid: pid) ?? focused
+                run = ""
+            }
             try checkAction()
+            let key = character == "\t" ? "Tab" : "Return"
             try sendKey([character == "\t" ? "tab" : "return"], pid)
             typed += 1
-            // The key moves focus asynchronously. Text never follows it into a secure field.
-            let deadline = Date().addingTimeInterval(0.3)
+            guard index < characters.count - 1 else { break }
+            // The key moves focus asynchronously. The rest is typed only once focus has settled on
+            // another editable, non-secure element of the same window; anything else stops here
+            // with nothing more sent (review of 90cee1b).
+            func stop(_ code: String, _ why: String) -> Failure {
+                Failure(code: code, message: "\(key) \(why), so the rest of the text was not typed (\(typed) of \(normalized.count) characters were). Observe before deciding what to do; do not replay.", details: ["typedCharacters": typed, "totalCharacters": normalized.count])
+            }
+            let deadline = Date().addingTimeInterval(1)
             var now = focusedElement(pid)
-            while let before = focused, let current = now, CFEqual(before, current), Date() < deadline {
-                try hold(15)
+            while now.map({ CFEqual($0, focused) }) ?? true, Date() < deadline {
+                try hold(20)
                 now = focusedElement(pid)
             }
-            focused = now
-            if let current = now, secure(current) {
-                throw Failure(code: "secure_field", message: "\(character == "\t" ? "Tab" : "Return") moved keyboard focus to a secure field, so the rest of the text was not typed (\(typed) of \(normalized.count) characters were). Text input into secure fields is not supported; observe before deciding what to do.", details: ["typedCharacters": typed, "totalCharacters": normalized.count])
+            guard let current = now, !CFEqual(current, focused) else { throw stop("focus_not_moved", "did not move keyboard focus within 1 s") }
+            if secure(current) { throw stop("secure_field", "moved keyboard focus to a secure field; text input into secure fields is not supported") }
+            guard editableText(current), let here = window, let there = windowOf(current), CFEqual(here, there) else {
+                throw stop("focus_unconfirmed", "moved keyboard focus to an element that is not an editable field of the same window")
             }
+            focused = current
         }
         if !run.isEmpty { try sendText(run, pid: pid) }
+    }
+    /// The focused element once it shows the typed run (0.5 s at most; its value may be unreadable
+    /// or changed by the app, then whatever has focus at the end).
+    func focusAfterText(_ run: String, pid: pid_t) throws -> AXUIElement? {
+        let deadline = Date().addingTimeInterval(0.5)
+        var now = focusedElement(pid)
+        while Date() < deadline {
+            if let current = now, let value = stringValue(current), value.contains(run) { return current }
+            try hold(15)
+            now = focusedElement(pid)
+        }
+        return now
+    }
+    /// A spreadsheet cell: Return moves to the next row there (Calc lists cells in an AXTable).
+    func gridCell(_ element: AXUIElement) -> Bool {
+        if textAttribute(element, kAXRoleAttribute) == kAXCellRole { return true }
+        guard let parent = attribute(element, kAXParentAttribute), CFGetTypeID(parent) == AXUIElementGetTypeID() else { return false }
+        return [kAXTableRole, "AXGrid"].contains(textAttribute(unsafeBitCast(parent, to: AXUIElement.self), kAXRoleAttribute))
+    }
+    /// A field that takes typed text.
+    func editableText(_ element: AXUIElement) -> Bool {
+        [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(textAttribute(element, kAXRoleAttribute))
+            || AXActionSupport.settable(element, kAXValueAttribute)
+    }
+    /// The element's window: AXWindow, else the nearest ancestor that is one.
+    func windowOf(_ element: AXUIElement) -> AXUIElement? {
+        if let window = attribute(element, kAXWindowAttribute), CFGetTypeID(window) == AXUIElementGetTypeID() { return unsafeBitCast(window, to: AXUIElement.self) }
+        var current = element
+        for _ in 0..<40 {
+            if [kAXWindowRole, kAXSheetRole].contains(textAttribute(current, kAXRoleAttribute)) { return current }
+            guard let parent = attribute(current, kAXParentAttribute), CFGetTypeID(parent) == AXUIElementGetTypeID() else { return nil }
+            current = unsafeBitCast(parent, to: AXUIElement.self)
+        }
+        return nil
     }
     // findMenuItem/menuShortcut live in AXActions.swift.
     func sendText(_ text: String, pid: pid_t) throws {
@@ -996,7 +1054,6 @@ final class Worker {
             CGWarpMouseCursorPosition(point)
             CGAssociateMouseAndMouseCursorPosition(1)
             pointer.movedPointer = true
-            warpRestore?.last = point
         }
         let windows = windowInfo(pid, cached: true)
         let window = capturedWindow(containing: point, in: windows) ?? modalAwareWindow(containing: point, in: windows) ?? windows.first
@@ -1028,6 +1085,28 @@ final class Worker {
         }
         try postPointer(event, pid: pid)
     }
+    /// The action would post pointer events to an app that reads the real pointer (GlobalPointerApps):
+    /// a coordinate click, a click on an element without AXPress that is not a text-like element it
+    /// focuses, a right-click, a drag, a scroll, or a context menu opened by a right-click.
+    func pointerInputToGlobalPointerApp(_ input: [String: Any], _ state: Snapshot) -> Bool {
+        let operation = input["operation"] as? String ?? ""
+        guard ["click", "drag", "scroll", "context_menu"].contains(operation), GlobalPointerApps.uses(runningApplication(state.pid)) else { return false }
+        let element = input["elementId"] != nil ? try? target(input, state) : nil
+        switch operation {
+        case "click":
+            let special = (input["button"] as? String ?? "left") != "left" || (input["count"] as? Int ?? 1) != 1 || input["key"] != nil || (input["durationMs"] as? Double ?? 0) > 0
+            guard let element = element, !special else { return true }
+            return !actions(element).contains(kAXPressAction) && !focusableTextElement(element)
+        case "context_menu":
+            let method = input["menuMethod"] as? String ?? "auto"
+            return method == "right_click" || !(element.map { actions($0).contains("AXShowMenu") } ?? false)
+        default: return true
+        }
+    }
+    func focusableTextElement(_ element: AXUIElement) -> Bool {
+        [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole, "AXSearchField", kAXCellRole].contains(textAttribute(element, kAXRoleAttribute))
+            && AXActionSupport.settable(element, kAXFocusedAttribute)
+    }
     /// The app's window that covers this action's point above the screenshot's window, if any.
     func windowCoveringCapture(at point: CGPoint, pid: pid_t) -> BlockerScreenWindow? {
         guard let id = captureWindow else { return nil }
@@ -1054,6 +1133,11 @@ final class Worker {
         guard let window = window, let id = window["windowId"] as? Int,
               let bounds = window["bounds"] as? [String: Any], let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { try fail("window_not_found", "No window for scroll delivery") }
         event.location = point
+        if warpPointer {
+            CGWarpMouseCursorPosition(point)
+            CGAssociateMouseAndMouseCursorPosition(1)
+            pointer.movedPointer = true
+        }
         event.setIntegerValueField(.eventTargetUnixProcessID, value: Int64(pid))
         event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(id))
         event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(id))
@@ -1074,8 +1158,6 @@ final class Worker {
     var warpPointer = false
     /// The window of the screenshot this action's coordinates came from (screenCoordinates).
     var captureWindow: Int?
-    /// Where the pointer was and where the action last put it, when no lease puts it back.
-    var warpRestore: (from: CGPoint, last: CGPoint?)?
     func withActionLock<T>(_ body: () throws -> T) throws -> T {
         if actionLockHeld { return try body() }
         let directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/macos-computer-use")
@@ -1164,20 +1246,18 @@ final class Worker {
             // 0bf05a7d, 0a2e43bf). An element that takes focus (a sheet's cell) is focused through
             // Accessibility; other pointer input needs the app in front under a lease, which moves
             // the pointer for it and puts it back (docs/features/native-actions.md, section 11).
-            let globalPointer = ["click", "drag"].contains(operation) && GlobalPointerApps.uses(runningApplication(state.pid))
+            let globalPointer = pointerInputToGlobalPointerApp(input, state)
             // Focusing is what a click does only for text-like elements (a cell, a field); a radio
             // button focused this way stays unselected (measured in LibreOffice's Zoom dialog).
-            let focusClick = globalPointer && operation == "click" && input["elementId"] != nil && !axClick && !specialClick
-                && ((try? target(input, state)).map { element in
-                    [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole, "AXSearchField", kAXCellRole].contains(textAttribute(element, kAXRoleAttribute))
-                        && AXActionSupport.settable(element, kAXFocusedAttribute)
-                } ?? false)
-            // In front for this action: a lease (which restores the pointer), or delivery "foreground"
-            // for an app already in front (no lease; the action puts the pointer back itself).
-            let pointerLeased = NSWorkspace.shared.frontmostApplication?.processIdentifier == state.pid
-                && (actionGuard != nil || input["delivery"] as? String == "foreground")
-            if globalPointer, !axClick, !focusClick, !pointerLeased {
-                throw Failure(code: "pointer_requires_foreground", message: "\(runningApplication(state.pid)?.localizedName ?? "This app") takes a click's position from the real mouse pointer, not from the event, so a click sent in the background lands wherever the pointer is. Nothing was sent. Click a cell or another focusable element by elementId (it is selected through Accessibility), use keys and macos_menu, or pass delivery \"foreground\": the pointer then moves to the point for the action and is put back.", details: ["appKind": "global_pointer"], sentNothing: true)
+            let focusClick = GlobalPointerApps.uses(runningApplication(state.pid)) && operation == "click" && input["elementId"] != nil && !axClick && !specialClick
+                && ((try? target(input, state)).map(focusableTextElement) ?? false)
+            // Moving the real pointer is foreground input: only under a lease (delivery "foreground"
+            // always makes one for these actions, also for an app already in front), which applies
+            // the user's foreground policy, watches their input and puts the pointer back (review
+            // of 90cee1b).
+            let pointerLeased = actionGuard != nil && NSWorkspace.shared.frontmostApplication?.processIdentifier == state.pid
+            if globalPointer, !pointerLeased {
+                throw Failure(code: "pointer_requires_foreground", message: "\(runningApplication(state.pid)?.localizedName ?? "This app") takes a click's position from the real mouse pointer, not from the event, so pointer input sent in the background lands wherever the pointer is. Nothing was sent. Click a cell or another focusable element by elementId (it is selected through Accessibility), use keys and macos_menu, or pass delivery \"foreground\": the pointer then moves to the point for the action and is put back, when the user's foreground policy allows it.", details: ["appKind": "global_pointer"], sentNothing: true)
             }
             captureWindow = input["captureWindowId"] as? Int
             defer { captureWindow = nil }
@@ -1189,18 +1269,8 @@ final class Worker {
                GtkApps.uses(runningApplication(state.pid)), let cover = windowCoveringCapture(at: CGPoint(x: x, y: y), pid: state.pid), let captured = captureWindow {
                 throw Failure(code: "window_covered", message: "Window \(cover.id)\(cover.name.isEmpty ? "" : " \"\(cover.name)\"") of the app covers this point above the screenshot's window \(captured), and this app (GTK) takes a click in the topmost of its windows there. Nothing was sent. Raise the screenshot's window first with macos_window {operation: \"raise\", windowId: \(captured)}, then take a new screenshot of it.", details: ["coveringWindowId": cover.id, "windowId": captured], sentNothing: true)
             }
-            warpPointer = globalPointer && pointerLeased && !axClick && !focusClick
-            if warpPointer, actionGuard == nil, let now = CGEvent(source: nil)?.location { warpRestore = (now, nil) }
-            defer {
-                // Back where it was, unless the user moved it since (then theirs wins), as a lease does.
-                if let restore = warpRestore, let last = restore.last, let now = CGEvent(source: nil)?.location,
-                   hypot(now.x - last.x, now.y - last.y) <= 1.5 {
-                    CGWarpMouseCursorPosition(restore.from)
-                    CGAssociateMouseAndMouseCursorPosition(1)
-                }
-                warpPointer = false
-                warpRestore = nil
-            }
+            warpPointer = globalPointer && pointerLeased
+            defer { warpPointer = false }
             try feedback.begin(app: runningApplication(state.pid)?.localizedName ?? state.bundle, operation: operation, session: sessionID, pid: state.pid)
             defer { feedback.finish() }
             let location: CGPoint?
@@ -1283,9 +1353,7 @@ final class Worker {
                         defer { try? mouse(location, type: up, button: button, count: count, pid: state.pid, flags: flags) }
                         try hold(duration > 0 ? duration : 50)
                     }
-                    // The app reads the pointer when it handles each event, not when it was posted:
-                    // keep it there until the click is handled; the lease then puts it back.
-                    if warpPointer { try hold(150) }
+
                 }
             case "set_value":
                 let element = try target(input, state)
@@ -1421,6 +1489,10 @@ final class Worker {
                 }
             default: try fail("unknown_operation", "Unsupported action \(operation)")
             }
+            // The app reads the pointer when it handles each event, not when it was posted: keep it
+            // there until the input is handled, watching for the user's own (the lease's check
+            // stops the action); the lease then puts the pointer back.
+            if warpPointer { for _ in 0..<5 { try hold(30); try checkAction() } }
             // The single tools add the next observation (Successor.swift); batch steps strip these keys.
             var result: [String: Any] = ["status": "dispatched", "operation": operation, "message": input["coordinateSpace"] as? String == "screenshot"
                 ? "Dispatched, not verified. Never replay it blindly. The screenshot's observation is used up: take a new screenshot or observe for the next action."
