@@ -48,8 +48,18 @@ if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "--probe" {
         return run(["info", "-only", "pid", asn]).split(separator: "=").last.flatMap { pid_t($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
     }
     let front = NSWorkspace.shared.frontmostApplication ?? lsFrontPid().flatMap { NSRunningApplication(processIdentifier: $0) }
+    // The owner of the frontmost normal window on screen (front to back): the window server's front
+    // app once an activation really went through. NSWorkspace and lsappinfo can already name an app
+    // whose activation left the keyboard focus and windows with the previous one (smoke-1 on
+    // 6f91869: System Information by lsappinfo, Safari by System Events; FrontApp.swift).
+    let onScreen = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    let frontWindow = onScreen.first { row in
+        let bounds = (row[kCGWindowBounds as String] as? [String: Any]).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) } ?? .zero
+        return (row[kCGWindowLayer as String] as? Int) == 0 && (row[kCGWindowAlpha as String] as? Double ?? 1) > 0.01 && bounds.width > 1 && bounds.height > 1
+    }
     emit(["displays": displays, "windows": windows, "pointer": ["x": pointer.x, "y": pointer.y],
-          "frontmost": ["pid": Int(front?.processIdentifier ?? 0), "bundleId": front?.bundleIdentifier ?? "", "name": front?.localizedName ?? ""]])
+          "frontmost": ["pid": Int(front?.processIdentifier ?? 0), "bundleId": front?.bundleIdentifier ?? "", "name": front?.localizedName ?? ""],
+          "frontWindowOwner": frontWindow?[kCGWindowOwnerPID as String] as? Int ?? 0])
     exit(0)
 }
 if CommandLine.arguments.count > 5, CommandLine.arguments[1] == "--png-stats" {

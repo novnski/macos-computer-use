@@ -132,7 +132,8 @@ final class FocusGuard {
     }
     /// The agent asked for this app in front (macos_activate_app or a foreground lease).
     func allowActivation(_ pid: pid_t, seconds: TimeInterval = FocusGuard.allowSeconds) {
-        allowed[pid] = Date().addingTimeInterval(seconds)
+        // Extends, never shortens: a lease allows 10 s, and its activation routes ask for 3 s each.
+        allowed[pid] = max(allowed[pid] ?? .distantPast, Date().addingTimeInterval(seconds))
     }
     /// A confirmed macos_activate_app: the agent chose this app for the front
     /// (docs/features/focus-guard.md, item 15). Called only once the app stayed in front, so an
@@ -313,7 +314,8 @@ final class FocusGuard {
         if let window = window, raiseOnly != nil || !onScreen(window) { _ = AXUIElementPerformAction(window, kAXRaiseAction as CFString) }
         // Asynchronous follow-up through common-mode timers: never spin inside a notification.
         func verify(_ attempt: Int) {
-            let front = NSWorkspace.shared.frontmostApplication?.processIdentifier == previous.processIdentifier
+            // In front for keyboard input too, not only in NSWorkspace (FrontApp.swift).
+            let front = FrontApp.isFront(previous.processIdentifier)
             if !front, attempt < 2 {
                 if attempt == 0 {
                     method = "accessibility_frontmost"

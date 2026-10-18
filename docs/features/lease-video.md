@@ -25,7 +25,11 @@
   them: skip reactivating the previous app and report `app: "skipped_foreground_changed"`.
 - Activation is refused or slow (cooperative activation on macOS 14+). Wait a bounded time
   for the target to be frontmost; otherwise restore and fail `lease_activation_failed`.
-  Nothing was sent.
+  Nothing was sent. Frontmost means NSWorkspace and the system-wide focused application
+  agree: `activate` could move NSWorkspace while the keys still went to the user's app
+  (smoke-1 on 6f91869; tool-loop.md, section 12c). The lease tries `activate`, the window
+  server, `AXFrontmost` and LaunchServices' open in that order within 2.5 s
+  (`lease.activationMethods`), and gives the user's app back the same way.
 - Restoration incomplete. Report each item separately: previous app frontmost, its
   focused window, its focused element, pointer, Space. Re-focus the window (AXRaise +
   AXMain) and element (AXFocused) only when reactivation did not already restore them.

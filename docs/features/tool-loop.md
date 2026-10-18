@@ -464,6 +464,26 @@ c. **`macos_activate_app` did not bring the app forward and said `dispatched`** 
    (4fb31f99 read them as a failed activation).
    Cost: up to about 2.8 s on a refused activation; a confirmed one waits 300 ms longer than
    before.
+
+   Smoke-1 on 6f91869 (OSWorld lab, Safari in front): `activate` answered `frontmost` in about
+   400 ms, but only half happened. NSWorkspace and `lsappinfo front` named System Information,
+   while System Events (and so graders, `window 1 of the frontmost process` and the user's keys)
+   still named Safari; `open -a` moved all three (1d90419a, likely 4fb31f99 and 8887a199). The
+   confirmation read NSWorkspace alone. In front now means NSWorkspace and the system-wide focused
+   application (`AXUIElementCreateSystemWide`, `kAXFocusedApplicationAttribute`) agree
+   (`native/FrontApp.swift`). macos_activate_app first asks LaunchServices to open the running
+   app with `activates` (what `open -a` and the Dock do; an app without windows opens its main
+   window from the reopen event, as from the Dock), then `activate`, `AXFrontmost` and the window
+   server, each confirmed that way, within 4.5 s. `activation_unconfirmed` reports both views
+   (`details.frontmost.workspace`, `.focused`). The same check guards the foreground lease
+   (which activates and gives the app back through `activate` and the window server first, with
+   LaunchServices' open last, so the user's app gets no reopen event unless nothing else works),
+   foreground keys, the focus guard's revert and `when_idle`'s turn-end restore. agent-desk guard
+   brings a current-SDK fixture to the front with `open -a` (standing in for Safari), then checks
+   that the activated app reports itself active (`NSApp.isActive`, the window server's view),
+   besides `lsappinfo`. The macOS 27 test VM does not reproduce the half state: on 6f91869 plain
+   `activate` made the activator active there too (309 ms), so the check passes on main and on
+   the fix (which used `open_application`, 321 ms); the lab's tasks are the evidence for the fix.
 d. **A press the app answered late was a failure in a batch and gave no next observation**
    (8887a199: Script Editor's Run raised `display dialog`, AXPress answered -25204 after the
    script ran; the batch failed). A late press is now dispatched but unconfirmed everywhere: a
@@ -724,7 +744,7 @@ are run centrally by the orchestrating session; the checks added for each item:
 | 11ag | `bun e2e/ax-actions.ts`, `bun e2e/structured-actions.ts` | "Twin Command" and its Option alternate: the path runs the primary. The -1743 mapping needs a target that refuses after the check passes; it is not reproduced here |
 | 12a, 12h | `bun e2e/batch.ts` | "a refusal that sent nothing keeps its observation": `press_key cmd+ctrl+shift+9` (`shortcut_requires_foreground`) and `set_value "loud"` on the step slider (`invalid_input`, "takes a number … Nothing was sent") leave the observation usable: `set_value "0.5"` with it steps the fixture's not-settable slider from 0.75 to exactly 0.5 (`route: increment`); `set_value "60"` sets the NSSlider (`route: value`, read back 60) |
 | 12b, 12i | `bun e2e/batch.ts` | "stale IDs name what replaced them": a captureId sent after a click returned the next observation names it ("replaced by a newer observation" and the ID); an unknown ID says "not known to this session"; screen points passed with a captureId name the pixel they are and "pixels per point", and the same capture then clicks Increment. In the 9-step batch, the replaced mid-batch capture has no `observationId`, and reusing the batch's authorizing ID names "earlier macos_batch" and the batch's ID |
-| 12c | `bun e2e/agent-desk.ts guard` (foreground mode) | `macos_activate_app` of the activator fixture answers `status: "frontmost"`, `isFrontmost: true`, an `activation.method`, and the fixture is in front; it is not reverted |
+| 12c | `bun e2e/agent-desk.ts guard` (foreground mode) | `macos_activate_app` of the activator fixture answers `status: "frontmost"`, `isFrontmost: true`, an `activation.method`, and the fixture is in front by `lsappinfo` and reports itself active (`NSApp.isActive`); it is not reverted |
 | 12d | `bun e2e/batch.ts` | "a press that opens a dialog and answers late": "Dialog press" keeps its press running while a dialog is up; `macos_click` answers ok with "-25204 … unconfirmed", a next observation and the dialog's "Dismiss dialog" line, whose ID dismisses it; a batch [Dialog press, Increment] answers `status: "unconfirmed"` (not an error), step 0 dispatched, step 1 not executed, the final capture lists the dialog and dismisses it, and the count is unchanged. 11j's Slow press still answers without an ID |
 | 12e | `bun e2e/coherence.ts` | a sheet that keeps filling in, without notifications, until the fixture has counted the paired read's first before-and-after reads of it, then stops: `macos_observe {includeScreenshot}` returns one image with `captureAttempts` ≥ 2 |
 | 12f | `bun e2e/blockers.ts` (foreground mode) | the modally run alert's window is in the observation's `windows` |
