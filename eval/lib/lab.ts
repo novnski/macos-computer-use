@@ -83,10 +83,15 @@ export function sshArgs(lab: Lab): string[] {
     `${defaultUtm.user}@127.0.0.1`,
   ];
 }
+/**
+ * A guest command in the image's login environment without a login shell: the image's
+ * .bash_profile runs `conda shell.bash hook` (1.1 s per command, about ten commands per task), so
+ * `lab sync` saves that environment once to ~/.mcu-env and commands source it.
+ */
+const inLoginEnv = (command: string) =>
+  `bash -c ${quote(`. ~/.mcu-env 2>/dev/null; ${command}`)}`;
 export const labSsh = (lab: Lab, command: string, timeoutMs = 120000) =>
-  execLocal("ssh", [...sshArgs(lab), `bash -lc ${quote(command)}`], {
-    timeoutMs,
-  });
+  execLocal("ssh", [...sshArgs(lab), inLoginEnv(command)], { timeoutMs });
 async function rsyncTo(lab: Lab, from: string, to: string): Promise<void> {
   const result = await execLocal(
     "rsync",
@@ -220,6 +225,19 @@ export async function labSync(
     (from, to) => rsyncTo(lab, from, to),
     log,
   );
+  // The login environment, once (see inLoginEnv); a login shell, not this file, writes it.
+  const env = await execLocal(
+    "ssh",
+    [
+      ...sshArgs(lab),
+      `bash -lc ${quote("export -p | grep -v -E '^declare -x (PWD|OLDPWD|SHLVL|_|SSH_[A-Z_]+)=' > ~/.mcu-env")}`,
+    ],
+    { timeoutMs: 60000 },
+  );
+  if (env.code !== 0)
+    throw new Error(
+      `${lab.vm}: saving the login environment failed: ${env.stderr}`,
+    );
   // The previous build's server and worker must not answer for the new one.
   await labSsh(lab, softResetScript, 60000);
   await guestReady(labGuest(lab, "sync").mcp, 60000);
@@ -256,7 +274,7 @@ function labGuest(lab: Lab, id: string): Guest {
       timeoutMs = 120000,
       input?: string,
     ): Promise<Exec> =>
-      execLocal("ssh", [...sshArgs(lab), `bash -lc ${quote(command)}`], {
+      execLocal("ssh", [...sshArgs(lab), inLoginEnv(command)], {
         timeoutMs,
         input,
       }),
