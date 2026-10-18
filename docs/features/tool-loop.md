@@ -392,11 +392,15 @@ ab. **A file chooser in System Settings was refused as a permission decision** (
    folders; the whole sheet read (a summary cut by its budget fails); every view of another
    process the open and save panel service's. Measured on macOS 27 (blockers on main ec34d9a):
    the sheet has the field, one folder list, one untitled control and no titled button, no
-   default or cancel button, and no panel-service view even though its chooser has one. So
-   either no titled button and at most one untitled control (untitled and pop-up buttons count),
-   or an older sheet's Go and Cancel (a default and a cancel button among at most three) when the
+   default or cancel button, and no panel-service view even though its chooser has one; it is
+   attached to the chooser (its AX parent). So either an attached sheet with no titled button and
+   at most one untitled control (untitled and pop-up buttons count), or an older sheet's Go and
+   Cancel (a default and a cancel button among at most three) when the
    panel service draws it, since a code entry with OK and Cancel has that shape too (review of
-   fc721cf). Permission wording still vetoes it (review of d59fbd7); everything else stays
+   fc721cf). Its folder list and any other content view are read too, within the same budget,
+   for the signals that fail it: a secure field, any button, permission text or another
+   process's view (that text is file names, read only for the veto and never reported; review
+   of e0e7257). Permission wording still vetoes it (review of d59fbd7); everything else stays
    protected. The
    chooser itself is identified by its panel-service content, not geometry, and the test runs on
    all of the app's sheets first, because the Go to Folder sheet can be listed before the
@@ -408,7 +412,8 @@ ab. **A file chooser in System Settings was refused as a permission decision** (
    Quit & Reopen), a sheet with a secure field and a plain code entry with OK and Cancel as its
    default and cancel buttons, each drawn inside the chooser (on the
    fixture's second window, moved over the main one), stay protected and their buttons are
-   refused; and the fixture's ordinary sheet stays `security_dialog_protected`.
+   refused; a sheet attached to the open panel itself with a native field above a scroll area
+   that holds a secure field and Allow / Deny stays protected; and the fixture's ordinary sheet stays `security_dialog_protected`.
 ac. **`js` coordinates were refused after changes that move nothing** (round 2, Automator
    2c38b942: `app.activate()` then a click from the screenshot answered "The app state changed
    since the screenshot"). Until the app gets input through `cua` after a screenshot, its
