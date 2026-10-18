@@ -473,6 +473,16 @@ final class Worker {
         }
         return item.element
     }
+    /// For a point refused outside the app: the screen point it names as pixels of the session's
+    /// last screenshot of this app, when that is inside an observed window. Screenshot pixels passed
+    /// as screen points landed on another app (smoke-1 on 6f91869, Anaconda a08d4ef6).
+    func screenshotPixelHint(_ x: Double, _ y: Double, _ state: Snapshot) -> String {
+        guard let capture = lastCapture, capture.frame.pid == state.pid, capture.imageWidth > 0, capture.imageHeight > 0,
+              x >= 0, y >= 0, x <= Double(capture.imageWidth), y <= Double(capture.imageHeight) else { return "" }
+        let point = CaptureSpace(bounds: capture.frame.bounds, width: capture.imageWidth, height: capture.imageHeight).point(x, y)
+        guard state.windows.contains(where: { $0.contains(point) }) else { return "" }
+        return " If (\(Worker.number(x)), \(Worker.number(y))) are pixels of the last screenshot of this app (\(capture.imageWidth)x\(capture.imageHeight)), they are the screen point (\(Int(point.x.rounded())), \(Int(point.y.rounded()))): actions take screen points, or that screenshot's captureId as observationId for its pixels."
+    }
     func point(_ input: [String: Any], _ state: Snapshot, prefix: String = "") throws -> CGPoint {
         guard let x = input[prefix + "x"] as? Double, let y = input[prefix + "y"] as? Double, x.isFinite, y.isFinite else { try fail("invalid_coordinates", "Finite x/y coordinates are required") }
         let point = CGPoint(x: x, y: y)
@@ -505,9 +515,9 @@ final class Worker {
             }
             if let pid = owner {
                 let identity = ProtectedSystemUI.identity(pid)
-                try refuse("outside_app_window", "(\(Int(x)), \(Int(y))) is over \(identity.name) (\(identity.bundleId.isEmpty ? "pid \(pid)" : identity.bundleId)), not inside an observed window of this app. Nothing was sent. To act there, observe \(identity.name) and use its observationId.")
+                try refuse("outside_app_window", "(\(Int(x)), \(Int(y))) is over \(identity.name) (\(identity.bundleId.isEmpty ? "pid \(pid)" : identity.bundleId)), not inside an observed window of this app. Nothing was sent. To act there, observe \(identity.name) and use its observationId.\(screenshotPixelHint(x, y, state))")
             }
-            try refuse("outside_app_window", "Coordinates must lie inside an observed app window. Nothing was sent.")
+            try refuse("outside_app_window", "Coordinates must lie inside an observed app window. Nothing was sent.\(screenshotPixelHint(x, y, state))")
         }
         return point
     }
@@ -1283,6 +1293,13 @@ final class Worker {
         let selected: Int
         var choice: String?
         if let requested = input["windowId"] as? Int {
+            // A sheet, panel or pop-up has its own window ID but is no Accessibility window, and the
+            // blockers report names it: an on-screen window the app owns can be captured by its ID
+            // (smoke-1 on 6f91869, Automator 258922d0: a save sheet's window was refused).
+            if !windows.contains(where: { $0["windowId"] as? Int == requested }),
+               let row = screenWindows(app.processIdentifier).first(where: { ($0[kCGWindowNumber as String] as? Int) == requested }) {
+                windows.append(["windowId": requested, "title": row[kCGWindowName as String] ?? "", "bounds": row[kCGWindowBounds as String] ?? [:], "onScreen": true, "match": "owned"])
+            }
             guard windows.contains(where: { $0["windowId"] as? Int == requested }) else { try fail("wrong_window", "Requested window does not belong to the app. Its windows: \(Worker.windowList(windows))") }
             selected = requested
         } else { (selected, choice) = try defaultWindow(app.processIdentifier, windows) }

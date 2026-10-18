@@ -534,6 +534,28 @@ i. **Smaller ones.** A captureId with points outside the image (57d79cb5, 7bcb06
    break on SDK updates. The skill now says to do each named step in the app, to read back what a
    script created, and that `isFrontmost: false` means the app is not in front (item 74).
 
+### 13. Smoke-1 (main 6f91869; OSWorld and MacArena labs)
+
+a. **A file chooser's Go to Folder sheet in System Settings was refused** (92ee67c9): see 11ab.
+b. **A sheet's window could not be captured by its ID** (Automator 258922d0: the blockers report
+   named the save sheet's window 234, and `macos_screenshot {windowId: 234}` answered
+   `wrong_window`, listing only window 233). A sheet, panel or pop-up has its own window ID but is
+   no Accessibility window of the app. An on-screen window the app owns is now capturable by its
+   ID; blockers captures its save sheet by the ID the blocker report gives.
+c. **Screenshot pixels were clicked as screen points** (Anaconda a08d4ef6: after Escape closed the
+   sign-in dialog, `macos_click {x: 112, y: 195}` from the screenshot landed on Finder and was
+   refused). The dialog itself was listed (item 69's modal-level windows, `app_dialog` with
+   Connect to a Repository, Sign In, Sign Up) and Escape, which the refusal already suggests,
+   closed it. A point refused outside the app now says which screen point it is as pixels of the
+   session's last screenshot of that app, when that is inside an observed window
+   (native-actions).
+d. **Automator and Notes** (258922d0, 2c38b942, 881123b1 ran out of steps on the long UI path;
+   a1b99040, e4b774ef created notes by script, whose HTML differs from typed text). The skill
+   gives the short Automator path for a shell-command workflow and steers Notes creation and
+   edits to the window: type the title line, Return, the body, then read it back. 2c38b942's
+   `replace_unsupported` was a focused element that was not the script text (the next call
+   clicked into it and succeeded); 881123b1's ENOENT was the model's own file read.
+
 ## Behavior
 
 ### Action results (native/Successor.swift, native/Effects.swift)
