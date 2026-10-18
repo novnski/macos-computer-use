@@ -19,7 +19,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
-import { stageTestWorker } from "./test-worker.js";
+import { endFixtureProcesses, stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
@@ -52,6 +52,10 @@ async function bundle(name: string, id: string) {
   await copyFile(binary, `${contents}/MacOS/blockers-fixture`);
   return resolve(root, `build/${name}.app`);
 }
+// A run that was stopped can leave its fixture behind with a panel open; in the long-lived test
+// VM it then answered for the bundle ID and moved on the next suite's display change.
+for (const name of ["Blockers Fixture", "Blockers Guard"])
+  endFixtureProcesses(resolve(root, `build/${name}.app`));
 const fixtureApp = await bundle("Blockers Fixture", fixtureId);
 const guardApp = await bundle("Blockers Guard", guardId);
 
