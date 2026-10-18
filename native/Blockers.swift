@@ -449,7 +449,7 @@ extension Worker {
 
     /// The complete report for a target (or only system UI without one). With an observation's
     /// targets, each blocker lists the element IDs of its buttons in that observation.
-    func blockerList(target: NSRunningApplication?, targets: [String: Target]? = nil) -> [[String: Any]] {
+    func blockerList(target: NSRunningApplication?, targets: [String: Target]? = nil, register: ((AXUIElement) -> String)? = nil) -> [[String: Any]] {
         let deadline = Date().addingTimeInterval(4)
         var blockers: [ModalBlocker] = []
         if let target = target, ProtectedSystemUI.protectedKind(bundleId: target.bundleIdentifier ?? "", pid: target.processIdentifier) == nil {
@@ -459,8 +459,12 @@ extension Worker {
         return blockers.map { blocker in
             var info = blocker.info
             if let targets = targets {
-                info["buttonElementIds"] = blocker.buttons.compactMap { button in targets.first { CFEqual($0.value.element, button.element) }?.key }
-                if let close = blocker.closeButton, let id = targets.first(where: { CFEqual($0.value.element, close) })?.key { info["closeButtonElementId"] = id }
+                // Only the observed app's own, unprotected blockers may add their buttons to its observation.
+                let own = target.map { (info["ownerPid"] as? Int) == Int($0.processIdentifier) } ?? false
+                let add = own && !blocker.isProtected ? register : nil
+                func id(_ element: AXUIElement) -> String? { targets.first { CFEqual($0.value.element, element) }?.key ?? add?(element) }
+                info["buttonElementIds"] = blocker.buttons.compactMap { id($0.element) }
+                if let close = blocker.closeButton, let closeId = id(close) { info["closeButtonElementId"] = closeId }
             }
             return info
         }
@@ -489,7 +493,27 @@ extension Worker {
         guard input["includeBlockers"] as? Bool == true, let id = result["observationId"] as? String,
               let snapshot = snapshots[id], let app = runningApplication(snapshot.pid) else { return result }
         var output = result
-        output["blockers"] = blockerList(target: app, targets: snapshot.targets)
+        // A blocker's buttons the bounded read did not reach join the observation, so every button
+        // has an ID: an open panel's file browser used up the read before its Cancel (blockers,
+        // smoke-1 on 6f91869; docs/features/blockers.md).
+        var added: [String: Target] = [:]
+        let pid = snapshot.pid
+        output["blockers"] = blockerList(target: app, targets: snapshot.targets) { element in
+            let key: String
+            if let existing = self.stableIDs[pid]?.first(where: { CFEqual($0.0, element) }) { key = existing.1 }
+            else {
+                key = String(self.nextElementID)
+                self.nextElementID += 1
+                self.stableIDs[pid, default: []].append((element, key))
+            }
+            added[key] = Target(element: element, role: textAttribute(element, kAXRoleAttribute), title: textAttribute(element, kAXTitleAttribute), value: "", frame: frame(element))
+            return key
+        }
+        if !added.isEmpty {
+            snapshots[id] = Snapshot(id: snapshot.id, pid: snapshot.pid, bundle: snapshot.bundle, created: snapshot.created,
+                                     targets: snapshot.targets.merging(added) { current, _ in current }, windows: snapshot.windows,
+                                     interventionToken: snapshot.interventionToken, carried: snapshot.carried, image: snapshot.image)
+        }
         return output
     }
 

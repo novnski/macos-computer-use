@@ -758,8 +758,25 @@ nodeRepl.write(JSON.stringify({ kinds: found.map((item) => item.kind), error }))
       blocked.ok,
       blocked.result.error,
     );
-    const cancel = await clickElement("Cancel");
-    check("open panel: panel Cancel works", cancel.ok, cancel.result.error);
+    // The panel's buttons come from the blocker report: walking the whole app crossed into the
+    // panel service's file browser for 15 s and could stop before reaching Cancel.
+    const withBlockers = (
+      await call("macos_observe", {
+        app: fixtureId,
+        includeBlockers: true,
+        limit: 50,
+      })
+    ).data as unknown as Observation & { blockers?: Blocker[] };
+    const panel = own(withBlockers.blockers ?? []).find(
+      (item) => item.kind === "app_dialog",
+    );
+    const cancelId =
+      panel?.buttonElementIds?.[panel.buttons.indexOf("Cancel")] ?? undefined;
+    const cancel = await call("macos_click", {
+      observationId: withBlockers.observationId,
+      elementId: cancelId,
+    });
+    check("open panel: panel Cancel works", cancel.ok, cancel.error ?? panel);
     await until(
       state,
       (value) => value.responses.includes("open:cancel"),
