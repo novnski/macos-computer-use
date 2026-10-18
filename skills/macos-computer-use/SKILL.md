@@ -143,6 +143,10 @@ says which ID replaced the one you sent.
    error, and `finalCapture` returns a paired image and observation for the next action. Status
    `unconfirmed`: a press got no answer in time (often a dialog it opened); later steps did not
    run, and the final capture shows what happened.
+   To see what an action did, ask for it in the action: `includeScreenshot: true` on
+   `macos_click`, `macos_type_text`, `macos_press_key`, `macos_scroll`, `macos_drag` or
+   `macos_menu` invoke returns the window image with the next observationId (x/y in screen
+   points), one call instead of act-then-screenshot.
 3. A successful result means **dispatched**, not done. Read its `effect` summary; when it is
    `unknown` or the outcome matters, observe again (or wait for the expected change) and confirm
    before telling the user it worked. Before saying a task is done, check its output once: read

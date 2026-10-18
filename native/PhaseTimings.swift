@@ -66,6 +66,21 @@ extension Worker {
             retire(id, .used(operation: verb(operation), failure: nil, note: note), successor: next)
         }
         if upgraded { result["deliveryUpgrade"] = "foreground_lease" }
+        // includeScreenshot (docs/features/tool-loop.md, section 15): the paired read after the
+        // action, its settle and any lease. Its failure is reported, never the action's.
+        if input["includeScreenshot"] as? Bool == true, let pid = state?.pid {
+            do {
+                var capture: [String: Any] = ["app": String(pid)]
+                if let image = input["image"] { capture["image"] = image }
+                let paired = try observeWithScreenshot(capture)
+                if let next = paired["observationId"] { result["observationId"] = next }
+                result["screenshot"] = paired["screenshot"] ?? NSNull()
+                // The screenshot is that look: no "take a new screenshot" for a captureId click.
+                result["message"] = "Dispatched, not verified. Never replay it blindly. The screenshot and observationId are a fresh read after the action."
+            } catch let failure as Failure {
+                result["screenshot"] = ["error": ["code": failure.code, "message": failure.message]]
+            }
+        }
         if let state = state { noEffectHint(&result, prepared, state) }
         PhaseTimings.mark("leaseRestore")
         PhaseTimings.finish(into: &result)

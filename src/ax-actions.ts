@@ -1,6 +1,7 @@
 // Precise Accessibility scrolling and background menu commands (docs/features/ax-actions.md).
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
+import { withActionImage } from "./action-image.js";
 import { summaryInput } from "./activity.js";
 import { actionOptions } from "./batch.js";
 
@@ -118,6 +119,7 @@ export function registerAxActionTools(
             .optional()
             .describe("invoke: exact titles from the top-level menu down."),
           ...actionOptions,
+          includeScreenshot: z.boolean().optional(),
           ...summaryInput,
         })
         .refine(
@@ -138,14 +140,17 @@ export function registerAxActionTools(
             depth: args.depth,
             limit: args.limit,
           })
-        : invoke("act", {
-            observationId: args.observationId,
-            path: args.path,
-            operation: "menu_invoke",
-            expect: args.expect,
-            settleMs: args.settleMs,
-            summary: args.summary,
-          }),
+        : withActionImage(
+            invoke("act", {
+              observationId: args.observationId,
+              path: args.path,
+              operation: "menu_invoke",
+              expect: args.expect,
+              settleMs: args.settleMs,
+              summary: args.summary,
+              includeScreenshot: args.includeScreenshot,
+            }),
+          ),
   );
 }
 
