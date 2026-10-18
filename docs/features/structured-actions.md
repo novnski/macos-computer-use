@@ -172,9 +172,10 @@ consent targets and their sentinels were removed. Everything else below stands.
     would not compile. Right after `tell` or `using terms from`, or before `of` (`application
     process of me`), they stay references: a variable named `process` holding an app name
     compiles there (review of 56dc0c8). So that no name can reach the skip, a script that uses
-    file, files, process or processes as a variable, property or parameter name (`set … to`,
-    `set {…} to`, `copy … to`, `property … :`, `global`, `local`, `repeat with`, a handler's
-    parameters) is refused as `script_construct_refused` before it runs. The send procedure
+    file, files, process or processes as a variable, property or parameter name (`set … to`, a
+    bare item of `set {…} to` or `copy … to {…}`, `copy … to`, `property … :`, `global`, `local`,
+    `repeat with`, a handler's parameters) is refused as `script_construct_refused` before it runs.
+    A record label is not a name: Finder's `set {name:n, file type:t} to …` passes. The send procedure
     still refuses any event addressed to another app, whatever the text compiled to.
 35. **A timeout left the helper "ended without a reply".** The helper's timeout timer and the
     script's own end could reply at the same moment; the loser called `exit` while the winner was

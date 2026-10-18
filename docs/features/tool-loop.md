@@ -482,8 +482,9 @@ e. **A capture racing a sheet or panel failed** (3a7c8361: Notes Edit > Attach F
    to 8 attempts, each after 0.4 s of quiet (up to 3 s) and at least 0.5 s, started within 5 s of
    the read, instead of 3 attempts after 0.25 s of quiet (up to 1 s): a sheet's rows can change
    without any notification (found by the coherence suite's sheet), so quiet alone is not proof.
-   A stable sheet and other churn (a title, recycled rows elsewhere) keep the short form, and a
-   read that does not change never retries, so the speed gate's captures are untouched. A UI that
+   A stable sheet and other churn (a title, recycled rows elsewhere) keep the short form. The
+   comparison runs only for a read that differs and only when a sheet is in it, so a read that
+   does not change pays nothing for it (about 8-27 ms otherwise; review of 56dc0c8). A UI that
    never settles still refuses, after about 5.5 s at most while a sheet keeps changing.
 f. **Qt dialogs could not be captured or clicked** (Anaconda 0/4: a08d4ef6, c377a2d0, d2b53cf2).
    From the transcripts: Escape in the background did close the sign-in dialog in two episodes

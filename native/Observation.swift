@@ -127,6 +127,8 @@ extension Worker {
         return ids(before) != ids(after) || sheetChanging(before, after)
     }
     static func sheetChanging(_ before: [String: Any], _ after: [String: Any]) -> Bool {
+        let hasSheet = { (state: [String: Any]) in (state["elements"] as? [[String: Any]] ?? []).contains { ($0["role"] as? String) == kAXSheetRole } }
+        guard hasSheet(before) || hasSheet(after) else { return false }
         func rows(_ state: [String: Any]) -> [String: [String: Any]] {
             Dictionary((state["elements"] as? [[String: Any]] ?? []).compactMap { row in (row["elementId"] as? String).map { ($0, row) } }) { first, _ in first }
         }
@@ -270,11 +272,13 @@ extension Worker {
                 let strictNow = changes.generation == 0 && beforeBytes == afterBytes
                 let volatileNow = !strictNow && changes.onlyVolatileValues && (try? layout(before)) == (try? layout(after)) && (try? layout(after)) != nil
                 let attemptTime = Date().timeIntervalSince(attemptStarted)
-                let opening = (changes.windowsChanging || Worker.windowsChanging(before, after)) && Date().timeIntervalSince(started) < 5
+                // Only a read that differs pays for the window and sheet comparison (review of 56dc0c8).
+                let differs = !strictNow && !volatileNow
+                let opening = differs && Date().timeIntervalSince(started) < 5 && (changes.windowsChanging || Worker.windowsChanging(before, after))
                 let quiet = opening ? 0.4 : 0.25
                 let wait = opening ? 0.5 : quiet
                 let room = deadline.timeIntervalSinceNow - 1.5 * attemptTime - 0.3
-                if !strictNow, !volatileNow, token == inputRead.token, attempts < (opening ? 8 : 3), room >= wait {
+                if differs, token == inputRead.token, attempts < (opening ? 8 : 3), room >= wait {
                     changes.waitForQuiet(quiet, atMost: min(opening ? 3 : 1, room), atLeast: opening ? 0.5 : 0)
                     changes.reset()
                     continue

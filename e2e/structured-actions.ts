@@ -1278,6 +1278,15 @@ try {
           "tell application process\nget name\nend tell",
           "script_target_refused",
         ],
+        // `of` after the class word on its own: a pipe-quoted name the declaration check skips.
+        [
+          'set |process| to "Finder"\nget name of (application process of me)',
+          "script_target_refused",
+        ],
+        [
+          'copy {"Finder"} to {process}\nget name of (application process of me)',
+          "script_construct_refused",
+        ],
       ];
       const namedCodes: unknown[] = [];
       for (const [script, code] of named) {
@@ -1294,6 +1303,17 @@ try {
         );
       }
       records.classWordNames = namedCodes;
+      // A record label is not a declaration: Finder's `set {name:n, file type:t} to …` idiom.
+      const record = await b.call("macos_script", {
+        app: scripted.id,
+        script:
+          'set {name:n, file type:t} to {name:"a", file type:"b"}\nreturn n',
+      });
+      check(
+        "a record label such as file type: is not refused as a declaration",
+        record.error?.code !== "script_construct_refused",
+        record.ok ? record.data.result : record.error,
+      );
       const other = await b.call("macos_script", {
         app: scripted.id,
         script: 'tell application "Finder" to get name',

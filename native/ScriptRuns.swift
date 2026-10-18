@@ -61,7 +61,8 @@ enum ScriptCheck {
     /// "Finder"). Refused outright, so the class-word skip cannot be reached through a name.
     static let classWordVariables: [String] = [
         "\\bset\\s+(my\\s+)?(file|files|process|processes)\\s+to\\b",
-        "\\bset\\s*\\{[^}]*\\b(file|files|process|processes)\\b[^}]*\\}\\s*to\\b",
+        "\\bset\\s*\\{(?:[^{}]*,)?\\s*(file|files|process|processes)\\s*[,}]",
+        "\\bcopy\\b[^\\n]*\\bto\\s*\\{(?:[^{}]*,)?\\s*(file|files|process|processes)\\s*[,}]",
         "(?m)\\bcopy\\b[^\\n]*\\bto\\s+(my\\s+)?(file|files|process|processes)\\s*$",
         "\\bproperty\\s+(file|files|process|processes)\\s*:",
         "(?m)^\\s*(global|local)\\b[^\\n]*\\b(file|files|process|processes)\\b",
