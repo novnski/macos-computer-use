@@ -388,14 +388,15 @@ ab. **A file chooser in System Settings was refused as a permission decision** (
    A sheet attached to a chooser (its AX parent), or drawn inside a chooser's frame, is part of
    the chooser too only when it has the Go to Folder sheet's shape, an allow-list (review of
    1eea602: a wording deny-list let a restart notice, a password prompt, other languages and
-   image-only prompts through): exactly one text input and no secure one, the whole sheet read
-   (a summary cut by its budget fails), every view of another process the open and save panel
-   service's, and then either macOS 27's shape (a field and the list of folders, with no button
-   of any kind, untitled and pop-up buttons counted; measured) or an older sheet's Go and Cancel
-   (a default and a cancel button among at most three) only when the panel service draws it,
-   since a code entry of the app's own with OK and Cancel has that shape too (review of
-   fc721cf). Permission wording still vetoes it (review of d59fbd7); everything else stays
-   protected. The
+   image-only prompts through): exactly one text input and no secure one, and the list of
+   folders; the whole sheet read (a summary cut by its budget fails); every view of another
+   process the open and save panel service's; and either no button of any kind (untitled and
+   pop-up buttons counted) or a default and a cancel button among at most three. In the real
+   System Settings, whose chooser is the panel service's, a sheet with buttons must also be drawn
+   by it, since a code entry of its own with OK and Cancel has that shape (review of fc721cf);
+   only the test's stand-in bundles (an in-process NSOpenPanel) are exempt from that rule, and
+   their code entry has no list of folders. Permission wording still vetoes it (review of
+   d59fbd7); everything else stays protected. The
    chooser itself is identified by its panel-service content, not geometry, and the test runs on
    all of the app's sheets first, because the Go to Folder sheet can be listed before the
    chooser. System Settings sheets above another app get

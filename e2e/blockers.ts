@@ -92,6 +92,7 @@ type Element = {
   elementId: string;
   role: string;
   title: string;
+  description?: string;
   parent?: string;
   bounds?: { x: number; y: number; width: number; height: number };
 };
@@ -953,19 +954,37 @@ nodeRepl.write(JSON.stringify({ kinds: found.map((item) => item.kind), error }))
       "Go to Folder sheet listed",
       5000,
     );
-    // The sheet's shape, which the allow-list matches (native/Blockers.swift, blockerGoToFolder).
-    const tree = (await observe()).elements;
-    const sheetRows = tree.filter((item) => item.role === "AXSheet");
-    const goToSheet = sheetRows.at(-1);
-    const inside = (row: (typeof tree)[number]) => {
+    // The sheet's shape, which the allow-list matches (native/Blockers.swift, blockerGoToFolder):
+    // the AX sheet with the Go to Folder blocker's frame, its rows to depth 4.
+    const observed = await observe();
+    const tree = observed.elements;
+    const goToBlocker = sheets(nested).find(
+      (item) => item.message === "Go to Folder",
+    );
+    const goToSheet = tree.find(
+      (item) =>
+        item.role === "AXSheet" &&
+        item.bounds !== undefined &&
+        goToBlocker?.bounds !== undefined &&
+        Math.abs(item.bounds.width - goToBlocker.bounds.width) < 2 &&
+        Math.abs(item.bounds.height - goToBlocker.bounds.height) < 2,
+    );
+    const depthIn = (row: (typeof tree)[number]) => {
+      let depth = 0;
       for (
         let parent = row.parent;
         parent;
         parent = tree.find((item) => item.elementId === parent)?.parent
-      )
-        if (parent === goToSheet?.elementId) return true;
-      return false;
+      ) {
+        depth++;
+        if (parent === goToSheet?.elementId) return depth;
+      }
+      return 0;
     };
+    const shapeRows = tree.filter((row) => {
+      const depth = depthIn(row);
+      return depth > 0 && depth <= 4;
+    });
     check(
       "Settings-like chooser: its Go to Folder sheet is part of the chooser",
       sheets(nested).every(
@@ -973,10 +992,23 @@ nodeRepl.write(JSON.stringify({ kinds: found.map((item) => item.kind), error }))
       ),
       {
         sheets: sheets(nested),
-        shape: tree
-          .filter(inside)
-          .map((row) => `${row.role}${row.title ? ` "${row.title}"` : ""}`)
-          .slice(0, 40),
+        observed: {
+          rows: tree.length,
+          truncated: (observed as { truncated?: boolean }).truncated,
+          sheets: tree
+            .filter((item) => item.role === "AXSheet")
+            .map((item) => ({
+              id: item.elementId,
+              title: item.title,
+              bounds: item.bounds,
+            })),
+        },
+        shape: shapeRows
+          .map(
+            (row) =>
+              `${"  ".repeat(depthIn(row) - 1)}${row.role}${row.title ? ` "${row.title}"` : ""}${row.description ? ` (${row.description})` : ""}`,
+          )
+          .slice(0, 60),
       },
     );
     const typed = await call(

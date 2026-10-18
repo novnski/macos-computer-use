@@ -136,23 +136,24 @@ fileprivate func blockerPartOfFileChooser(_ sheet: AXUIElement, parent: AXUIElem
 }
 /// The Go to Folder sheet, by shape: an allow-list, because a wording deny-list let a restart
 /// notice, a password prompt, other languages and image-only prompts through (review of 1eea602).
-/// Exactly one text input and no secure one; the whole sheet read (a cut summary fails); every view
-/// of another process the open and save panel service's (a remote view of LocalAuthentication
-/// fails, also after one of the panel's). Then either macOS 27's shape, a field and the list of
-/// folders with no button of any kind (untitled and pop-up buttons count), or an older sheet's Go
-/// and Cancel (a default and a cancel button among at most three) only when the panel service
-/// draws it, since a sheet of the app's own (a code entry with OK and Cancel) has that shape too
-/// (review of fc721cf). Permission wording still vetoes it.
+/// Exactly one text input and no secure one, and the list of folders; the whole sheet read (a cut
+/// summary fails); every view of another process the open and save panel service's (a remote view
+/// of LocalAuthentication fails, also after one of the panel's). Then either no button of any kind
+/// (untitled and pop-up buttons count), or a default and a cancel button among at most three. In
+/// the real System Settings the chooser is the panel service's, so a sheet with buttons must be
+/// drawn by it: a code entry of Settings' own with OK and Cancel has that shape too (review of
+/// fc721cf). Only the test's stand-in bundles (MACOS_COMPUTER_USE_EXTRA_SETTINGS_BUNDLE_IDS, an
+/// in-process NSOpenPanel) are exempt from that one rule; their code entry has no list of folders.
+/// Permission wording still vetoes it.
 fileprivate func blockerGoToFolder(_ sheet: AXUIElement, pid: pid_t) -> Bool {
     let title = blockerText(sheet, kAXTitleAttribute)
     let summary = BlockerSummary(sheet, pid: pid, title: title, deadline: Date().addingTimeInterval(0.5))
-    guard !summary.truncated, !summary.secure, summary.textInputs == 1 else { return false }
+    guard !summary.truncated, !summary.secure, summary.textInputs == 1, summary.contentViews >= 1 else { return false }
     let panelService = { (remote: pid_t) in ProtectedSystemUI.identity(remote).bundleId.hasPrefix("com.apple.appkit.xpc.openAndSavePanelService") }
     guard summary.remotePids.allSatisfy(panelService) else { return false }
-    if summary.buttonCount == 0 {
-        guard summary.contentViews >= 1 else { return false }
-    } else {
-        guard !summary.remotePids.isEmpty, summary.buttonCount <= 3,
+    if summary.buttonCount > 0 {
+        if ProtectedSystemUI.identity(pid).bundleId == ProtectedSystemUI.systemSettings { guard !summary.remotePids.isEmpty else { return false } }
+        guard summary.buttonCount <= 3,
               let defaultButton = blockerElement(blockerRead(sheet, kAXDefaultButtonAttribute)),
               let cancelButton = blockerElement(blockerRead(sheet, kAXCancelButtonAttribute)),
               !CFEqual(defaultButton, cancelButton) else { return false }
@@ -337,6 +338,12 @@ extension Worker {
             }
             if close != nil { info["closeButton"] = true }
             if let remote = remote { info["remoteService"] = ["pid": Int(remote.pid), "bundleId": remote.bundleId] }
+            // The counts the file-chooser allow-list reads, for the bundles a test makes count as
+            // System Settings (MACOS_COMPUTER_USE_EXTRA_SETTINGS_BUNDLE_IDS) only.
+            if sheet, ProtectedSystemUI.extraSettings.contains(identity.bundleId) {
+                info["chooserShape"] = ["textInputs": summary.textInputs, "contentViews": summary.contentViews, "buttons": summary.buttonCount,
+                                        "remoteProcesses": summary.remotePids.count, "truncated": summary.truncated, "secure": summary.secure]
+            }
             result.append(ModalBlocker(info: info, element: element, parent: parent, frame: frame, parentFrame: parentFrame, scope: scope, isProtected: isProtected,
                                        buttons: summary.buttons, closeButton: close))
         }
