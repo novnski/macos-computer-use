@@ -881,14 +881,41 @@ waits 66 s, marks 60 s, ax-actions 55 s, lease-video 51 s and browser-features 4
 
 | Suite | Change | Before (s) | After (s) |
 | --- | --- | --- | --- |
-| native-actions | fixture commands await the fixture's acknowledgement (36 calls, 350 ms each before); a killed worker is followed by its exit and a new pid (2 × 4.2 s before); page script results are awaited; the drag path tolerates one coalesced sample (failed in the VM) | 178 | pending |
-| native-daemon | skips the blocks the stdio run covers: foreground activation, the full-screen Space and the forced-inversion scroll (which starts its own stdio server); the tool round trips, images and refusals still go over the socket | 38 | pending |
-| native | the full-screen Space waits follow the fixture window's on-screen state (3 s and 2 s before) | 43 | pending |
-| batch | the cancellation cases interrupt a 1.5 s wait step and wait only past its end (2 × 4.5 s before) | 106 | pending |
-| agent-desk | the causal-window waits read the focus guard's status (2 × 3.5 s before); "no user window moved" compares origins | 14 | pending |
-| lease-video | one 3 s recording per engine (2 × 5 s before), upper bound the measured wall time | 51 | pending |
-| ocr | the model warm-up retry polls every second (5 s before) | 12 | pending |
-| setup-ui-preview | compiles again (stubs for `ScreenAccessRestart`, `AutomationPrompt`, `ProtectedSystemUI`, `BlockerSummary`) | 2 (failed) | pending |
+| native-actions | fixture commands await the fixture's acknowledgement (36 calls, 350 ms each before); a killed worker is followed by its exit and a new pid (2 × 4.2 s before); page script results are awaited; the drag path tolerates one coalesced sample (failed in the VM) | 178 (failed) | 157 |
+| native-daemon | skips the blocks the stdio run covers: foreground activation, the full-screen Space and the forced-inversion scroll (which starts its own stdio server); the tool round trips, images and refusals still go over the socket | 38 | 14 |
+| native | the full-screen Space waits follow the fixture window's on-screen state (3 s and 2 s before) | 43 | 34 |
+| batch | the cancellation cases interrupt a 1.5 s wait step and wait only past its end (2 × 4.5 s before) | 106 | 93 |
+| agent-desk | the causal-window waits read the focus guard's status (2 × 3.5 s before); "no user window moved" compares origins | 14 (failed once) | 16 |
+| lease-video | one 3 s recording per engine (2 × 5 s before), upper bound the measured wall time | 51 (failed once) | 51 |
+| ocr | the model warm-up retry polls every second (5 s before) | 12 | 15 |
+| setup-ui-preview | compiles again (stubs for `ScreenAccessRestart`, `AutomationPrompt`, `ProtectedSystemUI`, `BlockerSummary`) | 2 (did not compile) | 78 (73 checks pass) |
+
+Second pass:
+
+| Suite | Change | Before (s) | After (s) |
+| --- | --- | --- | --- |
+| chromium-input | of the explicit-route rows only the button click runs by default (it keeps the "no test app came to the front" check for every route an agent can name with `pointerRoute`); the other actions measure delivery, which nothing asserts, and run with `MACOS_COMPUTER_USE_E2E_ROUTE_MATRIX=1` (91 of 150 rows skipped, 52 pass) | 143 | 67 |
+| waits | the cancellation cases wait until the worker lists the wait (five 0.7-0.8 s pauses before) | 66 | 62 |
+| browser-features | the duration-cap trace waits for its own status; the perf page appends "Perf work done" after its layout shift and slow request, and the trace waits for it (the Busy button alone came too early and lost the layout shift in the VM) | 49 (failed) | 47 |
+| marks | the occluded Electron window waits for the page's visibilityState | 60 (failed) | 31 (fails as before: "at least 90 % of drawn controls marked exactly once", a VM rendering result unrelated to timing) |
+
+Without setup-ui-preview (which did not compile before and now runs its 73 checks in 78 s), the
+touched suites went from 760 s to 587 s (-23 %), and the matrix from 1512 s to about 1415 s
+(-6 %, with setup-ui-preview's 78 s now counted). Every touched suite passes except marks, which
+fails its marks-quality check as on main.
+
+What a 40 % cut still needs, by size (not done in this pass):
+
+- **native-actions (157 s):** the substitution matrix types 30 times (5 fields × 3 routes × 2) and
+  waits 0.7 s each for asynchronous substitutions; the readback could wait on the fixture's text
+  settling instead.
+- **Fixture compiles:** 32 suites compile about 55 Swift fixtures and helpers on every run (0.5-0.9 s
+  each on the host, more in the VM); a cache keyed by source and flags outside the synced
+  checkout (the guest's `~/Library/Caches`) would save about a minute.
+- **gateway (70 s), ax-actions (55 s), activity (43 s), workflows (42 s), perception (39 s),
+  blockers (37 s):** not profiled yet; their result files record no per-case times. Per-case
+  timings in every suite's result would show where they go.
+- **lifecycle (41 s):** 31 s is the installed worker's 30 s cursor idle limit, a real timer.
 
 Flaky in the VM, made deterministic:
 
