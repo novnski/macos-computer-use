@@ -701,6 +701,48 @@ try {
     await until(state, (s) => s.field === "fresh", "typed");
     return data;
   });
+  // A tab in a one-line field is the Tab key, as on a keyboard (docs/features/native-actions.md,
+  // section 8): a spreadsheet cell or a form moves on; inserted as text it stayed in one field.
+  await check(
+    "a tab typed into a one-line field moves on to the next field",
+    async () => {
+      await fixtureCommand("clear");
+      await fixtureCommand("tab-to prefilled");
+      await fixtureCommand("focus field");
+      const o = await observe();
+      const data = await ok("macos_type_text", {
+        observationId: o.observationId,
+        text: "ab\tcd",
+      });
+      // Tab selects the next field's text, so "cd" replaces it.
+      const s = await until(
+        state,
+        (value) => value.prefilled === "cd",
+        "typed into the next field",
+      );
+      assert.equal(s.field, "ab");
+      return { data, field: s.field, prefilled: s.prefilled };
+    },
+  );
+  await check("text never follows a Tab into a secure field", async () => {
+    await fixtureCommand("clear");
+    await fixtureCommand("tab-to secure");
+    await fixtureCommand("focus field");
+    const o = await observe();
+    const error = await refused(
+      "macos_type_text",
+      { observationId: o.observationId, text: "ab\tsecret" },
+      "secure_field",
+    );
+    const s = await until(
+      state,
+      (value) => value.field === "ab",
+      "the text before the Tab",
+    );
+    assert.equal(s.secureUnchanged, true);
+    await fixtureCommand("tab-to none");
+    return { error, field: s.field };
+  });
   await check(
     "replace returns at most 500 characters of long content",
     async () => {

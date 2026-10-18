@@ -198,6 +198,16 @@ scale/zoom, batching and whole-display capture are other pages.
 8. Regression: the fixture's insertion stall, with the default `type_text` and no options,
    must leave the text exactly once, both for a stall longer than two messaging timeouts and
    for a stall after a context menu call.
+9. (Follow-up, written before implementation) A tab or line break typed into a one-line field
+   (`AXTextField`, `AXComboBox`, `AXSearchField`) must be the Tab or Return key, as on a
+   keyboard. Inserted as text, LibreOffice Calc kept `Total\t=SUM(B2:B11)\t…` in one cell,
+   where a person's Tab moves to the next cell and Return to the next row (OSWorld 0a2e43bf).
+   The text between them goes as key events, in order behind the keys, so it lands where the
+   key moved focus; Accessibility insertion would go to the element read before the key. Text
+   areas keep their rule (line breaks are Return, a tab stays text). After each key, focus is
+   read again (it moves asynchronously, up to 0.3 s): text never follows a Tab into a secure
+   field; the call fails with `secure_field` and says how much was typed. `textRoute`
+   `accessibility` and `value` still insert the text as it is.
 
 ### 9. Context menus and the user's own input (follow-up, written before implementation)
 

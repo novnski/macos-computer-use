@@ -314,6 +314,9 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
                 web.evaluateJavaScript("document.getElementById('\(argument == "web-ta" ? "ta" : "ce")').focus()")
             default: break
             }
+        case "tab-to":
+            // tab-to <prefilled|secure|none>: where Tab from the text field goes.
+            field.nextKeyView = argument == "prefilled" ? prefilled : argument == "secure" ? secureField : nil
         case "clear":
             followView.string = ""; explicitView.string = ""; field.stringValue = ""; prefilled.stringValue = "Keep this text"
             web.evaluateJavaScript("document.getElementById('ta').value=''; document.getElementById('ce').innerText=''")

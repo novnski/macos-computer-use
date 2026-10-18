@@ -180,6 +180,7 @@ extension Worker {
         switch route {
         case "keys":
             if typesLines(text, into: element, pid: state.pid) { try typeLines(text, pid: state.pid); used = "keys_lines" }
+            else if typesFields(text, into: element) { try typeFields(text, from: element, pid: state.pid); used = "keys_fields" }
             else { try sendText(text, pid: state.pid); used = "keys" }
         case "value":
             guard try setValueAtSelection(text, element) else {
@@ -202,6 +203,7 @@ extension Worker {
             // Line breaks into an AppKit text area: typed lines and Return (typesLines), unless
             // substitutions must not apply.
             if !protect, typesLines(text, into: element, pid: state.pid) { try typeLines(text, pid: state.pid); used = "keys_lines" }
+            else if !protect, mode == "insert", typesFields(text, into: element) { try typeFields(text, from: element, pid: state.pid); used = "keys_fields" }
             else if !foreground || protect || mode == "replace", try confirmedInsert(text, element, typing: &typing) { used = "accessibility" }
             else { try sendText(text, pid: state.pid); used = "keys" }
         }
@@ -215,7 +217,7 @@ extension Worker {
             }
             // Keys are handled asynchronously and substitutions land while the app processes them:
             // wait until the field stops changing (300 ms after keys, 100 ms after AX; at most 3 s).
-            let typed = used == "keys" || used == "keys_lines"
+            let typed = used.hasPrefix("keys")
             try hold(typed ? 300 : 80)
             let quiet: TimeInterval = typed ? 0.3 : 0.1
             var last = stringValue(element)

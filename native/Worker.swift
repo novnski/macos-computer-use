@@ -386,6 +386,12 @@ final class Worker {
         var seen = Set<CFHashCode>()
         var truncated = false
         var timedOut = false
+        // A wide container (a spreadsheet's hundreds of visible cells) is read up to its first
+        // `wideChildren` children; the rest wait until the remaining tree is read, so the
+        // window's other controls (a status bar, the toolbars) fit in the limit. Rows go back
+        // into tree order below. Narrower trees read exactly as before (OSWorld 1334ca3e).
+        let wideChildren = 150
+        var deferred: [(children: ArraySlice<AXUIElement>, depth: Int, parent: String)] = []
         let traversalDeadline = min(deadline ?? Date().addingTimeInterval(15), Date().addingTimeInterval(15))
         func visit(_ element: AXUIElement, _ depth: Int, _ parent: String?, children override: [AXUIElement]? = nil) {
             guard Date() < traversalDeadline else { truncated = true; timedOut = true; return }
@@ -425,9 +431,35 @@ final class Worker {
             }
             rows.append(row)
             guard !isSecure else { return }
-            for child in override ?? attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] { visit(child, depth + 1, key) }
+            let children = override ?? attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
+            if override == nil, children.count > wideChildren {
+                deferred.append((children[wideChildren...], depth + 1, key))
+            }
+            for child in override == nil ? Array(children.prefix(wideChildren)) : children { visit(child, depth + 1, key) }
         }
         visit(root, 0, nil, children: rootChildren)
+        let widened = !deferred.isEmpty
+        while !deferred.isEmpty, rows.count < limit, Date() < traversalDeadline {
+            let rest = deferred.removeFirst()
+            for child in rest.children { visit(child, rest.depth, rest.parent) }
+        }
+        if !deferred.isEmpty { truncated = true }
+        if widened {
+            // Tree order: each row after its parent and its parent's earlier children.
+            var children: [String: [[String: Any]]] = [:]
+            var tops: [[String: Any]] = []
+            for row in rows {
+                if let parent = row["parent"] as? String { children[parent, default: []].append(row) } else { tops.append(row) }
+            }
+            var ordered: [[String: Any]] = []
+            ordered.reserveCapacity(rows.count)
+            func emit(_ row: [String: Any]) {
+                ordered.append(row)
+                for child in children[row["elementId"] as? String ?? ""] ?? [] { emit(child) }
+            }
+            tops.forEach(emit)
+            if ordered.count == rows.count { rows = ordered }
+        }
         let observedWindows = windowInfo(app.processIdentifier)
         captures.onUserStop = { [weak self] in self?.feedback.captureStoppedByUser() }
         if captureIndicator, CGPreflightScreenCaptureAccess(), CapturePrivacy.exclusion(.of(app)) == nil, let windowId = observedWindows.first?["windowId"] as? Int { try? captures.ensure(windowId) }
@@ -661,6 +693,7 @@ final class Worker {
         guard let element = focusedElement(pid) else { try refuse("no_text_focus", "Nothing in the app has keyboard focus, so typing would only play the alert sound. Nothing was typed; click or focus a text field first.") }
         guard !secure(element) else { try fail("secure_field", "Text input into secure fields is not supported") }
         if typesLines(text, into: element, pid: pid) { try typeLines(text, pid: pid); return }
+        if typesFields(text, into: element) { try typeFields(text, from: element, pid: pid); return }
         if !foreground, try insertText(text, into: element) { return }
         try sendText(text, pid: pid)
     }
@@ -678,6 +711,38 @@ final class Worker {
             if index > 0 { try checkAction(); try sendKey(["return"], pid) }
             if !line.isEmpty { try sendText(line, pid: pid) }
         }
+    }
+    /// A tab or line break typed into a one-line field is the Tab or Return key, as on a keyboard:
+    /// a spreadsheet cell moves on to the next cell or row, a form to its next field. Inserted as
+    /// text, LibreOffice Calc kept "Total\t=SUM(…)\t…" in one cell (OSWorld 0a2e43bf;
+    /// docs/features/native-actions.md, section 8).
+    func typesFields(_ text: String, into element: AXUIElement) -> Bool {
+        text.contains(where: { $0 == "\t" || $0 == "\n" || $0 == "\r" })
+            && [kAXTextFieldRole, kAXComboBoxRole, "AXSearchField"].contains(textAttribute(element, kAXRoleAttribute))
+    }
+    func typeFields(_ text: String, from element: AXUIElement, pid: pid_t) throws {
+        let normalized = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        var focused: AXUIElement? = element
+        var run = "", typed = 0
+        for character in normalized {
+            guard character == "\t" || character == "\n" else { run.append(character); continue }
+            if !run.isEmpty { try sendText(run, pid: pid); typed += run.count; run = "" }
+            try checkAction()
+            try sendKey([character == "\t" ? "tab" : "return"], pid)
+            typed += 1
+            // The key moves focus asynchronously. Text never follows it into a secure field.
+            let deadline = Date().addingTimeInterval(0.3)
+            var now = focusedElement(pid)
+            while let before = focused, let current = now, CFEqual(before, current), Date() < deadline {
+                try hold(15)
+                now = focusedElement(pid)
+            }
+            focused = now
+            if let current = now, secure(current) {
+                throw Failure(code: "secure_field", message: "\(character == "\t" ? "Tab" : "Return") moved keyboard focus to a secure field, so the rest of the text was not typed (\(typed) of \(normalized.count) characters were). Text input into secure fields is not supported; observe before deciding what to do.", details: ["typedCharacters": typed, "totalCharacters": normalized.count])
+            }
+        }
+        if !run.isEmpty { try sendText(run, pid: pid) }
     }
     // findMenuItem/menuShortcut live in AXActions.swift.
     func sendText(_ text: String, pid: pid_t) throws {
