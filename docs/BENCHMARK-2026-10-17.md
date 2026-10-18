@@ -576,9 +576,31 @@ checks are in docs/features/tool-loop.md, section 12, unless noted.
     and their golden copies.
 79. **`macos_activate_app` only half-activates** (product, smoke-1, 1d90419a; likely 4fb31f99 and
     8887a199). It answers `status: "frontmost"`, and `lsappinfo` and NSWorkspace agree, but System
-    Events' frontmost process (what graders and the keyboard use) stays the previous app;
-    `open -a` moves all three. Sent to the fixer: confirm against the system-wide focused
-    application, activate through NSWorkspace.openApplication(activates: true) first.
+    Events' frontmost process (what graders read) stays the previous app. Open, parked
+    (claude/activation-front; docs/features/tool-loop.md, 12c). What the OSWorld lab (macOS
+    15.6.1) showed:
+    - Trigger: the front app quits (the task setup kills it) or the session has just logged in.
+      GetFrontProcess, CPSGetFrontProcess, `_SLPSGetFrontProcess` and NSWorkspace then name
+      loginwindow (pid 155) on an unlocked screen, and System Events has no frontmost process
+      (-1719). An activation the worker makes from there leaves System Events on Finder, and later
+      worker activations stay stuck. From a state where an app is really active (`open -a
+      Finder` over SSH first, or an app already running in the background), `activate` and a
+      spawned `open -a` both move System Events.
+    - Reads correct in the stuck state: NSWorkspace, `lsappinfo front`, the Process Manager and
+      SkyLight front process, the system-wide focused application, the frontmost on-screen
+      window, the activated app's own AXFrontmost (NSApp.isActive), and the keyboard: ⌘W sent as
+      session-tap key events closed System Information's window while System Events said Finder.
+      Users are not affected; graders that read System Events are.
+    - Not moved by: `activate`, setting AXFrontmost, `_SLPSSetFrontProcessWithOptions` with the
+      app's window, NSWorkspace.openApplication, `/usr/bin/open -a` spawned by the worker, one
+      real HID click on the app's title bar, restarting System Events, and System Events' own
+      `set frontmost of process … to true`. Activating Finder through the worker first did not
+      clear it; `open -a Finder` over SSH cleared it once (E11) but not in two later tries by the
+      orchestrator, nor did `tell application "Finder" to activate`.
+    - Fixed alongside: confirmation by the app's own AXFrontmost (window server, then focused app
+      as fallbacks), the AX global-timeout leak (system-wide element, since 32a30a6), LaunchServices'
+      open last (no reopen event for windowless apps), and loginwindow, the screen saver and
+      security UI are never brought forward (the lab locked during the experiments).
 80. **Item 53 is still open** (product, 92ee67c9): typing into the Login Items "+" file chooser is
     refused as `security_dialog_protected`. Sent to the fixer.
 81. **Automator 0/3 and Anaconda 0/2 in smoke-1** (product and model): tool friction in the

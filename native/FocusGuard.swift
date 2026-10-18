@@ -14,11 +14,31 @@ enum FrontProcess {
               let front = dlsym(handle, "_SLPSSetFrontProcessWithOptions") else { return nil }
         return (unsafeBitCast(lookup, to: ProcessFor.self), unsafeBitCast(front, to: SetFront.self))
     }()
-    static func activate(_ pid: pid_t) -> Bool {
+    /// `window` names the window to bring forward with the process (0: the process alone).
+    static func activate(_ pid: pid_t, window: UInt32 = 0) -> Bool {
         guard let (lookup, front) = functions else { return false }
         var psn = ProcessSerialNumber()
         guard lookup(pid, &psn) == noErr else { return false }
-        return front(&psn, 0, 0x200) == 0
+        return front(&psn, window, 0x200) == 0
+    }
+    typealias GetFront = @convention(c) (UnsafeMutablePointer<ProcessSerialNumber>) -> Int32
+    typealias PidFor = @convention(c) (UnsafePointer<ProcessSerialNumber>, UnsafeMutablePointer<pid_t>) -> OSStatus
+    /// Provenance: _SLPSGetFrontProcess is SkyLight's front-process read (yabai uses it);
+    /// GetProcessPID is the deprecated Process Manager call. Absent, callers fall back.
+    static let frontFunctions: (GetFront, PidFor)? = {
+        guard let handle = dlopen(nil, RTLD_LAZY), let front = dlsym(handle, "_SLPSGetFrontProcess"),
+              let pid = dlsym(handle, "GetProcessPID") else { return nil }
+        return (unsafeBitCast(front, to: GetFront.self), unsafeBitCast(pid, to: PidFor.self))
+    }()
+    /// The window server's front process: the app System Events reports frontmost and the keyboard
+    /// follows (docs/features/tool-loop.md, section 12c).
+    static func frontPid() -> pid_t? {
+        guard let (front, pidFor) = frontFunctions else { return nil }
+        var psn = ProcessSerialNumber()
+        guard front(&psn) == 0 else { return nil }
+        var pid: pid_t = 0
+        guard pidFor(&psn, &pid) == noErr, pid > 0 else { return nil }
+        return pid
     }
 }
 
@@ -132,7 +152,8 @@ final class FocusGuard {
     }
     /// The agent asked for this app in front (macos_activate_app or a foreground lease).
     func allowActivation(_ pid: pid_t, seconds: TimeInterval = FocusGuard.allowSeconds) {
-        allowed[pid] = Date().addingTimeInterval(seconds)
+        // Extends, never shortens: a lease allows 10 s, and its activation routes ask for 3 s each.
+        allowed[pid] = max(allowed[pid] ?? .distantPast, Date().addingTimeInterval(seconds))
     }
     /// A confirmed macos_activate_app: the agent chose this app for the front
     /// (docs/features/focus-guard.md, item 15). Called only once the app stayed in front, so an
@@ -293,6 +314,11 @@ final class FocusGuard {
         guard let previous = raiseOnly ?? lastFront, !previous.isTerminated, previous.processIdentifier != trigger else {
             emit(type, target, ["restored": false, "reason": "no_previous_app", "pid": trigger.map { Int($0) } ?? NSNull()]); return
         }
+        // The login window (in front while the screen is locked), the screen saver and security UI
+        // are never brought back: the window server route would show the lock screen.
+        if FrontApp.neverBring(previous) {
+            emit(type, target, ["restored": false, "reason": "previous_is_system_ui", "pid": trigger.map { Int($0) } ?? NSNull()]); return
+        }
         if let trigger = trigger {
             let recent = (reverts[trigger] ?? []).filter { Date().timeIntervalSince($0) < Self.loopSeconds }
             guard recent.count < Self.loopLimit else {
@@ -313,7 +339,8 @@ final class FocusGuard {
         if let window = window, raiseOnly != nil || !onScreen(window) { _ = AXUIElementPerformAction(window, kAXRaiseAction as CFString) }
         // Asynchronous follow-up through common-mode timers: never spin inside a notification.
         func verify(_ attempt: Int) {
-            let front = NSWorkspace.shared.frontmostApplication?.processIdentifier == previous.processIdentifier
+            // In front for keyboard input too, not only in NSWorkspace (FrontApp.swift).
+            let front = FrontApp.isFront(previous.processIdentifier)
             if !front, attempt < 2 {
                 if attempt == 0 {
                     method = "accessibility_frontmost"

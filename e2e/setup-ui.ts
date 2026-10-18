@@ -21,6 +21,7 @@ import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { foregroundSkipReason, foregroundTests } from "./focus-guard.js";
+import { previewSwiftcArgs } from "./setup-preview-sources";
 import { signForTests } from "./sign.js";
 import { socketPath } from "./socket-dir.js";
 
@@ -77,26 +78,7 @@ async function preview() {
   await run([
     "xcrun",
     "swiftc",
-    "-target",
-    target,
-    "-swift-version",
-    "5",
-    "-parse-as-library",
-    "-framework",
-    "AppKit",
-    "-framework",
-    "ApplicationServices",
-    "native/Permissions.swift",
-    "native/Browsers.swift",
-    "native/Feedback.swift",
-    "native/Capture.swift",
-    "native/PrivacyStatus.swift",
-    "native/ForegroundPolicy.swift",
-    "native/SetupScenes.swift",
-    "native/InterfaceKit.swift",
-    "native/InterfaceArt.swift",
-    "native/MenuBarArt.swift",
-    "e2e/SetupPreview.swift",
+    ...previewSwiftcArgs,
     "-o",
     `${bundle}/MacOS/setup-preview`,
   ]);

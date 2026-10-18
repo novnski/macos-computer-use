@@ -2251,6 +2251,17 @@ try {
         (value) => events(value, "window_hidden", before).length > 0,
         "window hidden for good",
       );
+      // The fixture records the event when it orders the window out; the window server follows
+      // asynchronously, and a capture in between still saw the window (gate of eadeafa).
+      await eventually(
+        async () =>
+          (await call("macos_observe", { app: app(), limit: 5 })).data,
+        (value) =>
+          !((value?.windows ?? []) as { onScreen?: boolean }[]).some(
+            (window) => window.onScreen,
+          ),
+        "the window is off screen for the worker",
+      );
       const started = Date.now();
       const gone = await call("macos_observe", {
         app: app(),

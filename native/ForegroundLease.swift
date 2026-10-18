@@ -110,9 +110,9 @@ enum ForegroundLease {
             RunLoop.current.run(until: Date().addingTimeInterval(0.01))
         }
     }
-    static func frontmost(_ app: NSRunningApplication) -> Bool {
-        NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier
-    }
+    /// In front for keyboard input too, not only in NSWorkspace (FrontApp.swift): a lease's keys go
+    /// to the app with the keyboard focus.
+    static func frontmost(_ app: NSRunningApplication) -> Bool { FrontApp.isFront(app.processIdentifier) }
 
     static func run(_ worker: Worker, _ input: [String: Any], operation: ([String: Any]) throws -> [String: Any]) throws -> [String: Any] {
         guard let options = try options(input) else { return try operation(input) }
@@ -177,9 +177,10 @@ enum ForegroundLease {
                 // The policy allowed this activation: FocusGuard must not revert it, nor the Space
                 // change it may cause, while the lease runs (bounded).
                 FocusGuard.shared.allowActivation(target.processIdentifier, seconds: 10)
-                _ = target.activate(options: [])
-                guard try wait(2, { try monitor.check(); try worker.feedback.check(); return frontmost(target) }) else {
-                    try fail("lease_activation_failed", "macOS did not bring \(name) to the front within 2 s; nothing was sent.")
+                let brought = try FrontApp.bring(target, routes: FrontApp.routes, budget: 2.5) { try monitor.check(); try worker.feedback.check() }
+                report["activationMethods"] = brought.methods
+                guard brought.confirmed else {
+                    try fail("lease_activation_failed", "macOS did not bring \(name) to the front for keyboard input within 2.5 s (tried \(brought.methods.joined(separator: ", "))); nothing was sent.")
                 }
                 // Let the app become key and validate its menus before the first event.
                 _ = try wait(0.12, { try monitor.check(); return false })
@@ -231,9 +232,7 @@ enum ForegroundLease {
                 result["app"] = "skipped_foreground_changed"
             } else {
                 // Giving the foreground back is not a target self-activation either.
-                FocusGuard.shared.allowActivation(previous.processIdentifier)
-                _ = previous.activate(options: [])
-                appBack = wait(1.5) { frontmost(previous) }
+                appBack = FrontApp.bring(previous, routes: FrontApp.routes, budget: 2) {}.confirmed
                 result["app"] = appBack ? "restored" : "failed"
             }
         } else { result["app"] = "previous_app_gone" }

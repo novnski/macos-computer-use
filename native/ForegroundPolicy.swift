@@ -93,10 +93,9 @@ final class ForegroundPolicy: NSObject, NSMenuDelegate {
     /// and nobody is typing or pointing right now (a returning user who switched apps keeps theirs).
     func restoreActivation(session: String) {
         guard let entry = activations.removeValue(forKey: session), !entry.previous.isTerminated,
-              NSWorkspace.shared.frontmostApplication?.processIdentifier == entry.target.processIdentifier,
+              FrontApp.isFront(entry.target.processIdentifier),
               Self.inputIdle >= 2 else { return }
-        FocusGuard.shared.allowActivation(entry.previous.processIdentifier)
-        _ = entry.previous.activate(options: [])
+        _ = FrontApp.bring(entry.previous, routes: FrontApp.routes, budget: 1.5) {}
     }
     /// Before session-level input to the frontmost app (foreground paste, shortcuts).
     func authorizeForegroundInput(_ operation: String) throws {
