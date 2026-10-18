@@ -405,8 +405,10 @@ T20. **Round 2 report, the rest** (same branch, from eval/rounds/round-2/report.
     `claude/elastic-goodall-b3546c`: `run --suite osworld-port` runs upstream's own setup and
     `DesktopEnv.evaluate` on the host and replays their requests for upstream's guest server
     over the episode's SSH into that server's own code (docs/features/evaluation.md, "OSWorld
-    port"). 220 of 221 tasks run; 21 were checked in guests with no agent (one OS task and 20
-    Chrome tasks), and every setup and grader ran.
+    port"). 220 of 221 tasks run. In guests with no agent, 41 tasks covering Chrome, GIMP,
+    LibreOffice, OS and multi-app combinations ran every setup and grader. Three real episodes
+    (Chrome, OS, Calc) were graded by the upstream grader: 2 passed, and the Calc task hit the
+    step limit.
 56. **An OSWorld-port grader passes with no agent.** `chrome/7b6c7e24` asks to delete Amazon's
     tracking data. Its getter reads Chrome's default profile while the task's Chrome runs with
     `--user-data-dir=~/user-data-dir`, so it never sees the cookies and an untouched guest

@@ -690,22 +690,38 @@ window, Chrome tabs over CDP, browse history; 29 getter types; 69 metric functio
 | --- | --- |
 | `chrome/7b6c7e24` (delete Amazon's tracking data) | Its grader passes with no agent: `get_cookie_data` reads Chrome's default profile (`~/Library/Application Support/Google/Chrome/Default/Cookies`), but the task's Chrome runs with `--user-data-dir=~/user-data-dir`, so the cookies it checks are never seen. The no-agent check scored 1. |
 
-Checked in guests with no agent (`--no-agent done`, OSWorld base from `1372cda`, 2026-10-18):
-21 tasks, chosen so that each covers a different app, getter and setup combination: one OS task
-(`os/4d117223`, `artifacts/no-agent-run-2026-10-17T21-33-54-508Z/`) and 20 Chrome tasks
-(`artifacts/no-agent-sample-2/`: profile files for do-not-track, safe browsing, search engine,
-font size, profile name and auto-delete; bookmarks; history after `update_browse_history`;
-cookies; the accessibility-tree URL; CDP tab, page and HTML getters; desktop shortcuts; an
-infeasible task). Every setup and grader ran with no failed request; each scored 0 except the
-cookie task above. Setup took 11–43 s and grading 9–37 s; a guest request takes 1.5 s (median,
-p90 2.2 s, 109 requests); an episode with no agent takes about 2.3 minutes including the boot.
-Upstream's FAIL rules were checked on the host with a stub guest: an infeasible task scores 1
-after FAIL and 0 after DONE, a feasible one 0 after FAIL.
+Checked in guests with no agent (`--no-agent done`, 2026-10-18), on tasks chosen so that each
+covers a different app, getter and setup combination: 41 tasks, every setup and grader ran with
+no failed request, and all scored 0 except the cookie task above.
 
-Not yet checked in a guest: GIMP, LibreOffice Calc and Writer, Thunderbird, VS Code and the
-multi-app tasks (30 more tasks of the same sample; the slot went to round 3). Their setup and
-grading use the same request types as the checked tasks, plus `/setup/upload` of downloaded
-files and `/file` reads of documents, which the OS task exercised.
+- OSWorld base from `1372cda`: one OS task (`os/4d117223`,
+  `artifacts/no-agent-run-2026-10-17T21-33-54-508Z/`) and 20 Chrome tasks
+  (`artifacts/no-agent-sample-2/`). These covered profile files for do-not-track, safe browsing,
+  search engine, font size, profile name and auto-delete; bookmarks; history after
+  `update_browse_history`; cookies; the accessibility-tree URL; CDP tab, page and HTML getters;
+  desktop shortcuts; and an infeasible task.
+- Round-3 base from `38fee2c` (`artifacts/no-agent-sample-3/`): 3 more Chrome, 3 GIMP (palette
+  and structure similarity, GIMP's config file, an infeasible task), 2 LibreOffice Calc (table
+  comparison after upstream's save hotkey), 2 LibreOffice Writer and 10 multi-app tasks
+  (archives, PDFs against cloud files, docx tables, terminal commands, Chrome tabs and
+  bookmarks after file setup).
+
+Setup took 11–50 s and grading 9–167 s; the 167 s were upstream's retries of a missing result
+file, 15 s per file. A guest request takes 1.5–2.1 s (median; p90 2.2–4 s while round 3 ran on
+the other slot). An episode with no agent takes 2–4 minutes including the boot.
+
+Real episodes (the orchestrator, round-3 base, `artifacts/macarena-run-2026-10-18T01-09-55-029Z/`):
+`chrome/06fe7178` done with score 1 in 6 steps, `os/4d117223` done with score 1 in 5 steps, and
+`libreoffice_calc/0a2e43bf` at the step limit with score 0 in 15 steps (a real miss). Every
+grade.json came from the upstream grader, at $0.35 in total.
+
+Upstream's FAIL rules were checked on the host with a stub guest: an infeasible task scores 1
+after FAIL and 0 after DONE, and a feasible task scores 0 after FAIL.
+
+Not yet checked in a guest: Thunderbird and VS Code tasks and three more OS tasks; the sample's
+last 10 tasks are listed in the hand-over note, and the slot went back to the benchmark rounds.
+They use the same request types as the checked tasks (downloads, uploads, execute and launch
+steps, `/file` reads, command-line getters).
 
 Notes for reading scores: 31 tasks were written for upstream's proxy, which upstream (and this
 runner) leaves off; Chrome tasks load live websites, and setup downloads come from Hugging Face
