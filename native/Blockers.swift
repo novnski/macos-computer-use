@@ -138,22 +138,24 @@ fileprivate func blockerPartOfFileChooser(_ sheet: AXUIElement, parent: AXUIElem
 /// notice, a password prompt, other languages and image-only prompts through (review of 1eea602).
 /// Exactly one text input and no secure one, and the list of folders; the whole sheet read (a cut
 /// summary fails); every view of another process the open and save panel service's (a remote view
-/// of LocalAuthentication fails, also after one of the panel's). Then either no button of any kind
-/// (untitled and pop-up buttons count), or a default and a cancel button among at most three. In
-/// the real System Settings the chooser is the panel service's, so a sheet with buttons must be
-/// drawn by it: a code entry of Settings' own with OK and Cancel has that shape too (review of
-/// fc721cf). Only the test's stand-in bundles (MACOS_COMPUTER_USE_EXTRA_SETTINGS_BUNDLE_IDS, an
-/// in-process NSOpenPanel) are exempt from that one rule; their code entry has no list of folders.
-/// Permission wording still vetoes it.
+/// of LocalAuthentication fails, also after one of the panel's). Measured on macOS 27 (blockers,
+/// out/2026-10-18T21-41-35-404Z): the field, one folder list, one untitled control and no titled
+/// button, no default or cancel button, and no panel-service view even though the chooser itself
+/// has one. So: either no titled button and at most one untitled control, or an older sheet's Go
+/// and Cancel (a default and a cancel button among at most three) when the panel service draws it,
+/// since a code entry with OK and Cancel has that shape too (review of fc721cf). The restart
+/// notice (no field), the secure entry and the code entry (titled OK and Cancel, no list) all
+/// fail. Permission wording still vetoes it.
 fileprivate func blockerGoToFolder(_ sheet: AXUIElement, pid: pid_t) -> Bool {
     let title = blockerText(sheet, kAXTitleAttribute)
     let summary = BlockerSummary(sheet, pid: pid, title: title, deadline: Date().addingTimeInterval(0.5))
     guard !summary.truncated, !summary.secure, summary.textInputs == 1, summary.contentViews >= 1 else { return false }
     let panelService = { (remote: pid_t) in ProtectedSystemUI.identity(remote).bundleId.hasPrefix("com.apple.appkit.xpc.openAndSavePanelService") }
     guard summary.remotePids.allSatisfy(panelService) else { return false }
-    if summary.buttonCount > 0 {
-        if ProtectedSystemUI.identity(pid).bundleId == ProtectedSystemUI.systemSettings { guard !summary.remotePids.isEmpty else { return false } }
-        guard summary.buttonCount <= 3,
+    if summary.buttons.isEmpty {
+        guard summary.buttonCount <= 1 else { return false }
+    } else {
+        guard !summary.remotePids.isEmpty, summary.buttonCount <= 3,
               let defaultButton = blockerElement(blockerRead(sheet, kAXDefaultButtonAttribute)),
               let cancelButton = blockerElement(blockerRead(sheet, kAXCancelButtonAttribute)),
               !CFEqual(defaultButton, cancelButton) else { return false }
