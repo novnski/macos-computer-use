@@ -246,7 +246,50 @@ export async function labSync(
     lab,
     `cat > ${quote(`${guestRoot}/BASE.json`)} <<'EOF'\n${JSON.stringify(record)}\nEOF`,
   );
+  await recordFingerprint(lab);
   log(`${lab.vm}: build ${build.commit} synced and granted.`);
+}
+
+/**
+ * The guest's installed apps, as a fingerprint. Tasks can delete apps (1dac89be moved Chrome to
+ * the Trash while "removing it from the Dock"), and in a reused VM that breaks every later task
+ * that needs them; a changed fingerprint resets the lab to its golden copy before the next task.
+ */
+const fingerprintCommand =
+  "ls /Applications /Applications/Utilities /System/Applications /System/Applications/Utilities 2>/dev/null | md5";
+const fingerprintFile = (lab: Lab) => resolve(stateDir(lab), "apps.md5");
+async function recordFingerprint(lab: Lab): Promise<void> {
+  const read = await labSsh(lab, fingerprintCommand, 30000);
+  if (read.code === 0)
+    await Bun.write(fingerprintFile(lab), read.stdout.trim());
+}
+async function drifted(lab: Lab): Promise<boolean> {
+  if (!existsSync(fingerprintFile(lab))) return false;
+  const read = await labSsh(lab, fingerprintCommand, 30000);
+  return (
+    read.code === 0 &&
+    read.stdout.trim() !== readFileSync(fingerprintFile(lab), "utf8").trim()
+  );
+}
+
+/** Replaces the lab with a fresh APFS clone of its golden copy and syncs this build into it. */
+export async function labReset(
+  root: string,
+  lab: Lab,
+  build: Build,
+  log: (line: string) => void,
+): Promise<void> {
+  await labDown(lab);
+  await execLocal("tart", ["delete", lab.vm]);
+  const clone = await execLocal("tart", ["clone", lab.golden, lab.vm], {
+    timeoutMs: 600000,
+  });
+  if (clone.code !== 0)
+    throw new Error(
+      `${lab.vm}: tart clone ${lab.golden} failed: ${clone.stderr}`,
+    );
+  await labUp(root, lab);
+  await labSync(root, lab, build, log);
 }
 
 /** The build the lab's guest holds (BASE.json, written by labSync or prepare-base). */
@@ -332,6 +375,14 @@ export class LabProvider implements Provider {
       throw new Error(
         `${this.lab.vm}: reset failed: ${reset.stderr.slice(-300)}`,
       );
+    if (this.expected && (await drifted(this.lab))) {
+      console.log(
+        `${this.lab.vm}: installed apps changed; resetting to ${this.lab.golden}`,
+      );
+      await labReset(this.root, this.lab, this.expected, (line) =>
+        console.log(line),
+      );
+    }
     const guest = labGuest(this.lab, `${this.lab.vm}-${episode}`);
     guest.dispose = async () => {
       await labSsh(
