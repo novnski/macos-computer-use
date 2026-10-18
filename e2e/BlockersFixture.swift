@@ -38,9 +38,14 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
     var responses: [String] = []
     var presenting: [String] = []
     var customSheet: NSWindow?
+    /// A permission-worded sheet on the second window, moved over the main window so the sheet
+    /// lies inside a chooser attached there (the chooser exception must not cover it).
+    var permSheet: NSWindow?
+    var secondFrame: NSRect?
     var modalWindow: NSWindow?
     var openPanel: NSOpenPanel?
     var savePanel: NSSavePanel?
+    var openSheet: NSOpenPanel?
     var alert: NSAlert?
     var previous = ""
 
@@ -119,6 +124,36 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
         let timer = Timer(timeInterval: 0.01, repeats: false) { _ in body() }
         RunLoop.main.add(timer, forMode: .common)
     }
+    enum DetourField { case none, plain, secure }
+    func detourSheet(_ name: String, _ text: String, buttons: [String], field kind: DetourField = .none) {
+        presenting.append(name)
+        secondFrame = second.frame
+        second.setFrame(main.frame, display: true)
+        let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 140), styleMask: [.titled], backing: .buffered, defer: false)
+        let label = NSTextField(labelWithString: text)
+        label.frame = NSRect(x: 20, y: 96, width: 290, height: 24)
+        sheet.contentView?.addSubview(label)
+        if kind != .none {
+            let field = kind == .secure ? NSSecureTextField(frame: NSRect(x: 20, y: 60, width: 280, height: 24)) : NSTextField(frame: NSRect(x: 20, y: 60, width: 280, height: 24))
+            sheet.contentView?.addSubview(field)
+        }
+        for (index, title) in buttons.enumerated() {
+            let item = NSButton(title: title, target: self, action: #selector(closePermSheet))
+            item.frame = NSRect(x: 30 + CGFloat(index) * 140, y: 16, width: 130, height: 32)
+            // With a field, OK and Cancel are the sheet's default and cancel buttons.
+            if kind != .none { item.keyEquivalent = title == "OK" ? "\r" : title == "Cancel" ? "\u{1b}" : "" }
+            sheet.contentView?.addSubview(item)
+        }
+        permSheet = sheet
+        second.beginSheet(sheet) { _ in
+            self.permSheet = nil
+            if let frame = self.secondFrame { self.second.setFrame(frame, display: true); self.secondFrame = nil }
+            // The main window (with the chooser) is key again, as before the detour: keys
+            // such as the chooser's ⌘⇧G go to the key window.
+            self.main.makeKeyAndOrderFront(nil)
+            self.finish(name, "closed")
+        }
+    }
     func button(_ title: String, in content: NSView, x: CGFloat, action: Selector) {
         let item = NSButton(title: title, target: self, action: action)
         item.frame = NSRect(x: x, y: 16, width: 130, height: 32)
@@ -176,6 +211,16 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
                 self.alert = nil
                 self.finish("alertsheet", response == .alertFirstButtonReturn ? "Sheet OK" : response == .alertSecondButtonReturn ? "Sheet Cancel" : "aborted")
             }
+        // Sheets on the second window, moved over the main one so they lie inside its chooser:
+        // a permission request, and two without permission words that are no Go to Folder sheet
+        // either (a restart notice; a secure code entry). All must stay protected.
+        case "permsheet": detourSheet("permsheet", "“Blockers Fixture” would like to access your camera.", buttons: ["Don’t Allow", "Allow"])
+        case "quitsheet": detourSheet("quitsheet", "Blockers Fixture needs to restart before the change applies.", buttons: ["Later", "Quit & Reopen"])
+        case "securesheet": detourSheet("securesheet", "Enter the code to continue.", buttons: ["Cancel", "OK"], field: .secure)
+        // One plain field with OK (Return) and Cancel (Escape): the shape of an old Go to Folder
+        // sheet, drawn by the app itself (review of fc721cf).
+        case "codesheet": detourSheet("codesheet", "Enter the one-time code.", buttons: ["Cancel", "OK"], field: .plain)
+        case "closepermsheet": closePermSheet()
         case "sheet":
             presenting.append("sheet")
             let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 140), styleMask: [.titled], backing: .buffered, defer: false)
@@ -197,6 +242,18 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
                 let response = panel.runModal()
                 self.openPanel = nil
                 self.finish("open", response == .OK ? "ok" : "cancel")
+            }
+        case "opensheet":
+            // An open panel as a sheet, as System Settings shows Login Items' "+".
+            presenting.append("opensheet")
+            let panel = NSOpenPanel()
+            panel.message = "Fixture open sheet"
+            panel.directoryURL = URL(fileURLWithPath: directory)
+            panel.canChooseDirectories = false
+            openSheet = panel
+            panel.beginSheetModal(for: main) { response in
+                self.openSheet = nil
+                self.finish("opensheet", response == .OK ? "ok" : "cancel")
             }
         case "savesheet":
             presenting.append("savesheet")
@@ -244,6 +301,8 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
             if let sheet = customSheet { main.endSheet(sheet) }
             if let panel = savePanel { panel.cancel(nil) }
             if let panel = openPanel { panel.cancel(nil) }
+            if let panel = openSheet { panel.cancel(nil) }
+            closePermSheet()
             if let alert = alert {
                 if let sheet = main.attachedSheet, sheet == alert.window { main.endSheet(sheet, returnCode: .abort) }
                 else { NSApp.abortModal() }
@@ -258,6 +317,7 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
         finish("modalflag", response)
     }
     @objc func closeSheet() { if let sheet = customSheet { main.endSheet(sheet) } }
+    @objc func closePermSheet() { if let sheet = permSheet { second.endSheet(sheet) } }
     @objc func modalDone() { NSApp.stopModal(withCode: .OK) }
     func record() {
         guard let statePath = statePath else { return }
