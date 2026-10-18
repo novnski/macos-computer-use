@@ -490,7 +490,9 @@ final class Worker {
             var owner: pid_t?
             var hit: AXUIElement?
             let systemWide = AXUIElementCreateSystemWide()
+            // The system-wide element's timeout is the process-wide default: this hit test only.
             AXUIElementSetMessagingTimeout(systemWide, 0.5)
+            defer { AXUIElementSetMessagingTimeout(systemWide, 0) }
             var hitPid: pid_t = 0
             if AXUIElementCopyElementAtPosition(systemWide, Float(x), Float(y), &hit) == .success, let hit = hit,
                AXUIElementGetPid(hit, &hitPid) == .success, hitPid > 0, hitPid != getpid() { owner = hitPid }
@@ -512,7 +514,7 @@ final class Worker {
         return point
     }
     func requireForeground(_ state: Snapshot) throws {
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == state.pid else {
+        guard FrontApp.isFront(state.pid) else {
             // Single tools turn delivery "foreground" into a lease (foregroundDelivery); this is a
             // batch step, or the app left the front in between.
             try refuse("foreground_required", ForegroundPolicy.shared.mode == .never
@@ -856,7 +858,7 @@ final class Worker {
     /// equivalents, so menus never run them (and the unhandled key plays the alert sound).
     func sessionKey(_ parts: [String], pid: pid_t) throws {
         try ForegroundPolicy.shared.authorizeForegroundInput("keys to the app in front")
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { try refuse("foreground_required", "The app is no longer in front; nothing was sent") }
+        guard FrontApp.isFront(pid) else { try refuse("foreground_required", "The app is no longer in front; nothing was sent") }
         guard let key = parts.last, let code = keyCodes[key] else { try fail("unsupported_key", "Unsupported key \(parts.last ?? "")") }
         var held: [(CGKeyCode, CGEventFlags)] = []
         for modifier in parts.dropLast() {
@@ -874,7 +876,7 @@ final class Worker {
         func post(_ code: CGKeyCode, _ down: Bool, _ eventFlags: CGEventFlags, modifier: Bool) throws {
             if down {
                 try checkAction()
-                guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { try fail("foreground_changed", "The app left the foreground during input. Held modifiers are being released; observe before another action.") }
+                guard FrontApp.isFront(pid) else { try fail("foreground_changed", "The app left the foreground during input. Held modifiers are being released; observe before another action.") }
             }
             guard let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { try fail("event_creation_failed", "Could not construct keyboard event") }
             event.flags = eventFlags

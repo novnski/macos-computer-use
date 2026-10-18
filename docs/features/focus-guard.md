@@ -86,6 +86,12 @@ that background clicks preserve stacking on the user's display.
     stops. An unconfirmed activation grants only the usual 3 seconds (review of 56dc0c8). Pending `target_self_activated` events about that app from before the activation
     (a revert of its launch-time self-activation) are dropped from the activation's result, which
     otherwise read as the activation having failed (4fb31f99).
+16. **A revert must give the keyboard back** (smoke-1 on 6f91869; tool-loop.md, section 12c).
+    `activate` from the background worker could move NSWorkspace's frontmost app while the
+    keyboard focus stayed with the other one. The revert's check (and its fallbacks to
+    `AXFrontmost` and the window server) now requires NSWorkspace and the system-wide focused
+    application to agree (`native/FrontApp.swift`). Allowances only ever extend: a lease's 10 s
+    allowance is not cut to 3 s by an activation route inside it.
 
 The causal window starts with the action and ends `agentCausalSeconds` after the
 request that dispatched it returned. `macos_feedback` shows `inFlight` and
