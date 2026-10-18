@@ -71,6 +71,8 @@ const fixtureState = async () =>
     text: string;
     animating: boolean;
     secondaryWindow: boolean;
+    sheet?: boolean;
+    sheetFilling?: boolean;
     opened?: string[];
     frontmost?: boolean;
   };
@@ -509,6 +511,26 @@ try {
     Number(settledPair.data.captureAttempts ?? 1) >= 2,
     `captureAttempts ${settledPair.data.captureAttempts}`,
   );
+  // A sheet that keeps filling in for 3.5 s after it opens (an open panel populating; Notes'
+  // Attach File…, round 3, 3a7c8361): the paired read waits for it to settle and retries
+  // (docs/features/tool-loop.md, section 12e).
+  await command("sheet");
+  await until(fixtureState, (value) => value.sheetFilling === true);
+  const sheetPair = await call("macos_observe", {
+    app,
+    includeScreenshot: true,
+  });
+  assert.equal(
+    sheetPair.result.content.filter((item) => item.type === "image").length,
+    1,
+    JSON.stringify(sheetPair.data.screenshotSkipped),
+  );
+  assert.ok(
+    Number(sheetPair.data.captureAttempts ?? 1) >= 2,
+    `captureAttempts ${sheetPair.data.captureAttempts}`,
+  );
+  await command("closesheet");
+  await until(fixtureState, (value) => !value.sheet);
   // The window title changes as well: structure moved, so no pair is returned.
   state = (await call("macos_observe", { app })).data as unknown as State;
   await command("animate title");

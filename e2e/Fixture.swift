@@ -81,6 +81,8 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     var animation: Timer?
     var animationFrame = 0
     var secondaryWindow: NSWindow?
+    var sheet: NSWindow?
+    var sheetFill: Timer?
     /// Files LaunchServices asked this app to open (macos_start_app open).
     var opened: [String] = []
     let statePath = CommandLine.arguments.dropFirst().first
@@ -223,6 +225,30 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
                         other.contentView?.addSubview(label); secondaryWindow = other; other.orderFront(nil)
                     }
                 case "closesecond": secondaryWindow?.close(); secondaryWindow = nil
+                case "sheet":
+                    // A sheet that fills in for 3.5 s after it opens, as an open panel populates
+                    // (round 3, Notes' Attach File…, 3a7c8361; docs/features/tool-loop.md, 12e).
+                    guard sheet == nil else { break }
+                    let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 240), styleMask: [.titled], backing: .buffered, defer: false)
+                    let list = NSStackView()
+                    list.orientation = .vertical
+                    list.alignment = .leading
+                    panel.contentView = list
+                    sheet = panel
+                    window.beginSheet(panel)
+                    var added = 0
+                    sheetFill = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] timer in
+                        guard let self = self, self.sheet != nil else { timer.invalidate(); return }
+                        added += 1
+                        // Rows replace each other, so the sheet keeps its size while its tree changes.
+                        if list.arrangedSubviews.count >= 6, let first = list.arrangedSubviews.first { list.removeArrangedSubview(first); first.removeFromSuperview() }
+                        list.addArrangedSubview(NSTextField(labelWithString: "Loading item \(added)"))
+                        if added >= 35 { timer.invalidate(); self.sheetFill = nil }
+                    }
+                case "closesheet":
+                    sheetFill?.invalidate(); sheetFill = nil
+                    if let panel = sheet { window.endSheet(panel) }
+                    sheet = nil
                 default: break
                 }
             }
@@ -231,7 +257,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
         rich.textStorage?.enumerateAttribute(.font, in: NSRange(location: 0, length: rich.textStorage?.length ?? 0)) { value, _, _ in
             if let font = value as? NSFont, font.fontDescriptor.symbolicTraits.contains(.bold) { bold = true }
         }
-        let state: [String: Any] = ["pid": Int(getpid()), "clicks": clicks, "text": field.stringValue, "slider": slider.doubleValue, "stepper": stepper.doubleValue, "scrollY": scroll.contentView.bounds.origin.y, "scrollX": scroll.contentView.bounds.origin.x, "documentHeight":scroll.documentView?.frame.height ?? 0, "documentWidth": scroll.documentView?.frame.width ?? 0,"frontmost": NSApp.isActive, "events": receivedEvents, "attemptedBeeps": fixtureBeepCount() + unhandledKeyDowns, "secureLength": secure.stringValue.count, "richText": rich.string, "richHasBold": bold, "animating": animation != nil, "animationFrame": animationFrame, "secondaryWindow": secondaryWindow != nil, "opened": opened]
+        let state: [String: Any] = ["pid": Int(getpid()), "clicks": clicks, "text": field.stringValue, "slider": slider.doubleValue, "stepper": stepper.doubleValue, "scrollY": scroll.contentView.bounds.origin.y, "scrollX": scroll.contentView.bounds.origin.x, "documentHeight":scroll.documentView?.frame.height ?? 0, "documentWidth": scroll.documentView?.frame.width ?? 0,"frontmost": NSApp.isActive, "events": receivedEvents, "attemptedBeeps": fixtureBeepCount() + unhandledKeyDowns, "secureLength": secure.stringValue.count, "richText": rich.string, "richHasBold": bold, "animating": animation != nil, "animationFrame": animationFrame, "secondaryWindow": secondaryWindow != nil, "opened": opened, "sheet": sheet != nil, "sheetFilling": sheetFill != nil]
         var recordedState = state
         recordedState["pasteMode"] = rich.pasteMode; recordedState["pasteCalls"] = rich.pasteCalls
         if let bytes = try? JSONSerialization.data(withJSONObject: recordedState, options: [.sortedKeys]), let text = String(data: bytes, encoding: .utf8), text != previous {

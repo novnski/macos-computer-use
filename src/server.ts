@@ -508,7 +508,7 @@ server.registerTool(
   "macos_set_value",
   {
     title: "Set observed field value",
-    description: `${actionDescription} Replace an accessible field's value through AX.`,
+    description: `${actionDescription} Replace an accessible field's value through AX; a slider takes a number as text.`,
     inputSchema: z.object({
       observationId,
       ...actionOptions,

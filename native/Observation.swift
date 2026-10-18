@@ -46,6 +46,10 @@ final class UIChanges {
             else if Date().timeIntervalSince(since) >= quiet { return }
         }
     }
+    /// A window, sheet or layout change notified: something is opening, closing or filling in.
+    var windowsChanging: Bool {
+        dropped || events.contains { [kAXWindowCreatedNotification, kAXLayoutChangedNotification, kAXWindowMovedNotification, kAXWindowResizedNotification, kAXUIElementDestroyedNotification].contains($0.name) }
+    }
     /// A clean count for another attempt: what notified before it does not belong to it.
     func reset() {
         generation = 0
@@ -115,6 +119,12 @@ final class UIChanges {
 }
 
 extension Worker {
+    /// The window list differs, or a sheet or dialog is in either read (it may still be opening
+    /// or filling in).
+    static func windowsChanging(_ before: [String: Any], _ after: [String: Any]) -> Bool {
+        let sheets = { (state: [String: Any]) in (state["elements"] as? [[String: Any]] ?? []).contains { ($0["role"] as? String) == kAXSheetRole } }
+        return stateDifference(before, after)["windows"] != nil || sheets(before) || sheets(after)
+    }
     /// Which parts of two reads differ, by key and role only (no titles, values or other app
     /// content), so an observation_changed failure says what moved.
     static func stateDifference(_ before: [String: Any], _ after: [String: Any]) -> [String: Any] {
@@ -200,6 +210,7 @@ extension Worker {
             var before: [String: Any], after: [String: Any], captured: CapturedFrame, beforeBytes: Data, afterBytes: Data
             repeat {
                 attempts += 1
+                let attemptStarted = Date()
                 before = try observe(args, changes: changes, deadline: deadline, captureIndicator: false)
                 captured = try captures.capture(selected, timeout: deadline.timeIntervalSinceNow)
                 after = try observe(args, changes: changes, deadline: deadline, captureIndicator: false)
@@ -228,11 +239,17 @@ extension Worker {
                 // A UI still settling (a pane loading after a click, a panel rebuilding itself;
                 // round 2, System Settings 385645e8, Automator 2c38b942; docs/features/tool-loop.md,
                 // section 11ad): wait until accessibility is quiet, then read again, three attempts
-                // at most within the budget. Input from anyone else never retries.
+                // at most, whenever one more attempt fits the budget. Input from anyone else never
+                // retries. A sheet, panel or window opening or filling in (an open panel listing
+                // files; round 3, Notes 3a7c8361; section 12e) takes longer: a longer quiet, up to 3 s.
                 let strictNow = changes.generation == 0 && beforeBytes == afterBytes
                 let volatileNow = !strictNow && changes.onlyVolatileValues && (try? layout(before)) == (try? layout(after)) && (try? layout(after)) != nil
-                if !strictNow, !volatileNow, token == inputRead.token, attempts < 3, deadline.timeIntervalSinceNow > 2.5 {
-                    changes.waitForQuiet(0.25, atMost: 1)
+                let attemptTime = Date().timeIntervalSince(attemptStarted)
+                let opening = changes.windowsChanging || Worker.windowsChanging(before, after)
+                let quiet = opening ? 0.4 : 0.25
+                let room = deadline.timeIntervalSinceNow - attemptTime - 0.3
+                if !strictNow, !volatileNow, token == inputRead.token, attempts < 3, room > quiet {
+                    changes.waitForQuiet(quiet, atMost: min(opening ? 3 : 1, room))
                     changes.reset()
                     continue
                 }

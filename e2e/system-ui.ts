@@ -818,6 +818,63 @@ try {
       .every((item) => typeof item.running === "boolean"),
   );
 
+  // The Dock's items are elements of an observation (round 3, 1dac89be observed an empty Dock;
+  // docs/features/tool-loop.md, section 12g). Read-only: nothing is pressed or captured.
+  const dockTree = await ok("macos_observe", { app: "com.apple.dock" });
+  const dockElements = (dockTree.elements ?? []) as {
+    role: string;
+    title: string;
+    actions: string[];
+    bounds?: { x: number; y: number; width: number; height: number };
+  }[];
+  const finderItem = dockElements.find(
+    (item) => item.role === "AXDockItem" && item.title === "Finder",
+  );
+  records.push({
+    dockObservation: {
+      elements: dockElements.length,
+      dockItems: dockElements.filter((item) => item.role === "AXDockItem")
+        .length,
+      finderActions: finderItem?.actions,
+    },
+  });
+  expect(
+    "macos_observe lists the Dock's items with AXPress and AXShowMenu",
+    finderItem !== undefined &&
+      ["AXPress", "AXShowMenu"].every((action) =>
+        finderItem.actions.includes(action),
+      ),
+    finderItem,
+  );
+  if (finderItem?.bounds) {
+    const point = {
+      x: finderItem.bounds.x + finderItem.bounds.width / 2,
+      y: finderItem.bounds.y + finderItem.bounds.height / 2,
+    };
+    const { output: overDock } = await call("macos_click", {
+      observationId: dockTree.observationId,
+      ...point,
+    });
+    // An auto-hidden Dock leaves another app under the point: that refusal names the app instead.
+    expect(
+      "a coordinate click over the Dock is refused and points at its elements",
+      overDock?.error?.code === "outside_app_window" &&
+        /no window to capture or click by coordinates|is over/.test(
+          overDock.error.message ?? "",
+        ),
+      overDock?.error ?? overDock,
+    );
+  }
+  const { output: dockShot } = await call("macos_screenshot", {
+    app: "com.apple.dock",
+  });
+  expect(
+    "macos_screenshot of the Dock says it is system UI without a window",
+    dockShot?.error?.code === "window_not_found" &&
+      (dockShot.error.message ?? "").includes("system UI"),
+    dockShot?.error ?? dockShot,
+  );
+
   // Whole-sequence invariants.
   state = await fixtureState();
   expect(

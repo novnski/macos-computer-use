@@ -70,6 +70,14 @@ Notifications and Dock (read-only)
   shows a system prompt. The E2E does not post one or click prompts and records that it skipped.
 - Dock not running or reorganised: return what AX exposes; the running indicator is `null` when the
   item does not expose `AXIsApplicationRunning`.
+- Round 3 (1dac89be, 5a6b33d6: "remove … from the Dock"): `macos_observe {app: "com.apple.dock"}`
+  was empty, because observing walks an app's windows and the Dock has none. An app without
+  Accessibility windows is now observed through its own children (menu bar left out), so Dock
+  items are elements (`AXDockItem`, actions AXPress and AXShowMenu) that the ordinary action tools
+  can use when a task asks for it; `macos_dock` and the notification tools stay read-only. A
+  coordinate click over the Dock says it has no window to click and names its elements, and its
+  screenshot says it is system UI (docs/features/tool-loop.md, section 12g). The E2E only reads:
+  pressing a real Dock item would open apps or change the user's Dock.
 
 Background app inventory
 

@@ -478,7 +478,24 @@ async function guardMode() {
     }
     if (userFront.bundleId)
       await call("macos_activate_app", { app: userFront.bundleId });
-    await call("macos_activate_app", { app: fixtures.activator.id });
+    const explicit = await call("macos_activate_app", {
+      app: fixtures.activator.id,
+    });
+    // The result confirms the app is in front once it stayed there (round 3 answered
+    // "dispatched" with isFrontmost false; docs/features/tool-loop.md, section 12c).
+    const activatedApp = explicit.data.app as
+      | { isFrontmost?: boolean; pid?: number }
+      | undefined;
+    check(
+      "macos_activate_app confirms the app is in front",
+      explicit.ok &&
+        explicit.data.status === "frontmost" &&
+        activatedApp?.isFrontmost === true &&
+        frontmostApp().pid === aPid &&
+        typeof (explicit.data.activation as { method?: string } | undefined)
+          ?.method === "string",
+      { result: explicit.data, now: frontmostApp() },
+    );
     const front = await eventually(frontmostApp, (f) => f.pid === aPid, 3000);
     await sleep(1200);
     check(
@@ -486,6 +503,7 @@ async function guardMode() {
       front.ok && frontmostApp().pid === aPid,
       { now: frontmostApp() },
     );
+
     if (userFront.bundleId)
       await call("macos_activate_app", { app: userFront.bundleId });
   }

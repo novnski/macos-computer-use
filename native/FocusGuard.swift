@@ -65,6 +65,9 @@ final class FocusGuard {
     /// The app that was in front before the latest activation we accepted.
     private var lastFront: NSRunningApplication?
     private var allowed: [pid_t: Date] = [:]
+    /// The app the agent last brought to the front with macos_activate_app: its own activations are
+    /// not reverted for 10 minutes, until the user switches to another app or the guard stops.
+    private var explicit: [pid_t: Date] = [:]
     private var incidentUntil = Date.distantPast
     private var incident: [String: Any]?
     /// Target keys with an action in the request each session is running.
@@ -129,6 +132,22 @@ final class FocusGuard {
     func allowActivation(_ pid: pid_t, seconds: TimeInterval = FocusGuard.allowSeconds) {
         allowed[pid] = Date().addingTimeInterval(seconds)
     }
+    /// macos_activate_app: the agent chose this app for the front (docs/features/focus-guard.md, item 15).
+    func allowExplicitActivation(_ pid: pid_t) {
+        allowActivation(pid)
+        // One app at a time: the latest choice replaces an earlier one.
+        explicit = [pid: Date().addingTimeInterval(600)]
+    }
+    /// Drops this app's pending `target_self_activated` events from before an explicit activation
+    /// that superseded them: the model read them as the activation having failed (4fb31f99).
+    func discardSelfActivations(_ pid: pid_t, before: Date, session: String) {
+        let stamp = ISO8601DateFormatter()
+        events[session] = events[session]?.filter { row in
+            guard row["type"] as? String == "target_self_activated", row["pid"] as? Int == Int(pid),
+                  let at = (row["at"] as? String).flatMap(stamp.date(from:)) else { return true }
+            return at > before.addingTimeInterval(1)
+        }
+    }
     /// Native method `focus_guard`: `status`, or `allow` {app, seconds?} before an intended
     /// foreground operation (for example a browser layer bringing a tab's window to the front).
     func handle(_ input: [String: Any], worker: Worker) throws -> [String: Any] {
@@ -184,7 +203,7 @@ final class FocusGuard {
     }
     private func stop() {
         for observer in observers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
-        observers.removeAll(); allowed.removeAll(); reverts.removeAll(); incident = nil; incidentUntil = .distantPast
+        observers.removeAll(); allowed.removeAll(); explicit.removeAll(); reverts.removeAll(); incident = nil; incidentUntil = .distantPast
         keyTimer?.invalidate(); keyTimer = nil
     }
     private func clear(reason: String) {
@@ -228,9 +247,12 @@ final class FocusGuard {
             if let incident = incident, pid == pid_t(incident["pid"] as? Int ?? 0) { self.incident?["reactivated"] = true }
             return
         }
+        // The user switching to another app on purpose ends the explicit activations of the others.
+        let input = userInput()
+        if input != nil { explicit = explicit.filter { $0.key == pid } }
         guard let target = target(pid), lastFront?.processIdentifier != pid else { lastFront = app; return }
-        if isAllowed(pid) { record(target, "target_activated", ["by": "agent", "pid": Int(pid)]); lastFront = app; return }
-        if let input = userInput() { record(target, "target_activated_by_user", ["input": input, "pid": Int(pid)]); lastFront = app; return }
+        if isAllowed(pid) || (explicit[pid] ?? .distantPast) > Date() { record(target, "target_activated", ["by": "agent", "pid": Int(pid)]); lastFront = app; return }
+        if let input = input { record(target, "target_activated_by_user", ["input": input, "pid": Int(pid)]); lastFront = app; return }
         // Never undo the user's own switch: without a recent agent action on this target, the
         // activation is the user's (keyboard-only switching, launchers, `open -a`).
         guard agentCaused(target) else {

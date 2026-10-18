@@ -896,6 +896,40 @@ try {
           !runnerPath.startsWith(bundle),
         { runnerPath, bundle },
       );
+      // Calendar, Reminders, Contacts, Photos and Music need their own privacy permission besides
+      // Automation; without these descriptions macOS denies the helper silently (item 32).
+      const plist = JSON.parse(
+        execFileSync(
+          "plutil",
+          [
+            "-convert",
+            "json",
+            "-o",
+            "-",
+            resolve(runnerPath, "Contents/Info.plist"),
+          ],
+          { encoding: "utf8" },
+        ),
+      ) as Record<string, unknown>;
+      const usageKeys = [
+        "NSAppleEventsUsageDescription",
+        "NSCalendarsUsageDescription",
+        "NSCalendarsFullAccessUsageDescription",
+        "NSRemindersUsageDescription",
+        "NSRemindersFullAccessUsageDescription",
+        "NSContactsUsageDescription",
+        "NSPhotoLibraryUsageDescription",
+        "NSAppleMusicUsageDescription",
+      ];
+      const missingUsage = usageKeys.filter(
+        (key) => typeof plist[key] !== "string" || !String(plist[key]).trim(),
+      );
+      records.helperUsageKeys = { missing: missingUsage };
+      check(
+        "the helper declares Automation, Calendars, Reminders, Contacts, Photos and Music usage descriptions",
+        missingUsage.length === 0 && plist.LSBackgroundOnly === true,
+        { missingUsage, backgroundOnly: plist.LSBackgroundOnly },
+      );
       // Why: the same signed helper nested in the worker bundle is attributed to the worker.
       const nested = resolve(
         bundle,
@@ -1162,6 +1196,77 @@ try {
     },
   );
 
+  await step(
+    "read-only Standard Additions and class names that start with application",
+    async () => {
+      const home = `${process.env.HOME}/`;
+      // Round 3, dcd13aac: `path to` in a tell block went to the target and was refused.
+      const cases: [string, string][] = [
+        ["path to, at top level", "return POSIX path of (path to home folder)"],
+        [
+          "path to, inside a tell block to the target",
+          `tell application id "${scripted.id}" to return POSIX path of (path to home folder)`,
+        ],
+        [
+          "current date and offset inside a tell block",
+          `tell application id "${scripted.id}"\nset d to current date\nreturn (offset of "b" in "abc") as text\nend tell`,
+        ],
+      ];
+      const values: Record<string, unknown> = {};
+      for (const [label, script] of cases) {
+        const result = await b.call("macos_script", {
+          app: scripted.id,
+          script,
+        });
+        values[label] = result.ok ? scriptValue(result) : result.error;
+        check(
+          `allowed: ${label}`,
+          result.ok &&
+            (label.startsWith("path to")
+              ? scriptValue(result) === home
+              : scriptValue(result) === "2"),
+          result.ok ? result.data.result : result.error,
+        );
+      }
+      records.readOnlyAdditions = values;
+      // Round 3, 5457a409 and 71479950: Finder's `application file` was refused as an application
+      // reference. These names pass the static check. The first three end in a syntax error, so
+      // nothing compiled from a dictionary the fixture lacks ever runs (no app is looked up).
+      const classNames = [
+        `tell application id "${scripted.id}" to exists application file "Keynote.app" +`,
+        `tell application id "${scripted.id}" to exists application file id "com.apple.iWork.Keynote" +`,
+        `tell application id "${scripted.id}" to count application processes +`,
+        "return POSIX path of (path to application support from user domain)",
+        `tell application id "${scripted.id}"\nignoring application responses\nget name\nend ignoring\nend tell`,
+      ];
+      const codes: unknown[] = [];
+      for (const script of classNames) {
+        const result = await b.call("macos_script", {
+          app: scripted.id,
+          script,
+        });
+        codes.push(result.ok ? "ok" : result.error?.code);
+      }
+      records.applicationClassNames = codes;
+      check(
+        "application file, application process, application support and application responses are not application references",
+        codes.slice(0, 3).every((code) => code === "script_compile_error") &&
+          codes[3] === "ok" &&
+          codes[4] !== "script_target_refused",
+        codes,
+      );
+      const other = await b.call("macos_script", {
+        app: scripted.id,
+        script: 'tell application "Finder" to get name',
+      });
+      check(
+        "another app is still refused",
+        other.error?.code === "script_target_refused",
+        other.error,
+      );
+    },
+  );
+
   await step("runtime refusals: commands in the runner itself", async () => {
     const dialog = await b.call("macos_script", {
       app: scripted.id,
@@ -1273,6 +1378,44 @@ try {
       { error: slow.error, ms: Date.now() - started },
     );
     check("the timed-out helper is gone", await noHelpers());
+    // The helper's timer and its script can reply at the same moment; the loser used to exit before
+    // the winner's reply was written (round 3, b54a5de1: script_runner_failed). A script that ends
+    // right at its timeout gets either answer, never a missing reply.
+    const racing: unknown[] = [];
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const result = await b.call("macos_script", {
+        app: scripted.id,
+        script: "delay 1\nreturn 1",
+        timeoutMs: 1000,
+      });
+      racing.push(result.ok ? scriptValue(result) : result.error?.code);
+    }
+    records.timeoutRace = racing;
+    check(
+      "a script ending at its timeout answers its value or script_timeout, never a missing reply",
+      racing.every((value) => value === 1 || value === "script_timeout"),
+      racing,
+    );
+    const walk = await b.call("macos_script", {
+      app: scripted.id,
+      script: "-- every file of entire contents of home\ndelay 30\nreturn 1",
+      timeoutMs: 1500,
+    });
+    check(
+      "a timed-out script that walks entire contents points to Node's fs",
+      walk.error?.code === "script_timeout" &&
+        String(walk.error?.message).includes("Node's fs"),
+      walk.error,
+    );
+    const recovered = await b.call("macos_script", {
+      app: scripted.id,
+      script: "return 5",
+    });
+    check(
+      "the next script after timeouts runs",
+      recovered.ok && scriptValue(recovered) === 5,
+      recovered.ok ? recovered.data.result : recovered.error,
+    );
     const controller = new AbortController();
     const pending = b
       .call(

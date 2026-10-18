@@ -82,7 +82,7 @@ extension Worker {
         if let focus = focus, !targets.values.contains(where: { CFEqual($0.element, focus) }) { visit(focus, 0, nil, maxDepth: 0) }
         let id = UUID().uuidString
         // At most one live observation per app: this one.
-        snapshots = snapshots.filter { $0.value.pid != pid && Date().timeIntervalSince($0.value.created) < maxAge }
+        dropObservations(of: pid, except: id, .replaced(source: "the next observation an action returned"))
         snapshots[id] = Snapshot(id: id, pid: pid, bundle: state.bundle, created: Date(), targets: targets, windows: windows,
                                  interventionToken: state.interventionToken, carried: carried)
         var result: [String: Any] = ["observationId": id]

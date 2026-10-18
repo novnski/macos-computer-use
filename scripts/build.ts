@@ -150,12 +150,33 @@ if (
 // The Scripts helper (docs/features/structured-actions.md): a separate background-only app the
 // worker launches through LaunchServices, so scripts never inherit the worker's privacy grants.
 const scriptsHelper = `${bundle}/Helpers/macOS Computer Use Scripts.app/Contents`;
+// Calendar, Reminders, Contacts, Photos and Music guard their data with a privacy permission of
+// its own besides Automation. Without these descriptions macOS denies the helper silently (-1743,
+// no prompt; round 3, docs/BENCHMARK-2026-10-17.md item 55).
+const scriptsHelperDataUsage = Object.entries({
+  NSCalendarsUsageDescription:
+    "macOS Computer Use runs the scripts you allow against Calendar.",
+  NSCalendarsFullAccessUsageDescription:
+    "macOS Computer Use runs the scripts you allow against Calendar, which read and change your events.",
+  NSRemindersUsageDescription:
+    "macOS Computer Use runs the scripts you allow against Reminders.",
+  NSRemindersFullAccessUsageDescription:
+    "macOS Computer Use runs the scripts you allow against Reminders, which read and change your reminders.",
+  NSContactsUsageDescription:
+    "macOS Computer Use runs the scripts you allow against Contacts.",
+  NSPhotoLibraryUsageDescription:
+    "macOS Computer Use runs the scripts you allow against Photos.",
+  NSAppleMusicUsageDescription:
+    "macOS Computer Use runs the scripts you allow against Music.",
+})
+  .map(([key, text]) => `<key>${key}</key><string>${text}</string>`)
+  .join("");
 await mkdir(`${scriptsHelper}/MacOS`, { recursive: true });
 await Bun.write(
   `${scriptsHelper}/Info.plist`,
   `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.novnski.macos-computer-use.scripts</string><key>CFBundleName</key><string>macOS Computer Use Scripts</string><key>CFBundleExecutable</key><string>macos-computer-use-scripts</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleVersion</key><string>1</string><key>CFBundleShortVersionString</key><string>0.1.0</string><key>MacOSComputerUseBuildID</key><string>${buildId}</string><key>LSMinimumSystemVersion</key><string>14.2</string><key>LSBackgroundOnly</key><true/><key>NSAppleEventsUsageDescription</key><string>macOS Computer Use runs the scripts you allow against this app.</string></dict></plist>`,
+<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.novnski.macos-computer-use.scripts</string><key>CFBundleName</key><string>macOS Computer Use Scripts</string><key>CFBundleExecutable</key><string>macos-computer-use-scripts</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleVersion</key><string>1</string><key>CFBundleShortVersionString</key><string>0.1.0</string><key>MacOSComputerUseBuildID</key><string>${buildId}</string><key>LSMinimumSystemVersion</key><string>14.2</string><key>LSBackgroundOnly</key><true/><key>NSAppleEventsUsageDescription</key><string>macOS Computer Use runs the scripts you allow against this app.</string>${scriptsHelperDataUsage}</dict></plist>`,
 );
 await swiftc(
   [
