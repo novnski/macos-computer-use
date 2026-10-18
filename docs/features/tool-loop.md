@@ -385,12 +385,17 @@ ab. **A file chooser in System Settings was refused as a permission decision** (
    Smoke-1 on 6f91869 (92ee67c9 again): the chooser passed, but ⌘⇧G opened its Go to Folder
    sheet, which counted as a System Settings sheet, so typing the path and Escape were refused.
    A sheet attached to a chooser (its AX parent), or drawn inside a chooser's frame, is part of
-   the chooser too; the chooser test runs on all of the app's sheets first, because the Go to
-   Folder sheet can be listed before the chooser. System Settings sheets above another app get
+   the chooser too, unless its title, text or buttons ask for a permission or authorization
+   (`permissionWording`): such a sheet is never part of a chooser (review of d59fbd7). The
+   chooser itself is identified by its panel-service content, not geometry, and the test runs on
+   all of the app's sheets first, because the Go to Folder sheet can be listed before the
+   chooser. System Settings sheets above another app get
    the same exception. blockers covers it with an open panel shown as a sheet in a fixture that
    counts as System Settings for one client (`MACOS_COMPUTER_USE_EXTRA_SETTINGS_BUNDLE_IDS`,
    which can only add protection): the chooser and its Go to Folder sheet are file panels and
-   take typing, and the fixture's ordinary sheet stays `security_dialog_protected`.
+   take typing, a permission-worded sheet drawn inside the chooser (on the fixture's second
+   window, moved over the main one) stays protected and its Allow is refused, and the fixture's
+   ordinary sheet stays `security_dialog_protected`.
 ac. **`js` coordinates were refused after changes that move nothing** (round 2, Automator
    2c38b942: `app.activate()` then a click from the screenshot answered "The app state changed
    since the screenshot"). Until the app gets input through `cua` after a screenshot, its

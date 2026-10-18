@@ -123,13 +123,18 @@ fileprivate func blockerFilePanel(_ element: AXUIElement, pid: pid_t) -> Bool {
     }
     return remote(element, 0)
 }
-/// A System Settings sheet that belongs to a file chooser: the chooser itself, a sheet attached to it
-/// (its Go to Folder sheet; smoke-1 on 6f91869, 92ee67c9), or one drawn inside a chooser's frame.
-fileprivate func blockerPartOfFileChooser(_ sheet: AXUIElement, parent: AXUIElement?, choosers: [AXUIElement]) -> Bool {
+/// A System Settings sheet that belongs to a file chooser: the chooser itself (identified by its
+/// panel-service content), or a sheet attached to it or drawn inside its frame (its Go to Folder
+/// sheet; smoke-1 on 6f91869, 92ee67c9) whose text asks for no permission or authorization: such a
+/// sheet is never part of a chooser, wherever it is (review of d59fbd7).
+fileprivate func blockerPartOfFileChooser(_ sheet: AXUIElement, parent: AXUIElement?, choosers: [AXUIElement], pid: pid_t) -> Bool {
     if choosers.contains(where: { CFEqual($0, sheet) }) { return true }
-    if let parent = parent, choosers.contains(where: { CFEqual($0, parent) }) { return true }
-    guard let frame = blockerFrame(sheet) else { return false }
-    return choosers.compactMap(blockerFrame).contains { $0.insetBy(dx: -2, dy: -2).contains(frame) }
+    let attached = parent.map { parent in choosers.contains { CFEqual($0, parent) } } ?? false
+    let inside = blockerFrame(sheet).map { frame in choosers.compactMap(blockerFrame).contains { $0.insetBy(dx: -2, dy: -2).contains(frame) } } ?? false
+    guard attached || inside else { return false }
+    let title = blockerText(sheet, kAXTitleAttribute)
+    let summary = BlockerSummary(sheet, pid: pid, title: title, deadline: Date().addingTimeInterval(0.5))
+    return !ProtectedSystemUI.permissionWording(([title] + summary.texts + summary.buttons.map(\.title)).joined(separator: "\n"))
 }
 fileprivate func blockerFrame(_ element: AXUIElement) -> CGRect? {
     guard let position = blockerRead(element, kAXPositionAttribute), let size = blockerRead(element, kAXSizeAttribute),
@@ -256,7 +261,7 @@ extension Worker {
             // sheets attached to it (Login Items' "+" and its Go to Folder sheet; round 2 and smoke-1,
             // 92ee67c9; docs/features/tool-loop.md, 11ab). Adding an app to a privacy list through
             // one still needs the authentication that follows, which stays protected.
-            let filePanel = settings && sheet && blockerPartOfFileChooser(element, parent: parent, choosers: choosers)
+            let filePanel = settings && sheet && blockerPartOfFileChooser(element, parent: parent, choosers: choosers, pid: pid)
             let isProtected = settings && sheet && !filePanel
             guard detailed else {
                 result.append(ModalBlocker(info: [:], element: element, parent: parent, frame: frame, parentFrame: parentFrame, scope: scope, isProtected: isProtected, buttons: []))
@@ -427,7 +432,7 @@ extension Worker {
                 let choosers = sheets.map(\.0).filter { blockerFilePanel($0, pid: window.pid) }
                 for (sheet, parent) in sheets where !seen.contains(where: { CFEqual($0, sheet) }) {
                     seen.append(sheet)
-                    guard !blockerPartOfFileChooser(sheet, parent: parent, choosers: choosers) else { continue }
+                    guard !blockerPartOfFileChooser(sheet, parent: parent, choosers: choosers, pid: window.pid) else { continue }
                     guard let frame = blockerFrame(sheet) else { continue }
                     let row = settingsWindows.first { blockerSameFrame($0.bounds, frame) }
                         ?? BlockerScreenWindow(id: 0, pid: window.pid, layer: 0, bounds: frame, name: "", alpha: 1, order: window.order)
@@ -449,7 +454,7 @@ extension Worker {
 
     /// The complete report for a target (or only system UI without one). With an observation's
     /// targets, each blocker lists the element IDs of its buttons in that observation.
-    func blockerList(target: NSRunningApplication?, targets: [String: Target]? = nil, register: ((AXUIElement) -> String)? = nil) -> [[String: Any]] {
+    func blockerList(target: NSRunningApplication?, targets: [String: Target]? = nil, register: ((AXUIElement) -> String?)? = nil) -> [[String: Any]] {
         let deadline = Date().addingTimeInterval(4)
         var blockers: [ModalBlocker] = []
         if let target = target, ProtectedSystemUI.protectedKind(bundleId: target.bundleIdentifier ?? "", pid: target.processIdentifier) == nil {
@@ -499,6 +504,10 @@ extension Worker {
         var added: [String: Target] = [:]
         let pid = snapshot.pid
         output["blockers"] = blockerList(target: app, targets: snapshot.targets) { element in
+            // A remote view of security UI inside the app's own sheet keeps no ID (review of d59fbd7).
+            var owner: pid_t = 0
+            if AXUIElementGetPid(element, &owner) == .success, owner != pid,
+               ProtectedSystemUI.protectedKind(bundleId: ProtectedSystemUI.identity(owner).bundleId, pid: owner) != nil { return nil }
             let key: String
             if let existing = self.stableIDs[pid]?.first(where: { CFEqual($0.0, element) }) { key = existing.1 }
             else {

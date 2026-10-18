@@ -79,7 +79,8 @@ Protection
   observation. A button of the observed app's own unprotected blocker that the bounded
   read did not reach (an open panel's file browser used up the read before its Cancel)
   joins the observation with a new ID, so every such button has one; buttons of other
-  processes' and protected blockers never do. Without `app`, only on-screen system
+  processes' and protected blockers never do, nor a button a protected process draws inside
+  the app's own sheet. Without `app`, only on-screen system
   security/permission UI is listed.
 - Each blocker: `kind` (`app_sheet`, `app_alert`, `app_dialog`, `app_modal_window`,
   `system_security`, `system_permission`, `system_gatekeeper`, `system_alert`,

@@ -38,6 +38,10 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
     var responses: [String] = []
     var presenting: [String] = []
     var customSheet: NSWindow?
+    /// A permission-worded sheet on the second window, moved over the main window so the sheet
+    /// lies inside a chooser attached there (the chooser exception must not cover it).
+    var permSheet: NSWindow?
+    var secondFrame: NSRect?
     var modalWindow: NSWindow?
     var openPanel: NSOpenPanel?
     var savePanel: NSSavePanel?
@@ -177,6 +181,23 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
                 self.alert = nil
                 self.finish("alertsheet", response == .alertFirstButtonReturn ? "Sheet OK" : response == .alertSecondButtonReturn ? "Sheet Cancel" : "aborted")
             }
+        case "permsheet":
+            presenting.append("permsheet")
+            secondFrame = second.frame
+            second.setFrame(main.frame, display: true)
+            let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 140), styleMask: [.titled], backing: .buffered, defer: false)
+            let label = NSTextField(labelWithString: "“Blockers Fixture” would like to access your camera.")
+            label.frame = NSRect(x: 20, y: 80, width: 290, height: 24)
+            sheet.contentView?.addSubview(label)
+            button("Don’t Allow", in: sheet.contentView!, x: 30, action: #selector(closePermSheet))
+            button("Allow", in: sheet.contentView!, x: 170, action: #selector(closePermSheet))
+            permSheet = sheet
+            second.beginSheet(sheet) { _ in
+                self.permSheet = nil
+                if let frame = self.secondFrame { self.second.setFrame(frame, display: true); self.secondFrame = nil }
+                self.finish("permsheet", "closed")
+            }
+        case "closepermsheet": closePermSheet()
         case "sheet":
             presenting.append("sheet")
             let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 140), styleMask: [.titled], backing: .buffered, defer: false)
@@ -258,6 +279,7 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
             if let panel = savePanel { panel.cancel(nil) }
             if let panel = openPanel { panel.cancel(nil) }
             if let panel = openSheet { panel.cancel(nil) }
+            closePermSheet()
             if let alert = alert {
                 if let sheet = main.attachedSheet, sheet == alert.window { main.endSheet(sheet, returnCode: .abort) }
                 else { NSApp.abortModal() }
@@ -272,6 +294,7 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
         finish("modalflag", response)
     }
     @objc func closeSheet() { if let sheet = customSheet { main.endSheet(sheet) } }
+    @objc func closePermSheet() { if let sheet = permSheet { second.endSheet(sheet) } }
     @objc func modalDone() { NSApp.stopModal(withCode: .OK) }
     func record() {
         guard let statePath = statePath else { return }

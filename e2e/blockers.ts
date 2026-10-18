@@ -811,6 +811,59 @@ nodeRepl.write(JSON.stringify({ kinds: found.map((item) => item.kind), error }))
         sheets(listed)[0].protected === false,
       sheets(listed),
     );
+    // A permission-worded sheet drawn inside the chooser's frame (on the second window, moved
+    // over the main one) is never part of the chooser (review of d59fbd7).
+    await command("permsheet");
+    await until(
+      state,
+      (value) => value.presenting?.includes("permsheet"),
+      "permission sheet",
+    );
+    const withPermission = await until(
+      () => blockers(fixtureId, settingsLike),
+      (value) => sheets(value).length >= 2,
+      "permission sheet listed",
+    );
+    const permission = sheets(withPermission).find((item) =>
+      item.message.includes("would like to access"),
+    );
+    check(
+      "Settings-like chooser: a permission sheet inside the chooser stays protected",
+      permission?.protected === true && permission.filePanel !== true,
+      sheets(withPermission),
+    );
+    const secondWindow = (
+      (await state()) as unknown as { secondWindowNumber?: number }
+    ).secondWindowNumber;
+    const permissionView = (
+      await call(
+        "macos_observe",
+        { app: fixtureId, windowId: secondWindow, limit: 200 },
+        settingsLike,
+      )
+    ).data as unknown as Observation;
+    const allow = permissionView.elements.find(
+      (item) => item.role === "AXButton" && item.title === "Allow",
+    );
+    const refusedAllow = await call(
+      "macos_click",
+      {
+        observationId: permissionView.observationId,
+        elementId: allow?.elementId,
+      },
+      settingsLike,
+    );
+    check(
+      "Settings-like chooser: its Allow button is refused as security_dialog_protected",
+      refusedAllow.error?.code === "security_dialog_protected",
+      refusedAllow.error ?? allow,
+    );
+    await command("closepermsheet");
+    await until(
+      state,
+      (value) => value.responses.includes("permsheet:closed"),
+      "permission sheet closed",
+    );
     await call("macos_activate_app", { app: fixtureId }, settingsLike);
     const observe = async () =>
       (
