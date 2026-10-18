@@ -397,6 +397,20 @@ T20. **Round 2 report, the rest** (same branch, from eval/rounds/round-2/report.
 54. **`macos_start_app` refuses System Settings deep links** (`x-apple.systempreferences:`) as
     relative paths. Status: sent to the fixer.
 
+### Found in round 3 (main 38fee2c)
+
+55. **Calendar and Reminders scripts are denied without a prompt (-1743).** The Scripts helper
+    (`dev.novnski.macos-computer-use.scripts`, background-only) declares only
+    `NSAppleEventsUsageDescription`, so macOS denies its Calendar and Reminders access silently;
+    all three Calendar tasks and the Reminders task failed. Status: sent to the fixer (usage
+    descriptions). The source images now also hold the helper's Calendars, Reminders, Contacts,
+    Photos, media and folder grants and Automation of the scripted apps, written offline like
+    the SSH grants (from round 4).
+56. **The model skips a step the task names and does not read back its result.** It worked out an
+    average by hand although the task said to use the Calculator, and it created a Notes title by
+    script without opening the note (Notes rewrote the HTML). Status: the eval prompt says it
+    plainly from round 4; SKILL.md lines sent to the fixer.
+
 ### Runs discarded
 
 - The first full MacArena run (11 episodes, 2 passed) was stopped: its base had an unanswered
