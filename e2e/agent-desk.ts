@@ -69,6 +69,8 @@ type Probe = {
   windows: ProbeWindow[];
   pointer: { x: number; y: number };
   frontmost: { pid: number; bundleId: string; name: string };
+  /** Owner of the frontmost normal window on screen: the window server's front app. */
+  frontWindowOwner: number;
 };
 type FixtureWindow = {
   number: number;
@@ -79,6 +81,8 @@ type FixtureWindow = {
 };
 type FixtureState = {
   pid: number;
+  /** NSApp.isActive: the window server made this app the active one. */
+  active: boolean;
   activations: number[];
   activationAttempts: { method: string; at: number }[];
   clicks: number;
@@ -506,8 +510,20 @@ async function guardMode() {
         { now: frontmostApp() },
       );
     }
-    if (userFront.bundleId)
-      await call("macos_activate_app", { app: userFront.bundleId });
+    // The lab's case (smoke-1 on 6f91869): the user's front app is a current app that has not
+    // yielded activation (Safari there). The windows fixture, built with the current SDK, stands
+    // in for it, brought to the front the way a user does (open -a, LaunchServices).
+    execFileSync("open", ["-a", fixtures.windows.path]);
+    const userLikeFront = await eventually(
+      () => fixtureState(fixtures.windows.id),
+      (state) => state?.active === true,
+      3000,
+    );
+    check(
+      "the user-like front app became active through open -a",
+      userLikeFront.ok,
+      { ms: userLikeFront.ms, now: frontmostApp() },
+    );
     const explicit = await call("macos_activate_app", {
       app: fixtures.activator.id,
     });
@@ -516,15 +532,31 @@ async function guardMode() {
     const activatedApp = explicit.data.app as
       | { isFrontmost?: boolean; pid?: number }
       | undefined;
+    // Active for the window server too, which System Events, graders and keys follow: the
+    // activator itself reports NSApp.isActive. lsappinfo (frontmostApp) already named an app whose
+    // activation from the background worker left the keys with the previous app (smoke-1 on
+    // 6f91869, 1d90419a; FrontApp.swift).
+    const activeState = await eventually(
+      () => fixtureState(fixtures.activator.id),
+      (state) => state?.active === true,
+      1500,
+    );
     check(
       "macos_activate_app confirms the app is in front",
       explicit.ok &&
         explicit.data.status === "frontmost" &&
         activatedApp?.isFrontmost === true &&
         frontmostApp().pid === aPid &&
+        activeState.ok &&
         typeof (explicit.data.activation as { method?: string } | undefined)
           ?.method === "string",
-      { result: explicit.data, now: frontmostApp() },
+      {
+        result: explicit.data,
+        now: frontmostApp(),
+        activatorActive: activeState.value?.active,
+        userLikeFrontActive: (await fixtureState(fixtures.windows.id))?.active,
+        frontWindowOwner: probe().frontWindowOwner,
+      },
     );
     const front = await eventually(frontmostApp, (f) => f.pid === aPid, 3000);
     await sleep(1200);

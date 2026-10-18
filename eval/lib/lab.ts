@@ -205,6 +205,22 @@ export const softResetScript = [
   "sleep 1; true",
 ].join("\n");
 
+export const noLockScript = [
+  "defaults -currentHost write com.apple.screensaver idleTime -int 0",
+  "defaults write com.apple.screensaver idleTime -int 0",
+  "sudo -n pmset -a displaysleep 0 sleep 0 >/dev/null 2>&1",
+  "true",
+].join("\n");
+/** True while the guest's console is locked (screen saver password, lock screen). */
+async function screenLocked(lab: Lab): Promise<boolean> {
+  const read = await labSsh(
+    lab,
+    "ioreg -n Root -d1 | grep -c '\"IOConsoleLocked\" = Yes'",
+    30000,
+  );
+  return read.stdout.trim() !== "0" && read.stdout.trim() !== "";
+}
+
 export type Build = {
   commit: string;
   serverTree: string;
@@ -238,6 +254,10 @@ export async function labSync(
     throw new Error(
       `${lab.vm}: saving the login environment failed: ${env.stderr}`,
     );
+  // A long-lived guest must never lock its screen: the screen saver starts after 20 idle minutes
+  // and asks for the password, and on a locked screen loginwindow owns the front, so every
+  // activation and frontmost check fails (the OSWorld lab after an idle stretch).
+  await labSsh(lab, noLockScript, 30000);
   // The previous build's server and worker must not answer for the new one.
   await labSsh(lab, softResetScript, 60000);
   await guestReady(labGuest(lab, "sync").mcp, 60000);
@@ -368,8 +388,12 @@ export class LabProvider implements Provider {
   }
   async start(episode: string): Promise<Guest> {
     await labUp(this.root, this.lab);
-    // A retry after an environment failure gets the full restart upstream gives every task.
-    if (/-[2-9]$/.test(episode)) await labReboot(this.lab);
+    // A retry after an environment failure gets the full restart upstream gives every task, and a
+    // locked screen gets one too (the images log in automatically).
+    if (/-[2-9]$/.test(episode) || (await screenLocked(this.lab))) {
+      await labReboot(this.lab);
+      await labSsh(this.lab, noLockScript, 30000);
+    }
     const reset = await labSsh(this.lab, softResetScript, 60000);
     if (reset.code !== 0 && reset.code !== 1)
       throw new Error(
