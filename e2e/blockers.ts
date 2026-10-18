@@ -816,9 +816,14 @@ nodeRepl.write(JSON.stringify({ kinds: found.map((item) => item.kind), error }))
           settingsLike,
         )
       ).data as unknown as Observation;
+    // No menu command matches ⌘⇧G, so it goes to the chooser with the fixture in front.
     const goTo = await call(
       "macos_press_key",
-      { observationId: (await observe()).observationId, key: "cmd+shift+g" },
+      {
+        observationId: (await observe()).observationId,
+        key: "cmd+shift+g",
+        delivery: "foreground",
+      },
       settingsLike,
     );
     check("Settings-like chooser: ⌘⇧G is sent", goTo.ok, goTo.error);
@@ -848,7 +853,11 @@ nodeRepl.write(JSON.stringify({ kinds: found.map((item) => item.kind), error }))
     for (let i = 0; i < 2; i++)
       await call(
         "macos_press_key",
-        { observationId: (await observe()).observationId, key: "escape" },
+        {
+          observationId: (await observe()).observationId,
+          key: "escape",
+          delivery: "foreground",
+        },
         settingsLike,
       );
     await until(

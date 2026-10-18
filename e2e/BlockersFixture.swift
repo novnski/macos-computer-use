@@ -257,6 +257,7 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
             if let sheet = customSheet { main.endSheet(sheet) }
             if let panel = savePanel { panel.cancel(nil) }
             if let panel = openPanel { panel.cancel(nil) }
+            if let panel = openSheet { panel.cancel(nil) }
             if let alert = alert {
                 if let sheet = main.attachedSheet, sheet == alert.window { main.endSheet(sheet, returnCode: .abort) }
                 else { NSApp.abortModal() }
