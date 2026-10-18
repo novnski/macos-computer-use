@@ -928,6 +928,38 @@ nodeRepl.write(JSON.stringify({ kinds: found.map((item) => item.kind), error }))
         `${name} closed`,
       );
     }
+    // Attached to the open panel itself, as its Go to Folder sheet is: a native field above a
+    // scroll area that holds a secure field and Allow / Deny stays protected; the content views
+    // are scanned for those signals (review of e0e7257).
+    await command("contentsheet");
+    await until(
+      state,
+      (value) => value.presenting?.includes("contentsheet"),
+      "content sheet",
+    );
+    const openSheetId = sheets(listed)[0].windowId;
+    const withContent = await until(
+      () => blockers(fixtureId, settingsLike),
+      (value) =>
+        sheets(value).some((item) => item.message !== "Fixture open sheet"),
+      "content sheet listed",
+    );
+    const trap = sheets(withContent).find(
+      (item) => item.message !== "Fixture open sheet",
+    );
+    check(
+      "Settings-like chooser: a field above a list with a secure field and Allow / Deny, attached to the chooser, stays protected",
+      trap?.protected === true &&
+        trap.filePanel !== true &&
+        trap.parentWindowId === openSheetId,
+      { trap, openSheetId },
+    );
+    await command("closecontentsheet");
+    await until(
+      state,
+      (value) => value.responses.includes("contentsheet:closed"),
+      "content sheet closed",
+    );
     await call("macos_activate_app", { app: fixtureId }, settingsLike);
     const observe = async () =>
       (
