@@ -729,6 +729,53 @@ and Google Drive at run time. Chrome in the published OSWorld image updates itse
 (139 to 155 within one episode); `prepare-base` removes Google's updater since `7df15fa`, so
 bases built from then on keep 139.0.7258.155.
 
+## Lab VMs (`eval/lib/lab.ts`, `run --lab`)
+
+Every benchmark run and every E2E suite runs in long-lived headless Tart VMs; nothing drives the
+user's screen. `mcu-macarena` (MacArena image) and `mcu-osworld` (the image of the macOSWorld and
+OSWorld ports) are the benchmark labs, made from the prepared UTM bases with
+`eval/lab/from-utm.py` (APFS clones of the disk and auxiliary storage, the same hardware model and
+machine identifier). `mcu-macos-27` is the test VM of `scripts/vm-e2e.ts`.
+
+### Failure modes
+
+1. **A VPN kill switch blocks the guests.** NordLayer routes all networks through its tunnel
+   (`includeAllNetworks`), so macOS drops vmnet's bridge: UTM and Tart's default NAT guests got
+   no DHCP lease and SSH never connected, and the runner waited up to four hours. The labs use
+   gvproxy's userspace network instead (`eval/lab/tart-net.py`: Tart's `--net-fd` socket to
+   gvproxy in vfkit mode). The guest's connections out become ordinary host sockets that go
+   through the VPN; its SSH and Chrome debugging port are forwarded to 127.0.0.1. Checked with
+   NordLayer connected: SSH 10 s after start, `curl https://www.apple.com` 200 from the guest.
+2. **A clone and boot per task.** UTM episode clones cost about 35 s per task (clone, boot,
+   lease, SSH) plus a UTM window. Upstream MacArena runs every task in one VM and restarts it
+   between tasks without reverting the disk (`desktop_env/providers/utm/provider.py`). The lab
+   runs every task in the same live VM; between tasks it quits every app, the previous server and
+   worker, stray system alerts and Finder's windows, and clears loginwindow's relaunch list
+   (`softResetScript`). An environment failure is retried after a full reboot.
+3. **A new build loses its grants.** The worker keeps the host's Apple Development signature, so
+   the guest's TCC rows (keyed by its designated requirement) hold for every build. `lab sync`
+   copies the build in about 20 s and checks Accessibility, Screen Recording and the `always`
+   policy through the guest's own server; no prompt appears.
+4. **A stale build answers.** `run --lab` refuses unless the guest's `BASE.json` names this
+   checkout's server tree and worker build (`lab sync` writes it).
+5. **Two macOS guests at most.** Apple's Virtualization framework runs two macOS guests at once,
+   so the test VM and one lab, or both labs, run together; `ops/lab-round.sh --one-slot` keeps
+   one slot for the test VM.
+6. **A test VM tied to one checkout.** A running Tart VM keeps the shares it started with, so
+   `vm-e2e.ts` exchanges files through `~/Library/Caches/mcu-vm/<vm>/out/` instead of a checkout's
+   `artifacts/`; any checkout (the fixer's, the gate's) can run suites in the same VM in turn,
+   under the shared lock.
+
+### Commands
+
+```bash
+bun eval/runner.ts lab up macarena            # headless, SSH 127.0.0.1:2201
+bun eval/runner.ts lab sync macarena          # this checkout's build into the guest
+bun eval/runner.ts run --suite macarena --lab macarena --max-usd 10 --approved
+bun eval/runner.ts lab status                 # running or stopped, and which build
+bun eval/runner.ts lab down macarena
+```
+
 ## Performance gate (`bun e2e/bench.ts --gate <baseline result.json>`)
 
 Speed is a merge requirement: nothing merges into main that is slower than main. The baseline

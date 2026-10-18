@@ -35,7 +35,9 @@ if (!command || !vm) {
 }
 const shared = "/Volumes/My Shared Files";
 const guestRepo = "~/macos-computer-use";
-const out = resolve(root, "artifacts/vm", vm);
+// One fixed exchange folder per VM, not per checkout: a running VM keeps the shares it started
+// with, so any checkout (the fixer's, the gate's) can run suites in the same long-lived VM.
+const out = resolve(homedir(), "Library/Caches/mcu-vm", vm, "out");
 
 // check-chrome-launches: no launch. This file copies Chrome for Testing into the guest; the
 // suites that launch it there pass the keychain flags themselves.
@@ -62,7 +64,6 @@ function hostShares(): string[] {
   const cache = resolve(homedir(), "Library/Caches/ms-playwright");
   const chromium = chromiumName();
   return [
-    `--dir=repo:${root}:ro`,
     `--dir=bun:${bun}:ro`,
     `--dir=node:${node}:ro`,
     `--dir=pw:${resolve(cache, chromium)}:ro`,
@@ -119,6 +120,7 @@ const tools = `export PATH="$HOME/vm-tools/bun:$HOME/vm-tools/node/bin:$PATH"`;
 
 /** Copies this checkout and the shared tools into the guest. */
 function sync() {
+  mkdirSync(out, { recursive: true });
   // The marks suite also exercises Electron. Reuse only its matching host-cached macOS archive;
   // do not silently skip that feature or download/install anything inside the guest.
   let electronArchive: string | undefined;
