@@ -490,7 +490,9 @@ final class Worker {
             var owner: pid_t?
             var hit: AXUIElement?
             let systemWide = AXUIElementCreateSystemWide()
+            // The system-wide element's timeout is the process-wide default: this hit test only.
             AXUIElementSetMessagingTimeout(systemWide, 0.5)
+            defer { AXUIElementSetMessagingTimeout(systemWide, 0) }
             var hitPid: pid_t = 0
             if AXUIElementCopyElementAtPosition(systemWide, Float(x), Float(y), &hit) == .success, let hit = hit,
                AXUIElementGetPid(hit, &hitPid) == .success, hitPid > 0, hitPid != getpid() { owner = hitPid }

@@ -21,7 +21,7 @@ extension Worker {
         if app.isHidden { _ = app.unhide() }
         // Each route is confirmed against what keyboard input and System Events see (FrontApp.swift):
         // NSWorkspace alone accepted an activation that left the keys with the previous app.
-        var (confirmed, methods) = try FrontApp.bring(app, routes: FrontApp.agentRoutes, budget: 4.5) { try feedback.check() }
+        var (confirmed, methods) = try FrontApp.bring(app, routes: FrontApp.routes, budget: 4.5) { try feedback.check() }
         // Settled: still in front 300 ms later (nothing took it back).
         if confirmed { confirmed = !ForegroundLease.wait(0.3) { !FrontApp.isFront(pid) } }
         // Recorded also when unconfirmed: under when_idle the turn's end gives the user's app back

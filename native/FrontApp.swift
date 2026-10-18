@@ -12,7 +12,10 @@ enum FrontApp {
     /// The system-wide focused application (Accessibility): the app keyboard input goes to.
     static func focusedPid() -> pid_t? {
         let system = AXUIElementCreateSystemWide()
+        // A timeout on the system-wide element is the process-wide default for every later AX call:
+        // set it for this query only (review of eadeafa).
         AXUIElementSetMessagingTimeout(system, 0.5)
+        defer { AXUIElementSetMessagingTimeout(system, 0) }
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(system, kAXFocusedApplicationAttribute as CFString, &value) == .success,
               let value = value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
@@ -22,9 +25,10 @@ enum FrontApp {
 
     static func isFront(_ pid: pid_t) -> Bool {
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return false }
-        // Without Accessibility there is no second opinion.
-        guard AXIsProcessTrusted() else { return true }
-        return focusedPid() == pid
+        // Without Accessibility there is no second opinion, and a failed query is no answer: either
+        // way NSWorkspace decides that read (a shortcut must not abort over a slow query).
+        guard AXIsProcessTrusted(), let focused = focusedPid() else { return true }
+        return focused == pid
     }
 
     /// Both views of the front app, for messages and details.
@@ -38,12 +42,12 @@ enum FrontApp {
 
     enum Route { case open, activate, accessibility, windowServer }
 
-    /// The agent's own activation (macos_activate_app): LaunchServices' open first, what `open -a`
-    /// and the Dock do. A running app also gets the reopen event, so one without windows opens its
-    /// main window, as it does from the Dock.
-    static let agentRoutes: [Route] = [.open, .activate, .accessibility, .windowServer]
-    /// A lease's brief activation and giving an app back: the routes without the reopen event first.
-    static let briefRoutes: [Route] = [.activate, .windowServer, .accessibility, .open]
+    /// The public call, Accessibility's frontmost attribute and the window server first; each is
+    /// confirmed against keyboard focus, so a half activation falls through. LaunchServices' open
+    /// (what `open -a` and the Dock do) comes last: a running app also gets the reopen event, and a
+    /// windowless TextEdit, Preview or iWork app then shows an Open panel, a new document or the
+    /// template chooser (review of eadeafa).
+    static let routes: [Route] = [.activate, .accessibility, .windowServer, .open]
 
     /// Brings `app` to the front by the first route that works within `budget` seconds, each
     /// confirmed by isFront. `check` runs while waiting (cancellation, Stop, a lease's input guard).

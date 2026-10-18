@@ -519,7 +519,11 @@ async function guardMode() {
       (state) => state?.active === true,
       3000,
     );
-    steps.push({ userLikeFront: userLikeFront.ok, ms: userLikeFront.ms });
+    check(
+      "the user-like front app became active through open -a",
+      userLikeFront.ok,
+      { ms: userLikeFront.ms, now: frontmostApp() },
+    );
     const explicit = await call("macos_activate_app", {
       app: fixtures.activator.id,
     });

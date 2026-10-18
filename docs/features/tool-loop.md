@@ -471,14 +471,18 @@ c. **`macos_activate_app` did not bring the app forward and said `dispatched`** 
    still named Safari; `open -a` moved all three (1d90419a, likely 4fb31f99 and 8887a199). The
    confirmation read NSWorkspace alone. In front now means NSWorkspace and the system-wide focused
    application (`AXUIElementCreateSystemWide`, `kAXFocusedApplicationAttribute`) agree
-   (`native/FrontApp.swift`). macos_activate_app first asks LaunchServices to open the running
-   app with `activates` (what `open -a` and the Dock do; an app without windows opens its main
-   window from the reopen event, as from the Dock), then `activate`, `AXFrontmost` and the window
-   server, each confirmed that way, within 4.5 s. `activation_unconfirmed` reports both views
-   (`details.frontmost.workspace`, `.focused`). The same check guards the foreground lease
-   (which activates and gives the app back through `activate` and the window server first, with
-   LaunchServices' open last, so the user's app gets no reopen event unless nothing else works),
-   foreground keys, the focus guard's revert and `when_idle`'s turn-end restore. agent-desk guard
+   (`native/FrontApp.swift`); a failed focus query is no answer, and NSWorkspace decides that
+   read. Every activation (macos_activate_app within 4.5 s, the foreground lease and giving an app
+   back) tries `activate`, `AXFrontmost` and the window server, each confirmed that way, so a half
+   activation falls through, and LaunchServices' open with `activates` (what `open -a` and the
+   Dock do) last: it also sends a running app the reopen event, and a windowless TextEdit, Preview
+   or iWork app then shows an Open panel, a new document or the template chooser.
+   `activation_unconfirmed` reports both views (`details.frontmost.workspace`, `.focused`). The
+   same check guards foreground keys, the focus guard's revert and `when_idle`'s turn-end
+   restore. The focus query sets a 0.5 s timeout on the system-wide element, which is the
+   worker's default for every later AX call without its own, so it restores the default after
+   the query, as the coordinate check's hit test now does too (it had left 0.5 s since 32a30a6;
+   native-actions sets a value the app answers after 1.5 s after a refused coordinate). agent-desk guard
    brings a current-SDK fixture to the front with `open -a` (standing in for Safari), then checks
    that the activated app reports itself active (`NSApp.isActive`, the window server's view),
    besides `lsappinfo`. The macOS 27 test VM does not reproduce the half state: on 6f91869 plain

@@ -924,6 +924,36 @@ try {
   });
   await focusKept("drag");
 
+  // A coordinate refused outside the app runs a system-wide hit test. A timeout set on the
+  // system-wide element is the worker's default for every later AX call without its own: it was
+  // left at 0.5 s, so a value set that the app answers after 1.5 s failed (review of eadeafa).
+  await check(
+    "a refused coordinate leaves later AX calls their default timeout",
+    async () => {
+      const o = await observe();
+      // (5, 5) is in the menu bar, outside every fixture window.
+      await refused(
+        "macos_click",
+        { observationId: o.observationId, x: 5, y: 5 },
+        "outside_app_window",
+      );
+      const after = await observe();
+      const t = await fixtureTime();
+      const reply = await call("macos_set_value", {
+        observationId: after.observationId,
+        elementId: find(after, "Slow field").elementId,
+        text: "set slowly",
+      });
+      assert.equal(reply.ok, true, JSON.stringify(reply.error));
+      const set = await until(
+        () => eventsSince(t, ["slow_value"]),
+        (events) => events.length === 1,
+        "the slow field was set",
+      );
+      return { value: set[0]?.value };
+    },
+  );
+
   // ---- 6. Hover ----
   // Measurement with an explicit pointer route (the default refuses AppKit hover, below). Two
   // passes: one run after the drag delivered no events to its first two targets.

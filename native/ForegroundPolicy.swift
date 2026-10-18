@@ -95,7 +95,7 @@ final class ForegroundPolicy: NSObject, NSMenuDelegate {
         guard let entry = activations.removeValue(forKey: session), !entry.previous.isTerminated,
               FrontApp.isFront(entry.target.processIdentifier),
               Self.inputIdle >= 2 else { return }
-        _ = FrontApp.bring(entry.previous, routes: FrontApp.briefRoutes, budget: 1.5) {}
+        _ = FrontApp.bring(entry.previous, routes: FrontApp.routes, budget: 1.5) {}
     }
     /// Before session-level input to the frontmost app (foreground paste, shortcuts).
     func authorizeForegroundInput(_ operation: String) throws {
