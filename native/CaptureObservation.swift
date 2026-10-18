@@ -41,6 +41,7 @@ extension Worker {
         // Expired ones go, remembered as expired; the app's other observations stay.
         for (old, state) in snapshots where Date().timeIntervalSince(state.created) >= maxAge { retire(old, .expired) }
         snapshots = snapshots.filter { Date().timeIntervalSince($0.value.created) < maxAge }
+        needsObservation.remove(pid)
         snapshots[id] = Snapshot(id: id, pid: pid, bundle: bundle, created: Date(), targets: [:], windows: [bounds],
                                  interventionToken: token, image: CaptureSpace(bounds: bounds, width: width, height: height))
     }

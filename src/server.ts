@@ -4,7 +4,11 @@ import { z } from "zod/v4";
 import { withActionImage } from "./action-image.js";
 import { registerActivityTool, summaryInput } from "./activity.js";
 import { onAgentDesk, registerAgentDeskTools } from "./agent-desk.js";
-import { registerAxActionTools } from "./ax-actions.js";
+import {
+  appCommandObservationId,
+  appCommandRefusal,
+  registerAxActionTools,
+} from "./ax-actions.js";
 import { actionOptions, registerBatchTool } from "./batch.js";
 import { registerBlockersTool } from "./blockers.js";
 import { endBrowserTask } from "./browser.js";
@@ -553,17 +557,25 @@ server.registerTool(
   {
     title: "Press key or shortcut",
     description: `${actionDescription} Supports targeted background delivery. Keys include letters, digits, enter, tab, escape, arrows, home/end, pageup/pagedown; modifiers use cmd+shift+a syntax.`,
-    inputSchema: z.object({
-      observationId,
-      ...actionOptions,
-      ...actionScreenshot,
-      delivery,
-      ...leaseInput,
-      key: z.string().min(1).max(100),
-      durationMs: z.number().int().min(0).max(120000).optional(),
-      target: focusedTarget,
-      ...summaryInput,
-    }),
+    inputSchema: z
+      .object({
+        observationId: appCommandObservationId.optional(),
+        app: app
+          .optional()
+          .describe("Without observationId: menu shortcuts only."),
+        ...actionOptions,
+        ...actionScreenshot,
+        delivery,
+        ...leaseInput,
+        key: z.string().min(1).max(100),
+        durationMs: z.number().int().min(0).max(120000).optional(),
+        target: focusedTarget,
+        ...summaryInput,
+      })
+      .refine(
+        (v) => v.observationId?.length === 36 || v.app !== undefined,
+        appCommandRefusal,
+      ),
     outputSchema,
     annotations: mutation,
   },
