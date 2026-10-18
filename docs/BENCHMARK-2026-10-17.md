@@ -19,7 +19,7 @@ docs/features/evaluation.md, "Lab VMs"), with the user's VPN on. UTM, `round.sh`
 | round 2 | `0369e2b` | 14 of 49 | 29 of 45 run (stopped early) | `rounds/round-2` |
 | round 3 | `38fee2c` | 15 of 49 (33% of 46 reachable) | 97 of 133 run (73%) | `rounds/round-3` |
 | smoke-0 (lab, same product code as round 3) | `a8d9e98`/`d51089d` | 9 of 23 (round 3: 5) | 9 of 22 (round 3: 7) | `rounds/smoke-0`, `rounds/smoke-0m` |
-| smoke-1 (round 3 fixes) | `6f91869` | running | running | `rounds/smoke-1` |
+| smoke-1 (round 3 fixes) | `6f91869` | 14 of 23 | 11 of 22 | `rounds/smoke-1` (25 of 45; round 3: 12) |
 
 Smoke rounds run the 45 tasks in `ops/smoke-r3.txt` (round 3's product failures plus 12 canaries
 that passed) with upstream's fixed delays at 30 %; they are for iteration speed, not scores.
@@ -559,6 +559,33 @@ checks are in docs/features/tool-loop.md, section 12, unless noted.
     what a script created (12c3de99, a1b99040, e4b774ef), `isFrontmost: false` means not in
     front, no `entire contents` walks, and the new codes (`privacy_permission_required`,
     `activation_unconfirmed`, batch `unconfirmed`).
+
+### Found in the lab smoke rounds (smoke-0 on a8d9e98/d51089d, smoke-1 on 6f91869)
+
+75. **A kill-switch VPN blocked every guest** (infrastructure). NordLayer's `includeAllNetworks`
+    drops vmnet's bridge; rounds waited up to four hours. Fixed: lab VMs on gvproxy's userspace
+    network (docs/features/evaluation.md, "Lab VMs").
+76. **Two labs shared one MAC** (infrastructure, smoke-1). Tart reassigned the second VM's MAC,
+    its guest missed gvproxy's static lease and SSH never connected. Fixed in `608494f`: a MAC per
+    VM and a gvproxy config whose lease is the VM's own MAC.
+77. **The soft reset missed apps in Utilities folders** (infrastructure, smoke-0, efd1a2f9): a
+    Screenshot toolbar and alert from the previous task. Fixed in `c423592`.
+78. **The labs lacked the Scripts helper's grants** (infrastructure, smoke-1, eac769c0, 92ee67c9:
+    `automation_prompt_pending` for System Events). The labs were cloned from bases made before
+    item 55's offline grants; `ops/grant-scripts-helper.sh` wrote them into the stopped lab disks
+    and their golden copies.
+79. **`macos_activate_app` only half-activates** (product, smoke-1, 1d90419a; likely 4fb31f99 and
+    8887a199). It answers `status: "frontmost"`, and `lsappinfo` and NSWorkspace agree, but System
+    Events' frontmost process (what graders and the keyboard use) stays the previous app;
+    `open -a` moves all three. Sent to the fixer: confirm against the system-wide focused
+    application, activate through NSWorkspace.openApplication(activates: true) first.
+80. **Item 53 is still open** (product, 92ee67c9): typing into the Login Items "+" file chooser is
+    refused as `security_dialog_protected`. Sent to the fixer.
+81. **Automator 0/3 and Anaconda 0/2 in smoke-1** (product and model): tool friction in the
+    transcripts (blocked_by_modal, wrong_window, replace_unsupported) and the Qt sign-in dialog.
+    Sent to the fixer.
+82. **Notes made by script fail graders** (skill, a1b99040, e4b774ef): graders expect the HTML
+    Notes writes for typed text. Sent to the fixer as a SKILL.md change.
 
 ### Runs discarded
 
