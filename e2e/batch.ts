@@ -275,6 +275,9 @@ async function windowShot() {
 /** The wait step a cancellation case interrupts: long enough to cancel inside it, short enough
  * that proving the next step never ran costs little. */
 const cancelWaitMs = 1500;
+/** Past the wait's end, the time an uncancelled next step would need to show: the first step's
+ * light effect check and the click itself (batch steps take no settle, docs/features/batch.md). */
+const nextStepMs = 1000;
 const countLabel = (observation: Json) =>
   observation.elements.find(
     (item: Json) =>
@@ -1869,7 +1872,9 @@ try {
     const result = await pending;
     assert.equal(result.ok, false);
     // Past the wait's end (a quiet period: only time shows a step that never ran).
-    await Bun.sleep(Math.max(0, firstAt + cancelWaitMs + 700 - Date.now()));
+    await Bun.sleep(
+      Math.max(0, firstAt + cancelWaitMs + nextStepMs - Date.now()),
+    );
     const after = await readState();
     assert.equal(
       after.count,
@@ -2033,7 +2038,9 @@ try {
       controller.abort();
       await pending;
       // Past the wait's end (a quiet period: only time shows a step that never ran).
-      await Bun.sleep(Math.max(0, firstAt + cancelWaitMs + 700 - Date.now()));
+      await Bun.sleep(
+        Math.max(0, firstAt + cancelWaitMs + nextStepMs - Date.now()),
+      );
       assert.equal(
         (await readState()).count,
         start.count + 1,

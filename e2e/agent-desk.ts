@@ -181,19 +181,24 @@ const same = (a?: Rect, b?: Rect, tolerance = 1) =>
   Math.abs(a.width - b.width) <= tolerance &&
   Math.abs(a.height - b.height) <= tolerance;
 /**
- * Windows present in both snapshots whose origin changed (cursor sprites excluded). A display
- * change that relocates windows moves their origin; a window that only changed size kept its place
- * (the VM's own Terminal snaps its width to whole columns when the display list changes, which
- * failed this check once in gate-a5787ea). Size-only changes are returned by `resizedOnly`.
+ * Windows present in both snapshots whose bounds changed (cursor sprites excluded), except a
+ * window that kept its origin and changed width and height by under 2 %: the VM's own Terminal
+ * snaps its width to whole columns (about 1 %) when the display list changes, which failed this
+ * check once in gate-a5787ea. Those are returned by `resizedInPlace` and noted.
  */
 function moved(before: Probe, after: Probe, excludePids: Set<number>) {
-  return changed(before, after, excludePids).filter(
-    (w) => w.before.x !== w.after.x || w.before.y !== w.after.y,
-  );
+  return changed(before, after, excludePids).filter((w) => !nudged(w));
 }
-function resizedOnly(before: Probe, after: Probe, excludePids: Set<number>) {
-  return changed(before, after, excludePids).filter(
-    (w) => w.before.x === w.after.x && w.before.y === w.after.y,
+function resizedInPlace(before: Probe, after: Probe, excludePids: Set<number>) {
+  return changed(before, after, excludePids).filter(nudged);
+}
+function nudged(w: { before: Rect; after: Rect }) {
+  const under = (a: number, b: number) => Math.abs(b - a) < 0.02 * a;
+  return (
+    w.before.x === w.after.x &&
+    w.before.y === w.after.y &&
+    under(w.before.width, w.after.width) &&
+    under(w.before.height, w.after.height)
   );
 }
 function changed(before: Probe, after: Probe, excludePids: Set<number>) {
@@ -397,7 +402,7 @@ async function guardMode() {
   const closedAfterMs = Date.now() - pressedAt;
   check(
     "the causal window closes 3 seconds after the action",
-    closing.ok && closedAfterMs >= 2500,
+    closing.ok && closedAfterMs >= 2500 && closedAfterMs <= 4000,
     { closedAfterMs, targets: closing.value.targets },
   );
   collect(await desk("status"));
@@ -644,10 +649,10 @@ try {
       placement,
     );
     const attachMoves = moved(baseline, attached, fixturePids);
-    const attachResized = resizedOnly(baseline, attached, fixturePids);
+    const attachResized = resizedInPlace(baseline, attached, fixturePids);
     if (attachResized.length)
       note(
-        "windows resized in place (origin kept) when the desk attached",
+        "windows resized in place by under 2 % when the desk attached",
         "warn",
         attachResized,
       );
@@ -1087,10 +1092,10 @@ try {
     await sleep(1500);
     const cycleProbe = probe();
     const cycleMoves = moved(baseline, cycleProbe, fixturePids);
-    const cycleResized = resizedOnly(baseline, cycleProbe, fixturePids);
+    const cycleResized = resizedInPlace(baseline, cycleProbe, fixturePids);
     if (cycleResized.length)
       note(
-        "windows resized in place (origin kept) over the full cycle",
+        "windows resized in place by under 2 % over the full cycle",
         "warn",
         cycleResized,
       );

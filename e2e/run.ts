@@ -24,13 +24,16 @@ const privateSocket =
     ? socketPath()
     : undefined;
 if (privateSocket) process.env.MACOS_COMPUTER_USE_SOCKET_PATH = privateSocket;
-// The daemon run (native-daemon) checks the transport: every tool round trip, images and refusals
-// over the socket. Blocks whose behavior does not depend on the transport (foreground activation,
-// the full-screen Space, the forced-inversion scroll, which starts its own stdio server) run once,
-// in the stdio run (docs/features/evaluation.md, "E2E suite budget").
-const transportOnly = process.env.MACOS_COMPUTER_USE_WORKER_MODE === "daemon";
+// Blocks that ran in both runs run once, where they belong (docs/features/evaluation.md, "E2E
+// suite budget"). The daemon is the production worker (the default, and the CLI's), launched by
+// LaunchServices rather than spawned, which macOS 14+ activation rules tell apart: foreground
+// activation, the turn cleanup and the full-screen Space run in the daemon run (native-daemon).
+// The forced-inversion scroll starts its own stdio server, so it runs in the stdio run (native).
+const daemonRun = process.env.MACOS_COMPUTER_USE_WORKER_MODE === "daemon";
+const daemonCovers =
+  "covered by the daemon run (native-daemon), the production worker mode";
 const stdioCovers =
-  "covered by the stdio run (native); the daemon run checks the transport";
+  "covered by the stdio run (native): the case starts its own stdio server";
 const directory = resolve(
   root,
   `artifacts/e2e-${new Date().toISOString().replace(/[:.]/g, "-")}`,
@@ -637,7 +640,7 @@ try {
   const backgroundScroll = await scrollDirections();
   steps.push({
     backgroundScrollDirections: backgroundScroll,
-    wrongWayScroll: transportOnly
+    wrongWayScroll: daemonRun
       ? stdioCovers
       : await wrongWayScroll(
           backgroundScroll[0].scroll as Record<string, unknown>,
@@ -676,9 +679,9 @@ try {
       "background input must not move hardware pointer",
     );
   }
-  if (!foregroundTests || transportOnly)
+  if (!foregroundTests || !daemonRun)
     steps.push({
-      foregroundSteps: transportOnly ? stdioCovers : foregroundSkipReason,
+      foregroundSteps: foregroundTests ? daemonCovers : foregroundSkipReason,
     });
   else {
     await call("macos_activate_app", { app });
@@ -968,9 +971,9 @@ try {
     }
   }
   // The user works in a full-screen app on its own Space; the fixture stays on the desktop Space.
-  if (!foregroundTests || transportOnly)
+  if (!foregroundTests || !daemonRun)
     steps.push({
-      fullScreenSpace: transportOnly ? stdioCovers : foregroundSkipReason,
+      fullScreenSpace: foregroundTests ? daemonCovers : foregroundSkipReason,
     });
   else if (process.env.MACOS_COMPUTER_USE_E2E_SKIP_SPACES !== "1") {
     const companionState = resolve(directory, "companion-state.json");
