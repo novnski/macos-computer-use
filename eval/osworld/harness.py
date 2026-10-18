@@ -190,7 +190,7 @@ def load_upstream(macarena):
     return DesktopEnv, PythonController, SetupController, getters, metrics
 
 
-def make_env(macarena, vm_ip, cache):
+def make_env(macarena, vm_ip, cache, chromium_port=CHROMIUM_PORT):
     DesktopEnv, PythonController, SetupController, _, _ = load_upstream(macarena)
 
     class HarnessEnv(DesktopEnv):
@@ -210,7 +210,7 @@ def make_env(macarena, vm_ip, cache):
     env.client_password = "admin"
     env.screen_width = int(os.environ.get("SCREEN_WIDTH", 1920))
     env.screen_height = int(os.environ.get("SCREEN_HEIGHT", 1080))
-    env.server_port, env.chromium_port, env.vnc_port, env.vlc_port = SERVER_PORT, CHROMIUM_PORT, 8006, 8080
+    env.server_port, env.chromium_port, env.vnc_port, env.vlc_port = SERVER_PORT, chromium_port, 8006, 8080
     env.enable_proxy = False
     env.current_use_proxy = False
     env.os_type = "macOS"
@@ -226,7 +226,7 @@ def make_env(macarena, vm_ip, cache):
     env.setup_controller = SetupController(
         vm_ip=vm_ip,
         server_port=SERVER_PORT,
-        chromium_port=CHROMIUM_PORT,
+        chromium_port=chromium_port,
         vlc_port=8080,
         cache_dir=cache,
         client_password="admin",
@@ -276,6 +276,7 @@ def main():
     parser.add_argument("--task")
     parser.add_argument("--cache")
     parser.add_argument("--vm-ip")
+    parser.add_argument("--chromium-port", type=int, default=9222)
     parser.add_argument("--agent-failed", action="store_true")
     args = parser.parse_args()
     logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
@@ -291,7 +292,8 @@ def main():
         with open(args.task) as handle:
             task = json.load(handle)
         macarena = os.path.abspath(args.macarena)
-        env = make_env(macarena, args.vm_ip, os.path.abspath(args.cache))
+        # The guest's Chrome port 9222 as the host reaches it (a lab VM forwards it to another port).
+        env = make_env(macarena, args.vm_ip, os.path.abspath(args.cache), args.chromium_port)
         install_bridge(runner, args.vm_ip, journal)
         stage_guest(runner, macarena)
         env._set_task_info(task)

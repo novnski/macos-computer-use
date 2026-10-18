@@ -51,10 +51,12 @@ export interface Guest {
   mcp: McpCommand;
   /** The guest's address as the host reaches it (UTM); the OSWorld port's Chrome steps use it. */
   address?: string;
+  /** The host port that reaches the guest's Chrome debugging port 9222 (9222 when unset). */
+  chromiumPort?: number;
   dispose(): Promise<void>;
 }
 export interface Provider {
-  name: "utm" | "local";
+  name: "utm" | "local" | "lab";
   preflight(): Promise<Check[]>;
   start(episode: string): Promise<Guest>;
 }
@@ -111,6 +113,88 @@ export const runnerState = resolve(
   homedir(),
   "Library/Application Support/macos-computer-use/eval",
 );
+
+/**
+ * Copies this checkout's Node runtime, dist/, node_modules/ and signed worker into a guest's
+ * `root`. The worker keeps the host's signing identity, so a guest's TCC rows for it (keyed by its
+ * designated requirement) survive every new build.
+ */
+export async function stageBuild(
+  checkout: string,
+  root: string,
+  ssh: (command: string, timeoutMs?: number) => Promise<Exec>,
+  rsync: (from: string, to: string) => Promise<void>,
+  log: (line: string) => void,
+): Promise<void> {
+  await ssh(`mkdir -p ${quote(root)}`);
+  // The host's Node install (bin/node plus its lib), copied as the guest's runtime.
+  const nodeBinary = realpathSync((await run("which", ["node"])).stdout.trim());
+  const nodeHome = resolve(nodeBinary, "../..");
+  // A Homebrew Node links libraries under /opt/homebrew that the guest does not have.
+  const links = (await execLocal("otool", ["-L", nodeBinary])).stdout;
+  if (/\/opt\/homebrew|\/usr\/local\/(opt|Cellar)/.test(links))
+    throw new Error(
+      `${nodeBinary} links Homebrew libraries; use an official Node build (nodejs.org, fnm, nvm)`,
+    );
+  log("Staging Node, dist/, node_modules/ and the worker into the guest...");
+  await rsync(`${nodeHome}/`, `${root}/node/`);
+  await rsync(`${resolve(checkout, "dist")}/`, `${root}/dist/`);
+  await rsync(`${resolve(checkout, "node_modules")}/`, `${root}/node_modules/`);
+  await rsync(
+    `${resolve(checkout, "build/macOS Computer Use Worker.app")}`,
+    `${root}/`,
+  );
+  // The guest is disposable and its auto-allow helper answers macOS prompts, so the worker may
+  // bring apps forward and may raise the Automation prompt for a script's first use of an app.
+  await ssh(
+    "defaults write dev.novnski.macos-computer-use.worker ForegroundPolicy always && defaults write dev.novnski.macos-computer-use.worker AutomationPrompt allow",
+  );
+}
+
+/**
+ * Waits until the guest's own server reports Accessibility, Screen Recording and the `always`
+ * foreground policy; throws after `waitMs` with what was missing (and `hint`).
+ */
+export async function guestReady(
+  mcp: McpCommand,
+  waitMs: number,
+  hint = "",
+): Promise<void> {
+  const { Client } = await import("@modelcontextprotocol/client");
+  const { StdioClientTransport } = await import(
+    "@modelcontextprotocol/client/stdio"
+  );
+  const waitUntil = Date.now() + waitMs;
+  for (;;) {
+    const client = new Client({ name: "eval-prepare", version: "0.1.0" });
+    await client.connect(
+      new StdioClientTransport({ ...withFullProfile(mcp), stderr: "pipe" }),
+    );
+    const reply = await client.callTool({
+      name: "macos_permissions",
+      arguments: {},
+    });
+    await client.close();
+    const data =
+      (
+        reply.structuredContent as
+          | { data?: Record<string, unknown> }
+          | undefined
+      )?.data ?? {};
+    const policy = JSON.stringify(data.foregroundPolicy ?? "");
+    if (
+      data.accessibility === true &&
+      data.screenRecording === true &&
+      policy.includes("always")
+    )
+      return;
+    if (Date.now() > waitUntil)
+      throw new Error(
+        `guest permissions not ready: ${JSON.stringify({ accessibility: data.accessibility, screenRecording: data.screenRecording, policy })}${hint}`,
+      );
+    await Bun.sleep(5000);
+  }
+}
 
 // ---------------------------------------------------------------- UTM
 export type UtmOptions = {
@@ -720,34 +804,7 @@ export class UtmProvider implements Provider {
         `guest runs macOS ${version || "unknown"}; the worker needs 14.2 or later`,
       );
     log(`Guest macOS ${version}.`);
-    await ssh(`mkdir -p ${quote(root)}`);
-    // The host's Node install (bin/node plus its lib), copied as the guest's runtime.
-    const nodeBinary = realpathSync(
-      (await run("which", ["node"])).stdout.trim(),
-    );
-    const nodeHome = resolve(nodeBinary, "../..");
-    // A Homebrew Node links libraries under /opt/homebrew that the guest does not have.
-    const links = (await execLocal("otool", ["-L", nodeBinary])).stdout;
-    if (/\/opt\/homebrew|\/usr\/local\/(opt|Cellar)/.test(links))
-      throw new Error(
-        `${nodeBinary} links Homebrew libraries; use an official Node build (nodejs.org, fnm, nvm)`,
-      );
-    log("Staging Node, dist/, node_modules/ and the worker into the guest...");
-    await rsync(`${nodeHome}/`, `${root}/node/`);
-    await rsync(`${resolve(checkout, "dist")}/`, `${root}/dist/`);
-    await rsync(
-      `${resolve(checkout, "node_modules")}/`,
-      `${root}/node_modules/`,
-    );
-    await rsync(
-      `${resolve(checkout, "build/macOS Computer Use Worker.app")}`,
-      `${root}/`,
-    );
-    // The guest is disposable and its auto-allow helper answers macOS prompts, so the worker may
-    // bring apps forward and may raise the Automation prompt for a script's first use of an app.
-    await ssh(
-      "defaults write dev.novnski.macos-computer-use.worker ForegroundPolicy always && defaults write dev.novnski.macos-computer-use.worker AutomationPrompt allow",
-    );
+    await stageBuild(checkout, root, ssh, rsync, log);
     const sip = await ssh("csrutil status");
     const sipOff = /disabled/i.test(sip.stdout);
     if (sipOff) {
@@ -794,45 +851,13 @@ export class UtmProvider implements Provider {
       );
     }
     // Readiness through our own server in the guest: both permissions and the policy.
-    const { Client } = await import("@modelcontextprotocol/client");
-    const { StdioClientTransport } = await import(
-      "@modelcontextprotocol/client/stdio"
+    await guestReady(
+      this.guestFor(this.options.base, ip, async () => {}).mcp,
+      sipOff || waitForGrant ? 20 * 60000 : 60000,
+      sipOff || waitForGrant
+        ? ""
+        : `. The guest has SIP on and no grants: write them into the stopped image's disk, or delete ${this.options.base} and rerun with --wait-for-grant to allow "macOS Computer Use Worker" (${root}) in its UTM window`,
     );
-    const waitUntil =
-      Date.now() + (sipOff || waitForGrant ? 20 * 60000 : 60000);
-    for (;;) {
-      const guest = this.guestFor(this.options.base, ip, async () => {});
-      const client = new Client({ name: "eval-prepare", version: "0.1.0" });
-      await client.connect(
-        new StdioClientTransport({
-          ...withFullProfile(guest.mcp),
-          stderr: "pipe",
-        }),
-      );
-      const reply = await client.callTool({
-        name: "macos_permissions",
-        arguments: {},
-      });
-      await client.close();
-      const data =
-        (
-          reply.structuredContent as
-            | { data?: Record<string, unknown> }
-            | undefined
-        )?.data ?? {};
-      const policy = JSON.stringify(data.foregroundPolicy ?? "");
-      if (
-        data.accessibility === true &&
-        data.screenRecording === true &&
-        policy.includes("always")
-      )
-        break;
-      if (Date.now() > waitUntil)
-        throw new Error(
-          `guest permissions not ready: ${JSON.stringify({ accessibility: data.accessibility, screenRecording: data.screenRecording, policy })}${sipOff || waitForGrant ? "" : `. The guest has SIP on and no grants: write them into the stopped image's disk, or delete ${this.options.base} and rerun with --wait-for-grant to allow "macOS Computer Use Worker" (${root}) in its UTM window`}`,
-        );
-      await Bun.sleep(5000);
-    }
     const record = {
       ...build,
       preparedAt: new Date().toISOString(),
