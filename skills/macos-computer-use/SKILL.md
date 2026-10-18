@@ -35,8 +35,8 @@ Pick the first route that can do the job:
    - `macos_shortcuts {action: "run"}` (`cua.shortcuts.run`) when one of the user's shortcuts
      already does the job. List first; pass the exact name or id.
    - `macos_script` (`cua.runScript`) when the app's scripting dictionary covers the task:
-     reading or changing Music, Mail, Notes, Finder, Calendar or Reminders data, document
-     properties, bulk edits. It addresses one running app and returns data, not pixels.
+     reading or changing Music, Mail, Finder, Calendar or Reminders data, reading Notes,
+     document properties, bulk edits. It addresses one running app and returns data, not pixels.
    - `macos_shortcuts {action: "app_actions"}` (`cua.shortcuts.appActions`) shows which App
      Intents actions an app exposes to Shortcuts; only a shortcut the user built can run them.
    Prefer these over clicking through menus and dialogs whenever they cover the whole step: one
@@ -70,9 +70,20 @@ List or search files with Node's fs in `js` (`fs.readdirSync(dir, {recursive: tr
 Read-only Standard Additions work in scripts (`path to`, `current date`, `offset`, `round`,
 `random number`).
 
-After creating something by script (a note, an event, a reminder), open it in the app and read it
-back: apps rewrite what scripts set (Notes turns a script's HTML body into its own formatting,
-which differs from typed text), and the task is checked in the app.
+After creating something by script (an event, a reminder), open it in the app and read it back:
+apps rewrite what scripts set, and the task is checked in the app.
+
+Notes: create and edit notes in the app window, not by script. A script's HTML body comes out
+differently from typed text, and checks expect what typing makes (the first line as the title
+heading). New note: `macos_press_key "cmd+n"` (or File > New Note), type the title line, press
+Return, type the body; to edit, select the note and type in it. Then observe the note and read
+the title and body back.
+
+Automator, a workflow that runs a command: `cmd+n`, choose Workflow and press Return; type the
+action's name ("Run Shell Script") in the library's search field and double-click the result to
+add it; click into its script text, select all and type the command; run it with `cmd+r` and
+check its effect (the files it writes) before saving with `cmd+s` when the task asks for a saved
+workflow. A shell command in one action is shorter than chaining Finder actions.
 
 To open a document in an app, pass it to `macos_start_app {app, open: ["~/Desktop/clip.mp4"]}`
 instead of working through the Open panel. To read files, get the folder's URL that way and read them in the same `js` cell with Node's
