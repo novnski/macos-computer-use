@@ -324,12 +324,30 @@ const foregroundSkip = foregroundSkipReason;
 const chromiumSkip = foregroundTests
   ? undefined
   : `Chrome for Testing takes the foreground when it shows a window (measured); ${foregroundSkipReason}`;
+// Rows of an explicit route or modifier measure what each route delivers (docs/features/chromium-
+// input.md); only the suite-wide "no test app came to the front" check applies to them. One row
+// per app, placement, route and modifier (the button click) keeps that check for every route an
+// agent can name (pointerRoute); the other actions repeat it and take about 85 s in the VM, so
+// they run on request. The adopted policy's rows (route auto) and the AX rows always run
+// (docs/features/evaluation.md, "E2E suite budget").
+const routeMatrix =
+  process.env.MACOS_COMPUTER_USE_E2E_ROUTE_MATRIX === "1" || Boolean(filter);
+const measurementSkip =
+  "measurement row (not asserted); MACOS_COMPUTER_USE_E2E_ROUTE_MATRIX=1 runs the route matrix";
 function plan(): Case[] {
   const cases: Case[] = [];
   const add = (c: Omit<Case, "asserted">, asserted = false) => {
     const item = {
       ...c,
-      skip: c.skip ?? (c.app === "chromium" ? chromiumSkip : undefined),
+      skip:
+        c.skip ??
+        (c.app === "chromium" ? chromiumSkip : undefined) ??
+        (asserted ||
+        routeMatrix ||
+        c.route === "ax" ||
+        c.action === "button_click"
+          ? undefined
+          : measurementSkip),
       asserted,
     };
     if (!filter || filter.test(key(item))) cases.push(item);

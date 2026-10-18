@@ -853,3 +853,56 @@ merge. Every other check passes, including the `js` cell's untrusted-data flag (
 Executor's whole-result view), which the gate allows explicitly. Against the recorded 7f4529b
 result instead, the same trunk fails observe and screenshot by 8–56 ms, because main itself now
 measures that much slower. All 34 suites passed on 7d92921.
+
+## E2E suite budget
+
+The suites run in the test VM (`bun scripts/vm-e2e.ts run mcu-macos-27 <suite>...`, foreground
+mode). The matrix of gate-a5787ea (main a8d9e98 plus the round 3 fixes) took 1512 s for 43
+suites; the slowest were native-actions 178 s, chromium-input 143 s, batch 106 s, gateway 70 s,
+waits 66 s, marks 60 s, ax-actions 55 s, lease-video 51 s and browser-features 49 s.
+
+### Rules, written before the changes
+
+1. **No fixed sleep before a state read.** Wait for the condition with a timeout: the fixture's
+   acknowledgement (a command file it deleted, a fresh state write), a process that exited, the
+   worker's own status (the focus guard's `agentCausal`), the window that went on or off screen.
+2. **A quiet period stays a sleep, sized to what it proves.** Only time shows that something did
+   not happen (a batch step after a cancelled wait, keys after a refusal). Size it from the event
+   it must outlast (the wait step's end plus a margin), not a round number.
+3. **A real timer stays.** lifecycle waits 31 s because the installed worker's cursor idle limit
+   is 30 s and that worker has no test override; the Qt re-check waits 2 s for the worker's own
+   2 s cache.
+4. **No coverage lost.** A case that runs twice moves to the run where it belongs, and the other
+   run says why it skips it in its steps.
+5. **Flaky means a wrong assertion or a race.** Fix the assertion (what it should really
+   measure) or await the condition; never retry.
+
+### First pass (branch claude/e2e-speed)
+
+| Suite | Change | Before (s) | After (s) |
+| --- | --- | --- | --- |
+| native-actions | fixture commands await the fixture's acknowledgement (36 calls, 350 ms each before); a killed worker is followed by its exit and a new pid (2 × 4.2 s before); page script results are awaited; the drag path tolerates one coalesced sample (failed in the VM) | 178 | pending |
+| native-daemon | skips the blocks the stdio run covers: foreground activation, the full-screen Space and the forced-inversion scroll (which starts its own stdio server); the tool round trips, images and refusals still go over the socket | 38 | pending |
+| native | the full-screen Space waits follow the fixture window's on-screen state (3 s and 2 s before) | 43 | pending |
+| batch | the cancellation cases interrupt a 1.5 s wait step and wait only past its end (2 × 4.5 s before) | 106 | pending |
+| agent-desk | the causal-window waits read the focus guard's status (2 × 3.5 s before); "no user window moved" compares origins | 14 | pending |
+| lease-video | one 3 s recording per engine (2 × 5 s before), upper bound the measured wall time | 51 | pending |
+| ocr | the model warm-up retry polls every second (5 s before) | 12 | pending |
+| setup-ui-preview | compiles again (stubs for `ScreenAccessRestart`, `AutomationPrompt`, `ProtectedSystemUI`, `BlockerSummary`) | 2 (failed) | pending |
+
+Flaky in the VM, made deterministic:
+
+- agent-desk "no user window moved when the desk attached": the window was the VM's own
+  Terminal, which snapped its width to whole columns (877 → 863 pt, same origin) when the
+  display list changed. A display change relocates windows, so the check compares origins;
+  size-only changes are reported as a note.
+- lease-video "auto: playable mp4 with the expected duration": the recording spans the start and
+  stop requests, which were slow in the VM (8.6 s against a 6.5 s bound). The upper bound is now
+  the measured wall time from the start request to the stop answer.
+- native-actions "drag follows a multi-point path" and batch "steps run the single tools'
+  native-action checks": AppKit coalesced the drag sample at a corner in foreground mode. A sample
+  within one interpolation step of the corner counts; a path that cut the corner is far more
+  than a step away.
+
+Removed cases: none yet. The literal `true` checks in agent-desk and ocr sit in branches whose
+condition is the test, so they can fail.

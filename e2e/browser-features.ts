@@ -892,10 +892,15 @@ try {
       await perfTab.dev.trace.start();
       await rejects(perfTab.dev.trace.start(), /trace_already_running/);
       await perfTab.reload();
-      await sleep(1600);
-      const busy = /^@(e\d+) button "Busy"$/m.exec(
-        await perfTab.snapshot({ emit: false, diff: false }),
-      )?.[1] as string;
+      // The reloaded page is ready once its Busy button is in the snapshot (10 s at most).
+      let busy: string | undefined;
+      for (const end = Date.now() + 10000; !busy && Date.now() < end; ) {
+        busy = /^@(e\d+) button "Busy"$/m.exec(
+          await perfTab.snapshot({ emit: false, diff: false }),
+        )?.[1];
+        if (!busy) await sleep(100);
+      }
+      assert.ok(busy, "the reloaded page shows its Busy button");
       await perfTab.click(busy);
       await sleep(300);
       const result = await perfTab.dev.trace.stop();
@@ -962,7 +967,13 @@ try {
     async () => {
       await rejects(perfTab.dev.trace.stop(), /trace_not_running/);
       await perfTab.dev.trace.start({ maxDurationMs: 1000 });
-      await sleep(2500);
+      // The trace stops itself at the cap: wait for its own status, 5 s at most.
+      const capDeadline = Date.now() + 5000;
+      while (
+        (await perfTab.dev.trace.status()).state !== "done" &&
+        Date.now() < capDeadline
+      )
+        await sleep(100);
       assert.equal((await perfTab.dev.trace.status()).state, "done");
       const auto = await perfTab.dev.trace.stop();
       assert.equal(auto.autoStopped, true);

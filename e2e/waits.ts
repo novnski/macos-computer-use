@@ -239,6 +239,15 @@ async function run(
 
 let main!: Client;
 let watcher!: Client;
+/** Until the worker's own status lists the wait just started (5 s at most), instead of a pause. */
+async function waitRegistered() {
+  const end = Date.now() + 5000;
+  for (;;) {
+    const waits = (await call(watcher, "macos_feedback")).data.waits;
+    if (Number(waits?.active ?? 0) >= 1 || Date.now() > end) return;
+    await Bun.sleep(50);
+  }
+}
 const resourceKeys = [
   "axObservers",
   "axRegistrations",
@@ -1158,7 +1167,7 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
         match: { title: "Never shown" },
       }),
     });
-    await Bun.sleep(700);
+    await waitRegistered();
     const during = (await call(watcher, "macos_feedback")).data.waits;
     assert.equal(during.sessionActive, 0, "watcher session has no wait");
     assert.equal(during.active, 1, JSON.stringify(during));
@@ -1205,7 +1214,7 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
       (value) => ({ resolved: value }),
       (error) => ({ rejected: String(error) }),
     );
-    await Bun.sleep(700);
+    await waitRegistered();
     const during = (await call(watcher, "macos_feedback")).data.waits;
     assert.equal(during.active, 1, JSON.stringify(during));
     const abortedAt = Date.now();
@@ -1236,7 +1245,7 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
         { kind: "app", event: "launched", bundleId: helperBundle },
       ],
     }).catch((error) => ({ error: String(error) }));
-    await Bun.sleep(800);
+    await waitRegistered();
     const during = (await call(watcher, "macos_feedback")).data.waits;
     assert.equal(during.active, 1, JSON.stringify(during));
     // The connection's reader, not a watcher per wait, notices the disconnect (item 34).
@@ -1276,7 +1285,7 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
           match: { title: "Never shown" },
         }),
       });
-      await Bun.sleep(800);
+      await waitRegistered();
       const pressed = pressMenu("Waits Fixture", "Stop using Waits Fixture");
       if (!pressed.ok) {
         await call(other, "turn_ended");
@@ -1319,7 +1328,7 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
           { kind: "file", path: resolve(dir, "never.txt"), state: "exists" },
         ],
       });
-      await Bun.sleep(700);
+      await waitRegistered();
       const paused = pressMenu("Pause computer use");
       if (!paused.ok) {
         await call(other, "turn_ended");
