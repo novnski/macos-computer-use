@@ -904,6 +904,18 @@ touched suites went from 760 s to 587 s (-23 %), and the matrix from 1512 s to a
 (-6 %, with setup-ui-preview's 78 s now counted). Every touched suite passes except marks, which
 fails its marks-quality check as on main.
 
+After the review of 62f1fb3 (it supersedes the native-daemon and chromium-input rows above;
+before = the gate of 62f1fb3):
+
+| Suite | Change | Before (s) |
+| --- | --- | --- |
+| native-daemon | runs foreground activation, the turn cleanup and the full-screen Space again: the daemon is the production worker (the default, and the CLI's), launched by LaunchServices, which macOS 14+ activation rules tell apart from a spawned child | 14 |
+| native | skips those blocks (native-daemon covers them) and keeps the forced-inversion scroll, which starts its own stdio server | 32 |
+| chromium-input | every background and occluded row runs by default, all actions on every explicit route: the "no test app came to the front" check applies to them, and any of them may raise its app (a ⌘-click on a link does). Only explicit-route rows with the app already in front, which assert nothing, wait for `MACOS_COMPUTER_USE_E2E_ROUTE_MATRIX=1` | 65 |
+| agent-desk | a window that kept its origin counts as unmoved only when width and height changed by under 2 % (the Terminal snap was 1.6 %); the causal window must close 2.5-4 s after the action (3.0 s measured) | 13, guard 16 |
+| waits | each cancellation case starts its wait once the worker lists no active wait (an earlier case's wait can deregister up to 3 s after its reply), then waits until the new one is listed | 61 |
+| batch | the read after a cancelled wait comes 1 s past the wait's end (0.7 s before): an uncancelled next step needs the light effect check and the click, and batch steps take no settle | 96 |
+
 What a 40 % cut still needs, by size (not done in this pass):
 
 - **native-actions (157 s):** the substitution matrix types 30 times (5 fields × 3 routes × 2) and
@@ -920,9 +932,9 @@ What a 40 % cut still needs, by size (not done in this pass):
 Flaky in the VM, made deterministic:
 
 - agent-desk "no user window moved when the desk attached": the window was the VM's own
-  Terminal, which snapped its width to whole columns (877 → 863 pt, same origin) when the
-  display list changed. A display change relocates windows, so the check compares origins;
-  size-only changes are reported as a note.
+  Terminal, which snapped its width to whole columns (877 → 863 pt, 1.6 %, same origin) when
+  the display list changed. A window that kept its origin and changed width and height by under
+  2 % is reported as a note; any other change fails.
 - lease-video "auto: playable mp4 with the expected duration": the recording spans the start and
   stop requests, which were slow in the VM (8.6 s against a 6.5 s bound). The upper bound is now
   the measured wall time from the start request to the stop answer.
