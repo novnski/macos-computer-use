@@ -5,6 +5,57 @@ Apple Virtualization, 8 GB) on an Apple M3 Max host (macOS 27.0.1). The model is
 through `eval/runner.ts`, with prompt caching, 15 steps per task (MacArena's own default) and the
 server's default (core) tool profile.
 
+## Where it stands (paused 2026-10-18, about 05:00)
+
+Everything is stopped: no runner, no VM, UTM closed. Main is `5a1096a`, pushed.
+
+### Rounds so far
+
+| Round | Main | MacArena (49) | macOSWorld port (151) | Report |
+|---|---|---|---|---|
+| 1 | `db239d0` | 8 passed | 68 of 138 run | `rounds/round-1` |
+| 2 | `0369e2b` | 14 passed | 29 of 45 run (stopped early) | `rounds/round-2` |
+| 3 | `38fee2c` | 15 passed (33% of 46 reachable) | 97 of 133 run (73%); 18 of half B not run | `rounds/round-3` |
+
+Reports live in `~/Library/Application Support/macos-computer-use/eval/rounds/round-N/report.md`
+(with report.json for the next comparison). On the 94 tasks every round ran, passes went 33, 43,
+50.
+
+### Branches and sessions
+
+- **Fixer** (`claude/benchmark-fixes-7371d4`, worktree `.claude/worktrees/benchmark-fixes-7371d4`):
+  at `38fee2c`, all merged into main; session "Fix the tool-loop failures MacArena exposed".
+  Round 3's issues are not sent to it yet.
+- **OSWorld port** (`claude/elastic-goodall-b3546c`, worktree `.claude/worktrees/elastic-goodall-b3546c`):
+  at `d7ddd45`, pushed as a branch, **not merged**. 220 of 221 OSWorld tasks run;
+  `bun eval/runner.ts setup-osworld` prepares a checkout. The 3-episode check with the agent passed
+  (Chrome and OS scored 1, Calc 0, all graded by the upstream graders); its 30 checks without an
+  agent were cut short by the pause. Session "Make the OSWorld port runnable (upstream graders)".
+- **Eval runner** (`claude/eval-bench-080c19`): at `5a1096a`, same as main.
+- `claude/workflows-teach-5e935e`: merged; its worktree can be removed.
+
+### Machine state
+
+- VMs on the SSD `iulianT7`: bases `macarena-mcu-base` and `osworld-mcu-base` (built from `38fee2c`),
+  sources `macarena-src` and `osworld-src` (now also hold the Scripts helper grants, item 55),
+  pristine downloads `MacArena` and `osworld`. `~/.tart` links to the SSD.
+- Operator scripts: `~/Library/Application Support/macos-computer-use/eval/ops` (`round.sh <n>` runs a
+  whole round: fast-forward, build, fresh bases, all suites, report; `heartbeat.sh`;
+  `grant-scripts-helper.sh`; `offline-grant-harness.sh`). The API key is not stored there: put it
+  in `ops/secrets/anthropic-key` (mode 600) before a round.
+
+### Next steps
+
+1. Send the fixer round 3's issues. Main ones: the Scripts helper has no Calendars, Reminders,
+   Contacts or Photos usage descriptions (item 55); `stale_observation` is still the most frequent
+   error (9 tasks); `blocked_by_modal` (8, mostly the Anaconda sign-in dialog); Anaconda 0/4,
+   Automator 0/4, Calendar 0/3; 15 tasks said DONE but failed; 6 tasks newly failing against round 2.
+2. Let the OSWorld session finish its checks, then verify and merge its branch and add
+   `--suite osworld-port` (with `setup-osworld`) to `round.sh`.
+3. Verify the fixer's handover (all host suites and the same-time speed gate), merge, push.
+4. Run `round.sh 4` (all three suites from fresh bases), read its report, send the issues, repeat.
+5. When the benchmarking is finished: delete the API key file and revoke the key.
+
 ## Bugs found while running it
 
 Each entry says where it was seen, what happened and its status. Product bugs come first.
