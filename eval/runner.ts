@@ -9,6 +9,8 @@
 //       [--suite macarena|macosworld-port|osworld-port] [--tasks id,...] [--stop-after N] [--max-steps 15]
 //       [--max-usd-episode 1] [--effort medium] [--exclude-tools a,b] [--delay-scale 1] [--keep-clones]
 //       [--no-agent done|fail]   setup and grading only: every episode ends at once (no model, no spend)
+//   run --lab macarena|osworld: every episode in one long-lived lab VM (eval/lib/lab.ts) instead
+//       of a UTM clone per episode; bun eval/runner.ts lab up|down|sync|status [lab...] runs them.
 //   bun eval/runner.ts setup-osworld               OSWorld port: MacArena clone and graders' venv (once)
 //   bun eval/runner.ts osworld-support             which OSWorld-port tasks run (host only, no VM)
 //   preflight, prepare-base and run take --vm-dir <folder> (or MCU_EVAL_VM_DIR): sources, bases and
@@ -34,6 +36,15 @@ import {
   type Limits,
   runEpisode,
 } from "./lib/agent.js";
+import {
+  LabProvider,
+  labBuild,
+  labDown,
+  labRunning,
+  labSync,
+  labs,
+  labUp,
+} from "./lib/lab.js";
 import {
   AnthropicModel,
   MockModel,
@@ -413,14 +424,26 @@ if (command === "keygen") {
         `eval/vendor/MacArena is at ${head}, not ${macarenaCommit}: run ${installHint}`,
       );
   }
-  const utm = new UtmProvider({
-    ...defaultUtm,
-    vmDir: flag("vm-dir") ?? defaultUtm.vmDir,
-    base:
-      flag("base") ?? (suite === "macarena" ? defaultUtm.base : osworldBase),
-    expectedBuild: build,
-  });
-  const checks = await utm.preflight();
+  // --lab <name>: every episode in one long-lived lab VM (eval/lib/lab.ts); otherwise a fresh UTM
+  // clone per episode.
+  const labName = flag("lab");
+  const lab = labName ? labs[labName] : undefined;
+  if (labName && !lab)
+    throw new Error(`--lab is ${Object.keys(labs).join(" or ")}`);
+  const utm = lab
+    ? undefined
+    : new UtmProvider({
+        ...defaultUtm,
+        vmDir: flag("vm-dir") ?? defaultUtm.vmDir,
+        base:
+          flag("base") ??
+          (suite === "macarena" ? defaultUtm.base : osworldBase),
+        expectedBuild: build,
+      });
+  const provider = lab
+    ? new LabProvider(root, lab, build)
+    : (utm as UtmProvider);
+  const checks = await provider.preflight();
   const blocking = checks.filter(
     (check) => !check.ok && check.name !== "leftover episode clones",
   );
@@ -431,9 +454,8 @@ if (command === "keygen") {
   }
   // --keep-clones: another runner works next to this one (two macOS guests at once), so the other
   // runner's episode clone is not a leftover.
-  const removed = argv.includes("--keep-clones")
-    ? []
-    : await utm.removeLeftovers();
+  const removed =
+    !utm || argv.includes("--keep-clones") ? [] : await utm.removeLeftovers();
   if (removed.length)
     console.log(`removed leftover clones: ${removed.join(", ")}`);
   const family =
@@ -535,7 +557,7 @@ if (command === "keygen") {
           `artifacts/${noAgent ? "no-agent" : "macarena"}-run-${stamp()}`,
         ),
     title: `MacArena run (${suite}${noAgent ? `, no agent: ${noAgent}` : ""})`,
-    provider: utm,
+    provider,
     model: noAgent
       ? new NoAgentModel(noAgent as "DONE" | "FAIL")
       : new AnthropicModel({
@@ -549,6 +571,38 @@ if (command === "keygen") {
     allowTool: (name) =>
       !(flag("exclude-tools")?.split(",") ?? []).includes(name),
   });
+} else if (command === "lab") {
+  // bun eval/runner.ts lab up|down|sync|status [macarena|osworld ...]
+  const [action = "status", ...names] = argv
+    .slice(1)
+    .filter((arg) => !arg.startsWith("--"));
+  const chosen = (names.length ? names : Object.keys(labs)).map((name) => {
+    const lab = labs[name];
+    if (!lab)
+      throw new Error(`unknown lab ${name}: ${Object.keys(labs).join(", ")}`);
+    return lab;
+  });
+  const log = (line: string) => console.log(line);
+  for (const lab of chosen) {
+    if (action === "up") {
+      await labUp(root, lab);
+      log(
+        `${lab.name}: ${lab.vm} up (SSH 127.0.0.1:${lab.sshPort}, Chrome 127.0.0.1:${lab.chromiumPort})`,
+      );
+    } else if (action === "down") {
+      await labDown(lab);
+      log(`${lab.name}: ${lab.vm} stopped`);
+    } else if (action === "sync") {
+      await labUp(root, lab);
+      await labSync(root, lab, await hostBuild(), log);
+    } else if (action === "status") {
+      const running = labRunning(lab);
+      const held = running ? await labBuild(lab) : {};
+      log(
+        `${lab.name}: ${lab.vm} ${running ? `running, build ${held.commit ?? "none"}` : "stopped"}`,
+      );
+    } else throw new Error("lab takes up, down, sync or status");
+  }
 } else if (command === "setup-osworld") {
   await setupOsworld(root, (line) => console.log(line));
   const checked = await runHarness({

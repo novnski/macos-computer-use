@@ -169,6 +169,8 @@ export async function runHarness(options: {
       resolve(work, "cache"),
       "--vm-ip",
       guest.address,
+      "--chromium-port",
+      String(guest.chromiumPort ?? 9222),
     );
     if (options.agentFailed) args.push("--agent-failed");
   }

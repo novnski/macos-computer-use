@@ -14,18 +14,24 @@ Do not push, publish, or change another repository without authorization.
 
 ## Benchmark loop
 
-The benchmarks (MacArena, the macOSWorld port, the OSWorld port) run in UTM guests and drive
-fixes to this repository in strict rounds. Read the section for your role. The bug log and the
-current state ("Where it stands") are in `docs/BENCHMARK-2026-10-17.md`; the runner is described
-in `docs/features/evaluation.md`.
+The benchmarks (MacArena, the macOSWorld port, the OSWorld port) and every E2E suite run in
+long-lived headless lab VMs, never on the user's Mac, and drive fixes to this repository. The aim
+is minutes from a fix to its verdict. Read the section for your role. The bug log and the
+current state ("Where it stands") are in `docs/BENCHMARK-2026-10-17.md`; the runner and the lab
+are described in `docs/features/evaluation.md` ("Lab VMs").
 
 ### Roles
 
-- **Orchestrator** (one session): runs rounds, reads reports, sends issues, verifies handovers,
+- **Orchestrator** (one session): runs the lab, triages results, sends issues, gates handovers,
   merges into main and pushes. It owns the VMs, the operator scripts and the API key. The user has
-  authorized it to merge verified branches into main and push main.
+  authorized it to merge gated branches into main and push main. It watches every long job with
+  `ops/watch.sh` in the background and reports a status line on each event without being asked;
+  when something looks wrong (infrastructure results, stalls, a gate failing on the candidate's
+  own suites) it stops that job at once and deals with it.
 - **Fixer** (one session, started by the orchestrator in its own worktree from main): changes the
   product code. Other side sessions, such as a new suite port, follow the fixer's rules.
+- **Reviewer** (one fresh read-only session per handover): reviews the handover's diff with the
+  code-review skill and sends verified findings to the fixer and the orchestrator.
 - Talk only through session messages: the orchestrator sends with `SendMessage` to the session's
   `local_…` id; a side session replies to its parent the same way. The app notifies the
   orchestrator when a side session ends a turn. Never poll, and check the branch and diff before
@@ -33,77 +39,54 @@ in `docs/features/evaluation.md`.
 
 ### Places
 
+- Lab VMs (Tart, headless, on the SSD through `~/.tart`). Apple allows two macOS guests at once:
+  - `mcu-macos-27`: the test VM. Every E2E suite runs here through `scripts/vm-e2e.ts` (Tart's
+    guest agent, no guest network needed); its exchange folder is
+    `~/Library/Caches/mcu-vm/mcu-macos-27/out/<stamp>/` (one log per suite, `summary.json`).
+  - `mcu-macarena` (MacArena image, SSH 127.0.0.1:2201) and `mcu-osworld` (OSWorld image for
+    the macOSWorld and OSWorld ports, SSH 127.0.0.1:2202): the benchmark labs. Each runs every task
+    of a run one after another (`run --lab <name>`), as upstream does. `bun eval/runner.ts lab
+    up|down|sync|status` runs them; `lab sync` copies the current build in seconds and keeps the
+    grants (the worker's signature is stable). `*-golden` are their pristine copies.
+  - Networking is gvproxy's userspace stack (`eval/lab/tart-net.py`, `~/.local/bin/gvproxy`), so
+    the user's VPN stays on: never ask the user to turn it off. UTM, `utmctl`, `round.sh` and
+    `verify.sh` are retired.
 - Operator scripts: `~/Library/Application Support/macos-computer-use/eval/ops` (`ops/` below).
-  - `round.sh <n>`: one round, start to end.
-  - `stop.sh [--all]`: stops everything and deletes episode clones.
-  - `verify.sh <branch>`: checks a handover.
-  - `merge.sh <branch>`: merges a verified branch and pushes.
-  - `heartbeat.sh [seconds]`: one status line, plus VM screenshots in `ops/heartbeat/`.
-  - `host-dialog-watch.js`: logs host security dialogs; run it as
-    `osascript -l JavaScript ops/host-dialog-watch.js >> ops/host-dialogs.log`.
-  - `episode_digest.py`: compact digests of failed episodes.
-- Round reports: `~/Library/Application Support/macos-computer-use/eval/rounds/round-<n>/`
-  (`report.md`, `report.json` for the next round's comparison, and `round.log`).
-- Runner checkout: `.claude/worktrees/eval-runner`, detached at main. `round.sh` moves it to main;
-  never edit there. Episode artifacts are in its `artifacts/macarena-run-*/episodes/<task>/`
-  (`summary.json`, `transcript.jsonl`, `tool-calls.jsonl`, screenshots); older sessions'
-  artifacts are under `artifacts/archive/`.
-- Verify checkout: `.claude/worktrees/verify`, managed by `verify.sh`.
-- VMs: only on the SSD, `/Volumes/iulianT7/macos-computer-use/vms`. `macarena-src` and
-  `osworld-src` are the sources, `MacArena` and `osworld` the pristine downloads (keep all four).
-  `*-mcu-base` are rebuilt every round. `mcu-ep-*` are episode clones and never outlive a round.
+  - `gate.sh <branch>`: the merge gate in the test VM: checks, then the suites the candidate
+    touches (fail fast), then every other suite; `gate.sh --baseline` records main's failures.
+  - `merge.sh <branch>`: merges a gated branch and pushes.
+  - `lab-round.sh <name> [--smoke <ids file>] [--suites …] [--one-slot]`: a round in the labs.
+  - `watch.sh <log> <count>`: exits on progress, an infrastructure result, an error or a stall.
+  - `vmssh <port>`: SSH into a lab. `episode_digest.py`: compact digests of failed episodes.
+- Round reports: `~/Library/Application Support/macos-computer-use/eval/rounds/<name>/`
+  (`report.md`, `report.json` for the next comparison, `round.log`).
+- Runner checkout: `.claude/worktrees/eval-runner`, detached at main. `lab-round.sh` moves it to
+  main; never edit there. Episode artifacts are in its `artifacts/macarena-run-*/episodes/<task>/`.
+- Verify checkout: `.claude/worktrees/verify`, managed by `gate.sh`.
 - API key: `ops/secrets/anthropic-key` (mode 600). Never print it, copy it or commit it.
 
 ### The cycle (orchestrator)
 
-1. **Start a round** only when nothing runs (`stop.sh` reports "processes left: none") and every
-   fix for the last round is merged. Check that the SSD is mounted and the VPN kill switch is off
-   (the runner's preflight waits while it is on). Then start, in the background, `ops/round.sh <n>`
-   (log: `ops/round<n>.log`), `ops/heartbeat.sh 300` and the host dialog watcher. `round.sh`
-   rebuilds the bases from the sources on the current main, so every round starts fresh.
-2. **During the round**, read each heartbeat line.
-   - Check the VM screenshots for pop-ups.
-   - Check for new host dialogs and stray UTM windows.
-   - A round runs on one build and one prompt from start to end: never restart it because fixes
-     are coming.
-   - Change the runner mid-round only to fix infrastructure that blocks it.
-   - Collect issues while it runs, then send them at the end.
-3. **End of the round**: `round.sh` writes the report, deletes the clones and quits UTM. Then run
-   `ops/stop.sh --all` and confirm that the VM folder holds only the sources, the pristine
-   downloads and the two bases, and that no UTM window is open.
-4. **Understand the failures**, starting from `report.md`: the scores, the outcomes, the tool
-   errors and the newly failing tasks. For each failure, read the episode's transcript and tool
-   calls and put it in one class:
-   - **product**: a server or worker bug. It goes to the fixer.
-   - **runner or infrastructure**: the orchestrator fixes it itself, between rounds.
-   - **model or prompt**: change `eval/lib/agent.ts` between rounds only.
-   - **unreachable**: the app is missing from the image. Counted, not fixed.
-
-   Record each new bug as a numbered item in the BENCHMARK doc.
-5. **Send the issues** to the fixer in one numbered message. For each issue, give:
-   - what happened, with the task id and the episode path;
-   - what should happen instead;
-   - which E2E suite should cover it.
-
-   Ask for the handover described below. If no fixer session exists, start one (fresh context,
-   its own worktree from main) and send the fixer rules below in its brief.
-6. **Wait for the fixes.** Don't poll. Answer the fixer's questions. Meanwhile, work on runner and
-   report changes on your own branch.
-7. **Verify each handover** with `ops/verify.sh <branch>` in the background (about an hour when
-   product code changed; it drives the screen, so never run it during a round).
-   - **FAIL**: send the fixer the exact failing suites, their log paths and the gate lines.
-   - **PASS**: run `ops/merge.sh <branch>`, which merges into main, rebuilds, checks and pushes.
-     Then tell the fixer the new main and ask it to merge origin/main.
-8. **Merge regularly.** Merge each verified handover as soon as it passes, and push right away;
-   main always builds and passes. Your own changes go the same way: commit on your branch, then
-   `verify.sh` (eval/docs-only changes need only the checks), then `merge.sh`. Never merge
-   anything unverified, and never force-push.
-9. **Next round**: once the round's issues are fixed and merged, or deferred with a reason in the
-   doc, run `round.sh <n+1>`. Its report compares with the previous round.
-10. **Finish** when the scores stop improving or the user says so.
-    - Update the results dashboard artifact.
-    - Delete `ops/secrets/anthropic-key` and tell the user to revoke the key.
-    - Archive the side sessions once their branches are merged.
+1. **Keep the labs up.** `bun eval/runner.ts lab status`; `lab up <name>` for a stopped one.
+   Nothing in the loop needs the user: no VPN change, no password, no approval.
+2. **Run benchmarks continuously.** After every merge: `lab sync`, then a smoke round
+   (`lab-round.sh smoke-<n> --smoke <ids>`: the tasks the merged fixes target plus about ten
+   canaries that passed before; about 30 minutes). Full rounds (`lab-round.sh round-<n>`) run
+   when nothing else needs the slots, for example overnight. Start `watch.sh` on every run log.
+3. **Triage while it runs.** On each watcher event read the new failures (transcript, tool calls)
+   and class them: product (to the fixer), runner or infrastructure (fix it yourself), model or
+   prompt (`eval/lib/agent.ts`), unreachable (counted). Record new bugs as numbered items in the
+   BENCHMARK doc and send product issues to the fixer as soon as you have a few; never hold them
+   until the round ends. For each: what happened (task id, episode path), what should happen, and
+   which suite should cover it.
+4. **On a handover**, at once and in parallel: start a reviewer session on the diff, and run
+   `ops/gate.sh <branch>` in the background with a watcher. The candidate's own suites answer in
+   minutes; send failures (suite, log path, failing line) and review findings straight back.
+5. **Merge** when the gate passes and the review has no unresolved serious finding:
+   `ops/merge.sh <branch>`, then tell the fixer the new main. Your own changes go the same way.
+   Never merge anything ungated, and never force-push.
+6. **Finish** when the scores stop improving or the user says so: update the results dashboard,
+   delete `ops/secrets/anthropic-key` and tell the user to revoke the key, archive side sessions.
 
 ### Starting a new orchestrator
 
@@ -113,24 +96,27 @@ Paste this into a fresh session in this repository:
 You are the orchestrator of the benchmark loop. Read "Benchmark loop" in AGENTS.md and
 "Where it stands" in docs/BENCHMARK-2026-10-17.md, then continue from the next steps listed
 there:
-1. If there is no fixer session, start one (fresh context, its own worktree from main) with
-   the fixer rules from AGENTS.md in its brief, and send it the last round's issues.
-2. Verify and merge every handover as it arrives (ops/verify.sh, then ops/merge.sh), so main
-   gets each fix and is pushed right away.
-3. When the round's fixes are in main, run the next round with ops/round.sh, plus the heartbeat
-   and the dialog watcher. Read its report, record new bugs in the doc and send the issues to
-   the fixer.
+1. Bring the labs up (bun eval/runner.ts lab status / lab up). If there is no fixer session,
+   start one (fresh context, its own worktree from main) with the fixer rules from AGENTS.md in
+   its brief, and send it the open issues.
+2. On every handover, start a reviewer session and run ops/gate.sh with a watcher at once;
+   merge with ops/merge.sh when both are clean, so main gets each fix and is pushed right away.
+3. After each merge, sync the labs and run a smoke round (ops/lab-round.sh --smoke) with
+   ops/watch.sh on its logs; triage failures as they arrive and send issues to the fixer.
+   Run full rounds when the slots are free.
 4. Repeat until I say stop.
-Give me a short status line at each step: round progress, scores against the previous round,
-what the fixer is doing, what merged. Never ask me to approve anything inside the VMs, never
-type passwords, and leave no VM or UTM window open.
+Report a short status line on every watcher event without waiting to be asked: progress,
+scores against the previous run, what the fixer and reviewer are doing, what merged. Stop and
+fix anything that looks wrong. Never ask me to approve anything inside the VMs or to turn my
+VPN off, never type passwords, never run tests on my Mac.
 ```
 
 ### Pausing
 
 When the user pauses, follow these steps:
 
-1. Run `ops/stop.sh --all`.
+1. Stop every runner and gate (`pkill -f "runner.ts run"`, then the gate's process), and bring
+   the labs down (`bun eval/runner.ts lab down`, `bun scripts/vm-e2e.ts stop mcu-macos-27`).
 2. Ask each side session to commit its work, even as WIP, and reply with its head SHA.
 3. Push those branches.
 4. Rewrite "Where it stands" in the BENCHMARK doc: the rounds table, the branches, the machine
@@ -143,28 +129,34 @@ To resume, read that section and continue from its next steps.
 
 - Work only in your worktree, on your branch. Start from main, and merge origin/main when the
   orchestrator says main moved.
-- Run only `bun run build`, `bun run check` and `bunx tsc -p eval --noEmit`. Don't run E2E
-  suites or benches: the orchestrator runs them centrally, one at a time.
-- Don't touch VMs, UTM, Tart, `eval/vendor`, the eval-runner or verify checkouts, or the ops
-  scripts.
+- Run `bun run build`, `bun run check` and `bunx tsc -p eval --noEmit`, then the suites your
+  change touches, in the test VM only and through the shared lock:
+  `"$HOME/Library/Application Support/macos-computer-use/e2e-lock.sh" bun scripts/vm-e2e.ts run mcu-macos-27 <suite>...`
+  Never run an E2E suite, a bench or a fixture on the host.
+- Don't touch the lab VMs' configuration, Tart, `eval/vendor`, the eval-runner or verify
+  checkouts, or the ops scripts.
 - Don't merge to main or push.
 - Each fix gets E2E coverage in the matching suite against the native fixture (no unit tests),
-  and updated docs under `docs/features/`. Keep tokens and latency inside the speed gate
+  and updated docs under `docs/features/`. A test must fail without the fix; no sleeps where a
+  condition can be awaited. Keep tokens and latency inside the speed gate
   (`docs/features/evaluation.md`, "Performance gate"). An item that shouldn't change is explained
   in the BENCHMARK doc instead.
 - **Handover**: commit, then message the orchestrator (your parent session) with:
   - the head SHA;
-  - one line per item: what changed and which suite covers it;
+  - one line per item: what changed, which suite covers it, and that suite's pass line from the
+    test VM;
   - anything left open.
+  Answer the reviewer's findings in the next commit.
 
 ### Rules for every session
 
 - Never type a password into a macOS dialog, and never ask the user to approve anything in a VM.
-  Guests get their permissions offline (TCC written into stopped images) and passwordless sudo.
-- Never take the user's focus or trigger permission prompts on the host. Never change host
-  system, security or TCC settings, or the user's VPN settings. Never run `install:local`.
+  Guests get their permissions offline (TCC written into stopped images, or in the guest's own
+  database where SIP is off) and passwordless sudo.
+- Never take the user's focus, run UI tests or trigger permission prompts on the host. Never
+  change host system, security or TCC settings, or the user's VPN settings, and never ask the
+  user to turn the VPN off. Never run `install:local`.
 - Every Chrome launch needs `--use-mock-keychain --password-store=basic`.
-- Leave no VM, clone or UTM window behind. `utmctl` relaunches UTM when it isn't running, so call
-  it only while UTM runs. Use `ops/stop.sh` rather than ad-hoc kills.
+- Never start UTM. Leave no VM running that the loop does not use.
 - In zsh, use `/usr/bin/log`, because the builtin `log` shadows it. Upload large files to guests
   through stdin, because of SSH's 256 KB packet limit.
