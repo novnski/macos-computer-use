@@ -402,7 +402,8 @@ try {
   const warmup: { elapsedMs: number; code?: string; modelState?: string }[] =
     [];
   let accurate: Awaited<ReturnType<typeof call>> | undefined;
-  for (let attempt = 0; attempt < 4 && !accurate; attempt++) {
+  // Polled every second (the same 15 s cap as four 5 s waits): the model is usually warm sooner.
+  for (let attempt = 0; attempt < 16 && !accurate; attempt++) {
     const outcome = await call("macos_read_text", {
       app,
       includeWords: true,
@@ -414,7 +415,7 @@ try {
         elapsedMs: records.at(-1)?.elapsedMs as number,
         code: "ocr_warming_up",
       });
-      await Bun.sleep(5000);
+      await Bun.sleep(1000);
       return undefined;
     });
     if (outcome)

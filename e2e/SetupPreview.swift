@@ -92,6 +92,27 @@ final class SettingsWindow {
 }
 /// The preview is not an E2E test worker: its windows open normally for the screenshots.
 enum TestWorker { static let flagged = false }
+/// Permissions.swift asks whether a Screen Recording restart may run; the preview never restarts.
+enum ScreenAccessRestart {
+    static var idle: Bool { true }
+    static var reopenArguments: [String] { [] }
+    static func checkPending(_ completion: @escaping (Bool) -> Void) { completion(false) }
+}
+/// The capture confirmation check looks for protected system alerts; the preview shows none.
+enum ProtectedSystemUI {
+    struct Identity { let bundleId: String; let name: String }
+    static func identity(_ pid: pid_t) -> Identity { Identity(bundleId: "", name: "") }
+    static func protectedKind(bundleId: String, pid: pid_t? = nil) -> String? { nil }
+}
+struct BlockerSummary {
+    var texts: [String] = []
+    init(_ root: AXUIElement, pid: pid_t, title: String, deadline: Date) {}
+}
+/// The menu-bar item lists pending Automation prompts; the preview has none.
+enum AutomationPrompt {
+    struct Pending { let targetName: String; let message: String }
+    static var shown: [Pending] { [] }
+}
 final class ConsentApps {
     static let shared = ConsentApps()
     func makeMenuItem() -> NSMenuItem { NSMenuItem(title: "Apps…", action: nil, keyEquivalent: "") }

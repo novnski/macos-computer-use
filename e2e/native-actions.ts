@@ -5,7 +5,7 @@
 // touch only the fixture's own domain. Writes artifacts/native-actions-<timestamp>/result.json.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
@@ -167,9 +167,22 @@ async function until<T>(
   }
   return value;
 }
+/** Sends a fixture command and waits until the fixture ran it: it deletes the .cmd file before
+ * running the lines in the same main-thread turn, then writes its state (every 0.1 s). */
 const fixtureCommand = async (text: string, which = "main") => {
-  await writeFile(`${statePaths.get(which) ?? statePath}.cmd`, text);
-  await Bun.sleep(350);
+  const path = statePaths.get(which) ?? statePath;
+  await writeFile(`${path}.cmd`, text);
+  await until(
+    async () => existsSync(`${path}.cmd`),
+    (pending) => !pending,
+    `fixture ran "${text}"`,
+  );
+  const ran = Date.now();
+  await until(
+    async () => statSync(path).mtimeMs,
+    (written) => written > ran,
+    `fixture state after "${text}"`,
+  );
 };
 
 /** The fixture domain's substitution keys exactly as stored ("absent" when not set). */
@@ -329,6 +342,29 @@ const fixtureTime = async () => {
   return events.length ? Math.max(...events.map((event) => event.t)) : 0;
 };
 const workerPid = async () => Number((await ok("macos_permissions")).pid);
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+/** After `pid` was killed: waits until it is gone, then until a request starts a new worker. */
+async function nextWorker(pid: number) {
+  await until(
+    async () => alive(pid),
+    (running) => !running,
+    "the killed worker exited",
+    10000,
+  );
+  return until(
+    () => workerPid().catch(() => 0),
+    (next) => next > 0 && next !== pid,
+    "a new worker answers",
+    15000,
+  );
+}
 function killWorker(pid: number, signal: NodeJS.Signals = "SIGKILL") {
   const command = execFileSync("ps", ["-p", String(pid), "-o", "command="], {
     encoding: "utf8",
@@ -397,11 +433,15 @@ try {
           async () => {
             await fixtureCommand("clear");
             await fixtureCommand(`focus ${field}`);
+            // The page clears and focuses by script after the command: wait for the page.
             if (field.startsWith("web-"))
               await until(
                 state,
-                (s) => s.web.focused === (field === "web-ta" ? "ta" : "ce"),
-                "web focus",
+                (s) =>
+                  field === "web-ta"
+                    ? s.web.focused === "ta" && s.web.ta === ""
+                    : s.web.focused === "ce" && (s.web.ce ?? "") === "",
+                "web field cleared and focused",
               );
             const o = await observe();
             const reply = await call("macos_type_text", {
@@ -546,8 +586,7 @@ try {
       );
       const reply = (await pending) as Reply;
       assert.equal(reply.ok, false, "a killed worker must not report success");
-      await Bun.sleep(4200);
-      const newPid = await workerPid();
+      const newPid = await nextWorker(pid);
       assert.notEqual(newPid, pid);
       return {
         suspended,
@@ -603,9 +642,8 @@ try {
       assert.equal(stranded.NSAutomaticQuoteSubstitutionEnabled, false);
       assert.equal(journals().length, 1);
       await pending;
-      await Bun.sleep(4200);
       // Any request starts a new worker, which recovers abandoned journals at launch.
-      const newPid = await workerPid();
+      const newPid = await nextWorker(pid);
       const restored = await until(
         async () => domainState(),
         (d) => JSON.stringify(d) === JSON.stringify(userPrior),
@@ -691,6 +729,12 @@ try {
     await fixtureCommand("clear");
     await fixtureCommand("fill web-ta 12");
     await fixtureCommand("focus web-ta");
+    // Page script runs after the command: wait for the page itself.
+    await until(
+      state,
+      (s) => s.web?.ta?.length === 12 && s.web?.focused === "ta",
+      "web textarea filled and focused",
+    );
     const o = await observe();
     const reply = await call("macos_type_text", {
       observationId: o.observationId,
@@ -821,13 +865,29 @@ try {
     assert.ok(down && up);
     assert.ok(near(at(down), points[0]), JSON.stringify(down));
     assert.ok(near(at(up), points[4]), JSON.stringify(up));
-    for (const point of points.slice(1, 4))
+    // The path turns at each corner. The worker posts ten samples per segment and AppKit may
+    // coalesce one of them, the corner itself included (a foreground VM run missed {340, 430}),
+    // so a sample within one step of the corner counts; a path that cut the corner passes far
+    // more than a step away.
+    const distance = (
+      a: { x: number; y: number },
+      b: { x: number; y: number },
+    ) => Math.hypot(a.x - b.x, a.y - b.y);
+    for (const [index, point] of points.slice(1, 4).entries()) {
+      const step =
+        Math.max(
+          distance(points[index], point),
+          distance(point, points[index + 2]),
+        ) / 10;
       assert.ok(
         events.some(
-          (event) => event.kind === "drag_move" && near(at(event), point),
+          (event) =>
+            event.kind === "drag_move" &&
+            distance(at(event), point) <= step + 1,
         ),
         `path missed ${JSON.stringify(point)}`,
       );
+    }
     assert.equal(
       events.some((event) => event.active),
       false,

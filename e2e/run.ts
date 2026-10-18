@@ -24,6 +24,13 @@ const privateSocket =
     ? socketPath()
     : undefined;
 if (privateSocket) process.env.MACOS_COMPUTER_USE_SOCKET_PATH = privateSocket;
+// The daemon run (native-daemon) checks the transport: every tool round trip, images and refusals
+// over the socket. Blocks whose behavior does not depend on the transport (foreground activation,
+// the full-screen Space, the forced-inversion scroll, which starts its own stdio server) run once,
+// in the stdio run (docs/features/evaluation.md, "E2E suite budget").
+const transportOnly = process.env.MACOS_COMPUTER_USE_WORKER_MODE === "daemon";
+const stdioCovers =
+  "covered by the stdio run (native); the daemon run checks the transport";
 const directory = resolve(
   root,
   `artifacts/e2e-${new Date().toISOString().replace(/[:.]/g, "-")}`,
@@ -630,9 +637,11 @@ try {
   const backgroundScroll = await scrollDirections();
   steps.push({
     backgroundScrollDirections: backgroundScroll,
-    wrongWayScroll: await wrongWayScroll(
-      backgroundScroll[0].scroll as Record<string, unknown>,
-    ),
+    wrongWayScroll: transportOnly
+      ? stdioCovers
+      : await wrongWayScroll(
+          backgroundScroll[0].scroll as Record<string, unknown>,
+        ),
   });
   const afterBackground = (await call("macos_permissions")).data;
   if (afterBackground.frontmostPid !== beforeBackground.frontmostPid) {
@@ -667,7 +676,10 @@ try {
       "background input must not move hardware pointer",
     );
   }
-  if (!foregroundTests) steps.push({ foregroundSteps: foregroundSkipReason });
+  if (!foregroundTests || transportOnly)
+    steps.push({
+      foregroundSteps: transportOnly ? stdioCovers : foregroundSkipReason,
+    });
   else {
     await call("macos_activate_app", { app });
     await eventually(
@@ -956,7 +968,10 @@ try {
     }
   }
   // The user works in a full-screen app on its own Space; the fixture stays on the desktop Space.
-  if (!foregroundTests) steps.push({ fullScreenSpace: foregroundSkipReason });
+  if (!foregroundTests || transportOnly)
+    steps.push({
+      fullScreenSpace: transportOnly ? stdioCovers : foregroundSkipReason,
+    });
   else if (process.env.MACOS_COMPUTER_USE_E2E_SKIP_SPACES !== "1") {
     const companionState = resolve(directory, "companion-state.json");
     companion = Bun.spawn(
@@ -972,8 +987,17 @@ try {
       "full-screen companion started",
     );
     await Bun.write(`${companionState}.cmd`, "activate\nfullscreen");
-    await Bun.sleep(3000);
     const target = String(fixture?.pid);
+    // The full-screen Space is shown once the fixture's desktop window is off screen.
+    await eventually(
+      async () =>
+        (await call("macos_observe", { app: target }))
+          .data as unknown as Observation,
+      (value) =>
+        value.windows.length > 0 &&
+        value.windows.every((window) => window.onScreen === false),
+      "the companion's full-screen Space is shown",
+    );
     const offSpace = (await call("macos_observe", { app: target }))
       .data as unknown as Observation;
     assert.ok(offSpace.windows.length > 0, "off-Space window is listed");
@@ -1009,7 +1033,14 @@ try {
       "full-screen app keeps the foreground",
     );
     await Bun.write(`${companionState}.cmd`, "fullscreen");
-    await Bun.sleep(2000);
+    // Back on the desktop Space once the fixture's window is on screen again.
+    await eventually(
+      async () =>
+        (await call("macos_observe", { app: target }))
+          .data as unknown as Observation,
+      (value) => value.windows.some((window) => window.onScreen === true),
+      "the companion left full screen",
+    );
     companion.kill();
     await companion.exited;
     companion = undefined;

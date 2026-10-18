@@ -272,6 +272,9 @@ async function windowShot() {
     bounds: { x: number; y: number; width: number; height: number };
   };
 }
+/** The wait step a cancellation case interrupts: long enough to cancel inside it, short enough
+ * that proving the next step never ran costs little. */
+const cancelWaitMs = 1500;
 const countLabel = (observation: Json) =>
   observation.elements.find(
     (item: Json) =>
@@ -1848,7 +1851,7 @@ try {
         observationId: observation.observationId,
         steps: [
           { type: "click", elementId: increment.elementId },
-          { type: "wait", ms: 4000 },
+          { type: "wait", ms: cancelWaitMs },
           { type: "click", elementId: increment.elementId },
         ],
       },
@@ -1859,13 +1862,14 @@ try {
       (value) => value.count === start.count + 1,
       "first step ran",
     );
+    const firstAt = Date.now();
     await Bun.sleep(300);
     const cancelledAt = Date.now();
     controller.abort();
     const result = await pending;
     assert.equal(result.ok, false);
-    // Past the wait's end: the third step never ran.
-    await Bun.sleep(4500);
+    // Past the wait's end (a quiet period: only time shows a step that never ran).
+    await Bun.sleep(Math.max(0, firstAt + cancelWaitMs + 700 - Date.now()));
     const after = await readState();
     assert.equal(
       after.count,
@@ -2013,7 +2017,7 @@ try {
           observationId,
           steps: [
             { type: "click", elementId: increment.elementId },
-            { type: "wait", ms: 4000 },
+            { type: "wait", ms: cancelWaitMs },
             { type: "click", elementId: increment.elementId },
           ],
         },
@@ -2024,10 +2028,12 @@ try {
         (value) => value.count === start.count + 1,
         "first step ran through the gateway",
       );
+      const firstAt = Date.now();
       await Bun.sleep(300);
       controller.abort();
       await pending;
-      await Bun.sleep(4500);
+      // Past the wait's end (a quiet period: only time shows a step that never ran).
+      await Bun.sleep(Math.max(0, firstAt + cancelWaitMs + 700 - Date.now()));
       assert.equal(
         (await readState()).count,
         start.count + 1,

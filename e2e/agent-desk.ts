@@ -180,8 +180,23 @@ const same = (a?: Rect, b?: Rect, tolerance = 1) =>
   Math.abs(a.y - b.y) <= tolerance &&
   Math.abs(a.width - b.width) <= tolerance &&
   Math.abs(a.height - b.height) <= tolerance;
-/** Windows present in both snapshots whose bounds changed (cursor sprites excluded). */
+/**
+ * Windows present in both snapshots whose origin changed (cursor sprites excluded). A display
+ * change that relocates windows moves their origin; a window that only changed size kept its place
+ * (the VM's own Terminal snaps its width to whole columns when the display list changes, which
+ * failed this check once in gate-a5787ea). Size-only changes are returned by `resizedOnly`.
+ */
 function moved(before: Probe, after: Probe, excludePids: Set<number>) {
+  return changed(before, after, excludePids).filter(
+    (w) => w.before.x !== w.after.x || w.before.y !== w.after.y,
+  );
+}
+function resizedOnly(before: Probe, after: Probe, excludePids: Set<number>) {
+  return changed(before, after, excludePids).filter(
+    (w) => w.before.x === w.after.x && w.before.y === w.after.y,
+  );
+}
+function changed(before: Probe, after: Probe, excludePids: Set<number>) {
   const later = new Map(after.windows.map((w) => [w.id, w]));
   return before.windows
     .filter(
@@ -355,6 +370,7 @@ async function guardMode() {
     on.targets,
   );
   const pressed = await pressButton(fixtures.windows.id, "Count");
+  const pressedAt = Date.now();
   const afterPress = await guardStatus();
   const counted = await eventually(
     () => fixtureState(fixtures.windows.id),
@@ -372,12 +388,17 @@ async function guardMode() {
     "background observation and AX action kept the user's app in front",
     frontmostApp().pid === userFront.pid,
   );
-  await sleep(3500);
-  const closed = await guardStatus();
+  // The guard's own status says when the window closed (it reads no app, so it opens none).
+  const closing = await eventually(
+    guardStatus,
+    (status) => causal(status, fixtures.windows.id) === false,
+    6000,
+  );
+  const closedAfterMs = Date.now() - pressedAt;
   check(
     "the causal window closes 3 seconds after the action",
-    causal(closed, fixtures.windows.id) === false,
-    closed.targets,
+    closing.ok && closedAfterMs >= 2500,
+    { closedAfterMs, targets: closing.value.targets },
   );
   collect(await desk("status"));
   check(
@@ -439,8 +460,12 @@ async function guardMode() {
       );
     }
     // No agent action for longer than the causal window: like a keyboard-only or launcher
-    // switch by the user, the activation must stay.
-    await sleep(3500);
+    // switch by the user, the activation must stay. The guard's status says when it closed.
+    await eventually(
+      guardStatus,
+      (status) => causal(status, fixtures.activator.id) === false,
+      6000,
+    );
     const before = (await fixtureState(fixtures.activator.id))?.activations
       .length;
     await command(fixtures.activator.id, "activate 0");
@@ -619,6 +644,13 @@ try {
       placement,
     );
     const attachMoves = moved(baseline, attached, fixturePids);
+    const attachResized = resizedOnly(baseline, attached, fixturePids);
+    if (attachResized.length)
+      note(
+        "windows resized in place (origin kept) when the desk attached",
+        "warn",
+        attachResized,
+      );
     check(
       "no user window moved when the desk attached",
       attachMoves.filter((w) => w.layer === 0).length === 0,
@@ -1053,7 +1085,15 @@ try {
     );
     // Apps re-lay out overlays asynchronously after a display change; let them settle.
     await sleep(1500);
-    const cycleMoves = moved(baseline, probe(), fixturePids);
+    const cycleProbe = probe();
+    const cycleMoves = moved(baseline, cycleProbe, fixturePids);
+    const cycleResized = resizedOnly(baseline, cycleProbe, fixturePids);
+    if (cycleResized.length)
+      note(
+        "windows resized in place (origin kept) over the full cycle",
+        "warn",
+        cycleResized,
+      );
     check(
       "no user window (layer 0) moved over the full cycle",
       cycleMoves.filter((w) => w.layer === 0).length === 0,
