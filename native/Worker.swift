@@ -980,8 +980,14 @@ final class Worker {
     }
     func mouse(_ point: CGPoint, type: CGEventType, button: CGMouseButton, count: Int, pid: pid_t, flags: CGEventFlags = []) throws {
         if ![CGEventType.leftMouseUp, .rightMouseUp, .otherMouseUp].contains(type) { try checkAction() }
+        if warpPointer {
+            CGWarpMouseCursorPosition(point)
+            CGAssociateMouseAndMouseCursorPosition(1)
+            pointer.movedPointer = true
+            warpRestore?.last = point
+        }
         let windows = windowInfo(pid, cached: true)
-        let window = modalAwareWindow(containing: point, in: windows) ?? windows.first
+        let window = capturedWindow(containing: point, in: windows) ?? modalAwareWindow(containing: point, in: windows) ?? windows.first
         let windowId = window?["windowId"] as? Int ?? 0
         try primePointerIfNeeded(type, pid: pid, window: window)
         guard let cocoaType = NSEvent.EventType(rawValue: UInt(type.rawValue)),
@@ -1010,6 +1016,21 @@ final class Worker {
         }
         try postPointer(event, pid: pid)
     }
+    /// The app's window that covers this action's point above the screenshot's window, if any.
+    func windowCoveringCapture(at point: CGPoint, pid: pid_t) -> BlockerScreenWindow? {
+        guard let id = captureWindow else { return nil }
+        let rows = blockerScreenWindows().filter { $0.pid == pid && $0.layer == 0 && $0.bounds.contains(point) }
+        guard let index = rows.firstIndex(where: { $0.id == id }), index > 0 else { return nil }
+        return rows.first
+    }
+    /// The screenshot's window, when this action's point came from its image and lies in it.
+    func capturedWindow(containing point: CGPoint, in windows: [[String: Any]]) -> [String: Any]? {
+        guard let id = captureWindow else { return nil }
+        return windows.first { row in
+            (row["windowId"] as? Int) == id
+                && ((row["bounds"] as? [String: Any]).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) }?.contains(point) ?? false)
+        }
+    }
     func windowLocal(_ point: CGPoint, bounds: CGRect, pid: pid_t) -> CGPoint {
         // CGEventSetWindowLocation uses top-left coordinates. AppKit performs
         // its own conversion to locationInWindow; pre-flipping inverts input.
@@ -1017,7 +1038,7 @@ final class Worker {
     }
     func routeScroll(_ event: CGEvent, point: CGPoint, pid: pid_t) throws {
         let windows = windowInfo(pid, cached: true)
-        let window = modalAwareWindow(containing: point, in: windows) ?? windows.first
+        let window = capturedWindow(containing: point, in: windows) ?? modalAwareWindow(containing: point, in: windows) ?? windows.first
         guard let window = window, let id = window["windowId"] as? Int,
               let bounds = window["bounds"] as? [String: Any], let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { try fail("window_not_found", "No window for scroll delivery") }
         event.location = point
@@ -1037,6 +1058,12 @@ final class Worker {
     /// and runs the wrapped action inside it; the guard adds its user-input check to every checkpoint.
     var actionLockHeld = false
     var actionGuard: (() throws -> Void)?
+    /// Pointer events of this action move the hardware pointer first (GlobalPointerApps, in front).
+    var warpPointer = false
+    /// The window of the screenshot this action's coordinates came from (screenCoordinates).
+    var captureWindow: Int?
+    /// Where the pointer was and where the action last put it, when no lease puts it back.
+    var warpRestore: (from: CGPoint, last: CGPoint?)?
     func withActionLock<T>(_ body: () throws -> T) throws -> T {
         if actionLockHeld { return try body() }
         let directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/macos-computer-use")
@@ -1120,6 +1147,48 @@ final class Worker {
             }
             let specialClick = (input["button"] as? String ?? "left") != "left" || (input["count"] as? Int ?? 1) != 1 || input["key"] != nil || duration > 0
             let axClick = try operation == "click" && input["elementId"] != nil && !specialClick && actions(target(input,state)).contains(kAXPressAction)
+            // LibreOffice (VCL) places a click at the real pointer, not at the event's position, so a
+            // click sent in the background lands wherever the user's pointer is (OSWorld 1334ca3e,
+            // 0bf05a7d, 0a2e43bf). An element that takes focus (a sheet's cell) is focused through
+            // Accessibility; other pointer input needs the app in front under a lease, which moves
+            // the pointer for it and puts it back (docs/features/native-actions.md, section 11).
+            let globalPointer = ["click", "drag"].contains(operation) && GlobalPointerApps.uses(runningApplication(state.pid))
+            // Focusing is what a click does only for text-like elements (a cell, a field); a radio
+            // button focused this way stays unselected (measured in LibreOffice's Zoom dialog).
+            let focusClick = globalPointer && operation == "click" && input["elementId"] != nil && !axClick && !specialClick
+                && ((try? target(input, state)).map { element in
+                    [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole, "AXSearchField", kAXCellRole].contains(textAttribute(element, kAXRoleAttribute))
+                        && AXActionSupport.settable(element, kAXFocusedAttribute)
+                } ?? false)
+            // In front for this action: a lease (which restores the pointer), or delivery "foreground"
+            // for an app already in front (no lease; the action puts the pointer back itself).
+            let pointerLeased = NSWorkspace.shared.frontmostApplication?.processIdentifier == state.pid
+                && (actionGuard != nil || input["delivery"] as? String == "foreground")
+            if globalPointer, !axClick, !focusClick, !pointerLeased {
+                throw Failure(code: "pointer_requires_foreground", message: "\(runningApplication(state.pid)?.localizedName ?? "This app") takes a click's position from the real mouse pointer, not from the event, so a click sent in the background lands wherever the pointer is. Nothing was sent. Click a cell or another focusable element by elementId (it is selected through Accessibility), use keys and macos_menu, or pass delivery \"foreground\": the pointer then moves to the point for the action and is put back.", details: ["appKind": "global_pointer"], sentNothing: true)
+            }
+            captureWindow = input["captureWindowId"] as? Int
+            defer { captureWindow = nil }
+            // GTK takes a click in the topmost of the app's windows under the point, whatever window
+            // the event names: a click in GIMP's Preferences, under its main window, opened the main
+            // window's colour dialog (OSWorld fbb548ca). Raising it inside the action did not take
+            // (GTK kept the main window key, measured); a raise before the screenshot does.
+            if ["click", "drag"].contains(operation), let x = input["x"] as? Double, let y = input["y"] as? Double,
+               GtkApps.uses(runningApplication(state.pid)), let cover = windowCoveringCapture(at: CGPoint(x: x, y: y), pid: state.pid), let captured = captureWindow {
+                throw Failure(code: "window_covered", message: "Window \(cover.id)\(cover.name.isEmpty ? "" : " \"\(cover.name)\"") of the app covers this point above the screenshot's window \(captured), and this app (GTK) takes a click in the topmost of its windows there. Nothing was sent. Raise the screenshot's window first with macos_window {operation: \"raise\", windowId: \(captured)}, then take a new screenshot of it.", details: ["coveringWindowId": cover.id, "windowId": captured], sentNothing: true)
+            }
+            warpPointer = globalPointer && pointerLeased && !axClick && !focusClick
+            if warpPointer, actionGuard == nil, let now = CGEvent(source: nil)?.location { warpRestore = (now, nil) }
+            defer {
+                // Back where it was, unless the user moved it since (then theirs wins), as a lease does.
+                if let restore = warpRestore, let last = restore.last, let now = CGEvent(source: nil)?.location,
+                   hypot(now.x - last.x, now.y - last.y) <= 1.5 {
+                    CGWarpMouseCursorPosition(restore.from)
+                    CGAssociateMouseAndMouseCursorPosition(1)
+                }
+                warpPointer = false
+                warpRestore = nil
+            }
             try feedback.begin(app: runningApplication(state.pid)?.localizedName ?? state.bundle, operation: operation, session: sessionID, pid: state.pid)
             defer { feedback.finish() }
             let location: CGPoint?
@@ -1135,7 +1204,7 @@ final class Worker {
                 if operation == "click" { try feedback.press() }
             }
             try checkAction()
-            let needsEvents = ["type_text", "press_key", "paste", "scroll", "drag", "move", "context_menu"].contains(operation) || (operation == "click" && !axClick)
+            let needsEvents = ["type_text", "press_key", "paste", "scroll", "drag", "move", "context_menu"].contains(operation) || (operation == "click" && !axClick && !focusClick)
             let wasBackground = NSWorkspace.shared.frontmostApplication?.processIdentifier != state.pid
             let background = input["delivery"] as? String == "background"
             if needsEvents && wasBackground {
@@ -1176,6 +1245,11 @@ final class Worker {
                         let reason = code == .failure ? "-25200: the app refused it" : "-25205: the app does not support it on this element"
                         try fail("accessibility_error", "AXPress failed (AX error \(reason), so it most likely did not happen). Observe again; if the element is unchanged, click its center with x \(Int(rect.midX.rounded())), y \(Int(rect.midY.rounded())) instead, which such apps accept.")
                     } else { try axCheck(code, action) }
+                } else if focusClick {
+                    let element = try target(input, state)
+                    try checkAction()
+                    try axCheck(AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue), "focus the element")
+                    extraResult = ["selection": ["route": "accessibility_focus"]]
                 } else {
                     let location: CGPoint
                     if input["elementId"] != nil, let rect = frame(try target(input,state)) { location = CGPoint(x:rect.midX,y:rect.midY) }
@@ -1197,6 +1271,9 @@ final class Worker {
                         defer { try? mouse(location, type: up, button: button, count: count, pid: state.pid, flags: flags) }
                         try hold(duration > 0 ? duration : 50)
                     }
+                    // The app reads the pointer when it handles each event, not when it was posted:
+                    // keep it there until the click is handled; the lease then puts it back.
+                    if warpPointer { try hold(150) }
                 }
             case "set_value":
                 let element = try target(input, state)

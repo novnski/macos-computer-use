@@ -165,6 +165,16 @@ marquee) goes from one corner to the opposite corner; look at the selection befo
 (crop, delete). The Dock has no window: its items are elements of
 `macos_observe {app: "com.apple.dock"}`.
 
+LibreOffice places clicks at the real pointer, so its background coordinate clicks are refused
+(`pointer_requires_foreground`). In Calc, click a cell by its element ID (cells are text fields
+titled with their address, `AXTextField "D2"`), type a row with `\t` between cells and `\n` at the
+end, extend a selection with keys (`shift+down`, `shift+cmd+down`), and use `macos_menu` for
+commands (View > Zoom > Zoom… opens the zoom dialog). Radio buttons and other non-text controls
+in its dialogs need `delivery: "foreground"`. GIMP's windows expose no controls: use screenshots,
+`macos_menu` (GIMP > Settings…, Image > Scale Image…, File > Export As… writes a copy) and keys.
+A click in a GIMP window that another of its windows covers is refused (`window_covered`): raise
+it with `macos_window`, take a new screenshot, then click.
+
 With the CLI each command is one connection, so IDs do not carry between commands: target
 by attributes instead.
 

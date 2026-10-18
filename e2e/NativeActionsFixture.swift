@@ -118,6 +118,28 @@ final class MenuTarget: NSView, NSMenuDelegate {
     override func draw(_ dirtyRect: NSRect) { NSColor.systemPink.withAlphaComponent(0.3).setFill(); bounds.fill() }
 }
 
+/// Records where the real pointer is at each press, as LibreOffice's VCL does (it reads
+/// `NSEvent.mouseLocation`, not the event's location; native/PointerRoute.swift, GlobalPointerApps).
+final class PointerProbe: NSView {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {
+        let pointer = NSEvent.mouseLocation
+        let height = NSScreen.screens.first?.frame.height ?? 0
+        record("probe_down", ["pointer": ["x": Double(pointer.x), "y": Double(height - pointer.y)], "event": screenPoint(self, event)])
+    }
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .group }
+    override func accessibilityLabel() -> String? { "Pointer probe" }
+    override func draw(_ dirtyRect: NSRect) { NSColor.systemTeal.withAlphaComponent(0.3).setFill(); bounds.fill() }
+}
+
+/// A window of the app laid over the canvas (`cover on`), which records the clicks it takes.
+final class CoverView: NSView {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { record("cover_click", screenPoint(self, event)) }
+    override func draw(_ dirtyRect: NSRect) { NSColor.systemOrange.withAlphaComponent(0.6).setFill(); bounds.fill() }
+}
+
 /// A focusable canvas without text APIs (like a slide or page canvas): keys and presses only.
 final class Canvas: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -158,6 +180,8 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
     let prefilled = NSTextField(string: "Keep this text")
     let secureField = NSSecureTextField(string: "hunter2")
     let canvas = Canvas(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
+    let probe = PointerProbe(frame: NSRect(x: 660, y: 470, width: 300, height: 80))
+    var cover: NSWindow?
     var web: WKWebView!
     var webState: [String: Any] = [:]
     var dirty = role == "quit-dirty"
@@ -202,6 +226,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
         content.addSubview(secureField)
         canvas.frame = NSRect(x: 340, y: 470, width: 300, height: 80)
         content.addSubview(canvas)
+        content.addSubview(probe)
 
         // Hover targets: each AppKit tracking-area activation, and a tool tip.
         for (index, item) in [("Hover always", NSTrackingArea.Options.activeAlways), ("Hover active app", .activeInActiveApp), ("Hover key window", .activeInKeyWindow)].enumerated() {
@@ -314,6 +339,20 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
                 web.evaluateJavaScript("document.getElementById('\(argument == "web-ta" ? "ta" : "ce")').focus()")
             default: break
             }
+        case "cover":
+            // cover on|off: a window of this app over the canvas, ordered above the main window.
+            cover?.close(); cover = nil
+            if argument == "on" {
+                let rect = window.convertToScreen(canvas.convert(canvas.bounds, to: nil)).insetBy(dx: -20, dy: -20)
+                // Titled, so Accessibility lists it as one of the app's windows (the click routing
+                // only considers those).
+                let other = NSWindow(contentRect: rect, styleMask: [.titled], backing: .buffered, defer: false)
+                other.title = "Cover"
+                other.isReleasedWhenClosed = false
+                other.contentView = CoverView(frame: NSRect(origin: .zero, size: rect.size))
+                other.orderFront(nil)
+                cover = other
+            }
         case "tab-to":
             // tab-to <prefilled|secure|none>: where Tab from the text field goes.
             field.nextKeyView = argument == "prefilled" ? prefilled : argument == "secure" ? secureField : nil
@@ -358,6 +397,12 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
             state["prefilled"] = prefilled.stringValue
             state["canvasKeys"] = canvas.keys
             state["secureUnchanged"] = secureField.stringValue == "hunter2"
+            state["mainWindowNumber"] = window.windowNumber
+            state["coverWindowNumber"] = cover?.windowNumber ?? 0
+            // The field being edited is the field editor's delegate.
+            let responder = window.firstResponder
+            let editing = (responder as? NSTextView)?.delegate as? NSTextField
+            state["focus"] = editing === field || responder === field ? "field" : editing === prefilled || responder === prefilled ? "prefilled" : responder.map { String(describing: type(of: $0)) } ?? "none"
             state["followFlags"] = flags(followView)
             state["explicitFlags"] = flags(explicitView)
             state["web"] = webState

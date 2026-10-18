@@ -264,6 +264,47 @@ clicks and steps left it at 0.71. Failure modes:
 that sent nothing keeps its observation"): the fixture's step slider (value not settable, steps of
 0.0625) goes from 0.75 to exactly 0.5 by increments, and the NSSlider to 60 by value.
 
+### 11. Pointer input by app toolkit (OSWorld port, LibreOffice and GIMP; written before implementation)
+
+Measured in the OSWorld lab (macOS 15.6.1, LibreOffice 25.2, GIMP 3.2) with the CLI and an MCP
+client, then covered by stand-ins in `bun e2e/native-actions.ts`: this fixture's binary in bundles
+that carry the library the worker detects.
+
+1. **LibreOffice places a click at the real pointer.** VCL's macOS backend takes every click's
+   position from `[NSEvent mouseLocation]` (vcl/osx/salframeview.mm, `sendMouseEventToFrame`),
+   never from the event. A click posted to the process lands wherever the user's pointer is: every
+   coordinate click of the three Calc episodes (1334ca3e, 0bf05a7d, 0a2e43bf) did nothing,
+   `delivery: "foreground"` included, so no cell was ever selected and the typing went into A1.
+   Found from the bundle's `Contents/Frameworks/libvclplug_osxlo.dylib` (25.2 merges the other
+   libraries) or `libvcllo.dylib`.
+2. **A cell or field is focused through Accessibility.** Calc lists its visible cells as
+   `AXTextField`s titled with their address; setting `AXFocused` on one moves the cell cursor there
+   (the Name Box reads it). A `macos_click` by `elementId` on a text-like element (text field, text
+   area, combo box, search field, cell) of such an app does that, in the background, and reports
+   `selection.route: "accessibility_focus"`. Not for radio buttons or check boxes: focused that way,
+   LibreOffice's Zoom dialog radio stayed unselected.
+3. **Other pointer input needs the app in front.** In the background, a coordinate click or drag is
+   refused before anything is sent (`pointer_requires_foreground`), with the routes that work. With
+   `delivery: "foreground"` the hardware pointer moves to each event's point (as a hover in a lease
+   already does), stays 150 ms after the click, since the app reads it when it handles the event,
+   and goes back: the lease restores it, or, for an app already in front, the action does, unless
+   the user moved it in between. `pointer.movedPointer` says so.
+4. **A screenshot click goes to the screenshot's window.** x/y of a window screenshot's
+   `captureId` are points the model saw in that window: the events name that window when it
+   contains the point, even if another window of the app covers the point (before, the topmost of
+   the app's windows there took them).
+5. **GTK takes a click in its topmost window there.** GIMP's Preferences under its main window: a
+   click at its "Theme" row, routed to Preferences, opened the main window's colour dialog (also in
+   fbb548ca). Raising Preferences inside the action did not take (GTK kept the main window key and
+   took the next click there, measured three times); a raise before a new screenshot does, once GTK
+   has applied it, which can take a second. So for a GTK app (`libgtk-3.0.dylib` in the bundle), a
+   screenshot click whose window another window of the app covers at the point is refused before
+   sending (`window_covered`, naming both windows), and `macos_window` raise waits up to 2 s until
+   GTK reports the window focused (`gtkFocused`).
+6. GIMP's windows expose no content to Accessibility (title-bar buttons only), so GIMP is screenshots,
+   coordinate clicks, keys and menus; `macos_menu` works for both apps (GIMP > Settings…, View >
+   Zoom > Zoom…).
+
 ## API
 
 - `macos_type_text` gains `mode` (`insert` default, `replace`), `overwrite`,

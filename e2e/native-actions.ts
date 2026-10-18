@@ -6,9 +6,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, statSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { queryWorker } from "../src/native.js";
@@ -17,6 +17,7 @@ import {
   type BackgroundApp,
   type FrontmostApp,
   foregroundSkipReason,
+  foregroundTests,
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
@@ -102,6 +103,9 @@ type FixtureState = {
   freshViewFlags: Record<string, boolean>;
   spellChecker: Record<string, boolean>;
   web: { ta?: string; ce?: string; hovered?: boolean; focused?: string };
+  focus?: string;
+  mainWindowNumber?: number;
+  coverWindowNumber?: number;
 };
 type Reply = {
   ok: boolean;
@@ -1407,6 +1411,237 @@ try {
       () => menuWithUserInput(stall, [...input], path && [...path]),
     );
   await focusKept("context menus and user input");
+
+  // ---- 7b. Pointer input by app toolkit (docs/features/native-actions.md, section 11) ----
+  // Stand-ins: this fixture's binary in bundles that carry the library the worker detects.
+  const standIn = async (name: string, marker: string) => {
+    const bundle = resolve(root, `build/${name}.app`);
+    await rm(bundle, { recursive: true, force: true });
+    await mkdir(`${bundle}/Contents/MacOS`, { recursive: true });
+    await mkdir(dirname(`${bundle}/Contents/${marker}`), { recursive: true });
+    await writeFile(
+      `${bundle}/Contents/Info.plist`,
+      `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${domain}.${name.toLowerCase().replace(/[^a-z]+/g, "-")}</string><key>CFBundleName</key><string>${name}</string><key>CFBundleExecutable</key><string>native-actions-fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
+    );
+    await copyFile(
+      `${fixtureApp}/Contents/MacOS/native-actions-fixture`,
+      `${bundle}/Contents/MacOS/native-actions-fixture`,
+    );
+    // An empty, signed library under the name the worker looks for.
+    execFileSync(
+      "xcrun",
+      [
+        "clang",
+        "-dynamiclib",
+        "-x",
+        "c",
+        "/dev/null",
+        "-o",
+        `${bundle}/Contents/${marker}`,
+      ],
+      { stdio: "pipe" },
+    );
+    signForTests(`${bundle}/Contents/${marker}`);
+    signForTests(bundle);
+    const path = resolve(dir, `${name.replace(/\W+/g, "-")}-state.json`);
+    statePaths.set(name, path);
+    const read = async () =>
+      JSON.parse(await readFile(path, "utf8")) as FixtureState;
+    const instance = await launchInBackground(
+      bundle,
+      [path, "main"],
+      async () => {
+        const pid = (await read().catch(() => ({ pid: 0 }))).pid;
+        return pid > 0 ? pid : undefined;
+      },
+    );
+    extraApps.push(instance);
+    await until(
+      read,
+      (value) => Number(value.mainWindowNumber) > 0,
+      `${name} window`,
+      10000,
+    );
+    return { id: String(instance.pid), read };
+  };
+  /** A window screenshot of the app, as the model takes one, and the pixel of a screen point. */
+  const shot = async (identity: string, windowId: number) => {
+    const reply = await call("macos_screenshot", { app: identity, windowId });
+    const text = (
+      (reply.data?.content as { type: string; text?: string }[] | undefined) ??
+      []
+    ).find((item) => item.type === "text")?.text;
+    const meta = (
+      reply.data?.captureId ? reply.data : JSON.parse(text ?? "{}")
+    ) as {
+      captureId: string;
+      pixelWidth: number;
+      pixelHeight: number;
+      bounds: { x: number; y: number; width: number; height: number };
+    };
+    const pixel = (point: { x: number; y: number }) => ({
+      x: ((point.x - meta.bounds.x) * meta.pixelWidth) / meta.bounds.width,
+      y: ((point.y - meta.bounds.y) * meta.pixelHeight) / meta.bounds.height,
+    });
+    return { ...meta, pixel };
+  };
+  const vcl = await standIn(
+    "VCL Stand-in",
+    "Frameworks/libvclplug_osxlo.dylib",
+  );
+  await check(
+    "a background click in an app that reads the real pointer is refused before sending",
+    async () => {
+      const o = await observe(vcl.id);
+      const error = await refused(
+        "macos_click",
+        { observationId: o.observationId, ...center(find(o, "Pointer probe")) },
+        "pointer_requires_foreground",
+      );
+      assert.equal(
+        (await vcl.read()).events.filter((event) => event.kind === "probe_down")
+          .length,
+        0,
+      );
+      return error;
+    },
+  );
+  await check(
+    "a click on its text field focuses the field through Accessibility",
+    async () => {
+      await fixtureCommand("focus none", "VCL Stand-in");
+      const o = await observe(vcl.id);
+      const data = await ok("macos_click", {
+        observationId: o.observationId,
+        elementId: find(o, "AppKit text field").elementId,
+      });
+      assert.equal(
+        (data.selection as { route?: string } | undefined)?.route,
+        "accessibility_focus",
+        JSON.stringify(data),
+      );
+      await until(
+        vcl.read,
+        (value) => value.focus === "field",
+        "field focused",
+      );
+      return data;
+    },
+  );
+  if (foregroundTests)
+    await check(
+      "a foreground click there moves the real pointer to the point and puts it back",
+      async () => {
+        const before = (await ok("macos_permissions")).hardwarePointer as {
+          x: number;
+          y: number;
+        };
+        const o = await observe(vcl.id);
+        const point = center(find(o, "Pointer probe"));
+        const data = await ok("macos_click", {
+          observationId: o.observationId,
+          ...point,
+          delivery: "foreground",
+        });
+        const pressed = await until(
+          vcl.read,
+          (value) => value.events.some((event) => event.kind === "probe_down"),
+          "probe pressed",
+        );
+        const press = pressed.events.find(
+          (event) => event.kind === "probe_down",
+        ) as FixtureEvent & {
+          pointer: { x: number; y: number };
+        };
+        // The stand-in reads the real pointer at the press, as LibreOffice does.
+        assert.ok(
+          Math.abs(press.pointer.x - point.x) <= 2 &&
+            Math.abs(press.pointer.y - point.y) <= 2,
+          JSON.stringify({ press, point }),
+        );
+        assert.equal(
+          (data.pointer as { movedPointer?: boolean }).movedPointer,
+          true,
+        );
+        const after = await until(
+          async () =>
+            (await ok("macos_permissions")).hardwarePointer as {
+              x: number;
+              y: number;
+            },
+          (value) => Math.hypot(value.x - before.x, value.y - before.y) <= 1.5,
+          "pointer back",
+        );
+        return { press: press.pointer, point, before, after };
+      },
+    );
+  else
+    unverified.push(
+      `a foreground click in an app that reads the real pointer: ${foregroundSkipReason}`,
+    );
+
+  // A click at a point of a window screenshot goes to that window, also when another window of
+  // the app covers the point (docs/features/native-actions.md, section 11).
+  await check(
+    "a screenshot click reaches the screenshot's window under another window of the app",
+    async () => {
+      await fixtureCommand("cover on");
+      const covered = await until(
+        state,
+        (value) => Number(value.coverWindowNumber) > 0,
+        "cover window",
+      );
+      const o = await observe();
+      const target = center(find(o, "Canvas"));
+      const image = await shot(app(), Number(covered.mainWindowNumber));
+      const t = await fixtureTime();
+      const data = await ok("macos_click", {
+        observationId: image.captureId,
+        ...image.pixel(target),
+      });
+      const events = await until(
+        () => eventsSince(t, ["canvas_click", "cover_click"]),
+        (value) => value.length > 0,
+        "press",
+      );
+      await fixtureCommand("cover off");
+      assert.deepEqual(
+        events.map((event) => event.kind),
+        ["canvas_click"],
+        JSON.stringify(events),
+      );
+      return { data, events };
+    },
+  );
+  const gtk = await standIn("GTK Stand-in", "Resources/lib/libgtk-3.0.dylib");
+  await check(
+    "a GTK app's covered window is refused, never clicked through the window above",
+    async () => {
+      await fixtureCommand("cover on", "GTK Stand-in");
+      const covered = await until(
+        gtk.read,
+        (value) => Number(value.coverWindowNumber) > 0,
+        "cover window",
+      );
+      const o = await observe(gtk.id);
+      const target = center(find(o, "Canvas"));
+      const image = await shot(gtk.id, Number(covered.mainWindowNumber));
+      const error = await refused(
+        "macos_click",
+        { observationId: image.captureId, ...image.pixel(target) },
+        "window_covered",
+      );
+      assert.equal(
+        (await gtk.read()).events.filter((event) =>
+          ["canvas_click", "cover_click"].includes(event.kind),
+        ).length,
+        0,
+      );
+      await fixtureCommand("cover off", "GTK Stand-in");
+      return error;
+    },
+  );
+  await focusKept("toolkit stand-ins");
 
   // ---- 8. Quit ----
   const quitInstance = async (which: "quit-clean" | "quit-dirty") => {
