@@ -200,7 +200,7 @@ export const softResetScript = [
   "pkill -x 'System Settings' 2>/dev/null",
   settleGuestScript,
   "sleep 1",
-  "ps -axo pid=,command= | awk '/ \\/(System\\/)?Applications\\/[^\\/]+\\.app\\/Contents\\/MacOS\\// {print $1}' | xargs kill -9 2>/dev/null",
+  "ps -axo pid=,command= | awk '/ \\/(System\\/)?Applications\\/([^\\/]+\\/)?[^\\/]+\\.app\\/Contents\\/MacOS\\// {print $1}' | xargs kill -9 2>/dev/null",
   "killall Finder 2>/dev/null",
   "sleep 1; true",
 ].join("\n");
