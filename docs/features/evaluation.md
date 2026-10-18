@@ -725,8 +725,9 @@ steps, `/file` reads, command-line getters).
 
 Notes for reading scores: 31 tasks were written for upstream's proxy, which upstream (and this
 runner) leaves off; Chrome tasks load live websites, and setup downloads come from Hugging Face
-and Google Drive at run time. Chrome in the OSWorld image updates itself while it runs (139 to
-155 within one episode), so a later episode can meet a newer Chrome.
+and Google Drive at run time. Chrome in the published OSWorld image updates itself while it runs
+(139 to 155 within one episode); `prepare-base` removes Google's updater since `7df15fa`, so
+bases built from then on keep 139.0.7258.155.
 
 ## Performance gate (`bun e2e/bench.ts --gate <baseline result.json>`)
 
