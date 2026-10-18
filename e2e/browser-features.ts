@@ -139,8 +139,9 @@ const merchant = `<!doctype html><html lang="en"><head><meta charset="utf-8"><ti
 const perf = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Perf fixture</title><style>body{font:16px system-ui;margin:0}#banner{height:0;overflow:hidden;background:#fde68a}.hero{display:block;width:640px;height:360px}</style></head><body>
 <div id="banner">Promotional banner</div><h1>Performance fixture</h1><img class="hero" src="/slow-image" alt="Hero image"><p>Article text for the performance fixture.</p><button id="busy" onclick="block(160)">Busy</button>
 <script>function block(ms){const t=performance.now();while(performance.now()-t<ms){}}block(130);
-setTimeout(()=>{document.getElementById('banner').style.height='220px'},500);
-fetch('/api/slow?token=secret-token-123').catch(()=>{});fetch('/api/missing').catch(()=>{});fetch('/api/error').catch(()=>{});fetch('http://127.0.0.1:9/unreachable').catch(()=>{});</script></body></html>`;
+const shifted=new Promise(r=>setTimeout(()=>{document.getElementById('banner').style.height='220px';r()},500));
+const slow=fetch('/api/slow?token=secret-token-123').catch(()=>{});
+Promise.all([shifted,slow]).then(()=>{const p=document.createElement('p');p.textContent='Perf work done';document.body.append(p)});fetch('/api/missing').catch(()=>{});fetch('/api/error').catch(()=>{});fetch('http://127.0.0.1:9/unreachable').catch(()=>{});</script></body></html>`;
 const recordPage = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Recording fixture</title><style>body{font:20px system-ui;margin:0;padding:24px;background:#fff}button{font:bold 20px system-ui;color:#fff;background:#3b82f6;border:0;padding:18px 32px;border-radius:10px;margin:8px}#box{position:absolute;left:60px;top:300px;width:140px;height:90px;background:#22c55e;border-radius:12px;color:#fff;display:flex;align-items:center;justify-content:center;user-select:none}input{font:20px system-ui;padding:10px;border:2px solid #93c5fd;border-radius:8px;margin:8px}</style></head><body>
 <button id="inc" onclick="document.querySelector('#count').textContent=++window.n">Increment</button><span id="count" style="color:#3b82f6">0</span><br>
 <input id="note" aria-label="Note" placeholder="Note"><input id="secret" type="password" aria-label="Secret">
@@ -892,15 +893,17 @@ try {
       await perfTab.dev.trace.start();
       await rejects(perfTab.dev.trace.start(), /trace_already_running/);
       await perfTab.reload();
-      // The reloaded page is ready once its Busy button is in the snapshot (10 s at most).
+      // The reloaded page says when its scripted work (the layout shift, the slow request) is done
+      // (10 s at most): the trace must contain both.
       let busy: string | undefined;
-      for (const end = Date.now() + 10000; !busy && Date.now() < end; ) {
-        busy = /^@(e\d+) button "Busy"$/m.exec(
-          await perfTab.snapshot({ emit: false, diff: false }),
-        )?.[1];
-        if (!busy) await sleep(100);
+      for (const end = Date.now() + 10000; Date.now() < end; ) {
+        const snapshot = await perfTab.snapshot({ emit: false, diff: false });
+        busy = /^@(e\d+) button "Busy"$/m.exec(snapshot)?.[1];
+        if (busy && snapshot.includes("Perf work done")) break;
+        busy = undefined;
+        await sleep(100);
       }
-      assert.ok(busy, "the reloaded page shows its Busy button");
+      assert.ok(busy, "the reloaded page finished its scripted work");
       await perfTab.click(busy);
       await sleep(300);
       const result = await perfTab.dev.trace.stop();
