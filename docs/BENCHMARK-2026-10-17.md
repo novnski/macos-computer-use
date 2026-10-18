@@ -7,7 +7,8 @@ server's default (core) tool profile.
 
 ## Where it stands (paused 2026-10-18, about 05:00)
 
-Everything is stopped: no runner, no VM, UTM closed. Main is `5a1096a`, pushed.
+Everything is stopped: no runner, no VM, UTM closed. Main is `1bed4fa`, pushed, and every branch is
+merged into it.
 
 ### Rounds so far
 
@@ -26,12 +27,12 @@ Reports live in `~/Library/Application Support/macos-computer-use/eval/rounds/ro
 - **Fixer** (`claude/benchmark-fixes-7371d4`, worktree `.claude/worktrees/benchmark-fixes-7371d4`):
   at `38fee2c`, all merged into main; session "Fix the tool-loop failures MacArena exposed".
   Round 3's issues are not sent to it yet.
-- **OSWorld port** (`claude/elastic-goodall-b3546c`, worktree `.claude/worktrees/elastic-goodall-b3546c`):
-  at `d7ddd45`, pushed as a branch, **not merged**. 220 of 221 OSWorld tasks run;
-  `bun eval/runner.ts setup-osworld` prepares a checkout. The 3-episode check with the agent passed
-  (Chrome and OS scored 1, Calc 0, all graded by the upstream graders); its 30 checks without an
-  agent were cut short by the pause. Session "Make the OSWorld port runnable (upstream graders)".
-- **Eval runner** (`claude/eval-bench-080c19`): at `5a1096a`, same as main.
+- **OSWorld port** (`claude/elastic-goodall-b3546c`): merged into main (`1bed4fa`). 220 of 221 tasks
+  run; `bun eval/runner.ts setup-osworld` prepares a checkout once. Checked in guests: 41 tasks without
+  an agent (setup and upstream grader each ran) and 3 with the agent (Chrome and OS scored 1, Calc 0).
+  Not checked yet: 3 VS Code, 3 Thunderbird and 4 OS tasks (`osworld-sample-rest.txt` in the shared
+  notes). Session "Make the OSWorld port runnable (upstream graders)" is idle.
+- **Eval runner** (`claude/eval-bench-080c19`): same as main.
 - `claude/workflows-teach-5e935e`: merged; its worktree can be removed.
 
 ### Machine state
@@ -50,8 +51,8 @@ Reports live in `~/Library/Application Support/macos-computer-use/eval/rounds/ro
    Contacts or Photos usage descriptions (item 55); `stale_observation` is still the most frequent
    error (9 tasks); `blocked_by_modal` (8, mostly the Anaconda sign-in dialog); Anaconda 0/4,
    Automator 0/4, Calendar 0/3; 15 tasks said DONE but failed; 6 tasks newly failing against round 2.
-2. Let the OSWorld session finish its checks, then verify and merge its branch and add
-   `--suite osworld-port` (with `setup-osworld`) to `round.sh`.
+2. Add the OSWorld port to `round.sh`: run `bun eval/runner.ts setup-osworld` once in the eval
+   worktree, then `run --suite osworld-port` on the OSWorld base with the usual flags.
 3. Verify the fixer's handover (all host suites and the same-time speed gate), merge, push.
 4. Run `round.sh 4` (all three suites from fresh bases), read its report, send the issues, repeat.
 5. When the benchmarking is finished: delete the API key file and revoke the key.
