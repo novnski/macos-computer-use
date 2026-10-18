@@ -139,8 +139,9 @@ says which ID replaced the one you sent.
 
 To click what a screenshot shows, pass the window screenshot's `captureId` as `observationId`
 with `x`/`y` in that image's pixels (no conversion to screen points); it works for one action,
-then capture again or observe. A trailing newline in `macos_type_text` presses Return in a
-one-line field.
+then capture again or observe. In a one-line field, a spreadsheet cell included,
+`macos_type_text` types a tab as Tab and a line break as Return, as a keyboard does:
+`"Total\t=SUM(B2:B11)\n"` fills two cells and moves down a row.
 
 Input goes to the app in the background by default. `delivery: "foreground"` (or
 `foreground: "lease"`) brings the app to the front for one action and gives the user's app back

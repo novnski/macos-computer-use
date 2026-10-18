@@ -103,6 +103,22 @@ final class Worker {
     var lastCapture: RetainedCapture?
     /// Counts input and window actions so a zoom can report that the app may have changed since.
     var actionGeneration = 0
+    /// The last macos_start_app of each app in this session: when, the action generation it made,
+    /// and the window-server windows the app already had (none when it was not running). A
+    /// window-created wait right after it counts windows opened since the start (Waits.swift).
+    var starts: [pid_t: (at: Date, generation: Int, wasRunning: Bool, windows: Set<Int>)] = [:]
+    /// The start record a window-created wait may use: same app, within 2 minutes, with no
+    /// action since. Taken once.
+    func takeStart(_ pid: pid_t) -> (wasRunning: Bool, windows: Set<Int>)? {
+        guard let start = starts.removeValue(forKey: pid), start.generation == actionGeneration,
+              Date().timeIntervalSince(start.at) < 120 else { return nil }
+        return (start.wasRunning, start.windows)
+    }
+    static func windowNumbers(_ pid: pid_t) -> Set<Int> {
+        Set((CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? [])
+            .filter { ($0[kCGWindowOwnerPID as String] as? Int) == Int(pid) }
+            .compactMap { $0[kCGWindowNumber as String] as? Int })
+    }
     /// Progress lines for the current request (WorkerProgress.swift).
     let progress = WorkerProgress()
     init(feedback: Feedback = Feedback()) {
@@ -1500,7 +1516,9 @@ final class Worker {
                 try fail("app_stopped_by_user", "The user stopped this app in the current task; no app was launched")
             }
             let bundleId = Bundle(url: url)?.bundleIdentifier
-            let wasRunning = NSWorkspace.shared.runningApplications.contains { $0.bundleURL?.standardizedFileURL == url.standardizedFileURL || (bundleId != nil && $0.bundleIdentifier == bundleId) }
+            let running = NSWorkspace.shared.runningApplications.first { $0.bundleURL?.standardizedFileURL == url.standardizedFileURL || (bundleId != nil && $0.bundleIdentifier == bundleId) }
+            let wasRunning = running != nil
+            let windowsBefore = running.map { Worker.windowNumbers($0.processIdentifier) } ?? []
             let onAgentDesk = input["onAgentDesk"] as? Bool == true
             if onAgentDesk { try requireAX(); try AgentDesk.shared.requireEnabled() }
             let documents = try documentURLs(input["open"], app: bundleId, appURL: url)
@@ -1509,6 +1527,7 @@ final class Worker {
                 : try openDocuments(documents, with: url)
             try feedback.begin(app: app.localizedName ?? identity, operation: "starting", session: sessionID, pid: app.processIdentifier)
             defer { feedback.finish() }
+            starts[app.processIdentifier] = (Date(), actionGeneration, wasRunning, wasRunning ? windowsBefore : [])
             var started: [String: Any] = ["status": "dispatched", "app": appJSON(app)]
             if !documents.isEmpty { started["opened"] = documents.map { $0.isFileURL ? $0.path : $0.absoluteString } }
             // The Agent Desk manages the windows it adopts; otherwise Placement.swift moves new
