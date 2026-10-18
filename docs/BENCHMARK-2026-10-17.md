@@ -462,6 +462,28 @@ T20. **Round 2 report, the rest** (same branch, from eval/rounds/round-2/report.
     script without opening the note (Notes rewrote the HTML). Status: the eval prompt says it
     plainly from round 4; SKILL.md lines sent to the fixer.
 
+### OSWorld port (2026-10-18)
+
+57. **The OSWorld port never ran.** MacArena's third suite (221 tasks) sets up and grades with
+    upstream Python (`SetupController`, getters, metrics), which the runner could not run, so
+    rounds 1 to 3 covered only MacArena and the macOSWorld port. Fixed on branch
+    `claude/elastic-goodall-b3546c`: `run --suite osworld-port` runs upstream's own setup and
+    `DesktopEnv.evaluate` on the host and replays their requests for upstream's guest server
+    over the episode's SSH into that server's own code (docs/features/evaluation.md, "OSWorld
+    port"). 220 of 221 tasks run. In guests with no agent, 41 tasks covering Chrome, GIMP,
+    LibreOffice, OS and multi-app combinations ran every setup and grader. Three real episodes
+    (Chrome, OS, Calc) were graded by the upstream grader: 2 passed, and the Calc task hit the
+    step limit.
+58. **An OSWorld-port grader passes with no agent.** `chrome/7b6c7e24` asks to delete Amazon's
+    tracking data. Its getter reads Chrome's default profile while the task's Chrome runs with
+    `--user-data-dir=~/user-data-dir`, so it never sees the cookies and an untouched guest
+    scores 1. Status: skipped (`eval/osworld/unsupported.json`), not counted as a free pass.
+59. **Chrome in the OSWorld image updates itself during an episode.** GoogleUpdater runs when
+    Chrome starts; one no-agent episode's Chrome went from 139 to 155 when it was relaunched.
+    Episodes can therefore meet different Chrome versions. Status: fixed in `7df15fa`:
+    `prepare-base` removes Google's updater from the bases, so Chrome stays at the image's
+    139.0.7258.155 from round 4.
+
 ### Runs discarded
 
 - The first full MacArena run (11 episodes, 2 passed) was stopped: its base had an unanswered

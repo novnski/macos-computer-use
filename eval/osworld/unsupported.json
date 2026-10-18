@@ -1,0 +1,6 @@
+{
+  "about": "OSWorld-port tasks the runner skips although upstream's code runs them, with the reason. Found by no-agent setup and grading checks in a guest (bun eval/runner.ts run --suite osworld-port --no-agent done); see docs/features/evaluation.md, \"OSWorld port\".",
+  "tasks": {
+    "7b6c7e24-c58a-49fc-a5bb-d57b80e5b4c3": "Grader passes with no agent: its getter (get_cookie_data) reads Chrome's default profile (~/Library/Application Support/Google/Chrome/Default/Cookies) while the task's Chrome runs with --user-data-dir=~/user-data-dir, so the Amazon cookies it should check are never seen (no-agent check scored 1)."
+  }
+}

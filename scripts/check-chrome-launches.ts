@@ -22,8 +22,15 @@ async function files(directory: string): Promise<string[]> {
   for (const entry of entries) {
     const path = join(directory, entry.name);
     if (entry.isDirectory()) {
-      if (!["node_modules", "build", "dist", "artifacts"].includes(entry.name))
-        found.push(...(await files(path)));
+      // Installed third-party code: node_modules, and the OSWorld-port graders' Python venv.
+      const skip = [
+        "node_modules",
+        ".venv-osworld",
+        "build",
+        "dist",
+        "artifacts",
+      ];
+      if (!skip.includes(entry.name)) found.push(...(await files(path)));
     } else if (/\.(ts|js|mjs)$/.test(entry.name)) found.push(path);
   }
   return found;

@@ -144,8 +144,10 @@ for (const run of runDirs) {
     const lastWords = finalText(directory);
     const family = task?.family ?? "unknown";
     const apps = task?.relatedApps ?? [];
+    // Shell graders score 0 or 1; the OSWorld port's upstream metrics can give partial credit
+    // (a text similarity, the mean of several checks), which is not a pass.
     const outcome: Outcome =
-      summary.score > 0
+      summary.score >= 1
         ? "passed"
         : apps.some((app) => missingApps[family]?.includes(app))
           ? "unreachable"

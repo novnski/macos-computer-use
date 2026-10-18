@@ -31,6 +31,18 @@ export type EpisodeTask = {
   delays: { beforeAction?: number; beforeGrading?: number };
   /** Built-in fixture setup for the local mock episode (never an upstream task). */
   setup?: () => Promise<void>;
+  /** Upstream setup run after uploads (the OSWorld port's config steps, eval/lib/osworld.ts). */
+  upstreamSetup?: (
+    guest: Guest,
+    directory: string,
+  ) => Promise<{ ok: boolean; error?: string; summary: unknown }>;
+  /** Upstream grader used instead of `graders` (the OSWorld port's Python evaluator). Upstream
+   * scores "infeasible" tasks by whether the agent's last action was FAIL. */
+  upstreamGrade?: (
+    guest: Guest,
+    directory: string,
+    agentFailed: boolean,
+  ) => Promise<{ score: number; error?: string; details: unknown }>;
 };
 export type Limits = {
   maxSteps: number;
@@ -237,6 +249,8 @@ export async function runEpisode(options: {
   let toolErrors = 0;
   let status: EpisodeStatus = "done";
   let error: string | undefined;
+  /** The model's last text when it stopped calling tools ("DONE ..." or "FAIL ..."). */
+  let finalText = "";
   const transcript: string[] = [];
   const toolLog: string[] = [];
   const setupLog: Record<string, unknown> = {};
@@ -290,6 +304,11 @@ export async function runEpisode(options: {
           throw new Error(`upload of ${upload.path} failed: ${sent.stderr}`);
       }
       setupLog.uploads = uploads;
+    }
+    if (task.upstreamSetup) {
+      const setup = await task.upstreamSetup(guest, directory);
+      setupLog.upstream = setup.summary;
+      if (!setup.ok) throw new Error(`upstream setup failed: ${setup.error}`);
     }
     await sleep(task.delays.beforeAction);
     client = new Client({
@@ -408,6 +427,10 @@ export async function runEpisode(options: {
       );
       if (!uses.length) {
         status = "done";
+        finalText = reply.content
+          .map((block) => (block.type === "text" ? block.text : ""))
+          .join("")
+          .trim();
         break;
       }
       const results: Anthropic.Beta.BetaToolResultBlockParam[] = [];
@@ -529,7 +552,33 @@ export async function runEpisode(options: {
   // Graded whenever the environment worked: a capped or limited episode may still have finished.
   let score = 0;
   let passedGrader: string | undefined;
-  if (status !== "infrastructure") {
+  if (status !== "infrastructure" && task.upstreamGrade) {
+    await sleep(task.delays.beforeGrading);
+    const agentFailed = status === "done" && /^FAIL\b/i.test(finalText);
+    const graded = await task
+      .upstreamGrade(guest, directory, agentFailed)
+      .catch((caught) => ({
+        score: 0,
+        error: caught instanceof Error ? caught.message : String(caught),
+        details: undefined,
+      }));
+    score = graded.score;
+    if (graded.error) error = `grader: ${graded.error.slice(0, 500)}`;
+    await writeFile(
+      resolve(directory, "grade.json"),
+      JSON.stringify(
+        {
+          score,
+          grader: "upstream_python",
+          agentFailed,
+          error: graded.error,
+          details: graded.details,
+        },
+        null,
+        2,
+      ),
+    );
+  } else if (status !== "infrastructure") {
     await sleep(task.delays.beforeGrading);
     const graded = await grade(guest, task.graders);
     score = graded.score;

@@ -362,3 +362,25 @@ export class MockModel implements ModelClient {
     };
   }
 }
+
+/**
+ * No model: ends every episode at once with a fixed final message ("DONE" or "FAIL"), so a run
+ * checks task setup and grading alone (the OSWorld port's `--no-agent`). Spends nothing.
+ */
+export class NoAgentModel implements ModelClient {
+  readonly name = "no-agent";
+  readonly model = "claude-sonnet-5-5";
+  constructor(private readonly reply: "DONE" | "FAIL") {}
+  body(request: ModelRequest): CreateParams {
+    return requestBody(this.model, "medium", request);
+  }
+  async complete(): Promise<ModelReply> {
+    return {
+      content: [text(`${this.reply} (no agent: setup and grading check)`)],
+      stopReason: "end_turn",
+      model: this.model,
+      estimated: true,
+      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    };
+  }
+}
