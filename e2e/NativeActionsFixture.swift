@@ -150,17 +150,6 @@ final class FixtureTextView: NSTextView {
     override func insertText(_ string: Any, replacementRange: NSRange) { stallIfRequested("insert_text"); super.insertText(string, replacementRange: replacementRange) }
 }
 
-/// Setting its value through Accessibility holds the main thread 1.5 s, so the request answers
-/// after 1.5 s: within the default 6 s AX timeout, too late for a 0.5 s one that a system-wide
-/// hit test left as the worker's default (review of eadeafa).
-final class SlowField: NSTextField {
-    override func setAccessibilityValue(_ value: Any?) {
-        usleep(1_500_000)
-        super.setAccessibilityValue(value)
-        record("slow_value", ["value": stringValue])
-    }
-}
-
 final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScriptMessageHandler, WKNavigationDelegate {
     var window: NSWindow!
     var followView: NSTextView!
@@ -222,10 +211,6 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
         tip.frame = NSRect(x: 340, y: 410, width: 160, height: 30)
         tip.toolTip = "Fixture tool tip text"
         content.addSubview(tip)
-        let slow = SlowField(string: "")
-        slow.frame = NSRect(x: 510, y: 410, width: 120, height: 26)
-        slow.setAccessibilityLabel("Slow field")
-        content.addSubview(slow)
 
         let pad = DragPad(frame: NSRect(x: 20, y: 200, width: 300, height: 180))
         content.addSubview(pad)

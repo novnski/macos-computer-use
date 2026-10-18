@@ -466,28 +466,43 @@ c. **`macos_activate_app` did not bring the app forward and said `dispatched`** 
    before.
 
    Smoke-1 on 6f91869 (OSWorld lab, Safari in front): `activate` answered `frontmost` in about
-   400 ms, but only half happened. NSWorkspace and `lsappinfo front` named System Information,
-   while System Events (and so graders, `window 1 of the frontmost process` and the user's keys)
-   still named Safari; `open -a` moved all three (1d90419a, likely 4fb31f99 and 8887a199). The
-   confirmation read NSWorkspace alone. In front now means NSWorkspace and the system-wide focused
-   application (`AXUIElementCreateSystemWide`, `kAXFocusedApplicationAttribute`) agree
-   (`native/FrontApp.swift`); a failed focus query is no answer, and NSWorkspace decides that
-   read. Every activation (macos_activate_app within 4.5 s, the foreground lease and giving an app
-   back) tries `activate`, `AXFrontmost` and the window server, each confirmed that way, so a half
-   activation falls through, and LaunchServices' open with `activates` (what `open -a` and the
-   Dock do) last: it also sends a running app the reopen event, and a windowless TextEdit, Preview
-   or iWork app then shows an Open panel, a new document or the template chooser.
-   `activation_unconfirmed` reports both views (`details.frontmost.workspace`, `.focused`). The
-   same check guards foreground keys, the focus guard's revert and `when_idle`'s turn-end
-   restore. The focus query sets a 0.5 s timeout on the system-wide element, which is the
-   worker's default for every later AX call without its own, so it restores the default after
-   the query, as the coordinate check's hit test now does too (it had left 0.5 s since 32a30a6;
-   native-actions sets a value the app answers after 1.5 s after a refused coordinate). agent-desk guard
-   brings a current-SDK fixture to the front with `open -a` (standing in for Safari), then checks
-   that the activated app reports itself active (`NSApp.isActive`, the window server's view),
-   besides `lsappinfo`. The macOS 27 test VM does not reproduce the half state: on 6f91869 plain
-   `activate` made the activator active there too (309 ms), so the check passes on main and on
-   the fix (which used `open_application`, 321 ms); the lab's tasks are the evidence for the fix.
+   400 ms, but NSWorkspace and `lsappinfo front` named System Information while System Events,
+   which graders read (`window 1 of the frontmost process`), still named Safari (1d90419a,
+   likely 4fb31f99 and 8887a199). The confirmation read NSWorkspace alone. In front now means
+   NSWorkspace names the app and the app answers Accessibility's `AXFrontmost` (its
+   `NSApp.isActive`) with true; the window server's front process (`_SLPSGetFrontProcess`, as
+   yabai reads it), then the system-wide focused application, stand in when that read fails,
+   and with no answer at all NSWorkspace decides (`native/FrontApp.swift`). Every activation
+   (macos_activate_app within 4.5 s, the foreground lease and giving an app back) tries
+   `activate`, `AXFrontmost` and the window server (now given the app's front window), each
+   confirmed that way, and LaunchServices' open with `activates` last: it also sends a running
+   app the reopen event, and a windowless TextEdit, Preview or iWork app then shows an Open
+   panel, a new document or the template chooser. The login window, the screen saver and
+   security UI are never brought forward, also not by the focus guard's revert: the lab locked
+   during these experiments, and loginwindow is the front app while the screen is locked.
+   `activation_unconfirmed` reports each view (`details.frontmost`). The same check guards
+   foreground keys, the focus guard's revert and `when_idle`'s turn-end restore.
+
+   What the OSWorld lab (macOS 15.6.1) showed on f0253e5 with this build: after `activate`,
+   NSWorkspace, `lsappinfo front`, `GetFrontProcess`, `CPSGetFrontProcess`,
+   `_SLPSGetFrontProcess`, the system-wide focused application, the frontmost on-screen window
+   and System Information's own `AXFrontmost` all named System Information, and System Events
+   still said Finder, also after restarting System Events, after `open -a` spawned by the worker,
+   and after System Events' own `set frontmost of process "System Information" to true`. From a
+   real Finder-in-front state, `open -a` run over SSH did move System Events; from the half state
+   it did not. So no read available to the worker shows what System Events reports there, and
+   the grader-visible state is not yet fixed on macOS 15.
+
+   The focus query sets a 0.5 s timeout on the system-wide element, which is the worker's
+   default for every later AX call without its own, so it restores the default after the query,
+   as the coordinate check's hit test now does too (it had left 0.5 s since 32a30a6). No suite
+   shows the difference: observe sets a 1 s timeout on the app element, which governs that
+   app's elements over the default (a value set the fixture answered after 1.5 s failed with
+   -25204 with and without the fix), so the default reaches only apps the session never
+   observed. agent-desk guard brings a current-SDK fixture to the front with `open -a` (standing
+   in for Safari), checks that it became active, then checks that the activated app reports
+   itself active (`NSApp.isActive`) besides `lsappinfo`. The macOS 27 test VM does not
+   reproduce the half state: on 6f91869 plain `activate` made the activator active there too.
 d. **A press the app answered late was a failure in a batch and gave no next observation**
    (8887a199: Script Editor's Run raised `display dialog`, AXPress answered -25204 after the
    script ran; the batch failed). A late press is now dispatched but unconfirmed everywhere: a
