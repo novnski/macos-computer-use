@@ -1081,9 +1081,16 @@ try {
       Math.abs(Number(item.y) - Number(down?.y) + (point.y - path[0].y)) <=
         tolerance;
     assert.ok(near(up, path[2]), JSON.stringify({ down, up }));
+    // The drag passed through the middle point. Samples are 8 pt apart, and AppKit may coalesce
+    // one of them, the vertex included (seen in a foreground run in a VM: every fourth sample
+    // missing), so a sample within one step of the vertex counts.
+    const throughMiddle = (item: Json) =>
+      Math.abs(Number(item.x) - Number(down?.x) - (path[1].x - path[0].x)) <=
+        12 &&
+      Math.abs(Number(item.y) - Number(down?.y) + (path[1].y - path[0].y)) <= 4;
     assert.ok(
       delivered.some(
-        (item) => item.name === "canvas_drag" && near(item, path[1]),
+        (item) => item.name === "canvas_drag" && throughMiddle(item),
       ),
       JSON.stringify(delivered),
     );
