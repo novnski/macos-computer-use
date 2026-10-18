@@ -888,7 +888,7 @@ waits 66 s, marks 60 s, ax-actions 55 s, lease-video 51 s and browser-features 4
 | agent-desk | the causal-window waits read the focus guard's status (2 × 3.5 s before); "no user window moved" compares origins (narrowed to a resize under 2 % after the review, below) | 14 (failed once) | 16 |
 | lease-video | one 3 s recording per engine (2 × 5 s before), upper bound the measured wall time | 51 (failed once) | 51 |
 | ocr | the model warm-up retry polls every second (5 s before) | 12 | 15 |
-| setup-ui-preview | compiles again (stubs for `ScreenAccessRestart`, `AutomationPrompt`, `ProtectedSystemUI`, `BlockerSummary`) | 2 (did not compile) | 78 (73 checks pass) |
+| setup-ui-preview | compiles again (stubs for `ScreenAccessRestart`, `AutomationPrompt`, `ProtectedSystemUI`, `BlockerSummary`); since the gate of eadeafa broke it again (`FrontApp`), its swiftc arguments live in `e2e/setup-preview-sources.ts` and `bun run check` typechecks that build (`scripts/check-setup-preview.ts`, about 7 s) | 2 (did not compile) | 78 (73 checks pass) |
 
 Second pass:
 

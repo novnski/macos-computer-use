@@ -99,6 +99,14 @@ enum ScreenAccessRestart {
     static func checkPending(_ completion: @escaping (Bool) -> Void) { completion(false) }
 }
 /// The capture confirmation check looks for protected system alerts; the preview shows none.
+/// native/FrontApp.swift is not compiled into the preview; ForegroundPolicy's turn-end restore names it.
+enum FrontApp {
+    enum Route { case activate }
+    static let routes: [Route] = []
+    static func isFront(_ pid: pid_t) -> Bool { false }
+    @discardableResult
+    static func bring(_ app: NSRunningApplication, routes: [Route], budget: TimeInterval, check: () throws -> Void) rethrows -> (confirmed: Bool, methods: [String]) { (false, []) }
+}
 enum ProtectedSystemUI {
     struct Identity { let bundleId: String; let name: String }
     static func identity(_ pid: pid_t) -> Identity { Identity(bundleId: "", name: "") }
