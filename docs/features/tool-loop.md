@@ -377,11 +377,37 @@ aa. **Spent observation IDs were sent again** (round 2, Obsidian dc6870aa: `pres
    hook for unknown names, and an alias would cost tools/list bytes, so it is unchanged.
 ab. **A file chooser in System Settings was refused as a permission decision** (round 2,
    92ee67c9: Login Items' "+" open panel answered `security_dialog_protected`). Every System
-   Settings sheet was protected. A sheet that is an open or save panel (window identifier
-   "…-panel", or a view hosted by the open-and-save panel service, read within 60 elements) is
+   Settings sheet was protected. A sheet that is an open or save panel (window identifier exactly
+   "open-panel" or "save-panel", or a view hosted by the open-and-save panel service, read within
+   60 elements; no other "-panel", review of 1eea602) is
    now ordinary UI; app blockers report `filePanel: true`. Risk: a file chooser that adds an app
    to a Privacy & Security list. macOS asks for the user's password or Touch ID before such a
    change, and that prompt (SecurityAgent) stays protected.
+   Smoke-1 on 6f91869 (92ee67c9 again): the chooser passed, but ⌘⇧G opened its Go to Folder
+   sheet, which counted as a System Settings sheet, so typing the path and Escape were refused.
+   A sheet attached to a chooser (its AX parent), or drawn inside a chooser's frame, is part of
+   the chooser too only when it has the Go to Folder sheet's shape, an allow-list (review of
+   1eea602: a wording deny-list let a restart notice, a password prompt, other languages and
+   image-only prompts through): exactly one text input and no secure one, and the list of
+   folders; the whole sheet read (a summary cut by its budget fails); every view of another
+   process the open and save panel service's; and either no button of any kind (untitled and
+   pop-up buttons counted) or a default and a cancel button among at most three. In the real
+   System Settings, whose chooser is the panel service's, a sheet with buttons must also be drawn
+   by it, since a code entry of its own with OK and Cancel has that shape (review of fc721cf);
+   only the test's stand-in bundles (an in-process NSOpenPanel) are exempt from that rule, and
+   their code entry has no list of folders. Permission wording still vetoes it (review of
+   d59fbd7); everything else stays protected. The
+   chooser itself is identified by its panel-service content, not geometry, and the test runs on
+   all of the app's sheets first, because the Go to Folder sheet can be listed before the
+   chooser. System Settings sheets above another app get
+   the same exception. blockers covers it with an open panel shown as a sheet in a fixture that
+   counts as System Settings for one client (`MACOS_COMPUTER_USE_EXTRA_SETTINGS_BUNDLE_IDS`,
+   which can only add protection): the chooser and its Go to Folder sheet are file panels and
+   take typing; a permission-worded sheet, a restart notice without permission words (Later /
+   Quit & Reopen), a sheet with a secure field and a plain code entry with OK and Cancel as its
+   default and cancel buttons, each drawn inside the chooser (on the
+   fixture's second window, moved over the main one), stay protected and their buttons are
+   refused; and the fixture's ordinary sheet stays `security_dialog_protected`.
 ac. **`js` coordinates were refused after changes that move nothing** (round 2, Automator
    2c38b942: `app.activate()` then a click from the screenshot answered "The app state changed
    since the screenshot"). Until the app gets input through `cua` after a screenshot, its
@@ -563,6 +589,28 @@ i. **Smaller ones.** A captureId with points outside the image (57d79cb5, 7bcb06
    and replacing its `tools/call` handler or patching its private tool table to add a hint would
    break on SDK updates. The skill now says to do each named step in the app, to read back what a
    script created, and that `isFrontmost: false` means the app is not in front (item 74).
+
+### 13. Smoke-1 (main 6f91869; OSWorld and MacArena labs)
+
+a. **A file chooser's Go to Folder sheet in System Settings was refused** (92ee67c9): see 11ab.
+b. **A sheet's window could not be captured by its ID** (Automator 258922d0: the blockers report
+   named the save sheet's window 234, and `macos_screenshot {windowId: 234}` answered
+   `wrong_window`, listing only window 233). A sheet, panel or pop-up has its own window ID but is
+   no Accessibility window of the app. An on-screen window the app owns is now capturable by its
+   ID; blockers captures its save sheet by the ID the blocker report gives.
+c. **Screenshot pixels were clicked as screen points** (Anaconda a08d4ef6: after Escape closed the
+   sign-in dialog, `macos_click {x: 112, y: 195}` from the screenshot landed on Finder and was
+   refused). The dialog itself was listed (item 69's modal-level windows, `app_dialog` with
+   Connect to a Repository, Sign In, Sign Up) and Escape, which the refusal already suggests,
+   closed it. A point refused outside the app now says which screen point it is as pixels of the
+   session's last screenshot of that app, when that is inside an observed window
+   (native-actions).
+d. **Automator and Notes** (258922d0, 2c38b942, 881123b1 ran out of steps on the long UI path;
+   a1b99040, e4b774ef created notes by script, whose HTML differs from typed text). The skill
+   gives the short Automator path for a shell-command workflow and steers Notes creation and
+   edits to the window: type the title line, Return, the body, then read it back. 2c38b942's
+   `replace_unsupported` was a focused element that was not the script text (the next call
+   clicked into it and succeeded); 881123b1's ENOENT was the model's own file read.
 
 ## Behavior
 

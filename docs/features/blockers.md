@@ -76,7 +76,12 @@ Protection
 
 - `macos_blockers({ app? })` and `app.getBlockers()`; `macos_observe` with
   `includeBlockers: true` adds the same list plus `buttonElementIds` from that
-  observation. Without `app`, only on-screen system security/permission UI is listed.
+  observation. A button of the observed app's own unprotected blocker that the bounded
+  read did not reach (an open panel's file browser used up the read before its Cancel)
+  joins the observation with a new ID, so every such button has one; buttons of other
+  processes' and protected blockers never do, nor a button a protected process draws inside
+  the app's own sheet. Without `app`, only on-screen system
+  security/permission UI is listed.
 - Each blocker: `kind` (`app_sheet`, `app_alert`, `app_dialog`, `app_modal_window`,
   `system_security`, `system_permission`, `system_gatekeeper`, `system_alert`,
   `other_process_modal`), `ownerBundleId`, `ownerPid`, `windowId`, `title`, `message`
@@ -112,6 +117,10 @@ coordinate click on a sheet's button was delivered to the blocked parent window.
 `MACOS_COMPUTER_USE_EXTRA_PROTECTED_BUNDLE_IDS` (comma separated, read by the worker process)
 adds bundle IDs to the protected set; it cannot remove built-in entries. The E2E uses
 it to protect a stand-in dialog app instead of raising a real security prompt.
+`MACOS_COMPUTER_USE_EXTRA_SETTINGS_BUNDLE_IDS` likewise adds bundle IDs whose sheets count as
+System Settings sheets (permission decisions unless part of a file chooser: the chooser itself, or
+its Go to Folder sheet by shape, an allow-list; docs/features/tool-loop.md, 11ab); the E2E uses it
+to test the file-chooser exception without driving System Settings.
 
 ## Verification
 
