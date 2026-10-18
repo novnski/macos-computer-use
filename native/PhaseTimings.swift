@@ -31,8 +31,9 @@ extension Worker {
     /// The `act` method: text and mark targets, native-action preparation, an optional foreground
     /// lease, then the action with its effect. Phases: prepare, lease (waiting and activation),
     /// validate, effectBefore, dispatch, settle (full effect only), effectAfter, leaseRestore.
-    func actEntry(_ input: [String: Any]) throws -> [String: Any] {
-        PhaseTimings.start(input)
+    func actEntry(_ request: [String: Any]) throws -> [String: Any] {
+        PhaseTimings.start(request)
+        let input = try implicitObservation(request)
         var prepared = try resolveTextTarget(prepareNativeAction(resolveMarkTarget(screenCoordinates(input))))
         let upgraded = try foregroundDelivery(&prepared)
         // Kept for the no-effect hint: the action consumes the observation.
@@ -54,8 +55,13 @@ extension Worker {
                 if (error as? Failure)?.sentNothing == true, !snapshots.values.contains(where: { $0.pid == state.pid && $0.created > state.created }) { snapshots[id] = state }
                 else { retire(id, .used(operation: verb(operation), failure: (error as? Failure)?.code ?? "error", note: nil)) }
             }
+            if (error as? Failure)?.sentNothing != true, let pid = state?.pid { needsObservation.insert(pid) }
             throw error
         }
+        if let pid = state?.pid {
+            if result["observationId"] == nil { needsObservation.insert(pid) } else { needsObservation.remove(pid) }
+        }
+        if input["implicitObservation"] as? Bool == true { result["implicitObservation"] = true }
         if let id = used, state != nil, snapshots[id] == nil {
             let next = result["observationId"] as? String
             // Dispatched without a next observation: say why, instead of calling it a failure (258922d0).
@@ -72,6 +78,34 @@ extension Worker {
         return result
     }
     private func verb(_ operation: String) -> String { operation.replacingOccurrences(of: "_", with: " ") }
+    /// macos_menu invoke and macos_press_key with an explicit app and no observation ID (or a
+    /// placeholder that is no ID): a fresh, bounded observation of the app, taken without
+    /// acknowledging the user's own input, after the checks that stand in for the agent's look
+    /// (docs/features/tool-loop.md, section 14). Any other request passes through unchanged.
+    func implicitObservation(_ input: [String: Any]) throws -> [String: Any] {
+        let operation = input["operation"] as? String ?? ""
+        guard ["menu_invoke", "press_key"].contains(operation), let identity = input["app"] as? String else { return input }
+        if let given = input["observationId"] as? String, snapshots[given] != nil || retired[given] != nil || UUID(uuidString: given) != nil { return input }
+        let app = try resolve(identity)
+        let name = app.localizedName ?? identity
+        if needsObservation.contains(app.processIdentifier) {
+            try refuse("observation_required", "The last action on \(name) ended without a next observation (it failed after sending input, or was not confirmed), so its outcome is unknown. Nothing was sent. Observe the app before deciding what to do; do not replay.")
+        }
+        if operation == "press_key" {
+            let key = try string(input, "key")
+            let parts = key.lowercased().split(separator: "+").map(String.init)
+            guard let (item, path) = findMenuItem(parts, pid: app.processIdentifier) else {
+                try refuse("observation_required", "Without an observation, only a shortcut of one of \(name)'s menu commands runs; \(key) is none, so it would go to whatever has focus. Nothing was sent. Observe the app and pass its observationId.")
+            }
+            guard attribute(item, kAXEnabledAttribute) as? Bool != false else {
+                try refuse("observation_required", "\(key) is \(path.joined(separator: " > ")), which \(name) reports disabled. Nothing was sent. A background app validates menus without a key window; observe the app and pass its observationId, or use delivery \"foreground\".")
+            }
+        }
+        var output = input
+        output["observationId"] = try observe(["app": String(app.processIdentifier), "limit": 1, "acknowledgeIntervention": false])["observationId"]
+        output["implicitObservation"] = true
+        return output
+    }
     /// Input that changed nothing (docs/features/tool-loop.md, sections 11o and 11t):
     /// - In a Qt app, Qt's accessibility often accepts AXPress without acting (Anaconda Navigator's
     ///   tabs, MacArena c377a2d0), so an element click names a coordinate click at the element's

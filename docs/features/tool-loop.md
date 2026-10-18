@@ -564,6 +564,37 @@ i. **Smaller ones.** A captureId with points outside the image (57d79cb5, 7bcb06
    break on SDK updates. The skill now says to do each named step in the app, to read back what a
    script created, and that `isFrontmost: false` means the app is not in front (item 74).
 
+### 14. Menu commands and shortcuts without an observation (round 4; written before implementation)
+
+The model passed `observationId: "x"` to `macos_menu` invoke and `macos_press_key` in every round
+(round 4: 7b655b3b, ddba99e4 twice, 95575366); each cost a refused call and an observe. A menu
+path is explicit and the menu checks it (it exists, it is enabled), and an app's shortcut targets
+the app, not an element. With an explicit `app`, both now run without an observation ID (a
+placeholder that is no ID counts as none). What the observation guarded, and how it is kept:
+
+1. **A stale menu after a window change.** The command acts on the app's current key window and
+   selection, which the agent may not have seen. The worker takes a fresh, bounded observation of
+   the app first and runs every check an observed action runs (blockers and protected UI, Pause
+   and Stop, the foreground policy); the result returns the next observation ID with its
+   elements, and its effect says which window changed.
+2. **A shortcut into the wrong focused field.** A plain key (Return, Delete, a letter) goes to
+   whatever has focus, and Return can press a dialog's default Delete button. Without an
+   observation, only a chord that the app's menu bar maps to an enabled item runs (it is that
+   menu command); any other key is refused before sending (`observation_required`).
+3. **A replay after an uncertain result.** Every action uses up its observation, so the agent
+   must look again after a result it cannot trust; without one, nothing would stop a second
+   "Delete" after a first one failed. An observation-free call is refused on an app whose last
+   action failed after sending something (no next observation came back), until the app is
+   observed again.
+4. **External input in between.** The implicit observation never acknowledges the user's own
+   input, so a pending intervention still refuses with `user_intervention_requires_observation`.
+5. Element- and coordinate-targeted actions and typing still need an observation: their targets
+   come from what the agent saw. Batch steps keep the batch's observation.
+
+Trade-off: the agent can run a command on a window it has not looked at; the menu (or its key
+equivalent) decides what that means, as it does for a person at the keyboard, and the result
+shows what changed. Cost: one bounded observation per observation-free call.
+
 ## Behavior
 
 ### Action results (native/Successor.swift, native/Effects.swift)
