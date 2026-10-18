@@ -76,7 +76,9 @@ Notifications and Dock (read-only)
   items are elements (`AXDockItem`, actions AXPress and AXShowMenu) that the ordinary action tools
   can use when a task asks for it; `macos_dock` and the notification tools stay read-only. A
   coordinate click over the Dock says it has no window to click and names its elements, and its
-  screenshot says it is system UI (docs/features/tool-loop.md, section 12g). The E2E only reads:
+  screenshot says it is system UI (docs/features/tool-loop.md, section 12g). Pressing a Dock item
+  opens or brings an app to the front, so it needs the user's foreground policy (refused under
+  `never`); its menu is not gated. The E2E only reads, and checks the refusal under `never`:
   pressing a real Dock item would open apps or change the user's Dock.
 
 Background app inventory

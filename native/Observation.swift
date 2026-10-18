@@ -48,10 +48,8 @@ final class UIChanges {
             else if Date().timeIntervalSince(since) >= quiet, Date().timeIntervalSince(start) >= minimum { return }
         }
     }
-    /// A window, sheet or layout change notified: something is opening, closing or filling in.
-    var windowsChanging: Bool {
-        dropped || events.contains { [kAXWindowCreatedNotification, kAXLayoutChangedNotification, kAXWindowMovedNotification, kAXWindowResizedNotification, kAXUIElementDestroyedNotification].contains($0.name) }
-    }
+    /// A window was created during the read: something is opening.
+    var windowsChanging: Bool { events.contains { $0.name == kAXWindowCreatedNotification } }
     /// A clean count for another attempt: what notified before it does not belong to it.
     func reset() {
         generation = 0
@@ -245,15 +243,18 @@ extension Worker {
                 // at most, whenever one more attempt fits the budget. Input from anyone else never
                 // retries. A sheet, panel or window opening or filling in (an open panel listing
                 // files; round 3, Notes 3a7c8361; section 12e) takes longer, and its rows can change
-                // without a notification (the fixture's sheet): up to 8 attempts, each after a
-                // longer quiet of at least 0.5 s, while one more attempt fits the budget.
+                // without a notification (the fixture's sheet): up to 8 attempts, each after a quiet
+                // of at least 0.5 s, started within 5 s of the read. A retry starts only while 1.5
+                // times the last attempt still fits after its wait, so a slow tree ends as
+                // observation_changed, not as a read cut by the budget.
                 let strictNow = changes.generation == 0 && beforeBytes == afterBytes
                 let volatileNow = !strictNow && changes.onlyVolatileValues && (try? layout(before)) == (try? layout(after)) && (try? layout(after)) != nil
                 let attemptTime = Date().timeIntervalSince(attemptStarted)
-                let opening = changes.windowsChanging || Worker.windowsChanging(before, after)
+                let opening = (changes.windowsChanging || Worker.windowsChanging(before, after)) && Date().timeIntervalSince(started) < 5
                 let quiet = opening ? 0.4 : 0.25
-                let room = deadline.timeIntervalSinceNow - attemptTime - 0.3
-                if !strictNow, !volatileNow, token == inputRead.token, attempts < (opening ? 8 : 3), room > (opening ? 0.5 : quiet) {
+                let wait = opening ? 0.5 : quiet
+                let room = deadline.timeIntervalSinceNow - 1.5 * attemptTime - 0.3
+                if !strictNow, !volatileNow, token == inputRead.token, attempts < (opening ? 8 : 3), room >= wait {
                     changes.waitForQuiet(quiet, atMost: min(opening ? 3 : 1, room), atLeast: opening ? 0.5 : 0)
                     changes.reset()
                     continue

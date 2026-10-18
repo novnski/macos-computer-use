@@ -245,8 +245,10 @@ clicks and steps left it at 0.71. Failure modes:
    crossing it, the closer of the last two values is kept (one step back).
 5. **Unverified result.** The result reports `slider {route, requested, value, steps}` with the
    value read back, not the value asked for. A slider with neither a settable value nor
-   increment actions is `value_not_settable`, which names a drag (the drag sets the value at its
-   end point).
+   increment actions is `value_not_settable` (nothing sent), which names a drag (the drag sets
+   the value at its end point). A settable value that did not read back within 0.3 s on a slider
+   without increment actions is `value_not_confirmed`: the set may still apply, so the
+   observation is used up.
 
 `cua`'s `setValue(index, value)` takes a number or text. Checked in `bun e2e/batch.ts` ("a refusal
 that sent nothing keeps its observation"): the fixture's step slider (value not settable, steps of

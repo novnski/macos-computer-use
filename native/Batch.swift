@@ -53,8 +53,11 @@ extension Worker {
             guard declared <= 120000 else { try fail("invalid_batch", "The steps declare \(Int(declared)) ms of waiting, expectations and holds; the limit is 120000. Nothing was sent.") }
             let finalCapture = try parseFinalCapture(input["finalCapture"])
             guard steps.filter({ $0.type == "capture" }).count + (finalCapture == nil ? 0 : 1) <= 5 else { try fail("invalid_batch", "At most 5 captures per batch, including finalCapture. Nothing was sent.") }
-            // One observation authorizes one batch: consumed now, whatever happens next.
+            // One observation authorizes one batch: consumed now, whatever happens next. A throw
+            // from here on still leaves its reuse explained.
             snapshots.removeValue(forKey: authority.id)
+            var authorityRetired = false
+            defer { if !authorityRetired { retire(authority.id, .batch(failure: "error")) } }
             defer { actingSnapshot = nil }
             var records: [[String: Any]] = []
             var stop: (index: Int, failure: Failure)?
@@ -179,6 +182,7 @@ extension Worker {
                 retire(id, .batchCapture, successor: valid)
             }
             retire(authority.id, .batch(failure: stop?.failure.code), successor: valid)
+            authorityRetired = true
             result["steps"] = records
             result["observationId"] = valid ?? NSNull()
             result["requiresObservation"] = valid == nil

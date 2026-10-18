@@ -15,10 +15,10 @@ extension Worker {
         let minimum = number(kAXMinValueAttribute), maximum = number(kAXMaxValueAttribute)
         let range = minimum.flatMap { low in maximum.map { " (\(Worker.number(low)) to \(Worker.number($0)))" } } ?? ""
         guard let goal = Double(text.trimmingCharacters(in: .whitespaces)), goal.isFinite else {
-            try fail("invalid_input", "A slider takes a number\(range), not \"\(text.prefix(40))\"; its value is \(before.map { Worker.number($0) } ?? "unreadable"). Nothing was sent.")
+            try refuse("invalid_input", "A slider takes a number\(range), not \"\(text.prefix(40))\"; its value is \(before.map { Worker.number($0) } ?? "unreadable"). Nothing was sent.")
         }
-        if let low = minimum, goal < low - 1e-9 { try fail("invalid_input", "\(Worker.number(goal)) is below the slider's minimum\(range). Nothing was sent.") }
-        if let high = maximum, goal > high + 1e-9 { try fail("invalid_input", "\(Worker.number(goal)) is above the slider's maximum\(range). Nothing was sent.") }
+        if let low = minimum, goal < low - 1e-9 { try refuse("invalid_input", "\(Worker.number(goal)) is below the slider's minimum\(range). Nothing was sent.") }
+        if let high = maximum, goal > high + 1e-9 { try refuse("invalid_input", "\(Worker.number(goal)) is above the slider's maximum\(range). Nothing was sent.") }
         /// The value read until it changes from `old`, 0.3 s at most (some sliders update late).
         func settled(from old: Double?) -> Double? {
             var now = number(kAXValueAttribute)
@@ -27,7 +27,8 @@ extension Worker {
             return now
         }
         let tolerance = max(1e-6, ((maximum ?? 1) - (minimum ?? 0)) * 1e-4)
-        if AXActionSupport.settable(element, kAXValueAttribute) {
+        let settable = AXActionSupport.settable(element, kAXValueAttribute)
+        if settable {
             let code = AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, NSNumber(value: goal))
             let now = settled(from: before)
             if code == .success, let now = now, abs(now - goal) <= tolerance || before != now {
@@ -36,7 +37,9 @@ extension Worker {
         }
         let names = actions(element)
         guard names.contains(kAXIncrementAction), names.contains(kAXDecrementAction), var value = number(kAXValueAttribute) else {
-            try fail("value_not_settable", "The slider's value cannot be set through Accessibility and it offers no AXIncrement/AXDecrement. Nothing was sent; drag its knob instead (macos_drag), which sets the value at the end point.")
+            // After a value set that did not read back, the set may still apply (review of 56dc0c8).
+            if settable { try fail("value_not_confirmed", "The slider did not take \(Worker.number(goal)) within 0.3 s, and it offers no AXIncrement/AXDecrement to step instead. The set may still apply: observe before trying again, or drag its knob (macos_drag), which sets the value at the end point.") }
+            try refuse("value_not_settable", "The slider's value cannot be set through Accessibility and it offers no AXIncrement/AXDecrement. Nothing was sent; drag its knob instead (macos_drag), which sets the value at the end point.")
         }
         // Step toward the goal; stop when it is reached or crossed, or the slider stops moving. After
         // crossing, the closer of the last two values is kept.

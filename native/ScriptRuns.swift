@@ -56,6 +56,20 @@ enum ScriptCheck {
     /// dictionaries rather than an app name: application file(s), application process(es),
     /// application support (a `path to` folder), application responses (`ignoring`).
     static let applicationClassWords: Set<String> = ["file", "files", "process", "processes", "support", "responses"]
+    /// Whether `application <word>` is the class or constant there rather than `application <variable>`.
+    /// `support` and `responses` are compiled constants; `file(s)` and `process(es)` count only after
+    /// every/count/first/last/some/middle/each/exists, or before a string literal, an index, `id`,
+    /// `of`, `whose`, `where` or `named`. Never right after `tell` or `using terms from`.
+    static func classUse(_ word: String, before: String, after: String) -> Bool {
+        let words = before.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).suffix(3).map(String.init)
+        if words.last == "tell" || words == ["using", "terms", "from"] { return false }
+        if word == "support" || word == "responses" { return true }
+        let tail = after.trimmingCharacters(in: CharacterSet(charactersIn: " \t"))
+        if tail.hasPrefix("\"") { return true }
+        if let next = tail.range(of: "^[a-z0-9]+", options: .regularExpression).map({ String(tail[$0]) }),
+           ["id", "of", "whose", "where", "named"].contains(next) || Int(next) != nil { return true }
+        return ["every", "count", "first", "last", "some", "middle", "each", "exists"].contains(words.last ?? "")
+    }
 
     static func appleScript(_ source: String, _ target: ScriptTarget) throws {
         let characters = Array(source)
@@ -129,9 +143,12 @@ enum ScriptCheck {
             skipSpace()
             // A class or constant whose name starts with the word (Finder's `application file`, System
             // Events' `application process`, `path to application support`) is an object specifier
-            // inside the target, not an application reference (round 3, 5457a409, 71479950).
+            // inside the target, not an application reference (round 3, 5457a409, 71479950). Only
+            // where the word cannot be a variable (`tell application process` with `process` set to
+            // an app name would be a reference).
             let rest = text.substring(from: cursor)
-            if let word = rest.range(of: "^[a-z]+", options: .regularExpression).map({ String(rest[$0]) }), applicationClassWords.contains(word) { continue }
+            if let wordRange = rest.range(of: "^[a-z]+", options: .regularExpression), applicationClassWords.contains(String(rest[wordRange])),
+               classUse(String(rest[wordRange]), before: text.substring(to: match.range.location), after: String(rest[wordRange.upperBound...])) { continue }
             var byId = false
             if text.length >= cursor + 2, text.substring(with: NSRange(location: cursor, length: 2)) == "id",
                cursor + 2 < text.length, let scalar = UnicodeScalar(text.character(at: cursor + 2)), CharacterSet.whitespacesAndNewlines.contains(scalar) {
@@ -454,11 +471,12 @@ enum ScriptRuns {
             throw Failure(code: ended.code, message: ended.message + " Its outcome is \(outcome() == "none" ? "none: no Apple Event reached \(target.name)" : "unknown: Apple Events reached \(target.name); observe before deciding what to do and never replay it").\(ended.code == "script_timeout" ? timeoutHint(source, target.name) : "")",
                           details: ["outcome": outcome(), "app": target.json, "elapsedMs": Int(Date().timeIntervalSince(started) * 1000)])
         }
-        // A helper that ended at its own timeout without a reply timed out (older helpers could exit
-        // from the timer before the reply was written).
+        // A helper that ended at or after its timeout without a reply (older helpers could exit from
+        // the timer before the reply was written): a timeout, marked as the worker's own answer so a
+        // test can tell it from the helper's reply.
         if !FileManager.default.fileExists(atPath: response.path), Date().timeIntervalSince(started) * 1000 >= Double(timeout) {
-            throw Failure(code: "script_timeout", message: "The script did not finish within \(timeout) ms and was stopped. Its outcome is \(outcome() == "none" ? "none: no Apple Event reached \(target.name)" : "unknown: Apple Events reached \(target.name); observe before deciding what to do and never replay it").\(timeoutHint(source, target.name))",
-                          details: ["outcome": outcome(), "app": target.json, "elapsedMs": Int(Date().timeIntervalSince(started) * 1000)])
+            throw Failure(code: "script_timeout", message: "The script did not finish within \(timeout) ms, and the Scripts helper ended without a reply. Its outcome is \(outcome() == "none" ? "none: no Apple Event reached \(target.name)" : "unknown: Apple Events reached \(target.name); observe before deciding what to do and never replay it").\(timeoutHint(source, target.name))",
+                          details: ["outcome": outcome(), "app": target.json, "elapsedMs": Int(Date().timeIntervalSince(started) * 1000), "source": "worker_fallback"])
         }
         return try finish(response, target: target, language: language, source: source, started: started, outcome: outcome(), runnerPid: pid)
     }

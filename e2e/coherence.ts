@@ -511,7 +511,7 @@ try {
     Number(settledPair.data.captureAttempts ?? 1) >= 2,
     `captureAttempts ${settledPair.data.captureAttempts}`,
   );
-  // A sheet that keeps filling in for 3.5 s after it opens (an open panel populating; Notes'
+  // A sheet that keeps filling in for 1.5 s after it opens (an open panel populating; Notes'
   // Attach File…, round 3, 3a7c8361): the paired read waits for it to settle and retries
   // (docs/features/tool-loop.md, section 12e).
   await command("sheet");

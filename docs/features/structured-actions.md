@@ -165,15 +165,19 @@ consent targets and their sentinels were removed. Everything else below stands.
     (the environment).
 34. **Class names that start with `application`.** The static check took Finder's `application
     file "Keynote.app"` and `application file id "…"` for application references and refused them
-    (5457a409, 71479950). `application` or `app` followed by `file(s)`, `process(es)`, `support`
-    (`path to application support`) or `responses` (`ignoring application responses`) is now an
-    object specifier or constant, not a reference; the send procedure still refuses any event
-    addressed to another app, whatever the text compiled to.
+    (5457a409, 71479950). `application support` (`path to`) and `application responses`
+    (`ignoring`) are compiled constants and pass. `application file(s)` and `application
+    process(es)` pass only where the word cannot be a variable: after every, count, first, last,
+    some, middle, each or exists, or before a string literal, an index, `id`, `of`, `whose`,
+    `where` or `named`. Right after `tell` or `using terms from` they stay references (a variable
+    named `process` holding an app name compiles there; review of 56dc0c8). The send procedure
+    still refuses any event addressed to another app, whatever the text compiled to.
 35. **A timeout left the helper "ended without a reply".** The helper's timeout timer and the
     script's own end could reply at the same moment; the loser called `exit` while the winner was
     still writing, so the worker found no reply (b54a5de1). The reply now holds its lock for the
-    whole write, and a helper that ended at its timeout without a reply is reported as
-    `script_timeout`. Finder keeps working through `entire contents` after the script is stopped,
+    whole write, and a helper that ended at or after its timeout without a reply is reported as
+    `script_timeout` with `details.source: "worker_fallback"`, so the suite can require that the
+    helper itself replied. Finder keeps working through `entire contents` after the script is stopped,
     so later scripts time out too (b54a5de1, 670cda14): a timed-out script that walks `entire
     contents` says to list or search files with Node's fs in `js`, and so does the skill.
 
@@ -328,10 +332,11 @@ Round 3 checks (`bun e2e/structured-actions.ts`, run centrally): the helper copy
 declares every usage description of item 32 and `LSBackgroundOnly`; `path to home folder` at top
 level and in a tell block to the fixture, and `current date` with `offset` in a tell block, answer
 (item 33); `application file`, `application file id`, `application processes` and `path to
-application support` are never `script_target_refused` while `tell application "Finder"` still is
-(item 34); six scripts ending right at their 1 s timeout answer their value or `script_timeout`,
-never a missing reply, a timed-out script naming `entire contents` points to Node's fs, and the
-next script runs (item 35). The `privacy_permission_required` mapping needs one of the five apps
+application support` are never `script_target_refused`, while `tell application "Finder"` and a
+variable named `process`, `processes` or `file` after `tell` or `using terms from` still are
+(item 34); six scripts ending right at their 1 s timeout answer their value or the helper's own
+`script_timeout`, never the worker's fallback for a missing reply, a timed-out script naming
+`entire contents` points to Node's fs, and the next script runs (item 35). The `privacy_permission_required` mapping needs one of the five apps
 refusing the helper, which on this Mac would mean scripting the user's Calendar or Contacts; it is
 checked in the guests.
 

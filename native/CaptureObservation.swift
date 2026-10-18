@@ -38,6 +38,8 @@ extension Worker {
                   guard let x = row["x"], let y = row["y"], let w = row["width"], let h = row["height"] else { return nil }
                   return CGRect(x: x, y: y, width: w, height: h)
               }) else { return }
+        // Expired ones go, remembered as expired; the app's other observations stay.
+        for (old, state) in snapshots where Date().timeIntervalSince(state.created) >= maxAge { retire(old, .expired) }
         snapshots = snapshots.filter { Date().timeIntervalSince($0.value.created) < maxAge }
         snapshots[id] = Snapshot(id: id, pid: pid, bundle: bundle, created: Date(), targets: [:], windows: [bounds],
                                  interventionToken: token, image: CaptureSpace(bounds: bounds, width: width, height: height))

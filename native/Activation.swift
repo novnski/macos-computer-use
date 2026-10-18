@@ -18,9 +18,8 @@ extension Worker {
         // A launch in progress drops activation requests.
         _ = try ForegroundLease.wait(5) { try feedback.check(); return app.isFinishedLaunching || app.isTerminated }
         guard !app.isTerminated else { try fail("app_terminated", "\(name) quit before it could be brought to the front.") }
-        // The focus guard keeps an app the agent brought in front there for the session: its own
-        // later activation (a launch finishing, a window it opens) is not reverted.
-        FocusGuard.shared.allowExplicitActivation(pid)
+        // The usual 3 s allowance while it comes forward; the longer one only once confirmed.
+        FocusGuard.shared.allowActivation(pid)
         var methods = ["activate"]
         if app.isHidden { _ = app.unhide() }
         _ = app.activate(options: [])
@@ -38,6 +37,8 @@ extension Worker {
         }
         // Settled: still in front 300 ms later (nothing took it back).
         if confirmed { confirmed = !ForegroundLease.wait(0.3) { !front() } }
+        // Recorded also when unconfirmed: under when_idle the turn's end gives the user's app back
+        // only if the activated app is in front then, so a late activation is undone too.
         ForegroundPolicy.shared.didActivate(app, previous: previous, session: sessionID)
         let elapsed = Int(Date().timeIntervalSince(started) * 1000)
         guard confirmed else {
@@ -46,6 +47,9 @@ extension Worker {
                           message: "macOS did not keep \(name) in front (tried \(methods.joined(separator: ", ")) for \(elapsed) ms); \(now?.localizedName ?? "another app") is in front. It may still come forward: check isFrontmost in macos_list_apps before trying once more.",
                           details: ["methods": methods, "elapsedMs": elapsed, "frontmost": now.map { ["pid": Int($0.processIdentifier), "bundleId": $0.bundleIdentifier ?? ""] } ?? NSNull()])
         }
+        // The focus guard keeps the app the agent brought in front there for the session: its own
+        // later activation (a launch finishing, a window it opens) is not reverted.
+        FocusGuard.shared.confirmExplicitActivation(pid, session: sessionID)
         // Reverts of the app's own launch-time activation came before this one and no longer apply.
         FocusGuard.shared.discardSelfActivations(pid, before: started, session: sessionID)
         var json = appJSON(app)

@@ -8,9 +8,14 @@ struct Failure: Error {
     let message: String
     /// Optional structured context (JSON types only), returned as error.details.
     var details: [String: Any]? = nil
+    /// Raised before any input was dispatched: the observation it named stays valid
+    /// (docs/features/tool-loop.md, section 12a). Set only at such refusal sites (`refuse`).
+    var sentNothing = false
 }
 
 func fail(_ code: String, _ message: String) throws -> Never { throw Failure(code: code, message: message) }
+/// A refusal raised before anything was sent: its observation stays usable.
+func refuse(_ code: String, _ message: String) throws -> Never { throw Failure(code: code, message: message, sentNothing: true) }
 func string(_ input: [String: Any], _ key: String) throws -> String {
     guard let value = input[key] as? String, !value.isEmpty else { try fail("invalid_input", "Missing \(key)") }
     return value
@@ -480,7 +485,7 @@ final class Worker {
             if windowInfo(state.pid).contains(where: { row in
                 (row["bounds"] as? [String: Any]).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) }?.contains(point) == true
             }) {
-                try fail("outside_app_window", "(\(Int(x)), \(Int(y))) is in a window of this app that moved, resized or opened after this observation. Nothing was sent; observe again.")
+                try refuse("outside_app_window", "(\(Int(x)), \(Int(y))) is in a window of this app that moved, resized or opened after this observation. Nothing was sent; observe again.")
             }
             var owner: pid_t?
             var hit: AXUIElement?
@@ -494,15 +499,15 @@ final class Worker {
                 // The Dock and similar system UI draw their items without a window they report.
                 if state.windows.isEmpty, windowInfo(state.pid).isEmpty {
                     let name = runningApplication(state.pid)?.localizedName ?? state.bundle
-                    try fail("outside_app_window", "(\(Int(x)), \(Int(y))) is over \(name)'s own UI, which has no window to capture or click by coordinates. Nothing was sent. Use its elements from macos_observe {app: \"\(state.bundle)\"} instead (a Dock item: macos_click its element to open it, cua performSecondaryAction(index, \"AXShowMenu\") in js for its menu).")
+                    try refuse("outside_app_window", "(\(Int(x)), \(Int(y))) is over \(name)'s own UI, which has no window to capture or click by coordinates. Nothing was sent. Use its elements from macos_observe {app: \"\(state.bundle)\"} instead (a Dock item: macos_click its element to open it, cua performSecondaryAction(index, \"AXShowMenu\") in js for its menu).")
                 }
-                try fail("outside_app_window", "(\(Int(x)), \(Int(y))) is in a window of this app that moved, resized or opened after this observation. Nothing was sent; observe again.")
+                try refuse("outside_app_window", "(\(Int(x)), \(Int(y))) is in a window of this app that moved, resized or opened after this observation. Nothing was sent; observe again.")
             }
             if let pid = owner {
                 let identity = ProtectedSystemUI.identity(pid)
-                try fail("outside_app_window", "(\(Int(x)), \(Int(y))) is over \(identity.name) (\(identity.bundleId.isEmpty ? "pid \(pid)" : identity.bundleId)), not inside an observed window of this app. Nothing was sent. To act there, observe \(identity.name) and use its observationId.")
+                try refuse("outside_app_window", "(\(Int(x)), \(Int(y))) is over \(identity.name) (\(identity.bundleId.isEmpty ? "pid \(pid)" : identity.bundleId)), not inside an observed window of this app. Nothing was sent. To act there, observe \(identity.name) and use its observationId.")
             }
-            try fail("outside_app_window", "Coordinates must lie inside an observed app window")
+            try refuse("outside_app_window", "Coordinates must lie inside an observed app window. Nothing was sent.")
         }
         return point
     }
@@ -510,7 +515,7 @@ final class Worker {
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == state.pid else {
             // Single tools turn delivery "foreground" into a lease (foregroundDelivery); this is a
             // batch step, or the app left the front in between.
-            try fail("foreground_required", ForegroundPolicy.shared.mode == .never
+            try refuse("foreground_required", ForegroundPolicy.shared.mode == .never
                 ? "delivery \"foreground\" needs the app in front, and the user's foreground policy is \"never\". Nothing was sent. Use delivery \"background\" (the default)."
                 : "delivery \"foreground\" needs the app in front. Nothing was sent. As a single tool, delivery \"foreground\" (or foreground: \"lease\") brings it to the front for the action; in a batch, use delivery \"background\".")
         }
@@ -605,14 +610,14 @@ final class Worker {
             switch try menuShortcut(parts, pid: pid) {
             case .pressed: return
             case .disabled(let path) where shortcut:
-                try fail("shortcut_disabled", "\(key) is \(path.joined(separator: " > ")), which the app reports disabled; nothing was sent. A background app validates menus without a key window, so commands that act on its focused content stay disabled until it is in front. \(ForegroundPolicy.shared.frontRoute)")
+                try refuse("shortcut_disabled", "\(key) is \(path.joined(separator: " > ")), which the app reports disabled; nothing was sent. A background app validates menus without a key window, so commands that act on its focused content stay disabled until it is in front. \(ForegroundPolicy.shared.frontRoute)")
             default: break
             }
         }
         if shortcut {
-            try fail("shortcut_requires_foreground", "No menu command matches \(key), and a background app would only play the alert sound for it. Nothing was sent. \(ForegroundPolicy.shared.frontRoute)")
+            try refuse("shortcut_requires_foreground", "No menu command matches \(key), and a background app would only play the alert sound for it. Nothing was sent. \(ForegroundPolicy.shared.frontRoute)")
         }
-        guard focusedElement(pid) != nil else { try fail("no_key_focus", "Nothing in the app has keyboard focus, so the key would only play the alert sound. Nothing was sent; click or focus a control first.") }
+        guard focusedElement(pid) != nil else { try refuse("no_key_focus", "Nothing in the app has keyboard focus, so the key would only play the alert sound. Nothing was sent; click or focus a control first.") }
         try sendKey(parts, pid)
     }
     /// Keys that text views handle through key bindings (with or without modifiers).
@@ -653,7 +658,7 @@ final class Worker {
     /// Background text entry: insert at the focused element's caret through AX when it supports it
     /// (no key events, so no alert sound; also reaches Chromium/Electron inputs), otherwise type keys.
     func typeText(_ text: String, pid: pid_t, foreground: Bool) throws {
-        guard let element = focusedElement(pid) else { try fail("no_text_focus", "Nothing in the app has keyboard focus, so typing would only play the alert sound. Nothing was typed; click or focus a text field first.") }
+        guard let element = focusedElement(pid) else { try refuse("no_text_focus", "Nothing in the app has keyboard focus, so typing would only play the alert sound. Nothing was typed; click or focus a text field first.") }
         guard !secure(element) else { try fail("secure_field", "Text input into secure fields is not supported") }
         if typesLines(text, into: element, pid: pid) { try typeLines(text, pid: pid); return }
         if !foreground, try insertText(text, into: element) { return }
@@ -851,7 +856,7 @@ final class Worker {
     /// equivalents, so menus never run them (and the unhandled key plays the alert sound).
     func sessionKey(_ parts: [String], pid: pid_t) throws {
         try ForegroundPolicy.shared.authorizeForegroundInput("keys to the app in front")
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { try fail("foreground_required", "The app is no longer in front; nothing was sent") }
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { try refuse("foreground_required", "The app is no longer in front; nothing was sent") }
         guard let key = parts.last, let code = keyCodes[key] else { try fail("unsupported_key", "Unsupported key \(parts.last ?? "")") }
         var held: [(CGKeyCode, CGEventFlags)] = []
         for modifier in parts.dropLast() {
@@ -1014,6 +1019,15 @@ final class Worker {
             var extraResult: [String: Any]?
             let duration = input["durationMs"] as? Double ?? 0
             guard duration.isFinite, duration >= 0, duration <= 120000 else { try fail("invalid_duration", "durationMs must be between 0 and 120000") }
+            // Pressing a Dock item opens its app or brings it to the front, which the user's foreground
+            // policy decides; its menu (right-click, AXShowMenu) takes no focus (review of 56dc0c8).
+            if input["elementId"] != nil, (operation == "click" && (input["button"] as? String ?? "left") == "left") || (operation == "secondary_action" && input["action"] as? String == kAXPressAction),
+               let item = try? target(input, state), textAttribute(item, kAXRoleAttribute) == "AXDockItem" {
+                do { _ = try ForegroundPolicy.shared.authorizeActivation("pressing a Dock item") }
+                catch let failure as Failure {
+                    throw Failure(code: failure.code, message: "Pressing a Dock item opens its app or brings it to the front. \(failure.message)", details: failure.details, sentNothing: true)
+                }
+            }
             let specialClick = (input["button"] as? String ?? "left") != "left" || (input["count"] as? Int ?? 1) != 1 || input["key"] != nil || duration > 0
             let axClick = try operation == "click" && input["elementId"] != nil && !specialClick && actions(target(input,state)).contains(kAXPressAction)
             try feedback.begin(app: runningApplication(state.pid)?.localizedName ?? state.bundle, operation: operation, session: sessionID, pid: state.pid)

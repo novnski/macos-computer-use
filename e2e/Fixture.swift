@@ -226,7 +226,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
                     }
                 case "closesecond": secondaryWindow?.close(); secondaryWindow = nil
                 case "sheet":
-                    // A sheet that fills in for 3.5 s after it opens, as an open panel populates
+                    // A sheet that fills in for 1.5 s after it opens, as an open panel populates
                     // (round 3, Notes' Attach File…, 3a7c8361; docs/features/tool-loop.md, 12e).
                     guard sheet == nil else { break }
                     let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 240), styleMask: [.titled], backing: .buffered, defer: false)
@@ -243,7 +243,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
                         // Rows replace each other, so the sheet keeps its size while its tree changes.
                         if list.arrangedSubviews.count >= 6, let first = list.arrangedSubviews.first { list.removeArrangedSubview(first); first.removeFromSuperview() }
                         list.addArrangedSubview(NSTextField(labelWithString: "Loading item \(added)"))
-                        if added >= 35 { timer.invalidate(); self.sheetFill = nil }
+                        if added >= 15 { timer.invalidate(); self.sheetFill = nil }
                     }
                 case "closesheet":
                     sheetFill?.invalidate(); sheetFill = nil

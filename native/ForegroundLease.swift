@@ -213,7 +213,7 @@ enum ForegroundLease {
             case .failure(let error):
                 let summary = restored.keys.sorted().map { "\($0) \(restored[$0] ?? "")" }.joined(separator: ", ")
                 let detail = "Foreground lease ended after \(ms(end - activationStart)) ms in front; restoration: \(summary)."
-                if let failure = error as? Failure { throw Failure(code: failure.code, message: "\(failure.message) \(detail)") }
+                if let failure = error as? Failure { throw Failure(code: failure.code, message: "\(failure.message) \(detail)", sentNothing: failure.sentNothing) }
                 throw Failure(code: "native_error", message: "\(error) \(detail)")
             }
         }

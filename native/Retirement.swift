@@ -71,12 +71,3 @@ extension Worker {
         snapshots = snapshots.filter { $0.key == id || ($0.value.pid != pid && now.timeIntervalSince($0.value.created) < maxAge) }
     }
 }
-
-extension Failure {
-    /// A refusal that promises the model "Nothing was sent" (or typed, or pressed) sent no input,
-    /// so the observation it named stays valid (docs/features/tool-loop.md, section 12a). Qualified
-    /// forms ("Nothing was sent for this step", "Nothing was sent to it") do not count.
-    var sentNothing: Bool {
-        message.range(of: "\\b[Nn]othing was (sent|typed|pressed)([.;,)]|$)", options: .regularExpression) != nil
-    }
-}

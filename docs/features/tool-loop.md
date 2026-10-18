@@ -429,13 +429,13 @@ a. **A refusal that sent nothing used up its observation** (`stale_observation` 
    error: 14 calls in 11 failed tasks). `act()` removes the observation before it dispatches, so
    a refusal raised on the way (92ee67c9: `press_key` `shortcut_requires_foreground`, "Nothing
    was sent"; 2c38b942: `type_text` `replace_unsupported`, "Nothing was typed") left the model
-   with a spent ID. A refusal whose message promises "Nothing was sent", "typed" or "pressed"
-   now puts the observation back (`Failure.sentNothing`, native/Retirement.swift): the message is
-   the contract with the model, so the ID stays usable exactly when the model is told nothing
-   happened. Risks: a message saying so although input went out (none in the action paths; each
-   was read), and a newer observation of the app made meanwhile (then it is not restored).
-   Qualified forms ("Nothing was sent for this step", "to it") do not count, and an action that
-   failed after it began still uses its observation (never replay after an uncertain result).
+   with a spent ID. A refusal raised before any input was dispatched now puts the observation
+   back. Such refusals are marked where they are raised (`refuse(…)`, `Failure.sentNothing`), not
+   recognized from their text: the review of 56dc0c8 found two messages saying nothing was sent
+   after input that could still apply (an Accessibility insert the app accepted without showing
+   it, a slider value set that did not read back), which now say it may still apply and use up
+   the observation. Not restored either: a newer observation of the app made meanwhile, and any
+   action that failed after it began (never replay after an uncertain result).
 b. **A stale ID's refusal said the wrong thing or nothing.** A captureId used twice (258922d0,
    efd1a2f9) answered "That action failed (error)" although the first click had succeeded; a
    captureId sent after another action's successor replaced it (305d182d), a batch capture step's
@@ -457,9 +457,11 @@ c. **`macos_activate_app` did not bring the app forward and said `dispatched`** 
    own last resort), and requires the app to stay in front 300 ms: `status: "frontmost"`,
    `isFrontmost: true`, `activation {method, ms}`. Otherwise `activation_unconfirmed` names the
    app in front (the app may still come forward, so it says to check before one more try). The
-   focus guard keeps the activated app's own activations for 10 minutes, until the user switches
-   apps or the agent activates another (focus-guard.md, item 15), and drops pending reverts of
-   its launch-time self-activation from the result (4fb31f99 read them as a failed activation).
+   focus guard keeps a confirmed activation's app for that session: its own activations are not
+   reverted for 10 minutes, until any other app comes to the front, the session ends or the agent
+   activates another; an unconfirmed activation grants only the usual 3 s (focus-guard.md, item
+   15). Pending reverts of the app's launch-time self-activation are dropped from the result
+   (4fb31f99 read them as a failed activation).
    Cost: up to about 2.8 s on a refused activation; a confirmed one waits 300 ms longer than
    before.
 d. **A press the app answered late was a failure in a batch and gave no next observation**
@@ -473,13 +475,15 @@ d. **A press the app answered late was a failure in a batch and gave no next obs
    element's center for a coordinate click.
 e. **A capture racing a sheet or panel failed** (3a7c8361: Notes Edit > Attach File…, then
    `getScreenshot()` answered `observation_changed`; an open panel lists files for seconds). A
-   paired read now retries whenever another attempt fits the 8 s budget (it needed 2.5 s left).
-   When a window opened or closed, a window, sheet or layout notified, or a sheet is in either
-   read, it makes up to 8 attempts, each after 0.4 s of quiet (up to 3 s) and at least 0.5 s,
-   instead of 3 attempts after 0.25 s of quiet (up to 1 s): a sheet's rows can change without
-   any notification (found by the coherence suite's sheet), so quiet alone is not proof. A title
-   that keeps changing alone keeps the short form. A UI that never settles still refuses, after
-   up to about 7.5 s when a sheet is open.
+   paired read now retries while 1.5 times its last attempt still fits the 8 s budget after the
+   wait (it needed 2.5 s left), so a slow tree ends as `observation_changed`, not as a read cut by
+   the budget. When a window opened or closed, a window was created, or a sheet is in either read
+   (an open panel already showing and still filling), it makes up to 8 attempts, each after 0.4 s
+   of quiet (up to 3 s) and at least 0.5 s, started within 5 s of the read, instead of 3 attempts
+   after 0.25 s of quiet (up to 1 s): a sheet's rows can change without any notification (found by
+   the coherence suite's sheet), so quiet alone is not proof. Other churn (a title, recycled rows)
+   keeps the short form. A UI that never settles still refuses, after about 5.5 s at most when a
+   sheet is open.
 f. **Qt dialogs could not be captured or clicked** (Anaconda 0/4: a08d4ef6, c377a2d0, d2b53cf2).
    From the transcripts: Escape in the background did close the sign-in dialog in two episodes
    (the result said no visible change: Qt reports little), and the tasks then ran out of steps;
@@ -499,7 +503,10 @@ g. **The Dock could not be driven** (1dac89be, 5a6b33d6: remove apps from the Do
    items are elements (`AXDockItem` with AXPress and AXShowMenu); a coordinate refusal over UI
    of the observed app with no window says so and points at its elements, and its screenshot
    says it is system UI and names the display capture. The read-only `macos_dock` tool is
-   unchanged; actions on Dock elements go through the ordinary action tools and checks.
+   unchanged; actions on Dock elements go through the ordinary action tools and checks. Pressing a
+   Dock item (a left click or AXPress) opens or brings an app to the front, so it needs the user's
+   foreground policy like `macos_activate_app` (`foreground_blocked_by_policy` under `never`); its
+   menu (right-click, AXShowMenu) takes no focus and is not gated (review of 56dc0c8).
 h. **Sliders took text** (2c70d1c2, eac769c0: System Settings' Output volume, `setValue(168,
    "0.5")` → -25200). `set_value` on an `AXSlider` takes a number (checked against its range):
    set as a number when AXValue is settable, else stepped with AXIncrement/AXDecrement (200
@@ -715,9 +722,9 @@ are run centrally by the orchestrating session; the checks added for each item:
 | 12b, 12i | `bun e2e/batch.ts` | "stale IDs name what replaced them": a captureId sent after a click returned the next observation names it ("replaced by a newer observation" and the ID); an unknown ID says "not known to this session"; screen points passed with a captureId name the pixel they are and "pixels per point", and the same capture then clicks Increment. In the 9-step batch, the replaced mid-batch capture has no `observationId`, and reusing the batch's authorizing ID names "earlier macos_batch" and the batch's ID |
 | 12c | `bun e2e/agent-desk.ts guard` (foreground mode) | `macos_activate_app` of the activator fixture answers `status: "frontmost"`, `isFrontmost: true`, an `activation.method`, and the fixture is in front; it is not reverted |
 | 12d | `bun e2e/batch.ts` | "a press that opens a dialog and answers late": "Dialog press" keeps its press running while a dialog is up; `macos_click` answers ok with "-25204 … unconfirmed", a next observation and the dialog's "Dismiss dialog" line, whose ID dismisses it; a batch [Dialog press, Increment] answers `status: "unconfirmed"` (not an error), step 0 dispatched, step 1 not executed, the final capture lists the dialog and dismisses it, and the count is unchanged. 11j's Slow press still answers without an ID |
-| 12e | `bun e2e/coherence.ts` | a sheet that fills in for 3.5 s after it opens: `macos_observe {includeScreenshot}` returns one image with `captureAttempts` ≥ 2 |
+| 12e | `bun e2e/coherence.ts` | a sheet that fills in for 1.5 s after it opens, without notifications: `macos_observe {includeScreenshot}` returns one image with `captureAttempts` ≥ 2 |
 | 12f | `bun e2e/blockers.ts` (foreground mode) | the modally run alert's window is in the observation's `windows` |
-| 12g | `bun e2e/system-ui.ts` | `macos_observe {app: "com.apple.dock"}` lists Finder's `AXDockItem` with AXPress and AXShowMenu; a coordinate click at its center is refused (`outside_app_window`, no window to click, or the app under an auto-hidden Dock); `macos_screenshot` of the Dock says it is system UI. Nothing is pressed |
+| 12g | `bun e2e/system-ui.ts` | `macos_observe {app: "com.apple.dock"}` lists Finder's `AXDockItem` with AXPress and AXShowMenu; a coordinate click at its center is refused (`outside_app_window`, no window to click, or the app under an auto-hidden Dock); under the `never` policy, a click on the Finder item is `foreground_blocked_by_policy` naming the Dock item; `macos_screenshot` of the Dock says it is system UI. Nothing is pressed |
 | 11r | `bun e2e/permissions.ts` | `macos_permissions.automationPrompt` is `never` unset and `allow` after `defaults write <test worker ID> AutomationPrompt allow` (removed again; no script runs, nothing prompts) |
 
 ### Not verified here

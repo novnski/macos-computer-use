@@ -258,10 +258,10 @@ final class SubstitutionSuspension {
             let deadline = Date().addingTimeInterval(3)
             while ready == nil, Date() < deadline {
                 try check(); try poll()
-                if eof { try fail("substitution_guard_failed", "The substitution owner exited before it was ready; nothing was typed") }
+                if eof { try refuse("substitution_guard_failed", "The substitution owner exited before it was ready; nothing was typed") }
                 RunLoop.current.run(until: Date().addingTimeInterval(0.01))
             }
-            guard ready != nil else { try fail("substitution_guard_timeout", "The substitution owner did not become ready; nothing was typed") }
+            guard ready != nil else { try refuse("substitution_guard_timeout", "The substitution owner did not become ready; nothing was typed") }
         } catch { _ = finish(); throw error }
     }
     var pid: Int32 { process.processIdentifier }

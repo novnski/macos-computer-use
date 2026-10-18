@@ -1255,6 +1255,24 @@ try {
           codes[4] !== "script_target_refused",
         codes,
       );
+      // A variable named like a class word stays an application reference (review of 56dc0c8).
+      const variables: unknown[] = [];
+      for (const script of [
+        'set process to "Finder"\ntell application process\nget name\nend tell',
+        'set processes to "Finder"\ntell application processes to get name',
+        'set file to "Finder"\nusing terms from application file\nend using terms from',
+      ]) {
+        const result = await b.call("macos_script", {
+          app: scripted.id,
+          script,
+        });
+        variables.push(result.ok ? "ok" : result.error?.code);
+      }
+      check(
+        "a variable named process or file after tell or using terms from is still refused",
+        variables.every((code) => code === "script_target_refused"),
+        variables,
+      );
       const other = await b.call("macos_script", {
         app: scripted.id,
         script: 'tell application "Finder" to get name',
@@ -1388,11 +1406,19 @@ try {
         script: "delay 1\nreturn 1",
         timeoutMs: 1000,
       });
-      racing.push(result.ok ? scriptValue(result) : result.error?.code);
+      // The worker's own answer for a missing reply carries details.source "worker_fallback":
+      // the helper itself must have replied every time.
+      racing.push(
+        result.ok
+          ? scriptValue(result)
+          : result.error?.details?.source === "worker_fallback"
+            ? "missing_reply"
+            : result.error?.code,
+      );
     }
     records.timeoutRace = racing;
     check(
-      "a script ending at its timeout answers its value or script_timeout, never a missing reply",
+      "a script ending at its timeout answers its value or the helper's script_timeout, never a missing reply",
       racing.every((value) => value === 1 || value === "script_timeout"),
       racing,
     );
