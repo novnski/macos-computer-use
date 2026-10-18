@@ -79,6 +79,7 @@ type Blocker = {
   reason: string;
   style?: string;
   remoteService?: { bundleId: string };
+  filePanel?: boolean;
   bounds?: { x: number; y: number; width: number; height: number };
 };
 type Element = {
@@ -120,6 +121,11 @@ const client = await connect("blockers-e2e", {
   MACOS_COMPUTER_USE_EXTRA_PROTECTED_BUNDLE_IDS: guardId,
 });
 const plain = await connect("blockers-e2e-plain", {});
+// For this client the fixture counts as System Settings: its sheets are permission decisions,
+// except a file chooser and the sheets attached to it (docs/features/tool-loop.md, 11ab).
+const settingsLike = await connect("blockers-e2e-settings", {
+  MACOS_COMPUTER_USE_EXTRA_SETTINGS_BUNDLE_IDS: fixtureId,
+});
 
 const steps: Record<string, unknown>[] = [];
 const checks: { name: string; pass: boolean; detail?: unknown }[] = [];
@@ -761,6 +767,109 @@ nodeRepl.write(JSON.stringify({ kinds: found.map((item) => item.kind), error }))
     );
   });
 
+  // Login Items' "+" in System Settings: a file chooser sheet, and its Go to Folder sheet (⌘⇧G),
+  // which was refused as a permission decision (smoke-1 on 6f91869, 92ee67c9).
+  await foregroundOnly("Settings-like file chooser", async () => {
+    await command("opensheet");
+    await until(
+      state,
+      (value) => value.presenting?.includes("opensheet"),
+      "open sheet",
+    );
+    const sheets = (value: { blockers: Blocker[] }) =>
+      own(value.blockers).filter((item) => item.reason === "sheet_on_window");
+    const listed = await until(
+      () => blockers(fixtureId, settingsLike),
+      (value) => sheets(value).some((item) => item.windowId !== null),
+      "open sheet listed",
+    );
+    check(
+      "Settings-like chooser: the open sheet is a file chooser, not a permission decision",
+      sheets(listed).length === 1 &&
+        sheets(listed)[0].filePanel === true &&
+        sheets(listed)[0].protected === false,
+      sheets(listed),
+    );
+    await call("macos_activate_app", { app: fixtureId }, settingsLike);
+    const observe = async () =>
+      (
+        await call(
+          "macos_observe",
+          { app: fixtureId, limit: 2000 },
+          settingsLike,
+        )
+      ).data as unknown as Observation;
+    const goTo = await call(
+      "macos_press_key",
+      { observationId: (await observe()).observationId, key: "cmd+shift+g" },
+      settingsLike,
+    );
+    check("Settings-like chooser: ⌘⇧G is sent", goTo.ok, goTo.error);
+    const nested = await until(
+      () => blockers(fixtureId, settingsLike),
+      (value) => sheets(value).length >= 2,
+      "Go to Folder sheet listed",
+      5000,
+    );
+    check(
+      "Settings-like chooser: its Go to Folder sheet is part of the chooser",
+      sheets(nested).every(
+        (item) => item.filePanel === true && item.protected === false,
+      ),
+      sheets(nested),
+    );
+    const typed = await call(
+      "macos_type_text",
+      { observationId: (await observe()).observationId, text: "/tmp" },
+      settingsLike,
+    );
+    check(
+      "Settings-like chooser: typing into the Go to Folder sheet is not refused",
+      typed.ok,
+      typed.error,
+    );
+    for (let i = 0; i < 2; i++)
+      await call(
+        "macos_press_key",
+        { observationId: (await observe()).observationId, key: "escape" },
+        settingsLike,
+      );
+    await until(
+      state,
+      (value) => value.responses.includes("opensheet:cancel"),
+      "open sheet cancelled",
+      5000,
+    );
+    // Any other sheet of a Settings app stays a permission decision.
+    await command("sheet");
+    await until(state, (value) => value.presenting?.includes("sheet"), "sheet");
+    await until(
+      () => blockers(fixtureId, settingsLike),
+      (value) => sheets(value).length === 1,
+      "document sheet listed",
+    );
+    const sheetObservation = await observe();
+    const refused = await call(
+      "macos_click",
+      {
+        observationId: sheetObservation.observationId,
+        elementId: button(sheetObservation, "Close Sheet").elementId,
+      },
+      settingsLike,
+    );
+    check(
+      "Settings-like chooser: an ordinary Settings sheet is still protected",
+      refused.error?.code === "security_dialog_protected",
+      refused.error,
+    );
+    const closed = await clickElement("Close Sheet");
+    check(
+      "Settings-like chooser: the ordinary sheet closes for a plain client",
+      closed.ok,
+      closed.result.error,
+    );
+  });
+
   await scenario("save sheet", async () => {
     const { blocker } = await present("savesheet", "app_sheet");
     check(
@@ -1164,8 +1273,12 @@ nodeRepl.write(JSON.stringify({ kinds: found.map((item) => item.kind), error }))
     });
   await client.callTool({ name: "turn_ended", arguments: {} }).catch(() => {});
   await plain.callTool({ name: "turn_ended", arguments: {} }).catch(() => {});
+  await settingsLike
+    .callTool({ name: "turn_ended", arguments: {} })
+    .catch(() => {});
   await client.close();
   await plain.close();
+  await settingsLike.close();
   const passed = checks.filter((item) => item.pass).length;
   const failed = checks.length - passed;
   if (failed || failure) outcome = "failed";

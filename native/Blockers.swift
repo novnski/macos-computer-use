@@ -43,6 +43,11 @@ enum ProtectedSystemUI {
         "EscrowSecurityAlert": "com.apple.EscrowSecurityAlert", "NetAuthAgent": "com.apple.NetAuthAgent",
     ]
     static let systemSettings = "com.apple.systempreferences"
+    /// Additional bundle IDs whose sheets count as System Settings sheets (comma separated): permission
+    /// decisions unless they are a file chooser. It can only add protection (the blockers E2E uses it).
+    static let extraSettings: Set<String> = Set((ProcessInfo.processInfo.environment["MACOS_COMPUTER_USE_EXTRA_SETTINGS_BUNDLE_IDS"] ?? "")
+        .split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
+    static func isSettings(_ bundleId: String) -> Bool { bundleId == systemSettings || extraSettings.contains(bundleId) }
     /// Additional bundle IDs to treat as security UI (comma separated). It can only add protection.
     static let extraProtected: Set<String> = Set((ProcessInfo.processInfo.environment["MACOS_COMPUTER_USE_EXTRA_PROTECTED_BUNDLE_IDS"] ?? "")
         .split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
@@ -117,6 +122,14 @@ fileprivate func blockerFilePanel(_ element: AXUIElement, pid: pid_t) -> Bool {
         return (blockerRead(node, kAXChildrenAttribute) as? [AXUIElement] ?? []).contains { remote($0, depth + 1) }
     }
     return remote(element, 0)
+}
+/// A System Settings sheet that belongs to a file chooser: the chooser itself, a sheet attached to it
+/// (its Go to Folder sheet; smoke-1 on 6f91869, 92ee67c9), or one drawn inside a chooser's frame.
+fileprivate func blockerPartOfFileChooser(_ sheet: AXUIElement, parent: AXUIElement?, choosers: [AXUIElement]) -> Bool {
+    if choosers.contains(where: { CFEqual($0, sheet) }) { return true }
+    if let parent = parent, choosers.contains(where: { CFEqual($0, parent) }) { return true }
+    guard let frame = blockerFrame(sheet) else { return false }
+    return choosers.compactMap(blockerFrame).contains { $0.insetBy(dx: -2, dy: -2).contains(frame) }
 }
 fileprivate func blockerFrame(_ element: AXUIElement) -> CGRect? {
     guard let position = blockerRead(element, kAXPositionAttribute), let size = blockerRead(element, kAXSizeAttribute),
@@ -230,20 +243,20 @@ extension Worker {
     /// `detailed: false` reads only what input decisions need (no text, no window IDs).
     func appModalBlockers(_ pid: pid_t, detailed: Bool, deadline: Date) -> [ModalBlocker] {
         let identity = ProtectedSystemUI.identity(pid)
-        let settings = identity.bundleId == ProtectedSystemUI.systemSettings
+        let settings = ProtectedSystemUI.isSettings(identity.bundleId)
         let rows = detailed ? blockerWindowRows(pid) : []
         func windowId(_ frame: CGRect?) -> Int? { frame.flatMap { frame in rows.first { blockerSameFrame($0.bounds, frame) }?.id } }
         var result: [ModalBlocker] = []
-        func add(_ element: AXUIElement, parent: AXUIElement?, sheet: Bool, modal: Bool) {
+        func add(_ element: AXUIElement, parent: AXUIElement?, sheet: Bool, modal: Bool, choosers: [AXUIElement]) {
             guard !result.contains(where: { $0.element.map { CFEqual($0, element) } ?? false }) else { return }
             let frame = blockerFrame(element)
             let parentFrame = parent.flatMap(blockerFrame)
             let scope = sheet ? "window" : modal ? "app" : "none"
-            // System Settings sheets ask for permission decisions, except a file chooser (Login
-            // Items' "+"; round 2, 92ee67c9; docs/features/tool-loop.md, 11ab). Adding an app to a
-            // privacy list through one still needs the authentication that follows, which stays
-            // protected.
-            let filePanel = settings && sheet && blockerFilePanel(element, pid: pid)
+            // System Settings sheets ask for permission decisions, except a file chooser and the
+            // sheets attached to it (Login Items' "+" and its Go to Folder sheet; round 2 and smoke-1,
+            // 92ee67c9; docs/features/tool-loop.md, 11ab). Adding an app to a privacy list through
+            // one still needs the authentication that follows, which stays protected.
+            let filePanel = settings && sheet && blockerPartOfFileChooser(element, parent: parent, choosers: choosers)
             let isProtected = settings && sheet && !filePanel
             guard detailed else {
                 result.append(ModalBlocker(info: [:], element: element, parent: parent, frame: frame, parentFrame: parentFrame, scope: scope, isProtected: isProtected, buttons: []))
@@ -291,20 +304,28 @@ extension Worker {
             result.append(ModalBlocker(info: info, element: element, parent: parent, frame: frame, parentFrame: parentFrame, scope: scope, isProtected: isProtected,
                                        buttons: summary.buttons, closeButton: close))
         }
+        // Candidates first: whether a System Settings sheet is part of a file chooser depends on the
+        // other sheets (a chooser's Go to Folder sheet can be listed before the chooser).
+        var candidates: [(element: AXUIElement, parent: AXUIElement?, sheet: Bool, modal: Bool)] = []
         for window in axWindows(pid) {
             guard Date() < deadline else { break }
             let role = blockerText(window, kAXRoleAttribute)
             // AXFocusedWindow returns the sheet itself while one is attached.
-            if role == kAXSheetRole { add(window, parent: blockerElement(blockerRead(window, kAXParentAttribute)), sheet: true, modal: false); continue }
+            if role == kAXSheetRole { candidates.append((window, blockerElement(blockerRead(window, kAXParentAttribute)), true, false)); continue }
             let subrole = blockerText(window, kAXSubroleAttribute)
-            if blockerRead(window, "AXModal") as? Bool == true { add(window, parent: nil, sheet: false, modal: true) }
+            if blockerRead(window, "AXModal") as? Bool == true { candidates.append((window, nil, false, true)) }
             else if [kAXDialogSubrole, kAXSystemDialogSubrole].contains(subrole),
                     blockerRead(window, kAXDefaultButtonAttribute) != nil || blockerRead(window, kAXCancelButtonAttribute) != nil {
-                add(window, parent: nil, sheet: false, modal: false)
+                candidates.append((window, nil, false, false))
             }
             for child in blockerRead(window, kAXChildrenAttribute) as? [AXUIElement] ?? [] where blockerText(child, kAXRoleAttribute) == kAXSheetRole {
-                add(child, parent: window, sheet: true, modal: false)
+                candidates.append((child, window, true, false))
             }
+        }
+        let choosers = settings ? candidates.filter { $0.sheet && blockerFilePanel($0.element, pid: pid) }.map(\.element) : []
+        for candidate in candidates {
+            guard Date() < deadline else { break }
+            add(candidate.element, parent: candidate.parent, sheet: candidate.sheet, modal: candidate.modal, choosers: choosers)
         }
         return result
     }
@@ -390,7 +411,7 @@ extension Worker {
             if let kind = ProtectedSystemUI.protectedKind(bundleId: identity.bundleId, pid: window.pid) {
                 let element = axList(window.pid).first { blockerFrame($0).map { blockerSameFrame($0, window.bounds) } ?? false }
                 result.append(report(window, element: element, kind: kind, protected: true, scope: "system"))
-            } else if identity.bundleId == ProtectedSystemUI.systemSettings {
+            } else if ProtectedSystemUI.isSettings(identity.bundleId) {
                 // System Settings sheets are permission decisions (for example Quit & Reopen).
                 guard settingsChecked.insert(window.pid).inserted else { continue }
                 let settingsWindows = windows.filter { $0.pid == window.pid }
@@ -402,8 +423,11 @@ extension Worker {
                     }
                 }
                 var seen: [AXUIElement] = []
+                // A file chooser and its attached sheets are no permission decision (as for the target).
+                let choosers = sheets.map(\.0).filter { blockerFilePanel($0, pid: window.pid) }
                 for (sheet, parent) in sheets where !seen.contains(where: { CFEqual($0, sheet) }) {
                     seen.append(sheet)
+                    guard !blockerPartOfFileChooser(sheet, parent: parent, choosers: choosers) else { continue }
                     guard let frame = blockerFrame(sheet) else { continue }
                     let row = settingsWindows.first { blockerSameFrame($0.bounds, frame) }
                         ?? BlockerScreenWindow(id: 0, pid: window.pid, layer: 0, bounds: frame, name: "", alpha: 1, order: window.order)

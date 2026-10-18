@@ -41,6 +41,7 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
     var modalWindow: NSWindow?
     var openPanel: NSOpenPanel?
     var savePanel: NSSavePanel?
+    var openSheet: NSOpenPanel?
     var alert: NSAlert?
     var previous = ""
 
@@ -197,6 +198,18 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
                 let response = panel.runModal()
                 self.openPanel = nil
                 self.finish("open", response == .OK ? "ok" : "cancel")
+            }
+        case "opensheet":
+            // An open panel as a sheet, as System Settings shows Login Items' "+".
+            presenting.append("opensheet")
+            let panel = NSOpenPanel()
+            panel.message = "Fixture open sheet"
+            panel.directoryURL = URL(fileURLWithPath: directory)
+            panel.canChooseDirectories = false
+            openSheet = panel
+            panel.beginSheetModal(for: main) { response in
+                self.openSheet = nil
+                self.finish("opensheet", response == .OK ? "ok" : "cancel")
             }
         case "savesheet":
             presenting.append("savesheet")

@@ -112,6 +112,9 @@ coordinate click on a sheet's button was delivered to the blocked parent window.
 `MACOS_COMPUTER_USE_EXTRA_PROTECTED_BUNDLE_IDS` (comma separated, read by the worker process)
 adds bundle IDs to the protected set; it cannot remove built-in entries. The E2E uses
 it to protect a stand-in dialog app instead of raising a real security prompt.
+`MACOS_COMPUTER_USE_EXTRA_SETTINGS_BUNDLE_IDS` likewise adds bundle IDs whose sheets count as
+System Settings sheets (permission decisions unless part of a file chooser); the E2E uses it
+to test the file-chooser exception without driving System Settings.
 
 ## Verification
 
