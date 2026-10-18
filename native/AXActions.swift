@@ -564,7 +564,7 @@ extension Worker {
         let background = frontBefore != state.pid
         let enabled = attribute(item, kAXEnabledAttribute) as? Bool
         guard enabled != false else {
-            try fail("menu_item_disabled", background
+            try refuse("menu_item_disabled", background
                 ? "\(titles.joined(separator: " > ")) is disabled. Nothing was pressed. A background app validates menus without a key window, so commands that act on its focused content (Copy, Paste, Undo, Close...) stay disabled until the app is in front; activate it explicitly if needed."
                 : "\(titles.joined(separator: " > ")) is disabled. Nothing was pressed.")
         }

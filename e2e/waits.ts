@@ -239,6 +239,20 @@ async function run(
 
 let main!: Client;
 let watcher!: Client;
+/** Until the worker's own count of active waits (any session) passes `until`, 5 s at most. */
+async function activeWaits(until: (active: number) => boolean) {
+  const end = Date.now() + 5000;
+  for (;;) {
+    const waits = (await call(watcher, "macos_feedback")).data.waits;
+    if (until(Number(waits?.active ?? 0)) || Date.now() > end) return;
+    await Bun.sleep(50);
+  }
+}
+/** Before a case starts its wait: an earlier case's wait can deregister up to 3 s after its reply
+ * (MCP cancellation), and each case counts exactly its own. */
+const waitsIdle = () => activeWaits((active) => active === 0);
+/** The wait just started is listed, instead of a pause. */
+const waitRegistered = () => activeWaits((active) => active >= 1);
 const resourceKeys = [
   "axObservers",
   "axRegistrations",
@@ -1149,6 +1163,7 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
 
   await run("turn_ended cancels an in-flight wait", async () => {
     const before = await cancelledTotal();
+    await waitsIdle();
     const pending = call(main, "macos_wait", {
       app: target(),
       timeoutMs: 20000,
@@ -1158,7 +1173,7 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
         match: { title: "Never shown" },
       }),
     });
-    await Bun.sleep(700);
+    await waitRegistered();
     const during = (await call(watcher, "macos_feedback")).data.waits;
     assert.equal(during.sessionActive, 0, "watcher session has no wait");
     assert.equal(during.active, 1, JSON.stringify(during));
@@ -1188,6 +1203,7 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
   await run("MCP request cancellation ends the wait", async () => {
     const before = await cancelledTotal();
     const controller = new AbortController();
+    await waitsIdle();
     const pending = call(
       main,
       "macos_wait",
@@ -1205,7 +1221,7 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
       (value) => ({ resolved: value }),
       (error) => ({ rejected: String(error) }),
     );
-    await Bun.sleep(700);
+    await waitRegistered();
     const during = (await call(watcher, "macos_feedback")).data.waits;
     assert.equal(during.active, 1, JSON.stringify(during));
     const abortedAt = Date.now();
@@ -1227,6 +1243,7 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
 
   await run("client disconnect mid-wait releases everything", async () => {
     const other = await connect("waits-e2e-disconnect");
+    await waitsIdle();
     const pending = call(other, "macos_wait", {
       app: target(),
       timeoutMs: 30000,
@@ -1236,7 +1253,7 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
         { kind: "app", event: "launched", bundleId: helperBundle },
       ],
     }).catch((error) => ({ error: String(error) }));
-    await Bun.sleep(800);
+    await waitRegistered();
     const during = (await call(watcher, "macos_feedback")).data.waits;
     assert.equal(during.active, 1, JSON.stringify(during));
     // The connection's reader, not a watcher per wait, notices the disconnect (item 34).
@@ -1267,6 +1284,7 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
     await call(main, "turn_ended");
     const other = await connect("waits-e2e-stop");
     try {
+      await waitsIdle();
       const pending = call(other, "macos_wait", {
         app: target(),
         timeoutMs: 20000,
@@ -1276,7 +1294,7 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
           match: { title: "Never shown" },
         }),
       });
-      await Bun.sleep(800);
+      await waitRegistered();
       const pressed = pressMenu("Waits Fixture", "Stop using Waits Fixture");
       if (!pressed.ok) {
         await call(other, "turn_ended");
@@ -1307,6 +1325,7 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
     const other = await connect("waits-e2e-pause");
     try {
       // A target app makes the session active, so the status item (and Pause) is shown.
+      await waitsIdle();
       const pending = call(other, "macos_wait", {
         app: target(),
         timeoutMs: 20000,
@@ -1319,7 +1338,7 @@ nodeRepl.write(JSON.stringify({element: {matched: element.matched, trigger: elem
           { kind: "file", path: resolve(dir, "never.txt"), state: "exists" },
         ],
       });
-      await Bun.sleep(700);
+      await waitRegistered();
       const paused = pressMenu("Pause computer use");
       if (!paused.ok) {
         await call(other, "turn_ended");

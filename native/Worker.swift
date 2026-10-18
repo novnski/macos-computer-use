@@ -8,9 +8,14 @@ struct Failure: Error {
     let message: String
     /// Optional structured context (JSON types only), returned as error.details.
     var details: [String: Any]? = nil
+    /// Raised before any input was dispatched: the observation it named stays valid
+    /// (docs/features/tool-loop.md, section 12a). Set only at such refusal sites (`refuse`).
+    var sentNothing = false
 }
 
 func fail(_ code: String, _ message: String) throws -> Never { throw Failure(code: code, message: message) }
+/// A refusal raised before anything was sent: its observation stays usable.
+func refuse(_ code: String, _ message: String) throws -> Never { throw Failure(code: code, message: message, sentNothing: true) }
 func string(_ input: [String: Any], _ key: String) throws -> String {
     guard let value = input[key] as? String, !value.isEmpty else { try fail("invalid_input", "Missing \(key)") }
     return value
@@ -77,9 +82,9 @@ struct Snapshot {
 
 final class Worker {
     var snapshots: [String: Snapshot] = [:]
-    /// Observations single actions used, with the next observation each returned (none after a
-    /// failure), so a reused ID's refusal says what to use (docs/features/tool-loop.md, 11aa).
-    var retired: [String: (operation: String, successor: String?, failure: String?, at: Date)] = [:]
+    /// Observations that stopped authorizing actions and why (Retirement.swift), so a reused ID's
+    /// refusal says what to use (docs/features/tool-loop.md, sections 11aa and 12).
+    var retired: [String: Retirement] = [:]
     var stableIDs: [pid_t: [(AXUIElement, String)]] = [:]
     var nextElementID = 0
     let feedback: Feedback
@@ -312,11 +317,17 @@ final class Worker {
         }
     }
     var windowCache: (pid: pid_t, at: Date, rows: [[String: Any]])?
+    /// Window-server layers of an app's own windows: normal, modal panel, pop-up menu.
+    static let appWindowLayers: Set<Int> = [0, Int(CGWindowLevelForKey(.modalPanelWindow)), Int(CGWindowLevelForKey(.popUpMenuWindow))]
     func windowInfo(_ pid: pid_t, cached: Bool = false) -> [[String: Any]] {
         if cached, let cache = windowCache, cache.pid == pid, Date().timeIntervalSince(cache.at) < 0.5 { return cache.rows }
-        // List windows on every Space, then keep only those backed by an accessibility window.
+        // List windows on every Space, then keep only those backed by an accessibility window. Besides
+        // normal windows (layer 0), an app's modal panels (8: AppKit alerts run modally, Qt dialogs)
+        // and pop-up windows (101: a Qt combo box's list) count when Accessibility lists them as
+        // windows: round 3's Anaconda sign-in dialog could not be captured or clicked (d2b53cf2,
+        // docs/features/tool-loop.md, section 12f). The fallback keeps layer 0 only.
         let rows = (CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []).filter {
-            ($0[kCGWindowOwnerPID as String] as? Int) == Int(pid) && ($0[kCGWindowLayer as String] as? Int) == 0
+            ($0[kCGWindowOwnerPID as String] as? Int) == Int(pid) && Worker.appWindowLayers.contains($0[kCGWindowLayer as String] as? Int ?? -1)
         }
         func bounds(_ row: [String: Any]) -> CGRect? { (row[kCGWindowBounds as String] as? [String: Any]).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) } }
         func json(_ row: [String: Any], _ match: String = "on_screen") -> [String: Any] {
@@ -336,7 +347,7 @@ final class Worker {
             }) else { continue }
             result.append(json(row, "frame"))
         }
-        if result.isEmpty { result = rows.filter { $0[kCGWindowIsOnscreen as String] as? Bool == true }.map { json($0) } }
+        if result.isEmpty { result = rows.filter { $0[kCGWindowIsOnscreen as String] as? Bool == true && ($0[kCGWindowLayer as String] as? Int) == 0 }.map { json($0) } }
         windowCache = (pid, Date(), result)
         return result
     }
@@ -354,6 +365,11 @@ final class Worker {
         // Observe the app's windows, not the menu bar: menus (including the system Apple menu's
         // Recent Items) are unrelated user data and exhaust the node budget. Opt in to include them.
         var rootChildren: [AXUIElement] = appWindows
+        // UI without windows (the Dock's list of items): the app's own children, menu bar left out
+        // (round 3, 1dac89be and 5a6b33d6 observed an empty Dock; docs/features/tool-loop.md, 12g).
+        if appWindows.isEmpty {
+            rootChildren = (attribute(root, kAXChildrenAttribute) as? [AXUIElement] ?? []).filter { textAttribute($0, kAXRoleAttribute) != kAXMenuBarRole }
+        }
         // A named window is walked first: another window's slow subtree (an open panel's remote
         // file browser) can use up the traversal time before later windows are reached.
         if let wanted = input["windowId"] as? Int, let index = rootChildren.firstIndex(where: { TopologyPrivate.windowID($0) == wanted }), index > 0 {
@@ -415,7 +431,7 @@ final class Worker {
         let observedWindows = windowInfo(app.processIdentifier)
         captures.onUserStop = { [weak self] in self?.feedback.captureStoppedByUser() }
         if captureIndicator, CGPreflightScreenCaptureAccess(), CapturePrivacy.exclusion(.of(app)) == nil, let windowId = observedWindows.first?["windowId"] as? Int { try? captures.ensure(windowId) }
-        snapshots = snapshots.filter { $0.value.pid != app.processIdentifier && Date().timeIntervalSince($0.value.created) < maxAge }
+        dropObservations(of: app.processIdentifier, except: id, .replaced(source: "a later macos_observe or capture"))
         let intervention = interventions.finish(inputRead, owner: sessionID, acknowledge: input["acknowledgeIntervention"] as? Bool ?? true)
         snapshots[id] = Snapshot(id: id, pid: app.processIdentifier, bundle: app.bundleIdentifier ?? "", created: Date(), targets: targets, windows: appWindows.compactMap(frame), interventionToken: inputRead.token)
         let currentElements = Set(targets.keys)
@@ -435,17 +451,8 @@ final class Worker {
             if let state = snapshots[id] {
                 try fail("stale_observation", "Observation \(id) is older than \(Int(maxAge)) s (observed \(Int(Date().timeIntervalSince(state.created))) s ago). Nothing was sent; observe again.")
             }
-            if let used = retired[id] {
-                let base = "Observation \(id) was used by an earlier \(used.operation); each observation authorizes one action. Nothing was sent."
-                if let next = used.successor, snapshots[next] != nil {
-                    try fail("stale_observation", "\(base) Read that action's result first: the observationId it returned (\(next)) is the current observation.")
-                }
-                if let next = used.successor {
-                    try fail("stale_observation", "\(base) The observationId it returned (\(next)) was used or replaced since; observe again.")
-                }
-                try fail("stale_observation", "\(base) That action failed (\(used.failure ?? "error")) and returned no next observation; observe again before deciding what to do.")
-            }
-            try fail("stale_observation", "Observation expired, consumed, or belongs to another session. Call macos_observe again.")
+            if let used = retired[id] { try fail("stale_observation", used.message(id) { self.snapshots[$0] != nil }) }
+            try fail("stale_observation", "Observation \(id) is not known to this session: it expired more than 10 minutes ago, came from another session or worker, or was never issued. Nothing was sent. Observe again (IDs come from macos_observe, an action's result or a window screenshot's captureId).")
         }
         guard let app = runningApplication(state.pid), !app.isTerminated else { try fail("app_terminated", "Observed process no longer exists") }
         guard (app.bundleIdentifier ?? "") == state.bundle else { try fail("app_changed", "Process \(state.pid) no longer reports the observed bundle ID \(state.bundle) (now \(app.bundleIdentifier ?? "none")). Observe again.") }
@@ -478,7 +485,7 @@ final class Worker {
             if windowInfo(state.pid).contains(where: { row in
                 (row["bounds"] as? [String: Any]).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) }?.contains(point) == true
             }) {
-                try fail("outside_app_window", "(\(Int(x)), \(Int(y))) is in a window of this app that moved, resized or opened after this observation. Nothing was sent; observe again.")
+                try refuse("outside_app_window", "(\(Int(x)), \(Int(y))) is in a window of this app that moved, resized or opened after this observation. Nothing was sent; observe again.")
             }
             var owner: pid_t?
             var hit: AXUIElement?
@@ -489,13 +496,18 @@ final class Worker {
                AXUIElementGetPid(hit, &hitPid) == .success, hitPid > 0, hitPid != getpid() { owner = hitPid }
             else { owner = blockerScreenWindows().first { $0.layer == 0 && $0.alpha > 0.01 && $0.bounds.contains(point) && $0.pid != getpid() }?.pid }
             if owner == state.pid {
-                try fail("outside_app_window", "(\(Int(x)), \(Int(y))) is in a window of this app that moved, resized or opened after this observation. Nothing was sent; observe again.")
+                // The Dock and similar system UI draw their items without a window they report.
+                if state.windows.isEmpty, windowInfo(state.pid).isEmpty {
+                    let name = runningApplication(state.pid)?.localizedName ?? state.bundle
+                    try refuse("outside_app_window", "(\(Int(x)), \(Int(y))) is over \(name)'s own UI, which has no window to capture or click by coordinates. Nothing was sent. Use its elements from macos_observe {app: \"\(state.bundle)\"} instead (a Dock item: macos_click its element to open it, cua performSecondaryAction(index, \"AXShowMenu\") in js for its menu).")
+                }
+                try refuse("outside_app_window", "(\(Int(x)), \(Int(y))) is in a window of this app that moved, resized or opened after this observation. Nothing was sent; observe again.")
             }
             if let pid = owner {
                 let identity = ProtectedSystemUI.identity(pid)
-                try fail("outside_app_window", "(\(Int(x)), \(Int(y))) is over \(identity.name) (\(identity.bundleId.isEmpty ? "pid \(pid)" : identity.bundleId)), not inside an observed window of this app. Nothing was sent. To act there, observe \(identity.name) and use its observationId.")
+                try refuse("outside_app_window", "(\(Int(x)), \(Int(y))) is over \(identity.name) (\(identity.bundleId.isEmpty ? "pid \(pid)" : identity.bundleId)), not inside an observed window of this app. Nothing was sent. To act there, observe \(identity.name) and use its observationId.")
             }
-            try fail("outside_app_window", "Coordinates must lie inside an observed app window")
+            try refuse("outside_app_window", "Coordinates must lie inside an observed app window. Nothing was sent.")
         }
         return point
     }
@@ -503,7 +515,7 @@ final class Worker {
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == state.pid else {
             // Single tools turn delivery "foreground" into a lease (foregroundDelivery); this is a
             // batch step, or the app left the front in between.
-            try fail("foreground_required", ForegroundPolicy.shared.mode == .never
+            try refuse("foreground_required", ForegroundPolicy.shared.mode == .never
                 ? "delivery \"foreground\" needs the app in front, and the user's foreground policy is \"never\". Nothing was sent. Use delivery \"background\" (the default)."
                 : "delivery \"foreground\" needs the app in front. Nothing was sent. As a single tool, delivery \"foreground\" (or foreground: \"lease\") brings it to the front for the action; in a batch, use delivery \"background\".")
         }
@@ -598,14 +610,14 @@ final class Worker {
             switch try menuShortcut(parts, pid: pid) {
             case .pressed: return
             case .disabled(let path) where shortcut:
-                try fail("shortcut_disabled", "\(key) is \(path.joined(separator: " > ")), which the app reports disabled; nothing was sent. A background app validates menus without a key window, so commands that act on its focused content stay disabled until it is in front. \(ForegroundPolicy.shared.frontRoute)")
+                try refuse("shortcut_disabled", "\(key) is \(path.joined(separator: " > ")), which the app reports disabled; nothing was sent. A background app validates menus without a key window, so commands that act on its focused content stay disabled until it is in front. \(ForegroundPolicy.shared.frontRoute)")
             default: break
             }
         }
         if shortcut {
-            try fail("shortcut_requires_foreground", "No menu command matches \(key), and a background app would only play the alert sound for it. Nothing was sent. \(ForegroundPolicy.shared.frontRoute)")
+            try refuse("shortcut_requires_foreground", "No menu command matches \(key), and a background app would only play the alert sound for it. Nothing was sent. \(ForegroundPolicy.shared.frontRoute)")
         }
-        guard focusedElement(pid) != nil else { try fail("no_key_focus", "Nothing in the app has keyboard focus, so the key would only play the alert sound. Nothing was sent; click or focus a control first.") }
+        guard focusedElement(pid) != nil else { try refuse("no_key_focus", "Nothing in the app has keyboard focus, so the key would only play the alert sound. Nothing was sent; click or focus a control first.") }
         try sendKey(parts, pid)
     }
     /// Keys that text views handle through key bindings (with or without modifiers).
@@ -646,7 +658,7 @@ final class Worker {
     /// Background text entry: insert at the focused element's caret through AX when it supports it
     /// (no key events, so no alert sound; also reaches Chromium/Electron inputs), otherwise type keys.
     func typeText(_ text: String, pid: pid_t, foreground: Bool) throws {
-        guard let element = focusedElement(pid) else { try fail("no_text_focus", "Nothing in the app has keyboard focus, so typing would only play the alert sound. Nothing was typed; click or focus a text field first.") }
+        guard let element = focusedElement(pid) else { try refuse("no_text_focus", "Nothing in the app has keyboard focus, so typing would only play the alert sound. Nothing was typed; click or focus a text field first.") }
         guard !secure(element) else { try fail("secure_field", "Text input into secure fields is not supported") }
         if typesLines(text, into: element, pid: pid) { try typeLines(text, pid: pid); return }
         if !foreground, try insertText(text, into: element) { return }
@@ -844,7 +856,7 @@ final class Worker {
     /// equivalents, so menus never run them (and the unhandled key plays the alert sound).
     func sessionKey(_ parts: [String], pid: pid_t) throws {
         try ForegroundPolicy.shared.authorizeForegroundInput("keys to the app in front")
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { try fail("foreground_required", "The app is no longer in front; nothing was sent") }
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { try refuse("foreground_required", "The app is no longer in front; nothing was sent") }
         guard let key = parts.last, let code = keyCodes[key] else { try fail("unsupported_key", "Unsupported key \(parts.last ?? "")") }
         var held: [(CGKeyCode, CGEventFlags)] = []
         for modifier in parts.dropLast() {
@@ -1007,6 +1019,24 @@ final class Worker {
             var extraResult: [String: Any]?
             let duration = input["durationMs"] as? Double ?? 0
             guard duration.isFinite, duration >= 0, duration <= 120000 else { try fail("invalid_duration", "durationMs must be between 0 and 120000") }
+            // Pressing a Dock item opens its app or brings it to the front, which the user's foreground
+            // policy decides; its menu (right-click, AXShowMenu) takes no focus (review of 56dc0c8).
+            if input["elementId"] != nil, (operation == "click" && (input["button"] as? String ?? "left") == "left") || (operation == "secondary_action" && input["action"] as? String == kAXPressAction),
+               let item = try? target(input, state), textAttribute(item, kAXRoleAttribute) == "AXDockItem" {
+                let previous: NSRunningApplication?
+                do { previous = try ForegroundPolicy.shared.authorizeActivation("pressing a Dock item") }
+                catch let failure as Failure {
+                    throw Failure(code: failure.code, message: "Pressing a Dock item opens its app or brings it to the front. \(failure.message)", details: failure.details, sentNothing: true)
+                }
+                // Allowed: the item's app, when it runs, comes forward like an explicit activation
+                // (the focus guard lets it, and when_idle gives the user's app back at turn end).
+                if let url = (attribute(item, kAXURLAttribute) as? URL) ?? (attribute(item, kAXURLAttribute) as? NSURL).map({ $0 as URL }),
+                   let bundle = Bundle(url: url)?.bundleIdentifier,
+                   let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first {
+                    FocusGuard.shared.allowActivation(app.processIdentifier)
+                    ForegroundPolicy.shared.didActivate(app, previous: previous, session: sessionID)
+                }
+            }
             let specialClick = (input["button"] as? String ?? "left") != "left" || (input["count"] as? Int ?? 1) != 1 || input["key"] != nil || duration > 0
             let axClick = try operation == "click" && input["elementId"] != nil && !specialClick && actions(target(input,state)).contains(kAXPressAction)
             try feedback.begin(app: runningApplication(state.pid)?.localizedName ?? state.bundle, operation: operation, session: sessionID, pid: state.pid)
@@ -1058,10 +1088,12 @@ final class Worker {
                     if code == .cannotComplete, input["reportLateAction"] as? Bool == true {
                         try hold(500)
                         extraResult = ["lateAction": ["action": action, "axError": Int(code.rawValue)]]
-                    } else if code == .failure, action == kAXPressAction, let rect = frame(element) {
-                        // The app refused the press (Contacts' fields; round 2, 9e632e2e;
-                        // docs/features/tool-loop.md, section 11ai): name the pointer route.
-                        try fail("accessibility_error", "AXPress failed (AX error -25200: the app refused it, so it most likely did not happen). Observe again; if the element is unchanged, click its center with x \(Int(rect.midX.rounded())), y \(Int(rect.midY.rounded())) instead, which such apps accept.")
+                    } else if code == .failure || code == .actionUnsupported, action == kAXPressAction, let rect = frame(element) {
+                        // The app refused the press (Contacts' fields; round 2, 9e632e2e; Shortcuts'
+                        // -25205, 2131d094; docs/features/tool-loop.md, sections 11ai and 12d): name
+                        // the pointer route.
+                        let reason = code == .failure ? "-25200: the app refused it" : "-25205: the app does not support it on this element"
+                        try fail("accessibility_error", "AXPress failed (AX error \(reason), so it most likely did not happen). Observe again; if the element is unchanged, click its center with x \(Int(rect.midX.rounded())), y \(Int(rect.midY.rounded())) instead, which such apps accept.")
                     } else { try axCheck(code, action) }
                 } else {
                     let location: CGPoint
@@ -1090,7 +1122,8 @@ final class Worker {
                 guard !secure(element) else { try fail("secure_field", "Secure values cannot be set through this tool") }
                 guard let text = input["text"] as? String else { try fail("invalid_input", "text must be a string") }
                 try checkAction()
-                try axCheck(AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, text as CFString), "set value")
+                if textAttribute(element, kAXRoleAttribute) == kAXSliderRole { extraResult = try setSlider(element, text) }
+                else { try axCheck(AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, text as CFString), "set value") }
             case "select_text":
                 let element = try target(input, state)
                 guard !secure(element) else { try fail("secure_field", "Secure text is not selectable through this tool") }
@@ -1231,7 +1264,12 @@ final class Worker {
         }
     }
     func screenshot(_ input: [String: Any]) throws -> [String: Any] {
-        if input["displayId"] != nil, !(input["displayId"] is NSNull) { return try displayScreenshot(input) }
+        if input["displayId"] != nil, !(input["displayId"] is NSNull) {
+            // Its captureId is no observation; using one as observationId says so (1dac89be).
+            let result = try displayScreenshot(input)
+            if let id = result["captureId"] as? String { retire(id, .display) }
+            return result
+        }
         let options = try ImageOutputOptions(input["image"])
         guard CGPreflightScreenCaptureAccess() else { try fail("screen_recording_permission_required", "Enable Screen & System Audio Recording permission for the launching app or macOS Computer Use Worker, then restart this MCP server.") }
         let app = try resolve(string(input, "app"))
@@ -1280,7 +1318,13 @@ final class Worker {
     /// only one, else the focused window, else the main window, else the only one on screen.
     func defaultWindow(_ pid: pid_t, _ windows: [[String: Any]]) throws -> (Int, String) {
         let ids = windows.compactMap { $0["windowId"] as? Int }
-        guard !ids.isEmpty else { try fail("window_not_found", "The app has no window to capture (none open, all minimized or hidden, or it is still launching). Nothing was captured; observe again in a moment.") }
+        guard !ids.isEmpty else {
+            // The Dock and other system UI never have one (round 3, 1dac89be).
+            if let app = runningApplication(pid), app.activationPolicy != .regular, axWindows(pid).isEmpty {
+                try fail("window_not_found", "\(app.localizedName ?? "The app") has no window of its own to capture (it is system UI). Nothing was captured. macos_observe lists its elements, and macos_screenshot {displayId} (cua.getLayout() in js) shows the display it draws on.")
+            }
+            try fail("window_not_found", "The app has no window to capture (none open, all minimized or hidden, or it is still launching). Nothing was captured; observe again in a moment.")
+        }
         if ids.count == 1 { return (ids[0], "only") }
         let root = AXUIElementCreateApplication(pid)
         func id(_ name: String) -> Int? {
@@ -1378,11 +1422,8 @@ final class Worker {
             let previousForeground = try ForegroundPolicy.shared.authorizeActivation("macos_activate_app")
             try feedback.begin(app: app.localizedName ?? "App", operation: "activating", session: sessionID, pid: app.processIdentifier)
             defer { feedback.finish() }
-            snapshots = snapshots.filter { $0.value.pid != app.processIdentifier }
-            FocusGuard.shared.allowActivation(app.processIdentifier)
-            guard app.activate(options: []) else { try fail("activation_failed", "macOS refused activation") }
-            ForegroundPolicy.shared.didActivate(app, previous: previousForeground, session: sessionID)
-            return ["status": "dispatched", "app": appJSON(app)]
+            dropObservations(of: app.processIdentifier, except: nil, .activation)
+            return try activateApp(app, previous: previousForeground)
         case "start_app":
             let identity = try string(input, "app")
             let url = try installedApp(identity)

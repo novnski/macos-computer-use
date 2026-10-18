@@ -139,8 +139,9 @@ const merchant = `<!doctype html><html lang="en"><head><meta charset="utf-8"><ti
 const perf = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Perf fixture</title><style>body{font:16px system-ui;margin:0}#banner{height:0;overflow:hidden;background:#fde68a}.hero{display:block;width:640px;height:360px}</style></head><body>
 <div id="banner">Promotional banner</div><h1>Performance fixture</h1><img class="hero" src="/slow-image" alt="Hero image"><p>Article text for the performance fixture.</p><button id="busy" onclick="block(160)">Busy</button>
 <script>function block(ms){const t=performance.now();while(performance.now()-t<ms){}}block(130);
-setTimeout(()=>{document.getElementById('banner').style.height='220px'},500);
-fetch('/api/slow?token=secret-token-123').catch(()=>{});fetch('/api/missing').catch(()=>{});fetch('/api/error').catch(()=>{});fetch('http://127.0.0.1:9/unreachable').catch(()=>{});</script></body></html>`;
+const shifted=new Promise(r=>setTimeout(()=>{document.getElementById('banner').style.height='220px';r()},500));
+const slow=fetch('/api/slow?token=secret-token-123').catch(()=>{});
+Promise.all([shifted,slow]).then(()=>{const b=document.createElement('button');b.textContent='Perf work done';document.body.append(b)});fetch('/api/missing').catch(()=>{});fetch('/api/error').catch(()=>{});fetch('http://127.0.0.1:9/unreachable').catch(()=>{});</script></body></html>`;
 const recordPage = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Recording fixture</title><style>body{font:20px system-ui;margin:0;padding:24px;background:#fff}button{font:bold 20px system-ui;color:#fff;background:#3b82f6;border:0;padding:18px 32px;border-radius:10px;margin:8px}#box{position:absolute;left:60px;top:300px;width:140px;height:90px;background:#22c55e;border-radius:12px;color:#fff;display:flex;align-items:center;justify-content:center;user-select:none}input{font:20px system-ui;padding:10px;border:2px solid #93c5fd;border-radius:8px;margin:8px}</style></head><body>
 <button id="inc" onclick="document.querySelector('#count').textContent=++window.n">Increment</button><span id="count" style="color:#3b82f6">0</span><br>
 <input id="note" aria-label="Note" placeholder="Note"><input id="secret" type="password" aria-label="Secret">
@@ -892,10 +893,17 @@ try {
       await perfTab.dev.trace.start();
       await rejects(perfTab.dev.trace.start(), /trace_already_running/);
       await perfTab.reload();
-      await sleep(1600);
-      const busy = /^@(e\d+) button "Busy"$/m.exec(
-        await perfTab.snapshot({ emit: false, diff: false }),
-      )?.[1] as string;
+      // The reloaded page says when its scripted work (the layout shift, the slow request) is done
+      // (10 s at most): the trace must contain both.
+      let busy: string | undefined;
+      for (const end = Date.now() + 10000; Date.now() < end; ) {
+        const snapshot = await perfTab.snapshot({ emit: false, diff: false });
+        busy = /^@(e\d+) button "Busy"$/m.exec(snapshot)?.[1];
+        if (busy && /button "Perf work done"/.test(snapshot)) break;
+        busy = undefined;
+        await sleep(100);
+      }
+      assert.ok(busy, "the reloaded page finished its scripted work");
       await perfTab.click(busy);
       await sleep(300);
       const result = await perfTab.dev.trace.stop();
@@ -962,7 +970,13 @@ try {
     async () => {
       await rejects(perfTab.dev.trace.stop(), /trace_not_running/);
       await perfTab.dev.trace.start({ maxDurationMs: 1000 });
-      await sleep(2500);
+      // The trace stops itself at the cap: wait for its own status, 5 s at most.
+      const capDeadline = Date.now() + 5000;
+      while (
+        (await perfTab.dev.trace.status()).state !== "done" &&
+        Date.now() < capDeadline
+      )
+        await sleep(100);
       assert.equal((await perfTab.dev.trace.status()).state, "done");
       const auto = await perfTab.dev.trace.stop();
       assert.equal(auto.autoStopped, true);
@@ -1009,6 +1023,8 @@ try {
   let recording:
     | Awaited<ReturnType<typeof recordTab.recording.stop>>
     | undefined;
+  /** Each decoded GIF frame's start and the GIF's end, in ms from its first frame. */
+  let decodedTimes: { times: number[]; end: number } | undefined;
   await check(
     "recording: actions with overlays saved as a verified GIF",
     async () => {
@@ -1124,9 +1140,11 @@ try {
           await decoder.tracks.ready;
           const count = decoder.tracks.selectedTrack.frameCount;
           const times: number[] = [];
+          let end = 0;
           for (let i = 0; i < count; i++) {
             const { image } = await decoder.decode({ frameIndex: i });
             times.push(image.timestamp / 1000);
+            end = (image.timestamp + (image.duration ?? 0)) / 1000;
             image.close();
           }
           const pixels = async (index: number) => {
@@ -1196,6 +1214,8 @@ try {
             img.width;
           return {
             count,
+            times,
+            end,
             checks,
             firstBar: bar(firstImage),
             lastBar: bar(lastImage),
@@ -1209,7 +1229,9 @@ try {
           scale: recording.width / viewportWidth,
         },
       );
-      data.recordingPixels = report;
+      const { times, end, ...pixels } = report;
+      data.recordingPixels = pixels;
+      decodedTimes = { times, end };
       assert.equal(
         report.count,
         recording.frames,
@@ -1235,6 +1257,81 @@ try {
       );
       assert.ok(report.lastBar > 0.9, `progress ends full (${report.lastBar})`);
       await decoder.close();
+    },
+  );
+  // docs/features/browser.md, "Recordings": the GIF keeps real time. Per-frame delays (rounded,
+  // stretched to 20 ms, 100 ms for two frames in one millisecond) had run it 122 ms ahead within
+  // 5 s, so a frame from before a drag played at the drag's time without its overlay (a5787ea).
+  await check(
+    "recording: GIF frames play at their capture times; the GIF lasts the wall time",
+    async () => {
+      assert.ok(recording && decodedTimes);
+      const manifest = JSON.parse(
+        await readFile(recording.manifest, "utf8"),
+      ) as {
+        frameTimes?: {
+          capturedMs: number;
+          startMs: number;
+          copiedFromMs?: number;
+          merged?: boolean;
+        }[];
+      };
+      const frames = manifest.frameTimes ?? [];
+      const { times, end } = decodedTimes;
+      const first = recording.firstFrameMs;
+      assert.equal(
+        frames.length,
+        recording.sources.screencast + recording.sources.capture,
+        "recording.json lists every frame the GIF was made of",
+      );
+      const grid = (ms: number) => Math.round(ms / 10) * 10;
+      // Each frame starts at its capture time on the 10 ms grid, or 20 ms after the frame before
+      // it when that is later (docs/features/browser.md, "Recordings").
+      let previous = Number.NEGATIVE_INFINITY;
+      for (const [index, frame] of frames.entries()) {
+        assert.equal(
+          frame.startMs,
+          Math.max(grid(frame.capturedMs), previous + 20),
+          `frame ${index} starts at its capture time: ${JSON.stringify({ previous, frame })}`,
+        );
+        // A frame inserted at an action's time repeats an earlier capture.
+        assert.ok(
+          frame.copiedFromMs === undefined ||
+            frame.copiedFromMs <= frame.capturedMs,
+          `frame ${index} repeats an earlier capture: ${JSON.stringify(frame)}`,
+        );
+        previous = frame.startMs;
+      }
+      // The GIF plays every frame that is not merged into the one before at its start.
+      const shown = frames.filter((frame) => !frame.merged);
+      assert.equal(
+        shown.length,
+        times.length,
+        "one GIF frame per unmerged frame",
+      );
+      for (const [index, frame] of shown.entries())
+        assert.ok(
+          Math.abs(times[index] + first - frame.startMs) <= 1,
+          `GIF frame ${index} plays at its start: ${JSON.stringify({ playsAtMs: times[index] + first, frame })}`,
+        );
+      // The last frame lasts until the stop, 20 ms at least.
+      const endMs = end + first;
+      const stopMs = Math.max(grid(recording.durationMs), previous + 20);
+      assert.ok(
+        Math.abs(endMs - stopMs) <= 1,
+        `the GIF ends at the stop: ${JSON.stringify({ endMs, stopMs, durationMs: recording.durationMs })}`,
+      );
+      return {
+        frames: frames.length,
+        merged: frames.length - shown.length,
+        copied: frames.filter((frame) => frame.copiedFromMs !== undefined)
+          .length,
+        maxLateMs: Math.max(
+          ...frames.map((frame) => frame.startMs - grid(frame.capturedMs)),
+        ),
+        endMs,
+        durationMs: recording.durationMs,
+      };
     },
   );
   // docs/features/capture-privacy.md, items 29–30: password inputs are filled in recordings and

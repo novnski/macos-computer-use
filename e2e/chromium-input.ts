@@ -324,12 +324,31 @@ const foregroundSkip = foregroundSkipReason;
 const chromiumSkip = foregroundTests
   ? undefined
   : `Chrome for Testing takes the foreground when it shows a window (measured); ${foregroundSkipReason}`;
+// Rows of an explicit route or modifier measure what each route delivers (docs/features/chromium-
+// input.md); the suite-wide "no test app came to the front" check is what they assert, and only
+// for an app in the background (background and occluded placements). Those rows always run:
+// every action on every route an agent can name (pointerRoute) may raise its app (a ⌘-click on a
+// link does). Explicit-route rows with the app already in front assert nothing, so they run on
+// request. The adopted policy's rows (route auto) and the AX rows always run (docs/features/
+// evaluation.md, "E2E suite budget").
+const routeMatrix =
+  process.env.MACOS_COMPUTER_USE_E2E_ROUTE_MATRIX === "1" || Boolean(filter);
+const measurementSkip =
+  "measurement row (app in front, not asserted); MACOS_COMPUTER_USE_E2E_ROUTE_MATRIX=1 runs it";
 function plan(): Case[] {
   const cases: Case[] = [];
   const add = (c: Omit<Case, "asserted">, asserted = false) => {
     const item = {
       ...c,
-      skip: c.skip ?? (c.app === "chromium" ? chromiumSkip : undefined),
+      skip:
+        c.skip ??
+        (c.app === "chromium" ? chromiumSkip : undefined) ??
+        (asserted ||
+        routeMatrix ||
+        c.route === "ax" ||
+        c.placement !== "foreground"
+          ? undefined
+          : measurementSkip),
       asserted,
     };
     if (!filter || filter.test(key(item))) cases.push(item);

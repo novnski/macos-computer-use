@@ -229,6 +229,19 @@ to `recordings/<id>/recording.gif.partial`, re-read and parsed, hashed and renam
 `recording.json` next to it. The extension's activity cursor is hidden with a constructed
 stylesheet registered for the current and new documents, and restored at stop.
 
+GIF delays are whole centiseconds, and browsers play a delay under 2 as 100 ms. Each frame starts
+at its capture time on that 10 ms grid (`firstFrameMs` is on it too), and overlays are drawn by
+the same start, so the GIF keeps real time. A frame that follows the previous one within 20 ms
+starts 20 ms after it, and the next longer gap takes that back. `recording.json` lists every
+frame's capture and start time (`frameTimes`): a frame identical to the one before it is
+`merged` into it, and a frame inserted at an action's time (no frame was captured in its overlay
+window) has the action's time as `capturedMs` and the repeated image's as `copiedFromMs`.
+browser-features checks the rule frame by frame, the decoded GIF against it and the GIF's end
+against the stop. Per-frame delays (each rounded,
+at least 20 ms, and 100 ms for two frames in the same millisecond) had run a 5 s recording
+122 ms ahead under load, so a frame from before a drag played at the drag's time (gate of
+a5787ea).
+
 ## Measurements
 
 Same pages, same moment, from `artifacts/browser-features-2026-10-16T22-02-19-320Z/result.json`

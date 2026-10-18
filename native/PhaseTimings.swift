@@ -47,22 +47,31 @@ extension Worker {
                 return try self.actWithEffect(input)
             }
         } catch {
-            if let id = used, state != nil, snapshots[id] == nil { retire(id, operation, successor: nil, failure: (error as? Failure)?.code) }
+            if let id = used, let state = state, snapshots[id] == nil {
+                // act() consumed the observation on the way in. A refusal that sent nothing leaves it
+                // valid (docs/features/tool-loop.md, section 12a), unless another observation of the
+                // app replaced it meanwhile.
+                if (error as? Failure)?.sentNothing == true, !snapshots.values.contains(where: { $0.pid == state.pid && $0.created > state.created }) { snapshots[id] = state }
+                else { retire(id, .used(operation: verb(operation), failure: (error as? Failure)?.code ?? "error", note: nil)) }
+            }
             throw error
         }
-        if let id = used, state != nil, snapshots[id] == nil { retire(id, operation, successor: result["observationId"] as? String, failure: nil) }
+        if let id = used, state != nil, snapshots[id] == nil {
+            let next = result["observationId"] as? String
+            // Dispatched without a next observation: say why, instead of calling it a failure (258922d0).
+            let note = next != nil ? nil : prepared["coordinateSpace"] as? String == "screenshot"
+                ? "a screenshot's captureId authorizes one action. Take a new screenshot or observe for the next one."
+                : result["lateAction"] != nil ? "the app answered late, so it was not confirmed. Observe before deciding what to do."
+                : "observe again before deciding what to do."
+            retire(id, .used(operation: verb(operation), failure: nil, note: note), successor: next)
+        }
         if upgraded { result["deliveryUpgrade"] = "foreground_lease" }
         if let state = state { noEffectHint(&result, prepared, state) }
         PhaseTimings.mark("leaseRestore")
         PhaseTimings.finish(into: &result)
         return result
     }
-    func retire(_ id: String, _ operation: String, successor: String?, failure: String?) {
-        let now = Date()
-        retired = retired.filter { now.timeIntervalSince($0.value.at) < 600 }
-        if retired.count >= 64, let oldest = retired.min(by: { $0.value.at < $1.value.at })?.key { retired.removeValue(forKey: oldest) }
-        retired[id] = (operation.replacingOccurrences(of: "_", with: " "), successor, failure, now)
-    }
+    private func verb(_ operation: String) -> String { operation.replacingOccurrences(of: "_", with: " ") }
     /// Input that changed nothing (docs/features/tool-loop.md, sections 11o and 11t):
     /// - In a Qt app, Qt's accessibility often accepts AXPress without acting (Anaconda Navigator's
     ///   tabs, MacArena c377a2d0), so an element click names a coordinate click at the element's

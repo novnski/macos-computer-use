@@ -477,6 +477,14 @@ try {
       blocker.windowId,
     );
     const observed = await observe(true);
+    // A modally run alert sits at the modal-panel window level, like Qt's dialogs (Anaconda's
+    // sign-in dialog could not be captured, round 3 d2b53cf2): it is one of the app's windows now
+    // (docs/features/tool-loop.md, section 12f).
+    check(
+      "alert: listed among the app's windows (modal-panel level)",
+      observed.windows.some((item) => item.windowId === blocker.windowId),
+      observed.windows.map((item) => item.windowId),
+    );
     const listed = own(observed.blockers ?? []).find(
       (item) => item.kind === "app_alert",
     );

@@ -81,11 +81,14 @@ final class Run {
     // MARK: Reply
 
     var grants: [String: Any] { ["accessibility": AXIsProcessTrusted(), "screenRecording": CGPreflightScreenCaptureAccess()] }
+    /// Held for the whole write: the timeout timer and the main thread can both reply at once, and
+    /// the one that loses must not exit before the winner's reply is in place (round 3, b54a5de1:
+    /// "The Scripts helper ended without a reply" right at the timeout).
     func reply(_ body: [String: Any]) {
         lock.lock()
-        guard !replied else { lock.unlock(); return }
+        defer { lock.unlock() }
+        guard !replied else { return }
         replied = true
-        lock.unlock()
         var payload = body
         payload["grants"] = grants
         payload["runnerBundleId"] = Bundle.main.bundleIdentifier ?? NSNull()
@@ -133,10 +136,23 @@ final class Run {
         if status == noErr { permitted = true }
         return status
     }
-    /// macOS refused an event the up-front check allowed: Automation for this pair is not settled.
+    /// Apps that guard their data with a privacy permission of their own besides Automation: macOS
+    /// refuses their events with -1743 although the Automation check passed (round 3, Calendar and
+    /// Reminders, docs/features/structured-actions.md item 32).
+    static let dataPermissions: [String: (permission: String, fullAccess: Bool)] = [
+        "com.apple.iCal": ("Calendars", true), "com.apple.reminders": ("Reminders", true),
+        "com.apple.AddressBook": ("Contacts", false), "com.apple.Photos": ("Photos", false),
+        "com.apple.Music": ("Media & Apple Music", false),
+    ]
+    /// macOS refused an event the up-front check allowed: Automation for this pair is not settled, or
+    /// (for the apps above) the app's own data permission is missing.
     func notAuthorized(_ event: String, status: Int) -> [String: Any] {
-        ["code": "automation_permission_required", "event": event, "prompt": promptText, "status": status,
-         "message": "macOS refused macOS Computer Use Scripts' Apple events to \(targetName) (\(status), not authorized). That command was not carried out. Ask the user: they can allow it in System Settings > Privacy & Security > Automation, or, while they are at the Mac, run again with allowAutomationPrompt: true and they will see: \(promptText)"]
+        if permitted, let data = Run.dataPermissions[targetBundleId] {
+            return ["code": "privacy_permission_required", "event": event, "status": status, "permission": data.permission,
+                    "message": "macOS refused \(targetName)'s data to macOS Computer Use Scripts (\(status)): Automation of \(targetName) is allowed, but its data also needs the \(data.permission) permission. That command was not carried out. Ask the user to turn on macOS Computer Use Scripts in System Settings > Privacy & Security > \(data.permission)\(data.fullAccess ? " (Full Access)" : ""); macOS asks them the first time a script runs while they are at the Mac."]
+        }
+        return ["code": "automation_permission_required", "event": event, "prompt": promptText, "status": status,
+                "message": "macOS refused macOS Computer Use Scripts' Apple events to \(targetName) (\(status), not authorized). That command was not carried out. Ask the user: they can allow it in System Settings > Privacy & Security > Automation, or, while they are at the Mac, run again with allowAutomationPrompt: true and they will see: \(promptText)"]
     }
     var promptText: String {
         "“macOS Computer Use Scripts” wants access to control “\(targetName)”. Allowing control will provide access to documents and data in “\(targetName)”, and to perform actions within that app."
@@ -144,7 +160,10 @@ final class Run {
 
     // MARK: Send procedure
 
-    static let allowedSelf: Set<String> = ["misc/curd", "syso/rand", "syso/GMT "]
+    /// Read-only Standard Additions, answered by the runner itself, also when a tell block addresses
+    /// them to the target (round 3, dcd13aac: `path to downloads folder` in a Finder tell): path to,
+    /// current date, random number, time to GMT, offset, ASCII character and number, round.
+    static let allowedSelf: Set<String> = ["misc/curd", "syso/rand", "syso/GMT ", "ears/ffdr", "syso/offs", "syso/ntoc", "syso/cton", "syso/rond"]
     /// Standard Additions commands addressed through the target, and activation.
     static let blockedTargetClasses: Set<String> = ["syso", "Jons", "rdwr", "ears"]
     static let activation: Set<String> = ["misc/actv", "aevt/rapp"]
@@ -225,6 +244,7 @@ final class Run {
                 if !activationsSkipped.contains(name) { activationsSkipped.append(name) }
                 return OSErr(noErr)
             }
+            if Run.allowedSelf.contains(name) { return sendToSelf(event, reply, mode, priority, timeout) }
             if Run.blockedTargetClasses.contains(fourCC(eventClass)) {
                 return refuse("standard_additions", name, "The script sent a Standard Additions command (\(name)) through \(targetName). Only \(targetName)'s own scripting commands are allowed.")
             }
@@ -263,6 +283,20 @@ final class Run {
         case .other(let description):
             return refuse("other_app", name, "The script addressed \(description), but this run is granted for \(targetName) only. Nothing was sent to it.", extra: ["addressee": description])
         }
+    }
+
+    /// The event re-addressed to this process, whose scripting additions answer it: the target
+    /// never sees it.
+    func sendToSelf(_ event: UnsafePointer<AppleEvent>, _ reply: UnsafeMutablePointer<AppleEvent>, _ mode: AESendMode, _ priority: AESendPriority, _ timeout: Int32) -> OSErr {
+        var copy = AppleEvent()
+        guard AEDuplicateDesc(event, &copy) == noErr else { return OSErr(errAEEventFailed) }
+        defer { AEDisposeDesc(&copy) }
+        var psn = ProcessSerialNumber(highLongOfPSN: 0, lowLongOfPSN: UInt32(kCurrentProcess))
+        var address = AEAddressDesc()
+        guard AECreateDesc(DescType(typeProcessSerialNumber), &psn, MemoryLayout<ProcessSerialNumber>.size, &address) == noErr else { return OSErr(errAEEventFailed) }
+        defer { AEDisposeDesc(&address) }
+        guard AEPutAttributeDesc(&copy, AEKeyword(keyAddressAttr), &address) == noErr else { return OSErr(errAEEventFailed) }
+        return AESend(&copy, reply, mode, priority, clamp(timeout), nil, nil)
     }
 
     // MARK: Execution

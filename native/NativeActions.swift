@@ -98,17 +98,17 @@ extension Worker {
     /// The overwrite guard: refuses a non-empty field unless `overwrite`, then selects all of it.
     func prepareReplace(_ element: AXUIElement, overwrite: Bool) throws -> [String: Any] {
         guard let value = stringValue(element), AXActionSupport.settable(element, kAXSelectedTextRangeAttribute) else {
-            try fail("replace_unsupported", "The focused element exposes no readable text value or settable selection, so its content can neither be checked nor selected. Nothing was typed; use insert mode or another element.")
+            try refuse("replace_unsupported", "The focused element exposes no readable text value or settable selection, so its content can neither be checked nor selected. Nothing was typed; use insert mode or another element.")
         }
         let shown = Worker.preview(value)
         let info: [String: Any] = ["previousText": shown.text, "previousLength": value.count, "previousTruncated": shown.truncated]
         if !value.isEmpty, !overwrite {
-            throw Failure(code: "would_replace_content", message: "The field already contains \(value.count) characters. Nothing was typed. details.previousText has up to 500 of them; pass overwrite: true to replace the content, or use insert mode.", details: info)
+            throw Failure(code: "would_replace_content", message: "The field already contains \(value.count) characters. Nothing was typed. details.previousText has up to 500 of them; pass overwrite: true to replace the content, or use insert mode.", details: info, sentNothing: true)
         }
         var all = CFRange(location: 0, length: (value as NSString).length)
         guard let selection = AXValueCreate(.cfRange, &all) else { try fail("range_failed", "Cannot construct the selection") }
         try checkAction()
-        guard stringValue(element) == value else { try fail("content_changed", "The field changed while the replacement was prepared. Nothing was typed; observe again.") }
+        guard stringValue(element) == value else { try refuse("content_changed", "The field changed while the replacement was prepared. Nothing was typed; observe again.") }
         try axCheck(AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, selection), "select field content")
         guard let now = selectedRange(element), now.location == 0, now.length == all.length else {
             try fail("replace_selection_failed", "The field did not select its whole content. Nothing was typed; observe again.")
@@ -149,7 +149,7 @@ extension Worker {
         let element: AXUIElement
         if focusedOnly { element = try strictFocusedElement(state.pid) }
         else {
-            guard let found = focusedElement(state.pid) else { try fail("no_text_focus", "Nothing in the app has keyboard focus, so typing would only play the alert sound. Nothing was typed; click or focus a text field first.") }
+            guard let found = focusedElement(state.pid) else { try refuse("no_text_focus", "Nothing in the app has keyboard focus, so typing would only play the alert sound. Nothing was typed; click or focus a text field first.") }
             element = found
         }
         // Secure fields: refused before anything is read.
@@ -183,12 +183,17 @@ extension Worker {
             else { try sendText(text, pid: state.pid); used = "keys" }
         case "value":
             guard try setValueAtSelection(text, element) else {
-                try fail("value_route_unavailable", "The focused element has no settable string value. Nothing was typed; use textRoute auto.")
+                try refuse("value_route_unavailable", "The focused element has no settable string value. Nothing was typed; use textRoute auto.")
             }
             used = "value"
         case "accessibility":
             guard try confirmedInsert(text, element, typing: &typing) else {
-                try fail("ax_insert_unavailable", "The focused element does not accept Accessibility text insertion. Nothing was typed; use textRoute auto or keys.")
+                // The app may have accepted the insert and apply it late (Chromium in an inactive
+                // window): then it may still appear, and the observation is used up (review of 56dc0c8).
+                if typing["axInsert"] as? String == "accepted_without_change" {
+                    try fail("ax_insert_unavailable", "The app accepted the Accessibility insert, but the text did not appear within 0.5 s, so it may still apply. Observe the field before typing again; use textRoute auto or keys if it did not.")
+                }
+                try refuse("ax_insert_unavailable", "The focused element does not accept Accessibility text insertion. Nothing was typed; use textRoute auto or keys.")
             }
             used = "accessibility"
         default:
@@ -325,7 +330,7 @@ extension Worker {
         let path = rawDragPoints(input)
         guard path.count == items.count, path.allSatisfy({ $0.x.isFinite && $0.y.isFinite }) else { try fail("invalid_drag_path", "Every point must be a pair of finite numbers") }
         for (index, point) in path.enumerated() where !state.windows.contains(where: { $0.contains(point) }) {
-            throw Failure(code: "outside_app_window", message: "Drag point \(index) (\(Int(point.x)), \(Int(point.y))) lies outside the observed app windows. Nothing was sent.", details: ["index": index])
+            throw Failure(code: "outside_app_window", message: "Drag point \(index) (\(Int(point.x)), \(Int(point.y))) lies outside the observed app windows. Nothing was sent.", details: ["index": index], sentNothing: true)
         }
         return path
     }
@@ -377,13 +382,13 @@ extension Worker {
     func hoverAction(_ input: [String: Any], _ state: Snapshot) throws -> [String: Any] {
         let point: CGPoint
         if input["elementId"] != nil {
-            guard let rect = frame(try target(input, state)), rect.width > 0, rect.height > 0 else { try fail("element_frame_unavailable", "The element has no frame to hover. Nothing was sent.") }
+            guard let rect = frame(try target(input, state)), rect.width > 0, rect.height > 0 else { try refuse("element_frame_unavailable", "The element has no frame to hover. Nothing was sent.") }
             point = CGPoint(x: rect.midX, y: rect.midY)
-            guard state.windows.contains(where: { $0.contains(point) }) else { try fail("outside_app_window", "The element's centre lies outside the observed app windows. Nothing was sent.") }
+            guard state.windows.contains(where: { $0.contains(point) }) else { try refuse("outside_app_window", "The element's centre lies outside the observed app windows. Nothing was sent.") }
         } else { point = try self.point(input, state) }
         let windows = windowInfo(state.pid)
         guard let window = modalAwareWindow(containing: point, in: windows), window["onScreen"] as? Bool == true else {
-            try fail("hover_window_not_visible", "The window at that point is not on screen (another Space, minimized or hidden), so nothing can be hovered there. Nothing was sent.")
+            try refuse("hover_window_not_visible", "The window at that point is not on screen (another Space, minimized or hidden), so nothing can be hovered there. Nothing was sent.")
         }
         let help = hoverHelp(input, state, point)
         // AppKit runs tracking areas (hover highlights, tool tips, WKWebView's :hover) from the
@@ -393,7 +398,7 @@ extension Worker {
         let leased = actionGuard != nil && NSWorkspace.shared.frontmostApplication?.processIdentifier == state.pid
         if !leased, pointer.kind == .appkit, pointer.requestedRoute == "auto" {
             throw Failure(code: "hover_requires_foreground", message: "AppKit apps show hover effects and tool tips only for the real pointer, which background input never moves; nothing was sent.\(help.isEmpty ? "" : " The element's tool tip is in details.help.") Use foreground: \"lease\" if the user's policy allows it, or the browser tools for a web page.",
-                          details: help.isEmpty ? ["appKind": "appkit"] : ["appKind": "appkit", "help": help])
+                          details: help.isEmpty ? ["appKind": "appkit"] : ["appKind": "appkit", "help": help], sentNothing: true)
         }
         let hold = min(max(input["durationMs"] as? Double ?? 1000, 0), 10000)
         let before = Set(screenWindows(state.pid).compactMap { $0[kCGWindowNumber as String] as? Int })
@@ -592,8 +597,8 @@ extension Worker {
         let element = input["elementId"] != nil ? try target(input, state) : nil
         let showMenu = element.map { actions($0).contains("AXShowMenu") } ?? false
         let useShowMenu = method == "show_menu" || (method == "auto" && showMenu)
-        if method == "show_menu", !showMenu { try fail("unsupported_action", "The element does not list AXShowMenu. Nothing was sent; use method right_click with a point inside it.") }
-        guard openContextMenu(state.pid) == nil else { try fail("context_menu_already_open", "The app already shows a menu. Nothing was sent; close it first (press_key escape) and observe again.") }
+        if method == "show_menu", !showMenu { try refuse("unsupported_action", "The element does not list AXShowMenu. Nothing was sent; use method right_click with a point inside it.") }
+        guard openContextMenu(state.pid) == nil else { try refuse("context_menu_already_open", "The app already shows a menu. Nothing was sent; close it first (press_key escape) and observe again.") }
         let frontBefore = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let pointerBefore = CGEvent(source: nil)?.location ?? .zero
         let before = Set(screenWindows(state.pid).compactMap { $0[kCGWindowNumber as String] as? Int })

@@ -52,6 +52,37 @@ final class Swatch: NSView {
     override func accessibilityPerformPress() -> Bool { fixture?.record("target_pressed"); return true }
 }
 
+/// A slider whose value Accessibility reads but cannot set, like System Settings' Output volume
+/// (round 3, 2c70d1c2): it moves only by AXIncrement and AXDecrement, in steps of 0.0625.
+final class StepSlider: NSView {
+    weak var fixture: BatchFixture?
+    var level = 0.75 { didSet { needsDisplay = true } }
+    override var intrinsicContentSize: NSSize { NSSize(width: 200, height: 20) }
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.gray.setFill()
+        bounds.fill()
+        NSColor.systemBlue.setFill()
+        NSRect(x: 0, y: 0, width: bounds.width * level, height: bounds.height).fill()
+    }
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .slider }
+    override func accessibilityLabel() -> String? { "Output volume" }
+    override func accessibilityIdentifier() -> String { "batch.step-slider" }
+    override func accessibilityValue() -> Any? { NSNumber(value: level) }
+    override func accessibilityMinValue() -> Any? { NSNumber(value: 0) }
+    override func accessibilityMaxValue() -> Any? { NSNumber(value: 1) }
+    override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
+        selector == #selector(setAccessibilityValue(_:)) ? false : super.isAccessibilitySelectorAllowed(selector)
+    }
+    override func accessibilityPerformIncrement() -> Bool { step(0.0625) }
+    override func accessibilityPerformDecrement() -> Bool { step(-0.0625) }
+    private func step(_ delta: Double) -> Bool {
+        level = min(1, max(0, level + delta))
+        fixture?.record("step_slider", ["value": level])
+        return true
+    }
+}
+
 final class BatchFixture: NSObject, NSApplicationDelegate {
     let statePath = CommandLine.arguments.dropFirst().first ?? ""
     var window: NSWindow!
@@ -66,6 +97,9 @@ final class BatchFixture: NSObject, NSApplicationDelegate {
     let spacer = NSView()
     var spacerWidth: NSLayoutConstraint!
     var panel: NSWindow?
+    let stepSlider = StepSlider()
+    /// The dialog "Dialog press" shows while its press is still running (dialogPress).
+    var dialog: NSWindow?
     var qtStandIn: UnsafeMutableRawPointer?
     var clicks = 0
     var events: [[String: Any]] = []
@@ -136,7 +170,9 @@ final class BatchFixture: NSObject, NSApplicationDelegate {
                                          button("Remove target", "batch.remove", #selector(removeTarget)),
                                          button("Grow window", "batch.grow", #selector(grow)),
                                          button("Slow press", "batch.slow", #selector(slowPress))])
-        for view in [count, buttons, name, layout, swatchRow, slider, canvas, scroll] as [NSView] { stack.addArrangedSubview(view) }
+        stepSlider.fixture = self
+        let late = NSStackView(views: [button("Dialog press", "batch.dialog-press", #selector(dialogPress)), stepSlider])
+        for view in [count, buttons, name, layout, swatchRow, slider, canvas, scroll, late] as [NSView] { stack.addArrangedSubview(view) }
         window.contentView = stack
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(name)
@@ -190,6 +226,27 @@ final class BatchFixture: NSObject, NSApplicationDelegate {
     /// although the press happens (docs/features/tool-loop.md, section 11j).
     @objc func slowPress() { Thread.sleep(forTimeInterval: 7); record("slow_pressed") }
     @objc func closePanel() { panel?.close(); panel = nil; record("panel_closed") }
+    /// Shows a dialog and keeps the press running until it is dismissed (8 s at most), as Script
+    /// Editor's Run button does for `display dialog` (round 3, 8887a199): AXPress answers -25204
+    /// although the press happened, while the app still answers other reads.
+    @objc func dialogPress() {
+        guard dialog == nil else { return }
+        let other = NSWindow(contentRect: NSRect(x: area.minX + 540, y: area.maxY - 340, width: 280, height: 140),
+            styleMask: [.titled], backing: .buffered, defer: false)
+        other.title = "Batch Dialog"
+        other.isReleasedWhenClosed = false
+        let content = NSStackView(views: [button("Dismiss dialog", "batch.dismiss-dialog", #selector(dismissDialog))])
+        content.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
+        other.contentView = content
+        other.orderFront(nil)
+        dialog = other
+        record("dialog_opened")
+        let deadline = Date().addingTimeInterval(8)
+        while dialog != nil, Date() < deadline { RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05)) }
+        dialog?.close(); dialog = nil
+        record("dialog_press_returned")
+    }
+    @objc func dismissDialog() { dialog?.close(); dialog = nil; record("dialog_dismissed") }
     @objc func shift() { spacerWidth.constant = spacerWidth.constant == 4 ? 84 : 4; window.layoutIfNeeded(); record("shifted", ["spacer": Double(spacerWidth.constant)]) }
     @objc func removeTarget() { swatch?.removeFromSuperview(); swatch = nil; record("target_removed") }
     @objc func grow() {
@@ -208,7 +265,7 @@ final class BatchFixture: NSObject, NSApplicationDelegate {
         guard !statePath.isEmpty else { return }
         let state: [String: Any] = ["pid": Int(getpid()), "active": NSApp.isActive, "events": events, "count": clicks,
             "name": self.name.stringValue, "slider": slider.doubleValue, "canvasDots": canvas.dots.count,
-            "panelOpen": panel?.isVisible ?? false, "targetPresent": swatch != nil]
+            "panelOpen": panel?.isVisible ?? false, "targetPresent": swatch != nil, "stepSlider": stepSlider.level, "dialogOpen": dialog != nil]
         if let data = try? JSONSerialization.data(withJSONObject: state) { try? data.write(to: URL(fileURLWithPath: statePath), options: .atomic) }
     }
 
@@ -232,6 +289,8 @@ final class BatchFixture: NSObject, NSApplicationDelegate {
         switch parts.first ?? "" {
         case "reset":
             panel?.close(); panel = nil
+            dialog?.close(); dialog = nil
+            stepSlider.level = 0.75
             if swatch == nil { addSwatch() }
             swatch?.width = 90
             swatch?.invalidateIntrinsicContentSize()

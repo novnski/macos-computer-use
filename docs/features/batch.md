@@ -59,6 +59,12 @@ Claude's `app_batch` and OpenAI's `computer_call.actions[]` exist for the same r
 12. A worker timeout or disconnect while a batch runs leaves every step after the last
     reported one with an unknown outcome. The server reports `worker_timeout` and never
     replays; observe before deciding.
+12a. A press the app answers late (AXPress -25204: busy, often with a dialog the press opened,
+    as Script Editor's Run raising `display dialog`; round 3, 8887a199) is dispatched but
+    unconfirmed, not a failure: the step is `dispatched` with `result.lateAction`, later steps
+    are `not_executed`, `finalCapture` still runs, and the batch answers `status: "unconfirmed"`
+    with `stoppedAt` (not a tool error). Its message says to look at the final capture (or
+    observe) before going on (docs/features/tool-loop.md, section 12d).
 
 ### Interruption
 
@@ -163,7 +169,10 @@ Claude's `app_batch` and OpenAI's `computer_call.actions[]` exist for the same r
     retried once after 150 ms on `observation_changed` (a read is not a replay of input).
 18. A capture's observation is valid for one following action only if no mutating step
     ran after it (the last capture, or `finalCapture`). Earlier captures are returned for
-    inspection with `observationValid: false`.
+    inspection with `observationValid: false` and without their `observationId` (round 3,
+    881123b1 clicked with a capture step's ID that `finalCapture` had replaced); the batch's
+    own `observationId` is the one to use. Reusing a replaced capture's ID, or the batch's
+    authorizing ID, says so and names the batch's ID (docs/features/tool-loop.md, 12b).
 19. `finalCapture` runs when every step ran, and also after a stop that left the app
     readable (`stale_target`, an expectation failure, a refused step). It never runs after
     Stop, Pause, external input, cancellation or a terminated app.

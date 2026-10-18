@@ -227,6 +227,33 @@ scale/zoom, batching and whole-display capture are other pages.
    menu tracking cannot be measured without hardware input (it would reach the user's
    frontmost app): recorded as not verified.
 
+### 10. Sliders (round 3; docs/BENCHMARK-2026-10-17.md, item 71)
+
+System Settings' Output volume could not be set (2c70d1c2, eac769c0): `app.setValue(168, "0.5")`
+sent the text "0.5", which a slider refuses (AX -25200), and its AXValue is not settable at all;
+clicks and steps left it at 0.71. Failure modes:
+
+1. **Text for a number.** A slider's value is a number. `set_value` on an `AXSlider` parses the
+   text as a number; anything else is refused before anything is sent (`invalid_input`, naming the
+   range and the current value), and so is a number outside `AXMinValue`…`AXMaxValue`.
+2. **AXValue not settable.** Set the number when AXValue is settable and the value read back moved
+   or equals the request (`route: "value"`); otherwise step with AXIncrement or AXDecrement toward
+   it (`route: "increment"`).
+3. **Steps that never arrive.** Each step waits up to 0.3 s for the value to change; a step that
+   changes nothing, or a failed action, ends the stepping (no endless loop); at most 200 steps.
+4. **Overshoot.** Steps rarely land on the request (System Settings' volume moves by 1/16). After
+   crossing it, the closer of the last two values is kept (one step back).
+5. **Unverified result.** The result reports `slider {route, requested, value, steps}` with the
+   value read back, not the value asked for. A slider with neither a settable value nor
+   increment actions is `value_not_settable` (nothing sent), which names a drag (the drag sets
+   the value at its end point). A settable value that did not read back within 0.3 s on a slider
+   without increment actions is `value_not_confirmed`: the set may still apply, so the
+   observation is used up.
+
+`cua`'s `setValue(index, value)` takes a number or text. Checked in `bun e2e/batch.ts` ("a refusal
+that sent nothing keeps its observation"): the fixture's step slider (value not settable, steps of
+0.0625) goes from 0.75 to exactly 0.5 by increments, and the NSSlider to 60 by value.
+
 ## API
 
 - `macos_type_text` gains `mode` (`insert` default, `replace`), `overwrite`,

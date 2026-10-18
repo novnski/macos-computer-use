@@ -180,7 +180,7 @@ const aliases: Record<string, string> = {
 
 export const documentation = `Computer Use: persistent JavaScript with native macOS apps.
 Start with await cua.getState() or let app = await cua.getApp("App name or bundle ID").
-App methods: getAXState({emit?, disableDiffing?}), getScreenshot({emit?, windowId?, ...image}), getAXStateAndScreenshot({emit?, disableDiffing?, windowId?, ...image}), getPixel(x, y) ({r, g, b, a, hex} at screenshot pixel x, y), zoom([x,y,w,h], {emit?, ...image}), readText({emit?, windowId?, level?, languages?, languageCorrection?, minConfidence?, region?, includeWords?, structure?, maxLines?}), click(elementIndex | [x,y] | textId, {mouseButton?, clickCount?, key?, durationMs?}), drag([x,y], [x,y]), scroll(elementIndex | [x,y], direction, pages?), selectText(index,text,{prefix?,suffix?,selectionType?}), setValue(index,value), performSecondaryAction(index,action), typeText(text), pressKey(key,{durationMs?}), paste(text,{format?:"text"|"md"|"html"}), getBlockers({emit?}) (sheets, alerts, modal windows and security/permission dialogs; actions on a blocked window throw blocked_by_modal, security UI throws security_dialog_protected and must be left to the user).
+App methods: getAXState({emit?, disableDiffing?}), getScreenshot({emit?, windowId?, ...image}), getAXStateAndScreenshot({emit?, disableDiffing?, windowId?, ...image}), getPixel(x, y) ({r, g, b, a, hex} at screenshot pixel x, y), zoom([x,y,w,h], {emit?, ...image}), readText({emit?, windowId?, level?, languages?, languageCorrection?, minConfidence?, region?, includeWords?, structure?, maxLines?}), click(elementIndex | [x,y] | textId, {mouseButton?, clickCount?, key?, durationMs?}), drag([x,y], [x,y]), scroll(elementIndex | [x,y], direction, pages?), selectText(index,text,{prefix?,suffix?,selectionType?}), setValue(index,value) (a slider takes a number), performSecondaryAction(index,action), typeText(text), pressKey(key,{durationMs?}), paste(text,{format?:"text"|"md"|"html"}), getBlockers({emit?}) (sheets, alerts, modal windows and security/permission dialogs; actions on a blocked window throw blocked_by_modal, security UI throws security_dialog_protected and must be left to the user).
 Precise scrolling without wheel events: scrollIntoView(index), scrollTo(index, {vertical?, horizontal?}) with 0-1 fractions, scrollPage(index, direction, pages?); each returns the positions before and after. Menus: getMenu({menu?, depth?}) lists commands with shortcuts and enabled state; invokeMenu("File > Export…") presses one in the background. Background apps report window commands (Copy, Paste, Undo) disabled; pressKey uses a matching enabled menu command.
 Observations emit automatically; pass {emit:false} to read without emitting. Use nodeRepl.write(value) for other output and nodeRepl.emitImage(bytes) for images. Variables persist until js_reset; top-level let, const and class may be declared again in later cells.
 Native screenshot reads validate the app state and exact window around a fresh capture. If the UI changes during the read, no paired image is returned; read again. A failed capture invalidates the previous image's coordinates; element and key actions still work.
@@ -897,12 +897,13 @@ export class NativeApp {
   }
   setValue(
     index: number,
-    value: string,
+    value: string | number,
     options: SummaryOption = {},
   ): Promise<void> {
     return this.action("set_value", {
       ...this.target(index),
-      text: value,
+      // A slider takes a number (round 3, 2c70d1c2 passed 0.5); the worker reads it from text.
+      text: String(value),
       ...summaryArg(options),
     });
   }

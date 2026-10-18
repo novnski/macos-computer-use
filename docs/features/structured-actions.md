@@ -139,6 +139,53 @@ consent targets and their sentinels were removed. Everything else below stands.
     another app's container can raise macOS's "access data from other apps" prompt).
 30. **App strings as instructions.** Titles and descriptions come from apps: labelled as data.
 
+### Round 3 fixes (docs/BENCHMARK-2026-10-17.md, items 63 to 66)
+
+32. **Apps whose data has its own permission.** Calendar, Reminders, Contacts, Photos and Music
+    check the sender's Calendars, Reminders, Contacts, Photos or Media permission besides
+    Automation. The helper declared only `NSAppleEventsUsageDescription`, so macOS denied it
+    silently (-1743, no prompt) and the error said to allow Automation, which was already allowed.
+    The helper's Info.plist now declares `NSCalendarsUsageDescription`,
+    `NSCalendarsFullAccessUsageDescription`, `NSRemindersUsageDescription`,
+    `NSRemindersFullAccessUsageDescription`, `NSContactsUsageDescription`,
+    `NSPhotoLibraryUsageDescription` and `NSAppleMusicUsageDescription`, so macOS can ask a real
+    user. A -1743 from one of those apps after the Automation check passed fails
+    `privacy_permission_required` with `details.permission` (Calendars, Reminders, Contacts,
+    Photos, Media & Apple Music) and the Settings pane to use; other apps keep
+    `automation_permission_required`. Changing the plist changes the helper's signature hash, not
+    its identifier or signing identity.
+33. **Read-only Standard Additions.** `path to downloads folder` in a Finder tell went to Finder
+    as a Standard Additions command and was refused (`ears/ffdr`); the model then guessed the
+    path wrong. The runner itself answers a short allowlist of read-only commands, also when a
+    tell block addresses them to the target (the event is re-addressed to the runner, so the
+    target never receives it): `path to` (`ears/ffdr`), `current date`, `random number`, `time to
+    GMT`, `offset`, `ASCII character`, `ASCII number` and `round`. `delay` never reaches the send
+    procedure. Everything else in Standard Additions stays refused: shell, dialogs, the clipboard,
+    files (`info for`, `list folder`), `system info` (network identity) and `system attribute`
+    (the environment).
+34. **Class names that start with `application`.** The static check took Finder's `application
+    file "Keynote.app"` and `application file id "…"` for application references and refused them
+    (5457a409, 71479950). `application support` (`path to`) and `application responses`
+    (`ignoring`) are compiled constants and pass. `application file(s)` and `application
+    process(es)` pass only where the word cannot be a variable: after every, count, first, last,
+    some, middle, each or exists, or before a string literal, an index or `id`, where a variable
+    would not compile. Right after `tell` or `using terms from`, or before `of` (`application
+    process of me`), they stay references: a variable named `process` holding an app name
+    compiles there (review of 56dc0c8). So that no name can reach the skip, a script that uses
+    file, files, process or processes as a variable, property or parameter name (`set … to`, a
+    bare item of `set {…} to` or `copy … to {…}`, `copy … to`, `property … :`, `global`, `local`,
+    `repeat with`, a handler's parameters) is refused as `script_construct_refused` before it runs.
+    A record label is not a name: Finder's `set {name:n, file type:t} to …` passes. The send procedure
+    still refuses any event addressed to another app, whatever the text compiled to.
+35. **A timeout left the helper "ended without a reply".** The helper's timeout timer and the
+    script's own end could reply at the same moment; the loser called `exit` while the winner was
+    still writing, so the worker found no reply (b54a5de1). The reply now holds its lock for the
+    whole write, and a helper that ended at or after its timeout without a reply is reported as
+    `script_timeout` with `details.source: "worker_fallback"`, so the suite can require that the
+    helper itself replied. Finder keeps working through `entire contents` after the script is stopped,
+    so later scripts time out too (b54a5de1, 670cda14): a timed-out script that walks `entire
+    contents` says to list or search files with Node's fs in `js`, and so does the skill.
+
 ### Tests
 
 31. **No prompts in E2E.** Scripts target only fixture apps built for the suite and signed with
@@ -285,6 +332,20 @@ Suites now run centrally (orchestration protocol of 2026-10-17); these are this 
   (`artifacts/consent-2026-10-16T23-14-45-959Z`). `bun run e2e`: passed
   (`artifacts/e2e-2026-10-16T23-16-19-666Z`).
 - Spike probes: `artifacts/structured-actions-annotation-spike-2026-10-16T22-42-24Z`.
+
+Round 3 checks (`bun e2e/structured-actions.ts`, run centrally): the helper copy's Info.plist
+declares every usage description of item 32 and `LSBackgroundOnly`; `path to home folder` at top
+level and in a tell block to the fixture, and `current date` with `offset` in a tell block, answer
+(item 33); `application file`, `application file id`, `application processes` and `path to
+application support` are never `script_target_refused`, while `tell application "Finder"` and a
+bare `tell application process` still is, and scripts declaring `process`, `processes` or `file`
+as a name (the review's `property process : "Finder"` / `application process of me` among them)
+are `script_construct_refused`
+(item 34); six scripts ending right at their 1 s timeout answer their value or the helper's own
+`script_timeout`, never the worker's fallback for a missing reply, a timed-out script naming
+`entire contents` points to Node's fs, and the next script runs (item 35). The `privacy_permission_required` mapping needs one of the five apps
+refusing the helper, which on this Mac would mean scripting the user's Calendar or Contacts; it is
+checked in the guests.
 
 Not verified, and why:
 

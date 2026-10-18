@@ -423,6 +423,107 @@ ai. **A refused AXPress said only "observe again"** (round 2, Contacts 9e632e2e:
    fields answered -25200). The refusal now says the app refused it (so it most likely did not
    happen) and names the element's center for a coordinate click after observing again.
 
+### 12. Round 3 (main 38fee2c; docs/BENCHMARK-2026-10-17.md, items 60 to 74)
+
+a. **A refusal that sent nothing used up its observation** (`stale_observation` was the top
+   error: 14 calls in 11 failed tasks). `act()` removes the observation before it dispatches, so
+   a refusal raised on the way (92ee67c9: `press_key` `shortcut_requires_foreground`, "Nothing
+   was sent"; 2c38b942: `type_text` `replace_unsupported`, "Nothing was typed") left the model
+   with a spent ID. A refusal raised before any input was dispatched now puts the observation
+   back. Such refusals are marked where they are raised (`refuse(…)`, `Failure.sentNothing`), not
+   recognized from their text: the review of 56dc0c8 found two messages saying nothing was sent
+   after input that could still apply (an Accessibility insert the app accepted without showing
+   it, a slider value set that did not read back), which now say it may still apply and use up
+   the observation. Not restored either: a newer observation of the app made meanwhile, and any
+   action that failed after it began (never replay after an uncertain result).
+b. **A stale ID's refusal said the wrong thing or nothing.** A captureId used twice (258922d0,
+   efd1a2f9) answered "That action failed (error)" although the first click had succeeded; a
+   captureId sent after another action's successor replaced it (305d182d), a batch capture step's
+   ID (881123b1) and a display screenshot's captureId (1dac89be) got the generic "expired,
+   consumed, or belongs to another session". Every way an ID stops working is now remembered
+   (10 minutes, 256 IDs): used by an action (with its successor, its error, or why it returned
+   none: a captureId authorizes one action; a late press), used by a batch (with the batch's
+   observationId), replaced by a newer observation of the app (with its ID), a batch capture
+   replaced by a later one, a display capture (never an observation), dropped by
+   `macos_activate_app`, expired. A batch leaves a replaced capture step's `observationId` out of
+   its result (the step keeps `observationValid: false`), so only the batch's own ID is there to
+   use. An ID never seen says so and where IDs come from.
+c. **`macos_activate_app` did not bring the app forward and said `dispatched`** (1d90419a: System
+   Information started and activated in one turn, graded not frontmost; Notes and Preview
+   `isFrontmost: false`). `NSRunningApplication.activate` returns at once; macOS 14+ may ignore
+   it for a background caller, an app still launching drops it, and `isFrontmost` was read
+   before anything happened. It now waits for the launch to finish (5 s), activates, then sets
+   Accessibility's `AXFrontmost`, then asks the window server (`FrontProcess`, the focus guard's
+   own last resort), and requires the app to stay in front 300 ms: `status: "frontmost"`,
+   `isFrontmost: true`, `activation {method, ms}`. Otherwise `activation_unconfirmed` names the
+   app in front (the app may still come forward, so it says to check before one more try). The
+   focus guard keeps a confirmed activation's app for that session: its own activations are not
+   reverted for 10 minutes, until any other app comes to the front, the session ends or the agent
+   activates another; an unconfirmed activation grants only the usual 3 s (focus-guard.md, item
+   15). Pending reverts of the app's launch-time self-activation are dropped from the result
+   (4fb31f99 read them as a failed activation).
+   Cost: up to about 2.8 s on a refused activation; a confirmed one waits 300 ms longer than
+   before.
+d. **A press the app answered late was a failure in a batch and gave no next observation**
+   (8887a199: Script Editor's Run raised `display dialog`, AXPress answered -25204 after the
+   script ran; the batch failed). A late press is now dispatched but unconfirmed everywhere: a
+   single action returns a next observation when the app answers the window read after it (the
+   dialog it opened is in `elements`), none while the app is still busy (the fixture's 7 s Slow
+   press); a batch records the step as dispatched with `lateAction`, runs no later step, keeps
+   its final capture, and answers `status: "unconfirmed"` (not an error). -25205 after AXPress
+   (Shortcuts 2131d094) gets the -25200 treatment of 11ai: most likely nothing happened, with the
+   element's center for a coordinate click.
+e. **A capture racing a sheet or panel failed** (3a7c8361: Notes Edit > Attach File…, then
+   `getScreenshot()` answered `observation_changed`; an open panel lists files for seconds). A
+   paired read now retries while 1.5 times its last attempt still fits the 8 s budget after the
+   wait (it needed 2.5 s left), so a slow tree ends as `observation_changed`, not as a read cut by
+   the budget. When a window opened or closed, a window was created, or a sheet's own elements
+   differ between the two reads (a sheet or open panel still opening or filling in), it makes up
+   to 8 attempts, each after 0.4 s of quiet (up to 3 s) and at least 0.5 s, started within 5 s of
+   the read, instead of 3 attempts after 0.25 s of quiet (up to 1 s): a sheet's rows can change
+   without any notification (found by the coherence suite's sheet), so quiet alone is not proof.
+   A stable sheet and other churn (a title, recycled rows elsewhere) keep the short form. The
+   comparison runs only for a read that differs and only when a sheet is in it, so a read that
+   does not change pays nothing for it (about 8-27 ms otherwise; review of 56dc0c8). A UI that
+   never settles still refuses, after about 5.5 s at most while a sheet keeps changing.
+f. **Qt dialogs could not be captured or clicked** (Anaconda 0/4: a08d4ef6, c377a2d0, d2b53cf2).
+   From the transcripts: Escape in the background did close the sign-in dialog in two episodes
+   (the result said no visible change: Qt reports little), and the tasks then ran out of steps;
+   `macos_screenshot {windowId: 50}` of the dialog answered `wrong_window`, and a combo box's
+   pop-up list was missing from captures. The window list held only layer-0 windows; Qt puts
+   app-modal dialogs at the modal-panel level and pop-ups at the pop-up-menu level, as AppKit
+   puts alerts run modally. Windows at those two levels now count as the app's when
+   Accessibility lists them as windows (so menus, tooltips and overlays do not): they can be
+   captured, observed and clicked inside. `blocked_by_modal` names the dialog's window for
+   `macos_screenshot`, and in a Qt app says to look there after Escape. Not automated with Qt:
+   the blockers suite checks an AppKit alert run modally (same level), in foreground mode only,
+   since a modal session can activate the fixture.
+g. **The Dock could not be driven** (1dac89be, 5a6b33d6: remove apps from the Dock). Its
+   observation was empty (observe walks windows; the Dock has none), a coordinate click over it
+   said a window "moved, resized or opened", and its screenshot `window_not_found`. An app with
+   no Accessibility windows is now observed through its own children, menu bar left out, so Dock
+   items are elements (`AXDockItem` with AXPress and AXShowMenu); a coordinate refusal over UI
+   of the observed app with no window says so and points at its elements, and its screenshot
+   says it is system UI and names the display capture. The read-only `macos_dock` tool is
+   unchanged; actions on Dock elements go through the ordinary action tools and checks. Pressing a
+   Dock item (a left click or AXPress) opens or brings an app to the front, so it needs the user's
+   foreground policy like `macos_activate_app` (`foreground_blocked_by_policy` under `never`).
+   When allowed, the item's running app is let through by the focus guard and recorded for the
+   `when_idle` restore, as an explicit activation is. Its menu (right-click, AXShowMenu) takes no
+   focus and is not gated (review of 56dc0c8).
+h. **Sliders took text** (2c70d1c2, eac769c0: System Settings' Output volume, `setValue(168,
+   "0.5")` → -25200). `set_value` on an `AXSlider` takes a number (checked against its range):
+   set as a number when AXValue is settable, else stepped with AXIncrement/AXDecrement (200
+   steps at most, keeping the closer of the last two values after crossing), and reports
+   `slider {route: value|increment, requested, value, steps}` with the value read back.
+   native-actions.md, "Sliders".
+i. **Smaller ones.** A captureId with points outside the image (57d79cb5, 7bcb0652) now gives the
+   image size, pixels per point, the window's screen frame and, for a point inside the window,
+   the pixel it names. The unknown tool names `macos_key` and `macos_key_placeholder` (6372fce1,
+   bf14258a) stay the SDK's "Tool … not found": `McpServer` answers before any handler of ours,
+   and replacing its `tools/call` handler or patching its private tool table to add a hint would
+   break on SDK updates. The skill now says to do each named step in the app, to read back what a
+   script created, and that `isFrontmost: false` means the app is not in front (item 74).
 
 ## Behavior
 
@@ -449,10 +550,12 @@ A successful `macos_click`, `macos_type_text`, `macos_press_key`, `macos_scroll`
 - `requiresObservation` is gone and `message` is shorter, so a result without new elements is
   10 bytes smaller than before, ID included.
 
-No successor: errors, actions whose settle was interrupted, batch steps (`macos_batch` keeps its
-own `finalCapture` rule), `cua` actions (`successor: false`; each observes first), the CLI (one
-command per connection) and actions while a workflow recording runs (its steps need the
-observation they were decided on).
+No successor: errors, actions whose settle was interrupted, a late press while the app is still
+busy (12d), batch steps (`macos_batch` keeps its own `finalCapture` rule), `cua` actions
+(`successor: false`; each observes first), the CLI (one command per connection) and actions while
+a workflow recording runs (its steps need the observation they were decided on). A refusal that
+sent nothing keeps its observation (12a); every spent or replaced ID's refusal names why and what
+replaced it (12b, native/Retirement.swift).
 
 A result whose effect is `no_visible_change` or `unknown` (click, key, scroll, secondary
 action, typing) may end its `message` with hints (native/PhaseTimings.swift `noEffectHint`,
@@ -619,6 +722,13 @@ are run centrally by the orchestrating session; the checks added for each item:
 | 11ae | `bun e2e/batch.ts` | the target widened in place after the observation: a batch click on it presses it once |
 | 11af | `bun e2e/coherence.ts` | for the fixture, an https URL is refused as not opening web pages, `ftp:` as a URL, an `x-apple.systempreferences:` link as one for System Settings (no Settings window is opened here) |
 | 11ag | `bun e2e/ax-actions.ts`, `bun e2e/structured-actions.ts` | "Twin Command" and its Option alternate: the path runs the primary. The -1743 mapping needs a target that refuses after the check passes; it is not reproduced here |
+| 12a, 12h | `bun e2e/batch.ts` | "a refusal that sent nothing keeps its observation": `press_key cmd+ctrl+shift+9` (`shortcut_requires_foreground`) and `set_value "loud"` on the step slider (`invalid_input`, "takes a number … Nothing was sent") leave the observation usable: `set_value "0.5"` with it steps the fixture's not-settable slider from 0.75 to exactly 0.5 (`route: increment`); `set_value "60"` sets the NSSlider (`route: value`, read back 60) |
+| 12b, 12i | `bun e2e/batch.ts` | "stale IDs name what replaced them": a captureId sent after a click returned the next observation names it ("replaced by a newer observation" and the ID); an unknown ID says "not known to this session"; screen points passed with a captureId name the pixel they are and "pixels per point", and the same capture then clicks Increment. In the 9-step batch, the replaced mid-batch capture has no `observationId`, and reusing the batch's authorizing ID names "earlier macos_batch" and the batch's ID |
+| 12c | `bun e2e/agent-desk.ts guard` (foreground mode) | `macos_activate_app` of the activator fixture answers `status: "frontmost"`, `isFrontmost: true`, an `activation.method`, and the fixture is in front; it is not reverted |
+| 12d | `bun e2e/batch.ts` | "a press that opens a dialog and answers late": "Dialog press" keeps its press running while a dialog is up; `macos_click` answers ok with "-25204 … unconfirmed", a next observation and the dialog's "Dismiss dialog" line, whose ID dismisses it; a batch [Dialog press, Increment] answers `status: "unconfirmed"` (not an error), step 0 dispatched, step 1 not executed, the final capture lists the dialog and dismisses it, and the count is unchanged. 11j's Slow press still answers without an ID |
+| 12e | `bun e2e/coherence.ts` | a sheet that keeps filling in, without notifications, until the fixture has counted the paired read's first before-and-after reads of it, then stops: `macos_observe {includeScreenshot}` returns one image with `captureAttempts` ≥ 2 |
+| 12f | `bun e2e/blockers.ts` (foreground mode) | the modally run alert's window is in the observation's `windows` |
+| 12g | `bun e2e/system-ui.ts` | `macos_observe {app: "com.apple.dock"}` lists Finder's `AXDockItem` with AXPress and AXShowMenu; a coordinate click at its center is refused (`outside_app_window`, no window to click, or the app under an auto-hidden Dock); under the `never` policy, a click on the Finder item is `foreground_blocked_by_policy` naming the Dock item; `macos_screenshot` of the Dock says it is system UI. Nothing is pressed |
 | 11r | `bun e2e/permissions.ts` | `macos_permissions.automationPrompt` is `never` unset and `allow` after `defaults write <test worker ID> AutomationPrompt allow` (removed again; no script runs, nothing prompts) |
 
 ### Not verified here
@@ -636,6 +746,12 @@ are run centrally by the orchestrating session; the checks added for each item:
 - `runScript` starting a stopped app and the System Events lookup (11ah), and -1743 from a send
   (11ag): this Mac's Scripts helper is not set up for runs (structured-actions suite), and no app
   here refuses an event after the check passes.
+- Activation (12c) in the host gate: it takes the user's focus, so `agent-desk.ts guard` checks it
+  only in foreground mode; the guests (round 4) show it on System Information, Notes and Preview.
+- Qt's dialog levels (12f) come from Qt's Cocoa platform code and the transcripts (window 50 not
+  in the list); no Qt app runs here. Anaconda in round 4 shows whether its dialog is captured.
+- The Dock's actions (12g): pressing or opening a Dock item's menu changes the user's Dock or
+  opens apps, so only reading is automated.
 - The `-25200` tolerance was derived from the MacArena transcripts (Preview, TextEdit, Safari,
   Notes, Xcode, Finder); the fixture never fails reads that way, so only the MacArena rerun
   shows it.

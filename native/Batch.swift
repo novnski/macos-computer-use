@@ -53,16 +53,21 @@ extension Worker {
             guard declared <= 120000 else { try fail("invalid_batch", "The steps declare \(Int(declared)) ms of waiting, expectations and holds; the limit is 120000. Nothing was sent.") }
             let finalCapture = try parseFinalCapture(input["finalCapture"])
             guard steps.filter({ $0.type == "capture" }).count + (finalCapture == nil ? 0 : 1) <= 5 else { try fail("invalid_batch", "At most 5 captures per batch, including finalCapture. Nothing was sent.") }
-            // One observation authorizes one batch: consumed now, whatever happens next.
+            // One observation authorizes one batch: consumed now, whatever happens next. A throw
+            // from here on still leaves its reuse explained.
             snapshots.removeValue(forKey: authority.id)
+            var authorityRetired = false
+            defer { if !authorityRetired { retire(authority.id, .batch(failure: "error")) } }
             defer { actingSnapshot = nil }
             var records: [[String: Any]] = []
             var stop: (index: Int, failure: Failure)?
+            /// A step the app answered late (-25204): dispatched but unconfirmed; later steps do not run.
+            var unconfirmed: Int?
             var lastMutation = -1
             var lastCapture: (index: Int, observationId: String)?
             for step in steps {
                 var record: [String: Any] = ["index": step.index, "type": step.type]
-                guard stop == nil else { record["status"] = "not_executed"; records.append(record); continue }
+                guard stop == nil, unconfirmed == nil else { record["status"] = "not_executed"; records.append(record); continue }
                 progress.report(["done": records.count, "total": steps.count, "kind": step.type])
                 let stepStarted = Date()
                 actingSnapshot = authority
@@ -100,6 +105,10 @@ extension Worker {
                         record["status"] = "dispatched"
                         record["effect"] = result["effect"] ?? NSNull()
                         if let expectation = result["expectation"] { record["expectation"] = expectation }
+                        // Script Editor's Run button (8887a199): the press ran a dialog, so AXPress
+                        // answered -25204 after it acted. Reported, not failed; later steps wait for
+                        // a fresh look (docs/features/tool-loop.md, section 12d).
+                        if result["lateAction"] != nil { unconfirmed = step.index }
                         var extra = result
                         for key in ["effect", "expectation", "expectationSkipped", "message", "requiresObservation", "status", "operation"] { extra.removeValue(forKey: key) }
                         if !extra.isEmpty { record["result"] = extra }
@@ -132,13 +141,16 @@ extension Worker {
             }
             actingSnapshot = nil
             progress.report(["done": records.count, "total": steps.count])
-            var result: [String: Any] = ["status": stop == nil ? "completed" : "stopped", "app": appJSON(app),
+            var result: [String: Any] = ["status": stop != nil ? "stopped" : unconfirmed != nil ? "unconfirmed" : "completed", "app": appJSON(app),
                 "stepsTotal": steps.count, "stepsCompleted": records.filter { ["dispatched", "waited", "captured"].contains($0["status"] as? String ?? "") }.count]
             if let stop = stop {
                 result["stoppedAt"] = stop.index
                 var error: [String: Any] = ["code": stop.failure.code, "message": stop.failure.message]
                 if let details = stop.failure.details, JSONSerialization.isValidJSONObject(details) { error["details"] = details }
                 result["error"] = error
+                result["notExecuted"] = records.filter { $0["status"] as? String == "not_executed" }.map { $0["index"]! }
+            } else if let index = unconfirmed {
+                result["stoppedAt"] = index
                 result["notExecuted"] = records.filter { $0["status"] as? String == "not_executed" }.map { $0["index"]! }
             }
             if let options = finalCapture {
@@ -160,15 +172,28 @@ extension Worker {
             // Only a capture after the last action still authorizes one following action.
             let valid = lastCapture.flatMap { capture in capture.index > lastMutation && snapshots[capture.observationId] != nil ? capture.observationId : nil }
             for offset in records.indices where records[offset]["type"] as? String == "capture" && records[offset]["status"] as? String == "captured" {
-                records[offset]["observationValid"] = (records[offset]["capture"] as? [String: Any])?["observationId"] as? String == valid && valid != nil
+                guard var capture = records[offset]["capture"] as? [String: Any], let id = capture["observationId"] as? String else { continue }
+                records[offset]["observationValid"] = id == valid
+                guard id != valid else { continue }
+                // A replaced capture's ID is left out of the result, so only the batch's observationId
+                // is there to use (881123b1 clicked with a capture step's ID); reusing it says why.
+                capture.removeValue(forKey: "observationId")
+                records[offset]["capture"] = capture
+                retire(id, .batchCapture, successor: valid)
             }
+            retire(authority.id, .batch(failure: stop?.failure.code), successor: valid)
+            authorityRetired = true
             result["steps"] = records
             result["observationId"] = valid ?? NSNull()
             result["requiresObservation"] = valid == nil
             result["elapsedMs"] = Int(Date().timeIntervalSince(started) * 1000)
-            result["message"] = stop == nil
-                ? "Every step ran. Effects are observed changes, not proof of intent\(valid == nil ? "; observe before the next action." : "; the final capture's observation authorizes one action.")"
-                : "Stopped at step \(stop!.index) (\(stop!.failure.code)); later steps were not executed. Observe before deciding what to do and never replay automatically."
+            if let stop = stop {
+                result["message"] = "Stopped at step \(stop.index) (\(stop.failure.code)); later steps were not executed. Observe before deciding what to do and never replay automatically."
+            } else if let index = unconfirmed {
+                result["message"] = "Step \(index) got no answer in time (-25204: the app was busy, often with a dialog the press opened), so it is dispatched but unconfirmed; its effect is what changed since. Later steps were not executed\(valid == nil ? ". Observe before deciding what to do; never replay it blindly." : ". The final capture's observation is a fresh read after it and authorizes one action; never replay it blindly.")"
+            } else {
+                result["message"] = "Every step ran. Effects are observed changes, not proof of intent\(valid == nil ? "; observe before the next action." : "; the final capture's observation authorizes one action.")"
+            }
             return result
         }
     }

@@ -81,6 +81,9 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     var animation: Timer?
     var animationFrame = 0
     var secondaryWindow: NSWindow?
+    var sheet: NSWindow?
+    var sheetFill: Timer?
+    var sheetList: CountedStack?
     /// Files LaunchServices asked this app to open (macos_start_app open).
     var opened: [String] = []
     let statePath = CommandLine.arguments.dropFirst().first
@@ -223,6 +226,33 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
                         other.contentView?.addSubview(label); secondaryWindow = other; other.orderFront(nil)
                     }
                 case "closesecond": secondaryWindow?.close(); secondaryWindow = nil
+                case "sheet":
+                    // A sheet that keeps filling in until "stopfill", as an open panel populates
+                    // (round 3, Notes' Attach File…, 3a7c8361; docs/features/tool-loop.md, 12e). Its
+                    // rows change without notifications; sheetReads counts Accessibility reads of
+                    // them, so the suite stops the fill on reads, not on a clock.
+                    guard sheet == nil else { break }
+                    let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 240), styleMask: [.titled], backing: .buffered, defer: false)
+                    let list = CountedStack()
+                    list.orientation = .vertical
+                    list.alignment = .leading
+                    panel.contentView = list
+                    sheet = panel
+                    sheetList = list
+                    window.beginSheet(panel)
+                    var added = 0
+                    sheetFill = Timer.scheduledTimer(withTimeInterval: 0.03, repeats: true) { [weak self] timer in
+                        guard let self = self, self.sheet != nil else { timer.invalidate(); return }
+                        added += 1
+                        // Rows replace each other, so the sheet keeps its size while its tree changes.
+                        if list.arrangedSubviews.count >= 6, let first = list.arrangedSubviews.first { list.removeArrangedSubview(first); first.removeFromSuperview() }
+                        list.addArrangedSubview(NSTextField(labelWithString: "Loading item \(added)"))
+                    }
+                case "stopfill": sheetFill?.invalidate(); sheetFill = nil
+                case "closesheet":
+                    sheetFill?.invalidate(); sheetFill = nil
+                    if let panel = sheet { window.endSheet(panel) }
+                    sheet = nil; sheetList = nil
                 default: break
                 }
             }
@@ -231,13 +261,22 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
         rich.textStorage?.enumerateAttribute(.font, in: NSRange(location: 0, length: rich.textStorage?.length ?? 0)) { value, _, _ in
             if let font = value as? NSFont, font.fontDescriptor.symbolicTraits.contains(.bold) { bold = true }
         }
-        let state: [String: Any] = ["pid": Int(getpid()), "clicks": clicks, "text": field.stringValue, "slider": slider.doubleValue, "stepper": stepper.doubleValue, "scrollY": scroll.contentView.bounds.origin.y, "scrollX": scroll.contentView.bounds.origin.x, "documentHeight":scroll.documentView?.frame.height ?? 0, "documentWidth": scroll.documentView?.frame.width ?? 0,"frontmost": NSApp.isActive, "events": receivedEvents, "attemptedBeeps": fixtureBeepCount() + unhandledKeyDowns, "secureLength": secure.stringValue.count, "richText": rich.string, "richHasBold": bold, "animating": animation != nil, "animationFrame": animationFrame, "secondaryWindow": secondaryWindow != nil, "opened": opened]
+        let state: [String: Any] = ["pid": Int(getpid()), "clicks": clicks, "text": field.stringValue, "slider": slider.doubleValue, "stepper": stepper.doubleValue, "scrollY": scroll.contentView.bounds.origin.y, "scrollX": scroll.contentView.bounds.origin.x, "documentHeight":scroll.documentView?.frame.height ?? 0, "documentWidth": scroll.documentView?.frame.width ?? 0,"frontmost": NSApp.isActive, "events": receivedEvents, "attemptedBeeps": fixtureBeepCount() + unhandledKeyDowns, "secureLength": secure.stringValue.count, "richText": rich.string, "richHasBold": bold, "animating": animation != nil, "animationFrame": animationFrame, "secondaryWindow": secondaryWindow != nil, "opened": opened, "sheet": sheet != nil, "sheetFilling": sheetFill != nil, "sheetReads": sheetList?.reads ?? 0]
         var recordedState = state
         recordedState["pasteMode"] = rich.pasteMode; recordedState["pasteCalls"] = rich.pasteCalls
         if let bytes = try? JSONSerialization.data(withJSONObject: recordedState, options: [.sortedKeys]), let text = String(data: bytes, encoding: .utf8), text != previous {
             try? bytes.write(to: URL(fileURLWithPath: statePath), options: .atomic)
             previous = text
         }
+    }
+}
+
+/// A stack whose Accessibility children reads are counted (the coherence suite's sheet).
+final class CountedStack: NSStackView {
+    var reads = 0
+    override func accessibilityChildren() -> [Any]? {
+        reads += 1
+        return super.accessibilityChildren()
     }
 }
 

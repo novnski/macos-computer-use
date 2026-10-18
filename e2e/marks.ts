@@ -1553,7 +1553,9 @@ try {
       launched.push(cover);
       await placed(coverStatePath, "cover");
       assertBehindUser("cover shown", [cover.pid, ready.pid]);
-      await Bun.sleep(2500);
+      // Chromium reports the covered window as hidden once it notices; wait for the page's own
+      // visibilityState, 4 s at most (some systems never report it).
+      await until(readElectron, (value) => value.visibility === "hidden", 4000);
       const occluded: Record<string, unknown> = {
         visibility: (await readElectron()).visibility,
       };

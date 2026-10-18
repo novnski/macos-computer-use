@@ -34,18 +34,22 @@ final class UIChanges {
         }
     }
     var registrationCount: Int { registrations.count }
-    /// Waits until no notification arrived for `quiet` seconds, `atMost` seconds in all.
-    func waitForQuiet(_ quiet: TimeInterval, atMost limit: TimeInterval) {
-        let end = Date().addingTimeInterval(limit)
+    /// Waits until no notification arrived for `quiet` seconds, `atMost` seconds in all, and at
+    /// least `atLeast` seconds (apps post no notification for some changes).
+    func waitForQuiet(_ quiet: TimeInterval, atMost limit: TimeInterval, atLeast minimum: TimeInterval = 0) {
+        let start = Date()
+        let end = start.addingTimeInterval(limit)
         var last = generation
-        var since = Date()
+        var since = start
         // Requests run on the main thread, where notifications are delivered: spin, never sleep.
         while Date() < end {
             RunLoop.current.run(until: Date().addingTimeInterval(0.05))
             if generation != last { last = generation; since = Date() }
-            else if Date().timeIntervalSince(since) >= quiet { return }
+            else if Date().timeIntervalSince(since) >= quiet, Date().timeIntervalSince(start) >= minimum { return }
         }
     }
+    /// A window was created during the read: something is opening.
+    var windowsChanging: Bool { events.contains { $0.name == kAXWindowCreatedNotification } }
     /// A clean count for another attempt: what notified before it does not belong to it.
     func reset() {
         generation = 0
@@ -115,6 +119,35 @@ final class UIChanges {
 }
 
 extension Worker {
+    /// A window opened or closed between the reads, or a sheet's own elements differ between them
+    /// (a sheet or open panel still opening or filling in). A stable sheet, or a change elsewhere
+    /// (a title, a list beside the sheet), does not count.
+    static func windowsChanging(_ before: [String: Any], _ after: [String: Any]) -> Bool {
+        let ids = { (state: [String: Any]) in Set((state["windows"] as? [[String: Any]] ?? []).compactMap { $0["windowId"] as? Int }) }
+        return ids(before) != ids(after) || sheetChanging(before, after)
+    }
+    static func sheetChanging(_ before: [String: Any], _ after: [String: Any]) -> Bool {
+        let hasSheet = { (state: [String: Any]) in (state["elements"] as? [[String: Any]] ?? []).contains { ($0["role"] as? String) == kAXSheetRole } }
+        guard hasSheet(before) || hasSheet(after) else { return false }
+        func rows(_ state: [String: Any]) -> [String: [String: Any]] {
+            Dictionary((state["elements"] as? [[String: Any]] ?? []).compactMap { row in (row["elementId"] as? String).map { ($0, row) } }) { first, _ in first }
+        }
+        let earlier = rows(before), later = rows(after)
+        func underSheet(_ id: String, _ table: [String: [String: Any]]) -> Bool {
+            var current: String? = id
+            for _ in 0..<40 {
+                guard let key = current, let row = table[key] else { return false }
+                if row["role"] as? String == kAXSheetRole { return true }
+                current = row["parent"] as? String
+            }
+            return false
+        }
+        func data(_ row: [String: Any]?) -> Data? { row.flatMap { try? JSONSerialization.data(withJSONObject: $0, options: [.sortedKeys]) } }
+        for id in Set(earlier.keys).union(later.keys) where data(earlier[id]) != data(later[id]) {
+            if underSheet(id, later) || underSheet(id, earlier) { return true }
+        }
+        return false
+    }
     /// Which parts of two reads differ, by key and role only (no titles, values or other app
     /// content), so an observation_changed failure says what moved.
     static func stateDifference(_ before: [String: Any], _ after: [String: Any]) -> [String: Any] {
@@ -200,6 +233,7 @@ extension Worker {
             var before: [String: Any], after: [String: Any], captured: CapturedFrame, beforeBytes: Data, afterBytes: Data
             repeat {
                 attempts += 1
+                let attemptStarted = Date()
                 before = try observe(args, changes: changes, deadline: deadline, captureIndicator: false)
                 captured = try captures.capture(selected, timeout: deadline.timeIntervalSinceNow)
                 after = try observe(args, changes: changes, deadline: deadline, captureIndicator: false)
@@ -228,11 +262,24 @@ extension Worker {
                 // A UI still settling (a pane loading after a click, a panel rebuilding itself;
                 // round 2, System Settings 385645e8, Automator 2c38b942; docs/features/tool-loop.md,
                 // section 11ad): wait until accessibility is quiet, then read again, three attempts
-                // at most within the budget. Input from anyone else never retries.
+                // at most, whenever one more attempt fits the budget. Input from anyone else never
+                // retries. A sheet, panel or window still opening or filling in (an open panel
+                // listing files; round 3, Notes 3a7c8361; section 12e) takes longer, and its rows can
+                // change without a notification (the fixture's sheet): up to 8 attempts, each after a
+                // quiet of at least 0.5 s, started within 5 s of the read. A retry starts only while 1.5
+                // times the last attempt still fits after its wait, so a slow tree ends as
+                // observation_changed, not as a read cut by the budget.
                 let strictNow = changes.generation == 0 && beforeBytes == afterBytes
                 let volatileNow = !strictNow && changes.onlyVolatileValues && (try? layout(before)) == (try? layout(after)) && (try? layout(after)) != nil
-                if !strictNow, !volatileNow, token == inputRead.token, attempts < 3, deadline.timeIntervalSinceNow > 2.5 {
-                    changes.waitForQuiet(0.25, atMost: 1)
+                let attemptTime = Date().timeIntervalSince(attemptStarted)
+                // Only a read that differs pays for the window and sheet comparison (review of 56dc0c8).
+                let differs = !strictNow && !volatileNow
+                let opening = differs && Date().timeIntervalSince(started) < 5 && (changes.windowsChanging || Worker.windowsChanging(before, after))
+                let quiet = opening ? 0.4 : 0.25
+                let wait = opening ? 0.5 : quiet
+                let room = deadline.timeIntervalSinceNow - 1.5 * attemptTime - 0.3
+                if differs, token == inputRead.token, attempts < (opening ? 8 : 3), room >= wait {
+                    changes.waitForQuiet(quiet, atMost: min(opening ? 3 : 1, room), atLeast: opening ? 0.5 : 0)
                     changes.reset()
                     continue
                 }

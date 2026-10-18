@@ -43,6 +43,8 @@ type Result = {
   ms: number;
   /** Whether the result carried structuredContent; macos_batch answers in content only. */
   structured: boolean;
+  /** The text items, joined (macos_screenshot's metadata is its text item). */
+  text?: string;
 };
 type CaseRecord = {
   name: string;
@@ -162,6 +164,7 @@ async function call(
       })),
     ms: Date.now() - started,
     structured: structured !== undefined,
+    text,
   };
 }
 const ok = (result: Result, label: string) =>
@@ -182,6 +185,8 @@ type FixtureState = {
   canvasDots: number;
   panelOpen: boolean;
   targetPresent: boolean;
+  stepSlider: number;
+  dialogOpen: boolean;
   events: { name: string; at: number; [key: string]: unknown }[];
 };
 const readState = async (): Promise<FixtureState> =>
@@ -252,6 +257,27 @@ const center = (item: Json) => ({
   x: item.bounds.x + item.bounds.width / 2,
   y: item.bounds.y + item.bounds.height / 2,
 });
+/** A window screenshot's metadata (its text item; the image carries no structured content). */
+async function windowShot() {
+  // Small enough that the window's screen points lie beyond the image's pixels.
+  const shot = await call("macos_screenshot", {
+    app: app(),
+    maxLongEdge: 400,
+  });
+  ok(shot, "screenshot");
+  return JSON.parse((shot.text ?? "").split("\n")[0]) as {
+    captureId: string;
+    pixelWidth: number;
+    pixelHeight: number;
+    bounds: { x: number; y: number; width: number; height: number };
+  };
+}
+/** The wait step a cancellation case interrupts: long enough to cancel inside it, short enough
+ * that proving the next step never ran costs little. */
+const cancelWaitMs = 1500;
+/** Past the wait's end, the time an uncancelled next step would need to show: the first step's
+ * light effect check and the click itself (batch steps take no settle, docs/features/batch.md). */
+const nextStepMs = 1000;
 const countLabel = (observation: Json) =>
   observation.elements.find(
     (item: Json) =>
@@ -534,18 +560,22 @@ try {
       assert.equal(after.name, "Ada Lovelace");
       assert.ok(after.slider > 50, `slider moved to ${after.slider}`);
       assert.equal(events(after, "noop", before).length, 1);
-      // The authorizing and the mid-batch observations are consumed; the final one authorizes one action.
-      for (const id of [observation.observationId, mid.capture.observationId]) {
-        const reused = await call("macos_click", {
-          observationId: id,
-          elementId: increment.elementId,
-        });
-        assert.equal(
-          reused.error?.code,
-          "stale_observation",
-          JSON.stringify(reused),
-        );
-      }
+      // The authorizing observation is consumed, and its refusal names the batch's ID; the
+      // replaced mid-batch capture leaves out its ID (881123b1 clicked with one; section 12b).
+      assert.equal(mid.capture.observationId, undefined);
+      const reused = await call("macos_click", {
+        observationId: observation.observationId,
+        elementId: increment.elementId,
+      });
+      assert.equal(
+        reused.error?.code,
+        "stale_observation",
+        JSON.stringify(reused),
+      );
+      assert.match(
+        reused.error?.message ?? "",
+        new RegExp(`earlier macos_batch.*${data.observationId}`),
+      );
       const next = await call("macos_click", {
         observationId: data.observationId,
         elementId: increment.elementId,
@@ -1057,9 +1087,16 @@ try {
       Math.abs(Number(item.y) - Number(down?.y) + (point.y - path[0].y)) <=
         tolerance;
     assert.ok(near(up, path[2]), JSON.stringify({ down, up }));
+    // The drag passed through the middle point. Samples are 8 pt apart, and AppKit may coalesce
+    // one of them, the vertex included (seen in a foreground run in a VM: every fourth sample
+    // missing), so a sample within one step of the vertex counts.
+    const throughMiddle = (item: Json) =>
+      Math.abs(Number(item.x) - Number(down?.x) - (path[1].x - path[0].x)) <=
+        12 &&
+      Math.abs(Number(item.y) - Number(down?.y) + (path[1].y - path[0].y)) <= 4;
     assert.ok(
       delivered.some(
-        (item) => item.name === "canvas_drag" && near(item, path[1]),
+        (item) => item.name === "canvas_drag" && throughMiddle(item),
       ),
       JSON.stringify(delivered),
     );
@@ -1279,6 +1316,240 @@ try {
       15000,
     );
     return { result: slow.data };
+  });
+
+  // A press the app answers late because it opened a dialog (Script Editor's Run, 8887a199): the
+  // single tool returns a fresh observation listing the dialog; a batch reports the step as
+  // unconfirmed and stops, with its final capture (docs/features/tool-loop.md, section 12d).
+  await run("a press that opens a dialog and answers late", async () => {
+    await reset();
+    const startedAt = Date.now();
+    let observation = await observe();
+    const pressed = await call("macos_click", {
+      observationId: observation.observationId,
+      elementId: element(observation, "AXButton", "Dialog press").elementId,
+    });
+    ok(pressed, "late press");
+    assert.match(String(pressed.data.message), /-25204/);
+    assert.match(String(pressed.data.message), /unconfirmed/);
+    const lines = (pressed.data.elements ?? []) as string[];
+    const dismissLine = lines.find((line) =>
+      line.includes('AXButton "Dismiss dialog"'),
+    );
+    assert.ok(
+      typeof pressed.data.observationId === "string" && dismissLine,
+      JSON.stringify(pressed.data),
+    );
+    const dismissed = await call("macos_click", {
+      observationId: String(pressed.data.observationId),
+      elementId: dismissLine.match(/\[([^\]]+)\]/)?.[1],
+    });
+    ok(dismissed, "dismiss the dialog with the returned observation");
+    await eventually(
+      readState,
+      (value) =>
+        !value.dialogOpen &&
+        events(value, "dialog_press_returned", startedAt).length === 1,
+      "dialog dismissed",
+    );
+    await reset();
+    const batchStarted = Date.now();
+    const start = await readState();
+    observation = await observe();
+    const batch = await call("macos_batch", {
+      app: app(),
+      observationId: observation.observationId,
+      steps: [
+        {
+          type: "click",
+          elementId: element(observation, "AXButton", "Dialog press").elementId,
+        },
+        {
+          type: "click",
+          elementId: element(observation, "AXButton", "Increment").elementId,
+        },
+      ],
+      finalCapture: true,
+    });
+    ok(batch, "a batch with a late press is not an error");
+    assert.equal(batch.data.status, "unconfirmed", JSON.stringify(batch.data));
+    assert.equal(batch.data.steps[0].status, "dispatched");
+    assert.equal(batch.data.steps[1].status, "not_executed");
+    assert.equal(
+      batch.data.observationId,
+      batch.data.finalCapture.observationId,
+    );
+    const dialogButton = (batch.data.finalCapture.elements as Json[]).find(
+      (item) => item.role === "AXButton" && item.title === "Dismiss dialog",
+    );
+    assert.ok(dialogButton, "the final capture shows the dialog");
+    ok(
+      await call("macos_click", {
+        observationId: batch.data.observationId,
+        elementId: dialogButton.elementId,
+      }),
+      "dismiss with the final capture's observation",
+    );
+    const after = await eventually(
+      readState,
+      (value) =>
+        !value.dialogOpen &&
+        events(value, "dialog_press_returned", batchStarted).length === 1,
+      "dialog dismissed after the batch",
+    );
+    assert.equal(
+      after.count,
+      start.count,
+      "the step after the late press did not run",
+    );
+    return { single: pressed.data.message, batch: batch.data.message };
+  });
+
+  // Refusals that sent nothing leave their observation valid (round 3, 92ee67c9 and 2c38b942;
+  // section 12a); a slider takes a number and steps when its value is not settable (12h).
+  await run("a refusal that sent nothing keeps its observation", async () => {
+    await reset();
+    const start = await readState();
+    const observation = await observe();
+    const shortcut = await call("macos_press_key", {
+      observationId: observation.observationId,
+      key: "cmd+ctrl+shift+9",
+    });
+    assert.equal(
+      shortcut.error?.code,
+      "shortcut_requires_foreground",
+      JSON.stringify(shortcut.error),
+    );
+    const volume = element(observation, "AXSlider", "Output volume");
+    const word = await call("macos_set_value", {
+      observationId: observation.observationId,
+      elementId: volume.elementId,
+      text: "loud",
+    });
+    assert.equal(word.error?.code, "invalid_input", JSON.stringify(word.error));
+    assert.match(word.error?.message ?? "", /takes a number.*Nothing was sent/);
+    const stepped = await call("macos_set_value", {
+      observationId: observation.observationId,
+      elementId: volume.elementId,
+      text: "0.5",
+    });
+    ok(stepped, "the same observation sets the slider after two refusals");
+    assert.equal(stepped.data.slider.route, "increment");
+    assert.equal(stepped.data.slider.value, 0.5);
+    const afterStep = await eventually(
+      readState,
+      (value) => value.stepSlider === 0.5,
+      "the step slider reached 0.5",
+    );
+    const fresh = await observe();
+    const settable = await call("macos_set_value", {
+      observationId: fresh.observationId,
+      elementId: element(fresh, "AXSlider").elementId,
+      text: "60",
+    });
+    ok(settable, "set a settable slider by number");
+    assert.equal(settable.data.slider.route, "value");
+    assert.equal(settable.data.slider.value, 60);
+    await eventually(
+      readState,
+      (value) => value.slider === 60,
+      "the slider reached 60",
+    );
+    assert.equal(afterStep.count, start.count);
+    return { stepped: stepped.data.slider, settable: settable.data.slider };
+  });
+
+  // A stale ID's refusal names what replaced it (305d182d: a captureId sent after another action
+  // returned the next observation; section 12b), and a captureId refusal converts points (12c).
+  await run("stale IDs name what replaced them", async () => {
+    await reset();
+    const start = await readState();
+    const observation = await observe();
+    const increment = element(observation, "AXButton", "Increment");
+    const capture = await windowShot();
+    const clicked = await call("macos_click", {
+      observationId: observation.observationId,
+      elementId: increment.elementId,
+    });
+    ok(clicked, "click with the observation");
+    const replaced = await call("macos_click", {
+      observationId: capture.captureId,
+      x: 5,
+      y: 5,
+    });
+    assert.equal(
+      replaced.error?.code,
+      "stale_observation",
+      JSON.stringify(replaced.error),
+    );
+    assert.match(
+      replaced.error?.message ?? "",
+      new RegExp(
+        `replaced by a newer observation.*${clicked.data.observationId}`,
+      ),
+    );
+    const unknown = await call("macos_click", {
+      observationId: "00000000-0000-4000-8000-000000000000",
+      elementId: increment.elementId,
+    });
+    assert.match(unknown.error?.message ?? "", /not known to this session/);
+    // Points passed with a captureId: the refusal names the pixel they are in the image, and the
+    // capture still authorizes the click.
+    const image = await windowShot();
+    const scale = image.pixelWidth / image.bounds.width;
+    const point = center(increment);
+    // A screen point inside the window that is outside the image as a pixel: a window corner,
+    // whichever lies beyond the image's size (the window's screen origin varies with the layout).
+    const { x: bx, y: by, width: bw, height: bh } = image.bounds;
+    const outside = [
+      { x: bx + bw - 2, y: by + bh - 2 },
+      { x: bx + 2, y: by + bh - 2 },
+      { x: bx + bw - 2, y: by + 2 },
+      { x: bx + 2, y: by + 2 },
+    ].find(
+      (p) =>
+        p.x < 0 || p.y < 0 || p.x > image.pixelWidth || p.y > image.pixelHeight,
+    ) ?? { x: image.pixelWidth + 50, y: 10 };
+    const refused = await call("macos_click", {
+      observationId: image.captureId,
+      x: outside.x,
+      y: outside.y,
+    });
+    assert.equal(
+      refused.error?.code,
+      "outside_app_window",
+      JSON.stringify(refused.error ?? refused.data),
+    );
+    assert.match(refused.error?.message ?? "", /pixels per point/);
+    if (
+      outside.x >= bx &&
+      outside.x <= bx + bw &&
+      outside.y >= by &&
+      outside.y <= by + bh
+    ) {
+      const pixel = `pixel (${Math.round(((outside.x - bx) * image.pixelWidth) / bw)}, ${Math.round(((outside.y - by) * image.pixelHeight) / bh)})`;
+      assert.ok(
+        (refused.error?.message ?? "").includes(pixel),
+        `${pixel} not in ${refused.error?.message}`,
+      );
+    }
+    ok(
+      await call("macos_click", {
+        observationId: image.captureId,
+        x: Math.round((point.x - image.bounds.x) * scale),
+        y: Math.round((point.y - image.bounds.y) * scale),
+      }),
+      "the refused capture still authorizes a click",
+    );
+    await eventually(
+      readState,
+      (value) => value.count === start.count + 2,
+      "two increments",
+    );
+    return {
+      replaced: replaced.error?.message,
+      refused: refused.error?.message,
+    };
   });
 
   await run("expectations: met, unmet and timeout", async () => {
@@ -1583,7 +1854,7 @@ try {
         observationId: observation.observationId,
         steps: [
           { type: "click", elementId: increment.elementId },
-          { type: "wait", ms: 4000 },
+          { type: "wait", ms: cancelWaitMs },
           { type: "click", elementId: increment.elementId },
         ],
       },
@@ -1594,13 +1865,16 @@ try {
       (value) => value.count === start.count + 1,
       "first step ran",
     );
+    const firstAt = Date.now();
     await Bun.sleep(300);
     const cancelledAt = Date.now();
     controller.abort();
     const result = await pending;
     assert.equal(result.ok, false);
-    // Past the wait's end: the third step never ran.
-    await Bun.sleep(4500);
+    // Past the wait's end (a quiet period: only time shows a step that never ran).
+    await Bun.sleep(
+      Math.max(0, firstAt + cancelWaitMs + nextStepMs - Date.now()),
+    );
     const after = await readState();
     assert.equal(
       after.count,
@@ -1748,7 +2022,7 @@ try {
           observationId,
           steps: [
             { type: "click", elementId: increment.elementId },
-            { type: "wait", ms: 4000 },
+            { type: "wait", ms: cancelWaitMs },
             { type: "click", elementId: increment.elementId },
           ],
         },
@@ -1759,10 +2033,14 @@ try {
         (value) => value.count === start.count + 1,
         "first step ran through the gateway",
       );
+      const firstAt = Date.now();
       await Bun.sleep(300);
       controller.abort();
       await pending;
-      await Bun.sleep(4500);
+      // Past the wait's end (a quiet period: only time shows a step that never ran).
+      await Bun.sleep(
+        Math.max(0, firstAt + cancelWaitMs + nextStepMs - Date.now()),
+      );
       assert.equal(
         (await readState()).count,
         start.count + 1,

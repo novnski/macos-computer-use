@@ -76,6 +76,16 @@ that background clicks preserve stacking on the user's display.
     prompt, no key identity retained.
 14. **Lifecycle.** "Stop using <app>" and app exit remove that target. Stop and Pause
     clear the guard. The guard ignores the worker's own windows.
+15. **An explicit activation must stick** (round 3: System Information, Notes and Preview were not
+    in front after `macos_activate_app`; docs/features/tool-loop.md, section 12c). Once an
+    activation is confirmed (the app stayed in front), that session's chosen app is allowed for
+    10 minutes, not 3 seconds: its own activations (a launch finishing late, a window it opens) are
+    recorded as `target_activated` by the agent and not reverted. The allowance ends when any
+    other app comes to the front (with or without input: a keyboard switch or a slow Dock launch
+    counts), when the session ends, when the agent activates another app, or when the guard
+    stops. An unconfirmed activation grants only the usual 3 seconds (review of 56dc0c8). Pending `target_self_activated` events about that app from before the activation
+    (a revert of its launch-time self-activation) are dropped from the activation's result, which
+    otherwise read as the activation having failed (4fb31f99).
 
 The causal window starts with the action and ends `agentCausalSeconds` after the
 request that dispatched it returned. `macos_feedback` shows `inFlight` and

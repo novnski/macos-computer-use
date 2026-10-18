@@ -898,6 +898,7 @@ try {
     }
     // auto uses the asset writer on every macOS version.
     for (const engine of ["auto", "asset_writer"]) {
+      const requestedAt = Date.now();
       const started = await record({
         action: "start",
         app: String(pids.target),
@@ -918,7 +919,6 @@ try {
         started.ok && recording?.state === "recording",
         started.error ?? recording,
       );
-      await Bun.sleep(2500);
       const status = await record({ action: "status" });
       const live = (status.data.recordings as Recording[] | undefined)?.find(
         (row) => row.recordingId === recording?.recordingId,
@@ -928,11 +928,15 @@ try {
         live?.state === "recording",
         live,
       );
-      await Bun.sleep(2500);
+      // Recording time is what the file must show (15 fps: about 45 frames).
+      await Bun.sleep(3000);
       const stopped = await record({
         action: "stop",
         recordingId: recording?.recordingId,
       });
+      // At most the wall time from the start request to the stop answer: slow calls in a VM made a
+      // fixed upper bound fail (8.6 s in gate-a5787ea's first lease-video run).
+      const wallSeconds = (Date.now() - requestedAt) / 1000;
       // macOS 27 adds an untitled "Siri Waveform Orb" dialog window to AppKit apps some time after
       // launch; it must not count as an app window, or calls without windowId fail.
       const windowsAfterStop = (
@@ -947,7 +951,7 @@ try {
       const media = verifyFile(
         engine,
         stopped.data.recording as Recording | undefined,
-        [4.5, 6.5],
+        [2.5, wallSeconds + 0.5],
       );
       check(
         `${engine}: frames show the window changing`,

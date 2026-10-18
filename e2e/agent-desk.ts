@@ -180,8 +180,28 @@ const same = (a?: Rect, b?: Rect, tolerance = 1) =>
   Math.abs(a.y - b.y) <= tolerance &&
   Math.abs(a.width - b.width) <= tolerance &&
   Math.abs(a.height - b.height) <= tolerance;
-/** Windows present in both snapshots whose bounds changed (cursor sprites excluded). */
+/**
+ * Windows present in both snapshots whose bounds changed (cursor sprites excluded), except a
+ * window that kept its origin and changed width and height by under 2 %: the VM's own Terminal
+ * snaps its width to whole columns (about 1 %) when the display list changes, which failed this
+ * check once in gate-a5787ea. Those are returned by `resizedInPlace` and noted.
+ */
 function moved(before: Probe, after: Probe, excludePids: Set<number>) {
+  return changed(before, after, excludePids).filter((w) => !nudged(w));
+}
+function resizedInPlace(before: Probe, after: Probe, excludePids: Set<number>) {
+  return changed(before, after, excludePids).filter(nudged);
+}
+function nudged(w: { before: Rect; after: Rect }) {
+  const under = (a: number, b: number) => Math.abs(b - a) < 0.02 * a;
+  return (
+    w.before.x === w.after.x &&
+    w.before.y === w.after.y &&
+    under(w.before.width, w.after.width) &&
+    under(w.before.height, w.after.height)
+  );
+}
+function changed(before: Probe, after: Probe, excludePids: Set<number>) {
   const later = new Map(after.windows.map((w) => [w.id, w]));
   return before.windows
     .filter(
@@ -355,6 +375,7 @@ async function guardMode() {
     on.targets,
   );
   const pressed = await pressButton(fixtures.windows.id, "Count");
+  const pressedAt = Date.now();
   const afterPress = await guardStatus();
   const counted = await eventually(
     () => fixtureState(fixtures.windows.id),
@@ -372,12 +393,17 @@ async function guardMode() {
     "background observation and AX action kept the user's app in front",
     frontmostApp().pid === userFront.pid,
   );
-  await sleep(3500);
-  const closed = await guardStatus();
+  // The guard's own status says when the window closed (it reads no app, so it opens none).
+  const closing = await eventually(
+    guardStatus,
+    (status) => causal(status, fixtures.windows.id) === false,
+    6000,
+  );
+  const closedAfterMs = Date.now() - pressedAt;
   check(
     "the causal window closes 3 seconds after the action",
-    causal(closed, fixtures.windows.id) === false,
-    closed.targets,
+    closing.ok && closedAfterMs >= 2500 && closedAfterMs <= 4000,
+    { closedAfterMs, targets: closing.value.targets },
   );
   collect(await desk("status"));
   check(
@@ -439,8 +465,12 @@ async function guardMode() {
       );
     }
     // No agent action for longer than the causal window: like a keyboard-only or launcher
-    // switch by the user, the activation must stay.
-    await sleep(3500);
+    // switch by the user, the activation must stay. The guard's status says when it closed.
+    await eventually(
+      guardStatus,
+      (status) => causal(status, fixtures.activator.id) === false,
+      6000,
+    );
     const before = (await fixtureState(fixtures.activator.id))?.activations
       .length;
     await command(fixtures.activator.id, "activate 0");
@@ -478,7 +508,24 @@ async function guardMode() {
     }
     if (userFront.bundleId)
       await call("macos_activate_app", { app: userFront.bundleId });
-    await call("macos_activate_app", { app: fixtures.activator.id });
+    const explicit = await call("macos_activate_app", {
+      app: fixtures.activator.id,
+    });
+    // The result confirms the app is in front once it stayed there (round 3 answered
+    // "dispatched" with isFrontmost false; docs/features/tool-loop.md, section 12c).
+    const activatedApp = explicit.data.app as
+      | { isFrontmost?: boolean; pid?: number }
+      | undefined;
+    check(
+      "macos_activate_app confirms the app is in front",
+      explicit.ok &&
+        explicit.data.status === "frontmost" &&
+        activatedApp?.isFrontmost === true &&
+        frontmostApp().pid === aPid &&
+        typeof (explicit.data.activation as { method?: string } | undefined)
+          ?.method === "string",
+      { result: explicit.data, now: frontmostApp() },
+    );
     const front = await eventually(frontmostApp, (f) => f.pid === aPid, 3000);
     await sleep(1200);
     check(
@@ -486,6 +533,7 @@ async function guardMode() {
       front.ok && frontmostApp().pid === aPid,
       { now: frontmostApp() },
     );
+
     if (userFront.bundleId)
       await call("macos_activate_app", { app: userFront.bundleId });
   }
@@ -601,6 +649,13 @@ try {
       placement,
     );
     const attachMoves = moved(baseline, attached, fixturePids);
+    const attachResized = resizedInPlace(baseline, attached, fixturePids);
+    if (attachResized.length)
+      note(
+        "windows resized in place by under 2 % when the desk attached",
+        "warn",
+        attachResized,
+      );
     check(
       "no user window moved when the desk attached",
       attachMoves.filter((w) => w.layer === 0).length === 0,
@@ -1035,7 +1090,15 @@ try {
     );
     // Apps re-lay out overlays asynchronously after a display change; let them settle.
     await sleep(1500);
-    const cycleMoves = moved(baseline, probe(), fixturePids);
+    const cycleProbe = probe();
+    const cycleMoves = moved(baseline, cycleProbe, fixturePids);
+    const cycleResized = resizedInPlace(baseline, cycleProbe, fixturePids);
+    if (cycleResized.length)
+      note(
+        "windows resized in place by under 2 % over the full cycle",
+        "warn",
+        cycleResized,
+      );
     check(
       "no user window (layer 0) moved over the full cycle",
       cycleMoves.filter((w) => w.layer === 0).length === 0,

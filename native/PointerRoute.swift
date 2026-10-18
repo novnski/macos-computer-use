@@ -116,7 +116,7 @@ extension Worker {
             // An explicit request is refused before any input. The automatic choice uses the public
             // function, which delivered every Chromium action on the verification Mac, and says so.
             guard plan.requestedRoute == "auto" else {
-                try fail("skylight_unavailable", "SLEventPostToPid is unavailable on this macOS release, so the \(plan.route.rawValue) route cannot be used; nothing was sent. Use an Accessibility action or pass pointerRoute \"pid\".")
+                try refuse("skylight_unavailable", "SLEventPostToPid is unavailable on this macOS release, so the \(plan.route.rawValue) route cannot be used; nothing was sent. Use an Accessibility action or pass pointerRoute \"pid\".")
             }
             plan.route = .pid
             plan.fallback = "skylight_unavailable"
