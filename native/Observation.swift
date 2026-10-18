@@ -34,16 +34,18 @@ final class UIChanges {
         }
     }
     var registrationCount: Int { registrations.count }
-    /// Waits until no notification arrived for `quiet` seconds, `atMost` seconds in all.
-    func waitForQuiet(_ quiet: TimeInterval, atMost limit: TimeInterval) {
-        let end = Date().addingTimeInterval(limit)
+    /// Waits until no notification arrived for `quiet` seconds, `atMost` seconds in all, and at
+    /// least `atLeast` seconds (apps post no notification for some changes).
+    func waitForQuiet(_ quiet: TimeInterval, atMost limit: TimeInterval, atLeast minimum: TimeInterval = 0) {
+        let start = Date()
+        let end = start.addingTimeInterval(limit)
         var last = generation
-        var since = Date()
+        var since = start
         // Requests run on the main thread, where notifications are delivered: spin, never sleep.
         while Date() < end {
             RunLoop.current.run(until: Date().addingTimeInterval(0.05))
             if generation != last { last = generation; since = Date() }
-            else if Date().timeIntervalSince(since) >= quiet { return }
+            else if Date().timeIntervalSince(since) >= quiet, Date().timeIntervalSince(start) >= minimum { return }
         }
     }
     /// A window, sheet or layout change notified: something is opening, closing or filling in.
@@ -119,11 +121,12 @@ final class UIChanges {
 }
 
 extension Worker {
-    /// The window list differs, or a sheet or dialog is in either read (it may still be opening
-    /// or filling in).
+    /// A window opened or closed between the reads, or a sheet is in either read (it may still be
+    /// opening or filling in). A title that changes alone does not count.
     static func windowsChanging(_ before: [String: Any], _ after: [String: Any]) -> Bool {
         let sheets = { (state: [String: Any]) in (state["elements"] as? [[String: Any]] ?? []).contains { ($0["role"] as? String) == kAXSheetRole } }
-        return stateDifference(before, after)["windows"] != nil || sheets(before) || sheets(after)
+        let ids = { (state: [String: Any]) in Set((state["windows"] as? [[String: Any]] ?? []).compactMap { $0["windowId"] as? Int }) }
+        return ids(before) != ids(after) || sheets(before) || sheets(after)
     }
     /// Which parts of two reads differ, by key and role only (no titles, values or other app
     /// content), so an observation_changed failure says what moved.
@@ -241,15 +244,17 @@ extension Worker {
                 // section 11ad): wait until accessibility is quiet, then read again, three attempts
                 // at most, whenever one more attempt fits the budget. Input from anyone else never
                 // retries. A sheet, panel or window opening or filling in (an open panel listing
-                // files; round 3, Notes 3a7c8361; section 12e) takes longer: a longer quiet, up to 3 s.
+                // files; round 3, Notes 3a7c8361; section 12e) takes longer, and its rows can change
+                // without a notification (the fixture's sheet): up to 8 attempts, each after a
+                // longer quiet of at least 0.5 s, while one more attempt fits the budget.
                 let strictNow = changes.generation == 0 && beforeBytes == afterBytes
                 let volatileNow = !strictNow && changes.onlyVolatileValues && (try? layout(before)) == (try? layout(after)) && (try? layout(after)) != nil
                 let attemptTime = Date().timeIntervalSince(attemptStarted)
                 let opening = changes.windowsChanging || Worker.windowsChanging(before, after)
                 let quiet = opening ? 0.4 : 0.25
                 let room = deadline.timeIntervalSinceNow - attemptTime - 0.3
-                if !strictNow, !volatileNow, token == inputRead.token, attempts < 3, room > quiet {
-                    changes.waitForQuiet(quiet, atMost: min(opening ? 3 : 1, room))
+                if !strictNow, !volatileNow, token == inputRead.token, attempts < (opening ? 8 : 3), room > (opening ? 0.5 : quiet) {
+                    changes.waitForQuiet(quiet, atMost: min(opening ? 3 : 1, room), atLeast: opening ? 0.5 : 0)
                     changes.reset()
                     continue
                 }

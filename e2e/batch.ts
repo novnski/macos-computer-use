@@ -43,6 +43,8 @@ type Result = {
   ms: number;
   /** Whether the result carried structuredContent; macos_batch answers in content only. */
   structured: boolean;
+  /** The text items, joined (macos_screenshot's metadata is its text item). */
+  text?: string;
 };
 type CaseRecord = {
   name: string;
@@ -162,6 +164,7 @@ async function call(
       })),
     ms: Date.now() - started,
     structured: structured !== undefined,
+    text,
   };
 }
 const ok = (result: Result, label: string) =>
@@ -254,6 +257,21 @@ const center = (item: Json) => ({
   x: item.bounds.x + item.bounds.width / 2,
   y: item.bounds.y + item.bounds.height / 2,
 });
+/** A window screenshot's metadata (its text item; the image carries no structured content). */
+async function windowShot() {
+  // Small enough that the window's screen points lie beyond the image's pixels.
+  const shot = await call("macos_screenshot", {
+    app: app(),
+    maxLongEdge: 400,
+  });
+  ok(shot, "screenshot");
+  return JSON.parse((shot.text ?? "").split("\n")[0]) as {
+    captureId: string;
+    pixelWidth: number;
+    pixelHeight: number;
+    bounds: { x: number; y: number; width: number; height: number };
+  };
+}
 const countLabel = (observation: Json) =>
   observation.elements.find(
     (item: Json) =>
@@ -1435,12 +1453,7 @@ try {
     const start = await readState();
     const observation = await observe();
     const increment = element(observation, "AXButton", "Increment");
-    const shot = await call("macos_screenshot", {
-      app: app(),
-      maxLongEdge: 400,
-    });
-    ok(shot, "screenshot");
-    const capture = shot.data;
+    const capture = await windowShot();
     const clicked = await call("macos_click", {
       observationId: observation.observationId,
       elementId: increment.elementId,
@@ -1451,7 +1464,11 @@ try {
       x: 5,
       y: 5,
     });
-    assert.equal(replaced.error?.code, "stale_observation");
+    assert.equal(
+      replaced.error?.code,
+      "stale_observation",
+      JSON.stringify(replaced.error),
+    );
     assert.match(
       replaced.error?.message ?? "",
       new RegExp(
@@ -1465,30 +1482,44 @@ try {
     assert.match(unknown.error?.message ?? "", /not known to this session/);
     // Points passed with a captureId: the refusal names the pixel they are in the image, and the
     // capture still authorizes the click.
-    const again = await call("macos_screenshot", {
-      app: app(),
-      maxLongEdge: 400,
-    });
-    ok(again, "second screenshot");
-    const image = again.data;
+    const image = await windowShot();
     const scale = image.pixelWidth / image.bounds.width;
     const point = center(increment);
-    const outside = {
-      x: image.bounds.x + image.bounds.width - 2,
-      y: image.bounds.y + image.bounds.height / 2,
-    };
+    // A screen point inside the window that is outside the image as a pixel: a window corner,
+    // whichever lies beyond the image's size (the window's screen origin varies with the layout).
+    const { x: bx, y: by, width: bw, height: bh } = image.bounds;
+    const outside = [
+      { x: bx + bw - 2, y: by + bh - 2 },
+      { x: bx + 2, y: by + bh - 2 },
+      { x: bx + bw - 2, y: by + 2 },
+      { x: bx + 2, y: by + 2 },
+    ].find(
+      (p) =>
+        p.x < 0 || p.y < 0 || p.x > image.pixelWidth || p.y > image.pixelHeight,
+    ) ?? { x: image.pixelWidth + 50, y: 10 };
     const refused = await call("macos_click", {
       observationId: image.captureId,
       x: outside.x,
       y: outside.y,
     });
-    assert.equal(refused.error?.code, "outside_app_window");
-    const pixel = `pixel (${Math.round((outside.x - image.bounds.x) * scale)}, ${Math.round((outside.y - image.bounds.y) * scale)})`;
-    assert.ok(
-      (refused.error?.message ?? "").includes(pixel) &&
-        (refused.error?.message ?? "").includes("pixels per point"),
-      refused.error?.message,
+    assert.equal(
+      refused.error?.code,
+      "outside_app_window",
+      JSON.stringify(refused.error ?? refused.data),
     );
+    assert.match(refused.error?.message ?? "", /pixels per point/);
+    if (
+      outside.x >= bx &&
+      outside.x <= bx + bw &&
+      outside.y >= by &&
+      outside.y <= by + bh
+    ) {
+      const pixel = `pixel (${Math.round(((outside.x - bx) * image.pixelWidth) / bw)}, ${Math.round(((outside.y - by) * image.pixelHeight) / bh)})`;
+      assert.ok(
+        (refused.error?.message ?? "").includes(pixel),
+        `${pixel} not in ${refused.error?.message}`,
+      );
+    }
     ok(
       await call("macos_click", {
         observationId: image.captureId,

@@ -473,9 +473,13 @@ d. **A press the app answered late was a failure in a batch and gave no next obs
    element's center for a coordinate click.
 e. **A capture racing a sheet or panel failed** (3a7c8361: Notes Edit > Attach File…, then
    `getScreenshot()` answered `observation_changed`; an open panel lists files for seconds). A
-   paired read now retries whenever another attempt fits the 8 s budget (it needed 2.5 s left),
-   and when a window, sheet or layout notified, or a sheet is in either read, it waits for 0.4 s
-   of quiet, up to 3 s, instead of 0.25 s up to 1 s. A UI that never settles still refuses.
+   paired read now retries whenever another attempt fits the 8 s budget (it needed 2.5 s left).
+   When a window opened or closed, a window, sheet or layout notified, or a sheet is in either
+   read, it makes up to 8 attempts, each after 0.4 s of quiet (up to 3 s) and at least 0.5 s,
+   instead of 3 attempts after 0.25 s of quiet (up to 1 s): a sheet's rows can change without
+   any notification (found by the coherence suite's sheet), so quiet alone is not proof. A title
+   that keeps changing alone keeps the short form. A UI that never settles still refuses, after
+   up to about 7.5 s when a sheet is open.
 f. **Qt dialogs could not be captured or clicked** (Anaconda 0/4: a08d4ef6, c377a2d0, d2b53cf2).
    From the transcripts: Escape in the background did close the sign-in dialog in two episodes
    (the result said no visible change: Qt reports little), and the tasks then ran out of steps;

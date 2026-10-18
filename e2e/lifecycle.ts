@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
@@ -41,14 +42,20 @@ try {
       ),
     ),
   );
-  const launched = Bun.spawn(
-    [
-      "open",
-      "-n",
-      resolve(homedir(), "Applications/macOS Computer Use Worker.app"),
-    ],
-    { stdout: "ignore", stderr: "pipe" },
+  // The suite starts the installed worker (bun run install:local); say so when it is missing
+  // instead of failing on open's exit status.
+  const installed = resolve(
+    homedir(),
+    "Applications/macOS Computer Use Worker.app",
   );
+  assert.ok(
+    existsSync(installed),
+    `${installed} is missing: this suite needs the installed worker (bun run install:local)`,
+  );
+  const launched = Bun.spawn(["open", "-n", installed], {
+    stdout: "ignore",
+    stderr: "pipe",
+  });
   const results = await Promise.all(
     clients.map((client) =>
       client.callTool({ name: "macos_permissions", arguments: {} }),
