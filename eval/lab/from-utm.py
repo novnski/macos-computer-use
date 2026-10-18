@@ -25,7 +25,8 @@ json.dump({
     "display": {"width": display["WidthPixels"], "height": display["HeightPixels"]},
     "hardwareModel": base64.b64encode(platform["HardwareModel"]).decode(),
     "ecid": base64.b64encode(platform["MachineIdentifier"]).decode(),
-    # gvproxy's static DHCP lease: every VM has its own gvproxy, so the guest is always 192.168.127.2.
-    "macAddress": "5a:94:ef:e4:0c:ee",
+    # A MAC of its own (locally administered): tart-net.py gives this MAC gvproxy's static lease,
+    # so the guest is always 192.168.127.2 on its own network.
+    "macAddress": "5a:94:ef:" + ":".join(f"{b:02x}" for b in os.urandom(3)),
 }, open(f"{target}/config.json", "w"), indent=2)
 print(f"{name}: {target}")
