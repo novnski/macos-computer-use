@@ -40,9 +40,11 @@ are described in `docs/features/evaluation.md` ("Lab VMs").
 ### Places
 
 - Lab VMs (Tart, headless, on the SSD through `~/.tart`). Apple allows two macOS guests at once:
-  - `mcu-macos-27`: the test VM. Every E2E suite runs here through `scripts/vm-e2e.ts` (Tart's
-    guest agent, no guest network needed); its exchange folder is
-    `~/Library/Caches/mcu-vm/mcu-macos-27/out/<stamp>/` (one log per suite, `summary.json`).
+  - `mcu-macos-27` and `mcu-macos-27b`: the test VMs. Every E2E suite runs in them through
+    `scripts/vm-e2e.ts` (Tart's guest agent, no guest network needed); their exchange folders are
+    `~/Library/Caches/mcu-vm/<vm>/out/<stamp>/` (one log per suite, `summary.json`). The shared
+    E2E lock guards `mcu-macos-27`; `gate.sh` also uses `mcu-macos-27b` (its own lock) when a
+    guest slot is free, and `lab-round.sh` stops it when a lab needs the slot.
   - `mcu-macarena` (MacArena image, SSH 127.0.0.1:2201) and `mcu-osworld` (OSWorld image for
     the macOSWorld and OSWorld ports, SSH 127.0.0.1:2202): the benchmark labs. Each runs every task
     of a run one after another (`run --lab <name>`), as upstream does. `bun eval/runner.ts lab
@@ -52,8 +54,11 @@ are described in `docs/features/evaluation.md` ("Lab VMs").
     the user's VPN stays on: never ask the user to turn it off. UTM, `utmctl`, `round.sh` and
     `verify.sh` are retired.
 - Operator scripts: `~/Library/Application Support/macos-computer-use/eval/ops` (`ops/` below).
-  - `gate.sh <branch>`: the merge gate in the test VM: checks, then the suites the candidate
-    touches (fail fast), then every other suite; `gate.sh --baseline` records main's failures.
+  - `gate.sh <branch> [--since <gated sha>]`: the merge gate in the test VMs: checks, then the
+    suites the candidate touches (fail fast), then every other suite, split over both test VMs by
+    measured time. A failure is rerun, then run on main: flaky, shared or a regression.
+    `--since` gates a follow-up commit: only its touched suites, the core suites and the earlier
+    run's regressions.
   - `merge.sh <branch>`: merges a gated branch and pushes.
   - `lab-round.sh <name> [--smoke <ids file>] [--suites …] [--one-slot]`: a round in the labs.
   - `watch.sh <log> <count>`: exits on progress, an infrastructure result, an error or a stall.
@@ -146,7 +151,8 @@ To resume, read that section and continue from its next steps.
   - one line per item: what changed, which suite covers it, and that suite's pass line from the
     test VM;
   - anything left open.
-  Answer the reviewer's findings in the next commit.
+  Answer the reviewer's findings in the next commit. Never commit to a branch the orchestrator
+  is gating: start the next work on a new branch, and keep non-blocking notes for the next batch.
 
 ### Rules for every session
 
