@@ -180,7 +180,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
     let prefilled = NSTextField(string: "Keep this text")
     let secureField = NSSecureTextField(string: "hunter2")
     let canvas = Canvas(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
-    let probe = PointerProbe(frame: NSRect(x: 660, y: 470, width: 300, height: 80))
+    let probe = PointerProbe(frame: NSRect(x: 340, y: 190, width: 300, height: 80))
     var cover: NSWindow?
     var web: WKWebView!
     var webState: [String: Any] = [:]
