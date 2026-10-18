@@ -141,7 +141,7 @@ const perf = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>
 <script>function block(ms){const t=performance.now();while(performance.now()-t<ms){}}block(130);
 const shifted=new Promise(r=>setTimeout(()=>{document.getElementById('banner').style.height='220px';r()},500));
 const slow=fetch('/api/slow?token=secret-token-123').catch(()=>{});
-Promise.all([shifted,slow]).then(()=>{const p=document.createElement('p');p.textContent='Perf work done';document.body.append(p)});fetch('/api/missing').catch(()=>{});fetch('/api/error').catch(()=>{});fetch('http://127.0.0.1:9/unreachable').catch(()=>{});</script></body></html>`;
+Promise.all([shifted,slow]).then(()=>{const b=document.createElement('button');b.textContent='Perf work done';document.body.append(b)});fetch('/api/missing').catch(()=>{});fetch('/api/error').catch(()=>{});fetch('http://127.0.0.1:9/unreachable').catch(()=>{});</script></body></html>`;
 const recordPage = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Recording fixture</title><style>body{font:20px system-ui;margin:0;padding:24px;background:#fff}button{font:bold 20px system-ui;color:#fff;background:#3b82f6;border:0;padding:18px 32px;border-radius:10px;margin:8px}#box{position:absolute;left:60px;top:300px;width:140px;height:90px;background:#22c55e;border-radius:12px;color:#fff;display:flex;align-items:center;justify-content:center;user-select:none}input{font:20px system-ui;padding:10px;border:2px solid #93c5fd;border-radius:8px;margin:8px}</style></head><body>
 <button id="inc" onclick="document.querySelector('#count').textContent=++window.n">Increment</button><span id="count" style="color:#3b82f6">0</span><br>
 <input id="note" aria-label="Note" placeholder="Note"><input id="secret" type="password" aria-label="Secret">
@@ -899,7 +899,7 @@ try {
       for (const end = Date.now() + 10000; Date.now() < end; ) {
         const snapshot = await perfTab.snapshot({ emit: false, diff: false });
         busy = /^@(e\d+) button "Busy"$/m.exec(snapshot)?.[1];
-        if (busy && snapshot.includes("Perf work done")) break;
+        if (busy && /button "Perf work done"/.test(snapshot)) break;
         busy = undefined;
         await sleep(100);
       }
