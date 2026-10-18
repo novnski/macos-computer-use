@@ -225,7 +225,7 @@ export const baseRecordPath = (base: string) =>
  * AppleEvents to an app SSH may not script would raise a prompt) and clears loginwindow's
  * relaunch list, which a graceful shutdown with apps open fills even with "Reopen windows" off. */
 export const settleGuestScript = [
-  "ps -axo pid=,command= | awk '/ \\/(System\\/)?Applications\\/[^\\/]+\\.app\\/Contents\\/MacOS\\// {print $1}' | xargs kill 2>/dev/null",
+  "ps -axo pid=,command= | awk '/ \\/(System\\/)?Applications\\/([^\\/]+\\/)?[^\\/]+\\.app\\/Contents\\/MacOS\\// {print $1}' | xargs kill 2>/dev/null",
   "defaults -currentHost delete com.apple.loginwindow TALAppsToRelaunchAtLogin 2>/dev/null",
   "defaults -currentHost write com.apple.loginwindow TALLogoutSavesState -bool false",
   'rm -rf ~/Library/"Saved Application State"/*',
