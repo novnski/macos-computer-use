@@ -4,7 +4,7 @@ whose connections out are ordinary host sockets (through the VPN like any app), 
 SSH is forwarded to 127.0.0.1:<ssh port>.
 Usage: python3 -I tart-net.py <tart vm> <ssh port> [tart run args...]   (runs until the VM stops)
 State: ~/Library/Caches/mcu-vm/<vm>/ (sockets, gvproxy.log, tart.log)."""
-import os, signal, socket, subprocess, sys, time
+import json, os, signal, socket, subprocess, sys, time
 
 vm, ssh_port, extra = sys.argv[1], int(sys.argv[2]), sys.argv[3:]
 state = os.path.expanduser(f"~/Library/Caches/mcu-vm/{vm}")
@@ -13,9 +13,34 @@ gv_sock, vm_sock, api_sock = f"{state}/gv.sock", f"{state}/vm.sock", f"{state}/a
 for path in (gv_sock, vm_sock, api_sock):
     if os.path.exists(path):
         os.unlink(path)
+# Each VM has its own gvproxy and network, with a static lease for this VM's own MAC: two lab VMs
+# may not share a MAC (Tart then gives one a new address, which would miss a fixed lease).
+mac = json.load(open(os.path.expanduser(f"~/.tart/vms/{vm}/config.json")))["macAddress"]
+config = f"{state}/gvproxy.yaml"
+with open(config, "w") as out:
+    out.write(f"""log-level: info
+listen:
+  - unix://{api_sock}
+interfaces:
+  vfkit: unixgram://{gv_sock}
+stack:
+  mtu: 1500
+  subnet: 192.168.127.0/24
+  gatewayIP: 192.168.127.1
+  deviceIP: 192.168.127.2
+  hostIP: 192.168.127.254
+  gatewayMacAddress: 5a:94:ef:e4:0c:dd
+  forwards:
+    127.0.0.1:{ssh_port}: 192.168.127.2:22
+  nat:
+    192.168.127.254: 127.0.0.1
+  gatewayVirtualIPs:
+    - 192.168.127.254
+  dhcpStaticLeases:
+    192.168.127.2: {mac}
+""")
 gvproxy = subprocess.Popen(
-    [os.path.expanduser("~/.local/bin/gvproxy"), "-listen-vfkit", f"unixgram://{gv_sock}",
-     "-listen", f"unix://{api_sock}", "-ssh-port", str(ssh_port), "-mtu", "1500"],
+    [os.path.expanduser("~/.local/bin/gvproxy"), "-config", config],
     stdout=open(f"{state}/gvproxy.log", "w"), stderr=subprocess.STDOUT)
 for _ in range(100):
     if os.path.exists(gv_sock):

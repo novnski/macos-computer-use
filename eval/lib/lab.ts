@@ -52,7 +52,7 @@ export const labs: Record<string, Lab> = {
     chromiumPort: 29222,
   },
 };
-/** gvproxy's static DHCP lease for the MAC that eval/lab/from-utm.py gives every lab VM. */
+/** gvproxy's static DHCP lease for each lab VM's own MAC (eval/lab/tart-net.py). */
 const guestIp = "192.168.127.2";
 const stateDir = (lab: Lab) =>
   resolve(homedir(), "Library/Caches/mcu-vm", lab.vm);
