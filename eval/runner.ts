@@ -10,7 +10,7 @@
 //       [--max-usd-episode 1] [--effort medium] [--exclude-tools a,b] [--delay-scale 1] [--keep-clones]
 //       [--no-agent done|fail]   setup and grading only: every episode ends at once (no model, no spend)
 //   run --lab macarena|osworld: every episode in one long-lived lab VM (eval/lib/lab.ts) instead
-//       of a UTM clone per episode; bun eval/runner.ts lab up|down|sync|status [lab...] runs them.
+//       of a UTM clone per episode; bun eval/runner.ts lab up|down|sync|reset|status [lab...] runs them.
 //   bun eval/runner.ts setup-osworld               OSWorld port: MacArena clone and graders' venv (once)
 //   bun eval/runner.ts osworld-support             which OSWorld-port tasks run (host only, no VM)
 //   preflight, prepare-base and run take --vm-dir <folder> (or MCU_EVAL_VM_DIR): sources, bases and
@@ -40,6 +40,7 @@ import {
   LabProvider,
   labBuild,
   labDown,
+  labReset,
   labRunning,
   labSync,
   labs,
@@ -595,13 +596,15 @@ if (command === "keygen") {
     } else if (action === "sync") {
       await labUp(root, lab);
       await labSync(root, lab, await hostBuild(), log);
+    } else if (action === "reset") {
+      await labReset(root, lab, await hostBuild(), log);
     } else if (action === "status") {
       const running = labRunning(lab);
       const held = running ? await labBuild(lab) : {};
       log(
         `${lab.name}: ${lab.vm} ${running ? `running, build ${held.commit ?? "none"}` : "stopped"}`,
       );
-    } else throw new Error("lab takes up, down, sync or status");
+    } else throw new Error("lab takes up, down, sync, reset or status");
   }
 } else if (command === "setup-osworld") {
   await setupOsworld(root, (line) => console.log(line));
