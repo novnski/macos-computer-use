@@ -48,9 +48,29 @@ export type NativeCall = (
   method: string,
   args?: Record<string, unknown>,
 ) => Promise<Record<string, unknown>>;
+/**
+ * `kind` marks what a failed cell leaves out or sums up (src/repl-worker.ts): an app state's text,
+ * and an action that was sent. It never reaches the client.
+ */
 export type Output =
-  | { type: "text"; text: string }
+  | { type: "text"; text: string; kind?: "state" | "action" }
   | { type: "image"; data: string; mimeType: string };
+/**
+ * An element index: the [n] number of getAXState() output, which is the same number as a
+ * macos_observe or macos_find elementId in this session (js calls go through the session's own
+ * worker), as a number or a string of digits (smoke-2 95575366 passed "195").
+ */
+function elementIndex(value: unknown): number {
+  const index =
+    typeof value === "string" && /^\d+$/.test(value.trim())
+      ? Number(value)
+      : value;
+  if (!Number.isInteger(index))
+    throw new TypeError(
+      `Expected an element index: the [n] number from getAXState(), the same as a macos_observe or macos_find elementId (195 or "195"), or [x, y]; got ${JSON.stringify(value)}. Nothing was sent.`,
+    );
+  return index as number;
+}
 type Emit = (item: Output) => void;
 type Options = { emit?: boolean; disableDiffing?: boolean };
 /** Returned-image options (docs/features/perception-budget.md); the worker keeps full density. */
@@ -180,7 +200,7 @@ const aliases: Record<string, string> = {
 
 export const documentation = `Computer Use: persistent JavaScript with native macOS apps.
 Start with await cua.getState() or let app = await cua.getApp("App name or bundle ID").
-App methods: getAXState({emit?, disableDiffing?}), getScreenshot({emit?, windowId?, ...image}), getAXStateAndScreenshot({emit?, disableDiffing?, windowId?, ...image}), getPixel(x, y) ({r, g, b, a, hex} at screenshot pixel x, y), zoom([x,y,w,h], {emit?, ...image}), readText({emit?, windowId?, level?, languages?, languageCorrection?, minConfidence?, region?, includeWords?, structure?, maxLines?}), click(elementIndex | [x,y] | textId, {mouseButton?, clickCount?, key?, durationMs?}), drag([x,y], [x,y]), scroll(elementIndex | [x,y], direction, pages?), selectText(index,text,{prefix?,suffix?,selectionType?}), setValue(index,value) (a slider takes a number), performSecondaryAction(index,action), typeText(text), pressKey(key,{durationMs?}), paste(text,{format?:"text"|"md"|"html"}), getBlockers({emit?}) (sheets, alerts, modal windows and security/permission dialogs; actions on a blocked window throw blocked_by_modal, security UI throws security_dialog_protected and must be left to the user).
+App methods (an element index is the [n] number of getAXState(), the same as a macos_observe or macos_find elementId): getAXState({emit?, disableDiffing?}), getScreenshot({emit?, windowId?, ...image}), getAXStateAndScreenshot({emit?, disableDiffing?, windowId?, ...image}), getPixel(x, y) ({r, g, b, a, hex} at screenshot pixel x, y), zoom([x,y,w,h], {emit?, ...image}), readText({emit?, windowId?, level?, languages?, languageCorrection?, minConfidence?, region?, includeWords?, structure?, maxLines?}), click(elementIndex | [x,y] | textId, {mouseButton?, clickCount?, key?, durationMs?}), drag([x,y], [x,y]), scroll(elementIndex | [x,y], direction, pages?), selectText(index,text,{prefix?,suffix?,selectionType?}), setValue(index,value) (a slider takes a number), performSecondaryAction(index,action), typeText(text), pressKey(key,{durationMs?}), paste(text,{format?:"text"|"md"|"html"}), getBlockers({emit?}) (sheets, alerts, modal windows and security/permission dialogs; actions on a blocked window throw blocked_by_modal, security UI throws security_dialog_protected and must be left to the user).
 Precise scrolling without wheel events: scrollIntoView(index), scrollTo(index, {vertical?, horizontal?}) with 0-1 fractions, scrollPage(index, direction, pages?); each returns the positions before and after. Menus: getMenu({menu?, depth?}) lists commands with shortcuts and enabled state; invokeMenu("File > Export…") presses one in the background. Background apps report window commands (Copy, Paste, Undo) disabled; pressKey uses a matching enabled menu command.
 Observations emit automatically; pass {emit:false} to read without emitting. Use nodeRepl.write(value) for other output and nodeRepl.emitImage(bytes) for images. Variables persist until js_reset; top-level let, const and class may be declared again in later cells.
 Native screenshot reads validate the app state and exact window around a fresh capture. If the UI changes during the read, no paired image is returned; read again. A failed capture invalidates the previous image's coordinates; element and key actions still work.
@@ -275,7 +295,8 @@ export class NativeApp {
     else if (state.intervention?.requiresRequery)
       text += `\n[External input interrupted this app. Wait ${state.intervention.quietRemainingMs} ms and read its state again before acting.]`;
     this.previousLines = lines;
-    if (options.emit !== false) this.emit({ type: "text", text });
+    if (options.emit !== false)
+      this.emit({ type: "text", text, kind: "state" });
     return text;
   }
   private async capture(options: CaptureOptions) {
@@ -607,6 +628,9 @@ export class NativeApp {
     const element = this.textSpace?.elements?.get(id);
     if (element !== undefined && this.textSpace?.space === this.imageSpace)
       return { elementId: element };
+    // Digits that name no text or mark: an element index ("195", as macos_observe gives it).
+    if (/^\d+$/.test(id) && !this.textSpace?.points.has(id))
+      return this.target(id);
     return this.target(this.textPoint(id));
   }
   private async action(
@@ -729,6 +753,14 @@ export class NativeApp {
     } finally {
       this.inputSinceImage = true;
     }
+    // A cell that fails later names what it already sent (src/repl-worker.ts); a cell that
+    // succeeds drops this line.
+    const on = converted.elementId ?? converted.targetElementId;
+    this.emit({
+      type: "text",
+      kind: "action",
+      text: `${operation.replace(/_/g, " ")}${on === undefined ? "" : ` on [${on}]`}`,
+    });
     if (args.foreground === "lease" && result.lease) {
       this.lastLease = result.lease as LeaseReport;
       this.emit({
@@ -738,15 +770,13 @@ export class NativeApp {
     }
     return result;
   }
-  private target(value: number | Vec2): Record<string, unknown> {
+  private target(value: number | string | Vec2): Record<string, unknown> {
     if (Array.isArray(value)) {
       if (value.length !== 2 || !value.every(Number.isFinite))
         throw new TypeError("Expected [x,y] with finite coordinates");
       return { relativePoint: value };
     }
-    if (!Number.isInteger(value))
-      throw new TypeError("Expected an integer element index");
-    return { elementId: String(value) };
+    return { elementId: String(elementIndex(value)) };
   }
   private stateSignature(state: Observation): string {
     return JSON.stringify([state.app, state.elements, state.windows]);
@@ -1008,11 +1038,9 @@ export class NativeApp {
     index: number,
     args: Record<string, unknown>,
   ): Promise<Record<string, unknown>> {
-    if (!Number.isInteger(index))
-      throw new TypeError("Expected an integer element index");
     const result = await this.actionResult("scroll_to", {
       ...args,
-      targetElementId: String(index),
+      targetElementId: String(elementIndex(index)),
     });
     return result.scroll as Record<string, unknown>;
   }

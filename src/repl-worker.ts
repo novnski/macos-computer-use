@@ -323,6 +323,27 @@ process.on(
         const failed = Boolean(error) || (active?.backgroundErrors ?? 0) > 0;
         const guide = (item: Output) =>
           item.type === "text" && item.text === documentation;
+        // A failed cell leaves out the app states it emitted (an 11 KB tree before a one-line
+        // error, smoke-2 95575366) and names the actions it already sent, so they are not
+        // replayed; a successful cell drops those action lines.
+        const kind = (item: Output) =>
+          item.type === "text" ? item.kind : undefined;
+        const sent = output.filter((item) => kind(item) === "action");
+        const states = output.filter((item) => kind(item) === "state").length;
+        output = output.filter(
+          (item) =>
+            kind(item) !== "action" && (!failed || kind(item) !== "state"),
+        );
+        if (failed && states > 0)
+          output.unshift({
+            type: "text",
+            text: `[${states === 1 ? "The app state" : `${states} app states`} this cell read ${states === 1 ? "is" : "are"} left out of the failed result; read it again with app.getAXState() or macos_observe.]`,
+          });
+        if (failed && sent.length > 0)
+          output.push({
+            type: "text",
+            text: `Before the error this cell sent: ${sent.map((item) => (item as { text: string }).text).join("; ")}. They ran: observe before deciding what to do, and never replay them.`,
+          });
         if (failed && output.some(guide)) {
           output = output.filter((item) => !guide(item));
           output.push({ type: "text", text: withheldNote });
@@ -343,7 +364,9 @@ process.on(
           type: "result",
           id,
           isError: failed,
-          content: capText(output, guide),
+          content: capText(output, guide).map((item) =>
+            item.type === "text" ? { type: "text", text: item.text } : item,
+          ),
         });
       })();
     };

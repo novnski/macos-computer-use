@@ -63,7 +63,12 @@ c. **A failed cell returned the 11.8 KB API guide** (about 3,000 tokens) next to
    from a failed cell (replaced by one line saying how to get it) and delivered with the next
    successful cell that calls an entry point (`cua.getApp`, `cua.getState`), where it normally
    comes. Failure mode: attached to any later cell, it landed in front of that cell's own output
-   (the gateway suite parses a cell's JSON).
+   (the gateway suite parses a cell's JSON). The same goes for app states the failed cell read
+   (an 11 KB tree before a one-line error; smoke-2 95575366): one line says they were left out.
+   A failed cell also names the actions it sent before the error ("Before the error this cell
+   sent: set value on [195]"), so they are not replayed. Element indices are the [n] numbers of
+   the cell's state, the same as `macos_observe` elementIds, also as strings ("195"); anything
+   else is refused before anything is sent and says so.
 d. **A top-level `return` failed** (round 2, macOSWorld 505021cd: `return await cua.runScript(…)`
    answered "SyntaxError: Illegal return statement"). Node's REPL never allowed it, and b.'s
    rewrite made it the cell's first error. A `return` outside any function now ends the cell
