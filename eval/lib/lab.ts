@@ -128,13 +128,24 @@ export const labRunning = (lab: Lab) => {
   return launcher !== undefined && alive(launcher);
 };
 
-async function waitForSsh(lab: Lab, timeoutMs: number): Promise<void> {
+/**
+ * Waits for SSH and for the automatic login: SSH answers about two seconds before loginwindow
+ * hands the console to the user, and until then the console reads as locked.
+ */
+async function waitForLogin(lab: Lab, timeoutMs: number): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if ((await labSsh(lab, "true", 10000)).code === 0) return;
+    const login = await labSsh(
+      lab,
+      '[ "$(stat -f %Su /dev/console)" != root ] && pgrep -x Dock >/dev/null',
+      10000,
+    );
+    if (login.code === 0) return;
     await Bun.sleep(1000);
   }
-  throw new Error(`${lab.vm}: SSH on 127.0.0.1:${lab.sshPort} not ready`);
+  throw new Error(
+    `${lab.vm}: no login over SSH on 127.0.0.1:${lab.sshPort} after ${timeoutMs / 1000} s`,
+  );
 }
 
 /** Exposes a host port on 127.0.0.1 for a guest port through gvproxy's API. */
@@ -168,7 +179,7 @@ export async function labUp(root: string, lab: Lab): Promise<void> {
     );
     child.unref();
   }
-  await waitForSsh(lab, 180000);
+  await waitForLogin(lab, 180000);
   await expose(lab, lab.chromiumPort, 9222);
 }
 
