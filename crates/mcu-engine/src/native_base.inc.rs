@@ -24,7 +24,7 @@
     use core_foundation_sys::preferences::CFPreferencesCopyAppValue;
     use core_graphics::access::ScreenCaptureAccess;
     use core_graphics::{
-        event::{CGEvent, CGEventFlags, CGEventType},
+        event::{CGEvent, CGEventFlags, CGEventTapLocation, CGEventType},
         event_source::{CGEventSource, CGEventSourceStateID},
         geometry::{CGPoint, CGRect, CGSize},
         window::{
@@ -41,7 +41,7 @@
     use super::{
         AX_READ_TIMEOUT, ActionResult, ActivationPolicy, AppTarget, ApplicationSnapshot,
         CaptureOptions, ElementFrame, EngineError, EngineSnapshot, InsertTextOptions,
-        InterventionStatus,
+        InterventionStatus, KeyDelivery,
         OBSERVATION_BUDGET, Observation, ObserveOptions, ObservedAction, ObservedElement,
         Permissions, PlatformCapabilities, RunningApplication, ScreenCapture, SelectTextOptions,
         RequestControl, StoredObservation, TextRange, TextSelection, VALIDATION_BUDGET,

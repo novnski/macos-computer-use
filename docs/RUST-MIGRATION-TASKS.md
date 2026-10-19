@@ -22,14 +22,13 @@ SSD-backed Tart test VMs.
 
 ## Current resume point
 
-`RM-038C1` is `in_progress`: add an explicit `foreground: "lease"` route for guarded key input.
-The app-owned engine must authorize policy/operator state, capture the previous foreground, allow
-the target through the background self-activation guard, activate and verify it, dispatch the key,
-then restore the prior app on normal completion with bounded status evidence. No implicit or boolean
-foreground route is accepted.
+No task is partially implemented. `RM-038C1` is complete, all 21 Rust VM suites passed and the test
+VM is stopped. The next task is `RM-038C2`: recheck foreground policy, operator Pause/Stop,
+intervention, cancellation and target liveness throughout a lease; every abnormal exit must release
+held input, restore the prior app, retire dispatched authority and return unknown/no-replay wording.
 
-Latest completed checkpoint: `RM-038B`, full matrix
-`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T22-11-46-270Z/summary.json`.
+Latest completed checkpoint: `RM-038C1`, full matrix
+`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T22-24-55-877Z/summary.json`.
 
 ## Tasks
 
@@ -41,7 +40,6 @@ Latest completed checkpoint: `RM-038B`, full matrix
 | RM-025 | pending | RM-023, RM-035 | Replace proof capture with production capture parity: ScreenCaptureKit, first-capture confirmation, protected/privacy exclusions, multi-display scale/rotation and video/session paths. | Gate: capture/privacy, OCR, display and recording E2Es pass on Rust. |
 | RM-038 | pending | RM-038A, RM-038B, RM-038C | Port foreground policy, idle authorization, focus guard, activation rollback and foreground leases. | Gate: focus-guard and lease-video suites preserve the user's app/Space. |
 | RM-038C | pending | RM-038C1, RM-038C2, RM-038C3 | Add foreground leases, checkpoints, previous-app/key-window restore and Space-switch handling. | Gate: lease-video/focus suites restore the user's app and release held input on every exit. |
-| RM-038C1 | in_progress | RM-038A, RM-038B | Add explicitly authorized foreground key lease with target activation and previous-app restoration on normal completion. | Gate: native fixture receives session key while frontmost and the prior app is restored. |
 | RM-038C2 | pending | RM-038C1 | Recheck policy/operator/intervention/cancellation throughout leases; release held input and restore on every abnormal exit. | Gate: interrupted/cancelled held lease is non-replayable, key-up arrives, prior app returns. |
 | RM-038C3 | pending | RM-038C2 | Restore prior key window/Space and add bounded window-server fallback with loop protection. | Gate: full-screen/Space and stubborn-activation fixture evidence passes. |
 | RM-039 | pending | RM-024, RM-036 | Add settled successor reads, stable effects and observation refresh rules without making uncertain actions replayable. | Gate: native-actions effect/settle cases pass with bounded latency. |

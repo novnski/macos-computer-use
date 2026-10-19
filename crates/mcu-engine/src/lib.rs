@@ -243,6 +243,16 @@ pub struct PressKeyOptions {
     pub observation_id: String,
     pub key: String,
     pub duration_ms: u64,
+    #[serde(default)]
+    pub delivery: KeyDelivery,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyDelivery {
+    #[default]
+    Background,
+    ForegroundLease,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -423,10 +433,23 @@ pub struct ActionResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub intervention: Option<InterventionStatus>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub foreground_lease: Option<ForegroundLeaseResult>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub effect: Option<ActionEffect>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub post_read_error: Option<String>,
     pub elapsed_ms: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForegroundLeaseResult {
+    pub target_pid: i32,
+    pub previous_pid: Option<i32>,
+    pub activated: bool,
+    pub activation_method: String,
+    pub restored: bool,
+    pub restore_method: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -449,6 +472,7 @@ include!("store.inc.rs");
 include!("service_trait.inc.rs");
 include!("service.inc.rs");
 include!("service_observation.inc.rs");
+include!("service_keys.inc.rs");
 
 #[cfg(target_os = "macos")]
 mod intervention {

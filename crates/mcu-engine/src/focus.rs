@@ -46,6 +46,7 @@ pub struct FocusTargetStatus {
     pub bundle_id: Option<String>,
     pub in_flight: usize,
     pub causal_remaining_ms: u64,
+    pub allowed_remaining_ms: u64,
     pub sessions: Vec<String>,
 }
 
@@ -72,6 +73,7 @@ struct Target {
     previous: Option<PreviousApp>,
     in_flight: usize,
     causal_until: Instant,
+    allowed_until: Instant,
     front_seen: bool,
 }
 
@@ -126,6 +128,7 @@ impl FocusGuard {
             previous: previous.clone(),
             in_flight: 0,
             causal_until: Instant::now(),
+            allowed_until: Instant::now(),
             front_seen: app.active,
         });
         target.name.clone_from(&app.name);
@@ -150,6 +153,16 @@ impl FocusGuard {
         if let Some(target) = state.targets.get_mut(&pid) {
             target.in_flight = target.in_flight.saturating_sub(1);
             target.causal_until = Instant::now() + CAUSAL_WINDOW;
+        }
+    }
+
+    pub(crate) fn allow(&self, pid: i32, duration: Duration) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(target) = state.targets.get_mut(&pid) {
+            target.allowed_until = target.allowed_until.max(Instant::now() + duration);
         }
     }
 
@@ -184,6 +197,11 @@ impl FocusGuard {
                     in_flight: target.in_flight,
                     causal_remaining_ms: target
                         .causal_until
+                        .saturating_duration_since(now)
+                        .as_millis()
+                        .min(u128::from(u64::MAX)) as u64,
+                    allowed_remaining_ms: target
+                        .allowed_until
                         .saturating_duration_since(now)
                         .as_millis()
                         .min(u128::from(u64::MAX)) as u64,
@@ -265,6 +283,18 @@ impl FocusGuard {
                 return;
             }
             target.front_seen = true;
+            if now < target.allowed_until {
+                let event = FocusGuardEvent {
+                    kind: "target_activated".to_string(),
+                    target_pid: front_pid,
+                    previous_pid: target.previous.as_ref().map(|app| app.pid),
+                    restored: None,
+                    method: None,
+                    reason: Some("foreground_lease".to_string()),
+                };
+                push_event(&mut state, event);
+                return;
+            }
             let causal = target.in_flight > 0 || now < target.causal_until;
             let previous = target.previous.clone();
             if !causal || user_input_recent() {
@@ -293,7 +323,7 @@ impl FocusGuard {
         let Some((target_pid, previous)) = decision else {
             return;
         };
-        let (restored, method) = restore(previous.pid);
+        let (restored, method) = activate_pid(previous.pid);
         let mut state = self
             .state
             .lock()
@@ -330,7 +360,7 @@ fn user_input_recent() -> bool {
         })
 }
 
-fn restore(pid: i32) -> (bool, String) {
+pub(crate) fn activate_pid(pid: i32) -> (bool, String) {
     let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) else {
         return (false, "previous_app_unavailable".to_string());
     };
@@ -346,7 +376,7 @@ fn restore(pid: i32) -> (bool, String) {
     (frontmost_pid() == Some(pid), method)
 }
 
-fn frontmost_pid() -> Option<i32> {
+pub(crate) fn frontmost_pid() -> Option<i32> {
     let functions = FRONT_FUNCTIONS.get_or_init(|| {
         // SAFETY: names are static C strings; successful symbols have the Process Manager/window
         // server signatures used by AppKit-era callers.

@@ -339,6 +339,7 @@
             elements: None,
             truncated: None,
             intervention: None,
+            foreground_lease: None,
             effect: None,
             post_read_error: None,
             elapsed_ms: started.elapsed().as_secs_f64() * 1_000.0,

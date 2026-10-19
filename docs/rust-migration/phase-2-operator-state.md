@@ -98,3 +98,25 @@ Persistent foreground policy/idle authorization and foreground leases remain `RM
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T22-11-46-270Z/summary.json`.
 
 Foreground leases, checkpoints and restoration remain `RM-038C`.
+
+## Foreground key-lease checkpoint
+
+- `mcu_rust_press_key` accepts an explicit schema enum `foreground: "lease"`; omission remains the
+  established background route. No boolean or implicit activation is accepted;
+- before consumption the app rechecks operator state and foreground policy, captures the previous
+  front process, temporarily allows the background focus guard, activates/verifies the target, and
+  only then posts session-level CGEvents. The successor AX read occurs while the target remains
+  leased; normal completion restores the previous app before returning;
+- results include target/previous pid, activation method/status and restore method/status. Default
+  `never` refusal activates/sends nothing and leaves the observation reusable;
+- SSD VM `rust-foreground-lease`: PASS in 12 s. Default policy refused Escape without an event;
+  app-owned `always` then reused the same token, delivered exactly one Escape down/up while the
+  fixture reported active, and restored the original frontmost app with positive lease evidence.
+  Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T22-23-29-738Z/summary.json`;
+- the exact binary passed all 21 Rust VM suites. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T22-24-55-877Z/summary.json`. After the
+  required key service/tool source split, the final layout re-passed foundation and lease:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T22-33-30-176Z/summary.json`.
+
+Abnormal lease checkpoints and Space/key-window restoration remain `RM-038C2`/`RM-038C3`.

@@ -2,11 +2,16 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::EngineError;
+use crate::{
+    EngineError, ForegroundLeaseResult, RunningApplication,
+    focus::{self, FocusGuard},
+};
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -107,6 +112,81 @@ impl ForegroundPolicy {
             "{operation} is not authorized by foreground mode {:?} (idle {:.1}s, requires {}s)",
             status.mode, status.input_idle_seconds, status.idle_seconds
         )))
+    }
+}
+
+pub(crate) struct ForegroundLease {
+    target_pid: i32,
+    previous_pid: Option<i32>,
+    activation_method: String,
+    policy: Arc<ForegroundPolicy>,
+    finished: bool,
+}
+
+impl ForegroundLease {
+    pub(crate) fn begin(
+        policy: Arc<ForegroundPolicy>,
+        focus_guard: Arc<FocusGuard>,
+        target: &RunningApplication,
+        duration: Duration,
+    ) -> Result<Self, EngineError> {
+        policy.authorize("foreground key lease")?;
+        let previous_pid = focus::frontmost_pid().filter(|pid| *pid != target.pid);
+        focus_guard.allow(target.pid, duration.saturating_add(Duration::from_secs(3)));
+        let (activated, activation_method) = if focus::frontmost_pid() == Some(target.pid) {
+            (true, "already_frontmost".to_string())
+        } else {
+            focus::activate_pid(target.pid)
+        };
+        if !activated {
+            if let Some(previous) = previous_pid {
+                let _ = focus::activate_pid(previous);
+            }
+            return Err(EngineError::ForegroundActivationFailed);
+        }
+        Ok(Self {
+            target_pid: target.pid,
+            previous_pid,
+            activation_method,
+            policy,
+            finished: false,
+        })
+    }
+
+    pub(crate) fn checkpoint(&self) -> Result<(), EngineError> {
+        self.policy.authorize("foreground key lease")?;
+        if focus::frontmost_pid() != Some(self.target_pid) {
+            return Err(EngineError::ForegroundChanged);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn finish(mut self) -> ForegroundLeaseResult {
+        let (restored, restore_method) = self.restore();
+        self.finished = true;
+        ForegroundLeaseResult {
+            target_pid: self.target_pid,
+            previous_pid: self.previous_pid,
+            activated: true,
+            activation_method: self.activation_method.clone(),
+            restored,
+            restore_method,
+        }
+    }
+
+    fn restore(&self) -> (bool, String) {
+        match self.previous_pid {
+            Some(previous) => focus::activate_pid(previous),
+            None => (true, "no_previous_app".to_string()),
+        }
+    }
+}
+
+impl Drop for ForegroundLease {
+    fn drop(&mut self) {
+        if !self.finished {
+            let _ = self.restore();
+        }
     }
 }
 

@@ -238,6 +238,12 @@ pub enum EngineError {
     AppStoppedByUser,
     #[error("foreground_blocked_by_policy: {0}; nothing was activated or sent")]
     ForegroundBlocked(String),
+    #[error("foreground_activation_failed: the target did not become frontmost; nothing was sent")]
+    ForegroundActivationFailed,
+    #[error(
+        "foreground_changed: the target left the foreground during input; held input was released and the previous app was restored; observe before deciding what to do and do not replay"
+    )]
+    ForegroundChanged,
 }
 
 impl EngineError {
@@ -287,6 +293,8 @@ impl EngineError {
             Self::OperatorPaused => "operator_paused",
             Self::AppStoppedByUser => "app_stopped_by_user",
             Self::ForegroundBlocked(_) => "foreground_blocked_by_policy",
+            Self::ForegroundActivationFailed => "foreground_activation_failed",
+            Self::ForegroundChanged => "foreground_changed",
         }
     }
 
@@ -314,6 +322,8 @@ impl EngineError {
             | Self::UserInterventionRequiresObservation => Outcome::Refused,
             Self::OperatorPaused | Self::AppStoppedByUser => Outcome::Refused,
             Self::ForegroundBlocked(_) => Outcome::Refused,
+            Self::ForegroundActivationFailed => Outcome::Refused,
+            Self::ForegroundChanged => Outcome::Unknown,
             Self::AccessibilityActionOutcomeUnknown(_)
             | Self::InputInterrupted
             | Self::AppTerminatedDuringInput => Outcome::Unknown,

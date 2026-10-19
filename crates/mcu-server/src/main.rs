@@ -4,8 +4,8 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use mcu_engine::{
     AppTarget, AxActionOptions, CaptureOptions, DEFAULT_ENGINE_FRAME_BYTES, EngineError,
     EngineRequest, EngineResponse, EngineService, EngineSocketClient, InsertTextOptions,
-    LocalEngine, ObserveOptions, ObservedAction, PressKeyOptions, PressOptions, RequestControl,
-    SelectTextOptions, SetValueOptions, TextSelection,
+    KeyDelivery, LocalEngine, ObserveOptions, ObservedAction, PressKeyOptions, PressOptions,
+    RequestControl, SelectTextOptions, SetValueOptions, TextSelection,
 };
 use mcu_protocol::{Outcome, TraceContext};
 use mcu_telemetry::{Level, SafeLabel, Telemetry, TelemetryConfig};
@@ -151,6 +151,14 @@ struct RustPressKeyParams {
     key: String,
     /// Optional hold duration from 0 through 10000 ms.
     duration_ms: Option<u64>,
+    /// Explicit foreground route. Omit for background; `lease` is the only accepted value.
+    foreground: Option<RustForegroundRoute>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum RustForegroundRoute {
+    Lease,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -252,4 +260,5 @@ struct MigrationStatus {
 // The migration catalog and runtime are split into cohesive fragments to stay reviewable.
 include!("tools.inc.rs");
 include!("operator_tools.inc.rs");
+include!("key_tools.inc.rs");
 include!("runtime.inc.rs");

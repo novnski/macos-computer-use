@@ -158,34 +158,6 @@ impl LocalEngine {
         Ok(self.action_successor(&stored, result))
     }
 
-    fn observed_press_key(
-        &self,
-        observation_id: &str,
-        key: &str,
-        duration_ms: u64,
-        control: &RequestControl,
-    ) -> Result<ActionResult, EngineError> {
-        let stored = {
-            let mut observations = self.observation_store();
-            observations.get(observation_id)
-        }?;
-        self.require_operator(control, &stored.app)?;
-        let _focus = self
-            .focus_guard
-            .begin(control.session_id(), &stored.app);
-        let result = native::press_key(
-            &stored,
-            key,
-            duration_ms,
-            || self.consume_observation(&stored, observation_id, control),
-            || {
-                control.check_after_dispatch()?;
-                self.interventions.validate(&stored.intervention)
-            },
-        )?;
-        Ok(self.action_successor(&stored, result))
-    }
-
     fn observed_set_value(
         &self,
         observation_id: &str,
@@ -300,6 +272,7 @@ impl EngineService for LocalEngine {
                     &options.observation_id,
                     &options.key,
                     options.duration_ms,
+                    options.delivery,
                     &control,
                 )
                 .map(EngineResponse::PressKey),
@@ -426,7 +399,8 @@ impl EngineService for LocalEngine {
                 | EngineError::UserInterventionRequiresObservation
                 | EngineError::OperatorPaused
                 | EngineError::AppStoppedByUser
-                | EngineError::ForegroundBlocked(_),
+                | EngineError::ForegroundBlocked(_)
+                | EngineError::ForegroundActivationFailed,
             ) => span.finish(
                 Outcome::Refused,
                 Some(SafeLabel::from_static("native_action_refused")),
@@ -435,8 +409,11 @@ impl EngineService for LocalEngine {
                 Outcome::Unknown,
                 Some(SafeLabel::from_static("native_action_outcome_unknown")),
             ),
-            Err(EngineError::InputInterrupted | EngineError::AppTerminatedDuringInput) => span
-                .finish(
+            Err(
+                EngineError::InputInterrupted
+                | EngineError::AppTerminatedDuringInput
+                | EngineError::ForegroundChanged,
+            ) => span.finish(
                     Outcome::Unknown,
                     Some(SafeLabel::from_static("physical_input_outcome_unknown")),
                 ),

@@ -2,6 +2,7 @@
         state: &StoredObservation,
         key: &str,
         duration_ms: u64,
+        delivery: KeyDelivery,
         consume: impl FnOnce() -> Result<(), EngineError>,
         mut checkpoint: impl FnMut() -> Result<(), EngineError>,
     ) -> Result<ActionResult, EngineError> {
@@ -27,9 +28,9 @@
         let events = prepare_key_events(&chord)?;
         consume()?;
         let pid = target.app.pid;
-        let mut release = KeyRelease::new(pid, events.up);
+        let mut release = KeyRelease::new(pid, delivery, events.up);
         for event in events.down {
-            event.post_to_pid(pid);
+            post_key_event(&event, pid, delivery);
         }
         let deadline = Instant::now() + Duration::from_millis(duration_ms);
         while Instant::now() < deadline {
@@ -60,13 +61,15 @@
 
     struct KeyRelease {
         pid: i32,
+        delivery: KeyDelivery,
         events: Option<Vec<CGEvent>>,
     }
 
     impl KeyRelease {
-        fn new(pid: i32, events: Vec<CGEvent>) -> Self {
+        fn new(pid: i32, delivery: KeyDelivery, events: Vec<CGEvent>) -> Self {
             Self {
                 pid,
+                delivery,
                 events: Some(events),
             }
         }
@@ -74,9 +77,16 @@
         fn release(&mut self) {
             if let Some(events) = self.events.take() {
                 for event in events {
-                    event.post_to_pid(self.pid);
+                    post_key_event(&event, self.pid, self.delivery);
                 }
             }
+        }
+    }
+
+    fn post_key_event(event: &CGEvent, pid: i32, delivery: KeyDelivery) {
+        match delivery {
+            KeyDelivery::Background => event.post_to_pid(pid),
+            KeyDelivery::ForegroundLease => event.post(CGEventTapLocation::Session),
         }
     }
 

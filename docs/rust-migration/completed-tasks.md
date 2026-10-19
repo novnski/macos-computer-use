@@ -57,6 +57,7 @@ All timestamp-only paths above are under
 | RM-037B | complete | RM-037A, RM-035 | Operator and protection decisions before reads, captures and mutations. | `dbde737`; `2026-10-19T21-36-32-002Z`. |
 | RM-038A | complete | RM-036, RM-037 | App-owned background self-activation guard with causal windows and user-switch preservation. | `rust-focus-guard`; full matrix `2026-10-19T21-57-52-491Z`. |
 | RM-038B | complete | RM-037 | Persistent app-owned foreground mode, HID idle readback and fail-closed authorization. | `rust-foreground-policy`; full matrix `2026-10-19T22-11-46-270Z`. |
+| RM-038C1 | complete | RM-038A, RM-038B | Explicitly authorized foreground key lease with target activation and previous-app restore. | Full matrix `2026-10-19T22-24-55-877Z`; final split `2026-10-19T22-33-30-176Z`. |
 | RM-040A | complete | RM-030, RM-036 | Observed background non-modifier key press. | `d3db197`; `rust-key`. |
 | RM-040B | complete | RM-040B1, RM-040B2 | Modifier chords, held-key cleanup, deadlines, cancellation, disconnect and shutdown release. | `0c38a2e`, `ba45205`, `6ad6815`, `14f4b9d`. |
 | RM-040B1 | complete | RM-040A | Modifier chords and held-key release on intervention/target exit. | `0c38a2e`; key matrices above. |
