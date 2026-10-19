@@ -21,11 +21,14 @@ SSD-backed Tart test VMs.
 
 ## Current resume point
 
-No task is partially implemented. `RM-015B` is complete and the test VM is stopped. The next task is
-`RM-015C`: add request deadlines and cancellation identity to the engine envelope, let the server
-signal cancellation/disconnect, and let host shutdown cancel active requests before removing its
-socket. It must preserve the no-replay boundary: a cancellation before dispatch is `cancelled`; one
-after a physical/uncertain dispatch is `unknown`, with held-input cleanup where applicable.
+`RM-015C1` is `in_progress`: carry a bounded monotonic request budget in every engine call, create a
+host-side request control, and cancel all active controls when the app host stops. Host teardown must
+wait for bounded request cleanup before removing the socket. A timeout/cancel before consume is
+`timeout`/`cancelled`; after physical dispatch it is `unknown` and non-replayable.
+
+The VM E2E will hold a real key through the app-owned engine, use a short host-side deadline and then
+the host stop path, and require key-up before the app exits. MCP request cancellation/disconnect is
+separate `RM-015C2`; production removal of the embedded fallback is `RM-015C3`.
 
 `RM-040B2` remains pending on that transport for cancellation/disconnect/shutdown propagation.
 
@@ -58,7 +61,10 @@ final lifecycle set `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T19-56-4
 | RM-015 | pending | RM-015A, RM-015B, RM-015C | Make the GPUI app the single engine owner and expose typed engine requests over its private Unix socket; let the Rust MCP server connect without duplicating engine state. | Gate: app-hosted and in-memory transport E2Es return identical typed results and preserve one privacy identity. |
 | RM-015A | complete | RM-010, RM-013 | Add typed bounded framing, private app-hosted Unix socket and remote engine client behind the existing `EngineService` contract. | Full matrix `2026-10-19T19-38-47-522Z`; final focused `2026-10-19T19-45-49-346Z`. |
 | RM-015B | complete | RM-015A | Run the engine host throughout the real GPUI app lifecycle and stop/clean it on app quit without blocking the UI executor. | Headed `rust-app`; final lifecycle set `2026-10-19T19-56-48-128Z`. |
-| RM-015C | pending | RM-015B | Require the app-owned engine for connected production servers and propagate deadlines, cancellation, disconnect and shutdown without replay. | Gate: server/app transport failure and cancellation E2Es pass with no embedded duplicate engine. |
+| RM-015C | pending | RM-015C1, RM-015C2, RM-015C3 | Require the app-owned engine for connected production servers and propagate deadlines, cancellation, disconnect and shutdown without replay. | Gate: server/app transport failure and cancellation E2Es pass with no embedded duplicate engine. |
+| RM-015C1 | in_progress | RM-015B, RM-040B1 | Add request budgets and host-shutdown cancellation controls with pre/post-dispatch outcome separation and bounded cleanup wait. | Gate: deadline and host stop release a real held key before terminal reply/app exit. |
+| RM-015C2 | pending | RM-015C1 | Extract MCP cancellation tokens and send correlated cancel frames on request cancellation or disconnect. | Gate: client cancellation promptly ends app work with no replay and no orphaned request. |
+| RM-015C3 | pending | RM-015C2 | Require app-owned engine transport for production connected servers; retain embedded engine only behind explicit migration probe/test mode. | Gate: production server refuses absent app host and all connected E2Es pass. |
 | RM-020 | complete | RM-010 | Implement passive permission, platform, frontmost and running-app discovery with no prompt or activation. | `07fae25`; `rust-foundation`. |
 | RM-021 | complete | RM-020 | Implement bounded multi-window AX traversal, geometry validation and native-fixture observation proof. | `e1cd068`, `8f57d34`, `61e76cb`; `rust-observe`. |
 | RM-022 | complete | RM-021 | Add bounded scalar values, secure-field leaf handling and evidence that secrets never enter artifacts or telemetry. | `bada844`; `rust-values`. |
