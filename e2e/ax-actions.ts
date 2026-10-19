@@ -849,6 +849,192 @@ try {
     });
 
   await focusKept("press_key");
+  // ---- Menu commands and shortcuts without an observation (docs/features/tool-loop.md, 14) ----
+  const ranAfter = async (count: number, name: string) =>
+    until(
+      () => invocationsSince(count),
+      (value) => value.some((entry) => entry.name === name),
+      `${name} ran`,
+    );
+  await check(
+    "a menu command runs with app and no observation, and returns the next one",
+    async () => {
+      const count = (await state()).invocations.length;
+      const data = await ok("macos_menu", {
+        action: "invoke",
+        app: app(),
+        path: ["Actions", "Delegate Command"],
+      });
+      await ranAfter(count, "delegate");
+      assert.equal(data.implicitObservation, true, JSON.stringify(data));
+      assert.equal(String(data.observationId).length, 36);
+      return data;
+    },
+  );
+  await check(
+    "a placeholder observationId with app counts as none",
+    async () => {
+      const count = (await state()).invocations.length;
+      const data = await ok("macos_menu", {
+        action: "invoke",
+        app: app(),
+        observationId: "x",
+        path: ["Actions", "Delegate Command"],
+      });
+      await ranAfter(count, "delegate");
+      assert.equal(data.implicitObservation, true);
+      return data;
+    },
+  );
+  await check(
+    "a menu command's shortcut runs with app and no observation",
+    async () => {
+      const count = (await state()).invocations.length;
+      const data = await ok("macos_press_key", { app: app(), key: "cmd+j" });
+      await ranAfter(count, "delegate");
+      assert.equal(data.implicitObservation, true);
+      assert.deepEqual((data.shortcut as { pressedAs?: string[] }).pressedAs, [
+        "Actions",
+        "Delegate Command",
+      ]);
+      return data;
+    },
+  );
+  await check(
+    "a plain key without an observation is refused before sending",
+    async () => {
+      const before = await state();
+      const error = await refused(
+        "macos_press_key",
+        { app: app(), key: "return" },
+        "observation_required",
+      );
+      await Bun.sleep(300);
+      const after = await state();
+      assert.equal(after.field, before.field);
+      assert.equal(after.invocations.length, before.invocations.length);
+      return error;
+    },
+  );
+  await check(
+    "after an action without a next observation, an observation-free command waits for a look",
+    async () => {
+      // A screenshot's captureId authorizes one action and brings back no next observation.
+      const o = await observe();
+      const field = find(o, (item) => item.role === "AXTextField", "field");
+      const windowId = (o as unknown as { windows: { windowId: number }[] })
+        .windows[0].windowId;
+      const reply = await call("macos_screenshot", { app: app(), windowId });
+      const text = (
+        (reply.data?.content as
+          | { type: string; text?: string }[]
+          | undefined) ?? []
+      ).find((item) => item.type === "text")?.text;
+      const shot = (
+        reply.data?.captureId ? reply.data : JSON.parse(text ?? "{}")
+      ) as {
+        captureId: string;
+        pixelWidth: number;
+        pixelHeight: number;
+        bounds: { x: number; y: number; width: number; height: number };
+      };
+      const bounds = field.bounds as NonNullable<typeof field.bounds>;
+      await ok("macos_click", {
+        observationId: shot.captureId,
+        x:
+          ((bounds.x + bounds.width / 2 - shot.bounds.x) * shot.pixelWidth) /
+          shot.bounds.width,
+        y:
+          ((bounds.y + bounds.height / 2 - shot.bounds.y) * shot.pixelHeight) /
+          shot.bounds.height,
+      });
+      const count = (await state()).invocations.length;
+      const error = await refused(
+        "macos_menu",
+        { action: "invoke", app: app(), path: ["Actions", "Delegate Command"] },
+        "observation_required",
+      );
+      await Bun.sleep(300);
+      assert.equal((await state()).invocations.length, count);
+      await observe();
+      await ok("macos_menu", {
+        action: "invoke",
+        app: app(),
+        path: ["Actions", "Delegate Command"],
+      });
+      await ranAfter(count, "delegate");
+      return error;
+    },
+  );
+  // The menu command itself, never key events: foreground delivery does not apply, so the app
+  // is not activated and the command runs as an AX press (review of f6158fc).
+  await check(
+    "an observation-free shortcut presses its menu command, also with delivery foreground",
+    async () => {
+      const count = (await state()).invocations.length;
+      const data = await ok("macos_press_key", {
+        app: app(),
+        key: "cmd+j",
+        delivery: "foreground",
+      });
+      const ran = await ranAfter(count, "delegate");
+      const entry = ran.find((item) => item.name === "delegate");
+      assert.equal(entry?.active, false, JSON.stringify(entry));
+      assert.equal(data.deliveryUpgrade, undefined, JSON.stringify(data));
+      return { data, entry };
+    },
+  );
+  await check(
+    "a batch that stops after a dispatched step leaves an observation-free command waiting for a look",
+    async () => {
+      const o = await observe();
+      const field = find(o, (item) => item.role === "AXTextField", "field");
+      // The first step is dispatched, then its expectation is unmet: the batch stops there.
+      const raw = await call("macos_batch", {
+        app: app(),
+        observationId: o.observationId,
+        steps: [
+          {
+            type: "click",
+            elementId: field.elementId,
+            expect: { window: { title: "No Such Window" }, timeoutMs: 0 },
+          },
+          { type: "click", elementId: field.elementId },
+        ],
+      });
+      // An error reply without structuredContent carries the result as JSON text.
+      const text = (raw.data?.content as { text?: string }[] | undefined)?.[0]
+        ?.text;
+      const reply = (text ? JSON.parse(text) : raw) as Reply;
+      const batch = reply.data as {
+        status?: string;
+        requiresObservation?: boolean;
+        steps?: { status: string }[];
+      };
+      assert.equal(reply.ok, false, JSON.stringify(reply));
+      assert.equal(
+        batch.steps?.[0]?.status,
+        "dispatched",
+        JSON.stringify(batch),
+      );
+      assert.equal(batch.requiresObservation, true, JSON.stringify(batch));
+      const error = await refused(
+        "macos_menu",
+        { action: "invoke", app: app(), path: ["Actions", "Delegate Command"] },
+        "observation_required",
+      );
+      await observe();
+      const count = (await state()).invocations.length;
+      await ok("macos_menu", {
+        action: "invoke",
+        app: app(),
+        path: ["Actions", "Delegate Command"],
+      });
+      await ranAfter(count, "delegate");
+      return { batch: batch.status, error };
+    },
+  );
+  await focusKept("observation-free menu commands");
   // ---- cua API ----
   await check(
     "cua scrollTo/scrollIntoView/scrollPage/getMenu/invokeMenu",

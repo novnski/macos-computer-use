@@ -111,7 +111,8 @@ Structured actions have their own rules:
 
 ## 2. Observe, act, verify
 
-Every native action needs an observation of the same app and uses it up. A successful action
+Every native action needs an observation of the same app and uses it up; only `macos_menu`
+invoke and a menu command's shortcut in `macos_press_key` also run with `app` instead. A successful action
 returns the next one: its `observationId` authorizes the following action, and its `elements`
 list what the action brought up (a dialog's buttons, a menu, the field that took focus) with
 their IDs. Elements you saw earlier stay usable through it; one that moved since is refused
@@ -223,6 +224,7 @@ continue from what is actually on screen.
 | Code | Meaning | Do |
 | --- | --- | --- |
 | `stale_observation`, `element_changed`, `unknown_element`, `observation_changed` | The UI moved on | Observe again; pick the element again |
+| `observation_required` | Without an ID: the key is no menu shortcut, or the app's last action is unconfirmed | Observe, then act with that ID; never replay |
 | `accessibility_permission_required`, `screen_recording_permission_required` | Grant missing | Ask the user to run `mcu doctor` and enable it; do not work around it |
 | `screen_recording_consent_required` | macOS is asking the user to confirm capture | Ask the user to answer the prompt; use observation without screenshots meanwhile |
 | `screen_recording_restart_required` | Allowed in System Settings after the worker started | Call again in a second: the worker restarts by itself when idle |

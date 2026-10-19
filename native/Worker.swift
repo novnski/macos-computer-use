@@ -105,6 +105,10 @@ final class Worker {
     var lastCapture: RetainedCapture?
     /// Counts input and window actions so a zoom can report that the app may have changed since.
     var actionGeneration = 0
+    /// Apps whose last action ended without a next observation (it failed after sending input, or
+    /// its outcome was not confirmed): an observation-free call waits for a fresh look at them
+    /// (docs/features/tool-loop.md, section 14). Any observation or screenshot of the app clears it.
+    var needsObservation = Set<pid_t>()
     /// The last macos_start_app of each app in this session: when, the action generation it made,
     /// and the window-server windows the app already had (none when it was not running). A
     /// window-created wait right after it counts windows opened since the start (Waits.swift).
@@ -502,6 +506,7 @@ final class Worker {
             if ordered.count == rows.count { rows = ordered }
         }
         let observedWindows = windowInfo(app.processIdentifier)
+        needsObservation.remove(app.processIdentifier)
         captures.onUserStop = { [weak self] in self?.feedback.captureStoppedByUser() }
         if captureIndicator, CGPreflightScreenCaptureAccess(), CapturePrivacy.exclusion(.of(app)) == nil, let windowId = observedWindows.first?["windowId"] as? Int { try? captures.ensure(windowId) }
         dropObservations(of: app.processIdentifier, except: id, .replaced(source: "a later macos_observe or capture"))
