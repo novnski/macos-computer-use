@@ -1996,6 +1996,30 @@ try {
       return { screenshot: shot };
     },
   );
+  // An app that quits in the middle of a click is reported as gone, never as a broken input
+  // monitor (smoke-2 2c38b942: "Restore Accessibility access").
+  await check(
+    "an app that quits during a click is reported as terminated",
+    async () => {
+      const instance = await quitInstance("quit-clean");
+      const o = await observe(String(instance.pid));
+      const target = center(find(o, "Quit on press"));
+      const reply = await call("macos_click", {
+        observationId: o.observationId,
+        ...target,
+      });
+      await instance.exited;
+      const summary = String(
+        (reply.data?.effect as { summary?: string } | undefined)?.summary ?? "",
+      );
+      assert.notEqual(reply.error?.code, "intervention_monitor_unavailable");
+      assert.ok(
+        reply.error?.code === "app_terminated" || /terminated/.test(summary),
+        JSON.stringify(reply.error ?? reply.data).slice(0, 400),
+      );
+      return { code: reply.error?.code, summary };
+    },
+  );
   await check(
     "quit with unsaved changes reports the save prompt and forces nothing",
     async () => {

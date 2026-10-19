@@ -917,7 +917,12 @@ try {
     },
   );
   // A screenshot's captureId authorizes one action and brings back no next observation.
-  async function clickFieldByCapture(extra: Record<string, unknown> = {}) {
+  // `right` moves the click that many points right of the field's centre (630: the blank area
+  // right of the checkbox, where a click changes nothing).
+  async function clickFieldByCapture(
+    extra: Record<string, unknown> = {},
+    right = 0,
+  ) {
     const o = await observe();
     const field = find(o, (item) => item.role === "AXTextField", "field");
     const windowId = (o as unknown as { windows: { windowId: number }[] })
@@ -940,7 +945,8 @@ try {
       observationId: shot.captureId,
       ...extra,
       x:
-        ((bounds.x + bounds.width / 2 - shot.bounds.x) * shot.pixelWidth) /
+        ((bounds.x + bounds.width / 2 + right - shot.bounds.x) *
+          shot.pixelWidth) /
         shot.bounds.width,
       y:
         ((bounds.y + bounds.height / 2 - shot.bounds.y) * shot.pixelHeight) /
@@ -950,7 +956,8 @@ try {
   await check(
     "after an action without a next observation, an observation-free command waits for a look",
     async () => {
-      await clickFieldByCapture();
+      // A click on the blank area shows no confirmed change, so its outcome is not known.
+      await clickFieldByCapture({}, 630);
       const count = (await state()).invocations.length;
       const error = await refused(
         "macos_menu",
@@ -969,11 +976,48 @@ try {
       return error;
     },
   );
+  // A dispatched action whose effect was read from the app (focus moved to the field) has a known
+  // outcome: no look is needed, and nothing calls it a failure (smoke-2 258922d0).
+  await check(
+    "a screenshot-ID click with a confirmed effect leaves no look gate",
+    async () => {
+      const click = await clickFieldByCapture();
+      assert.equal(
+        (click.effect as { kind?: string } | undefined)?.kind,
+        "changed",
+        JSON.stringify(click.effect),
+      );
+      const count = (await state()).invocations.length;
+      await ok("macos_menu", {
+        action: "invoke",
+        app: app(),
+        path: ["Actions", "Delegate Command"],
+      });
+      await ranAfter(count, "delegate");
+      return { effect: click.effect };
+    },
+  );
+  await check(
+    "the look gate's refusal names why the app needs a look",
+    async () => {
+      await clickFieldByCapture({}, 630);
+      const error = await refused(
+        "macos_menu",
+        { action: "invoke", app: app(), path: ["Actions", "Delegate Command"] },
+        "observation_required",
+      );
+      assert.match(String(error?.message), /screenshot's captureId/);
+      assert.doesNotMatch(String(error?.message), /failed after sending/);
+      await observe();
+      return error;
+    },
+  );
   // includeScreenshot's paired read is that look (docs/features/tool-loop.md, section 15).
   await check(
     "an action's own screenshot counts as the look an observation-free command waits for",
     async () => {
-      const data = await clickFieldByCapture({ includeScreenshot: true });
+      // On the blank area: without its screenshot this click would leave a look gate.
+      const data = await clickFieldByCapture({ includeScreenshot: true }, 630);
       assert.equal(String(data.observationId).length, 36, JSON.stringify(data));
       const count = (await state()).invocations.length;
       await ok("macos_menu", {

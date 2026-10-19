@@ -108,7 +108,9 @@ final class Worker {
     /// Apps whose last action ended without a next observation (it failed after sending input, or
     /// its outcome was not confirmed): an observation-free call waits for a fresh look at them
     /// (docs/features/tool-loop.md, section 14). Any observation or screenshot of the app clears it.
-    var needsObservation = Set<pid_t>()
+    /// Why each app waits for a look, said in the refusal (smoke-2 258922d0: a click that worked
+    /// was called a failure).
+    var needsObservation: [pid_t: String] = [:]
     /// A shortcut ran (or may have): it can change any app and returns no observation, so every app
     /// waits for its next look after this time (review of e51d009).
     /// In `uptime()` seconds: a wall clock set back would keep looks from lifting it (review of 0d3c222).
@@ -116,12 +118,12 @@ final class Worker {
     var lastLook: [pid_t: TimeInterval] = [:]
     /// The app was looked at (an observation, a screenshot, an action's next observation).
     func looked(_ pid: pid_t) {
-        needsObservation.remove(pid)
+        needsObservation.removeValue(forKey: pid)
         lastLook[pid] = uptime()
     }
     /// Why an observation-free command must wait for a look at the app, or nil.
     func lookNeeded(_ pid: pid_t) -> String? {
-        if needsObservation.contains(pid) { return "its last action ended without a next observation (it failed after sending input, was not confirmed, or arranged windows)" }
+        if let reason = needsObservation[pid] { return reason }
         if let since = lookAgainSince, (lastLook[pid] ?? -.infinity) < since { return "a shortcut ran since it was last observed" }
         return nil
     }
@@ -1730,10 +1732,10 @@ final class Worker {
             let pid = arranges ? (try? resolve(string(input, "app")))?.processIdentifier : nil
             do {
                 let result = try windowOperation(input)
-                if let pid = pid { needsObservation.insert(pid) }
+                if let pid = pid { needsObservation[pid] = "a window arrangement changed it" }
                 return result
             } catch let failure as Failure {
-                if let pid = pid, !failure.sentNothing { needsObservation.insert(pid) }
+                if let pid = pid, !failure.sentNothing { needsObservation[pid] = "a window arrangement failed after it began (\(failure.code))" }
                 throw failure
             }
         case "menu_extras": return try menuExtras(input)

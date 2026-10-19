@@ -202,7 +202,10 @@ extension Worker {
             var accepted = false
             defer { if !accepted { snapshots = snapshots.filter { $0.value.pid != app.processIdentifier } } }
             let inputRead = interventions.begin(app, owner: sessionID)
-            guard inputRead.target.available else { try fail("intervention_monitor_unavailable", "App input cannot be monitored, so a paired state and image cannot be validated.") }
+            guard inputRead.target.available else {
+                if kill(app.processIdentifier, 0) != 0, errno == ESRCH { try InterventionMonitor.terminated(app.processIdentifier) }
+                try fail("intervention_monitor_unavailable", "App input cannot be monitored, so a paired state and image cannot be validated.")
+            }
             var windows = windowInfo(app.processIdentifier)
             let requested = input["windowId"] as? Int
             // No window asked for and none yet: the app is launching or between windows (Obsidian's

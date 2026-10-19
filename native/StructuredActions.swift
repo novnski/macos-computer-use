@@ -136,7 +136,7 @@ enum StructuredActions {
             do { return try recorded(worker, input) { try ScriptRuns.run(input, worker: worker) } }
             catch let failure as Failure {
                 if failure.details?["outcome"] as? String == "unknown", let pid = (failure.details?["app"] as? [String: Any])?["pid"] as? Int {
-                    try Waits.onMain { worker.needsObservation.insert(pid_t(pid)) }
+                    try Waits.onMain { worker.needsObservation[pid_t(pid)] = "a script's outcome is unknown" }
                 }
                 throw failure
             }

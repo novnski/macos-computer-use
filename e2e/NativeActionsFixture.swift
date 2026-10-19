@@ -166,6 +166,14 @@ func stallIfRequested(_ path: String) {
     record("stall", ["ms": ms, "path": path])
     usleep(useconds_t(ms * 1000))
 }
+/// Exits the app on mouse down: the click's mouse up finds the app gone.
+final class QuitOnPressView: NSView {
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .group }
+    override func accessibilityLabel() -> String? { "Quit on press" }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { exit(0) }
+}
 /// A control that leaves the window when its Accessibility value is read: the reads after that one
 /// find it destroyed (kAXErrorInvalidUIElement), as a replaced Electron button's did.
 final class VanishingView: NSView {
@@ -228,6 +236,8 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
             window = NSWindow(contentRect: NSRect(x: area.minX + 120, y: area.minY + 120, width: 360, height: 160), styleMask: [.titled, .closable], backing: .buffered, defer: false)
             window.title = role == "quit-dirty" ? "Unsaved Document" : "Quit Fixture"
             window.isReleasedWhenClosed = false
+            // An app that quits in the middle of a click (smoke-2 2c38b942, Automator).
+            if role == "quit-clean" { window.contentView?.addSubview(QuitOnPressView(frame: NSRect(x: 20, y: 20, width: 200, height: 60))) }
             window.makeKeyAndOrderFront(nil)
             startTimer()
             return

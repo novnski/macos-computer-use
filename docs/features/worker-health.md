@@ -89,6 +89,16 @@ request that never returned.
     its own app element and uses it within the call), so nothing changes; a caller that does must
     set its timeout again after the scope (review of 7015789, note 4).
 
+15. **An app that quits during an action.** Its input monitor goes with it, and the action's next
+    check reported `intervention_monitor_unavailable` ("Restore Accessibility access") while the
+    app was simply gone (smoke-2 2c38b942, Automator). A gone process is now `app_terminated`,
+    in actions and in paired reads.
+16. **A monitor macOS switched off.** macOS disables an event tap whose callback waits too long on
+    a busy main thread (a long LibreOffice typing batch; round 4 035f41ba and 6f4073b8, where the
+    final capture reported the monitor unavailable with the app running). The tap switches
+    itself back on only when that callback runs; a check before that turns it on, counts the gap
+    as possible outside input (a fresh read clears it) and says the monitor was briefly off.
+
 ## Interfaces
 
 - `macos_observe` of an app that answers no read: error `app_unresponsive` (`details.timedOutReads`),

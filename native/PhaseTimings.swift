@@ -55,11 +55,23 @@ extension Worker {
                 if (error as? Failure)?.sentNothing == true, !snapshots.values.contains(where: { $0.pid == state.pid && $0.created > state.created }) { snapshots[id] = state }
                 else { retire(id, .used(operation: verb(operation), failure: (error as? Failure)?.code ?? "error", note: nil)) }
             }
-            if (error as? Failure)?.sentNothing != true, let pid = state?.pid { needsObservation.insert(pid) }
+            if (error as? Failure)?.sentNothing != true, let pid = state?.pid {
+                needsObservation[pid] = "its last action failed after sending input (\((error as? Failure)?.code ?? "error"))"
+            }
             throw error
         }
         if let pid = state?.pid {
-            if result["observationId"] == nil { needsObservation.insert(pid) } else { looked(pid) }
+            // Without a next observation, an effect read from the app after the action (it changed)
+            // makes the outcome known; otherwise the app waits for a look, and the refusal says why
+            // (smoke-2 258922d0).
+            let kind = (result["effect"] as? [String: Any])?["kind"] as? String
+            if result["observationId"] != nil { looked(pid) }
+            else if kind == "changed", result["lateAction"] == nil { needsObservation.removeValue(forKey: pid) }
+            else {
+                needsObservation[pid] = result["lateAction"] != nil ? "its last action got no answer in time, so it was not confirmed"
+                    : prepared["coordinateSpace"] as? String == "screenshot" ? "its last action used a screenshot's captureId (one action, no next observation) and showed no confirmed change"
+                    : "its last action returned no next observation and showed no confirmed change"
+            }
         }
         if input["implicitObservation"] as? Bool == true { result["implicitObservation"] = true }
         if let key = input["shortcut"] as? String { result["shortcut"] = ["key": key, "pressedAs": input["path"] ?? []] }
@@ -104,7 +116,7 @@ extension Worker {
                     result["observationId"] = NSNull()
                     result.removeValue(forKey: "elements")
                     result["requiresObservation"] = true
-                    needsObservation.insert(pid)
+                    needsObservation[pid] = "its last action's screenshot failed and left no next observation"
                     result["message"] = "Dispatched, not verified. Never replay it blindly. The screenshot failed (\(failure.code)) and left no next observation: observe before the next action."
                 }
             }
@@ -127,7 +139,7 @@ extension Worker {
         let app = try resolve(identity)
         let name = app.localizedName ?? identity
         if let reason = lookNeeded(app.processIdentifier) {
-            try refuse("observation_required", "\(name) has changed in ways not seen: \(reason), so its state is unknown. Nothing was sent. Observe the app before deciding what to do; do not replay.")
+            try refuse("observation_required", "\(name) needs a look before a command without an observation: \(reason). Nothing was sent. Observe the app (macos_observe), then pass its observationId or send the command again.")
         }
         if operation == "press_key" {
             let key = try string(input, "key")
