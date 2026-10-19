@@ -1897,6 +1897,47 @@ try {
       }
     },
   );
+  // The action screenshot's captureId works as a macos_screenshot captureId: x/y are that image's
+  // pixels (smoke-2 3c1ab04a: the model got stale_observation with it).
+  await check(
+    "an action screenshot's captureId authorizes a click in that image's pixels",
+    async () => {
+      const o = await observe();
+      const canvas = find(o, "Canvas");
+      const raw = await client.callTool({
+        name: "macos_click",
+        arguments: {
+          observationId: o.observationId,
+          elementId: canvas.elementId,
+          includeScreenshot: true,
+        },
+      });
+      const reply = raw.structuredContent as Reply;
+      assert.equal(reply.ok, true, JSON.stringify(reply.error));
+      const image = reply.data?.screenshot as {
+        captureId: string;
+        pixelWidth: number;
+        pixelHeight: number;
+        bounds: { x: number; y: number; width: number; height: number };
+      };
+      const target = center(canvas);
+      const t = await fixtureTime();
+      await ok("macos_click", {
+        observationId: image.captureId,
+        x:
+          ((target.x - image.bounds.x) * image.pixelWidth) / image.bounds.width,
+        y:
+          ((target.y - image.bounds.y) * image.pixelHeight) /
+          image.bounds.height,
+      });
+      const clicks = await until(
+        () => eventsSince(t, ["canvas_click"]),
+        (events) => events.length > 0,
+        "canvas click through the captureId",
+      );
+      return { captureId: image.captureId, clicks: clicks.length };
+    },
+  );
   await check(
     "a capture that fails after the action leaves the action dispatched",
     async () => {

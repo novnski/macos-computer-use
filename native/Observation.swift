@@ -356,6 +356,12 @@ extension Worker {
                 "finishedAt": ISO8601DateFormatter().string(from: Date()),
                 "notificationRegistrations": changes.registrationCount, "notificationsDuringCapture": changes.generation]
             if volatile { result["coherence"] = (result["coherence"] as? [String: Any] ?? [:]).merging(["volatile": changedValues]) { _, new in new } }
+            // Its captureId works as macos_screenshot's does: an observation of this window for one
+            // action, in the image's pixels (smoke-2 3c1ab04a: the model clicked with an action
+            // screenshot's captureId and got stale_observation).
+            if deliver == nil, let shot = result["screenshot"] as? [String: Any] {
+                registerCapture(shot, pid: app.processIdentifier, bundle: app.bundleIdentifier ?? "", token: inputRead.token)
+            }
             accepted = true
             return result
         } }
