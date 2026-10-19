@@ -210,3 +210,27 @@ cancellation, reset, native waits beyond the old default timeout with progress r
 limit, child crash, daemon restart and idle expiry. Its artifact is the deletion gate for the
 TypeScript gateway, not yet authorization to delete it: the production CLI/installers still select
 `gateway.js` until packaging and direct-client compatibility are migrated.
+
+Native-read/GPUI checkpoint:
+
+- `mcu-engine` adds a typed service boundary and passive Rust implementations of Accessibility
+  trust, Screen Recording preflight, macOS version, frontmost app and sorted running-app discovery;
+- `mcu-app` uses published `gpui 0.2.2` with `font-kit` and `runtime_shaders`. It does not import or
+  link LUNA. Without `font-kit`, GPUI deliberately installed `NoopTextSystem`: visual inspection
+  caught a correctly laid-out but textless window, so the E2E now requires OCR-visible title and
+  permission text from an actual VM screenshot;
+- the migration preview is guarded by `MACOS_COMPUTER_USE_RUST_APP_PREVIEW=1`; the production worker
+  and installer do not select it;
+- stripped release `mcu-app`: 3.9 MiB arm64. The initial GPUI release graph took 71.07 s to build;
+  a subsequent app/engine release edit took 13–14 s. GPUI brings a large compile graph (522 unique
+  normal dependency-tree lines), which remains a build-weight gate even though the shipped binary
+  is small;
+- VM `rust-app`: PASS in 13 s, artifact
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T14-54-31-495Z/summary.json` and visual evidence
+  under its `artifacts/rust-app-1792421676624/` directory. It verified both grants as allowed, 24
+  discovered apps, Terminal as frontmost, no permission prompt/input dispatch, GPUI start/stop
+  trace events, clean fixture-timer exit and OCR-visible content.
+
+This checkpoint proves the GPUI lifecycle and the passive native-read seam. It does not prove
+Accessibility tree parity, capture pixels, input, consent, settings persistence or production bundle
+identity; those remain deletion gates for the Swift worker.

@@ -281,6 +281,7 @@ const allSuites: Record<string, string> = {
   "browser-host": "bun run e2e:browser-host",
   gateway: "bun e2e/gateway.ts --native",
   "gateway-rust": "bun e2e/gateway.ts --native --rust",
+  "rust-app": "bun e2e/rust-app.ts",
   "rust-foundation": "bun e2e/rust-foundation.ts",
   surfaces: "bun run e2e:surfaces",
   transfers: "bun run e2e:transfers",

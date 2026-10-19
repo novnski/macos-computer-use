@@ -1,0 +1,18 @@
+[package]
+name = "mcu-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+mcu-protocol = { path = "../mcu-protocol" }
+mcu-telemetry = { path = "../mcu-telemetry" }
+serde.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+accessibility-sys.workspace = true
+core-graphics.workspace = true
+objc2-app-kit.workspace = true
+objc2-foundation.workspace = true

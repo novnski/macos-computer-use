@@ -299,8 +299,10 @@ await run([
   "mcu-server",
   "-p",
   "mcu-gateway",
+  "-p",
+  "mcu-app",
 ]);
-for (const binary of ["mcu-server", "mcu-gateway"]) {
+for (const binary of ["mcu-server", "mcu-gateway", "mcu-app"]) {
   await copyFile(
     resolve(root, "target/release", binary),
     resolve(root, "dist", binary),

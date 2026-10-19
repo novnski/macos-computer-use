@@ -54,6 +54,7 @@
     "e2e:structured-actions": "bun e2e/structured-actions.ts",
     "e2e:marks": "bun e2e/marks.ts",
     "e2e:gateway-rust": "bun e2e/gateway.ts --rust",
+    "e2e:rust-app": "bun e2e/rust-app.ts",
     "e2e:rust-foundation": "bun e2e/rust-foundation.ts"
   },
   "dependencies": {
