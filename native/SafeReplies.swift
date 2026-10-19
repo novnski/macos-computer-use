@@ -2,10 +2,13 @@ import Foundation
 
 /// JSON that never raises (docs/features/worker-health.md, item 17). JSONSerialization raises an
 /// Objective-C exception, which `try?` does not catch, on a number that is NaN or infinite, as an
-/// app's element frame or value can be; such numbers become null.
+/// app's element frame or value can be. The write runs inside a catch, so the common case costs
+/// nothing extra; only after it raised is the object rewritten with such numbers as null.
 enum SafeJSON {
     static func data(_ object: Any, options: JSONSerialization.WritingOptions = [.sortedKeys]) -> Data? {
-        let safe = JSONSerialization.isValidJSONObject(object) ? object : sanitize(object)
+        var data: Data?
+        if MCUCatchException({ data = try? JSONSerialization.data(withJSONObject: object, options: options) }) == nil { return data }
+        let safe = sanitize(object)
         guard JSONSerialization.isValidJSONObject(safe) else { return nil }
         return try? JSONSerialization.data(withJSONObject: safe, options: options)
     }
