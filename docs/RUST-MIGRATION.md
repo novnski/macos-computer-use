@@ -287,16 +287,19 @@ Guarded-mutation checkpoint:
   consume immediately precedes dispatch, so concurrent calls cannot both send. A pre-dispatch
   refusal leaves authority usable; a dispatch or uncertain AX result consumes it and must not be
   replayed;
-- this first action intentionally returns `requiresObservation: true` instead of manufacturing a
-  successor from stale data. Successor observations, effect reads, intervention detection, consent,
-  other AX actions and physical input remain on the Swift path;
+- after a successful press, the engine performs a new bounded read by PID and returns its UUID,
+  expiry, elements and truncation at the action result's top level. A metadata diff classifies the
+  immediate effect as changed or unchanged. If that paired read fails, the already-dispatched action
+  remains a success with `requiresObservation: true` and a stable `postReadError`; it never restores
+  or replays the consumed authority. Settling, intervention detection, consent, other AX actions and
+  physical input remain on the Swift path;
 - SSD VM `rust-press`: PASS in 9 s against the existing Batch Fixture. One AXPress completed in
-  117.8 ms, changed the independently recorded count from 0 to 1, kept the fixture backgrounded,
-  rejected an unknown element without consuming the observation, and refused both replay and expiry
-  without a second event. A same-token two-request race then dispatched exactly one additional press
-  and refused its loser. The structured trace distinguishes the two authorized dispatches from four
-  typed refusals. Evidence:
-  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T15-54-37-847Z/artifacts/rust-press-1792425285458/`;
+  120.8 ms, returned a changed successor observing `Count: 1`, and kept the fixture backgrounded.
+  That successor authorized a second press observing `Count: 2`; replay and expiry sent nothing. A
+  same-token two-request race then dispatched exactly one press to `Count: 3` and refused its loser.
+  The structured trace distinguishes the three authorized dispatches from four typed refusals.
+  Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T16-01-42-483Z/artifacts/rust-press-1792425709343/`;
 - the catalog/read regression pair also passed: `rust-foundation` in under 1 s and `rust-observe` in
-  9 s, with evidence at
-  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T15-54-37-847Z/summary.json`.
+  10 s, with evidence at
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T16-02-36-425Z/summary.json`.

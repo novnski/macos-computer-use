@@ -152,7 +152,7 @@ pub struct Observation {
     pub content_policy: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ObservedElement {
     pub id: String,
@@ -169,7 +169,7 @@ pub struct ObservedElement {
     pub frame: Option<ElementFrame>,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ElementFrame {
     pub x: f64,
@@ -186,7 +186,33 @@ pub struct PressResult {
     pub action: String,
     pub dispatched: bool,
     pub requires_observation: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub observation_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expires_in_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub elements: Option<Vec<ObservedElement>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub truncated: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effect: Option<ActionEffect>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub post_read_error: Option<String>,
     pub elapsed_ms: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActionEffect {
+    pub kind: ActionEffectKind,
+    pub changed_elements: usize,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActionEffectKind {
+    Changed,
+    Unchanged,
 }
 
 #[derive(Clone)]
@@ -347,6 +373,48 @@ pub enum EngineError {
     AccessibilityActionOutcomeUnknown(String),
 }
 
+impl EngineError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::UnsupportedPlatform => "unsupported_platform",
+            Self::ApplicationDiscovery(_) => "application_discovery_failed",
+            Self::ApplicationNotFound => "application_not_found",
+            Self::ApplicationAmbiguous(_) => "application_ambiguous",
+            Self::AccessibilityNotAllowed => "accessibility_not_allowed",
+            Self::AccessibilityRead(_) => "accessibility_read_failed",
+            Self::ScreenRecordingNotAllowed => "screen_recording_not_allowed",
+            Self::WindowNotFound => "window_not_found",
+            Self::Capture(_) => "capture_failed",
+            Self::StaleObservation => "stale_observation",
+            Self::ElementNotObserved => "element_not_observed",
+            Self::ElementChanged => "element_changed",
+            Self::ElementIdentityUnavailable => "element_identity_unavailable",
+            Self::ElementDisabled => "element_disabled",
+            Self::ActionUnsupported => "unsupported_action",
+            Self::ActionPreparation(_) => "action_preparation_failed",
+            Self::AccessibilityActionOutcomeUnknown(_) => "accessibility_action_outcome_unknown",
+        }
+    }
+}
+
+fn classify_effect(before: &[ObservedElement], after: &[ObservedElement]) -> ActionEffect {
+    let shared = before.len().min(after.len());
+    let changed = before[..shared]
+        .iter()
+        .zip(&after[..shared])
+        .filter(|(left, right)| left != right)
+        .count()
+        + before.len().abs_diff(after.len());
+    ActionEffect {
+        kind: if changed == 0 {
+            ActionEffectKind::Unchanged
+        } else {
+            ActionEffectKind::Changed
+        },
+        changed_elements: changed,
+    }
+}
+
 pub trait EngineService: Send + Sync {
     fn handle(
         &self,
@@ -466,14 +534,43 @@ impl EngineService for LocalEngine {
                     let mut observations = self.observation_store();
                     observations.get(&options.observation_id)
                 };
-                stored
-                    .and_then(|stored| {
-                        native::press(&stored, &options.element_id, || {
-                            let mut observations = self.observation_store();
-                            observations.consume(&options.observation_id)
-                        })
-                    })
-                    .map(EngineResponse::Press)
+                stored.and_then(|stored| {
+                    let mut result = native::press(&stored, &options.element_id, || {
+                        let mut observations = self.observation_store();
+                        observations.consume(&options.observation_id)
+                    })?;
+                    let next_options = ObserveOptions::bounded(
+                        AppTarget::Pid {
+                            pid: stored.app.pid,
+                        },
+                        stored.options.limit,
+                        stored.options.max_depth,
+                    );
+                    let observation_id = Uuid::new_v4().to_string();
+                    let ttl = { self.observation_store().ttl };
+                    match native::observe(&next_options, observation_id, ttl) {
+                        Ok(observation) => {
+                            result.effect =
+                                Some(classify_effect(&stored.elements, &observation.elements));
+                            result.requires_observation = false;
+                            result.observation_id = Some(observation.observation_id.clone());
+                            result.expires_in_ms = Some(observation.expires_in_ms);
+                            result.elements = Some(observation.elements.clone());
+                            result.truncated = Some(observation.truncated);
+                            self.observation_store().insert(
+                                observation.observation_id.clone(),
+                                &observation,
+                                next_options,
+                            );
+                        }
+                        Err(error) => {
+                            // AXPress already returned success. A failed paired read cannot turn it
+                            // into a replayable error or claim that its effect is known.
+                            result.post_read_error = Some(error.code().to_string());
+                        }
+                    }
+                    Ok(EngineResponse::Press(result))
+                })
             }
         };
         match &result {
@@ -498,7 +595,16 @@ impl EngineService for LocalEngine {
                 );
                 span.finish(Outcome::Success, None);
             }
-            Ok(EngineResponse::Press(_)) => span.finish(Outcome::Success, None),
+            Ok(EngineResponse::Press(result)) => {
+                span.count(
+                    "successorElements",
+                    result
+                        .elements
+                        .as_ref()
+                        .map_or(0, |elements| elements.len()) as u64,
+                );
+                span.finish(Outcome::Success, None);
+            }
             Err(
                 EngineError::StaleObservation
                 | EngineError::ElementNotObserved
@@ -739,6 +845,12 @@ mod native {
             action: kAXPressAction.to_string(),
             dispatched: true,
             requires_observation: true,
+            observation_id: None,
+            expires_in_ms: None,
+            elements: None,
+            truncated: None,
+            effect: None,
+            post_read_error: None,
             elapsed_ms: started.elapsed().as_secs_f64() * 1_000.0,
         })
     }

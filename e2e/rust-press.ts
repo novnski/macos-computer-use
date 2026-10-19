@@ -61,9 +61,19 @@ type Observation = {
     id: string;
     role?: string;
     title?: string;
+    text?: string;
     identifier?: string;
     frame?: { x: number; y: number; width: number; height: number };
   }[];
+};
+type PressResult = {
+  action: string;
+  dispatched: boolean;
+  requiresObservation: boolean;
+  observationId?: string;
+  expiresInMs?: number;
+  elements?: Observation["elements"];
+  effect?: { kind: "changed" | "unchanged"; changedElements: number };
 };
 
 const readState = async (): Promise<FixtureState> =>
@@ -93,7 +103,8 @@ const userFront = frontmostApp();
 const client = new Client({ name: "rust-press-e2e", version: "1" });
 let fixture: BackgroundApp | undefined;
 let observation!: Observation;
-let result: Record<string, unknown> | undefined;
+let result: PressResult | undefined;
+let chainedResult: PressResult | undefined;
 let replayText = "";
 let expiredText = "";
 let invalidText = "";
@@ -187,11 +198,21 @@ try {
   const pressedText =
     pressed.content.find((item) => item.type === "text")?.text ?? "";
   assert.equal(pressed.isError, false, pressedText);
-  result = JSON.parse(pressedText) as Record<string, unknown>;
+  result = JSON.parse(pressedText) as PressResult;
   assert.equal(result.dispatched, true);
   assert.equal(result.action, "AXPress");
-  assert.equal(result.elementId, increment?.id);
-  assert.equal(result.requiresObservation, true);
+  assert.equal(result.requiresObservation, false);
+  assert.match(result.observationId ?? "", /^[0-9a-f-]{36}$/);
+  assert.equal(result.expiresInMs, 750);
+  assert.equal(result.effect?.kind, "changed");
+  assert.ok(
+    (result.effect?.changedElements ?? 0) > 0,
+    JSON.stringify(result.effect),
+  );
+  assert.ok(
+    result.elements?.some((element) => element.text === "Count: 1"),
+    "paired successor observes Count: 1",
+  );
   const afterPress = await eventually(
     readState,
     (state) => state.count === 1,
@@ -212,6 +233,32 @@ try {
   await Bun.sleep(200);
   assert.equal((await readState()).count, 1, "replay sent no second press");
 
+  const successorIncrement = result.elements?.find(
+    (element) => element.identifier === "batch.increment",
+  );
+  assert.ok(successorIncrement, "successor contains Increment");
+  await mark("pressing_from_successor");
+  const chained = await press(
+    result.observationId ?? "",
+    successorIncrement?.id ?? "",
+  );
+  const chainedText =
+    chained.content.find((item) => item.type === "text")?.text ?? "";
+  assert.equal(chained.isError, false, chainedText);
+  chainedResult = JSON.parse(chainedText) as PressResult;
+  assert.equal(chainedResult.requiresObservation, false);
+  assert.equal(chainedResult.effect?.kind, "changed");
+  assert.ok(
+    chainedResult.elements?.some((element) => element.text === "Count: 2"),
+    "chained successor observes Count: 2",
+  );
+  await eventually(
+    readState,
+    (state) => state.count === 2,
+    "the successor observation authorizes the next AXPress",
+  );
+  await mark("successor_press_completed");
+
   await mark("observing_for_expiry");
   const expiring = await observe();
   await mark("observed_for_expiry");
@@ -230,7 +277,7 @@ try {
     expired.content.find((item) => item.type === "text")?.text ?? "";
   assert.equal(expired.isError, true, expiredText);
   assert.match(expiredText, /stale_observation/);
-  assert.equal((await readState()).count, 1, "expired authority sent no press");
+  assert.equal((await readState()).count, 2, "expired authority sent no press");
 
   // Two requests racing on one observation still authorize exactly one native dispatch.
   await mark("observing_for_concurrent_press");
@@ -263,14 +310,14 @@ try {
   );
   const afterConcurrent = await eventually(
     readState,
-    (state) => state.count === 2,
+    (state) => state.count === 3,
     "concurrent requests dispatched exactly one press",
   );
   await Bun.sleep(200);
-  assert.equal((await readState()).count, 2, "concurrent race sent no replay");
+  assert.equal((await readState()).count, 3, "concurrent race sent no replay");
   assert.equal(
     afterConcurrent.events.filter((event) => event.name === "increment").length,
-    2,
+    3,
     "the fixture recorded one increment per distinct observation",
   );
   await mark("concurrent_press_guarded");
@@ -297,8 +344,8 @@ assert.equal(
   pressSpans.filter(
     (event) => (event.fields as Record<string, unknown>)?.outcome === "success",
   ).length,
-  2,
-  "trace records one serial and one concurrent-winner dispatch",
+  3,
+  "trace records the serial chain and one concurrent-winner dispatch",
 );
 assert.ok(
   pressSpans.filter(
@@ -311,6 +358,7 @@ const evidence = {
   fixturePid: fixture?.pid,
   observation,
   result,
+  chainedResult,
   invalidText,
   replayText,
   expiredText,

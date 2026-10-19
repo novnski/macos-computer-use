@@ -127,7 +127,7 @@ impl MigrationServer {
     /// Dispatch one guarded AXPress from a fresh Rust observation.
     #[tool(
         name = "mcu_rust_press",
-        description = "Press one identified control after revalidating its Rust observation. The observation is consumed immediately before dispatch and can never be replayed. Migration probe only."
+        description = "Press one identified control after revalidating its Rust observation. The observation is consumed immediately before dispatch and can never be replayed. A successful paired read returns the next observationId, elements and effect; otherwise requiresObservation stays true. Migration probe only."
     )]
     fn rust_press(
         &self,
