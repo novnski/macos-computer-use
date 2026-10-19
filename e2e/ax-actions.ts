@@ -916,38 +916,41 @@ try {
       return error;
     },
   );
+  // A screenshot's captureId authorizes one action and brings back no next observation.
+  async function clickFieldByCapture(extra: Record<string, unknown> = {}) {
+    const o = await observe();
+    const field = find(o, (item) => item.role === "AXTextField", "field");
+    const windowId = (o as unknown as { windows: { windowId: number }[] })
+      .windows[0].windowId;
+    const reply = await call("macos_screenshot", { app: app(), windowId });
+    const text = (
+      (reply.data?.content as { type: string; text?: string }[] | undefined) ??
+      []
+    ).find((item) => item.type === "text")?.text;
+    const shot = (
+      reply.data?.captureId ? reply.data : JSON.parse(text ?? "{}")
+    ) as {
+      captureId: string;
+      pixelWidth: number;
+      pixelHeight: number;
+      bounds: { x: number; y: number; width: number; height: number };
+    };
+    const bounds = field.bounds as NonNullable<typeof field.bounds>;
+    return ok("macos_click", {
+      observationId: shot.captureId,
+      ...extra,
+      x:
+        ((bounds.x + bounds.width / 2 - shot.bounds.x) * shot.pixelWidth) /
+        shot.bounds.width,
+      y:
+        ((bounds.y + bounds.height / 2 - shot.bounds.y) * shot.pixelHeight) /
+        shot.bounds.height,
+    });
+  }
   await check(
     "after an action without a next observation, an observation-free command waits for a look",
     async () => {
-      // A screenshot's captureId authorizes one action and brings back no next observation.
-      const o = await observe();
-      const field = find(o, (item) => item.role === "AXTextField", "field");
-      const windowId = (o as unknown as { windows: { windowId: number }[] })
-        .windows[0].windowId;
-      const reply = await call("macos_screenshot", { app: app(), windowId });
-      const text = (
-        (reply.data?.content as
-          | { type: string; text?: string }[]
-          | undefined) ?? []
-      ).find((item) => item.type === "text")?.text;
-      const shot = (
-        reply.data?.captureId ? reply.data : JSON.parse(text ?? "{}")
-      ) as {
-        captureId: string;
-        pixelWidth: number;
-        pixelHeight: number;
-        bounds: { x: number; y: number; width: number; height: number };
-      };
-      const bounds = field.bounds as NonNullable<typeof field.bounds>;
-      await ok("macos_click", {
-        observationId: shot.captureId,
-        x:
-          ((bounds.x + bounds.width / 2 - shot.bounds.x) * shot.pixelWidth) /
-          shot.bounds.width,
-        y:
-          ((bounds.y + bounds.height / 2 - shot.bounds.y) * shot.pixelHeight) /
-          shot.bounds.height,
-      });
+      await clickFieldByCapture();
       const count = (await state()).invocations.length;
       const error = await refused(
         "macos_menu",
@@ -964,6 +967,22 @@ try {
       });
       await ranAfter(count, "delegate");
       return error;
+    },
+  );
+  // includeScreenshot's paired read is that look (docs/features/tool-loop.md, section 15).
+  await check(
+    "an action's own screenshot counts as the look an observation-free command waits for",
+    async () => {
+      const data = await clickFieldByCapture({ includeScreenshot: true });
+      assert.equal(String(data.observationId).length, 36, JSON.stringify(data));
+      const count = (await state()).invocations.length;
+      await ok("macos_menu", {
+        action: "invoke",
+        app: app(),
+        path: ["Actions", "Delegate Command"],
+      });
+      await ranAfter(count, "delegate");
+      return { screenshot: data.screenshot };
     },
   );
   // The menu command itself, never key events: foreground delivery does not apply, so the app

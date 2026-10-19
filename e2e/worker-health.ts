@@ -267,6 +267,32 @@ try {
     },
   );
 
+  await check(
+    "an action whose screenshot fails returns no observation that no longer works",
+    async () => {
+      // The click works; the paired read after it times out on the slow pane, which replaced
+      // the action's next observation (review of 4496d9b).
+      const o = await call(one, "macos_observe", { app: target });
+      const button = (o.data.elements as Json[]).find(
+        (row) => row.role === "AXButton" && row.title === "Increment",
+      );
+      await stopped?.command("slowwindow 4 0");
+      assert.ok(await stopped?.until((state) => Number(state.slowWindow) > 0));
+      const click = await call(one, "macos_click", {
+        observationId: o.data.observationId,
+        elementId: button.elementId,
+        includeScreenshot: true,
+      });
+      await stopped?.command("closeslow");
+      assert.ok(await stopped?.until((state) => state.slowWindow === 0, 20000));
+      assert.equal(click.ok, true, JSON.stringify(click.error));
+      assert.ok(click.data.screenshot?.error?.code, JSON.stringify(click.data));
+      assert.equal(click.data.observationId, null, JSON.stringify(click.data));
+      assert.equal(click.data.requiresObservation, true);
+      return { screenshot: click.data.screenshot, message: click.data.message };
+    },
+  );
+
   // ---- action_busy names its holder (item 9) ----
   await check(
     "action_busy names the request holding the lock, its client and how long",

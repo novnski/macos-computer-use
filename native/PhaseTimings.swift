@@ -73,6 +73,37 @@ extension Worker {
             retire(id, .used(operation: verb(operation), failure: nil, note: note), successor: next)
         }
         if upgraded { result["deliveryUpgrade"] = "foreground_lease" }
+        // includeScreenshot (docs/features/tool-loop.md, section 15): the paired read after the
+        // action, its settle and any lease. Its failure is reported, never the action's.
+        if input["includeScreenshot"] as? Bool == true, let pid = state?.pid {
+            do {
+                var capture: [String: Any] = ["app": String(pid)]
+                if let image = input["image"] { capture["image"] = image }
+                let paired = try observeWithScreenshot(capture)
+                // A fresh look: it also lifts the observation-free gate (section 14, item 3). Its
+                // elements go with its ID, so every listed element is usable (review of 4496d9b).
+                if let next = paired["observationId"] {
+                    result["observationId"] = next
+                    result["elements"] = paired["elements"] ?? []
+                    needsObservation.remove(pid)
+                }
+                result["screenshot"] = paired["screenshot"] ?? NSNull()
+                // The screenshot is that look: no "take a new screenshot" for a captureId click.
+                result["message"] = "Dispatched, not verified. Never replay it blindly. The screenshot and observationId are a fresh read after the action."
+            } catch let failure as Failure {
+                result["screenshot"] = ["error": ["code": failure.code, "message": failure.message]]
+                // A read that failed after it began replaced the action's next observation: return
+                // no ID rather than a dead one (review of 4496d9b). One that failed before (no
+                // permission, no window) left it usable.
+                if let id = result["observationId"] as? String, snapshots[id] == nil {
+                    result["observationId"] = NSNull()
+                    result.removeValue(forKey: "elements")
+                    result["requiresObservation"] = true
+                    needsObservation.insert(pid)
+                    result["message"] = "Dispatched, not verified. Never replay it blindly. The screenshot failed (\(failure.code)) and left no next observation: observe before the next action."
+                }
+            }
+        }
         if let state = state { noEffectHint(&result, prepared, state) }
         PhaseTimings.mark("leaseRestore")
         PhaseTimings.finish(into: &result)
