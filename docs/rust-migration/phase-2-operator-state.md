@@ -30,3 +30,27 @@ the [migration tracker](../RUST-MIGRATION-TASKS.md).
 
 This checkpoint proves ownership and lifecycle only. Applying Pause/Stop decisions before native
 read, capture and mutation dispatch remains `RM-037B`; GPUI controls remain `RM-060`.
+
+## Enforcement checkpoint
+
+- every server session id now travels in `RequestControl`, locally and across the engine socket.
+  Observe and capture check global Pause before resolving a target, then per-target stopped
+  membership before AX or pixel work. Mutations check membership before revalidation and again in
+  the atomic consume closure, so a Stop arriving during validation still prevents dispatch;
+- worker-self, protected-system and explicit/category user blocks remain in the same pre-native
+  target resolver. Operator refusals use stable `operator_paused` or `app_stopped_by_user`, return
+  outcome `refused`, do not consume observations, and emit no element, pixel, PNG-byte or successor
+  counts;
+- operator status and `turn_ended` bypass Pause/Stop so users and lifecycle cleanup cannot lock
+  themselves out. App-owned state still has no MCP mutation surface;
+- SSD VM `rust-operator-state`: PASS in 9 s against the Batch Fixture. A pre-pause observation could
+  not observe, capture or press while paused; after Resume the same token dispatched exactly once.
+  Per-target Stop then blocked A/B reads and A's successor without consuming it, while later session
+  C observed and pressed. Stop All blocked C's successor, Resume reused it successfully, and all
+  refusals were metadata-only. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T21-35-15-771Z/summary.json`;
+- the exact binary passed all 18 Rust VM suites. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T21-36-32-002Z/summary.json`.
+
+`RM-037` is complete. GPUI controls remain `RM-060`; foreground authorization and activation
+rollback now proceed under `RM-038`.

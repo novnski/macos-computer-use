@@ -3,6 +3,8 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
+use crate::EngineError;
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum OperatorCommand {
@@ -51,6 +53,30 @@ pub(crate) struct OperatorState {
 }
 
 impl OperatorState {
+    pub(crate) fn require_allowed(
+        &self,
+        session_id: &str,
+        target_key: Option<&str>,
+    ) -> Result<(), EngineError> {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.sessions.insert(session_id.to_string());
+        if state.paused {
+            return Err(EngineError::OperatorPaused);
+        }
+        if target_key.is_some_and(|key| {
+            state
+                .stopped
+                .get(key)
+                .is_some_and(|target| target.sessions.contains(session_id))
+        }) {
+            return Err(EngineError::AppStoppedByUser);
+        }
+        Ok(())
+    }
+
     pub(crate) fn apply(&self, command: OperatorCommand) {
         let mut state = self
             .state

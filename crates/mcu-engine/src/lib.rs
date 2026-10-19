@@ -35,6 +35,7 @@ const AX_READ_TIMEOUT: Duration = Duration::from_secs(1);
 pub struct RequestControl {
     cancelled: Arc<AtomicBool>,
     deadline: Option<Instant>,
+    session_id: Arc<str>,
 }
 
 impl RequestControl {
@@ -42,6 +43,15 @@ impl RequestControl {
         Self {
             cancelled: Arc::new(AtomicBool::new(false)),
             deadline: None,
+            session_id: Arc::from("embedded"),
+        }
+    }
+
+    pub fn for_session(session_id: impl Into<String>) -> Self {
+        Self {
+            cancelled: Arc::new(AtomicBool::new(false)),
+            deadline: None,
+            session_id: Arc::from(session_id.into()),
         }
     }
 
@@ -49,7 +59,20 @@ impl RequestControl {
         Self {
             cancelled: Arc::new(AtomicBool::new(false)),
             deadline: Some(Instant::now() + timeout),
+            session_id: Arc::from("embedded"),
         }
+    }
+
+    pub fn with_timeout_for_session(timeout: Duration, session_id: impl Into<String>) -> Self {
+        Self {
+            cancelled: Arc::new(AtomicBool::new(false)),
+            deadline: Some(Instant::now() + timeout),
+            session_id: Arc::from(session_id.into()),
+        }
+    }
+
+    pub fn session_id(&self) -> &str {
+        &self.session_id
     }
 
     pub fn cancel(&self) {
@@ -416,6 +439,7 @@ pub enum ActionEffectKind {
 include!("store.inc.rs");
 include!("service_trait.inc.rs");
 include!("service.inc.rs");
+include!("service_observation.inc.rs");
 
 #[cfg(target_os = "macos")]
 mod intervention {

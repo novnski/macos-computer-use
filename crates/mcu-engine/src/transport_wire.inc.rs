@@ -39,7 +39,7 @@ fn handle_connection(
             return;
         }
     };
-    let (id, trace, timeout_ms, request) = match message {
+    let (id, trace, timeout_ms, session_id, request) = match message {
         EngineMessage::Cancel { id } => {
             if let Some(control) = controls
                 .lock()
@@ -63,10 +63,14 @@ fn handle_connection(
             id,
             trace,
             timeout_ms,
+            session_id,
             request,
-        } => (id, *trace, timeout_ms, *request),
+        } => (id, *trace, timeout_ms, session_id, *request),
     };
-    let control = RequestControl::with_timeout(Duration::from_millis(timeout_ms.clamp(1, 120_000)));
+    let control = RequestControl::with_timeout_for_session(
+        Duration::from_millis(timeout_ms.clamp(1, 120_000)),
+        session_id,
+    );
     controls
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)

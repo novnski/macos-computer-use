@@ -230,6 +230,12 @@ pub enum EngineError {
         "request_timeout: the engine request deadline expired after input dispatch; held input was released; observe before deciding what to do and do not replay"
     )]
     TimeoutAfterDispatch,
+    #[error("operator_paused: computer use is paused by the user; nothing was read or sent")]
+    OperatorPaused,
+    #[error(
+        "app_stopped_by_user: the user stopped this app for the current session; nothing was read or sent"
+    )]
+    AppStoppedByUser,
 }
 
 impl EngineError {
@@ -276,6 +282,8 @@ impl EngineError {
             Self::TimeoutBeforeDispatch => "request_timeout",
             Self::CancelledAfterDispatch => "cancelled_after_dispatch",
             Self::TimeoutAfterDispatch => "request_timeout",
+            Self::OperatorPaused => "operator_paused",
+            Self::AppStoppedByUser => "app_stopped_by_user",
         }
     }
 
@@ -301,6 +309,7 @@ impl EngineError {
             | Self::InterventionMonitorUnavailable
             | Self::UserInteractionActive(_)
             | Self::UserInterventionRequiresObservation => Outcome::Refused,
+            Self::OperatorPaused | Self::AppStoppedByUser => Outcome::Refused,
             Self::AccessibilityActionOutcomeUnknown(_)
             | Self::InputInterrupted
             | Self::AppTerminatedDuringInput => Outcome::Unknown,

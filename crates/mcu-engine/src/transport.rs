@@ -30,6 +30,7 @@ enum EngineMessage {
         id: Uuid,
         trace: Box<TraceContext>,
         timeout_ms: u64,
+        session_id: String,
         request: Box<EngineRequest>,
     },
     Cancel {
@@ -134,6 +135,7 @@ impl EngineSocketClient {
                 id,
                 trace: Box::new(trace),
                 timeout_ms: request_timeout.as_millis().min(u128::from(u64::MAX)) as u64,
+                session_id: control.session_id().to_string(),
                 request: Box::new(request),
             },
         )

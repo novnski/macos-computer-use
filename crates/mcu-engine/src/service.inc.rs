@@ -138,6 +138,7 @@ impl LocalEngine {
             let mut observations = self.observation_store();
             observations.get(observation_id)
         }?;
+        self.require_operator(control, &stored.app)?;
         let result = native::perform_action(&stored, element_id, action, || {
             self.consume_observation(&stored, observation_id, control)
         })?;
@@ -155,6 +156,7 @@ impl LocalEngine {
             let mut observations = self.observation_store();
             observations.get(observation_id)
         }?;
+        self.require_operator(control, &stored.app)?;
         let result = native::press_key(
             &stored,
             key,
@@ -179,6 +181,7 @@ impl LocalEngine {
             let mut observations = self.observation_store();
             observations.get(observation_id)
         }?;
+        self.require_operator(control, &stored.app)?;
         let result = native::set_value(&stored, element_id, text, || {
             self.consume_observation(&stored, observation_id, control)
         })?;
@@ -194,6 +197,7 @@ impl LocalEngine {
             let mut observations = self.observation_store();
             observations.get(&options.observation_id)
         }?;
+        self.require_operator(control, &stored.app)?;
         let result = native::select_text(&stored, options, || {
             self.consume_observation(&stored, &options.observation_id, control)
         })?;
@@ -209,98 +213,13 @@ impl LocalEngine {
             let mut observations = self.observation_store();
             observations.get(&options.observation_id)
         }?;
+        self.require_operator(control, &stored.app)?;
         let result = native::insert_text(&stored, options, || {
             self.consume_observation(&stored, &options.observation_id, control)
         })?;
         Ok(self.action_successor(&stored, result))
     }
 
-    fn action_successor(
-        &self,
-        stored: &StoredObservation,
-        mut result: ActionResult,
-    ) -> ActionResult {
-        let next_options = ObserveOptions::bounded(
-            AppTarget::Pid {
-                pid: stored.app.pid,
-            },
-            stored.options.limit,
-            stored.options.max_depth,
-        );
-        let next_observation_id = Uuid::new_v4().to_string();
-        let ttl = { self.observation_store().ttl };
-        let intervention_read = self.interventions.begin(stored.app.pid);
-        match native::observe(&next_options, next_observation_id, ttl, None) {
-            Ok(mut observation) => {
-                observation.intervention = self.interventions.finish(intervention_read, true);
-                result.effect = Some(classify_effect(&stored.elements, &observation.elements));
-                result.requires_observation = false;
-                result.observation_id = Some(observation.observation_id.clone());
-                result.expires_in_ms = Some(observation.expires_in_ms);
-                result.elements = Some(observation.elements.clone());
-                result.truncated = Some(observation.truncated);
-                result.intervention = Some(observation.intervention.clone());
-                self.observation_store().insert(
-                    observation.observation_id.clone(),
-                    &observation,
-                    next_options,
-                );
-            }
-            Err(error) => {
-                let _ = self.interventions.finish(intervention_read, false);
-                // The action already returned success. A failed paired read cannot turn it into a
-                // replayable error or claim that its effect is known.
-                result.post_read_error = Some(error.code().to_string());
-            }
-        }
-        result
-    }
-
-    fn consume_observation(
-        &self,
-        stored: &StoredObservation,
-        observation_id: &str,
-        control: &RequestControl,
-    ) -> Result<(), EngineError> {
-        control.check_before_dispatch()?;
-        self.interventions.validate(&stored.intervention)?;
-        if self.observation_store().consume(observation_id) {
-            Ok(())
-        } else {
-            Err(EngineError::StaleObservation)
-        }
-    }
-
-    fn guarded_observe(
-        &self,
-        options: ObserveOptions,
-        control: &RequestControl,
-    ) -> Result<Observation, EngineError> {
-        let observation_id = Uuid::new_v4().to_string();
-        let ttl = { self.observation_store().ttl };
-        let resolved = native::resolve_target(&options.target)?;
-        let options = ObserveOptions::bounded(
-            AppTarget::Pid { pid: resolved.pid },
-            options.limit,
-            options.max_depth,
-        );
-        let intervention_read = self.interventions.begin(resolved.pid);
-        match native::observe(&options, observation_id, ttl, Some(control)) {
-            Ok(mut observation) => {
-                observation.intervention = self.interventions.finish(intervention_read, true);
-                self.observation_store().insert(
-                    observation.observation_id.clone(),
-                    &observation,
-                    options,
-                );
-                Ok(observation)
-            }
-            Err(error) => {
-                let _ = self.interventions.finish(intervention_read, false);
-                Err(error)
-            }
-        }
-    }
 }
 
 impl EngineService for LocalEngine {
@@ -339,7 +258,8 @@ impl EngineService for LocalEngine {
                 .guarded_observe(options, &control)
                 .map(EngineResponse::Observe),
             EngineRequest::Capture(options) => {
-                native::capture(&options).map(EngineResponse::Capture)
+                self.guarded_capture(options, &control)
+                    .map(EngineResponse::Capture)
             }
             EngineRequest::Press(options) => self
                 .observed_action(
@@ -457,7 +377,9 @@ impl EngineService for LocalEngine {
                 | EngineError::UnsupportedKey(_)
                 | EngineError::InterventionMonitorUnavailable
                 | EngineError::UserInteractionActive(_)
-                | EngineError::UserInterventionRequiresObservation,
+                | EngineError::UserInterventionRequiresObservation
+                | EngineError::OperatorPaused
+                | EngineError::AppStoppedByUser,
             ) => span.finish(
                 Outcome::Refused,
                 Some(SafeLabel::from_static("native_action_refused")),

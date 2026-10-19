@@ -118,7 +118,7 @@
             .map(ToOwned::to_owned)
     }
 
-    fn target_key(app: &RunningApplication) -> Option<String> {
+    pub(super) fn target_key(app: &RunningApplication) -> Option<String> {
         app.bundle_id
             .clone()
             .or_else(|| executable_path(app.pid).map(|path| format!("path:{path}")))

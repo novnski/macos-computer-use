@@ -54,7 +54,7 @@ impl MigrationServer {
         trace: TraceContext,
         cancellation: CancellationToken,
     ) -> Result<EngineResponse, EngineError> {
-        let control = RequestControl::unbounded();
+        let control = RequestControl::for_session(self.session_id.clone());
         let lifetime = self.lifetime.clone();
         if let Some(remote) = self.remote_engine.clone() {
             let id = Uuid::new_v4();
