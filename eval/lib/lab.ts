@@ -217,8 +217,24 @@ export const softResetScript = [
   "sleep 1",
   "ps -axo pid=,command= | awk '/ \\/(System\\/)?Applications\\/([^\\/]+\\/)?[^\\/]+\\.app\\/Contents\\/MacOS\\// {print $1}' | xargs kill -9 2>/dev/null",
   "killall Finder 2>/dev/null",
-  "sleep 1; true",
+  "sleep 1",
+  // Killed apps reopen their last windows and autosaved untitled documents on the next launch
+  // (smoke-2: Preview came up behind an earlier task's "Untitled" save sheet); upstream starts
+  // every task from a snapshot where none of that exists.
+  "rm -rf ~/Library/Saved\\ Application\\ State/* ~/Library/Autosave\\ Information/* ~/Library/Containers/*/Data/Library/Saved\\ Application\\ State/* ~/Library/Containers/*/Data/Library/Autosave\\ Information/* 2>/dev/null",
+  "true",
 ].join("\n");
+
+/**
+ * Saves the login environment for inLoginEnv. One MacArena grader (6b2f9a53) runs bare `python`,
+ * which the image lacks; its PyPDF2 lives in Homebrew's python3, so a `python` link to that goes
+ * last on PATH (a real `python` still wins).
+ */
+const saveEnvScript = [
+  'command -v python >/dev/null || { mkdir -p ~/.mcu-bin && ln -sf "$(command -v python3)" ~/.mcu-bin/python; }',
+  'export PATH="$PATH:$HOME/.mcu-bin"',
+  "export -p | grep -v -E '^declare -x (PWD|OLDPWD|SHLVL|_|SSH_[A-Z_]+)=' > ~/.mcu-env",
+].join("; ");
 
 export const noLockScript = [
   "defaults -currentHost write com.apple.screensaver idleTime -int 0",
@@ -259,10 +275,7 @@ export async function labSync(
   // The login environment, once (see inLoginEnv); a login shell, not this file, writes it.
   const env = await execLocal(
     "ssh",
-    [
-      ...sshArgs(lab),
-      `bash -lc ${quote("export -p | grep -v -E '^declare -x (PWD|OLDPWD|SHLVL|_|SSH_[A-Z_]+)=' > ~/.mcu-env")}`,
-    ],
+    [...sshArgs(lab), `bash -lc ${quote(saveEnvScript)}`],
     { timeoutMs: 60000 },
   );
   if (env.code !== 0)
