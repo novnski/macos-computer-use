@@ -979,6 +979,30 @@ try {
       return { fallback: data.pressFallback, clicks: clicks.length };
     },
   );
+  // The fallback clicks only the element itself (review of 354cadd): not another element lying
+  // over its centre, and not a disabled one; both keep the refusal.
+  for (const [label, what] of [
+    ["Covered refusing press", "another element covers"],
+    ["Disabled refusing press", "is disabled"],
+  ] as const) {
+    await check(
+      `a refused press on an element that ${what} keeps the refusal and clicks nothing`,
+      async () => {
+        const t = await fixtureTime();
+        const o = await observe();
+        const button = find(o, label, "AXButton");
+        const error = await refused(
+          "macos_click",
+          { observationId: o.observationId, elementId: button.elementId },
+          "accessibility_error",
+        );
+        await Bun.sleep(300);
+        const events = await eventsSince(t, ["cover_click", "refusing_click"]);
+        assert.equal(events.length, 0, JSON.stringify(events));
+        return error;
+      },
+    );
+  }
   await check(
     "target focused without a focused element is refused",
     async () => {

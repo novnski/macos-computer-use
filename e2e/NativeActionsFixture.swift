@@ -168,9 +168,18 @@ func stallIfRequested(_ path: String) {
 }
 /// A button that refuses AXPress (the action fails) and records the pointer clicks it gets.
 final class RefusingPress: NSView {
+    let label: String
+    let enabled: Bool
+    init(frame: NSRect, label: String = "Refusing press", enabled: Bool = true) {
+        self.label = label
+        self.enabled = enabled
+        super.init(frame: frame)
+    }
+    required init?(coder: NSCoder) { fatalError() }
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .button }
-    override func accessibilityLabel() -> String? { "Refusing press" }
+    override func accessibilityLabel() -> String? { label }
+    override func isAccessibilityEnabled() -> Bool { enabled }
     // AppKit answers AXPress with -25200 (kAXErrorFailure) when the press handler raises; returning
     // false still answers success (measured in the test VM, macOS 27).
     override func accessibilityPerformPress() -> Bool {
@@ -178,7 +187,16 @@ final class RefusingPress: NSView {
         return false
     }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseDown(with event: NSEvent) { record("refusing_click") }
+    override func mouseDown(with event: NSEvent) { record("refusing_click", ["label": label]) }
+}
+/// Lies over another element of the same window: a pointer click at that element's centre lands
+/// here (the press fallback's hit test; review of 354cadd).
+final class PressCover: NSView {
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .group }
+    override func accessibilityLabel() -> String? { "Press cover" }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { record("cover_click") }
 }
 /// Exits the app on mouse down: the click's mouse up finds the app gone.
 final class QuitOnPressView: NSView {
@@ -232,6 +250,8 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
     let tabCheckbox = TabCheckbox(checkboxWithTitle: "Tab checkbox", target: nil, action: nil)
     /// Lists AXPress but refuses it, and takes pointer clicks (smoke-2 878dd2c5, Disk Utility).
     let refusing = RefusingPress(frame: NSRect(x: 230, y: 480, width: 100, height: 22))
+    let coveredRefusing = RefusingPress(frame: NSRect(x: 20, y: 455, width: 100, height: 20), label: "Covered refusing press")
+    let disabledRefusing = RefusingPress(frame: NSRect(x: 130, y: 455, width: 100, height: 20), label: "Disabled refusing press", enabled: false)
     let canvas = Canvas(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
     let probe = PointerProbe(frame: NSRect(x: 340, y: 190, width: 300, height: 80))
     var cover: NSWindow?
@@ -279,6 +299,9 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
         tabCheckbox.frame = NSRect(x: 20, y: 480, width: 200, height: 22)
         content.addSubview(tabCheckbox)
         content.addSubview(refusing)
+        content.addSubview(coveredRefusing)
+        content.addSubview(PressCover(frame: coveredRefusing.frame))
+        content.addSubview(disabledRefusing)
         secureField.frame = NSRect(x: 340, y: 560, width: 300, height: 26)
         secureField.setAccessibilityLabel("Secret field")
         content.addSubview(secureField)

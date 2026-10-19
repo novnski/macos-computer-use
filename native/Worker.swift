@@ -1258,6 +1258,28 @@ final class Worker {
         defer { actionLockHeld = false; actionLockFD = -1 }
         return try body()
     }
+    /// Where a click whose AXPress the element refused may go instead (review of 354cadd): the
+    /// centre of a non-empty frame, on a display and inside the element's window, of an element
+    /// that is not disabled, where a hit test finds that element or one of its descendants (not
+    /// another element lying over it). Anything else keeps the refusal.
+    func pressFallbackPoint(_ element: AXUIElement, pid: pid_t) -> CGPoint? {
+        guard let rect = frame(element), rect.width >= 1, rect.height >= 1,
+              attribute(element, kAXEnabledAttribute) as? Bool != false else { return nil }
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        var displays: UInt32 = 0
+        guard CGGetDisplaysWithPoint(center, 0, nil, &displays) == .success, displays > 0 else { return nil }
+        if let window = AXActionSupport.element(attribute(element, kAXWindowAttribute)), let bounds = frame(window), !bounds.contains(center) { return nil }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 1)
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(app, Float(center.x), Float(center.y), &hit) == .success, var current = hit else { return nil }
+        for _ in 0..<32 {
+            if CFEqual(current, element) { return center }
+            guard let parent = AXActionSupport.element(attribute(current, kAXParentAttribute)) else { return nil }
+            current = parent
+        }
+        return nil
+    }
     /// After an Objective-C exception unwound a request (SafeReplies.swift), none of its Swift
     /// cleanups ran: the read budget's scope, the action lock, the activity indicator and the
     /// request's bookkeeping are put back here. Keys or buttons an input step held stay as they
@@ -1426,12 +1448,11 @@ final class Worker {
                         try hold(500)
                         extraResult = ["lateAction": ["action": action, "axError": Int(code.rawValue)]]
                     } else if code == .failure || code == .actionUnsupported, action == kAXPressAction, operation == "click",
-                              !GlobalPointerApps.uses(runningApplication(state.pid)), let rect = frame(element) {
+                              !GlobalPointerApps.uses(runningApplication(state.pid)), let location = pressFallbackPoint(element, pid: state.pid) {
                         // The app refused the press or does not support it on this element, so it did
                         // not happen: click its centre with the pointer, as for an element without
                         // AXPress (Disk Utility -25205, smoke-2 878dd2c5). An app that clicks at the
                         // real pointer (LibreOffice) is told instead, below.
-                        let location = CGPoint(x: rect.midX, y: rect.midY)
                         try mouse(location, type: .leftMouseDown, button: .left, count: 1, pid: state.pid, flags: [])
                         defer { try? mouse(location, type: .leftMouseUp, button: .left, count: 1, pid: state.pid, flags: []) }
                         try hold(50)
