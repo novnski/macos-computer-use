@@ -450,6 +450,8 @@ pub struct ForegroundLeaseResult {
     pub activation_method: String,
     pub restored: bool,
     pub restore_method: String,
+    pub previous_window_captured: bool,
+    pub key_window_restored: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

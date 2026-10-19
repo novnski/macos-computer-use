@@ -60,6 +60,10 @@ All timestamp-only paths above are under
 | RM-038C1 | complete | RM-038A, RM-038B | Explicitly authorized foreground key lease with target activation and previous-app restore. | Full matrix `2026-10-19T22-24-55-877Z`; final split `2026-10-19T22-33-30-176Z`. |
 | RM-038C2 | complete | RM-038C1 | Lease policy/operator/intervention/cancellation/liveness checkpoints with cleanup on abnormal exit. | `rust-foreground-lease`; full matrix `2026-10-19T22-43-33-039Z`. |
 | RM-038C3A | complete | RM-038C2 | Isolated window-server fallback and bounded repeated-activation loop protection. | `rust-focus-guard`; full matrix `2026-10-19T22-54-58-861Z`. |
+| RM-038C3B | complete | RM-038C3A | Exact prior key-window capture/restoration across normal and abnormal full-screen leases. | `rust-key-window-lease`; full matrix `2026-10-19T23-26-03-748Z`. |
+| RM-038C3 | complete | RM-038C3A, RM-038C3B | Prior key-window/Space restoration plus bounded window-server fallback and activation-loop protection. | `rust-focus-guard`, `rust-key-window-lease`; 22-suite matrix. |
+| RM-038C | complete | RM-038C1, RM-038C2, RM-038C3 | Foreground leases, policy/liveness checkpoints, held-input cleanup and exact prior-window restoration. | `rust-foreground-lease`, `rust-key-window-lease`; 22-suite matrix. |
+| RM-038 | complete | RM-038A, RM-038B, RM-038C | App-owned focus guard, persistent foreground policy, idle authorization, activation rollback and foreground leases. | Full matrix `2026-10-19T23-26-03-748Z`. |
 | RM-040A | complete | RM-030, RM-036 | Observed background non-modifier key press. | `d3db197`; `rust-key`. |
 | RM-040B | complete | RM-040B1, RM-040B2 | Modifier chords, held-key cleanup, deadlines, cancellation, disconnect and shutdown release. | `0c38a2e`, `ba45205`, `6ad6815`, `14f4b9d`. |
 | RM-040B1 | complete | RM-040A | Modifier chords and held-key release on intervention/target exit. | `0c38a2e`; key matrices above. |

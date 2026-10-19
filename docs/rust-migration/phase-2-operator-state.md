@@ -158,4 +158,24 @@ Prior key-window/Space restoration and the bounded window-server fallback remain
 - the exact binary passed all 21 Rust VM suites. Evidence:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T22-54-58-861Z/summary.json`.
 
-Prior key-window and full-screen Space capture/restoration remain `RM-038C3B`.
+## Exact key-window and full-screen Space restoration checkpoint
+
+- a foreground lease now retains the previous app's focused AX window before activating the target,
+  falling back to its main window only when no focused window is available. Result metadata states
+  independently whether a window was captured and whether that exact window was restored;
+- cleanup restores the previous front process first, marks the retained window main, raises it,
+  reasserts the owning app as frontmost and verifies the focused window by Core Foundation identity.
+  The same cleanup runs through RAII on cancellation and the other abnormal exits covered by the
+  preceding lease checkpoint;
+- SSD VM `rust-key-window-lease`: PASS in 16 s. A dedicated two-window stand-in made its secondary
+  window key and full-screen before the target lease. Both a normal Escape lease and a cancelled
+  five-second lease returned to the same active secondary full-screen window; the connected app host
+  then exited cleanly and removed its socket. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T23-24-30-520Z/summary.json`;
+- the exact binary passed all 22 Rust VM suites. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T23-26-03-748Z/summary.json`.
+
+`RM-038` is complete: persistent policy, idle authorization, focus guarding, bounded activation
+rollback, foreground leases, abnormal cleanup and prior app/key-window/Space restoration now have
+app-owned implementations and native-fixture evidence. Foreground/menu key routing proceeds under
+`RM-040C`; pointer routing remains `RM-041`.

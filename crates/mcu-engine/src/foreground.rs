@@ -6,6 +6,11 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use accessibility::{AXUIElement, AXUIElementAttributes};
+use core_foundation::{
+    base::{CFEqual, TCFType},
+    string::CFString,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -119,6 +124,7 @@ pub(crate) struct ForegroundLease {
     target_pid: i32,
     previous_pid: Option<i32>,
     activation_method: String,
+    previous_window: Option<AXUIElement>,
     focus_guard: Arc<FocusGuard>,
     policy: Arc<ForegroundPolicy>,
     finished: bool,
@@ -133,6 +139,7 @@ impl ForegroundLease {
     ) -> Result<Self, EngineError> {
         policy.authorize("foreground key lease")?;
         let previous_pid = focus::frontmost_pid().filter(|pid| *pid != target.pid);
+        let previous_window = previous_pid.and_then(focused_window);
         focus_guard.allow(target.pid, duration.saturating_add(Duration::from_secs(3)));
         let (activated, activation_method) = if focus::frontmost_pid() == Some(target.pid) {
             (true, "already_frontmost".to_string())
@@ -149,6 +156,7 @@ impl ForegroundLease {
             target_pid: target.pid,
             previous_pid,
             activation_method,
+            previous_window,
             focus_guard,
             policy,
             finished: false,
@@ -164,7 +172,7 @@ impl ForegroundLease {
     }
 
     pub(crate) fn finish(mut self) -> ForegroundLeaseResult {
-        let (restored, restore_method) = self.restore();
+        let (restored, restore_method, key_window_restored) = self.restore();
         self.finished = true;
         ForegroundLeaseResult {
             target_pid: self.target_pid,
@@ -173,15 +181,22 @@ impl ForegroundLease {
             activation_method: self.activation_method.clone(),
             restored,
             restore_method,
+            previous_window_captured: self.previous_window.is_some(),
+            key_window_restored,
         }
     }
 
-    fn restore(&self) -> (bool, String) {
+    fn restore(&self) -> (bool, String, Option<bool>) {
         self.focus_guard.disallow(self.target_pid);
-        match self.previous_pid {
+        let (restored, method) = match self.previous_pid {
             Some(previous) => focus::activate_pid(previous),
             None => (true, "no_previous_app".to_string()),
-        }
+        };
+        let key_window_restored = self
+            .previous_window
+            .as_ref()
+            .map(|window| restored && restore_key_window(self.previous_pid, window));
+        (restored, method, key_window_restored)
     }
 }
 
@@ -191,6 +206,28 @@ impl Drop for ForegroundLease {
             let _ = self.restore();
         }
     }
+}
+
+fn focused_window(pid: i32) -> Option<AXUIElement> {
+    let root = AXUIElement::application(pid);
+    let _ = root.set_messaging_timeout(1.0);
+    root.focused_window().or_else(|_| root.main_window()).ok()
+}
+
+fn restore_key_window(pid: Option<i32>, window: &AXUIElement) -> bool {
+    let Some(pid) = pid else {
+        return false;
+    };
+    let _ = window.set_main(true);
+    let _ = window.perform_action(&CFString::from_static_string("AXRaise"));
+    let root = AXUIElement::application(pid);
+    let _ = root.set_frontmost(true);
+    std::thread::sleep(Duration::from_millis(100));
+    let Ok(focused) = root.focused_window() else {
+        return false;
+    };
+    // SAFETY: both retained AXUIElements remain alive through this identity comparison.
+    unsafe { CFEqual(focused.as_CFTypeRef(), window.as_CFTypeRef()) != 0 }
 }
 
 fn validated(mut policy: StoredPolicy) -> StoredPolicy {
