@@ -119,6 +119,7 @@ pub(crate) struct ForegroundLease {
     target_pid: i32,
     previous_pid: Option<i32>,
     activation_method: String,
+    focus_guard: Arc<FocusGuard>,
     policy: Arc<ForegroundPolicy>,
     finished: bool,
 }
@@ -148,6 +149,7 @@ impl ForegroundLease {
             target_pid: target.pid,
             previous_pid,
             activation_method,
+            focus_guard,
             policy,
             finished: false,
         })
@@ -175,6 +177,7 @@ impl ForegroundLease {
     }
 
     fn restore(&self) -> (bool, String) {
+        self.focus_guard.disallow(self.target_pid);
         match self.previous_pid {
             Some(previous) => focus::activate_pid(previous),
             None => (true, "no_previous_app".to_string()),

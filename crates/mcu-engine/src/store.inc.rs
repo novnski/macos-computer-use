@@ -244,6 +244,10 @@ pub enum EngineError {
         "foreground_changed: the target left the foreground during input; held input was released and the previous app was restored; observe before deciding what to do and do not replay"
     )]
     ForegroundChanged,
+    #[error(
+        "foreground_lease_interrupted: foreground lease stopped after dispatch ({0}); held input was released and the previous app was restored; observe before deciding what to do and do not replay"
+    )]
+    ForegroundLeaseInterrupted(String),
 }
 
 impl EngineError {
@@ -295,6 +299,7 @@ impl EngineError {
             Self::ForegroundBlocked(_) => "foreground_blocked_by_policy",
             Self::ForegroundActivationFailed => "foreground_activation_failed",
             Self::ForegroundChanged => "foreground_changed",
+            Self::ForegroundLeaseInterrupted(_) => "foreground_lease_interrupted",
         }
     }
 
@@ -324,6 +329,7 @@ impl EngineError {
             Self::ForegroundBlocked(_) => Outcome::Refused,
             Self::ForegroundActivationFailed => Outcome::Refused,
             Self::ForegroundChanged => Outcome::Unknown,
+            Self::ForegroundLeaseInterrupted(_) => Outcome::Unknown,
             Self::AccessibilityActionOutcomeUnknown(_)
             | Self::InputInterrupted
             | Self::AppTerminatedDuringInput => Outcome::Unknown,

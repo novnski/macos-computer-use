@@ -166,6 +166,16 @@ impl FocusGuard {
         }
     }
 
+    pub(crate) fn disallow(&self, pid: i32) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(target) = state.targets.get_mut(&pid) {
+            target.allowed_until = Instant::now();
+        }
+    }
+
     pub(crate) fn release_session(&self, session_id: &str) {
         let mut state = self
             .state

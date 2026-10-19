@@ -35,6 +35,7 @@ const fixtureBinary = resolve(
   fixtureDirectory,
   "Contents/MacOS/rust-key-fixture",
 );
+const injector = resolve(artifact, "external-input");
 const bundleId = "dev.novnski.macos-computer-use.fixture.foreground-lease";
 await mkdir(resolve(fixtureDirectory, "Contents/MacOS"), { recursive: true });
 await mkdir(privateDirectory, { recursive: true, mode: 0o700 });
@@ -53,6 +54,10 @@ execFileSync(
   ],
   { cwd: root, stdio: "inherit" },
 );
+execFileSync("xcrun", ["swiftc", "e2e/ExternalInput.swift", "-o", injector], {
+  cwd: root,
+  stdio: "inherit",
+});
 await writeFile(
   resolve(fixtureDirectory, "Contents/Info.plist"),
   `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${bundleId}</string><key>CFBundleName</key><string>Rust Key Fixture</string><key>CFBundleExecutable</key><string>rust-key-fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
@@ -105,22 +110,42 @@ const childExit = (child: ChildProcessWithoutNullStreams) =>
   new Promise<number | null>((resolveExit) =>
     child.once("exit", (code) => resolveExit(code)),
   );
-const commandAlways = async () => {
-  await writeFile(
-    operatorTemp,
-    `${JSON.stringify({
-      action: "set_foreground_policy",
-      mode: "always",
-      idle_seconds: 30,
-    })}\n`,
-  );
+const command = async (value: Record<string, unknown>) => {
+  await writeFile(operatorTemp, `${JSON.stringify(value)}\n`);
   await rename(operatorTemp, operatorPath);
   await eventually(
     async () => existsSync(operatorPath),
     (exists) => !exists,
-    "always foreground policy command",
+    `operator command ${String(value.action)}`,
   );
 };
+const observe = async (client: Client): Promise<Observation> => {
+  const result = await client.callTool(
+    {
+      name: "mcu_rust_observe",
+      arguments: { app: bundleId, limit: 40, max_depth: 8 },
+    },
+    { timeout: 30_000 },
+  );
+  const text = result.content.find((item) => item.type === "text")?.text ?? "";
+  assert.equal(result.isError, false, text);
+  return JSON.parse(text) as Observation;
+};
+const hold = (client: Client, observation: Observation, signal?: AbortSignal) =>
+  client.callTool(
+    {
+      name: "mcu_rust_press_key",
+      arguments: {
+        observation_id: observation.observationId,
+        key: "shift+space",
+        duration_ms: 5_000,
+        foreground: "lease",
+      },
+    },
+    { timeout: 30_000, signal },
+  );
+const resultText = (result: Awaited<ReturnType<typeof hold>>) =>
+  result.content.find((item) => item.type === "text")?.text ?? "";
 
 const userFront = frontmostApp();
 let fixture: BackgroundApp | undefined;
@@ -145,6 +170,10 @@ const transport = new StdioClientTransport({
 });
 let deniedText = "";
 let leaseResult!: LeaseResult;
+let pauseRefusal = "";
+let cancellationError = "";
+let interventionRefusal = "";
+let terminatedRefusal = "";
 let hostExit: number | null = null;
 try {
   fixture = await launchInBackground(
@@ -208,7 +237,11 @@ try {
   assert.match(deniedText, /foreground_blocked_by_policy/);
   assert.deepEqual((await readState()).events, []);
 
-  await commandAlways();
+  await command({
+    action: "set_foreground_policy",
+    mode: "always",
+    idle_seconds: 30,
+  });
   await eventually(
     async () => {
       const result = await client.callTool(
@@ -256,6 +289,163 @@ try {
   );
   assertUserFocusKept(userFront, "foreground key lease");
 
+  const pauseObservation = await observe(client);
+  const pausedHold = hold(client, pauseObservation);
+  await eventually(
+    readState,
+    (state) =>
+      state.events.filter(
+        (event) => event.kind === "key_down" && event.keyCode === 49,
+      ).length === 1,
+    "paused lease reached fixture",
+  );
+  await command({ action: "pause" });
+  const paused = await pausedHold;
+  pauseRefusal = resultText(paused);
+  assert.equal(paused.isError, true, pauseRefusal);
+  assert.match(pauseRefusal, /foreground_lease_interrupted/);
+  assert.match(pauseRefusal, /do not replay/);
+  await eventually(
+    readState,
+    (state) =>
+      state.events.filter(
+        (event) => event.kind === "key_up" && event.keyCode === 49,
+      ).length === 1,
+    "paused lease released Space",
+  );
+  await eventually(
+    async () => frontmostApp(),
+    (front) => front.pid === userFront.pid,
+    "paused lease restored previous app",
+  );
+  const pausedReplay = await client.callTool(
+    {
+      name: "mcu_rust_press_key",
+      arguments: {
+        observation_id: pauseObservation.observationId,
+        key: "escape",
+        foreground: "lease",
+      },
+    },
+    { timeout: 30_000 },
+  );
+  assert.equal(pausedReplay.isError, true, resultText(pausedReplay));
+  assert.match(resultText(pausedReplay), /stale_observation/);
+  await command({ action: "resume" });
+  await eventually(
+    async () => {
+      const result = await client.callTool(
+        { name: "mcu_rust_operator_status", arguments: {} },
+        { timeout: 30_000 },
+      );
+      const text =
+        result.content.find((item) => item.type === "text")?.text ?? "";
+      return JSON.parse(text) as { paused: boolean };
+    },
+    (status) => !status.paused,
+    "operator resumed",
+  );
+
+  const cancelledObservation = await observe(client);
+  const controller = new AbortController();
+  const cancelledHold = hold(
+    client,
+    cancelledObservation,
+    controller.signal,
+  ).then(
+    () => "unexpected success",
+    (error: unknown) => String(error),
+  );
+  await eventually(
+    readState,
+    (state) =>
+      state.events.filter(
+        (event) => event.kind === "key_down" && event.keyCode === 49,
+      ).length === 2,
+    "cancelled lease reached fixture",
+  );
+  controller.abort();
+  cancellationError = await cancelledHold;
+  assert.match(cancellationError, /abort|cancel/i);
+  await eventually(
+    readState,
+    (state) =>
+      state.events.filter(
+        (event) => event.kind === "key_up" && event.keyCode === 49,
+      ).length === 2,
+    "cancelled lease released Space",
+  );
+  await eventually(
+    async () => frontmostApp(),
+    (front) => front.pid === userFront.pid,
+    "cancelled lease restored previous app",
+  );
+  const cancelledReplay = await client.callTool(
+    {
+      name: "mcu_rust_press_key",
+      arguments: {
+        observation_id: cancelledObservation.observationId,
+        key: "escape",
+      },
+    },
+    { timeout: 30_000 },
+  );
+  assert.equal(cancelledReplay.isError, true, resultText(cancelledReplay));
+  assert.match(resultText(cancelledReplay), /stale_observation/);
+
+  const interventionObservation = await observe(client);
+  const interruptedHold = hold(client, interventionObservation);
+  await eventually(
+    readState,
+    (state) =>
+      state.events.filter(
+        (event) => event.kind === "key_down" && event.keyCode === 49,
+      ).length === 3,
+    "interrupted lease reached fixture",
+  );
+  execFileSync(injector, [String(fixture.pid)]);
+  const interrupted = await interruptedHold;
+  interventionRefusal = resultText(interrupted);
+  assert.equal(interrupted.isError, true, interventionRefusal);
+  assert.match(interventionRefusal, /user_interaction_active/);
+  assert.match(interventionRefusal, /do not replay/);
+  await eventually(
+    readState,
+    (state) =>
+      state.events.filter(
+        (event) => event.kind === "key_up" && event.keyCode === 49,
+      ).length === 3,
+    "interrupted lease released Space",
+  );
+  await eventually(
+    async () => frontmostApp(),
+    (front) => front.pid === userFront.pid,
+    "interrupted lease restored previous app",
+  );
+  await Bun.sleep(900);
+
+  const terminatedObservation = await observe(client);
+  const terminatedHold = hold(client, terminatedObservation);
+  await eventually(
+    readState,
+    (state) =>
+      state.events.filter(
+        (event) => event.kind === "key_down" && event.keyCode === 49,
+      ).length === 4,
+    "terminated lease reached fixture",
+  );
+  fixture.kill();
+  const terminated = await terminatedHold;
+  terminatedRefusal = resultText(terminated);
+  assert.equal(terminated.isError, true, terminatedRefusal);
+  assert.match(terminatedRefusal, /app_terminated/);
+  assert.match(terminatedRefusal, /do not replay/);
+  await eventually(
+    async () => frontmostApp(),
+    (front) => front.pid === userFront.pid,
+    "terminated lease restored previous app",
+  );
+
   await client.callTool(
     { name: "mcu_rust_turn_ended", arguments: {} },
     { timeout: 30_000 },
@@ -286,6 +476,25 @@ try {
 
 assert.equal(appStderr, "");
 assert.equal(serverStderr, "");
+const trace = (await readFile(appTrace, "utf8"))
+  .trim()
+  .split("\n")
+  .map(
+    (line) =>
+      JSON.parse(line) as {
+        event: string;
+        fields?: { operation?: string; outcome?: string };
+      },
+  );
+const keySpans = trace.filter(
+  (event) =>
+    event.event === "span_end" &&
+    event.fields?.operation === "engine.press_key",
+);
+assert.ok(
+  keySpans.filter((event) => event.fields?.outcome === "unknown").length >= 4,
+  JSON.stringify(keySpans),
+);
 await writeFile(
   resolve(artifact, "result.json"),
   `${JSON.stringify(
@@ -294,9 +503,15 @@ await writeFile(
       userFront,
       deniedText,
       leaseResult,
+      pauseRefusal,
+      cancellationError,
+      interventionRefusal,
+      terminatedRefusal,
       fixture: await readState(),
       hostExit,
       socketRemoved: !existsSync(socketPath),
+      keySpans,
+      traceEvents: trace.length,
     },
     null,
     2,

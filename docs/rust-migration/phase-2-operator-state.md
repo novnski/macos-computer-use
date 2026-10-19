@@ -120,3 +120,24 @@ Foreground leases, checkpoints and restoration remain `RM-038C`.
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T22-33-30-176Z/summary.json`.
 
 Abnormal lease checkpoints and Space/key-window restoration remain `RM-038C2`/`RM-038C3`.
+
+## Foreground lease abnormal-exit checkpoint
+
+- held leases recheck request cancellation/deadline, operator Pause/per-target Stop, foreground
+  policy, target foreground, intervention generation and target process liveness every 10 ms;
+- policy/operator failures after dispatch are reclassified as `foreground_lease_interrupted` with
+  outcome `unknown` and explicit no-replay wording. Cancellation/deadline, intervention,
+  foreground change and target exit retain their existing unknown outcomes;
+- RAII cleanup order is invariant: release base key/modifiers where the target still exists, revoke
+  the focus-guard allowance, restore the previous app, then cross the engine/MCP boundary. Consumed
+  authority remains stale on every abnormal path;
+- SSD VM `rust-foreground-lease`: PASS in 22 s. Mid-hold Pause, AbortController cancellation,
+  OS-delivered external input and target termination all ended five-second foreground holds early
+  and restored the prior app. Pause/cancel/intervention delivered Space-up before terminal handling;
+  target-exit release was attempted against the dead process. Replays were stale and app spans were
+  `unknown`. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T22-41-57-602Z/summary.json`;
+- the exact binary passed all 21 Rust VM suites. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T22-43-33-039Z/summary.json`.
+
+Prior key-window/Space restoration and the bounded window-server fallback remain `RM-038C3`.

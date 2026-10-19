@@ -412,7 +412,8 @@ impl EngineService for LocalEngine {
             Err(
                 EngineError::InputInterrupted
                 | EngineError::AppTerminatedDuringInput
-                | EngineError::ForegroundChanged,
+                | EngineError::ForegroundChanged
+                | EngineError::ForegroundLeaseInterrupted(_),
             ) => span.finish(
                     Outcome::Unknown,
                     Some(SafeLabel::from_static("physical_input_outcome_unknown")),

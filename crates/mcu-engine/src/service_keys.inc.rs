@@ -33,7 +33,13 @@ impl LocalEngine {
             || {
                 control.check_after_dispatch()?;
                 if let Some(lease) = lease.as_ref() {
-                    lease.checkpoint()?;
+                    self.require_operator(control, &stored.app)
+                        .map_err(|error| {
+                            EngineError::ForegroundLeaseInterrupted(error.code().to_string())
+                        })?;
+                    lease.checkpoint().map_err(|error| {
+                        EngineError::ForegroundLeaseInterrupted(error.code().to_string())
+                    })?;
                 }
                 self.interventions.validate(&stored.intervention)
             },
