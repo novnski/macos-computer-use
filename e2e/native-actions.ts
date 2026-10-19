@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, statSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
@@ -1395,6 +1395,8 @@ try {
   const quitInstance = async (which: "quit-clean" | "quit-dirty") => {
     const path = resolve(dir, `${which}-state.json`);
     statePaths.set(which, path);
+    // A second instance must not read the pid an earlier one left in the same state file.
+    await rm(path, { force: true });
     const instance = await launchInBackground(
       fixtureApp,
       [path, which],
