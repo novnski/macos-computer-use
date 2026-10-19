@@ -1892,6 +1892,9 @@ final class Worker {
         case "workflow_resolve": return try workflowResolve(input)
         case let method where method.hasPrefix("teach_"): return try Teach.handle(method, input, worker: self)
         case let method where method.hasPrefix("demonstration_"): return try Demonstrations.handle(method, input, worker: self)
+        case "e2e_nonfinite" where Consent.testMode:
+            // Test-only (e2e/worker-health.ts): a result JSON cannot hold as it is.
+            return ["value": Double.infinity, "values": [Double.nan, 1.5]]
         case "e2e_raise" where Consent.testMode:
             // Test-only (e2e/worker-health.ts, private transport): a request that raises an
             // Objective-C exception while it holds a read budget, the action lock and an activity

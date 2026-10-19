@@ -1,11 +1,12 @@
-// Repeat: bun run build && bun run e2e && bun e2e/intervention.ts
-// The standard native suite builds the included fixture first.
+// Repeat: bun run build && bun e2e/intervention.ts
+// Builds the included fixture itself: the gate splits suites over two VMs in any order.
 // Requires the signed worker's Accessibility grant. Uses only two included fixture instances.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { NativeApp } from "../src/cua.js";
+import { buildFixture } from "./native-fixture.js";
 import { socketPath } from "./socket-dir.js";
 import { stageTestWorker } from "./test-worker.js";
 
@@ -25,7 +26,7 @@ const [a, b, c] = workers as [
 ];
 const records: { step: string; value?: unknown }[] = [];
 const record = (step: string, value?: unknown) => records.push({ step, value });
-const fixtureApp = resolve(root, "build/macOS Computer Use Fixture.app");
+const fixtureApp = await buildFixture(root);
 const pids: number[] = [];
 const injector = resolve(dir, "external-input");
 execFileSync("xcrun", ["swiftc", "e2e/ExternalInput.swift", "-o", injector], {

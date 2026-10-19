@@ -1989,6 +1989,40 @@ try {
       return { captureId: image.captureId, clicks: clicks.length };
     },
   );
+  // One paired read hands out two tokens (its observationId and its captureId); an action with
+  // either uses up both (review of 354cadd, finding 4).
+  await check(
+    "an action with a paired read's captureId also uses up its observationId",
+    async () => {
+      const o = await observe();
+      const canvas = find(o, "Canvas");
+      const paired = await ok("macos_click", {
+        observationId: o.observationId,
+        elementId: canvas.elementId,
+        includeScreenshot: true,
+      });
+      const image = paired.screenshot as {
+        captureId: string;
+        pixelWidth: number;
+        pixelHeight: number;
+        bounds: { x: number; y: number; width: number; height: number };
+      };
+      const target = center(canvas);
+      await ok("macos_click", {
+        observationId: image.captureId,
+        x:
+          ((target.x - image.bounds.x) * image.pixelWidth) / image.bounds.width,
+        y:
+          ((target.y - image.bounds.y) * image.pixelHeight) /
+          image.bounds.height,
+      });
+      return await refused(
+        "macos_click",
+        { observationId: paired.observationId, elementId: canvas.elementId },
+        "stale_observation",
+      );
+    },
+  );
   // A control destroyed during the paired read is left out of it, not an incomplete read
   // (smoke-2 5649b5ef: Obsidian replaced the button it clicked).
   await check(

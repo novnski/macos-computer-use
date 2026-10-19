@@ -549,8 +549,11 @@ d. **A press the app answered late was a failure in a batch and gave no next obs
    its final capture, and answers `status: "unconfirmed"` (not an error). -25205 after AXPress
    (Shortcuts 2131d094) gets the -25200 treatment of 11ai: most likely nothing happened. A single
    click then clicks the element's center with the pointer itself (`pressFallback`; Disk Utility,
-   smoke-2 878dd2c5), except in an app that clicks at the real pointer (LibreOffice), which gets
-   the center for a coordinate click in the error.
+   smoke-2 878dd2c5), only where that click lands on the element: a non-empty frame whose centre
+   is on a display and inside the element's window, an element that is not disabled, and a hit
+   test at the centre that finds the element or one of its descendants, not another element over
+   it (review of 354cadd). Otherwise, and in an app that clicks at the real pointer (LibreOffice),
+   the error stays, with the center for a coordinate click.
 e. **A capture racing a sheet or panel failed** (3a7c8361: Notes Edit > Attach File…, then
    `getScreenshot()` answered `observation_changed`; an open panel lists files for seconds). A
    paired read now retries while 1.5 times its last attempt still fits the 8 s budget after the
@@ -651,13 +654,17 @@ placeholder that is no ID counts as none). What the observation guarded, and how
    the command (`shortcut.pressedAs`). A chord of more than one keystroke ("cmd+k cmd+t") fits no
    key equivalent, so Electron writes it into the item's title in brackets ("Color Theme [⌘K ⌘T]"
    in VS Code): that chord counts as the item's shortcut, and a menu path names the item without
-   it (BENCHMARK item 105). Any other key needs a look at the app (BENCHMARK item 103): the
-   session's own look since the app's last action (a screenshot's captureId, an observation, an
-   action's next observation; `usedObservation` names it) is used as if the key carried that ID;
-   after an earlier look (also an observation-free command's implicit one), with no unconfirmed
-   action since (item 3), the key runs on a fresh implicit observation (item 4 still refuses it
-   after outside input). Only in a session that has not looked at the app yet is it refused
-   before sending (`observation_required`), and the refusal says to look first.
+   it (BENCHMARK item 105). Any other key needs a look at the app that the model saw (BENCHMARK
+   item 103; review of 354cadd): an observation, a screenshot's captureId, or an action's next or
+   paired observation it was given, never an implicit read (an observation-free command's, also
+   one refused before sending). It is refused before sending (`observation_required`) when there
+   is none, when the app changed since in ways no result showed (a script ran in it, documents
+   were opened in it, something from another app was dropped on it), or when the app's focused
+   window is not one that look showed (it opened, moved or changed size); the refusal says to
+   look again or to pass that look's observationId to send the key on it as it is. Otherwise the
+   look is used as it is while no action followed it (`usedObservation` names it), and after an
+   action with a known outcome (item 3) the key runs on a fresh implicit observation (item 4 still
+   refuses it after outside input).
 3. **A replay after an uncertain result.** Every action uses up its observation, so the agent
    must look again after a result it cannot trust; without one, nothing would stop a second
    "Delete" after a first one failed. An observation-free call is refused on an app whose last

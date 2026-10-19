@@ -48,9 +48,15 @@ extension Worker {
                 PhaseTimings.mark("lease")
                 return try self.actWithEffect(input)
             }
-            if let pid = state?.pid { lastActed[pid] = dispatchStarted }
+            if let pid = state?.pid {
+                lastActed[pid] = dispatchStarted
+                retireObservations(of: pid, before: dispatchStarted, keep: result["observationId"] as? String, operation: verb(operation))
+            }
         } catch {
-            if (error as? Failure)?.sentNothing != true, let pid = state?.pid { lastActed[pid] = dispatchStarted }
+            if (error as? Failure)?.sentNothing != true, let pid = state?.pid {
+                lastActed[pid] = dispatchStarted
+                retireObservations(of: pid, before: dispatchStarted, keep: nil, operation: verb(operation))
+            }
             if let id = used, let state = state, snapshots[id] == nil {
                 // act() consumed the observation on the way in. A refusal that sent nothing leaves it
                 // valid (docs/features/tool-loop.md, section 12a), unless another observation of the
@@ -132,6 +138,15 @@ extension Worker {
         return result
     }
     private func verb(_ operation: String) -> String { operation.replacingOccurrences(of: "_", with: " ") }
+    /// An action that sent input uses up every observation of the app from before it, not only the
+    /// one it named: a paired read's captureId and observationId would otherwise each authorize an
+    /// action on that state (review of 354cadd, finding 4).
+    func retireObservations(of pid: pid_t, before date: Date, keep: String?, operation: String) {
+        for (id, snapshot) in snapshots where snapshot.pid == pid && snapshot.created < date && id != keep {
+            retire(id, .replaced(source: "the \(operation) after it"), successor: keep)
+            snapshots.removeValue(forKey: id)
+        }
+    }
     /// macos_menu invoke and macos_press_key with an explicit app and no observation ID (or a
     /// placeholder that is no ID): a fresh, bounded observation of the app, taken without
     /// acknowledging the user's own input, after the checks that stand in for the agent's look

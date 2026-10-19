@@ -514,6 +514,23 @@ try {
     },
   );
   await check(
+    "a result with numbers JSON cannot hold is answered with them as null, counted",
+    async () => {
+      const native = new NativeWorker();
+      try {
+        const reply = await native.request("e2e_nonfinite");
+        assert.deepEqual(reply, {
+          value: null,
+          values: [null, 1.5],
+          nonFiniteNumbers: 2,
+        });
+        return reply;
+      } finally {
+        native.close();
+      }
+    },
+  );
+  await check(
     "a request that raises an Objective-C exception is answered and releases the lock and the read budget",
     async () => {
       const native = new NativeWorker();
