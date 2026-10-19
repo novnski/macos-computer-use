@@ -10,6 +10,7 @@
   "scripts": {
     "build": "bun scripts/build.ts",
     "check": "tsc --noEmit && bun scripts/check-chrome-launches.ts && bun scripts/check-test-fixtures.ts && bun scripts/check-tool-budget.ts && bun scripts/check-setup-preview.ts && biome check src scripts e2e extension package.json tsconfig.json biome.json",
+    "check:staged-size": "bun scripts/check-staged-file-size.ts",
     "format": "biome check --write src scripts e2e extension package.json tsconfig.json biome.json",
     "e2e": "bun e2e/run.ts",
     "start": "node dist/server.js",
