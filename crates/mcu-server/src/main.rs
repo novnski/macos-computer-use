@@ -191,7 +191,7 @@ impl MigrationServer {
             }
             Err(error) => {
                 span.finish(
-                    Outcome::Error,
+                    error_outcome(&error),
                     Some(SafeLabel::from_static("rust_observe_failed")),
                 );
                 CallToolResult::error(vec![ContentBlock::text(format!(
@@ -231,22 +231,7 @@ impl MigrationServer {
                 )])
             }
             Err(error) => {
-                let outcome = match error {
-                    EngineError::StaleObservation
-                    | EngineError::ElementNotObserved
-                    | EngineError::ElementChanged
-                    | EngineError::ElementIdentityUnavailable
-                    | EngineError::ElementDisabled
-                    | EngineError::ActionUnsupported(_)
-                    | EngineError::ActionPreparation(_)
-                    | EngineError::InvalidInput(_)
-                    | EngineError::SecureField
-                    | EngineError::ValueTargetUnsupported
-                    | EngineError::TextNotFound
-                    | EngineError::AmbiguousText => Outcome::Refused,
-                    EngineError::AccessibilityActionOutcomeUnknown(_) => Outcome::Unknown,
-                    _ => Outcome::Error,
-                };
+                let outcome = error_outcome(&error);
                 span.finish(outcome, Some(SafeLabel::from_static("rust_press_failed")));
                 CallToolResult::error(vec![ContentBlock::text(format!(
                     "rust_press_failed: {error}"
@@ -287,22 +272,7 @@ impl MigrationServer {
                 )])
             }
             Err(error) => {
-                let outcome = match error {
-                    EngineError::StaleObservation
-                    | EngineError::ElementNotObserved
-                    | EngineError::ElementChanged
-                    | EngineError::ElementIdentityUnavailable
-                    | EngineError::ElementDisabled
-                    | EngineError::ActionUnsupported(_)
-                    | EngineError::ActionPreparation(_)
-                    | EngineError::InvalidInput(_)
-                    | EngineError::SecureField
-                    | EngineError::ValueTargetUnsupported
-                    | EngineError::TextNotFound
-                    | EngineError::AmbiguousText => Outcome::Refused,
-                    EngineError::AccessibilityActionOutcomeUnknown(_) => Outcome::Unknown,
-                    _ => Outcome::Error,
-                };
+                let outcome = error_outcome(&error);
                 span.finish(
                     outcome,
                     Some(SafeLabel::from_static("rust_ax_action_failed")),
@@ -346,22 +316,7 @@ impl MigrationServer {
                 )])
             }
             Err(error) => {
-                let outcome = match error {
-                    EngineError::StaleObservation
-                    | EngineError::ElementNotObserved
-                    | EngineError::ElementChanged
-                    | EngineError::ElementIdentityUnavailable
-                    | EngineError::ElementDisabled
-                    | EngineError::ActionUnsupported(_)
-                    | EngineError::ActionPreparation(_)
-                    | EngineError::InvalidInput(_)
-                    | EngineError::SecureField
-                    | EngineError::ValueTargetUnsupported
-                    | EngineError::TextNotFound
-                    | EngineError::AmbiguousText => Outcome::Refused,
-                    EngineError::AccessibilityActionOutcomeUnknown(_) => Outcome::Unknown,
-                    _ => Outcome::Error,
-                };
+                let outcome = error_outcome(&error);
                 span.finish(
                     outcome,
                     Some(SafeLabel::from_static("rust_set_value_failed")),
@@ -413,22 +368,7 @@ impl MigrationServer {
                 )])
             }
             Err(error) => {
-                let outcome = match error {
-                    EngineError::StaleObservation
-                    | EngineError::ElementNotObserved
-                    | EngineError::ElementChanged
-                    | EngineError::ElementIdentityUnavailable
-                    | EngineError::ElementDisabled
-                    | EngineError::ActionUnsupported(_)
-                    | EngineError::ActionPreparation(_)
-                    | EngineError::InvalidInput(_)
-                    | EngineError::SecureField
-                    | EngineError::ValueTargetUnsupported
-                    | EngineError::TextNotFound
-                    | EngineError::AmbiguousText => Outcome::Refused,
-                    EngineError::AccessibilityActionOutcomeUnknown(_) => Outcome::Unknown,
-                    _ => Outcome::Error,
-                };
+                let outcome = error_outcome(&error);
                 span.finish(
                     outcome,
                     Some(SafeLabel::from_static("rust_select_text_failed")),
@@ -474,22 +414,7 @@ impl MigrationServer {
                 )])
             }
             Err(error) => {
-                let outcome = match error {
-                    EngineError::StaleObservation
-                    | EngineError::ElementNotObserved
-                    | EngineError::ElementChanged
-                    | EngineError::ElementIdentityUnavailable
-                    | EngineError::ElementDisabled
-                    | EngineError::ActionUnsupported(_)
-                    | EngineError::ActionPreparation(_)
-                    | EngineError::InvalidInput(_)
-                    | EngineError::SecureField
-                    | EngineError::ValueTargetUnsupported
-                    | EngineError::TextNotFound
-                    | EngineError::AmbiguousText => Outcome::Refused,
-                    EngineError::AccessibilityActionOutcomeUnknown(_) => Outcome::Unknown,
-                    _ => Outcome::Error,
-                };
+                let outcome = error_outcome(&error);
                 span.finish(
                     outcome,
                     Some(SafeLabel::from_static("rust_insert_text_failed")),
@@ -539,7 +464,7 @@ impl MigrationServer {
             }
             Err(error) => {
                 span.finish(
-                    Outcome::Error,
+                    error_outcome(&error),
                     Some(SafeLabel::from_static("rust_screenshot_failed")),
                 );
                 CallToolResult::error(vec![ContentBlock::text(format!(
@@ -557,6 +482,27 @@ fn app_target(app: String) -> AppTarget {
         AppTarget::Pid { pid }
     } else {
         AppTarget::Query { query: app }
+    }
+}
+
+fn error_outcome(error: &EngineError) -> Outcome {
+    match error {
+        EngineError::ProtectedTarget(_)
+        | EngineError::WorkerTarget
+        | EngineError::StaleObservation
+        | EngineError::ElementNotObserved
+        | EngineError::ElementChanged
+        | EngineError::ElementIdentityUnavailable
+        | EngineError::ElementDisabled
+        | EngineError::ActionUnsupported(_)
+        | EngineError::ActionPreparation(_)
+        | EngineError::InvalidInput(_)
+        | EngineError::SecureField
+        | EngineError::ValueTargetUnsupported
+        | EngineError::TextNotFound
+        | EngineError::AmbiguousText => Outcome::Refused,
+        EngineError::AccessibilityActionOutcomeUnknown(_) => Outcome::Unknown,
+        _ => Outcome::Error,
     }
 }
 

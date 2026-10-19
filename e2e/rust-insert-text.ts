@@ -82,6 +82,19 @@ type ActionResult = {
 
 const readState = async (): Promise<FixtureState> =>
   JSON.parse(await readFile(fixtureState, "utf8"));
+async function eventually(
+  test: (state: FixtureState) => boolean,
+  label: string,
+): Promise<FixtureState> {
+  const deadline = Date.now() + 5_000;
+  let state = await readState();
+  while (Date.now() < deadline) {
+    if (test(state)) return state;
+    await Bun.sleep(25);
+    state = await readState();
+  }
+  throw new Error(`${label}: ${JSON.stringify(state)}`);
+}
 const field = (elements: Element[] | undefined) =>
   elements?.find((element) => element.description === "Prefilled field");
 const secureField = (elements: Element[] | undefined) =>
@@ -231,8 +244,10 @@ try {
     length: 0,
   });
 
-  const state = await readState();
-  assert.equal(state.prefilled, expectedAfterSecond);
+  const state = await eventually(
+    (value) => value.prefilled === expectedAfterSecond,
+    "fixture persisted both insertions",
+  );
   assert.equal(state.secureUnchanged, true);
   assert.equal(state.active, false);
   assertUserFocusKept(userFront, "Rust insert text");

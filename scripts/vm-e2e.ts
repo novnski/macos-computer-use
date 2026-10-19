@@ -291,6 +291,7 @@ const allSuites: Record<string, string> = {
   "rust-select-text": "bun e2e/rust-select-text.ts",
   "rust-insert-text": "bun e2e/rust-insert-text.ts",
   "rust-read-budget": "bun e2e/rust-read-budget.ts",
+  "rust-protected-target": "bun e2e/rust-protected-target.ts",
   surfaces: "bun run e2e:surfaces",
   transfers: "bun run e2e:transfers",
   browser: "bun run e2e:browser",

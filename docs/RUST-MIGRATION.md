@@ -431,3 +431,21 @@ Traversal-budget checkpoint:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T17-21-02-578Z/artifacts/rust-read-budget-1792430470149/`;
 - the exact budgeted binary passed all nine current Rust VM suites in 61 s total:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T17-21-51-910Z/summary.json`.
+
+Protected-target checkpoint:
+
+- Rust resolution now mirrors the existing protected Apple security, permission, capture-consent,
+  alert and Gatekeeper bundle list plus executable-name fallbacks for agents that macOS reports
+  without their expected bundle ID. `MACOS_COMPUTER_USE_EXTRA_PROTECTED_BUNDLE_IDS` remains add-only;
+- protected processes and the computer-use process itself are excluded from application discovery
+  and refused before observation, capture or mutation. Engine spans use the stable
+  `protected_target_refused` code; MCP spans remain operation-specific;
+- SSD VM `rust-protected-target`: PASS. A harmless fixture bundle deliberately used executable name
+  `SecurityAgent`; both observation and capture refused as `system_security`, returned no elements
+  or pixels, kept the fixture backgrounded and emitted only refusal metadata. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T17-34-24-654Z/artifacts/rust-protected-target-1792431334892/`;
+- the same binary passed the other nine suites in the combined run except for an immediate fixture
+  state-file read after an already-proven insertion; replacing that read with a condition wait made
+  `rust-insert-text` pass on rerun. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T17-34-24-654Z/summary.json` and
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T17-36-34-361Z/summary.json`.

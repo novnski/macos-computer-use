@@ -420,6 +420,14 @@ pub enum EngineError {
     ApplicationNotFound,
     #[error("target application is ambiguous ({0} matches)")]
     ApplicationAmbiguous(usize),
+    #[error(
+        "security_dialog_protected: target is protected system UI ({0}); nothing was read or sent"
+    )]
+    ProtectedTarget(String),
+    #[error(
+        "worker_ui_protected: the computer-use process cannot target itself; nothing was read or sent"
+    )]
+    WorkerTarget,
     #[error("Accessibility permission is not allowed; no prompt was shown")]
     AccessibilityNotAllowed,
     #[error("Accessibility read failed: {0}")]
@@ -481,6 +489,8 @@ impl EngineError {
             Self::ApplicationDiscovery(_) => "application_discovery_failed",
             Self::ApplicationNotFound => "application_not_found",
             Self::ApplicationAmbiguous(_) => "application_ambiguous",
+            Self::ProtectedTarget(_) => "security_dialog_protected",
+            Self::WorkerTarget => "worker_ui_protected",
             Self::AccessibilityNotAllowed => "accessibility_not_allowed",
             Self::AccessibilityRead(_) => "accessibility_read_failed",
             Self::ScreenRecordingNotAllowed => "screen_recording_not_allowed",
@@ -842,6 +852,10 @@ impl EngineService for LocalEngine {
                 );
                 span.finish(Outcome::Success, None);
             }
+            Err(EngineError::ProtectedTarget(_) | EngineError::WorkerTarget) => span.finish(
+                Outcome::Refused,
+                Some(SafeLabel::from_static("protected_target_refused")),
+            ),
             Err(
                 EngineError::StaleObservation
                 | EngineError::ElementNotObserved
@@ -876,6 +890,7 @@ impl EngineService for LocalEngine {
 mod native {
     use std::collections::HashSet;
     use std::ffi::c_void;
+    use std::path::Path;
     use std::time::{Duration, Instant};
 
     use accessibility::{AXAttribute, AXUIElement, AXUIElementAttributes};
@@ -913,6 +928,58 @@ mod native {
         Permissions, PlatformCapabilities, RunningApplication, ScreenCapture, SelectTextOptions,
         StoredObservation, TextRange, TextSelection, VALIDATION_BUDGET,
     };
+
+    const PROTECTED_BUNDLES: &[(&str, &str)] = &[
+        ("com.apple.SecurityAgent", "system_security"),
+        ("com.apple.LocalAuthentication.UIAgent", "system_security"),
+        (
+            "com.apple.LocalAuthenticationRemoteService",
+            "system_security",
+        ),
+        (
+            "com.apple.security.Keychain-Circle-Notification",
+            "system_security",
+        ),
+        ("com.apple.EscrowSecurityAlert", "system_security"),
+        ("com.apple.NetAuthAgent", "system_security"),
+        (
+            "com.apple.accessibility.universalAccessAuthWarn",
+            "system_permission",
+        ),
+        (
+            "com.apple.tcc.AuthorizationPromptService",
+            "system_permission",
+        ),
+        ("com.apple.CoreLocationAgent", "system_permission"),
+        ("com.apple.screencaptureui", "system_permission"),
+        ("com.apple.UserNotificationCenter", "system_alert"),
+        ("com.apple.coreservices.uiagent", "system_gatekeeper"),
+        ("com.apple.XProtectFramework.XProtect", "system_gatekeeper"),
+    ];
+
+    const PROTECTED_EXECUTABLES: &[(&str, &str)] = &[
+        ("SecurityAgent", "com.apple.SecurityAgent"),
+        ("coreautha", "com.apple.LocalAuthentication.UIAgent"),
+        (
+            "LocalAuthenticationRemoteService",
+            "com.apple.LocalAuthenticationRemoteService",
+        ),
+        (
+            "universalAccessAuthWarn",
+            "com.apple.accessibility.universalAccessAuthWarn",
+        ),
+        (
+            "AuthorizationPromptService",
+            "com.apple.tcc.AuthorizationPromptService",
+        ),
+        ("UserNotificationCenter", "com.apple.UserNotificationCenter"),
+        ("CoreServicesUIAgent", "com.apple.coreservices.uiagent"),
+        ("XProtect", "com.apple.XProtectFramework.XProtect"),
+        ("screencaptureui", "com.apple.screencaptureui"),
+        ("CoreLocationAgent", "com.apple.CoreLocationAgent"),
+        ("EscrowSecurityAlert", "com.apple.EscrowSecurityAlert"),
+        ("NetAuthAgent", "com.apple.NetAuthAgent"),
+    ];
 
     pub fn snapshot() -> Result<EngineSnapshot, EngineError> {
         Ok(EngineSnapshot {
@@ -957,11 +1024,13 @@ mod native {
         let frontmost = workspace
             .frontmostApplication()
             .as_deref()
-            .and_then(application);
+            .and_then(application)
+            .filter(|app| protected_kind(app).is_none() && !is_worker(app));
         let mut running = workspace
             .runningApplications()
             .iter()
             .filter_map(|app| application(&app))
+            .filter(|app| protected_kind(app).is_none() && !is_worker(app))
             .collect::<Vec<_>>();
         running.sort_by(|left, right| {
             left.name
@@ -1562,11 +1631,13 @@ mod native {
     fn resolve(target: &AppTarget) -> Result<RunningApplication, EngineError> {
         let workspace = NSWorkspace::sharedWorkspace();
         if matches!(target, AppTarget::Frontmost) {
-            return workspace
+            let app = workspace
                 .frontmostApplication()
                 .as_deref()
                 .and_then(application)
-                .ok_or(EngineError::ApplicationNotFound);
+                .ok_or(EngineError::ApplicationNotFound)?;
+            ensure_target_allowed(&app)?;
+            return Ok(app);
         }
         let mut matches = workspace
             .runningApplications()
@@ -1589,9 +1660,76 @@ mod native {
             .collect::<Vec<_>>();
         match matches.len() {
             0 => Err(EngineError::ApplicationNotFound),
-            1 => Ok(matches.remove(0)),
+            1 => {
+                let app = matches.remove(0);
+                ensure_target_allowed(&app)?;
+                Ok(app)
+            }
             count => Err(EngineError::ApplicationAmbiguous(count)),
         }
+    }
+
+    fn ensure_target_allowed(app: &RunningApplication) -> Result<(), EngineError> {
+        if is_worker(app) {
+            return Err(EngineError::WorkerTarget);
+        }
+        if let Some(kind) = protected_kind(app) {
+            return Err(EngineError::ProtectedTarget(kind));
+        }
+        Ok(())
+    }
+
+    fn is_worker(app: &RunningApplication) -> bool {
+        app.pid == i32::try_from(std::process::id()).unwrap_or(-1)
+    }
+
+    fn protected_kind(app: &RunningApplication) -> Option<String> {
+        if let Some(bundle) = app.bundle_id.as_deref() {
+            if let Some((_, kind)) = PROTECTED_BUNDLES.iter().find(|(id, _)| *id == bundle) {
+                return Some((*kind).to_string());
+            }
+            if std::env::var("MACOS_COMPUTER_USE_EXTRA_PROTECTED_BUNDLE_IDS")
+                .ok()
+                .is_some_and(|value| {
+                    value
+                        .split(',')
+                        .map(str::trim)
+                        .any(|candidate| !candidate.is_empty() && candidate == bundle)
+                })
+            {
+                return Some("system_security".to_string());
+            }
+        }
+        let executable = executable_name(app.pid)?;
+        let bundle = PROTECTED_EXECUTABLES
+            .iter()
+            .find_map(|(name, bundle)| (*name == executable).then_some(*bundle))?;
+        PROTECTED_BUNDLES
+            .iter()
+            .find_map(|(id, kind)| (*id == bundle).then_some((*kind).to_string()))
+    }
+
+    fn executable_name(pid: i32) -> Option<String> {
+        let mut buffer = [0_u8; 4_096];
+        // SAFETY: `buffer` is valid writable storage and proc_pidpath writes at most its length.
+        let written = unsafe {
+            libc::proc_pidpath(
+                pid,
+                buffer.as_mut_ptr().cast::<c_void>(),
+                u32::try_from(buffer.len()).ok()?,
+            )
+        };
+        let written = usize::try_from(written).ok()?;
+        let bytes = buffer.get(..written)?;
+        let end = bytes
+            .iter()
+            .position(|byte| *byte == 0)
+            .unwrap_or(bytes.len());
+        let path = std::str::from_utf8(bytes.get(..end)?).ok()?;
+        Path::new(path)
+            .file_name()
+            .and_then(|value| value.to_str())
+            .map(ToOwned::to_owned)
     }
 
     struct Traversal<'a> {
