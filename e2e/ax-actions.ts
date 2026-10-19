@@ -989,14 +989,34 @@ try {
     async () => {
       const o = await observe();
       const field = find(o, (item) => item.role === "AXTextField", "field");
-      const batch = await ok("macos_batch", {
+      // The first step is dispatched, then its expectation is unmet: the batch stops there.
+      const raw = await call("macos_batch", {
         app: app(),
         observationId: o.observationId,
         steps: [
+          {
+            type: "click",
+            elementId: field.elementId,
+            expect: { window: { title: "No Such Window" }, timeoutMs: 0 },
+          },
           { type: "click", elementId: field.elementId },
-          { type: "click", elementId: "99999" },
         ],
       });
+      // An error reply without structuredContent carries the result as JSON text.
+      const text = (raw.data?.content as { text?: string }[] | undefined)?.[0]
+        ?.text;
+      const reply = (text ? JSON.parse(text) : raw) as Reply;
+      const batch = reply.data as {
+        status?: string;
+        requiresObservation?: boolean;
+        steps?: { status: string }[];
+      };
+      assert.equal(reply.ok, false, JSON.stringify(reply));
+      assert.equal(
+        batch.steps?.[0]?.status,
+        "dispatched",
+        JSON.stringify(batch),
+      );
       assert.equal(batch.requiresObservation, true, JSON.stringify(batch));
       const error = await refused(
         "macos_menu",
