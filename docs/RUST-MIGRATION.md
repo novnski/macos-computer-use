@@ -239,9 +239,8 @@ Accessibility-tree checkpoint:
 
 - `mcu-engine` resolves an exact frontmost app, pid, bundle identifier or localized name and performs
   a passive bounded AX traversal with a 2.5 s messaging timeout, node cap and depth cap;
-- the current content policy reads role/title/description/identifier, enabled/focused state and
-  static-label text. Editable/control values are deliberately excluded until secure-field privacy
-  parity is implemented;
+- the current content policy reads role/subrole/title/description/identifier, enabled/focused state,
+  static-label text and bounded scalar values. Secure values are redacted without being read;
 - the guarded `mcu_rust_observe` probe tool is not a production catalog replacement;
 - VM `rust-observe`: PASS in 8 s against the existing 1,100-row native Protocol Fixture. The Rust
   path returned exactly 80 nodes in 48.9 ms, reported truncation, preserved Terminal focus and
@@ -299,8 +298,10 @@ Guarded-mutation checkpoint:
   retired IDs to 256, defaults to a monotonic 60-second lifetime and replaces an older observation
   of the same process;
 - the store retains metadata, not AX object references. `mcu_rust_press` resolves the current app and
-  tree again, then requires the observed PID/bundle/name plus the element's role, identifier, title
-  and frame to still match. It also rechecks enabled state and current AXPress support;
+  tree again, then requires the observed PID/bundle/name plus the element's role, subrole,
+  identifier, title, description, secure status and frame to still match. A control without an AX
+  identifier must have a title or description plus a frame. Enabled state and current action support
+  are also rechecked;
 - no store mutex is held across Accessibility I/O. Validation finishes first, then a short atomic
   consume immediately precedes dispatch, so concurrent calls cannot both send. A pre-dispatch
   refusal leaves authority usable; a dispatch or uncertain AX result consumes it and must not be
@@ -336,3 +337,18 @@ Allowlisted AX-action checkpoint:
 - the same final binary passed the complete current Rust VM matrix (`rust-foundation`,
   `rust-observe`, `rust-press`, `rust-values`, `rust-actions`) in 32 s total:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T16-19-25-505Z/summary.json`.
+
+Observed set-value checkpoint:
+
+- `mcu_rust_set_value` accepts at most 100,000 Unicode characters and only a revalidated, settable
+  `AXTextField` or `AXTextArea`. The replacement is never a telemetry field. Secure and unsupported
+  controls refuse before the one-use observation is consumed;
+- SSD VM `rust-set-value`: PASS against the existing Native Actions Fixture. A populated secure
+  field refused without dispatch, after which the same observation set an identifier-less plain
+  field (identified by description plus frame) to `Rust value Ω🙂` in 22.1 ms. Its changed successor
+  observed the new value; replay was refused; the fixture remained backgrounded and its secure value
+  unchanged. Direct trace scans found neither attempted value. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T16-32-54-907Z/artifacts/rust-set-value-1792427601128/`;
+- after tightening empty-string identity handling, the exact final binary passed the catalog, press,
+  value-action and set-value suites together:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T16-32-54-907Z/summary.json`.

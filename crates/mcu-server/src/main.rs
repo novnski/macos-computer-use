@@ -3,7 +3,7 @@ use std::{process::ExitCode, time::Duration};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use mcu_engine::{
     AppTarget, AxActionOptions, CaptureOptions, EngineError, LocalEngine, ObserveOptions,
-    ObservedAction, PressOptions,
+    ObservedAction, PressOptions, SetValueOptions,
 };
 use mcu_protocol::{Outcome, TraceContext};
 use mcu_telemetry::{Level, SafeLabel, Telemetry, TelemetryConfig};
@@ -73,6 +73,16 @@ struct RustAxActionParams {
     element_id: String,
     /// Bounded allowlist; arbitrary Accessibility action names are rejected by schema.
     action: RustAxAction,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct RustSetValueParams {
+    /// One-use UUID returned by mcu_rust_observe or a successful Rust action.
+    observation_id: String,
+    /// Observed text field or text area id.
+    element_id: String,
+    /// Replacement value. The engine caps this at 100000 characters and never logs it.
+    text: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -188,7 +198,10 @@ impl MigrationServer {
                     | EngineError::ElementIdentityUnavailable
                     | EngineError::ElementDisabled
                     | EngineError::ActionUnsupported(_)
-                    | EngineError::ActionPreparation(_) => Outcome::Refused,
+                    | EngineError::ActionPreparation(_)
+                    | EngineError::InvalidInput(_)
+                    | EngineError::SecureField
+                    | EngineError::ValueTargetUnsupported => Outcome::Refused,
                     EngineError::AccessibilityActionOutcomeUnknown(_) => Outcome::Unknown,
                     _ => Outcome::Error,
                 };
@@ -239,7 +252,10 @@ impl MigrationServer {
                     | EngineError::ElementIdentityUnavailable
                     | EngineError::ElementDisabled
                     | EngineError::ActionUnsupported(_)
-                    | EngineError::ActionPreparation(_) => Outcome::Refused,
+                    | EngineError::ActionPreparation(_)
+                    | EngineError::InvalidInput(_)
+                    | EngineError::SecureField
+                    | EngineError::ValueTargetUnsupported => Outcome::Refused,
                     EngineError::AccessibilityActionOutcomeUnknown(_) => Outcome::Unknown,
                     _ => Outcome::Error,
                 };
@@ -249,6 +265,63 @@ impl MigrationServer {
                 );
                 CallToolResult::error(vec![ContentBlock::text(format!(
                     "rust_ax_action_failed: {error}"
+                ))])
+            }
+        }
+    }
+
+    /// Set one observed non-secure text field or text area's Accessibility value.
+    #[tool(
+        name = "mcu_rust_set_value",
+        description = "Replace one revalidated, non-secure AXTextField or AXTextArea value. Secure and unsupported controls refuse before consuming authority. The value is never logged. Migration probe only."
+    )]
+    fn rust_set_value(
+        &self,
+        Parameters(RustSetValueParams {
+            observation_id,
+            element_id,
+            text,
+        }): Parameters<RustSetValueParams>,
+    ) -> CallToolResult {
+        let trace = TraceContext::root().with_benchmark_env();
+        let span = self
+            .telemetry
+            .span(SafeLabel::from_static("mcp.rust_set_value"), trace.clone());
+        match self.engine.set_value(
+            SetValueOptions {
+                observation_id,
+                element_id,
+                text,
+            },
+            trace.child(),
+        ) {
+            Ok(result) => {
+                span.finish(Outcome::Success, None);
+                CallToolResult::success(vec![ContentBlock::text(
+                    serde_json::to_string(&result).expect("Rust set-value result is serializable"),
+                )])
+            }
+            Err(error) => {
+                let outcome = match error {
+                    EngineError::StaleObservation
+                    | EngineError::ElementNotObserved
+                    | EngineError::ElementChanged
+                    | EngineError::ElementIdentityUnavailable
+                    | EngineError::ElementDisabled
+                    | EngineError::ActionUnsupported(_)
+                    | EngineError::ActionPreparation(_)
+                    | EngineError::InvalidInput(_)
+                    | EngineError::SecureField
+                    | EngineError::ValueTargetUnsupported => Outcome::Refused,
+                    EngineError::AccessibilityActionOutcomeUnknown(_) => Outcome::Unknown,
+                    _ => Outcome::Error,
+                };
+                span.finish(
+                    outcome,
+                    Some(SafeLabel::from_static("rust_set_value_failed")),
+                );
+                CallToolResult::error(vec![ContentBlock::text(format!(
+                    "rust_set_value_failed: {error}"
                 ))])
             }
         }

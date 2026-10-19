@@ -59,7 +59,8 @@
     "e2e:rust-observe": "bun e2e/rust-observe.ts",
     "e2e:rust-press": "bun e2e/rust-press.ts",
     "e2e:rust-values": "bun e2e/rust-values.ts",
-    "e2e:rust-actions": "bun e2e/rust-actions.ts"
+    "e2e:rust-actions": "bun e2e/rust-actions.ts",
+    "e2e:rust-set-value": "bun e2e/rust-set-value.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/client": "^2.3.1",

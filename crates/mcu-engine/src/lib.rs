@@ -30,6 +30,7 @@ pub enum EngineRequest {
     Capture(CaptureOptions),
     Press(PressOptions),
     AxAction(AxActionOptions),
+    SetValue(SetValueOptions),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -42,6 +43,7 @@ pub enum EngineResponse {
     Capture(ScreenCapture),
     Press(ActionResult),
     AxAction(ActionResult),
+    SetValue(ActionResult),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -126,6 +128,14 @@ pub struct AxActionOptions {
     pub observation_id: String,
     pub element_id: String,
     pub action: ObservedAction,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetValueOptions {
+    pub observation_id: String,
+    pub element_id: String,
+    pub text: String,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -388,7 +398,7 @@ pub enum EngineError {
     )]
     ElementChanged,
     #[error(
-        "element_identity_unavailable: guarded actions require an observed identifier and frame; nothing was sent"
+        "element_identity_unavailable: guarded actions require a frame and an identifier, title, or description; nothing was sent"
     )]
     ElementIdentityUnavailable,
     #[error("element_disabled: the observed element is currently disabled; nothing was sent")]
@@ -401,6 +411,14 @@ pub enum EngineError {
         "action_preparation_failed: native action timeout setup failed ({0}); nothing was sent"
     )]
     ActionPreparation(String),
+    #[error("invalid_input: {0}; nothing was sent")]
+    InvalidInput(String),
+    #[error("secure_field: secure values cannot be set; nothing was sent")]
+    SecureField,
+    #[error(
+        "unsupported_value_target: only settable text fields and text areas are supported; nothing was sent"
+    )]
+    ValueTargetUnsupported,
     #[error(
         "accessibility_action_outcome_unknown: the observed action was dispatched but macOS returned {0}; do not replay it, observe again"
     )]
@@ -426,6 +444,9 @@ impl EngineError {
             Self::ElementDisabled => "element_disabled",
             Self::ActionUnsupported(_) => "unsupported_action",
             Self::ActionPreparation(_) => "action_preparation_failed",
+            Self::InvalidInput(_) => "invalid_input",
+            Self::SecureField => "secure_field",
+            Self::ValueTargetUnsupported => "unsupported_value_target",
             Self::AccessibilityActionOutcomeUnknown(_) => "accessibility_action_outcome_unknown",
         }
     }
@@ -526,6 +547,17 @@ impl LocalEngine {
         }
     }
 
+    pub fn set_value(
+        &self,
+        options: SetValueOptions,
+        trace: TraceContext,
+    ) -> Result<ActionResult, EngineError> {
+        match self.handle(EngineRequest::SetValue(options), trace)? {
+            EngineResponse::SetValue(result) => Ok(result),
+            _ => unreachable!("set-value request returned the wrong response"),
+        }
+    }
+
     fn observation_store(&self) -> MutexGuard<'_, ObservationStore> {
         self.observations
             .lock()
@@ -544,10 +576,35 @@ impl LocalEngine {
             let mut observations = self.observation_store();
             observations.get(observation_id)
         }?;
-        let mut result = native::perform_action(&stored, element_id, action, || {
+        let result = native::perform_action(&stored, element_id, action, || {
             let mut observations = self.observation_store();
             observations.consume(observation_id)
         })?;
+        Ok(self.action_successor(&stored, result))
+    }
+
+    fn observed_set_value(
+        &self,
+        observation_id: &str,
+        element_id: &str,
+        text: &str,
+    ) -> Result<ActionResult, EngineError> {
+        let stored = {
+            let mut observations = self.observation_store();
+            observations.get(observation_id)
+        }?;
+        let result = native::set_value(&stored, element_id, text, || {
+            let mut observations = self.observation_store();
+            observations.consume(observation_id)
+        })?;
+        Ok(self.action_successor(&stored, result))
+    }
+
+    fn action_successor(
+        &self,
+        stored: &StoredObservation,
+        mut result: ActionResult,
+    ) -> ActionResult {
         let next_options = ObserveOptions::bounded(
             AppTarget::Pid {
                 pid: stored.app.pid,
@@ -577,7 +634,7 @@ impl LocalEngine {
                 result.post_read_error = Some(error.code().to_string());
             }
         }
-        Ok(result)
+        result
     }
 }
 
@@ -595,6 +652,7 @@ impl EngineService for LocalEngine {
             EngineRequest::Capture(_) => "engine.capture",
             EngineRequest::Press(_) => "engine.press",
             EngineRequest::AxAction(_) => "engine.ax_action",
+            EngineRequest::SetValue(_) => "engine.set_value",
         };
         let mut span = self
             .telemetry
@@ -631,6 +689,9 @@ impl EngineService for LocalEngine {
             EngineRequest::AxAction(options) => self
                 .observed_action(&options.observation_id, &options.element_id, options.action)
                 .map(EngineResponse::AxAction),
+            EngineRequest::SetValue(options) => self
+                .observed_set_value(&options.observation_id, &options.element_id, &options.text)
+                .map(EngineResponse::SetValue),
         };
         match &result {
             Ok(EngineResponse::Snapshot(snapshot)) => {
@@ -654,7 +715,11 @@ impl EngineService for LocalEngine {
                 );
                 span.finish(Outcome::Success, None);
             }
-            Ok(EngineResponse::Press(result) | EngineResponse::AxAction(result)) => {
+            Ok(
+                EngineResponse::Press(result)
+                | EngineResponse::AxAction(result)
+                | EngineResponse::SetValue(result),
+            ) => {
                 span.count(
                     "successorElements",
                     result
@@ -671,7 +736,10 @@ impl EngineService for LocalEngine {
                 | EngineError::ElementIdentityUnavailable
                 | EngineError::ElementDisabled
                 | EngineError::ActionUnsupported(_)
-                | EngineError::ActionPreparation(_),
+                | EngineError::ActionPreparation(_)
+                | EngineError::InvalidInput(_)
+                | EngineError::SecureField
+                | EngineError::ValueTargetUnsupported,
             ) => span.finish(
                 Outcome::Refused,
                 Some(SafeLabel::from_static("native_action_refused")),
@@ -831,16 +899,104 @@ mod native {
         action: ObservedAction,
         consume: impl FnOnce() -> bool,
     ) -> Result<ActionResult, EngineError> {
+        let started = Instant::now();
+        let target = validated_target(state, element_id)?;
+        let element = target.element;
+        let app = target.app;
+        let action_name = action.ax_name();
+        let native_action = CFString::from_static_string(action_name);
+        let supported = element
+            .action_names()
+            .map_err(|error| EngineError::AccessibilityRead(error.to_string()))?
+            .iter()
+            .any(|candidate| candidate.to_string() == action_name);
+        if !supported {
+            return Err(EngineError::ActionUnsupported(action_name.to_string()));
+        }
+        element
+            .set_messaging_timeout(3.0)
+            .map_err(|error| EngineError::ActionPreparation(error.to_string()))?;
+        // The authority is consumed only after every check that can prove no input was sent. The
+        // store operation is atomic, so two concurrent attempts cannot both dispatch.
+        if !consume() {
+            return Err(EngineError::StaleObservation);
+        }
+        element
+            .perform_action(&native_action)
+            .map_err(|error| EngineError::AccessibilityActionOutcomeUnknown(error.to_string()))?;
+        Ok(action_result(app, element_id, action_name, started))
+    }
+
+    pub fn set_value(
+        state: &StoredObservation,
+        element_id: &str,
+        text: &str,
+        consume: impl FnOnce() -> bool,
+    ) -> Result<ActionResult, EngineError> {
+        if text.chars().count() > 100_000 {
+            return Err(EngineError::InvalidInput(
+                "text exceeds 100000 characters".to_string(),
+            ));
+        }
+        let started = Instant::now();
+        let target = validated_target(state, element_id)?;
+        if target.observed.secure {
+            return Err(EngineError::SecureField);
+        }
+        if !matches!(
+            target.observed.role.as_deref(),
+            Some("AXTextField" | "AXTextArea")
+        ) {
+            return Err(EngineError::ValueTargetUnsupported);
+        }
+        let settable = target
+            .element
+            .is_settable(&AXAttribute::value())
+            .map_err(|error| EngineError::AccessibilityRead(error.to_string()))?;
+        if !settable {
+            return Err(EngineError::ValueTargetUnsupported);
+        }
+        target
+            .element
+            .set_messaging_timeout(3.0)
+            .map_err(|error| EngineError::ActionPreparation(error.to_string()))?;
+        if !consume() {
+            return Err(EngineError::StaleObservation);
+        }
+        target
+            .element
+            .set_value(CFString::new(text).into_CFType())
+            .map_err(|error| EngineError::AccessibilityActionOutcomeUnknown(error.to_string()))?;
+        Ok(action_result(target.app, element_id, "AXSetValue", started))
+    }
+
+    struct ValidatedTarget {
+        app: RunningApplication,
+        element: AXUIElement,
+        observed: ObservedElement,
+    }
+
+    fn validated_target(
+        state: &StoredObservation,
+        element_id: &str,
+    ) -> Result<ValidatedTarget, EngineError> {
         if !permissions().accessibility {
             return Err(EngineError::AccessibilityNotAllowed);
         }
-        let started = Instant::now();
         let expected = state
             .elements
             .iter()
             .find(|element| element.id == element_id)
             .ok_or(EngineError::ElementNotObserved)?;
-        if expected.identifier.is_none() || expected.frame.is_none() {
+        let has_identity = [
+            expected.identifier.as_deref(),
+            expected.title.as_deref(),
+            expected.description.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|value| !value.trim().is_empty());
+        if expected.frame.is_none() || !has_identity {
             return Err(EngineError::ElementIdentityUnavailable);
         }
         let app = resolve(&AppTarget::Pid { pid: state.app.pid })?;
@@ -871,8 +1027,11 @@ mod native {
             .find(|element| element.id == element_id)
             .ok_or(EngineError::ElementChanged)?;
         if current.role != expected.role
+            || current.subrole != expected.subrole
             || current.identifier != expected.identifier
             || current.title != expected.title
+            || current.description != expected.description
+            || current.secure != expected.secure
             || !same_frame(current.frame, expected.frame)
         {
             return Err(EngineError::ElementChanged);
@@ -881,31 +1040,23 @@ mod native {
             return Err(EngineError::ElementDisabled);
         }
         let element = selected.ok_or(EngineError::ElementChanged)?;
-        let action_name = action.ax_name();
-        let native_action = CFString::from_static_string(action_name);
-        let supported = element
-            .action_names()
-            .map_err(|error| EngineError::AccessibilityRead(error.to_string()))?
-            .iter()
-            .any(|candidate| candidate.to_string() == action_name);
-        if !supported {
-            return Err(EngineError::ActionUnsupported(action_name.to_string()));
-        }
-        element
-            .set_messaging_timeout(3.0)
-            .map_err(|error| EngineError::ActionPreparation(error.to_string()))?;
-        // The authority is consumed only after every check that can prove no input was sent. The
-        // store operation is atomic, so two concurrent attempts cannot both dispatch.
-        if !consume() {
-            return Err(EngineError::StaleObservation);
-        }
-        element
-            .perform_action(&native_action)
-            .map_err(|error| EngineError::AccessibilityActionOutcomeUnknown(error.to_string()))?;
-        Ok(ActionResult {
+        Ok(ValidatedTarget {
+            app,
+            element,
+            observed: current.clone(),
+        })
+    }
+
+    fn action_result(
+        app: RunningApplication,
+        element_id: &str,
+        action: &str,
+        started: Instant,
+    ) -> ActionResult {
+        ActionResult {
             app,
             element_id: element_id.to_string(),
-            action: action_name.to_string(),
+            action: action.to_string(),
             dispatched: true,
             requires_observation: true,
             observation_id: None,
@@ -915,7 +1066,7 @@ mod native {
             effect: None,
             post_read_error: None,
             elapsed_ms: started.elapsed().as_secs_f64() * 1_000.0,
-        })
+        }
     }
 
     fn same_frame(current: Option<ElementFrame>, expected: Option<ElementFrame>) -> bool {
@@ -1338,6 +1489,15 @@ mod native {
         _state: &StoredObservation,
         _element_id: &str,
         _action: ObservedAction,
+        _consume: impl FnOnce() -> bool,
+    ) -> Result<ActionResult, EngineError> {
+        Err(EngineError::UnsupportedPlatform)
+    }
+
+    pub fn set_value(
+        _state: &StoredObservation,
+        _element_id: &str,
+        _text: &str,
         _consume: impl FnOnce() -> bool,
     ) -> Result<ActionResult, EngineError> {
         Err(EngineError::UnsupportedPlatform)
