@@ -22,10 +22,10 @@ SSD-backed Tart test VMs.
 
 ## Current resume point
 
-No task is partially implemented. `RM-038C3A` is complete, all 21 Rust VM suites passed and the test
-VM is stopped. The next task is `RM-038C3B`: capture the previous app's focused/key window and Space,
-then restore front process, key window and Space on normal and abnormal lease exit with dedicated
-stand-in evidence.
+`RM-038C3B` is `in_progress`: retain the previous app's exact focused AX window, restore front
+process first, then reassert/raise and verify that same key window. A dedicated two-window stand-in
+will make its secondary window key and full-screen before a lease targets another app; the same
+full-screen key window must be active afterward on normal and abnormal lease exit.
 
 Latest completed checkpoint: `RM-038C3A`, full matrix
 `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T22-54-58-861Z/summary.json`.
@@ -41,7 +41,7 @@ Latest completed checkpoint: `RM-038C3A`, full matrix
 | RM-038 | pending | RM-038A, RM-038B, RM-038C | Port foreground policy, idle authorization, focus guard, activation rollback and foreground leases. | Gate: focus-guard and lease-video suites preserve the user's app/Space. |
 | RM-038C | pending | RM-038C1, RM-038C2, RM-038C3 | Add foreground leases, checkpoints, previous-app/key-window restore and Space-switch handling. | Gate: lease-video/focus suites restore the user's app and release held input on every exit. |
 | RM-038C3 | pending | RM-038C3A, RM-038C3B | Restore prior key window/Space and add bounded window-server fallback with loop protection. | Gate: full-screen/Space and stubborn-activation fixture evidence passes. |
-| RM-038C3B | pending | RM-038C3A | Capture and restore prior key window plus full-screen Space around normal and abnormal leases. | Gate: stand-in user app regains front process, key window and Space. |
+| RM-038C3B | in_progress | RM-038C3A | Capture and restore prior key window plus full-screen Space around normal and abnormal leases. | Gate: stand-in user app regains front process, key window and Space. |
 | RM-039 | pending | RM-024, RM-036 | Add settled successor reads, stable effects and observation refresh rules without making uncertain actions replayable. | Gate: native-actions effect/settle cases pass with bounded latency. |
 | RM-040 | pending | RM-040A, RM-040B, RM-040C, RM-040D | Complete background/foreground keyboard, chords, holds and typed-text routes. | Gate: all native-actions and Chromium keyboard cases pass. |
 | RM-040C | pending | RM-038, RM-040B | Add menu-equivalent and foreground session key routes under foreground policy and leases. | Gate: shortcut/menu/lease cases pass without stealing lasting focus. |
