@@ -21,6 +21,8 @@ use uuid::Uuid;
 
 mod transport;
 pub use transport::{DEFAULT_ENGINE_FRAME_BYTES, EngineSocketClient, EngineSocketHost};
+mod operator;
+pub use operator::{OperatorCommand, OperatorStatus, StoppedTargetStatus};
 
 const DEFAULT_OBSERVATION_TTL: Duration = Duration::from_secs(60);
 const MAX_ACTIVE_OBSERVATIONS: usize = 64;
@@ -100,6 +102,13 @@ pub enum EngineRequest {
     SetValue(SetValueOptions),
     SelectText(SelectTextOptions),
     InsertText(InsertTextOptions),
+    OperatorStatus {
+        session_id: String,
+        target_key: Option<String>,
+    },
+    TurnEnded {
+        session_id: String,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -116,6 +125,8 @@ pub enum EngineResponse {
     SetValue(ActionResult),
     SelectText(ActionResult),
     InsertText(ActionResult),
+    OperatorStatus(OperatorStatus),
+    TurnEnded(OperatorStatus),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

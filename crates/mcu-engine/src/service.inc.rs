@@ -3,6 +3,7 @@ pub struct LocalEngine {
     telemetry: Telemetry,
     observations: Arc<Mutex<ObservationStore>>,
     interventions: Arc<intervention::InterventionMonitor>,
+    operator: Arc<operator::OperatorState>,
 }
 
 impl LocalEngine {
@@ -15,7 +16,12 @@ impl LocalEngine {
             telemetry,
             observations: Arc::new(Mutex::new(ObservationStore::new(ttl))),
             interventions: Arc::new(intervention::InterventionMonitor::new()),
+            operator: Arc::new(operator::OperatorState::default()),
         }
+    }
+
+    pub fn apply_operator_command(&self, command: OperatorCommand) {
+        self.operator.apply(command);
     }
 
     pub fn snapshot(&self, trace: TraceContext) -> Result<EngineSnapshot, EngineError> {
@@ -316,6 +322,8 @@ impl EngineService for LocalEngine {
             EngineRequest::SetValue(_) => "engine.set_value",
             EngineRequest::SelectText(_) => "engine.select_text",
             EngineRequest::InsertText(_) => "engine.insert_text",
+            EngineRequest::OperatorStatus { .. } => "engine.operator_status",
+            EngineRequest::TurnEnded { .. } => "engine.turn_ended",
         };
         let mut span = self
             .telemetry
@@ -371,6 +379,15 @@ impl EngineService for LocalEngine {
             EngineRequest::InsertText(options) => self
                 .observed_insert_text(&options, &control)
                 .map(EngineResponse::InsertText),
+            EngineRequest::OperatorStatus {
+                session_id,
+                target_key,
+            } => Ok(EngineResponse::OperatorStatus(
+                self.operator.status(&session_id, target_key.as_deref()),
+            )),
+            EngineRequest::TurnEnded { session_id } => Ok(EngineResponse::TurnEnded(
+                self.operator.turn_ended(&session_id),
+            )),
             }
         };
         match &result {
@@ -383,6 +400,9 @@ impl EngineService for LocalEngine {
                 span.finish(Outcome::Success, None);
             }
             Ok(EngineResponse::Permissions(_)) => span.finish(Outcome::Success, None),
+            Ok(EngineResponse::OperatorStatus(_) | EngineResponse::TurnEnded(_)) => {
+                span.finish(Outcome::Success, None);
+            }
             Ok(EngineResponse::Observe(observation)) => {
                 span.count("elements", observation.elements.len() as u64);
                 span.finish(Outcome::Success, None);

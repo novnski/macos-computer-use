@@ -408,6 +408,32 @@ impl MigrationServer {
         }
     }
 
+    /// Read app-owned operator state for this server session.
+    #[tool(
+        name = "mcu_rust_operator_status",
+        description = "Read app-owned Pause/Stop and per-target stopped-session state for this server session. Read-only; only the user-facing app can change operator state. Migration probe only."
+    )]
+    async fn rust_operator_status(
+        &self,
+        Parameters(RustOperatorStatusParams { target_key }): Parameters<RustOperatorStatusParams>,
+        cancellation: CancellationToken,
+    ) -> CallToolResult {
+        self.operator_status_tool(target_key, cancellation).await
+    }
+
+    /// End this server's app-owned operator/session membership.
+    #[tool(
+        name = "mcu_rust_turn_ended",
+        description = "End this server session's app-owned task membership and remove it from per-target Stop state. Does not change other sessions. Migration probe only."
+    )]
+    async fn rust_turn_ended(
+        &self,
+        Parameters(RustTurnEndedParams {}): Parameters<RustTurnEndedParams>,
+        cancellation: CancellationToken,
+    ) -> CallToolResult {
+        self.turn_ended_tool(cancellation).await
+    }
+
     /// Capture the target's focused window through the Rust native engine.
     #[tool(
         name = "mcu_rust_screenshot",

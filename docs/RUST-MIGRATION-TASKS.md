@@ -21,11 +21,11 @@ SSD-backed Tart test VMs.
 
 ## Current resume point
 
-`RM-037A` is `in_progress`: add app-owned global Pause/Stop, per-app stopped-session membership,
-server-generated session identity, read-only status and `turn_ended` cleanup. A migration-only app
-control file stands in for future GPUI buttons; no MCP tool may mutate operator state. Multiple
-connected servers must see the same state, a per-app Stop captures only sessions active at that
-moment, and turn end removes only that session. Enforcement remains explicit follow-up `RM-037B`.
+No task is partially implemented. `RM-037A` is complete, all 18 Rust VM suites passed and the test
+VM is stopped. The next task is `RM-037B`: carry the server session id into every engine invocation
+and enforce global Pause/Stop, per-target stopped membership, worker-self, protected and user-blocked
+decisions before native read, capture or mutation work. Refusals must not consume authority or emit
+content counts/pixels.
 
 `RM-040B2` remains pending on that transport for cancellation/disconnect/shutdown propagation.
 
@@ -55,6 +55,9 @@ final split layout `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T21-02-42
 Latest complete evidence for `RM-015C3`:
 connected mode `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T21-09-41-580Z/summary.json`;
 full matrix `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T21-11-01-418Z/summary.json`.
+Latest complete evidence for `RM-037A`:
+focused `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T21-22-07-201Z/summary.json`;
+full matrix `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T21-23-23-812Z/summary.json`.
 
 ## Tasks
 
@@ -90,7 +93,7 @@ full matrix `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T21-11-01-418Z/s
 | RM-035 | complete | RM-020 | Port protected-target rules, explicit app blocks, password/finance/developer lists, JetBrains prefix and `LSApplicationCategoryType` fallback. | `5f4bf0a`, `2f38d40`, `91ac353`, `7cb9de9`; policy suites. |
 | RM-036 | complete | RM-030 | Add a bounded per-app CGEvent tap on a dedicated run loop; attach generation/quiet status to reads and atomically recheck it before mutation consume. | `rust-intervention`; complete 13-suite matrix in `2026-10-19T18-45-09-526Z`. |
 | RM-037 | pending | RM-015, RM-035, RM-036 | Port consent target routing, global Pause/Stop, per-task app ownership and settings/readback without caller-writable escalation. | Gate: consent, interface stop and approval-model E2Es pass on Rust. |
-| RM-037A | in_progress | RM-015 | Add shared app-owned task/session identity plus global Pause/Stop and per-app stopped-session state with lifecycle cleanup. | Gate: multiple server sessions observe the same operator state; turn end removes only their ownership. |
+| RM-037A | complete | RM-015 | Add shared app-owned task/session identity plus global Pause/Stop and per-app stopped-session state with lifecycle cleanup. | `rust-operator-state`; full matrix `2026-10-19T21-23-23-812Z`. |
 | RM-037B | pending | RM-037A, RM-035 | Apply worker-self, protected, user-blocked and operator-stop decisions at every production target/checkpoint. | Gate: no blocked read, capture or mutation reaches native dispatch. |
 | RM-038 | pending | RM-036, RM-037A | Port foreground policy, idle authorization, focus guard, activation rollback and foreground leases. | Gate: focus-guard and lease-video suites preserve the user's app/Space. |
 | RM-039 | pending | RM-024, RM-036 | Add settled successor reads, stable effects and observation refresh rules without making uncertain actions replayable. | Gate: native-actions effect/settle cases pass with bounded latency. |

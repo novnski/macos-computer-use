@@ -26,6 +26,7 @@ struct MigrationServer {
     engine: Arc<dyn EngineService>,
     remote_engine: Option<EngineSocketClient>,
     lifetime: CancellationToken,
+    session_id: String,
 }
 
 impl MigrationServer {
@@ -227,6 +228,15 @@ struct RustInsertTextParams {
     text: String,
 }
 
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct RustOperatorStatusParams {
+    /// Optional consent key (normally a bundle id) to check for this server session.
+    target_key: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct RustTurnEndedParams {}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct MigrationStatus {
@@ -239,4 +249,5 @@ struct MigrationStatus {
 
 // The migration catalog and runtime are split into cohesive fragments to stay reviewable.
 include!("tools.inc.rs");
+include!("operator_tools.inc.rs");
 include!("runtime.inc.rs");

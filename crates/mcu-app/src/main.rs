@@ -9,7 +9,9 @@ use gpui::{
     App, Application, Bounds, Context, Render, Window, WindowBounds, WindowOptions, div,
     prelude::*, px, rgb, size,
 };
-use mcu_engine::{DEFAULT_ENGINE_FRAME_BYTES, EngineSnapshot, EngineSocketHost, LocalEngine};
+use mcu_engine::{
+    DEFAULT_ENGINE_FRAME_BYTES, EngineSnapshot, EngineSocketHost, LocalEngine, OperatorCommand,
+};
 use mcu_protocol::TraceContext;
 use mcu_telemetry::{Level, Telemetry, TelemetryConfig};
 
@@ -146,6 +148,8 @@ fn main() -> ExitCode {
             let _ = std::fs::write(path, format!("{}\n", host.path().display()));
         }
         let stop_file = std::env::var_os("MACOS_COMPUTER_USE_STOP_FILE").map(PathBuf::from);
+        let operator_file =
+            std::env::var_os("MACOS_COMPUTER_USE_OPERATOR_CONTROL_FILE").map(PathBuf::from);
         let exit_after = std::env::var("MACOS_COMPUTER_USE_EXIT_AFTER_MS")
             .ok()
             .and_then(|value| value.parse::<u64>().ok())
@@ -156,6 +160,15 @@ fn main() -> ExitCode {
                 || exit_after.is_some_and(|duration| started.elapsed() >= duration)
             {
                 break;
+            }
+            if let Some(path) = operator_file.as_ref()
+                && let Ok(source) = std::fs::read_to_string(path)
+                && let Ok(command) = serde_json::from_str::<OperatorCommand>(&source)
+            {
+                // Remove before applying: a crash may lose a command but can never replay it.
+                if std::fs::remove_file(path).is_ok() {
+                    engine.apply_operator_command(command);
+                }
             }
             std::thread::sleep(Duration::from_millis(20));
         }

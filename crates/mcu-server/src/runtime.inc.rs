@@ -70,12 +70,23 @@ async fn main() -> ExitCode {
         return ExitCode::from(78);
     }
     let lifetime = CancellationToken::new();
+    let session_id = std::env::var("MACOS_COMPUTER_USE_ENGINE_SESSION_ID")
+        .ok()
+        .filter(|value| {
+            !value.is_empty()
+                && value.len() <= 128
+                && value.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_' | b':')
+                })
+        })
+        .unwrap_or_else(|| Uuid::new_v4().to_string());
     install_stdin_hangup(lifetime.clone());
     let service = match (MigrationServer {
         telemetry: telemetry.clone(),
         engine,
         remote_engine,
         lifetime,
+        session_id,
     })
     .serve(stdio())
     .await
