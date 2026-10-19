@@ -1,0 +1,116 @@
+# Phase 1 foundation, GPUI and native-read evidence (2026-10-19)
+
+This evidence is governed by the [Rust migration contract](../RUST-MIGRATION.md). Mutation and
+policy checkpoints continue in [Phase 1 guarded native mutations](phase-1-mutations.md).
+
+Baseline on `main` `319561f`:
+
+- clean `bun run build`: 126.19 s;
+- native Swift worker: 6.0 MiB;
+- TypeScript server and gateway bundles: 424 KiB and 50 KiB, excluding Node and dependencies.
+
+## Foundation checkpoint:
+
+- `mcu-protocol`, `mcu-telemetry`, `mcu-server` and `mcu-gateway` compile with formatting and
+  Clippy warnings denied;
+- `mcu-server` is a guarded conformance probe, not a production entrypoint;
+- `mcu-gateway` owns the real session plane in Rust and uses the official Rust MCP SDK, but still
+  launches one legacy TypeScript server per session. Every such launch is a traced
+  `compatibility_fallback`; this boundary is not counted as a completed server migration;
+- cold dual-stack `bun run build`: 172.88 s, including a 47.56 s first optimized Rust dependency
+  build. A no-change Rust dev build is 0.08 s. The temporary cold-build regression remains until
+  the Swift/TypeScript artifacts leave the default build;
+- release binaries: `mcu-server` 2.1 MiB, `mcu-gateway` 3.3 MiB (arm64);
+- VM `rust-foundation`: PASS, artifact
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T14-08-57-973Z/summary.json`;
+- VM `gateway-rust`: PASS, 46 records in 63 s, artifact
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T14-26-29-702Z/summary.json`.
+
+The gateway suite covers concurrent startup, private directory/socket modes, isolated persistent
+sessions, per-session serialization, queued cancellation without later mutation, active-call
+cancellation, reset, native waits beyond the old default timeout with progress relay, close, session
+limit, child crash, daemon restart and idle expiry. Its artifact is the deletion gate for the
+TypeScript gateway, not yet authorization to delete it: the production CLI/installers still select
+`gateway.js` until packaging and direct-client compatibility are migrated.
+
+## Native-read/GPUI checkpoint:
+
+- `mcu-engine` adds a typed service boundary and passive Rust implementations of Accessibility
+  trust, Screen Recording preflight, macOS version, frontmost app and sorted running-app discovery;
+- `mcu-app` uses published `gpui 0.2.2` with `font-kit` and `runtime_shaders`. It does not import or
+  link LUNA. Without `font-kit`, GPUI deliberately installed `NoopTextSystem`: visual inspection
+  caught a correctly laid-out but textless window, so the E2E now requires OCR-visible title and
+  permission text from an actual VM screenshot;
+- the migration preview is guarded by `MACOS_COMPUTER_USE_RUST_APP_PREVIEW=1`; the production worker
+  and installer do not select it;
+- stripped release `mcu-app`: 3.9 MiB arm64. The initial GPUI release graph took 71.07 s to build;
+  a subsequent app/engine release edit took 13–14 s. GPUI brings a large compile graph (522 unique
+  normal dependency-tree lines), which remains a build-weight gate even though the shipped binary
+  is small;
+- VM `rust-app`: PASS in 13 s, artifact
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T14-54-31-495Z/summary.json` and visual evidence
+  under its `artifacts/rust-app-1792421676624/` directory. It verified both grants as allowed, 24
+  discovered apps, Terminal as frontmost, no permission prompt/input dispatch, GPUI start/stop
+  trace events, clean fixture-timer exit and OCR-visible content.
+
+This checkpoint proves the GPUI lifecycle and the passive native-read seam. It does not prove
+Accessibility tree parity, capture pixels, input, consent, settings persistence or production bundle
+identity; those remain deletion gates for the Swift worker.
+
+## Accessibility-tree checkpoint:
+
+- `mcu-engine` resolves an exact frontmost app, pid, bundle identifier or localized name and performs
+  a passive bounded AX traversal across every app window with a 2.5 s messaging timeout, shared node
+  cap and per-root depth cap; an app without AX windows falls back to focused/main/application state;
+- the current content policy reads role/subrole/title/description/identifier, enabled/focused state,
+  static-label text and bounded scalar values. Secure values are redacted without being read;
+- the guarded `mcu_rust_observe` probe tool is not a production catalog replacement;
+- VM `rust-observe`: PASS in 8 s against the existing 1,100-row native Protocol Fixture. The Rust
+  path returned exactly 80 nodes in 48.9 ms, reported truncation, preserved Terminal focus and
+  included the real window title plus row labels. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T15-10-26-628Z/artifacts/rust-observe-1792422633149/`;
+- VM `rust-foundation` with both migration tools: PASS, artifact
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T15-11-27-738Z/summary.json`.
+- AX position/size values are decoded only after checking their Core Foundation type and rejecting
+  non-finite or negative geometry. VM `rust-observe` re-passed with a 520×452 window frame and
+  positive static-text geometry:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T15-16-45-293Z/summary.json`.
+
+This is not yet parity with `macos_observe`: parent links, settable state, adaptive timeout
+strike/retry handling, blockers, production screenshots, settled effect reads, stable cross-action
+element IDs and compact formatting remain on the Swift/TypeScript path.
+
+## Value-privacy checkpoint:
+
+- Rust observation now returns bounded scalar AX values: strings are capped at 4,000 characters,
+  finite numbers and booleans use their scalar representation, and non-scalar native objects are
+  omitted rather than debug-stringified;
+- subrole is read before value or children. An `AXSecureTextField` is treated as a leaf, its AXValue
+  is never requested, and the only returned value is `[REDACTED]`; this rule also applies to paired
+  action observations and effect comparison;
+- SSD VM `rust-values`: PASS in 9 s against the existing Native Actions Fixture. A normal text field
+  returned `Keep this text`; the populated secure field returned role `AXTextField`, subrole
+  `AXSecureTextField`, `secure: true`, zero children and `[REDACTED]`. The fixture remained
+  backgrounded and unchanged, and a direct scan confirmed the saved evidence contains no secret.
+  Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T16-08-45-315Z/artifacts/rust-values-1792426135596/`;
+- the exact value-enabled binary also passed `rust-foundation`, `rust-observe` and `rust-press` in the
+  SSD VM:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T16-09-35-212Z/summary.json`.
+
+## Window-capture checkpoint:
+
+- the Rust engine maps the focused AX window to the nearest on-screen, layer-zero CoreGraphics
+  window owned by the same pid, captures only that window and converts the 8-bit BGRA buffer to PNG
+  in Rust;
+- `mcu_rust_screenshot` returns normal MCP image content plus safe dimensions/timing metadata. Raw
+  pixels are never copied into structured telemetry; only pixel and encoded-byte counts are logged;
+- VM `rust-foundation` and `rust-observe`: PASS. The latter produced a 1044×908 Retina PNG (181 KiB)
+  in 277 ms, preserved Terminal focus, and Vision OCR read the real fixture rows from the captured
+  pixels. Evidence and image:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T15-25-03-461Z/artifacts/rust-observe-1792423513124/`.
+
+This uses the public Quartz window-capture API as a migration proof, not yet as the production
+replacement. ScreenCaptureKit parity, first-capture confirmation handling, protected-window
+redaction, multi-display scale/rotation and privacy exclusions remain deletion gates for the Swift
+capture implementation.

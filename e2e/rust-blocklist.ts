@@ -24,7 +24,9 @@ const fixtureState = resolve(privateDirectory, "fixture.json");
 const settingsPlist = resolve(privateDirectory, "settings.plist");
 const fixtureDirectory = resolve(artifact, "Batch Fixture.app");
 const fixtureBinary = resolve(fixtureDirectory, "Contents/MacOS/batch-fixture");
-const bundleId = "dev.novnski.macos-computer-use.fixture.batch";
+// A known finance bundle id from the production classifier; the executable and pixels remain the
+// harmless Batch Fixture inside this disposable VM.
+const bundleId = "com.coinbase.Coinbase";
 const settingsDomain = `dev.novnski.macos-computer-use.worker.rust-blocklist-${process.pid}-${Date.now()}`;
 await mkdir(resolve(fixtureDirectory, "Contents/MacOS"), { recursive: true });
 await mkdir(privateDirectory, { recursive: true, mode: 0o700 });
@@ -72,6 +74,8 @@ const client = new Client({ name: "rust-blocklist-e2e", version: "1" });
 let fixture: BackgroundApp | undefined;
 let blockedRefusal = "";
 let allowedObservation!: Observation;
+let categoryRefusal = "";
+let finalObservation!: Observation;
 let stderr = "";
 try {
   fixture = await launchInBackground(
@@ -138,6 +142,39 @@ try {
   assert.equal(allowedObservation.app.pid, fixture.pid);
   assert.equal(allowedObservation.app.active, false);
   assert.ok(allowedObservation.elements.length > 0);
+
+  // Reuse the isolated domain to enable the finance category. The same live server must pick the
+  // setting up through its one-second cache, then allow the fixture again after the user setting is removed.
+  await writeFile(
+    settingsPlist,
+    `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>InterfaceSettings</key><dict><key>blockFinance</key><true/></dict></dict></plist>`,
+  );
+  execFileSync("defaults", ["import", settingsDomain, settingsPlist]);
+  const categoryDeadline = Date.now() + 5_000;
+  let category = last;
+  while (Date.now() < categoryDeadline) {
+    category = await observe();
+    if (category.isError === true) break;
+    await Bun.sleep(100);
+  }
+  categoryRefusal =
+    category.content.find((item) => item.type === "text")?.text ?? "";
+  assert.equal(category.isError, true, categoryRefusal);
+  assert.match(categoryRefusal, /consent_denied/);
+
+  clearSettings();
+  const finalDeadline = Date.now() + 5_000;
+  let final = category;
+  while (Date.now() < finalDeadline) {
+    final = await observe();
+    if (final.isError !== true) break;
+    await Bun.sleep(100);
+  }
+  const finalText =
+    final.content.find((item) => item.type === "text")?.text ?? "";
+  assert.equal(final.isError, false, finalText);
+  finalObservation = JSON.parse(finalText) as Observation;
+  assert.equal(finalObservation.app.pid, fixture.pid);
   assert.equal((await readState()).active, false);
   assertUserFocusKept(userFront, "Rust explicit app blocklist");
 } finally {
@@ -186,6 +223,8 @@ await writeFile(
       settingsDomain,
       blockedRefusal,
       allowedObservation,
+      categoryRefusal,
+      finalObservation,
       fixture: await readState(),
       observeSpans: observeSpans.length,
       traceEvents: trace.length,

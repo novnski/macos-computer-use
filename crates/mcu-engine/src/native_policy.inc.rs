@@ -1,0 +1,200 @@
+    fn resolve(target: &AppTarget) -> Result<RunningApplication, EngineError> {
+        let workspace = NSWorkspace::sharedWorkspace();
+        if matches!(target, AppTarget::Frontmost) {
+            let app = workspace
+                .frontmostApplication()
+                .as_deref()
+                .and_then(application)
+                .ok_or(EngineError::ApplicationNotFound)?;
+            ensure_target_allowed(&app)?;
+            return Ok(app);
+        }
+        let mut matches = workspace
+            .runningApplications()
+            .iter()
+            .filter_map(|candidate| {
+                let app = application(&candidate)?;
+                let matched = match target {
+                    AppTarget::Pid { pid } => app.pid == *pid,
+                    AppTarget::Query { query } => {
+                        app.name.eq_ignore_ascii_case(query)
+                            || app
+                                .bundle_id
+                                .as_deref()
+                                .is_some_and(|bundle| bundle.eq_ignore_ascii_case(query))
+                    }
+                    AppTarget::Frontmost => false,
+                };
+                matched.then_some(app)
+            })
+            .collect::<Vec<_>>();
+        match matches.len() {
+            0 => Err(EngineError::ApplicationNotFound),
+            1 => {
+                let app = matches.remove(0);
+                ensure_target_allowed(&app)?;
+                Ok(app)
+            }
+            count => Err(EngineError::ApplicationAmbiguous(count)),
+        }
+    }
+
+    fn ensure_target_allowed(app: &RunningApplication) -> Result<(), EngineError> {
+        if is_worker(app) {
+            return Err(EngineError::WorkerTarget);
+        }
+        if let Some(kind) = protected_kind(app) {
+            return Err(EngineError::ProtectedTarget(kind));
+        }
+        if BLOCK_POLICY
+            .get_or_init(|| Mutex::new(BlockPolicyCache::empty()))
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .blocks(app)
+        {
+            return Err(EngineError::UserBlocked);
+        }
+        Ok(())
+    }
+
+    fn is_worker(app: &RunningApplication) -> bool {
+        app.pid == i32::try_from(std::process::id()).unwrap_or(-1)
+    }
+
+    fn protected_kind(app: &RunningApplication) -> Option<String> {
+        if let Some(bundle) = app.bundle_id.as_deref() {
+            if let Some((_, kind)) = PROTECTED_BUNDLES.iter().find(|(id, _)| *id == bundle) {
+                return Some((*kind).to_string());
+            }
+            if std::env::var("MACOS_COMPUTER_USE_EXTRA_PROTECTED_BUNDLE_IDS")
+                .ok()
+                .is_some_and(|value| {
+                    value
+                        .split(',')
+                        .map(str::trim)
+                        .any(|candidate| !candidate.is_empty() && candidate == bundle)
+                })
+            {
+                return Some("system_security".to_string());
+            }
+        }
+        let executable = executable_name(app.pid)?;
+        let bundle = PROTECTED_EXECUTABLES
+            .iter()
+            .find_map(|(name, bundle)| (*name == executable).then_some(*bundle))?;
+        PROTECTED_BUNDLES
+            .iter()
+            .find_map(|(id, kind)| (*id == bundle).then_some((*kind).to_string()))
+    }
+
+    fn executable_name(pid: i32) -> Option<String> {
+        let path = executable_path(pid)?;
+        Path::new(&path)
+            .file_name()
+            .and_then(|value| value.to_str())
+            .map(ToOwned::to_owned)
+    }
+
+    fn executable_path(pid: i32) -> Option<String> {
+        let mut buffer = [0_u8; 4_096];
+        // SAFETY: `buffer` is valid writable storage and proc_pidpath writes at most its length.
+        let written = unsafe {
+            libc::proc_pidpath(
+                pid,
+                buffer.as_mut_ptr().cast::<c_void>(),
+                u32::try_from(buffer.len()).ok()?,
+            )
+        };
+        let written = usize::try_from(written).ok()?;
+        let bytes = buffer.get(..written)?;
+        let end = bytes
+            .iter()
+            .position(|byte| *byte == 0)
+            .unwrap_or(bytes.len());
+        std::str::from_utf8(bytes.get(..end)?)
+            .ok()
+            .map(ToOwned::to_owned)
+    }
+
+    fn target_key(app: &RunningApplication) -> Option<String> {
+        app.bundle_id
+            .clone()
+            .or_else(|| executable_path(app.pid).map(|path| format!("path:{path}")))
+    }
+
+    fn settings_domain() -> String {
+        std::env::var("MACOS_COMPUTER_USE_MIGRATION_SETTINGS_DOMAIN")
+            .ok()
+            .filter(|value| {
+                !value.is_empty()
+                    && value.len() <= 255
+                    && value.bytes().all(|byte| {
+                        byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_')
+                    })
+            })
+            .unwrap_or_else(|| DEFAULT_SETTINGS_DOMAIN.to_string())
+    }
+
+    fn read_block_policy(domain: &str) -> BlockPolicyValues {
+        let key = CFString::new("InterfaceSettings");
+        let application = CFString::new(domain);
+        // SAFETY: both CFStrings remain alive for the call. The Copy-rule result is null or retained.
+        let raw = unsafe {
+            CFPreferencesCopyAppValue(key.as_concrete_TypeRef(), application.as_concrete_TypeRef())
+        };
+        if raw.is_null() {
+            return BlockPolicyValues::default();
+        }
+        // SAFETY: CFPreferencesCopyAppValue returns a retained CF property list object.
+        let value = unsafe { CFType::wrap_under_create_rule(raw.cast()) };
+        let Some(settings) = value.downcast::<CFDictionary>() else {
+            return BlockPolicyValues::default();
+        };
+        // SAFETY: this retains the same dictionary while assigning its property-list key/value
+        // types; CFPreferences dictionaries contain CFString keys and CFType values.
+        let settings: CFDictionary<CFString, CFType> =
+            unsafe { CFDictionary::wrap_under_get_rule(settings.as_concrete_TypeRef()) };
+        let blocked_apps = settings
+            .find(CFString::new("blockedApps"))
+            .and_then(|value| value.downcast::<CFArray>())
+            .map(|blocked| {
+                // SAFETY: InterfaceSettings.blockedApps is a property-list array of dictionaries.
+                unsafe { CFArray::<CFType>::wrap_under_get_rule(blocked.as_concrete_TypeRef()) }
+            })
+            .map(|blocked| {
+                let row_key = CFString::new("key");
+                blocked
+                    .iter()
+                    .take(500)
+                    .filter_map(|value| value.downcast::<CFDictionary>())
+                    .map(|row| {
+                        // SAFETY: blockedApps entries are property-list dictionaries.
+                        unsafe {
+                            CFDictionary::<CFString, CFType>::wrap_under_get_rule(
+                                row.as_concrete_TypeRef(),
+                            )
+                        }
+                    })
+                    .filter_map(|row| {
+                        row.find(&row_key)
+                            .and_then(|value| value.downcast::<CFString>())
+                            .map(|value| value.to_string())
+                    })
+                    .filter(|value| !value.is_empty() && value.len() <= 4_096)
+                    .collect()
+            })
+            .unwrap_or_default();
+        BlockPolicyValues {
+            blocked_apps,
+            block_password_managers: setting_bool(&settings, "blockPasswordManagers"),
+            block_finance: setting_bool(&settings, "blockFinance"),
+            block_developer_tools: setting_bool(&settings, "blockDeveloperTools"),
+        }
+    }
+
+    fn setting_bool(settings: &CFDictionary<CFString, CFType>, key: &str) -> bool {
+        settings
+            .find(CFString::new(key))
+            .and_then(|value| value.downcast::<CFBoolean>())
+            .is_some_and(bool::from)
+    }

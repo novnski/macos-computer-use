@@ -1,0 +1,235 @@
+#[derive(Clone)]
+struct StoredObservation {
+    created: Instant,
+    app: RunningApplication,
+    options: ObserveOptions,
+    elements: Vec<ObservedElement>,
+}
+
+struct ObservationStore {
+    ttl: Duration,
+    active: HashMap<String, StoredObservation>,
+    active_order: VecDeque<String>,
+    retired: HashMap<String, Instant>,
+    retired_order: VecDeque<String>,
+}
+
+impl ObservationStore {
+    fn new(ttl: Duration) -> Self {
+        Self {
+            ttl,
+            active: HashMap::new(),
+            active_order: VecDeque::new(),
+            retired: HashMap::new(),
+            retired_order: VecDeque::new(),
+        }
+    }
+
+    fn insert(&mut self, id: String, observation: &Observation, options: ObserveOptions) {
+        self.prune();
+        let pid = observation.app.pid;
+        let replaced = self
+            .active
+            .iter()
+            .filter_map(|(key, value)| (value.app.pid == pid).then_some(key.clone()))
+            .collect::<Vec<_>>();
+        for old in replaced {
+            self.retire(&old);
+        }
+        while self.active.len() >= MAX_ACTIVE_OBSERVATIONS {
+            let Some(oldest) = self.active_order.pop_front() else {
+                break;
+            };
+            self.retire(&oldest);
+        }
+        self.active_order.push_back(id.clone());
+        self.active.insert(
+            id,
+            StoredObservation {
+                created: Instant::now(),
+                app: observation.app.clone(),
+                options,
+                elements: observation.elements.clone(),
+            },
+        );
+    }
+
+    fn get(&mut self, id: &str) -> Result<StoredObservation, EngineError> {
+        self.prune();
+        self.active
+            .get(id)
+            .cloned()
+            .ok_or(EngineError::StaleObservation)
+    }
+
+    fn consume(&mut self, id: &str) -> bool {
+        self.prune();
+        if self.active.contains_key(id) {
+            self.retire(id);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn prune(&mut self) {
+        let now = Instant::now();
+        let expired = self
+            .active
+            .iter()
+            .filter_map(|(id, value)| {
+                (now.saturating_duration_since(value.created) >= self.ttl).then_some(id.clone())
+            })
+            .collect::<Vec<_>>();
+        for id in expired {
+            self.retire(&id);
+        }
+        while self.retired.len() > MAX_RETIRED_OBSERVATIONS {
+            let Some(oldest) = self.retired_order.pop_front() else {
+                break;
+            };
+            self.retired.remove(&oldest);
+        }
+    }
+
+    fn retire(&mut self, id: &str) {
+        if self.active.remove(id).is_some() {
+            self.active_order.retain(|entry| entry != id);
+            self.retired.insert(id.to_string(), Instant::now());
+            self.retired_order.push_back(id.to_string());
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActivationPolicy {
+    Regular,
+    Accessory,
+}
+
+#[derive(Debug, Error)]
+pub enum EngineError {
+    #[error("native engine is available only on macOS")]
+    UnsupportedPlatform,
+    #[error("native application discovery failed: {0}")]
+    ApplicationDiscovery(String),
+    #[error("target application was not found")]
+    ApplicationNotFound,
+    #[error("target application is ambiguous ({0} matches)")]
+    ApplicationAmbiguous(usize),
+    #[error(
+        "security_dialog_protected: target is protected system UI ({0}); nothing was read or sent"
+    )]
+    ProtectedTarget(String),
+    #[error(
+        "worker_ui_protected: the computer-use process cannot target itself; nothing was read or sent"
+    )]
+    WorkerTarget,
+    #[error(
+        "consent_denied: the target matches the user's Blocked Apps or blocked-category settings; nothing was read or sent"
+    )]
+    UserBlocked,
+    #[error("Accessibility permission is not allowed; no prompt was shown")]
+    AccessibilityNotAllowed,
+    #[error("Accessibility read failed: {0}")]
+    AccessibilityRead(String),
+    #[error("Screen Recording permission is not allowed; no prompt was shown")]
+    ScreenRecordingNotAllowed,
+    #[error("no on-screen CoreGraphics window matched the target app")]
+    WindowNotFound,
+    #[error("window capture failed: {0}")]
+    Capture(String),
+    #[error(
+        "stale_observation: the observation expired, was replaced, or was already used; nothing was sent"
+    )]
+    StaleObservation,
+    #[error("element_not_observed: the element was not part of this observation; nothing was sent")]
+    ElementNotObserved,
+    #[error(
+        "element_changed: the element's current role, identifier, title, or frame differs from the observation; nothing was sent"
+    )]
+    ElementChanged,
+    #[error(
+        "element_identity_unavailable: guarded actions require a frame and an identifier, title, or description; nothing was sent"
+    )]
+    ElementIdentityUnavailable,
+    #[error("element_disabled: the observed element is currently disabled; nothing was sent")]
+    ElementDisabled,
+    #[error(
+        "unsupported_action: the observed element does not currently expose {0}; nothing was sent"
+    )]
+    ActionUnsupported(String),
+    #[error(
+        "action_preparation_failed: native action timeout setup failed ({0}); nothing was sent"
+    )]
+    ActionPreparation(String),
+    #[error("invalid_input: {0}; nothing was sent")]
+    InvalidInput(String),
+    #[error("secure_field: secure text controls cannot be modified; nothing was sent")]
+    SecureField,
+    #[error(
+        "unsupported_value_target: only settable text fields and text areas are supported; nothing was sent"
+    )]
+    ValueTargetUnsupported,
+    #[error("text_not_found: the exact text and supplied context were not found; nothing was sent")]
+    TextNotFound,
+    #[error(
+        "ambiguous_text: the exact text and supplied context matched more than once; nothing was sent"
+    )]
+    AmbiguousText,
+    #[error(
+        "accessibility_action_outcome_unknown: the observed action was dispatched but macOS returned {0}; do not replay it, observe again"
+    )]
+    AccessibilityActionOutcomeUnknown(String),
+}
+
+impl EngineError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::UnsupportedPlatform => "unsupported_platform",
+            Self::ApplicationDiscovery(_) => "application_discovery_failed",
+            Self::ApplicationNotFound => "application_not_found",
+            Self::ApplicationAmbiguous(_) => "application_ambiguous",
+            Self::ProtectedTarget(_) => "security_dialog_protected",
+            Self::WorkerTarget => "worker_ui_protected",
+            Self::UserBlocked => "consent_denied",
+            Self::AccessibilityNotAllowed => "accessibility_not_allowed",
+            Self::AccessibilityRead(_) => "accessibility_read_failed",
+            Self::ScreenRecordingNotAllowed => "screen_recording_not_allowed",
+            Self::WindowNotFound => "window_not_found",
+            Self::Capture(_) => "capture_failed",
+            Self::StaleObservation => "stale_observation",
+            Self::ElementNotObserved => "element_not_observed",
+            Self::ElementChanged => "element_changed",
+            Self::ElementIdentityUnavailable => "element_identity_unavailable",
+            Self::ElementDisabled => "element_disabled",
+            Self::ActionUnsupported(_) => "unsupported_action",
+            Self::ActionPreparation(_) => "action_preparation_failed",
+            Self::InvalidInput(_) => "invalid_input",
+            Self::SecureField => "secure_field",
+            Self::ValueTargetUnsupported => "unsupported_value_target",
+            Self::TextNotFound => "text_not_found",
+            Self::AmbiguousText => "ambiguous_text",
+            Self::AccessibilityActionOutcomeUnknown(_) => "accessibility_action_outcome_unknown",
+        }
+    }
+}
+
+fn classify_effect(before: &[ObservedElement], after: &[ObservedElement]) -> ActionEffect {
+    let shared = before.len().min(after.len());
+    let changed = before[..shared]
+        .iter()
+        .zip(&after[..shared])
+        .filter(|(left, right)| left != right)
+        .count()
+        + before.len().abs_diff(after.len());
+    ActionEffect {
+        kind: if changed == 0 {
+            ActionEffectKind::Unchanged
+        } else {
+            ActionEffectKind::Changed
+        },
+        changed_elements: changed,
+    }
+}

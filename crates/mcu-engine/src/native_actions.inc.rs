@@ -1,0 +1,378 @@
+    pub fn perform_action(
+        state: &StoredObservation,
+        element_id: &str,
+        action: ObservedAction,
+        consume: impl FnOnce() -> bool,
+    ) -> Result<ActionResult, EngineError> {
+        let started = Instant::now();
+        let target = validated_target(state, element_id)?;
+        let element = target.element;
+        let app = target.app;
+        let action_name = action.ax_name();
+        let native_action = CFString::from_static_string(action_name);
+        let supported = element
+            .action_names()
+            .map_err(|error| EngineError::AccessibilityRead(error.to_string()))?
+            .iter()
+            .any(|candidate| candidate.to_string() == action_name);
+        if !supported {
+            return Err(EngineError::ActionUnsupported(action_name.to_string()));
+        }
+        element
+            .set_messaging_timeout(3.0)
+            .map_err(|error| EngineError::ActionPreparation(error.to_string()))?;
+        // The authority is consumed only after every check that can prove no input was sent. The
+        // store operation is atomic, so two concurrent attempts cannot both dispatch.
+        if !consume() {
+            return Err(EngineError::StaleObservation);
+        }
+        element
+            .perform_action(&native_action)
+            .map_err(|error| EngineError::AccessibilityActionOutcomeUnknown(error.to_string()))?;
+        Ok(action_result(app, element_id, action_name, started))
+    }
+
+    pub fn set_value(
+        state: &StoredObservation,
+        element_id: &str,
+        text: &str,
+        consume: impl FnOnce() -> bool,
+    ) -> Result<ActionResult, EngineError> {
+        if text.chars().count() > 100_000 {
+            return Err(EngineError::InvalidInput(
+                "text exceeds 100000 characters".to_string(),
+            ));
+        }
+        let started = Instant::now();
+        let target = validated_target(state, element_id)?;
+        if target.observed.secure {
+            return Err(EngineError::SecureField);
+        }
+        if !matches!(
+            target.observed.role.as_deref(),
+            Some("AXTextField" | "AXTextArea")
+        ) {
+            return Err(EngineError::ValueTargetUnsupported);
+        }
+        let settable = target
+            .element
+            .is_settable(&AXAttribute::value())
+            .map_err(|error| EngineError::AccessibilityRead(error.to_string()))?;
+        if !settable {
+            return Err(EngineError::ValueTargetUnsupported);
+        }
+        target
+            .element
+            .set_messaging_timeout(3.0)
+            .map_err(|error| EngineError::ActionPreparation(error.to_string()))?;
+        if !consume() {
+            return Err(EngineError::StaleObservation);
+        }
+        target
+            .element
+            .set_value(CFString::new(text).into_CFType())
+            .map_err(|error| EngineError::AccessibilityActionOutcomeUnknown(error.to_string()))?;
+        Ok(action_result(target.app, element_id, "AXSetValue", started))
+    }
+
+    pub fn select_text(
+        state: &StoredObservation,
+        options: &SelectTextOptions,
+        consume: impl FnOnce() -> bool,
+    ) -> Result<ActionResult, EngineError> {
+        if options.text.is_empty() {
+            return Err(EngineError::InvalidInput(
+                "text must not be empty".to_string(),
+            ));
+        }
+        if options.text.chars().count() > 100_000 {
+            return Err(EngineError::InvalidInput(
+                "text exceeds 100000 characters".to_string(),
+            ));
+        }
+        if options
+            .prefix
+            .as_deref()
+            .is_some_and(|value| value.chars().count() > 10_000)
+            || options
+                .suffix
+                .as_deref()
+                .is_some_and(|value| value.chars().count() > 10_000)
+        {
+            return Err(EngineError::InvalidInput(
+                "prefix and suffix must not exceed 10000 characters".to_string(),
+            ));
+        }
+        let started = Instant::now();
+        let target = validated_target(state, &options.element_id)?;
+        if target.observed.secure {
+            return Err(EngineError::SecureField);
+        }
+        if !matches!(
+            target.observed.role.as_deref(),
+            Some("AXTextField" | "AXTextArea")
+        ) {
+            return Err(EngineError::ValueTargetUnsupported);
+        }
+        let value = target
+            .observed
+            .value
+            .as_deref()
+            .ok_or(EngineError::ValueTargetUnsupported)?;
+        let prefix = options.prefix.as_deref().unwrap_or("");
+        let suffix = options.suffix.as_deref().unwrap_or("");
+        let sought = format!("{prefix}{}{suffix}", options.text);
+        let mut matches = value.match_indices(&sought);
+        let (matched_at, _) = matches.next().ok_or(EngineError::TextNotFound)?;
+        if matches.next().is_some() {
+            return Err(EngineError::AmbiguousText);
+        }
+        let text_at = matched_at + prefix.len();
+        let mut location = value[..text_at].encode_utf16().count();
+        let mut length = options.text.encode_utf16().count();
+        match options.selection {
+            TextSelection::Text => {}
+            TextSelection::CursorBefore => length = 0,
+            TextSelection::CursorAfter => {
+                location = location.saturating_add(length);
+                length = 0;
+            }
+        }
+        let location = isize::try_from(location).map_err(|_| {
+            EngineError::InvalidInput("selected-text location exceeds CFIndex".to_string())
+        })?;
+        let length = isize::try_from(length).map_err(|_| {
+            EngineError::InvalidInput("selected-text length exceeds CFIndex".to_string())
+        })?;
+        let attribute: AXAttribute<CFType> =
+            AXAttribute::new(&CFString::from_static_string(kAXSelectedTextRangeAttribute));
+        let settable = target
+            .element
+            .is_settable(&attribute)
+            .map_err(|error| EngineError::AccessibilityRead(error.to_string()))?;
+        if !settable {
+            return Err(EngineError::ValueTargetUnsupported);
+        }
+        target
+            .element
+            .set_messaging_timeout(3.0)
+            .map_err(|error| EngineError::ActionPreparation(error.to_string()))?;
+        let range = CFRange::init(location, length);
+        // SAFETY: `range` remains alive through AXValueCreate; the create-rule result is wrapped
+        // immediately and released by CFType on every later path.
+        let reference =
+            unsafe { AXValueCreate(kAXValueTypeCFRange, (&raw const range).cast::<c_void>()) };
+        if reference.is_null() {
+            return Err(EngineError::ActionPreparation(
+                "AXValueCreate returned null".to_string(),
+            ));
+        }
+        // SAFETY: AXValueCreate returns a retained Core Foundation object compatible with CFType.
+        let range_value = unsafe { CFType::wrap_under_create_rule(reference.cast()) };
+        if !consume() {
+            return Err(EngineError::StaleObservation);
+        }
+        target
+            .element
+            .set_attribute(&attribute, range_value)
+            .map_err(|error| EngineError::AccessibilityActionOutcomeUnknown(error.to_string()))?;
+        Ok(action_result(
+            target.app,
+            &options.element_id,
+            "AXSelectText",
+            started,
+        ))
+    }
+
+    pub fn insert_text(
+        state: &StoredObservation,
+        options: &InsertTextOptions,
+        consume: impl FnOnce() -> bool,
+    ) -> Result<ActionResult, EngineError> {
+        if options.text.is_empty() {
+            return Err(EngineError::InvalidInput(
+                "text must not be empty".to_string(),
+            ));
+        }
+        if options.text.chars().count() > 100_000 {
+            return Err(EngineError::InvalidInput(
+                "text exceeds 100000 characters".to_string(),
+            ));
+        }
+        let started = Instant::now();
+        let target = validated_target(state, &options.element_id)?;
+        if target.observed.secure {
+            return Err(EngineError::SecureField);
+        }
+        if !matches!(
+            target.observed.role.as_deref(),
+            Some("AXTextField" | "AXTextArea")
+        ) || target.observed.selected_text_range.is_none()
+        {
+            return Err(EngineError::ValueTargetUnsupported);
+        }
+        let attribute: AXAttribute<CFType> =
+            AXAttribute::new(&CFString::from_static_string(kAXSelectedTextAttribute));
+        let settable = target
+            .element
+            .is_settable(&attribute)
+            .map_err(|error| EngineError::AccessibilityRead(error.to_string()))?;
+        if !settable {
+            return Err(EngineError::ValueTargetUnsupported);
+        }
+        target
+            .element
+            .set_messaging_timeout(3.0)
+            .map_err(|error| EngineError::ActionPreparation(error.to_string()))?;
+        if !consume() {
+            return Err(EngineError::StaleObservation);
+        }
+        target
+            .element
+            .set_attribute(&attribute, CFString::new(&options.text).into_CFType())
+            .map_err(|error| EngineError::AccessibilityActionOutcomeUnknown(error.to_string()))?;
+        Ok(action_result(
+            target.app,
+            &options.element_id,
+            "AXInsertText",
+            started,
+        ))
+    }
+
+    struct ValidatedTarget {
+        app: RunningApplication,
+        element: AXUIElement,
+        observed: ObservedElement,
+    }
+
+    fn validated_target(
+        state: &StoredObservation,
+        element_id: &str,
+    ) -> Result<ValidatedTarget, EngineError> {
+        if !permissions().accessibility {
+            return Err(EngineError::AccessibilityNotAllowed);
+        }
+        let expected = state
+            .elements
+            .iter()
+            .find(|element| element.id == element_id)
+            .ok_or(EngineError::ElementNotObserved)?;
+        let has_identity = [
+            expected.identifier.as_deref(),
+            expected.title.as_deref(),
+            expected.description.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|value| !value.trim().is_empty());
+        if expected.frame.is_none() || !has_identity {
+            return Err(EngineError::ElementIdentityUnavailable);
+        }
+        let app = resolve(&AppTarget::Pid { pid: state.app.pid })?;
+        if app.name != state.app.name || app.bundle_id != state.app.bundle_id {
+            return Err(EngineError::ElementChanged);
+        }
+        let root = AXUIElement::application(app.pid);
+        root.set_messaging_timeout(2.5)
+            .map_err(|error| EngineError::AccessibilityRead(error.to_string()))?;
+        let mut elements = Vec::with_capacity(state.options.limit.min(256));
+        let mut validation_truncated = false;
+        let mut selected = None;
+        let deadline = Instant::now() + VALIDATION_BUDGET;
+        let mut seen = HashSet::new();
+        {
+            let mut traversal = Traversal {
+                options: &state.options,
+                rows: &mut elements,
+                truncated: &mut validation_truncated,
+                wanted: Some(element_id),
+                selected: &mut selected,
+                deadline,
+                seen: &mut seen,
+            };
+            for entry in observation_roots(&root) {
+                visit(&entry, 0, &mut traversal);
+                if traversal.selected.is_some() || traversal.rows.len() >= state.options.limit {
+                    break;
+                }
+            }
+        }
+        let current = elements
+            .iter()
+            .find(|element| element.id == element_id)
+            .ok_or(EngineError::ElementChanged)?;
+        if current.role != expected.role
+            || current.subrole != expected.subrole
+            || current.identifier != expected.identifier
+            || current.title != expected.title
+            || current.description != expected.description
+            || current.secure != expected.secure
+            || current.value != expected.value
+            || current.selected_text_range != expected.selected_text_range
+            || !same_frame(current.frame, expected.frame)
+        {
+            return Err(EngineError::ElementChanged);
+        }
+        if current.enabled == Some(false) {
+            return Err(EngineError::ElementDisabled);
+        }
+        let element = selected.ok_or(EngineError::ElementChanged)?;
+        Ok(ValidatedTarget {
+            app,
+            element,
+            observed: current.clone(),
+        })
+    }
+
+    fn action_result(
+        app: RunningApplication,
+        element_id: &str,
+        action: &str,
+        started: Instant,
+    ) -> ActionResult {
+        ActionResult {
+            app,
+            element_id: element_id.to_string(),
+            action: action.to_string(),
+            dispatched: true,
+            requires_observation: true,
+            observation_id: None,
+            expires_in_ms: None,
+            elements: None,
+            truncated: None,
+            effect: None,
+            post_read_error: None,
+            elapsed_ms: started.elapsed().as_secs_f64() * 1_000.0,
+        }
+    }
+
+    fn observation_roots(root: &AXUIElement) -> Vec<AXUIElement> {
+        let windows = root
+            .windows()
+            .ok()
+            .map(|windows| {
+                windows
+                    .iter()
+                    .map(|window| window.clone())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        if !windows.is_empty() {
+            return windows;
+        }
+        vec![
+            root.focused_window()
+                .or_else(|_| root.main_window())
+                .unwrap_or_else(|_| root.clone()),
+        ]
+    }
+
+    fn same_frame(current: Option<ElementFrame>, expected: Option<ElementFrame>) -> bool {
+        let (Some(current), Some(expected)) = (current, expected) else {
+            return false;
+        };
+        (current.x - expected.x).abs() <= 1.0
+            && (current.y - expected.y).abs() <= 1.0
+            && (current.width - expected.width).abs() <= 1.0
+            && (current.height - expected.height).abs() <= 1.0
+    }
