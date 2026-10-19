@@ -309,8 +309,8 @@ Guarded-mutation checkpoint:
   expiry, elements and truncation at the action result's top level. A metadata diff classifies the
   immediate effect as changed or unchanged. If that paired read fails, the already-dispatched action
   remains a success with `requiresObservation: true` and a stable `postReadError`; it never restores
-  or replays the consumed authority. Settling, intervention detection, consent, other AX actions and
-  physical input remain on the Swift path;
+  or replays the consumed authority. Settling, intervention detection, consent, AX actions beyond
+  press/increment/decrement and physical input remain on the Swift path;
 - SSD VM `rust-press`: PASS in 9 s against the existing Batch Fixture. One AXPress completed in
   120.8 ms, returned a changed successor observing `Count: 1`, and kept the fixture backgrounded.
   That successor authorized a second press observing `Count: 2`; replay and expiry sent nothing. A
@@ -321,3 +321,18 @@ Guarded-mutation checkpoint:
 - the catalog/read regression pair also passed: `rust-foundation` in under 1 s and `rust-observe` in
   10 s, with evidence at
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T16-02-36-425Z/summary.json`.
+
+Allowlisted AX-action checkpoint:
+
+- press, increment and decrement use one shared Rust dispatcher for target revalidation, atomic
+  observation consumption, uncertain outcome handling, paired reads and effect classification. The
+  MCP schema exposes only `increment` and `decrement` in `mcu_rust_ax_action`; arbitrary native
+  action names, menu actions, focus changes and pointer routes remain unreachable;
+- SSD VM `rust-actions`: PASS against the Batch Fixture's custom output-volume slider. AXIncrement
+  completed in 20.5 ms and its changed successor observed `0.8125`; replay of the used token was
+  refused; AXDecrement completed in 22.0 ms and its successor observed `0.75`. The fixture recorded
+  exactly those two events and stayed backgrounded. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T16-19-25-505Z/artifacts/rust-actions-1792426798735/`;
+- the same final binary passed the complete current Rust VM matrix (`rust-foundation`,
+  `rust-observe`, `rust-press`, `rust-values`, `rust-actions`) in 32 s total:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T16-19-25-505Z/summary.json`.

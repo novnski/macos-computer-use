@@ -47,6 +47,7 @@ try {
     catalog.tools.map((tool) => tool.name),
     [
       "mcu_migration_status",
+      "mcu_rust_ax_action",
       "mcu_rust_observe",
       "mcu_rust_press",
       "mcu_rust_screenshot",

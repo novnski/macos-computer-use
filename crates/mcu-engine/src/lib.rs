@@ -29,6 +29,7 @@ pub enum EngineRequest {
     Observe(ObserveOptions),
     Capture(CaptureOptions),
     Press(PressOptions),
+    AxAction(AxActionOptions),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -39,7 +40,8 @@ pub enum EngineResponse {
     Applications(ApplicationSnapshot),
     Observe(Observation),
     Capture(ScreenCapture),
-    Press(PressResult),
+    Press(ActionResult),
+    AxAction(ActionResult),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -120,6 +122,32 @@ pub struct PressOptions {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct AxActionOptions {
+    pub observation_id: String,
+    pub element_id: String,
+    pub action: ObservedAction,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ObservedAction {
+    Press,
+    Increment,
+    Decrement,
+}
+
+impl ObservedAction {
+    fn ax_name(self) -> &'static str {
+        match self {
+            Self::Press => "AXPress",
+            Self::Increment => "AXIncrement",
+            Self::Decrement => "AXDecrement",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ScreenCapture {
     pub app: RunningApplication,
     pub window_id: u32,
@@ -184,7 +212,7 @@ pub struct ElementFrame {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct PressResult {
+pub struct ActionResult {
     pub app: RunningApplication,
     pub element_id: String,
     pub action: String,
@@ -360,19 +388,21 @@ pub enum EngineError {
     )]
     ElementChanged,
     #[error(
-        "element_identity_unavailable: guarded AXPress requires an observed identifier and frame; nothing was sent"
+        "element_identity_unavailable: guarded actions require an observed identifier and frame; nothing was sent"
     )]
     ElementIdentityUnavailable,
     #[error("element_disabled: the observed element is currently disabled; nothing was sent")]
     ElementDisabled,
     #[error(
-        "unsupported_action: the observed element does not currently expose AXPress; nothing was sent"
+        "unsupported_action: the observed element does not currently expose {0}; nothing was sent"
     )]
-    ActionUnsupported,
-    #[error("action_preparation_failed: AXPress timeout setup failed ({0}); nothing was sent")]
+    ActionUnsupported(String),
+    #[error(
+        "action_preparation_failed: native action timeout setup failed ({0}); nothing was sent"
+    )]
     ActionPreparation(String),
     #[error(
-        "accessibility_action_outcome_unknown: AXPress was dispatched but macOS returned {0}; do not replay it, observe again"
+        "accessibility_action_outcome_unknown: the observed action was dispatched but macOS returned {0}; do not replay it, observe again"
     )]
     AccessibilityActionOutcomeUnknown(String),
 }
@@ -394,7 +424,7 @@ impl EngineError {
             Self::ElementChanged => "element_changed",
             Self::ElementIdentityUnavailable => "element_identity_unavailable",
             Self::ElementDisabled => "element_disabled",
-            Self::ActionUnsupported => "unsupported_action",
+            Self::ActionUnsupported(_) => "unsupported_action",
             Self::ActionPreparation(_) => "action_preparation_failed",
             Self::AccessibilityActionOutcomeUnknown(_) => "accessibility_action_outcome_unknown",
         }
@@ -478,10 +508,21 @@ impl LocalEngine {
         &self,
         options: PressOptions,
         trace: TraceContext,
-    ) -> Result<PressResult, EngineError> {
+    ) -> Result<ActionResult, EngineError> {
         match self.handle(EngineRequest::Press(options), trace)? {
             EngineResponse::Press(result) => Ok(result),
             _ => unreachable!("press request returned the wrong response"),
+        }
+    }
+
+    pub fn ax_action(
+        &self,
+        options: AxActionOptions,
+        trace: TraceContext,
+    ) -> Result<ActionResult, EngineError> {
+        match self.handle(EngineRequest::AxAction(options), trace)? {
+            EngineResponse::AxAction(result) => Ok(result),
+            _ => unreachable!("AX action request returned the wrong response"),
         }
     }
 
@@ -489,6 +530,54 @@ impl LocalEngine {
         self.observations
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn observed_action(
+        &self,
+        observation_id: &str,
+        element_id: &str,
+        action: ObservedAction,
+    ) -> Result<ActionResult, EngineError> {
+        // Clone the bounded metadata and drop the lookup guard before validation. The consume
+        // closure takes its own short guard immediately before native dispatch.
+        let stored = {
+            let mut observations = self.observation_store();
+            observations.get(observation_id)
+        }?;
+        let mut result = native::perform_action(&stored, element_id, action, || {
+            let mut observations = self.observation_store();
+            observations.consume(observation_id)
+        })?;
+        let next_options = ObserveOptions::bounded(
+            AppTarget::Pid {
+                pid: stored.app.pid,
+            },
+            stored.options.limit,
+            stored.options.max_depth,
+        );
+        let next_observation_id = Uuid::new_v4().to_string();
+        let ttl = { self.observation_store().ttl };
+        match native::observe(&next_options, next_observation_id, ttl) {
+            Ok(observation) => {
+                result.effect = Some(classify_effect(&stored.elements, &observation.elements));
+                result.requires_observation = false;
+                result.observation_id = Some(observation.observation_id.clone());
+                result.expires_in_ms = Some(observation.expires_in_ms);
+                result.elements = Some(observation.elements.clone());
+                result.truncated = Some(observation.truncated);
+                self.observation_store().insert(
+                    observation.observation_id.clone(),
+                    &observation,
+                    next_options,
+                );
+            }
+            Err(error) => {
+                // The action already returned success. A failed paired read cannot turn it into a
+                // replayable error or claim that its effect is known.
+                result.post_read_error = Some(error.code().to_string());
+            }
+        }
+        Ok(result)
     }
 }
 
@@ -505,6 +594,7 @@ impl EngineService for LocalEngine {
             EngineRequest::Observe(_) => "engine.observe",
             EngineRequest::Capture(_) => "engine.capture",
             EngineRequest::Press(_) => "engine.press",
+            EngineRequest::AxAction(_) => "engine.ax_action",
         };
         let mut span = self
             .telemetry
@@ -531,51 +621,16 @@ impl EngineService for LocalEngine {
             EngineRequest::Capture(options) => {
                 native::capture(&options).map(EngineResponse::Capture)
             }
-            EngineRequest::Press(options) => {
-                // Clone the bounded metadata and drop the lookup guard before validation. The
-                // consume closure takes its own short guard immediately before native dispatch.
-                let stored = {
-                    let mut observations = self.observation_store();
-                    observations.get(&options.observation_id)
-                };
-                stored.and_then(|stored| {
-                    let mut result = native::press(&stored, &options.element_id, || {
-                        let mut observations = self.observation_store();
-                        observations.consume(&options.observation_id)
-                    })?;
-                    let next_options = ObserveOptions::bounded(
-                        AppTarget::Pid {
-                            pid: stored.app.pid,
-                        },
-                        stored.options.limit,
-                        stored.options.max_depth,
-                    );
-                    let observation_id = Uuid::new_v4().to_string();
-                    let ttl = { self.observation_store().ttl };
-                    match native::observe(&next_options, observation_id, ttl) {
-                        Ok(observation) => {
-                            result.effect =
-                                Some(classify_effect(&stored.elements, &observation.elements));
-                            result.requires_observation = false;
-                            result.observation_id = Some(observation.observation_id.clone());
-                            result.expires_in_ms = Some(observation.expires_in_ms);
-                            result.elements = Some(observation.elements.clone());
-                            result.truncated = Some(observation.truncated);
-                            self.observation_store().insert(
-                                observation.observation_id.clone(),
-                                &observation,
-                                next_options,
-                            );
-                        }
-                        Err(error) => {
-                            // AXPress already returned success. A failed paired read cannot turn it
-                            // into a replayable error or claim that its effect is known.
-                            result.post_read_error = Some(error.code().to_string());
-                        }
-                    }
-                    Ok(EngineResponse::Press(result))
-                })
-            }
+            EngineRequest::Press(options) => self
+                .observed_action(
+                    &options.observation_id,
+                    &options.element_id,
+                    ObservedAction::Press,
+                )
+                .map(EngineResponse::Press),
+            EngineRequest::AxAction(options) => self
+                .observed_action(&options.observation_id, &options.element_id, options.action)
+                .map(EngineResponse::AxAction),
         };
         match &result {
             Ok(EngineResponse::Snapshot(snapshot)) => {
@@ -599,7 +654,7 @@ impl EngineService for LocalEngine {
                 );
                 span.finish(Outcome::Success, None);
             }
-            Ok(EngineResponse::Press(result)) => {
+            Ok(EngineResponse::Press(result) | EngineResponse::AxAction(result)) => {
                 span.count(
                     "successorElements",
                     result
@@ -615,7 +670,7 @@ impl EngineService for LocalEngine {
                 | EngineError::ElementChanged
                 | EngineError::ElementIdentityUnavailable
                 | EngineError::ElementDisabled
-                | EngineError::ActionUnsupported
+                | EngineError::ActionUnsupported(_)
                 | EngineError::ActionPreparation(_),
             ) => span.finish(
                 Outcome::Refused,
@@ -642,8 +697,7 @@ mod native {
     use accessibility::{AXAttribute, AXUIElement, AXUIElementAttributes};
     use accessibility_sys::{
         AXIsProcessTrusted, AXValueGetType, AXValueGetValue, AXValueRef, kAXPositionAttribute,
-        kAXPressAction, kAXSecureTextFieldSubrole, kAXSizeAttribute, kAXValueTypeCGPoint,
-        kAXValueTypeCGSize,
+        kAXSecureTextFieldSubrole, kAXSizeAttribute, kAXValueTypeCGPoint, kAXValueTypeCGSize,
     };
     use core_foundation::{
         base::{CFType, TCFType},
@@ -667,9 +721,10 @@ mod native {
     use objc2_foundation::NSProcessInfo;
 
     use super::{
-        ActivationPolicy, AppTarget, ApplicationSnapshot, CaptureOptions, ElementFrame,
-        EngineError, EngineSnapshot, Observation, ObserveOptions, ObservedElement, Permissions,
-        PlatformCapabilities, PressResult, RunningApplication, ScreenCapture, StoredObservation,
+        ActionResult, ActivationPolicy, AppTarget, ApplicationSnapshot, CaptureOptions,
+        ElementFrame, EngineError, EngineSnapshot, Observation, ObserveOptions, ObservedAction,
+        ObservedElement, Permissions, PlatformCapabilities, RunningApplication, ScreenCapture,
+        StoredObservation,
     };
 
     pub fn snapshot() -> Result<EngineSnapshot, EngineError> {
@@ -770,11 +825,12 @@ mod native {
         })
     }
 
-    pub fn press(
+    pub fn perform_action(
         state: &StoredObservation,
         element_id: &str,
+        action: ObservedAction,
         consume: impl FnOnce() -> bool,
-    ) -> Result<PressResult, EngineError> {
+    ) -> Result<ActionResult, EngineError> {
         if !permissions().accessibility {
             return Err(EngineError::AccessibilityNotAllowed);
         }
@@ -825,14 +881,15 @@ mod native {
             return Err(EngineError::ElementDisabled);
         }
         let element = selected.ok_or(EngineError::ElementChanged)?;
-        let press = CFString::from_static_string(kAXPressAction);
+        let action_name = action.ax_name();
+        let native_action = CFString::from_static_string(action_name);
         let supported = element
             .action_names()
             .map_err(|error| EngineError::AccessibilityRead(error.to_string()))?
             .iter()
-            .any(|action| action.to_string() == kAXPressAction);
+            .any(|candidate| candidate.to_string() == action_name);
         if !supported {
-            return Err(EngineError::ActionUnsupported);
+            return Err(EngineError::ActionUnsupported(action_name.to_string()));
         }
         element
             .set_messaging_timeout(3.0)
@@ -843,12 +900,12 @@ mod native {
             return Err(EngineError::StaleObservation);
         }
         element
-            .perform_action(&press)
+            .perform_action(&native_action)
             .map_err(|error| EngineError::AccessibilityActionOutcomeUnknown(error.to_string()))?;
-        Ok(PressResult {
+        Ok(ActionResult {
             app,
             element_id: element_id.to_string(),
-            action: kAXPressAction.to_string(),
+            action: action_name.to_string(),
             dispatched: true,
             requires_observation: true,
             observation_id: None,
@@ -1245,8 +1302,8 @@ mod native {
     use std::time::Duration;
 
     use super::{
-        ApplicationSnapshot, CaptureOptions, EngineError, EngineSnapshot, Observation,
-        ObserveOptions, Permissions, PressResult, ScreenCapture, StoredObservation,
+        ActionResult, ApplicationSnapshot, CaptureOptions, EngineError, EngineSnapshot,
+        Observation, ObserveOptions, ObservedAction, Permissions, ScreenCapture, StoredObservation,
     };
 
     pub fn snapshot() -> Result<EngineSnapshot, EngineError> {
@@ -1277,11 +1334,12 @@ mod native {
         Err(EngineError::UnsupportedPlatform)
     }
 
-    pub fn press(
+    pub fn perform_action(
         _state: &StoredObservation,
         _element_id: &str,
+        _action: ObservedAction,
         _consume: impl FnOnce() -> bool,
-    ) -> Result<PressResult, EngineError> {
+    ) -> Result<ActionResult, EngineError> {
         Err(EngineError::UnsupportedPlatform)
     }
 }

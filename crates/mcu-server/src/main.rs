@@ -2,7 +2,8 @@ use std::{process::ExitCode, time::Duration};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use mcu_engine::{
-    AppTarget, CaptureOptions, EngineError, LocalEngine, ObserveOptions, PressOptions,
+    AppTarget, AxActionOptions, CaptureOptions, EngineError, LocalEngine, ObserveOptions,
+    ObservedAction, PressOptions,
 };
 use mcu_protocol::{Outcome, TraceContext};
 use mcu_telemetry::{Level, SafeLabel, Telemetry, TelemetryConfig};
@@ -48,6 +49,32 @@ struct RustPressParams {
     element_id: String,
 }
 
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum RustAxAction {
+    Increment,
+    Decrement,
+}
+
+impl From<RustAxAction> for ObservedAction {
+    fn from(value: RustAxAction) -> Self {
+        match value {
+            RustAxAction::Increment => Self::Increment,
+            RustAxAction::Decrement => Self::Decrement,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct RustAxActionParams {
+    /// One-use UUID returned by mcu_rust_observe or a successful Rust action.
+    observation_id: String,
+    /// Element id from the same observation.
+    element_id: String,
+    /// Bounded allowlist; arbitrary Accessibility action names are rejected by schema.
+    action: RustAxAction,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct MigrationStatus {
@@ -84,10 +111,10 @@ impl MigrationServer {
         serde_json::to_string(&result).expect("migration status is serializable")
     }
 
-    /// Bounded, passive Accessibility tree probe. Values and actions are intentionally absent.
+    /// Bounded, passive Accessibility tree probe with scalar values and secure-field redaction.
     #[tool(
         name = "mcu_rust_observe",
-        description = "Read a bounded metadata-only Accessibility tree through the Rust engine. Migration probe only; sends no input and shows no permission prompt."
+        description = "Read a bounded Accessibility tree with scalar values and secure-field redaction through the Rust engine. Migration probe only; sends no input and shows no permission prompt."
     )]
     fn rust_observe(
         &self,
@@ -160,7 +187,7 @@ impl MigrationServer {
                     | EngineError::ElementChanged
                     | EngineError::ElementIdentityUnavailable
                     | EngineError::ElementDisabled
-                    | EngineError::ActionUnsupported
+                    | EngineError::ActionUnsupported(_)
                     | EngineError::ActionPreparation(_) => Outcome::Refused,
                     EngineError::AccessibilityActionOutcomeUnknown(_) => Outcome::Unknown,
                     _ => Outcome::Error,
@@ -168,6 +195,60 @@ impl MigrationServer {
                 span.finish(outcome, Some(SafeLabel::from_static("rust_press_failed")));
                 CallToolResult::error(vec![ContentBlock::text(format!(
                     "rust_press_failed: {error}"
+                ))])
+            }
+        }
+    }
+
+    /// Dispatch one allowlisted value adjustment from a fresh Rust observation.
+    #[tool(
+        name = "mcu_rust_ax_action",
+        description = "Perform AXIncrement or AXDecrement on one revalidated observed control. Authority, successor observation and no-replay behavior match mcu_rust_press. Migration probe only."
+    )]
+    fn rust_ax_action(
+        &self,
+        Parameters(RustAxActionParams {
+            observation_id,
+            element_id,
+            action,
+        }): Parameters<RustAxActionParams>,
+    ) -> CallToolResult {
+        let trace = TraceContext::root().with_benchmark_env();
+        let span = self
+            .telemetry
+            .span(SafeLabel::from_static("mcp.rust_ax_action"), trace.clone());
+        match self.engine.ax_action(
+            AxActionOptions {
+                observation_id,
+                element_id,
+                action: action.into(),
+            },
+            trace.child(),
+        ) {
+            Ok(result) => {
+                span.finish(Outcome::Success, None);
+                CallToolResult::success(vec![ContentBlock::text(
+                    serde_json::to_string(&result).expect("Rust AX action result is serializable"),
+                )])
+            }
+            Err(error) => {
+                let outcome = match error {
+                    EngineError::StaleObservation
+                    | EngineError::ElementNotObserved
+                    | EngineError::ElementChanged
+                    | EngineError::ElementIdentityUnavailable
+                    | EngineError::ElementDisabled
+                    | EngineError::ActionUnsupported(_)
+                    | EngineError::ActionPreparation(_) => Outcome::Refused,
+                    EngineError::AccessibilityActionOutcomeUnknown(_) => Outcome::Unknown,
+                    _ => Outcome::Error,
+                };
+                span.finish(
+                    outcome,
+                    Some(SafeLabel::from_static("rust_ax_action_failed")),
+                );
+                CallToolResult::error(vec![ContentBlock::text(format!(
+                    "rust_ax_action_failed: {error}"
                 ))])
             }
         }
