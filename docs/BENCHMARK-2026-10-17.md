@@ -5,34 +5,41 @@ Apple Virtualization, 8 GB) on an Apple M3 Max host (macOS 27.0.1). The model is
 through `eval/runner.ts`, with prompt caching, 15 steps per task (MacArena's own default) and the
 server's default (core) tool profile.
 
-## Where it stands (2026-10-18, evening)
+## Where it stands (2026-10-19, morning)
 
-The loop now runs in long-lived headless lab VMs (AGENTS.md, "Benchmark loop";
-docs/features/evaluation.md, "Lab VMs"), with the user's VPN on. UTM, `round.sh` and
-`verify.sh` are retired.
+The loop runs in long-lived headless lab VMs (AGENTS.md, "Benchmark loop";
+docs/features/evaluation.md, "Lab VMs"), with the user's VPN on. Every E2E suite and the speed
+bench run in the test VMs, never on the host. UTM, `round.sh` and `verify.sh` are retired.
 
 ### Rounds so far
 
-| Run | Main | MacArena | macOSWorld port | Report |
-|---|---|---|---|---|
-| round 1 | `db239d0` | 8 of 49 | 68 of 138 run | `rounds/round-1` |
-| round 2 | `0369e2b` | 14 of 49 | 29 of 45 run (stopped early) | `rounds/round-2` |
-| round 3 | `38fee2c` | 15 of 49 (33% of 46 reachable) | 97 of 133 run (73%) | `rounds/round-3` |
-| smoke-0 (lab, same product code as round 3) | `a8d9e98`/`d51089d` | 9 of 23 (round 3: 5) | 9 of 22 (round 3: 7) | `rounds/smoke-0`, `rounds/smoke-0m` |
-| smoke-1 (round 3 fixes) | `6f91869` | 14 of 23 | 11 of 22 | `rounds/smoke-1` (25 of 45; round 3: 12) |
+| Run | Main | MacArena | macOSWorld port | OSWorld port | Report |
+|---|---|---|---|---|---|
+| round 1 | `db239d0` | 8 of 49 | 68 of 138 run | – | `rounds/round-1` |
+| round 2 | `0369e2b` | 14 of 49 | 29 of 45 run (stopped early) | – | `rounds/round-2` |
+| round 3 | `38fee2c` | 15 of 49 (33% of 46 reachable) | 97 of 133 run (73%) | – | `rounds/round-3` |
+| smoke-0 (lab, same product code as round 3) | `a8d9e98`/`d51089d` | 9 of 23 (round 3: 5) | 9 of 22 (round 3: 7) | – | `rounds/smoke-0`, `rounds/smoke-0m` |
+| smoke-1 (round 3 fixes) | `6f91869` | 14 of 23 | 11 of 22 | – | `rounds/smoke-1` (25 of 45; round 3: 12) |
+| round 4 (labs, all three suites) | `1e27fb3` | 25 of 49 (56% of 45 reachable) | 98 of 150; 22 ran behind a hung worker (item 83): 98 of 128 valid, 77% | 44 of 219; the last 26 ran on a locked lab (item 87): 44 of 193 valid, 23% | `rounds/round-4` ($55.98) |
 
 Smoke rounds run the 45 tasks in `ops/smoke-r3.txt` (round 3's product failures plus 12 canaries
 that passed) with upstream's fixed delays at 30 %; they are for iteration speed, not scores.
-In the lab a task takes 41 to 66 s of slot time (round 3, UTM clones: 96 to 117 s).
+In the lab a task takes 41 to 66 s of slot time (round 3, UTM clones: 96 to 117 s). The rerun of
+round 4's 22 hung-worker episodes ran on the locked lab and was discarded (Runs discarded).
 
 ### Branches and sessions
 
-- Merged into main: the lab VMs (`claude/lab-vms`), round 3's fixes with every review fix and
-  the E2E speed batch (`claude/e2e-speed`, items 60-74; branch `claude/benchmark-fixes-r3-e9ee94`
-  is contained in it).
-- Fixer session `local_a829920f-c319-4d2a-a38f-090909d50c94`: E2E speed phase 2 on
-  `claude/e2e-speed-2` (substitution matrix, a fixture compile cache, per-case timings; marks and
-  lease-video, which fail on main in the VM; the low review notes).
+- Merged into main since round 4's build: the hung-worker fix (`claude/worker-hang`), the
+  observation-free gates (`claude/obs-free-main`, `claude/obs-free-alt`), the action screenshot
+  with the paired read's elements (`claude/action-screenshot-review`, contains
+  `claude/action-screenshot` and `claude/bench-vm`), and the lab and gate tooling
+  (`claude/lab-vms`).
+- In the merge chain: `claude/screenshot-elements` (c98dac2, review says merge; its speed gate is
+  rerun after the token rule fix) and `claude/lab-vms` e76ab83 (item 87).
+- Fixer session `local_a829920f-c319-4d2a-a38f-090909d50c94`: the later batch on
+  `claude/batch-a` (menu items re-read before a press, GTK2 detection, Tab latency, editable text
+  only for text roles, observation-free gates for shortcuts and window operations, the gateway's
+  re-read before SIGKILL, chooser residuals, LibreOffice Calc and GIMP).
 - Reviewer session `local_9aff9326-1f54-4d9b-a22d-7ce0220833bd`: reviews every handover.
 
 ### Machine state
@@ -40,19 +47,23 @@ In the lab a task takes 41 to 66 s of slot time (round 3, UTM clones: 96 to 117 
 - Tart VMs on the SSD (`~/.tart` links there): test VMs `mcu-macos-27` and `mcu-macos-27b`
   (prepared, grants in place); labs `mcu-macarena` and `mcu-osworld` (made from the UTM bases
   with `eval/lab/from-utm.py`) and their `*-golden` copies. The UTM bundles stay on the SSD as
-  sources but are not started.
+  sources but are not started. Apple allows two macOS guests at a time.
 - gvproxy v0.9.0 built from source at `~/.local/bin/gvproxy`.
-- Operator scripts in `ops/`: `gate.sh` (split over both test VMs, `--since` deltas), `merge.sh`,
-  `lab-round.sh`, `watch.sh`, `vmssh`, `smoke-r3.txt`, `vm-main-failures.txt`,
-  `suite-times.txt`. The API key in `ops/secrets/anthropic-key` was pasted in chat: revoke it when
-  benchmarking ends.
+- Operator scripts in `ops/`: `gate.sh` (touched suites first, the rest split over both test
+  VMs, failures rerun and compared with main in `.claude/worktrees/gate-main`, `--since`
+  deltas, `--speed-only`, a speed gate of 20 samples per run pooled over two rounds with a third
+  round deciding, token breaches only when both rounds show them), `merge.sh`, `lab-round.sh`,
+  `watch.sh`, `vmssh`, `perf-compare.sh`, `smoke-r3.txt`, `osworld-sample.txt`,
+  `vm-main-failures.txt` (marks, lease-video), `suite-times.txt`. The API key in
+  `ops/secrets/anthropic-key` was pasted in chat: revoke it when benchmarking ends.
 
 ### Next steps
 
-1. Read smoke-1, triage its failures, record new items, send product issues to the fixer.
-2. Gate and merge E2E speed phase 2 when it arrives.
-3. Run a full round (`lab-round.sh round-4`, all three suites) when no gate needs the slots,
-   for example overnight; compare with round 3.
+1. Finish the merge chain (c98dac2, then e76ab83).
+2. Run smoke-2 on the new main (`lab-round.sh smoke-2 --smoke smoke-r3.txt --one-slot`) to check
+   the merged fixes and the lab's lock handling, then round 5 (all three suites); compare with
+   round 4's valid scores.
+3. Gate, review and merge the fixer's `claude/batch-a` handover when it arrives.
 
 ## Bugs found while running it
 
@@ -609,6 +620,40 @@ checks are in docs/features/tool-loop.md, section 12, unless noted.
 82. **Notes made by script fail graders** (skill, a1b99040, e4b774ef): graders expect the HTML
     Notes writes for typed text. Sent to the fixer as a SKILL.md change.
 
+### Found in round 4 (main 1e27fb3) and its gates
+
+83. **A hung worker poisoned 22 macOSWorld episodes** (product and infrastructure, round 4): a
+    System Settings observe hit the 60 s worker timeout and the worker kept `action.lock` for over
+    30 minutes, so the next episodes got `action_busy`. The lab's soft reset should have killed
+    it but matched a wrong process name (`macOS Computer Use Worker`, not
+    `macos-computer-use-worker`). Fixed: the worker stays answerable with slow apps and measures
+    deadlines on uptime (`claude/worker-hang`, merged); the soft reset kills the right process
+    (`eval/lib/lab.ts`).
+84. **The gate counted missing suite results as passes** (infrastructure): when the second test
+    VM could not start (two guests were already up), its suites left no results and the gate
+    passed. Missing results now fail the gate, the second VM starts only in a free slot, and
+    every suite has a 40-minute timeout that also stops its VM. Running the missed suites on main
+    showed that ce90bad broke Go to Folder; fixed forward in `claude/go-to-folder-shape`.
+85. **The speed bench in the VM** (infrastructure): it failed on `git rev-parse` (the VM's copy
+    has no usable `.git`), started from a stale fixture state file, and 5 samples were too noisy
+    for the 5 % rules. Fixed: the commit is "unknown" when git fails, the bench starts from a
+    fresh state file, and the gate pools 20 samples per run over two rounds with a third round
+    deciding. When main's own bench cannot run, the speed gate is reported unavailable instead of
+    failing the candidate.
+86. **Token counts wobble by one** (infrastructure, gate of c98dac2): main's own bench reports
+    4514 or 4515 tokens for `task.single-tools`, so a one-round "≤ baseline" breach failed a
+    candidate. Token breaches now count only when the same row fails in both rounds.
+87. **The OSWorld lab came back locked** (infrastructure, round 4): the retry pass rebooted the
+    lab from inside the guest (`shutdown -r`) and it came back with `IOConsoleLocked`, so the
+    last 26 OSWorld episodes and the rerun of item 83's episodes failed every capture
+    (`capture_timeout`, `display_not_found`) and activation. Even a cold boot of that disk stayed
+    locked; a reset to the golden copy did not. Fixed (e76ab83): restarts are cold, from the
+    host, and a screen still locked after the soft reset resets the lab to its golden copy.
+88. **System Events reports a stale frontmost app** (product, parked with item 79): after the
+    front app is killed, worker activations leave System Events' `frontmost` stuck on the old
+    process, while keyboard focus is correct. Graders that read `frontmost` can misjudge; parked
+    until a task fails on it.
+
 ### Runs discarded
 
 - The first full MacArena run (11 episodes, 2 passed) was stopped: its base had an unanswered
@@ -621,3 +666,5 @@ checks are in docs/features/tool-loop.md, section 12, unless noted.
 - The first parallel macOSWorld runs (12 episodes) were discarded for bug 23 and restarted.
 - The second parallel macOSWorld attempt (8 episodes) was discarded for bug 25; both halves were
   restarted on separate bases.
+- The rerun of round 4's 22 hung-worker episodes (`macarena-run-2026-10-19T05-53-58-269Z`, 3
+  passed) ran on the locked OSWorld lab (item 87) and was discarded.
