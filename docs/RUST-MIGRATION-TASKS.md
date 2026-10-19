@@ -21,11 +21,11 @@ SSD-backed Tart test VMs.
 
 ## Current resume point
 
-No task is partially implemented. `RM-015A` is complete, all 15 Rust VM suites passed and the test
-VM is stopped. The next task is `RM-015B`: start the same `EngineSocketHost` before the preview GPUI
-window opens, keep it responsive while frames/timers run, and drop it from the app-quit lifecycle.
-The headed E2E must use the server over the socket while OCR-visible UI remains rendered, then prove
-normal GPUI quit removes the socket and leaves no host/request thread.
+`RM-015B` is `in_progress`: in headed preview mode, start `EngineSocketHost` before the GPUI window
+opens, retain it for the entire blocking `Application::run`, and drop it before telemetry shutdown.
+Extend the headed VM E2E so an MCP server observes through the socket while the rendered window is
+still OCR-visible; let the existing GPUI timer perform a normal quit, then prove socket removal,
+clean host-stop telemetry and no request thread left behind.
 
 `RM-040B2` remains pending on that transport for cancellation/disconnect/shutdown propagation.
 
@@ -54,7 +54,7 @@ final focused `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T19-45-49-346Z
 | RM-014 | pending | RM-060, RM-061, RM-063 | Replace the production Swift menu-bar/settings/setup shell with GPUI and the embedded Rust engine. | Gate: signed production identity launches and all interface/setup E2Es pass. |
 | RM-015 | pending | RM-015A, RM-015B, RM-015C | Make the GPUI app the single engine owner and expose typed engine requests over its private Unix socket; let the Rust MCP server connect without duplicating engine state. | Gate: app-hosted and in-memory transport E2Es return identical typed results and preserve one privacy identity. |
 | RM-015A | complete | RM-010, RM-013 | Add typed bounded framing, private app-hosted Unix socket and remote engine client behind the existing `EngineService` contract. | Full matrix `2026-10-19T19-38-47-522Z`; final focused `2026-10-19T19-45-49-346Z`. |
-| RM-015B | pending | RM-015A | Run the engine host throughout the real GPUI app lifecycle and stop/clean it on app quit without blocking the UI executor. | Gate: headed VM app serves engine calls while rendering and exits without stale socket/thread. |
+| RM-015B | in_progress | RM-015A | Run the engine host throughout the real GPUI app lifecycle and stop/clean it on app quit without blocking the UI executor. | Gate: headed VM app serves engine calls while rendering and exits without stale socket/thread. |
 | RM-015C | pending | RM-015B | Require the app-owned engine for connected production servers and propagate deadlines, cancellation, disconnect and shutdown without replay. | Gate: server/app transport failure and cancellation E2Es pass with no embedded duplicate engine. |
 | RM-020 | complete | RM-010 | Implement passive permission, platform, frontmost and running-app discovery with no prompt or activation. | `07fae25`; `rust-foundation`. |
 | RM-021 | complete | RM-020 | Implement bounded multi-window AX traversal, geometry validation and native-fixture observation proof. | `e1cd068`, `8f57d34`, `61e76cb`; `rust-observe`. |
