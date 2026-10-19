@@ -92,6 +92,7 @@ type FixtureState = {
   active: boolean;
   events: FixtureEvent[];
   alertShown: boolean;
+  formWindow?: boolean;
   follow: string;
   explicit: string;
   field: string;
@@ -1784,6 +1785,49 @@ try {
         elementId: canvas,
       });
       return { screenshot: shot, next: next.status };
+    },
+  );
+  // A sheet the action opened comes last in tree order, after the window's 45 rows: its controls
+  // are listed first, and a cut list says so (tool-loop.md, section 15).
+  await check(
+    "an action that opens a sheet lists the sheet's controls with its screenshot",
+    async () => {
+      await fixtureCommand("form");
+      await until(
+        () => state(),
+        (value) => value.formWindow === true,
+        "form",
+      );
+      try {
+        const o = await observe();
+        const open = find(o, "Open Details", "AXButton");
+        const raw = await client.callTool({
+          name: "macos_click",
+          arguments: {
+            observationId: o.observationId,
+            elementId: open.elementId,
+            includeScreenshot: true,
+          },
+        });
+        const reply = raw.structuredContent as Reply;
+        assert.equal(reply.ok, true, JSON.stringify(reply.error));
+        const listed = (reply.data?.elements as string[] | undefined) ?? [];
+        assert.ok(
+          listed.some((line) => line.includes("Details OK")),
+          listed.join("\n"),
+        );
+        assert.ok(
+          Number(reply.data?.elementsTotal) > listed.length,
+          JSON.stringify(reply.data),
+        );
+        assert.match(String(reply.data?.message), /observe for the rest/);
+        return {
+          shown: reply.data?.elementsShown,
+          total: reply.data?.elementsTotal,
+        };
+      } finally {
+        await fixtureCommand("closeform");
+      }
     },
   );
   await check(
