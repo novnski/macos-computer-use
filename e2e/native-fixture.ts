@@ -1,4 +1,4 @@
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import { type BackgroundApp, launchInBackground } from "./focus-guard.js";
 import { signForTests } from "./sign.js";
@@ -82,6 +82,9 @@ export async function startFixture(
 ): Promise<RunningFixture> {
   await mkdir(directory, { recursive: true });
   const statePath = resolve(directory, "fixture-state.json");
+  // A state file an earlier run left in the same folder (the bench's fixed --out folder) names
+  // that run's fixture: its pid would be taken before the new fixture writes its own.
+  await rm(statePath, { force: true });
   const state = async (): Promise<FixtureState> =>
     JSON.parse(await readFile(statePath, "utf8").catch(() => "{}"));
   const background = await launchInBackground(app, [statePath], async () => {
