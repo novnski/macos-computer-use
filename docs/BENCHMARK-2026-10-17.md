@@ -654,11 +654,6 @@ checks are in docs/features/tool-loop.md, section 12, unless noted.
     front app is killed, worker activations leave System Events' `frontmost` stuck on the old
     process, while keyboard focus is correct. Graders that read `frontmost` can misjudge; parked
     until a task fails on it.
-89. **Observation-free commands skipped the user's app rules** (product, review of 0d3c222):
-    act's consent target came only from its observation, and an observation-free `macos_menu`
-    invoke or `macos_press_key` names its app instead, so with app rules on (off by default and in
-    the labs) a blocked app's menu command could run. The app it names is now the target, checked
-    before any of its menus are read (066dbe2; consent suite, blocklist step).
 
 ### Found in smoke-2 (main 520e9a8: 52 tasks from round 4, 28 passed)
 
@@ -696,6 +691,11 @@ the 22 hung-worker tasks, 5 of 5 canaries). Episodes: `macarena-run-2026-10-19T0
 100. **System Settings ▸ Users & Groups still hangs Accessibility reads** (product, efddc032, the
      round 4 hang): every read times out at 60 s; screenshots work. Sent to the fixer.
 101. **AXPress unsupported fails the click** (product, 878dd2c5, -25205). Sent to the fixer.
+102. **Observation-free commands skipped the user's app rules** (product, review of 0d3c222):
+     act's consent target came only from its observation, and an observation-free `macos_menu`
+     invoke or `macos_press_key` names its app instead, so with app rules on (off by default and in
+     the labs) a blocked app's menu command could run. The app it names is now the target, checked
+     before any of its menus are read (066dbe2; consent suite, blocklist step).
 
 ### Runs discarded
 
