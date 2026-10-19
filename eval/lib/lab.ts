@@ -195,7 +195,7 @@ export async function labReboot(lab: Lab): Promise<void> {
  */
 export const softResetScript = [
   "pkill -f '/mcu/dist/[s]erver.js' 2>/dev/null",
-  "pkill -x 'macOS Computer Use Worker' 2>/dev/null",
+  "pkill -x macos-computer-use-worker 2>/dev/null",
   "pkill -x UserNotificationCenter 2>/dev/null",
   "pkill -x 'System Settings' 2>/dev/null",
   settleGuestScript,
@@ -411,7 +411,7 @@ export class LabProvider implements Provider {
     guest.dispose = async () => {
       await labSsh(
         this.lab,
-        "pkill -f '/mcu/dist/[s]erver.js'; pkill -x 'macOS Computer Use Worker'; true",
+        "pkill -f '/mcu/dist/[s]erver.js'; pkill -x macos-computer-use-worker; true",
         30000,
       );
     };
