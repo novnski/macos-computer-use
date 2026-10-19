@@ -737,6 +737,13 @@ OSWorld ports) are the benchmark labs, made from the prepared UTM bases with
 `eval/lab/from-utm.py` (APFS clones of the disk and auxiliary storage, the same hardware model and
 machine identifier). `mcu-macos-27` is the test VM of `scripts/vm-e2e.ts`.
 
+A full round can use a second OSWorld lab, `mcu-osworld2` (`lab reset osworld2` clones it from
+`mcu-osworld-golden`; Tart gives the copy its own MAC, SSH 127.0.0.1:2203). Apple allows two macOS
+guests at a time, so `lab up`, `sync` and `reset` without names take only `macarena` and
+`osworld`. In a full round the OSWorld lab runs the macOSWorld port and the first part of the
+OSWorld port, and the MacArena lab's slot goes to `osworld2` for the rest once MacArena is done;
+with one OSWorld lab, round 4 took about seven hours.
+
 ### Failure modes
 
 1. **A VPN kill switch blocks the guests.** NordLayer routes all networks through its tunnel
