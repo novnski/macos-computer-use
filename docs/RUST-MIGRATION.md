@@ -254,9 +254,9 @@ Accessibility-tree checkpoint:
   positive static-text geometry:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T15-16-45-293Z/summary.json`.
 
-This is not yet parity with `macos_observe`: selected ranges, settable state, action lists, blockers,
-production screenshots, settled effect reads, stable cross-action element IDs and compact formatting
-remain on the Swift/TypeScript path.
+This is not yet parity with `macos_observe`: parent links, settable state, per-read failure budgets,
+blockers, production screenshots, settled effect reads, stable cross-action element IDs and compact
+formatting remain on the Swift/TypeScript path.
 
 Value-privacy checkpoint:
 
@@ -368,3 +368,19 @@ Multi-window successor checkpoint:
 - the exact multi-window binary also passed `rust-foundation`, `rust-observe`, `rust-values`,
   `rust-actions` and `rust-set-value`:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T16-39-36-223Z/summary.json`.
+
+Action/selection metadata checkpoint:
+
+- observed controls now include up to 32 AX action names capped at 128 characters each. The engine
+  requests names only for roles that can act, avoiding pointless native calls on windows, groups and
+  static labels;
+- non-secure text fields, text areas, search fields and combo boxes include a type-checked,
+  non-negative selected-text range. Secure fields never receive the range request;
+- SSD VM evidence shows `AXIncrement`/`AXDecrement` on the custom slider, `AXPress` on the button,
+  a `0:14` selection for the focused plain field and no secure-field selection. Role-gating reduced
+  the complex Native Actions observation from 171.3 ms during the first implementation run to
+  79.7 ms without losing metadata:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T16-51-44-430Z/`;
+- the optimized binary also passed the foundation, large-tree observation, multi-window press and
+  secure set-value suites:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T16-52-38-866Z/summary.json`.

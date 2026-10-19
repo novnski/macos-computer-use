@@ -203,12 +203,21 @@ pub struct ObservedElement {
     /// Scalar AXValue. Secure fields are always `[REDACTED]` without reading AXValue.
     pub value: Option<String>,
     pub secure: bool,
+    pub actions: Vec<String>,
+    pub selected_text_range: Option<TextRange>,
     pub description: Option<String>,
     pub identifier: Option<String>,
     pub enabled: Option<bool>,
     pub focused: Option<bool>,
     pub child_count: usize,
     pub frame: Option<ElementFrame>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TextRange {
+    pub location: usize,
+    pub length: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -765,10 +774,11 @@ mod native {
     use accessibility::{AXAttribute, AXUIElement, AXUIElementAttributes};
     use accessibility_sys::{
         AXIsProcessTrusted, AXValueGetType, AXValueGetValue, AXValueRef, kAXPositionAttribute,
-        kAXSecureTextFieldSubrole, kAXSizeAttribute, kAXValueTypeCGPoint, kAXValueTypeCGSize,
+        kAXSecureTextFieldSubrole, kAXSelectedTextRangeAttribute, kAXSizeAttribute,
+        kAXValueTypeCFRange, kAXValueTypeCGPoint, kAXValueTypeCGSize,
     };
     use core_foundation::{
-        base::{CFType, TCFType},
+        base::{CFRange, CFType, TCFType},
         boolean::CFBoolean,
         dictionary::CFDictionary,
         number::CFNumber,
@@ -792,7 +802,7 @@ mod native {
         ActionResult, ActivationPolicy, AppTarget, ApplicationSnapshot, CaptureOptions,
         ElementFrame, EngineError, EngineSnapshot, Observation, ObserveOptions, ObservedAction,
         ObservedElement, Permissions, PlatformCapabilities, RunningApplication, ScreenCapture,
-        StoredObservation,
+        StoredObservation, TextRange,
     };
 
     pub fn snapshot() -> Result<EngineSnapshot, EngineError> {
@@ -1330,6 +1340,21 @@ mod native {
         let text = (role.as_deref() == Some("AXStaticText"))
             .then(|| value.clone())
             .flatten();
+        let actions = role
+            .as_deref()
+            .filter(|role| may_have_actions(role))
+            .and_then(|_| element.action_names().ok())
+            .map(|actions| {
+                actions
+                    .iter()
+                    .take(32)
+                    .map(|action| action.to_string().chars().take(128).collect())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let selected_text_range = (!secure && role.as_deref().is_some_and(may_have_text_selection))
+            .then(|| ax_range(element, kAXSelectedTextRangeAttribute))
+            .flatten();
         let id = format!("r{}", rows.len() + 1);
         if wanted == Some(id.as_str()) {
             *selected = Some(element.clone());
@@ -1343,6 +1368,8 @@ mod native {
             text,
             value,
             secure,
+            actions,
+            selected_text_range,
             description: element.description().ok().map(|value| value.to_string()),
             identifier: element.identifier().ok().map(|value| value.to_string()),
             enabled: element.enabled().ok().map(bool::from),
@@ -1393,6 +1420,33 @@ mod native {
             .and_then(|number| number.to_f64())
             .filter(|number| number.is_finite())
             .map(|number| number.to_string())
+    }
+
+    fn may_have_actions(role: &str) -> bool {
+        matches!(
+            role,
+            "AXButton"
+                | "AXCheckBox"
+                | "AXCell"
+                | "AXComboBox"
+                | "AXDisclosureTriangle"
+                | "AXLink"
+                | "AXMenuItem"
+                | "AXPopUpButton"
+                | "AXRadioButton"
+                | "AXRow"
+                | "AXSlider"
+                | "AXTab"
+                | "AXTextArea"
+                | "AXTextField"
+        )
+    }
+
+    fn may_have_text_selection(role: &str) -> bool {
+        matches!(
+            role,
+            "AXComboBox" | "AXSearchField" | "AXTextArea" | "AXTextField"
+        )
     }
 
     fn frame(element: &AXUIElement) -> Option<ElementFrame> {
@@ -1455,6 +1509,28 @@ mod native {
             )
         }
         .then_some(size)
+    }
+
+    fn ax_range(element: &AXUIElement, name: &'static str) -> Option<TextRange> {
+        let attribute: AXAttribute<CFType> = AXAttribute::new(&CFString::from_static_string(name));
+        let value = element.attribute(&attribute).ok()?;
+        let reference = value.as_CFTypeRef().cast_mut().cast() as AXValueRef;
+        // SAFETY: `value` is retained through this function and the decoded type is checked first.
+        if unsafe { AXValueGetType(reference) } != kAXValueTypeCFRange {
+            return None;
+        }
+        let mut range = CFRange::init(0, 0);
+        // SAFETY: the AX value type was checked as CFRange and `range` is writable storage.
+        let decoded = unsafe {
+            AXValueGetValue(
+                reference,
+                kAXValueTypeCFRange,
+                (&raw mut range).cast::<c_void>(),
+            )
+        };
+        let location = usize::try_from(range.location).ok()?;
+        let length = usize::try_from(range.length).ok()?;
+        decoded.then_some(TextRange { location, length })
     }
 
     fn application(app: &NSRunningApplication) -> Option<RunningApplication> {

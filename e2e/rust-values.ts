@@ -57,6 +57,7 @@ type FixtureState = {
   active: boolean;
   prefilled: string;
   secureUnchanged: boolean;
+  focus: string;
 };
 type Element = {
   id: string;
@@ -68,6 +69,7 @@ type Element = {
   value?: string;
   secure: boolean;
   childCount: number;
+  selectedTextRange?: { location: number; length: number } | null;
 };
 type Observation = {
   observationId: string;
@@ -91,6 +93,16 @@ try {
     async () =>
       existsSync(fixtureState) ? (await readState()).pid : undefined,
   );
+  await writeFile(`${fixtureState}.cmd`, "focus prefilled");
+  const focusDeadline = Date.now() + 5_000;
+  while ((await readState()).focus !== "prefilled") {
+    if (Date.now() >= focusDeadline) {
+      throw new Error(
+        `fixture did not focus prefilled: ${JSON.stringify(await readState())}`,
+      );
+    }
+    await Bun.sleep(25);
+  }
   const transport = new StdioClientTransport({
     command: resolve(root, "dist/mcu-server"),
     env: {
@@ -140,6 +152,16 @@ try {
   assert.equal(prefilled?.role, "AXTextField");
   assert.equal(prefilled?.secure, false);
   assert.equal(prefilled?.value, "Keep this text");
+  const selected = prefilled?.selectedTextRange;
+  assert.ok(
+    Number.isInteger(selected?.location) &&
+      Number.isInteger(selected?.length) &&
+      (selected?.location ?? -1) >= 0 &&
+      (selected?.length ?? -1) >= 0 &&
+      (selected?.location ?? 0) + (selected?.length ?? 0) <=
+        "Keep this text".length,
+    `plain field exposes a selected-text range: ${JSON.stringify(prefilled)}`,
+  );
 
   const secret = observation.elements.find(
     (element) => element.description === "Secret field",
@@ -149,6 +171,7 @@ try {
   assert.equal(secret?.secure, true);
   assert.equal(secret?.value, "[REDACTED]");
   assert.equal(secret?.childCount, 0);
+  assert.equal(secret?.selectedTextRange, null);
 
   const state = await readState();
   assert.equal(state.prefilled, "Keep this text");

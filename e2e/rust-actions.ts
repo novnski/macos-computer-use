@@ -60,6 +60,7 @@ type Element = {
   identifier?: string;
   value?: string;
   secure: boolean;
+  actions: string[];
 };
 type Observation = {
   observationId: string;
@@ -146,6 +147,13 @@ try {
   assert.equal(initial?.description, "Output volume");
   assert.equal(initial?.secure, false);
   assert.equal(initial?.value, "0.75");
+  assert.deepEqual(initial?.actions.sort(), ["AXDecrement", "AXIncrement"]);
+  assert.ok(
+    observation.elements
+      .find((element) => element.identifier === "batch.increment")
+      ?.actions.includes("AXPress"),
+    "button exposes bounded AXPress action metadata",
+  );
 
   const action = async (
     observationId: string,
