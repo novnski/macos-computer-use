@@ -21,10 +21,17 @@ SSD-backed Tart test VMs.
 
 ## Current resume point
 
-No task is partially implemented. `RM-040A` is complete and the test VM is stopped. The next task is
-`RM-040B`: modifier chords and bounded holds with guaranteed reverse-order release. Before coding,
-enumerate cancellation/intervention/target-exit failure points and design the native fixture so an
-artifact proves no modifier or ordinary key remains down after every exit path.
+`RM-040B1` is `in_progress`: add modifier chords and bounded timed holds. Validate the full chord and
+construct every down/up event before consuming authority; post modifiers in order; release the base
+key and modifiers in reverse order on success or any later error; recheck intervention and target
+liveness during a hold; classify an interruption after dispatch as non-replayable. Extend the native
+key fixture to record flags and use OS-delivered input from `ExternalInput.swift` to interrupt a long
+hold. The artifact must show every held key released, a prompt error, no replay and recovery only
+through a fresh quiet observation.
+
+`RM-040B2` remains pending for transport cancellation and crash cleanup. The standalone probe has no
+cancellation token to propagate yet; that work must build on the typed app/server transport instead
+of adding a test-only caller control.
 
 The preceding `RM-037` investigation found an architectural dependency: operator Pause/Stop and
 per-task app ownership are app-owned, cross-session state. They must follow the app-owned engine IPC
@@ -65,7 +72,9 @@ Latest complete evidence for `RM-040A`:
 | RM-039 | pending | RM-024, RM-036 | Add settled successor reads, stable effects and observation refresh rules without making uncertain actions replayable. | Gate: native-actions effect/settle cases pass with bounded latency. |
 | RM-040 | pending | RM-040A, RM-040B, RM-040C, RM-040D | Complete background/foreground keyboard, chords, holds and typed-text routes. | Gate: all native-actions and Chromium keyboard cases pass. |
 | RM-040A | complete | RM-030, RM-036 | Implement one observed background non-modifier key press with secure-focus refusal, atomic intervention/authority check and successor read. | `rust-key`; final foundation/key artifact `2026-10-19T19-00-44-948Z`. |
-| RM-040B | pending | RM-040A | Add modifier chords and bounded holds with guaranteed reverse-order release on cancellation, intervention or target exit. | Gate: native fixture proves no stuck modifiers and uncertain actions are never replayed. |
+| RM-040B | pending | RM-040B1, RM-040B2 | Complete modifier chords and held-key cleanup across intervention, target exit, transport cancellation and process failure. | Gate: native fixture proves no stuck modifiers and uncertain actions are never replayed. |
+| RM-040B1 | in_progress | RM-040A | Add validated modifier chords and bounded holds with reverse-order release, intervention checkpoints and target-liveness checks. | Gate: normal and externally interrupted VM holds leave every key up and require fresh observation after interruption. |
+| RM-040B2 | pending | RM-015, RM-040B1 | Propagate cancellation/deadline through typed transport and release held input on client cancellation, disconnect or engine shutdown. | Gate: cancellation/crash E2E artifacts show release and no replay. |
 | RM-040C | pending | RM-038, RM-040B | Add menu-equivalent and foreground session key routes under foreground policy and leases. | Gate: shortcut/menu/lease cases pass without stealing lasting focus. |
 | RM-040D | pending | RM-039, RM-040B | Add typed-text routing, substitutions policy, line semantics and readback without logging text. | Gate: native-actions and Chromium text cases pass with privacy scans. |
 | RM-041 | pending | RM-036, RM-038 | Implement click, move and pointer routing, including PID/SkyLight provenance and guaranteed button release. | Gate: pointer route/native-actions E2Es plus focus evidence pass. |
