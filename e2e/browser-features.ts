@@ -1288,16 +1288,21 @@ try {
       // Each frame starts at its capture time on the 10 ms grid, or 20 ms after the frame before
       // it when that is later (docs/features/browser.md, "Recordings").
       let previous = Number.NEGATIVE_INFINITY;
+      // An action before the first stored capture repeats that first capture (browser.md).
+      const firstCapture = frames.find(
+        (frame) => frame.copiedFromMs === undefined,
+      )?.capturedMs;
       for (const [index, frame] of frames.entries()) {
         assert.equal(
           frame.startMs,
           Math.max(grid(frame.capturedMs), previous + 20),
           `frame ${index} starts at its capture time: ${JSON.stringify({ previous, frame })}`,
         );
-        // A frame inserted at an action's time repeats an earlier capture.
+        // A frame inserted at an action's time repeats an earlier capture, or the first one.
         assert.ok(
           frame.copiedFromMs === undefined ||
-            frame.copiedFromMs <= frame.capturedMs,
+            frame.copiedFromMs <= frame.capturedMs ||
+            frame.copiedFromMs === firstCapture,
           `frame ${index} repeats an earlier capture: ${JSON.stringify(frame)}`,
         );
         previous = frame.startMs;

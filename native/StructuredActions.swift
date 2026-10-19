@@ -109,7 +109,7 @@ enum StructuredActions {
             } catch {
                 result = ["id": id, "ok": false, "error": ["code": "native_error", "message": String(describing: error)]]
             }
-            return (try? JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])) ?? Data("{}".utf8)
+            return SafeJSON.data(result) ?? Data("{}".utf8)
         }
     }
 
@@ -124,10 +124,10 @@ enum StructuredActions {
             // Worker state lives on the main thread; runs run on this reader thread.
             do {
                 let result = try recorded(worker, input) { try ShortcutsCLI.run(input, worker: worker) }
-                try Waits.onMain { worker.lookAgainSince = Date() }
+                try Waits.onMain { worker.lookAgainSince = uptime() }
                 return result
             } catch let failure as Failure {
-                if failure.details?["outcome"] as? String != "none" { try Waits.onMain { worker.lookAgainSince = Date() } }
+                if failure.details?["outcome"] as? String != "none" { try Waits.onMain { worker.lookAgainSince = uptime() } }
                 throw failure
             }
         case "script_run":
@@ -136,7 +136,7 @@ enum StructuredActions {
             do { return try recorded(worker, input) { try ScriptRuns.run(input, worker: worker) } }
             catch let failure as Failure {
                 if failure.details?["outcome"] as? String == "unknown", let pid = (failure.details?["app"] as? [String: Any])?["pid"] as? Int {
-                    try Waits.onMain { worker.needsObservation.insert(pid_t(pid)) }
+                    try Waits.onMain { worker.needsObservation[pid_t(pid)] = "a script's outcome is unknown" }
                 }
                 throw failure
             }

@@ -54,7 +54,7 @@ extension Worker {
         var output = input
         func pixel(_ x: Double, _ y: Double) throws -> CGPoint {
             guard x.isFinite, y.isFinite, x >= 0, y >= 0, x <= Double(space.width), y <= Double(space.height) else {
-                try fail("outside_app_window", "(\(Self.number(x)), \(Self.number(y))) is outside screenshot \(id), which is \(space.width)x\(space.height) pixels (\(Self.number(space.pixelsPerPoint)) pixels per point, window at \(Self.number(space.bounds.minX)),\(Self.number(space.bounds.minY)) \(Self.number(space.bounds.width))x\(Self.number(space.bounds.height)) in screen points). With a captureId as observationId, x and y are pixels of that image.\(space.pixelHint(x, y)) Nothing was sent.")
+                try refuse("outside_app_window", "(\(Self.number(x)), \(Self.number(y))) is outside screenshot \(id), which is \(space.width)x\(space.height) pixels (\(Self.number(space.pixelsPerPoint)) pixels per point, window at \(Self.number(space.bounds.minX)),\(Self.number(space.bounds.minY)) \(Self.number(space.bounds.width))x\(Self.number(space.bounds.height)) in screen points). With a captureId as observationId, x and y are pixels of that image.\(space.pixelHint(x, y)) Nothing was sent.")
             }
             return space.point(x, y)
         }

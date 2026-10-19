@@ -338,6 +338,13 @@ final class Feedback: NSObject, NSMenuItemValidation, NSMenuDelegate {
         if !frames.isEmpty { frames.removeLast() }
         settle()
     }
+    /// Frames still open (begin without finish); a request an exception unwound drops its own.
+    var depth: Int { frames.count }
+    func unwind(to depth: Int) {
+        guard frames.count > depth else { return }
+        frames.removeLast(frames.count - depth)
+        settle()
+    }
     private func settle() {
         operation = frames.last.flatMap { targets[$0.key]?.operation } ?? (activeApp.isEmpty ? "idle" : "waiting")
         // Between actions an active session's cursor stays above its target with the thinking motion,

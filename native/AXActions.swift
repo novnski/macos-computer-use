@@ -417,12 +417,12 @@ extension Worker {
             RunLoop.current.run(until: Date().addingTimeInterval(0.15))
         }
         guard regular else {
-            try fail("menu_bar_unavailable", "The app exposes no menu bar through Accessibility (agent and accessory apps have none)")
+            try refuse("menu_bar_unavailable", "The app exposes no menu bar through Accessibility (agent and accessory apps have none). Nothing was pressed.")
         }
         let name = app?.localizedName ?? "The app"
         let launching = app?.isFinishedLaunching == false ? " (it is still launching)" : ""
         let front = ForegroundPolicy.shared.mode == .never ? "" : ", or bring it in front with macos_activate_app (the user's policy allows it), which makes its menus readable"
-        try fail("menu_bar_unavailable", "\(name)'s menu bar is not readable through Accessibility yet\(launching); a regular app has one. Nothing was done. Try again in a moment\(front). Its keyboard shortcuts work meanwhile.")
+        try refuse("menu_bar_unavailable", "\(name)'s menu bar is not readable through Accessibility yet\(launching); a regular app has one. Nothing was done. Try again in a moment\(front). Its keyboard shortcuts work meanwhile.")
     }
     /// Top-level menus the agent may use. The Apple menu is system-owned (Recent Items, Force Quit,
     /// Log Out, Shut Down) and is never listed or pressed.
@@ -519,10 +519,14 @@ extension Worker {
             let bare = { (title: String) in title.hasSuffix("...") ? String(title.dropLast(3)).trimmingCharacters(in: .whitespaces) : title }
             var matches = candidates.filter { AXActionSupport.normalized(textAttribute($0, kAXTitleAttribute)) == wanted }
             if matches.isEmpty { matches = candidates.filter { bare(AXActionSupport.normalized(textAttribute($0, kAXTitleAttribute))) == bare(wanted) } }
+            // A chord Electron wrote into the title is not part of the name (titleChord).
+            if matches.isEmpty {
+                matches = candidates.filter { Worker.titleChord(textAttribute($0, kAXTitleAttribute)).map { bare(AXActionSupport.normalized($0.bare)) == bare(wanted) } ?? false }
+            }
             guard !matches.isEmpty else {
                 let titles = candidates.map { textAttribute($0, kAXTitleAttribute).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
                 let shown = titles.prefix(40).joined(separator: " | ") + (titles.count > 40 ? " | …" : "")
-                try fail("menu_item_not_found", "No menu item titled \"\(segment)\" in \(level). Its items: \(shown.isEmpty ? "none" : shown).")
+                try refuse("menu_item_not_found", "No menu item titled \"\(segment)\" in \(level). Its items: \(shown.isEmpty ? "none" : shown). Nothing was pressed.")
             }
             guard matches.count > 1 else { return matches[0] }
             // Same titles: an item and its Option alternate (Keynote's two "New…"; round 2,
@@ -532,21 +536,21 @@ extension Worker {
             if primary.count == 1 { return primary[0] }
             let enabled = matches.filter { (attribute($0, kAXEnabledAttribute) as? Bool) != false }
             if enabled.count == 1 { return enabled[0] }
-            try fail("ambiguous_menu_item", "\(matches.count) menu items are titled \"\(segment)\" in \(level), and none is the only one without Option or the only enabled one. Press its keyboard shortcut instead, or list the menu with macos_menu.")
+            try refuse("ambiguous_menu_item", "\(matches.count) menu items are titled \"\(segment)\" in \(level), and none is the only one without Option or the only enabled one. Press its keyboard shortcut instead, or list the menu with macos_menu.")
         }
         if let first = AXActionSupport.children(bar).first, textAttribute(first, kAXTitleAttribute) == "Apple", AXActionSupport.normalized(path[0]) == "Apple" {
-            try fail("menu_item_protected", "The Apple menu is system-owned and is never pressed")
+            try refuse("menu_item_protected", "The Apple menu is system-owned and is never pressed")
         }
         let tops = usableMenuBarItems(bar)
         var item = try pick(tops, path[0], in: "the menu bar")
         let top = tops.firstIndex { CFEqual($0, item) } ?? -1
         var titles = [textAttribute(item, kAXTitleAttribute)]
         for segment in path.dropFirst() {
-            guard let menu = submenuOf(item) else { try fail("menu_item_not_found", "\"\(titles.last ?? "")\" has no submenu") }
+            guard let menu = submenuOf(item) else { try refuse("menu_item_not_found", "\"\(titles.last ?? "")\" has no submenu. Nothing was pressed.") }
             item = try pick(AXActionSupport.children(menu).filter { textAttribute($0, kAXRoleAttribute) == kAXMenuItemRole }, segment,
                             in: titles.map { "\"\($0)\"" }.joined(separator: " > "))
             titles.append(textAttribute(item, kAXTitleAttribute))
-            if protectedMenuItem(titles, topIndex: top) { try fail("menu_item_protected", "Services runs other apps' commands and is never pressed") }
+            if protectedMenuItem(titles, topIndex: top) { try refuse("menu_item_protected", "Services runs other apps' commands and is never pressed") }
         }
         return (item, titles)
     }
@@ -554,7 +558,7 @@ extension Worker {
     /// activating the app. The enabled state comes from AppKit's validation during the path read.
     func axInvokeMenu(_ input: [String: Any], _ state: Snapshot) throws -> [String: Any] {
         guard let path = input["path"] as? [String], (1...8).contains(path.count), path.allSatisfy({ !$0.isEmpty && $0.count <= 300 }) else {
-            try fail("invalid_menu_path", "path must list 1-8 exact menu titles, starting with the top-level menu")
+            try refuse("invalid_menu_path", "path must list 1-8 exact menu titles, starting with the top-level menu")
         }
         // An observation-free shortcut presses the item its chord matched: an Option alternate
         // shares its primary's title (Keynote's two "New…"; review of e51d009).
@@ -567,7 +571,7 @@ extension Worker {
         // menu changed in between and nothing is pressed (review of f801bc2). Never a title lookup.
         if let (kept, _) = matched, let key = input["shortcut"] as? String {
             guard role == kAXMenuItemRole, textAttribute(kept, kAXTitleAttribute) == path.last,
-                  menuChordMatcher(key.lowercased().split(separator: "+").map(String.init))?(kept) == true else {
+                  menuItemMatcher(forKey: key)?(kept, textAttribute(kept, kAXTitleAttribute)) == true else {
                 try refuse("menu_changed", "\(titles.joined(separator: " > ")) is no longer the \(key) command of this menu: the menu changed since the shortcut was matched. Nothing was pressed. Observe the app, then try again.")
             }
         }
@@ -576,7 +580,7 @@ extension Worker {
             try refuse("menu_changed", "\(titles.joined(separator: " > ")) is no longer in the menu (it was removed or the menu was rebuilt). Nothing was pressed. Read the menu again (macos_menu list) or observe the app.")
         }
         guard role == kAXMenuItemRole, submenuOf(item) == nil else {
-            try fail("menu_item_not_command", "\(titles.joined(separator: " > ")) opens a submenu; name one of its commands")
+            try refuse("menu_item_not_command", "\(titles.joined(separator: " > ")) opens a submenu; name one of its commands. Nothing was pressed.")
         }
         let frontBefore = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let background = frontBefore != state.pid
@@ -601,6 +605,55 @@ extension Worker {
     enum MenuShortcutMatch { case pressed([String]), disabled([String]), none }
     /// Whether a menu item's shortcut is the chord (cmd+shift+a syntax), or nil for a chord no menu
     /// item can have: findMenuItem's test, and the observation-free press's re-check.
+    /// Electron writes a chord that an NSMenu key equivalent cannot hold (more than one keystroke)
+    /// into the item's title, in brackets: "Color Theme [⌘K ⌘T]" in VS Code (BENCHMARK item 105).
+    /// The title without it and the chord's keystrokes, or nil for a title without one.
+    static func titleChord(_ title: String) -> (bare: String, strokes: [MenuKeystroke])? {
+        let trimmed = title.trimmingCharacters(in: .whitespaces)
+        guard trimmed.hasSuffix("]"), let open = trimmed.range(of: " [", options: .backwards) else { return nil }
+        let symbols: [Character: String] = ["⌘": "cmd", "⇧": "shift", "⌥": "alt", "⌃": "ctrl"]
+        var strokes: [MenuKeystroke] = []
+        for part in trimmed[open.upperBound..<trimmed.index(before: trimmed.endIndex)].split(separator: " ") {
+            var modifiers = Set<String>()
+            var rest = part
+            while let first = rest.first, let name = symbols[first] { modifiers.insert(name); rest = rest.dropFirst() }
+            guard !rest.isEmpty else { return nil }
+            strokes.append(MenuKeystroke(modifiers: modifiers, key: keyName(String(rest))))
+        }
+        guard let first = strokes.first, !first.modifiers.isEmpty else { return nil }
+        return (String(trimmed[..<open.lowerBound]), strokes)
+    }
+    /// A key as a chord names it, also from the symbols menus draw.
+    static func keyName(_ text: String) -> String {
+        let aliases = ["↑": "up", "↓": "down", "←": "left", "→": "right", "↩": "return", "⏎": "return", "enter": "return",
+                       "⌫": "delete", "backspace": "delete", "⌦": "forwarddelete", "⇥": "tab", "⎋": "escape", "esc": "escape", "␣": "space"]
+        return aliases[text.lowercased()] ?? text.lowercased()
+    }
+    /// The keystrokes of a key such as "cmd+k cmd+t" (chords separated by spaces), or nil.
+    static func keystrokes(_ key: String) -> [MenuKeystroke]? {
+        let names = ["cmd": "cmd", "command": "cmd", "meta": "cmd", "super": "cmd", "shift": "shift", "alt": "alt", "option": "alt", "ctrl": "ctrl", "control": "ctrl"]
+        var strokes: [MenuKeystroke] = []
+        for chord in key.lowercased().split(whereSeparator: \.isWhitespace) {
+            let parts = chord.split(separator: "+").map(String.init)
+            guard let last = parts.last, !last.isEmpty else { return nil }
+            var modifiers = Set<String>()
+            for part in parts.dropLast() {
+                guard let name = names[part] else { return nil }
+                modifiers.insert(name)
+            }
+            strokes.append(MenuKeystroke(modifiers: modifiers, key: keyName(last)))
+        }
+        return strokes.isEmpty ? nil : strokes
+    }
+    /// Whether a menu item (and its title, already read) runs `key`: its key equivalent, for one
+    /// keystroke, or a chord in its title (titleChord), which is the only place a sequence fits.
+    func menuItemMatcher(forKey key: String) -> ((AXUIElement, String) -> Bool)? {
+        // A key without a modifier is no menu shortcut; its menus are not read for it.
+        guard let strokes = Self.keystrokes(key), let first = strokes.first, !first.modifiers.isEmpty else { return nil }
+        let titled = { (_: AXUIElement, title: String) in Self.titleChord(title)?.strokes == strokes }
+        guard strokes.count == 1, let native = menuChordMatcher(key.lowercased().split(separator: "+").map(String.init)) else { return titled }
+        return { item, title in native(item) || titled(item, title) }
+    }
     func menuChordMatcher(_ parts: [String]) -> ((AXUIElement) -> Bool)? {
         guard parts.count > 1, let key = parts.last else { return nil }
         for modifier in parts.dropLast() where !["cmd", "command", "meta", "super", "shift", "ctrl", "control", "alt", "option"].contains(modifier) { return nil }
@@ -624,18 +677,28 @@ extension Worker {
     /// The first menu item, in menu order as AppKit's key-equivalent search, whose shortcut equals the
     /// chord. Function keys match AXMenuItemCmdVirtualKey or their function-key character.
     func findMenuItem(_ parts: [String], pid: pid_t) -> (AXUIElement, [String])? {
-        guard let matches = menuChordMatcher(parts), let bar = try? menuBarElement(pid, wait: false) else { return nil }
+        guard let native = menuChordMatcher(parts) else { return nil }
+        return findMenuItem(matching: { item, _ in native(item) }, pid: pid)
+    }
+    /// The first menu item for `key`, also a chord written in its title (menuItemMatcher).
+    func findMenuItem(forKey key: String, pid: pid_t) -> (AXUIElement, [String])? {
+        guard let matches = menuItemMatcher(forKey: key) else { return nil }
+        return findMenuItem(matching: matches, pid: pid)
+    }
+    func findMenuItem(matching matches: (AXUIElement, String) -> Bool, pid: pid_t) -> (AXUIElement, [String])? {
+        guard let bar = try? menuBarElement(pid, wait: false) else { return nil }
         var budget = 3000
         let deadline = Date().addingTimeInterval(2)
         func find(_ menu: AXUIElement, _ path: [String], _ top: Int, _ depth: Int) -> (AXUIElement, [String])? {
             for item in AXActionSupport.children(menu) {
                 budget -= 1
                 guard budget >= 0, Date() < deadline else { return nil }
-                let itemPath = path + [textAttribute(item, kAXTitleAttribute)]
+                let title = textAttribute(item, kAXTitleAttribute)
+                let itemPath = path + [title]
                 if protectedMenuItem(itemPath, topIndex: top) { continue }
                 if let submenu = submenuOf(item) {
                     if depth < 5, let found = find(submenu, itemPath, top, depth + 1) { return found }
-                } else if matches(item) { return (item, itemPath) }
+                } else if matches(item, title) { return (item, itemPath) }
             }
             return nil
         }
@@ -659,4 +722,10 @@ extension Worker {
     }
     /// The menu route press_key used for the last chord, consumed once by act().
     func takeMenuRoute() -> [String: Any]? { axMenuRoutes.removeValue(forKey: ObjectIdentifier(self)) }
+}
+
+/// One keystroke of a menu shortcut: its modifiers ("cmd", "shift", "alt", "ctrl") and its key.
+struct MenuKeystroke: Equatable {
+    var modifiers: Set<String>
+    var key: String
 }

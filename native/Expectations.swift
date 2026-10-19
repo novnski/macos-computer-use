@@ -104,13 +104,13 @@ final class Expectation {
             if case .failure(let error)? = box.result {
                 finished = true
                 if let failure = error as? Failure, ["invalid_condition", "wait_baseline_unavailable"].contains(failure.code) {
-                    try fail("invalid_expectation", "expect.wait could not start: \(failure.message) Nothing was sent.")
+                    try refuse("invalid_expectation", "expect.wait could not start: \(failure.message) Nothing was sent.")
                 }
                 throw error
             }
             guard box.isReadyNow else {
                 cancel(worker: worker)
-                try fail("expectation_unavailable", "The expectation's wait did not start within 5 s. Nothing was sent; observe again.")
+                try refuse("expectation_unavailable", "The expectation's wait did not start within 5 s. Nothing was sent; observe again.")
             }
         }
     }

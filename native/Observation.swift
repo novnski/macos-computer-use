@@ -12,6 +12,9 @@ final class UIChanges {
     private var seen = Set<CFHashCode>()
     private(set) var generation = 0
     private(set) var readFailures = 0
+    /// Reads of elements destroyed during the read (a control the action replaced): those elements
+    /// are left out, not counted as failures (smoke-2 5649b5ef).
+    private(set) var vanished = 0
     private(set) var readFailureKinds: [String: Int] = [:]
     /// Generic failures (-25200) of single reads: counted as the attribute being absent.
     private(set) var toleratedKinds: [String: Int] = [:]
@@ -56,6 +59,7 @@ final class UIChanges {
         events = []
         dropped = false
         readFailures = 0
+        vanished = 0
         readFailureKinds = [:]
         toleratedKinds = [:]
     }
@@ -82,12 +86,15 @@ final class UIChanges {
         // fixture), and particular elements of Preview, TextEdit, Safari, Notes, Xcode and Finder fail
         // AXValue, AXActions, AXSubrole or AXTitle the same way on every read (MacArena run,
         // docs/features/tool-loop.md, section 5). A generic failure reads as the attribute being
-        // absent; the before/after comparison still refuses a read that changed. Transport errors
-        // (app busy), destroyed elements and a disabled API remain fatal.
+        // absent; the before/after comparison still refuses a read that changed. An element destroyed
+        // during the read (Obsidian replaced the button it clicked; smoke-2 5649b5ef) is left out of
+        // the read, and the comparison retries until both reads agree; a window that is gone fails
+        // its capture. Transport errors (app busy) and a disabled API remain fatal.
         if code == .failure, operation == kAXDescriptionAttribute { return }
         var pid: pid_t = 0
         if AXUIElementGetPid(element, &pid) == .success, let monitor = active[pid] {
             if code == .failure { monitor.toleratedKinds["\(operation):\(code.rawValue)", default: 0] += 1; return }
+            if code == .invalidUIElement { monitor.vanished += 1; return }
             monitor.readFailures += 1
             monitor.readFailureKinds["\(operation):\(code.rawValue)", default: 0] += 1
         }
@@ -146,7 +153,7 @@ extension Worker {
             }
             return false
         }
-        func data(_ row: [String: Any]?) -> Data? { row.flatMap { try? JSONSerialization.data(withJSONObject: $0, options: [.sortedKeys]) } }
+        func data(_ row: [String: Any]?) -> Data? { row.flatMap { SafeJSON.data($0) } }
         for id in Set(earlier.keys).union(later.keys) where data(earlier[id]) != data(later[id]) {
             if underSheet(id, later) || underSheet(id, earlier) { return true }
         }
@@ -157,7 +164,7 @@ extension Worker {
     static func stateDifference(_ before: [String: Any], _ after: [String: Any]) -> [String: Any] {
         func same(_ a: Any?, _ b: Any?) -> Bool {
             guard let a = a, let b = b else { return a == nil && b == nil }
-            let wrap = { (value: Any) in (try? JSONSerialization.data(withJSONObject: ["v": value], options: [.sortedKeys])) ?? Data() }
+            let wrap = { (value: Any) in SafeJSON.data(["v": value]) ?? Data() }
             return wrap(a) == wrap(b)
         }
         func keys(_ a: [String: Any], _ b: [String: Any]) -> [String] { Set(a.keys).union(b.keys).filter { !same(a[$0], b[$0]) }.sorted() }
@@ -195,7 +202,10 @@ extension Worker {
             var accepted = false
             defer { if !accepted { snapshots = snapshots.filter { $0.value.pid != app.processIdentifier } } }
             let inputRead = interventions.begin(app, owner: sessionID)
-            guard inputRead.target.available else { try fail("intervention_monitor_unavailable", "App input cannot be monitored, so a paired state and image cannot be validated.") }
+            guard inputRead.target.available else {
+                if InterventionMonitor.quitting(app.processIdentifier) { try InterventionMonitor.terminated(app.processIdentifier) }
+                try fail("intervention_monitor_unavailable", "App input cannot be monitored, so a paired state and image cannot be validated.")
+            }
             var windows = windowInfo(app.processIdentifier)
             let requested = input["windowId"] as? Int
             // No window asked for and none yet: the app is launching or between windows (Obsidian's
@@ -221,7 +231,8 @@ extension Worker {
             args["app"] = String(app.processIdentifier)
             args["acknowledgeIntervention"] = false
             func fingerprint(_ state: [String: Any]) throws -> Data {
-                try JSONSerialization.data(withJSONObject: ["app": state["app"] ?? [:], "elements": state["elements"] ?? [], "windows": state["windows"] ?? []], options: [.sortedKeys])
+                // JSONSerialization raised on an infinite element frame here (BENCHMARK item 100).
+                SafeJSON.data(["app": state["app"] ?? [:], "elements": state["elements"] ?? [], "windows": state["windows"] ?? []]) ?? Data()
             }
             /// The fingerprint without the values of volatile elements.
             func layout(_ state: [String: Any]) throws -> Data {
@@ -356,6 +367,12 @@ extension Worker {
                 "finishedAt": ISO8601DateFormatter().string(from: Date()),
                 "notificationRegistrations": changes.registrationCount, "notificationsDuringCapture": changes.generation]
             if volatile { result["coherence"] = (result["coherence"] as? [String: Any] ?? [:]).merging(["volatile": changedValues]) { _, new in new } }
+            // Its captureId works as macos_screenshot's does: an observation of this window for one
+            // action, in the image's pixels (smoke-2 3c1ab04a: the model clicked with an action
+            // screenshot's captureId and got stale_observation).
+            if deliver == nil, let shot = result["screenshot"] as? [String: Any] {
+                registerCapture(shot, pid: app.processIdentifier, bundle: app.bundleIdentifier ?? "", token: inputRead.token)
+            }
             accepted = true
             return result
         } }

@@ -13,7 +13,7 @@ extension Worker {
         let root = AXUIElementCreateApplication(pid)
         guard let element = AXActionSupport.element(attribute(root, kAXFocusedUIElementAttribute)),
               ![kAXWindowRole, kAXApplicationRole].contains(textAttribute(element, kAXRoleAttribute)) else {
-            try fail("no_focused_element", "The app reports no focused element (AXFocusedUIElement), so there is nothing to target. Nothing was sent; focus a control first or target an element or point.")
+            try refuse("no_focused_element", "The app reports no focused element (AXFocusedUIElement), so there is nothing to target. Nothing was sent; focus a control first or target an element or point.")
         }
         return element
     }
@@ -62,7 +62,7 @@ extension Worker {
         output["resolvedFocus"] = describeElement(element, state)
         if let id = state.targets.first(where: { CFEqual($0.value.element, element) })?.key { output["elementId"] = id; return output }
         guard frame(element).map({ $0.width > 0 && $0.height > 0 }) == true || actions(element).contains(kAXPressAction) else {
-            try fail("focused_frame_unavailable", "The focused element has no frame and no AXPress action, so it cannot be clicked. Nothing was sent.")
+            try refuse("focused_frame_unavailable", "The focused element has no frame and no AXPress action, so it cannot be clicked. Nothing was sent.")
         }
         var targets = state.targets
         targets["focused"] = Target(element: element, role: textAttribute(element, kAXRoleAttribute), title: textAttribute(element, kAXTitleAttribute),

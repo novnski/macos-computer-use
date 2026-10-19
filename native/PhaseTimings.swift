@@ -42,12 +42,15 @@ extension Worker {
         let used = prepared["observationId"] as? String
         let operation = prepared["operation"] as? String ?? "action"
         var result: [String: Any]
+        let dispatchStarted = Date()
         do {
             result = try ForegroundLease.run(self, prepared) { input in
                 PhaseTimings.mark("lease")
                 return try self.actWithEffect(input)
             }
+            if let pid = state?.pid { lastActed[pid] = dispatchStarted }
         } catch {
+            if (error as? Failure)?.sentNothing != true, let pid = state?.pid { lastActed[pid] = dispatchStarted }
             if let id = used, let state = state, snapshots[id] == nil {
                 // act() consumed the observation on the way in. A refusal that sent nothing leaves it
                 // valid (docs/features/tool-loop.md, section 12a), unless another observation of the
@@ -55,13 +58,27 @@ extension Worker {
                 if (error as? Failure)?.sentNothing == true, !snapshots.values.contains(where: { $0.pid == state.pid && $0.created > state.created }) { snapshots[id] = state }
                 else { retire(id, .used(operation: verb(operation), failure: (error as? Failure)?.code ?? "error", note: nil)) }
             }
-            if (error as? Failure)?.sentNothing != true, let pid = state?.pid { needsObservation.insert(pid) }
+            if (error as? Failure)?.sentNothing != true, let pid = state?.pid {
+                needsObservation[pid] = "its last action failed after sending input (\((error as? Failure)?.code ?? "error"))"
+            }
             throw error
         }
         if let pid = state?.pid {
-            if result["observationId"] == nil { needsObservation.insert(pid) } else { looked(pid) }
+            // Without a next observation, an effect read from the app after the action (it changed)
+            // makes the outcome known; otherwise the app waits for a look, and the refusal says why
+            // (smoke-2 258922d0).
+            let kind = (result["effect"] as? [String: Any])?["kind"] as? String
+            if result["observationId"] != nil { looked(pid) }
+            else if kind == "changed", result["lateAction"] == nil { needsObservation.removeValue(forKey: pid) }
+            else {
+                needsObservation[pid] = result["lateAction"] != nil ? "its last action got no answer in time, so it was not confirmed"
+                    : prepared["coordinateSpace"] as? String == "screenshot" ? "its last action used a screenshot's captureId (one action, no next observation) and showed no confirmed change"
+                    : "its last action returned no next observation and showed no confirmed change"
+            }
         }
         if input["implicitObservation"] as? Bool == true { result["implicitObservation"] = true }
+        // A plain key without an observationId ran on the session's fresh look (item 103).
+        if let look = input["observedImplicitly"] as? String { result["usedObservation"] = look }
         if let key = input["shortcut"] as? String { result["shortcut"] = ["key": key, "pressedAs": input["path"] ?? []] }
         if let id = used, state != nil, snapshots[id] == nil {
             let next = result["observationId"] as? String
@@ -104,7 +121,7 @@ extension Worker {
                     result["observationId"] = NSNull()
                     result.removeValue(forKey: "elements")
                     result["requiresObservation"] = true
-                    needsObservation.insert(pid)
+                    needsObservation[pid] = "its last action's screenshot failed and left no next observation"
                     result["message"] = "Dispatched, not verified. Never replay it blindly. The screenshot failed (\(failure.code)) and left no next observation: observe before the next action."
                 }
             }
@@ -127,18 +144,30 @@ extension Worker {
         let app = try resolve(identity)
         let name = app.localizedName ?? identity
         if let reason = lookNeeded(app.processIdentifier) {
-            try refuse("observation_required", "\(name) has changed in ways not seen: \(reason), so its state is unknown. Nothing was sent. Observe the app before deciding what to do; do not replay.")
+            try refuse("observation_required", "\(name) needs a look before a command without an observation: \(reason). Nothing was sent. Observe the app (macos_observe), then pass its observationId or send the command again.")
         }
         if operation == "press_key" {
             let key = try string(input, "key")
-            let parts = key.lowercased().split(separator: "+").map(String.init)
             // The operator's Pause and Stop and the activity indicator come before the app's menus
             // are read, as for any other read of the app (review of f6158fc).
             try feedback.begin(app: name, operation: "reading menus", session: sessionID, pid: app.processIdentifier)
-            let match = findMenuItem(parts, pid: app.processIdentifier)
+            let match = findMenuItem(forKey: key, pid: app.processIdentifier)
             feedback.finish()
             guard let (item, path) = match else {
-                try refuse("observation_required", "Without an observation, only a shortcut of one of \(name)'s menu commands runs; \(key) is none, so it would go to whatever has focus. Nothing was sent. Observe the app and pass its observationId.")
+                // A plain key goes to whatever has focus, so it needs a look at the app (BENCHMARK
+                // item 103). The session's own look since the app's last action (a screenshot's
+                // captureId, an observation, an action's next observation) is used as it is. After
+                // an earlier look, with no unconfirmed action since (the look gate above), the key
+                // runs on a fresh implicit observation, whose input check still refuses it after
+                // outside input. Only an app this session never looked at needs an observe first.
+                if let look = freshLook(app.processIdentifier) {
+                    var output = input
+                    output["observationId"] = look
+                    output["observedImplicitly"] = look
+                    return output
+                }
+                if lastLook[app.processIdentifier] != nil { return try implicitlyObserved(input, app) }
+                try refuse("observation_required", "Without an observation, only a shortcut of one of \(name)'s menu commands runs; \(key) is none, so it would go to whatever has focus, and this session has not looked at \(name) yet. Nothing was sent. Take a look (macos_observe, or macos_screenshot of its window), then send the key again or pass that observationId.")
             }
             guard attribute(item, kAXEnabledAttribute) as? Bool != false else {
                 try refuse("observation_required", "\(key) is \(path.joined(separator: " > ")), which \(name) reports disabled. Nothing was sent. A background app validates menus without a key window; observe the app, then pass its observationId (with delivery \"foreground\" if the command needs the app in front).")
@@ -204,7 +233,7 @@ extension Worker {
         // front: moving the pointer needs the policy, the user's-input watch and the restore.
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier != state.pid || pointerInputToGlobalPointerApp(input, state) else { return false }
         if ForegroundPolicy.shared.mode == .never {
-            throw Failure(code: "foreground_blocked_by_policy", message: "delivery \"foreground\" needs the app in front, and the user's foreground policy is \"never\". Nothing was sent. Use delivery \"background\" (the default), which sends input without raising the app.")
+            throw Failure(code: "foreground_blocked_by_policy", message: "delivery \"foreground\" needs the app in front, and the user's foreground policy is \"never\". Nothing was sent. Use delivery \"background\" (the default), which sends input without raising the app.", sentNothing: true)
         }
         input["foreground"] = "lease"
         return true

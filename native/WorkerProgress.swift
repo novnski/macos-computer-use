@@ -12,7 +12,7 @@ final class WorkerProgress {
     func end() { request = nil }
     func report(_ value: [String: Any]) {
         guard let id = request, let write = write,
-              let data = try? JSONSerialization.data(withJSONObject: ["id": id, "progress": value], options: [.sortedKeys]) else { return }
+              let data = SafeJSON.data(["id": id, "progress": value]) else { return }
         write(data + Data([10]))
     }
 }

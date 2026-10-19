@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { queryWorker } from "../src/native.js";
+import { buildFixture, startFixture } from "./native-fixture.js";
 import { socketPath } from "./socket-dir.js";
 import { stageTestWorker } from "./test-worker.js";
 
@@ -473,6 +474,67 @@ try {
       owed.text.includes("entry-point"),
     "the next successful entry point carries the guide",
   );
+  // js element indices are macos_observe's elementIds, also as strings; a cell that fails after
+  // it acted names the action and leaves the app tree out (smoke-2 95575366).
+  const fixture = await startFixture(
+    await buildFixture(root),
+    resolve(directory, "fixture"),
+  );
+  try {
+    const app = String(fixture.pid);
+    const observed = await client.callTool({
+      name: "macos_observe",
+      arguments: { app },
+    });
+    const slider = (
+      observed.structuredContent as {
+        data: { elements: { elementId: string; role: string }[] };
+      }
+    ).data.elements.find((item) => item.role === "AXSlider");
+    assert.ok(slider, "fixture slider observed");
+    const byString = await run(
+      `let app = await cua.getApp("${app}"); await app.setValue("${slider.elementId}", 60); nodeRepl.write("set-by-string")`,
+    );
+    assert.ok(
+      !byString.result.isError && byString.text.includes("set-by-string"),
+      byString.text.slice(0, 400),
+    );
+    assert.ok(
+      await fixture.until((state) => Math.round(Number(state.slider)) === 60),
+      "a macos_observe elementId as a string sets the slider",
+    );
+    const afterAction = await run(
+      `let app = await cua.getApp("${app}"); await app.setValue(${slider.elementId}, 30); throw new Error("after-action-marker")`,
+    );
+    assert.ok(afterAction.result.isError, "the cell failed");
+    assert.ok(
+      afterAction.text.includes(
+        `Before the error this cell sent: set value on [${slider.elementId}]`,
+      ),
+      afterAction.text.slice(0, 600),
+    );
+    assert.ok(
+      !afterAction.text.includes("AXApplication"),
+      "the failed result leaves the app tree out",
+    );
+    assert.ok(
+      await fixture.until((state) => Math.round(Number(state.slider)) === 30),
+      "the action before the error ran",
+    );
+    const badIndex = await run(
+      `let app = await cua.getApp("${app}"); await app.setValue("slider", 10)`,
+    );
+    assert.ok(
+      badIndex.result.isError &&
+        badIndex.text.includes("macos_observe or macos_find elementId") &&
+        !badIndex.text.includes("Before the error this cell sent"),
+      badIndex.text.slice(0, 600),
+    );
+    await Bun.sleep(300);
+    assert.equal(Math.round(Number((await fixture.state()).slider)), 30);
+  } finally {
+    fixture.app.kill();
+  }
   outcome = "passed";
 } finally {
   await writeFile(

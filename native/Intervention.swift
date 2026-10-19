@@ -116,15 +116,47 @@ final class InterventionMonitor {
         // Draining can deliver Stop/Pause, whose handlers release this monitor. Preserve that
         // explicit control reason before interpreting a removed monitor as lost permission.
         try checkControl()
+        // The app quit (during the action, smoke-2 2c38b942): say so, not that the monitor broke.
+        if kill(pid, 0) != 0, errno == ESRCH { try InterventionMonitor.terminated(pid) }
+        // A tap macOS disabled because its callback waited on a busy main thread (a long typing
+        // batch in LibreOffice, round 4 035f41ba): on again, and the gap counts as possible outside
+        // input, which only a fresh read may clear.
+        if let target = targets[pid], let tap = target.tap, CFMachPortIsValid(tap), !CGEvent.tapIsEnabled(tap: tap) {
+            CGEvent.tapEnable(tap: tap, enable: true)
+            target.invalidate(source: "monitor_gap", type: .tapDisabledByTimeout)
+        }
         guard let target = targets[pid], target.owners[owner] != nil, target.available else {
+            if Self.quitting(pid) { try Self.terminated(pid) }
             try fail("intervention_monitor_unavailable", "The app input monitor is unavailable. Further input is blocked; an in-flight action may have partially completed. Restore Accessibility access and observe again without replaying the action.")
         }
         if target.remaining > 0 {
+            if target.lastSource == "monitor_gap" {
+                try fail("user_interaction_active", "The app's input monitor was briefly off while the worker was busy, so input in that gap could not be seen. Wait at least \(Int(ceil(target.remaining * 1000))) ms, then explicitly read its state before acting.")
+            }
             try fail("user_interaction_active", "External input interrupted this app. Wait at least \(Int(ceil(target.remaining * 1000))) ms, then explicitly read its state before acting.")
         }
         guard target.token == token, target.owners[owner] == target.generation else {
             try fail("user_intervention_requires_observation", "External input invalidated this session's observation. Call getAXState, getScreenshot, or macos_observe before deciding on another action; do not replay the interrupted action.")
         }
+    }
+    /// The process is gone or on its way out (in exit(), or a zombie). A quitting app's input tap
+    /// goes away with its window server connection, before the process ends, so a lost tap is
+    /// checked against the process for up to `seconds` (native-actions, quit during a click).
+    static func quitting(_ pid: pid_t, within seconds: TimeInterval = 1) -> Bool {
+        let deadline = ProcessInfo.processInfo.systemUptime + seconds
+        repeat {
+            if kill(pid, 0) != 0, errno == ESRCH { return true }
+            var info = proc_bsdinfo()
+            let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+            if proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size,
+               info.pbi_status == UInt32(SZOMB) || info.pbi_flags & UInt32(PROC_FLAG_INEXIT) != 0 { return true }
+            usleep(10_000)
+        } while ProcessInfo.processInfo.systemUptime < deadline
+        return false
+    }
+    /// The app is gone: whatever the action did before it quit may have happened.
+    static func terminated(_ pid: pid_t) throws -> Never {
+        throw Failure(code: "app_terminated", message: "The app (pid \(pid)) quit during the action. What it did before quitting may have happened. Start it again (macos_start_app) and observe before deciding what to do; do not replay the action.")
     }
     func release(owner: String, pid: pid_t? = nil) {
         for (key, target) in Array(targets) where pid == nil || pid == key {

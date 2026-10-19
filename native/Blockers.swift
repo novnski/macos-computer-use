@@ -742,7 +742,7 @@ extension Worker {
         }
         var way = closed.isEmpty ? "" : closed.contains(where: { $0["closeButton"] as? Bool == true })
             ? " None of its buttons cancels or closes it: Escape (macos_press_key \"escape\") dismisses most dialogs, and so does its window's close button (closeButtonElementId in macos_observe includeBlockers)."
-            : " None of its buttons cancels or closes it: Escape (macos_press_key \"escape\") dismisses most dialogs."
+            : " None of its buttons cancels or closes it: Escape (macos_press_key \"escape\" with this observationId, which this refusal left valid) dismisses most dialogs."
         // Qt reports few changes (round 3, Anaconda: Escape closed the sign-in dialog while its result
         // said no visible change): name the dialog's window to look at instead.
         if let window = reports.first?["windowId"] as? Int, window > 0 {
@@ -750,7 +750,7 @@ extension Worker {
         }
         throw Failure(code: "blocked_by_modal",
             message: "The target is blocked by \(names.isEmpty ? "a modal window" : names.joined(separator: "; ")). Nothing was sent. Act on the blocker's own controls (error.details.blockers, macos_blockers or macos_observe includeBlockers), or ask the user.\(way)",
-            details: ["blockers": reports, "target": app])
+            details: ["blockers": reports, "target": app], sentNothing: true)
     }
     /// A button label that cancels or closes a dialog ("Cancel", "Not Now", "Close Sheet").
     static func dismisses(_ title: String) -> Bool {

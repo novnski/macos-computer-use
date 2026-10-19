@@ -63,8 +63,10 @@ final class Consent: NSObject {
         }
         switch method {
         case "act":
-            guard let id = input["observationId"] as? String, let pid = worker.snapshots[id]?.pid, let app = worker.runningApplication(pid) else { return nil }
-            return ConsentTarget.of(app)
+            if let id = input["observationId"] as? String, let pid = worker.snapshots[id]?.pid, let app = worker.runningApplication(pid) { return ConsentTarget.of(app) }
+            // An observation-free menu command or shortcut names its app instead (tool-loop.md,
+            // section 14): the user's rules apply before anything of it is read (review of 0d3c222).
+            return running("app")
         case "start_app":
             guard let identity = input["app"] as? String, let url = try? worker.installedApp(identity) else { return nil }
             if let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleURL?.standardizedFileURL == url.standardizedFileURL }) { return ConsentTarget.of(app) }

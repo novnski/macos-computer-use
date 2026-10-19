@@ -166,6 +166,39 @@ func stallIfRequested(_ path: String) {
     record("stall", ["ms": ms, "path": path])
     usleep(useconds_t(ms * 1000))
 }
+/// A button that refuses AXPress (the action fails) and records the pointer clicks it gets.
+final class RefusingPress: NSView {
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .button }
+    override func accessibilityLabel() -> String? { "Refusing press" }
+    // AppKit answers AXPress with -25200 (kAXErrorFailure) when the press handler raises; returning
+    // false still answers success (measured in the test VM, macOS 27).
+    override func accessibilityPerformPress() -> Bool {
+        NSException(name: .genericException, reason: "press refused", userInfo: nil).raise()
+        return false
+    }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { record("refusing_click") }
+}
+/// Exits the app on mouse down: the click's mouse up finds the app gone.
+final class QuitOnPressView: NSView {
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .group }
+    override func accessibilityLabel() -> String? { "Quit on press" }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { exit(0) }
+}
+/// A control that leaves the window when its Accessibility value is read: the reads after that one
+/// find it destroyed (kAXErrorInvalidUIElement), as a replaced Electron button's did.
+final class VanishingView: NSView {
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
+    override func accessibilityLabel() -> String? { "Replaced control" }
+    override func accessibilityValue() -> Any? {
+        removeFromSuperview()
+        return "replaced"
+    }
+}
 /// A checkbox Tab reaches without Full Keyboard Access (the suite's machine may have it off).
 final class TabCheckbox: NSButton {
     override var canBecomeKeyView: Bool { true }
@@ -182,6 +215,13 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
     /// "form": a window with more rows than an action's element list shows, whose button opens a
     /// sheet (includeScreenshot lists the sheet's controls first; tool-loop.md, section 15).
     var formWindow: NSWindow?
+    /// "row": 20 fields in one Tab order, as a spreadsheet row typed with \t (the Tab-row bench).
+    var rowWindow: NSWindow?
+    /// "replacer": Install replaces itself with Enable and a control that leaves the window while it
+    /// is read, as Obsidian's button did during the paired read (smoke-2 5649b5ef).
+    var replaceWindow: NSWindow?
+    var replaceStack: NSStackView?
+    var rowFields: [NSTextField] = []
     var detailsSheet: NSWindow?
     var followView: NSTextView!
     var explicitView: NSTextView!
@@ -190,6 +230,8 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
     let secureField = NSSecureTextField(string: "hunter2")
     /// "tab-to checkbox": a control with a settable AXValue that is not text; a space toggles it.
     let tabCheckbox = TabCheckbox(checkboxWithTitle: "Tab checkbox", target: nil, action: nil)
+    /// Lists AXPress but refuses it, and takes pointer clicks (smoke-2 878dd2c5, Disk Utility).
+    let refusing = RefusingPress(frame: NSRect(x: 230, y: 480, width: 100, height: 22))
     let canvas = Canvas(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
     let probe = PointerProbe(frame: NSRect(x: 340, y: 190, width: 300, height: 80))
     var cover: NSWindow?
@@ -210,6 +252,8 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
             window = NSWindow(contentRect: NSRect(x: area.minX + 120, y: area.minY + 120, width: 360, height: 160), styleMask: [.titled, .closable], backing: .buffered, defer: false)
             window.title = role == "quit-dirty" ? "Unsaved Document" : "Quit Fixture"
             window.isReleasedWhenClosed = false
+            // An app that quits in the middle of a click (smoke-2 2c38b942, Automator).
+            if role == "quit-clean" { window.contentView?.addSubview(QuitOnPressView(frame: NSRect(x: 20, y: 20, width: 200, height: 60))) }
             window.makeKeyAndOrderFront(nil)
             startTimer()
             return
@@ -234,6 +278,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
         }
         tabCheckbox.frame = NSRect(x: 20, y: 480, width: 200, height: 22)
         content.addSubview(tabCheckbox)
+        content.addSubview(refusing)
         secureField.frame = NSRect(x: 340, y: 560, width: 300, height: 26)
         secureField.setAccessibilityLabel("Secret field")
         content.addSubview(secureField)
@@ -384,6 +429,44 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
             let text = String(repeating: "abcdefghij", count: ((Int(words.last ?? "") ?? 0) + 9) / 10).prefix(Int(words.last ?? "") ?? 0)
             if words.first == "web-ta" { web.evaluateJavaScript("document.getElementById('ta').value='\(text)'") } else { followView.string = String(text) }
         case "dirty": dirty = true
+        case "row":
+            guard rowWindow == nil else { break }
+            let row = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 220, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
+            row.isReleasedWhenClosed = false
+            row.title = "Tab Row"
+            let stack = NSStackView()
+            stack.orientation = .vertical
+            stack.spacing = 4
+            rowFields = (1...20).map { index in
+                let cell = NSTextField(string: "")
+                cell.setAccessibilityLabel("Row cell \(index)")
+                cell.widthAnchor.constraint(equalToConstant: 180).isActive = true
+                return cell
+            }
+            for (index, cell) in rowFields.enumerated() {
+                stack.addArrangedSubview(cell)
+                if index > 0 { rowFields[index - 1].nextKeyView = cell }
+            }
+            row.contentView = stack
+            rowWindow = row
+            row.makeKeyAndOrderFront(nil)
+            row.makeFirstResponder(rowFields[0])
+        case "replacer":
+            guard replaceWindow == nil else { break }
+            let window = NSWindow(contentRect: NSRect(x: 160, y: 160, width: 260, height: 140), styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.title = "Replace Window"
+            let stack = NSStackView()
+            stack.orientation = .vertical
+            stack.addArrangedSubview(NSButton(title: "Install", target: self, action: #selector(replaceInstall(_:))))
+            window.contentView = stack
+            replaceWindow = window
+            replaceStack = stack
+            window.makeKeyAndOrderFront(nil)
+        case "closereplacer":
+            replaceWindow?.close(); replaceWindow = nil; replaceStack = nil
+        case "closerow":
+            rowWindow?.close(); rowWindow = nil; rowFields = []
         case "form":
             guard formWindow == nil else { break }
             let form = NSWindow(contentRect: NSRect(x: 120, y: 80, width: 360, height: 1000), styleMask: [.titled], backing: .buffered, defer: false)
@@ -404,6 +487,13 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
             formWindow?.close(); formWindow = nil
         default: break
         }
+    }
+    @objc func replaceInstall(_ sender: NSButton) {
+        guard let stack = replaceStack else { return }
+        stack.removeArrangedSubview(sender); sender.removeFromSuperview()
+        stack.addArrangedSubview(NSButton(title: "Enable", target: nil, action: nil))
+        stack.addArrangedSubview(VanishingView(frame: NSRect(x: 0, y: 0, width: 200, height: 20)))
+        record("replaced")
     }
     @objc func openDetails() {
         guard let form = formWindow, detailsSheet == nil else { return }
@@ -431,7 +521,8 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
         }
         let fresh = NSTextView(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
         var state: [String: Any] = ["pid": Int(getpid()), "role": role, "active": NSApp.isActive, "events": events, "alertShown": alertShown, "dirty": dirty,
-            "formWindow": formWindow != nil, "detailsSheet": detailsSheet != nil,
+            "replacer": replaceWindow != nil, "replaced": replaceStack.map { $0.arrangedSubviews.contains { ($0 as? NSButton)?.title == "Enable" } } ?? false,
+            "formWindow": formWindow != nil, "detailsSheet": detailsSheet != nil, "row": rowFields.map(\.stringValue),
             "spellChecker": ["quote": NSSpellChecker.isAutomaticQuoteSubstitutionEnabled, "dash": NSSpellChecker.isAutomaticDashSubstitutionEnabled,
                              "replacement": NSSpellChecker.isAutomaticTextReplacementEnabled, "spelling": NSSpellChecker.isAutomaticSpellingCorrectionEnabled],
             "freshViewFlags": flags(fresh)]

@@ -47,6 +47,8 @@ func frame(_ element: AXUIElement) -> CGRect? {
     var dimensions = CGSize.zero
     guard AXValueGetValue(unsafeBitCast(position, to: AXValue.self), .cgPoint, &point),
           AXValueGetValue(unsafeBitCast(size, to: AXValue.self), .cgSize, &dimensions) else { return nil }
+    // A frame an app reports as NaN or infinite has no place on screen (BENCHMARK item 100).
+    guard [point.x, point.y, dimensions.width, dimensions.height].allSatisfy(\.isFinite) else { return nil }
     return CGRect(origin: point, size: dimensions)
 }
 func rectJSON(_ value: CGRect) -> [String: Double] {
@@ -108,20 +110,32 @@ final class Worker {
     /// Apps whose last action ended without a next observation (it failed after sending input, or
     /// its outcome was not confirmed): an observation-free call waits for a fresh look at them
     /// (docs/features/tool-loop.md, section 14). Any observation or screenshot of the app clears it.
-    var needsObservation = Set<pid_t>()
+    /// Why each app waits for a look, said in the refusal (smoke-2 258922d0: a click that worked
+    /// was called a failure).
+    var needsObservation: [pid_t: String] = [:]
     /// A shortcut ran (or may have): it can change any app and returns no observation, so every app
     /// waits for its next look after this time (review of e51d009).
-    var lookAgainSince: Date?
-    var lastLook: [pid_t: Date] = [:]
+    /// In `uptime()` seconds: a wall clock set back would keep looks from lifting it (review of 0d3c222).
+    /// When an action last began dispatching to each app: a look taken after it (an observation, a
+    /// screenshot's captureId, the action's own next observation) is fresh (BENCHMARK item 103).
+    var lastActed: [pid_t: Date] = [:]
+    /// The session's latest look at the app since its last action, still valid.
+    func freshLook(_ pid: pid_t) -> String? {
+        let since = lastActed[pid] ?? .distantPast
+        return snapshots.values.filter { $0.pid == pid && $0.created > since && Date().timeIntervalSince($0.created) < maxAge }
+            .max { $0.created < $1.created }?.id
+    }
+    var lookAgainSince: TimeInterval?
+    var lastLook: [pid_t: TimeInterval] = [:]
     /// The app was looked at (an observation, a screenshot, an action's next observation).
     func looked(_ pid: pid_t) {
-        needsObservation.remove(pid)
-        lastLook[pid] = Date()
+        needsObservation.removeValue(forKey: pid)
+        lastLook[pid] = uptime()
     }
     /// Why an observation-free command must wait for a look at the app, or nil.
     func lookNeeded(_ pid: pid_t) -> String? {
-        if needsObservation.contains(pid) { return "its last action ended without a next observation (it failed after sending input, was not confirmed, or arranged windows)" }
-        if let since = lookAgainSince, (lastLook[pid] ?? .distantPast) < since { return "a shortcut ran since it was last observed" }
+        if let reason = needsObservation[pid] { return reason }
+        if let since = lookAgainSince, (lastLook[pid] ?? -.infinity) < since { return "a shortcut ran since it was last observed" }
         return nil
     }
     /// The menu item an observation-free shortcut matched (PhaseTimings.implicitObservation), pressed
@@ -460,7 +474,8 @@ final class Worker {
             // An element that does not answer is left out with its subtree (a hung remote view
             // costs its own pane); a few of them and the app counts as not answering.
             if budget.timeouts > strikes { truncated = true; return }
-            if depth > 0, probe == .failure { return }
+            if depth > 0, probe == .failure || probe == .invalidUIElement { return }
+            let gone = changes?.vanished ?? 0
             let key: String
             if let existing = stableIDs[app.processIdentifier]?.first(where: { CFEqual($0.0, element) }) { key = existing.1 }
             else {
@@ -488,6 +503,8 @@ final class Worker {
             let children = isSecure ? [] : override ?? attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
             // A read of this element timed out: its row would be partly empty.
             guard budget.timeouts == strikes else { truncated = true; return }
+            // It was destroyed while it was read: it is no longer there (smoke-2 5649b5ef).
+            guard (changes?.vanished ?? 0) == gone else { return }
             targets[key] = Target(element: element, role: role, title: title, value: value, frame: bounds)
             rows.append(row)
             guard !isSecure else { return }
@@ -1206,6 +1223,7 @@ final class Worker {
     /// A foreground lease (ForegroundLease.swift) holds the lock from its snapshot to its restore
     /// and runs the wrapped action inside it; the guard adds its user-input check to every checkpoint.
     var actionLockHeld = false
+    var actionLockFD: Int32 = -1
     var actionGuard: (() throws -> Void)?
     /// Pointer events of this action move the hardware pointer first (GlobalPointerApps, in front).
     var warpPointer = false
@@ -1236,8 +1254,27 @@ final class Worker {
         ActionLockHolder.write(fd, requestInfo)
         defer { ActionLockHolder.clear(fd); flock(fd, LOCK_UN) }
         actionLockHeld = true
-        defer { actionLockHeld = false }
+        actionLockFD = fd
+        defer { actionLockHeld = false; actionLockFD = -1 }
         return try body()
+    }
+    /// After an Objective-C exception unwound a request (SafeReplies.swift), none of its Swift
+    /// cleanups ran: the read budget's scope, the action lock, the activity indicator and the
+    /// request's bookkeeping are put back here. Keys or buttons an input step held stay as they
+    /// are (docs/features/worker-health.md, item 17).
+    func recoverAfterException(feedbackDepth: Int) {
+        AXReadBudget.abandon()
+        if actionLockFD >= 0 {
+            ActionLockHolder.clear(actionLockFD)
+            flock(actionLockFD, LOCK_UN)
+            close(actionLockFD)
+            actionLockFD = -1
+        }
+        actionLockHeld = false
+        feedback.unwind(to: feedbackDepth)
+        requestInfo = nil
+        progress.end()
+        FocusGuard.shared.requestFinished(sessionID)
     }
     func checkAction() throws {
         try feedback.check()
@@ -1388,6 +1425,17 @@ final class Worker {
                     if code == .cannotComplete, input["reportLateAction"] as? Bool == true {
                         try hold(500)
                         extraResult = ["lateAction": ["action": action, "axError": Int(code.rawValue)]]
+                    } else if code == .failure || code == .actionUnsupported, action == kAXPressAction, operation == "click",
+                              !GlobalPointerApps.uses(runningApplication(state.pid)), let rect = frame(element) {
+                        // The app refused the press or does not support it on this element, so it did
+                        // not happen: click its centre with the pointer, as for an element without
+                        // AXPress (Disk Utility -25205, smoke-2 878dd2c5). An app that clicks at the
+                        // real pointer (LibreOffice) is told instead, below.
+                        let location = CGPoint(x: rect.midX, y: rect.midY)
+                        try mouse(location, type: .leftMouseDown, button: .left, count: 1, pid: state.pid, flags: [])
+                        defer { try? mouse(location, type: .leftMouseUp, button: .left, count: 1, pid: state.pid, flags: []) }
+                        try hold(50)
+                        extraResult = ["pressFallback": ["axError": Int(code.rawValue), "route": "pointer", "x": location.x, "y": location.y]]
                     } else if code == .failure || code == .actionUnsupported, action == kAXPressAction, let rect = frame(element) {
                         // The app refused the press (Contacts' fields; round 2, 9e632e2e; Shortcuts'
                         // -25205, 2131d094; docs/features/tool-loop.md, sections 11ai and 12d): name
@@ -1726,10 +1774,10 @@ final class Worker {
             let pid = arranges ? (try? resolve(string(input, "app")))?.processIdentifier : nil
             do {
                 let result = try windowOperation(input)
-                if let pid = pid { needsObservation.insert(pid) }
+                if let pid = pid { needsObservation[pid] = "a window arrangement changed it" }
                 return result
             } catch let failure as Failure {
-                if let pid = pid, !failure.sentNothing { needsObservation.insert(pid) }
+                if let pid = pid, !failure.sentNothing { needsObservation[pid] = "a window arrangement failed after it began (\(failure.code))" }
                 throw failure
             }
         case "menu_extras": return try menuExtras(input)
@@ -1794,6 +1842,15 @@ final class Worker {
         case "workflow_resolve": return try workflowResolve(input)
         case let method where method.hasPrefix("teach_"): return try Teach.handle(method, input, worker: self)
         case let method where method.hasPrefix("demonstration_"): return try Demonstrations.handle(method, input, worker: self)
+        case "e2e_raise" where Consent.testMode:
+            // Test-only (e2e/worker-health.ts, private transport): a request that raises an
+            // Objective-C exception while it holds a read budget, the action lock and an activity
+            // frame, as an infinite frame in a paired read's fingerprint did (BENCHMARK item 100).
+            return try AXReadBudget.run(seconds: 5) { _ in try withActionLock {
+                try feedback.begin(app: "Worker health", operation: "observing", session: sessionID)
+                NSException(name: .invalidArgumentException, reason: "e2e_raise", userInfo: nil).raise()
+                return [:]
+            } }
         case "e2e_stall" where Consent.testMode:
             // Test-only (e2e/worker-health.ts, private transport): a request that holds the action
             // lock and blocks the main thread past its deadline, as the stuck read in efddc032 did.
@@ -1807,7 +1864,14 @@ final class Worker {
 @main
 enum WorkerMain {
     static let buildID = Bundle.main.object(forInfoDictionaryKey:"MacOSComputerUseBuildID") as? String ?? "development"
+    /// One request's reply, also when its handler raised an Objective-C exception (SafeReplies.swift).
     static func response(_ line: String, worker: Worker) -> Data {
+        let depth = worker.feedback.depth
+        return ExceptionSafe.reply(line, recover: { worker.recoverAfterException(feedbackDepth: depth) }) {
+            handled(line, worker: worker)
+        } ?? Data("{}".utf8)
+    }
+    private static func handled(_ line: String, worker: Worker) -> Data {
       return autoreleasepool {
         var result: [String: Any]
         var id: Any = NSNull()
@@ -1844,7 +1908,7 @@ enum WorkerMain {
         } catch {
             result = ["id": id, "ok": false, "error": ["code": "native_error", "message": String(describing: error)]]
         }
-        return (try? JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])) ?? Data("{}".utf8)
+        return SafeJSON.data(result) ?? Data("{}".utf8)
       }
     }
     static func main() {

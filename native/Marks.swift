@@ -374,7 +374,7 @@ extension Worker {
         guard let row = current?["bounds"] as? [String: Any], let now = CGRect(dictionaryRepresentation: row as CFDictionary),
               abs(now.minX - entry.windowBounds.minX) < 0.5, abs(now.minY - entry.windowBounds.minY) < 0.5,
               abs(now.width - entry.windowBounds.width) < 0.5, abs(now.height - entry.windowBounds.height) < 0.5 else {
-            try fail("mark_target_stale", "The window moved, resized or closed since its marks were captured. Nothing was sent; observe with marks again before clicking.")
+            try refuse("mark_target_stale", "The window moved, resized or closed since its marks were captured. Nothing was sent; observe with marks again before clicking.")
         }
         var output = input
         output.removeValue(forKey: "markId")

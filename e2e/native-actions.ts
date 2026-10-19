@@ -93,6 +93,9 @@ type FixtureState = {
   events: FixtureEvent[];
   alertShown: boolean;
   formWindow?: boolean;
+  row?: string[];
+  replacer?: boolean;
+  replaced?: boolean;
   follow: string;
   explicit: string;
   field: string;
@@ -769,6 +772,47 @@ try {
   });
   // The rest of the text waits for focus to settle on another editable field of the same window
   // (review of 90cee1b): a Tab that moves nothing stops the typing there.
+  // The Tab-row bench (review of 90cee1b and eabeb57): each run waits for its text to land and
+  // each Tab for focus to move; a 20-cell row stays well inside the speed gate.
+  await check(
+    "a 20-cell row typed with Tabs fills every cell quickly",
+    async () => {
+      await fixtureCommand("row");
+      await until(
+        () => state(),
+        (value) => (value.row ?? []).length === 20,
+        "row",
+      );
+      try {
+        const o = await observe();
+        const first = find(o, "Row cell 1", "AXTextField");
+        const text = Array.from(
+          { length: 20 },
+          (_, index) => `c${index + 1}`,
+        ).join("\t");
+        const started = Date.now();
+        await ok("macos_type_text", {
+          observationId: o.observationId,
+          elementId: first.elementId,
+          text,
+        });
+        const ms = Date.now() - started;
+        const s = await until(
+          () => state(),
+          (value) => (value.row ?? [])[19] === "c20",
+          "every cell",
+        );
+        assert.deepEqual(
+          s.row,
+          Array.from({ length: 20 }, (_, index) => `c${index + 1}`),
+        );
+        assert.ok(ms < 6000, `row took ${ms} ms`);
+        return { ms, perCellMs: Math.round(ms / 20) };
+      } finally {
+        await fixtureCommand("closerow");
+      }
+    },
+  );
   await check("text stops after a Tab that does not move focus", async () => {
     await fixtureCommand("clear");
     await fixtureCommand("tab-to none");
@@ -910,6 +954,31 @@ try {
     );
     return { focusedTarget: data.focusedTarget, presses };
   });
+  // AXPress refused or unsupported means the press did not happen: the click goes to the element's
+  // centre with the pointer instead of failing (smoke-2 878dd2c5, Disk Utility -25205).
+  await check(
+    "a click on an element that refuses AXPress lands with the pointer",
+    async () => {
+      const t = await fixtureTime();
+      const o = await observe();
+      const button = find(o, "Refusing press", "AXButton");
+      const data = await ok("macos_click", {
+        observationId: o.observationId,
+        elementId: button.elementId,
+      });
+      assert.equal(
+        (data.pressFallback as { axError?: number } | undefined)?.axError,
+        -25200,
+        JSON.stringify(data).slice(0, 400),
+      );
+      const clicks = await until(
+        () => eventsSince(t, ["refusing_click"]),
+        (events) => events.length > 0,
+        "pointer click on the refusing button",
+      );
+      return { fallback: data.pressFallback, clicks: clicks.length };
+    },
+  );
   await check(
     "target focused without a focused element is refused",
     async () => {
@@ -1855,6 +1924,85 @@ try {
       }
     },
   );
+  // The action screenshot's captureId works as a macos_screenshot captureId: x/y are that image's
+  // pixels (smoke-2 3c1ab04a: the model got stale_observation with it).
+  await check(
+    "an action screenshot's captureId authorizes a click in that image's pixels",
+    async () => {
+      const o = await observe();
+      const canvas = find(o, "Canvas");
+      const raw = await client.callTool({
+        name: "macos_click",
+        arguments: {
+          observationId: o.observationId,
+          elementId: canvas.elementId,
+          includeScreenshot: true,
+        },
+      });
+      const reply = raw.structuredContent as Reply;
+      assert.equal(reply.ok, true, JSON.stringify(reply.error));
+      const image = reply.data?.screenshot as {
+        captureId: string;
+        pixelWidth: number;
+        pixelHeight: number;
+        bounds: { x: number; y: number; width: number; height: number };
+      };
+      const target = center(canvas);
+      const t = await fixtureTime();
+      await ok("macos_click", {
+        observationId: image.captureId,
+        x:
+          ((target.x - image.bounds.x) * image.pixelWidth) / image.bounds.width,
+        y:
+          ((target.y - image.bounds.y) * image.pixelHeight) /
+          image.bounds.height,
+      });
+      const clicks = await until(
+        () => eventsSince(t, ["canvas_click"]),
+        (events) => events.length > 0,
+        "canvas click through the captureId",
+      );
+      return { captureId: image.captureId, clicks: clicks.length };
+    },
+  );
+  // A control destroyed during the paired read is left out of it, not an incomplete read
+  // (smoke-2 5649b5ef: Obsidian replaced the button it clicked).
+  await check(
+    "a paired read leaves out a control that vanished during it",
+    async () => {
+      await fixtureCommand("replacer");
+      await until(
+        () => state(),
+        (value) => value.replacer === true,
+        "replacer",
+      );
+      try {
+        const o = await observe();
+        const install = find(o, "Install", "AXButton");
+        const raw = await client.callTool({
+          name: "macos_click",
+          arguments: {
+            observationId: o.observationId,
+            elementId: install.elementId,
+            includeScreenshot: true,
+          },
+        });
+        const reply = raw.structuredContent as Reply;
+        assert.equal(reply.ok, true, JSON.stringify(reply.error));
+        assert.equal((await state()).replaced, true);
+        const shot = reply.data?.screenshot as { error?: unknown } | undefined;
+        assert.equal(shot?.error, undefined, JSON.stringify(shot?.error));
+        assert.equal(
+          String(reply.data?.observationId).length,
+          36,
+          JSON.stringify(reply.data),
+        );
+        return { observationId: reply.data?.observationId };
+      } finally {
+        await fixtureCommand("closereplacer");
+      }
+    },
+  );
   await check(
     "a capture that fails after the action leaves the action dispatched",
     async () => {
@@ -1871,6 +2019,30 @@ try {
       const shot = data.screenshot as { error?: { code: string } } | undefined;
       assert.ok(shot?.error?.code, JSON.stringify(shot));
       return { screenshot: shot };
+    },
+  );
+  // An app that quits in the middle of a click is reported as gone, never as a broken input
+  // monitor (smoke-2 2c38b942: "Restore Accessibility access").
+  await check(
+    "an app that quits during a click is reported as terminated",
+    async () => {
+      const instance = await quitInstance("quit-clean");
+      const o = await observe(String(instance.pid));
+      const target = center(find(o, "Quit on press"));
+      const reply = await call("macos_click", {
+        observationId: o.observationId,
+        ...target,
+      });
+      await instance.exited;
+      const summary = String(
+        (reply.data?.effect as { summary?: string } | undefined)?.summary ?? "",
+      );
+      assert.notEqual(reply.error?.code, "intervention_monitor_unavailable");
+      assert.ok(
+        reply.error?.code === "app_terminated" || /terminated/.test(summary),
+        JSON.stringify(reply.error ?? reply.data).slice(0, 400),
+      );
+      return { code: reply.error?.code, summary };
     },
   );
   await check(

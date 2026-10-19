@@ -125,7 +125,8 @@ extension Worker {
                 } catch let failure as Failure {
                     // An action that failed after it began has an uncertain outcome: never retried.
                     if record["status"] as? String != "dispatched" {
-                        record["status"] = record["status"] as? String == "attempted" ? "failed_uncertain" : "failed"
+                        // A refusal that sent nothing failed for certain, also when the step had begun.
+                        record["status"] = record["status"] as? String == "attempted" && !failure.sentNothing ? "failed_uncertain" : "failed"
                         var error: [String: Any] = ["code": failure.code, "message": failure.message]
                         if let details = failure.details, JSONSerialization.isValidJSONObject(details) { error["details"] = details }
                         record["error"] = error
@@ -186,9 +187,12 @@ extension Worker {
             result["steps"] = records
             result["observationId"] = valid ?? NSNull()
             result["requiresObservation"] = valid == nil
-            // A batch that ends without a next observation (stopped or unconfirmed after a dispatched
-            // step) leaves the app for a fresh look before an observation-free command.
-            if valid == nil { needsObservation.insert(app.processIdentifier) } else { looked(app.processIdentifier) }
+            // A batch that ends without a next observation after it sent something (stopped or
+            // unconfirmed after a dispatched step) leaves the app for a fresh look before an
+            // observation-free command; one that sent nothing leaves the gate as it was (smoke-2).
+            let sent = records.contains { ["dispatched", "failed_uncertain"].contains($0["status"] as? String ?? "") }
+            if sent { lastActed[app.processIdentifier] = started }
+            if valid != nil { looked(app.processIdentifier) } else if sent { needsObservation[app.processIdentifier] = stop != nil ? "a batch stopped after a dispatched step (\(stop?.failure.code ?? "error"))" : "a batch ended without a next observation" }
             result["elapsedMs"] = Int(Date().timeIntervalSince(started) * 1000)
             if let stop = stop {
                 result["message"] = "Stopped at step \(stop.index) (\(stop.failure.code)); later steps were not executed. Observe before deciding what to do and never replay automatically."

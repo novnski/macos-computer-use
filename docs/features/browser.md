@@ -235,9 +235,13 @@ the same start, so the GIF keeps real time. A frame that follows the previous on
 starts 20 ms after it, and the next longer gap takes that back. `recording.json` lists every
 frame's capture and start time (`frameTimes`): a frame identical to the one before it is
 `merged` into it, and a frame inserted at an action's time (no frame was captured in its overlay
-window) has the action's time as `capturedMs` and the repeated image's as `copiedFromMs`.
+window) has the action's time as `capturedMs` and the repeated image's as `copiedFromMs`. That
+image is the last capture before the action, or the first capture when the action came before
+any (the capture at start is not awaited); then `copiedFromMs` is later than `capturedMs`.
 browser-features checks the rule frame by frame, the decoded GIF against it and the GIF's end
-against the stop. Per-frame delays (each rounded,
+against the stop. It cannot force the crowding case (frames within 20 ms, later starts catching
+up): capture is capped at 10 fps and screencast frames arrive at least 80 ms apart, so the
+frame-by-frame check covers that case whenever a run hits it (review of b247c5a). Per-frame delays (each rounded,
 at least 20 ms, and 100 ms for two frames in the same millisecond) had run a 5 s recording
 122 ms ahead under load, so a frame from before a drag played at the drag's time (gate of
 a5787ea).

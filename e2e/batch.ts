@@ -710,7 +710,8 @@ try {
     );
     assert.deepEqual(
       data.steps.map((step: Json) => step.status),
-      ["dispatched", "failed_uncertain", "not_executed", "not_executed"],
+      // The shortcut was refused before anything was sent: failed, not uncertain.
+      ["dispatched", "failed", "not_executed", "not_executed"],
     );
     assert.deepEqual(data.notExecuted, [2, 3]);
     // A refusal leaves the app readable: the final capture still runs and authorizes one action.

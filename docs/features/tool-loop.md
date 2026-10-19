@@ -63,7 +63,12 @@ c. **A failed cell returned the 11.8 KB API guide** (about 3,000 tokens) next to
    from a failed cell (replaced by one line saying how to get it) and delivered with the next
    successful cell that calls an entry point (`cua.getApp`, `cua.getState`), where it normally
    comes. Failure mode: attached to any later cell, it landed in front of that cell's own output
-   (the gateway suite parses a cell's JSON).
+   (the gateway suite parses a cell's JSON). The same goes for app states the failed cell read
+   (an 11 KB tree before a one-line error; smoke-2 95575366): one line says they were left out.
+   A failed cell also names the actions it sent before the error ("Before the error this cell
+   sent: set value on [195]"), so they are not replayed. Element indices are the [n] numbers of
+   the cell's state, the same as `macos_observe` elementIds, also as strings ("195"); anything
+   else is refused before anything is sent and says so.
 d. **A top-level `return` failed** (round 2, macOSWorld 505021cd: `return await cua.runScript(…)`
    answered "SyntaxError: Illegal return statement"). Node's REPL never allowed it, and b.'s
    rewrite made it the cell's first error. A `return` outside any function now ends the cell
@@ -542,8 +547,10 @@ d. **A press the app answered late was a failure in a batch and gave no next obs
    dialog it opened is in `elements`), none while the app is still busy (the fixture's 7 s Slow
    press); a batch records the step as dispatched with `lateAction`, runs no later step, keeps
    its final capture, and answers `status: "unconfirmed"` (not an error). -25205 after AXPress
-   (Shortcuts 2131d094) gets the -25200 treatment of 11ai: most likely nothing happened, with the
-   element's center for a coordinate click.
+   (Shortcuts 2131d094) gets the -25200 treatment of 11ai: most likely nothing happened. A single
+   click then clicks the element's center with the pointer itself (`pressFallback`; Disk Utility,
+   smoke-2 878dd2c5), except in an app that clicks at the real pointer (LibreOffice), which gets
+   the center for a coordinate click in the error.
 e. **A capture racing a sheet or panel failed** (3a7c8361: Notes Edit > Attach File…, then
    `getScreenshot()` answered `observation_changed`; an open panel lists files for seconds). A
    paired read now retries while 1.5 times its last attempt still fits the 8 s budget after the
@@ -628,8 +635,9 @@ placeholder that is no ID counts as none). What the observation guarded, and how
 
 1. **A stale menu after a window change.** The command acts on the app's current key window and
    selection, which the agent may not have seen. The worker takes a fresh, bounded observation of
-   the app first and runs every check an observed action runs (blockers and protected UI, Pause
-   and Stop, the foreground policy); the result returns the next observation ID with its
+   the app first and runs every check an observed action runs (the user's app rules, which apply to
+   the app it names before anything is read; blockers and protected UI, Pause and Stop, the
+   foreground policy); the result returns the next observation ID with its
    elements, and its effect says which window changed.
 2. **A shortcut into the wrong focused field.** A plain key (Return, Delete, a letter) goes to
    whatever has focus, and Return can press a dialog's default Delete button. Without an
@@ -640,16 +648,30 @@ placeholder that is no ID counts as none). What the observation guarded, and how
    through Accessibility, never as key events: a focused field or
    web page takes key equivalents before the menu (cmd+backspace in Finder's rename field;
    review of f6158fc), so `durationMs` and foreground delivery do not apply. The result names
-   the command (`shortcut.pressedAs`). Any other key is refused before sending
-   (`observation_required`).
+   the command (`shortcut.pressedAs`). A chord of more than one keystroke ("cmd+k cmd+t") fits no
+   key equivalent, so Electron writes it into the item's title in brackets ("Color Theme [⌘K ⌘T]"
+   in VS Code): that chord counts as the item's shortcut, and a menu path names the item without
+   it (BENCHMARK item 105). Any other key needs a look at the app (BENCHMARK item 103): the
+   session's own look since the app's last action (a screenshot's captureId, an observation, an
+   action's next observation; `usedObservation` names it) is used as if the key carried that ID;
+   after an earlier look (also an observation-free command's implicit one), with no unconfirmed
+   action since (item 3), the key runs on a fresh implicit observation (item 4 still refuses it
+   after outside input). Only in a session that has not looked at the app yet is it refused
+   before sending (`observation_required`), and the refusal says to look first.
 3. **A replay after an uncertain result.** Every action uses up its observation, so the agent
    must look again after a result it cannot trust; without one, nothing would stop a second
    "Delete" after a first one failed. An observation-free call is refused on an app whose last
    action ended without a next observation (it failed after sending something, a batch stopped
    or went unconfirmed after a dispatched step, a script's outcome is unknown, a window
-   arrangement changed it), and on every app after a shortcut ran or may have run (a shortcut can
+   arrangement changed it, or it returned no next observation and showed no confirmed change),
+   and on every app after a shortcut ran or may have run (a shortcut can
    change any app; review of e51d009), until this session observes the app again; each session
-   has its own worker state, so another session's observation does not count.
+   has its own worker state, so another session's observation does not count. An action whose
+   effect was read from the app after it (`effect.kind` changed) has a known outcome and leaves
+   no gate, and the refusal names the gate's cause instead of calling a click that worked a
+   failure (smoke-2 258922d0). Looking for a menu item sends the app nothing: a path that names no
+   item, an ambiguous, protected, disabled or submenu item, or an unreadable menu bar is refused
+   before anything is pressed and leaves the gate as it was (BENCHMARK item 104).
 4. **External input in between.** The implicit observation never acknowledges the user's own
    input, so a pending intervention still refuses with `user_intervention_requires_observation`.
    It reads Accessibility only: no window capture stream and no recording indicator.
@@ -690,7 +712,11 @@ image paired with the next observation, as `macos_observe {includeScreenshot}` a
    elements come first: a sheet or dialog it opened is last in tree order, after the window's
    rows, and the list shows 40 (`elementsShown`/`elementsTotal` and "observe for the rest" when
    it is cut). Element IDs are as from `macos_observe`, x/y in screen points (the image line
-   says how pixels map), not a `captureId`'s pixel space. A capture that failed after its read began replaced the action's
+   says how pixels map), not a `captureId`'s pixel space. The image's own `captureId` works as a
+   `macos_screenshot` captureId: an observation of that window for one action in the image's
+   pixels (smoke-2 3c1ab04a). An element destroyed while the paired read reads it (Obsidian
+   replaced the button the click pressed; smoke-2 5649b5ef) is left out, and the read pairs once
+   its two tree reads agree; only a window that is gone fails it. A capture that failed after its read began replaced the action's
    next observation too: the result then has no observationId (`requiresObservation`) and asks
    for an observe, never a dead ID (review of 4496d9b).
 6. **Tokens.** One downscaled image per call that asks (the default image limits); batch steps and
