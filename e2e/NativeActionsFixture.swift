@@ -182,6 +182,9 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
     /// "form": a window with more rows than an action's element list shows, whose button opens a
     /// sheet (includeScreenshot lists the sheet's controls first; tool-loop.md, section 15).
     var formWindow: NSWindow?
+    /// "row": 20 fields in one Tab order, as a spreadsheet row typed with \t (the Tab-row bench).
+    var rowWindow: NSWindow?
+    var rowFields: [NSTextField] = []
     var detailsSheet: NSWindow?
     var followView: NSTextView!
     var explicitView: NSTextView!
@@ -384,6 +387,30 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
             let text = String(repeating: "abcdefghij", count: ((Int(words.last ?? "") ?? 0) + 9) / 10).prefix(Int(words.last ?? "") ?? 0)
             if words.first == "web-ta" { web.evaluateJavaScript("document.getElementById('ta').value='\(text)'") } else { followView.string = String(text) }
         case "dirty": dirty = true
+        case "row":
+            guard rowWindow == nil else { break }
+            let row = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 220, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
+            row.isReleasedWhenClosed = false
+            row.title = "Tab Row"
+            let stack = NSStackView()
+            stack.orientation = .vertical
+            stack.spacing = 4
+            rowFields = (1...20).map { index in
+                let cell = NSTextField(string: "")
+                cell.setAccessibilityLabel("Row cell \(index)")
+                cell.widthAnchor.constraint(equalToConstant: 180).isActive = true
+                return cell
+            }
+            for (index, cell) in rowFields.enumerated() {
+                stack.addArrangedSubview(cell)
+                if index > 0 { rowFields[index - 1].nextKeyView = cell }
+            }
+            row.contentView = stack
+            rowWindow = row
+            row.makeKeyAndOrderFront(nil)
+            row.makeFirstResponder(rowFields[0])
+        case "closerow":
+            rowWindow?.close(); rowWindow = nil; rowFields = []
         case "form":
             guard formWindow == nil else { break }
             let form = NSWindow(contentRect: NSRect(x: 120, y: 80, width: 360, height: 1000), styleMask: [.titled], backing: .buffered, defer: false)
@@ -431,7 +458,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
         }
         let fresh = NSTextView(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
         var state: [String: Any] = ["pid": Int(getpid()), "role": role, "active": NSApp.isActive, "events": events, "alertShown": alertShown, "dirty": dirty,
-            "formWindow": formWindow != nil, "detailsSheet": detailsSheet != nil,
+            "formWindow": formWindow != nil, "detailsSheet": detailsSheet != nil, "row": rowFields.map(\.stringValue),
             "spellChecker": ["quote": NSSpellChecker.isAutomaticQuoteSubstitutionEnabled, "dash": NSSpellChecker.isAutomaticDashSubstitutionEnabled,
                              "replacement": NSSpellChecker.isAutomaticTextReplacementEnabled, "spelling": NSSpellChecker.isAutomaticSpellingCorrectionEnabled],
             "freshViewFlags": flags(fresh)]

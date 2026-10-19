@@ -93,6 +93,7 @@ type FixtureState = {
   events: FixtureEvent[];
   alertShown: boolean;
   formWindow?: boolean;
+  row?: string[];
   follow: string;
   explicit: string;
   field: string;
@@ -769,6 +770,47 @@ try {
   });
   // The rest of the text waits for focus to settle on another editable field of the same window
   // (review of 90cee1b): a Tab that moves nothing stops the typing there.
+  // The Tab-row bench (review of 90cee1b and eabeb57): each run waits for its text to land and
+  // each Tab for focus to move; a 20-cell row stays well inside the speed gate.
+  await check(
+    "a 20-cell row typed with Tabs fills every cell quickly",
+    async () => {
+      await fixtureCommand("row");
+      await until(
+        () => state(),
+        (value) => (value.row ?? []).length === 20,
+        "row",
+      );
+      try {
+        const o = await observe();
+        const first = find(o, "Row cell 1", "AXTextField");
+        const text = Array.from(
+          { length: 20 },
+          (_, index) => `c${index + 1}`,
+        ).join("\t");
+        const started = Date.now();
+        await ok("macos_type_text", {
+          observationId: o.observationId,
+          elementId: first.elementId,
+          text,
+        });
+        const ms = Date.now() - started;
+        const s = await until(
+          () => state(),
+          (value) => (value.row ?? [])[19] === "c20",
+          "every cell",
+        );
+        assert.deepEqual(
+          s.row,
+          Array.from({ length: 20 }, (_, index) => `c${index + 1}`),
+        );
+        assert.ok(ms < 6000, `row took ${ms} ms`);
+        return { ms, perCellMs: Math.round(ms / 20) };
+      } finally {
+        await fixtureCommand("closerow");
+      }
+    },
+  );
   await check("text stops after a Tab that does not move focus", async () => {
     await fixtureCommand("clear");
     await fixtureCommand("tab-to none");
