@@ -213,7 +213,7 @@ const allSuites: Record<string, string> = {
   // it is not part of the suite matrix). Writes artifacts/bench-vm/result.json.
   // The folder is cleared first: a previous run's fixture-state.json named a dead fixture pid.
   bench:
-    "rm -rf artifacts/bench-vm && bun e2e/bench.ts --repeat 10 --label vm --out artifacts/bench-vm",
+    "rm -rf artifacts/bench-vm && bun e2e/bench.ts --repeat 20 --label vm --out artifacts/bench-vm",
   native: "bun run e2e",
   "native-daemon": "bun run e2e:native",
   paste: "bun e2e/paste.ts",
