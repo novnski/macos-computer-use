@@ -25,27 +25,32 @@ async fn main() -> ExitCode {
         .and_then(|value| value.parse::<u64>().ok())
         .map(|value| Duration::from_millis(value.clamp(50, 60_000)))
         .unwrap_or_else(|| Duration::from_secs(60));
-    let engine: Arc<dyn EngineService> = match std::env::var_os("MACOS_COMPUTER_USE_ENGINE_SOCKET") {
+    let (engine, remote_engine): (Arc<dyn EngineService>, Option<EngineSocketClient>) = match std::env::var_os("MACOS_COMPUTER_USE_ENGINE_SOCKET") {
         Some(path) => {
             let request_timeout = std::env::var("MACOS_COMPUTER_USE_ENGINE_REQUEST_TIMEOUT_MS")
                 .ok()
                 .and_then(|value| value.parse::<u64>().ok())
                 .map(|value| Duration::from_millis(value.clamp(50, 120_000)))
                 .unwrap_or_else(|| Duration::from_secs(35));
-            Arc::new(EngineSocketClient::with_limits(
+            let remote = EngineSocketClient::with_limits(
                 PathBuf::from(path),
                 request_timeout,
                 DEFAULT_ENGINE_FRAME_BYTES,
-            ))
+            );
+            (Arc::new(remote.clone()), Some(remote))
         }
-        None => Arc::new(LocalEngine::with_observation_ttl(
-            telemetry.clone(),
-            observation_ttl,
-        )),
+        None => (
+            Arc::new(LocalEngine::with_observation_ttl(
+                telemetry.clone(),
+                observation_ttl,
+            )),
+            None,
+        ),
     };
     let service = match (MigrationServer {
         telemetry: telemetry.clone(),
         engine,
+        remote_engine,
     })
     .serve(stdio())
     .await

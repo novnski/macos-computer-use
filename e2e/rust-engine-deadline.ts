@@ -135,7 +135,7 @@ const observe = async (client: Client): Promise<Observation> => {
   assert.equal(response.isError, false, text ?? "observe returned no text");
   return JSON.parse(text ?? "") as Observation;
 };
-const hold = (client: Client, observation: Observation) =>
+const hold = (client: Client, observation: Observation, signal?: AbortSignal) =>
   client.callTool(
     {
       name: "mcu_rust_press_key",
@@ -145,7 +145,7 @@ const hold = (client: Client, observation: Observation) =>
         duration_ms: 5_000,
       },
     },
-    { timeout: 30_000 },
+    { timeout: 30_000, signal },
   );
 const textOf = (result: Awaited<ReturnType<typeof hold>>) =>
   result.content.find((item) => item.type === "text")?.text ?? "";
@@ -162,6 +162,7 @@ let deadlineServerStderr = "";
 let shutdownServerStderr = "";
 let timeoutRefusal = "";
 let timeoutReplay = "";
+let cancellationError = "";
 let shutdownRefusal = "";
 let hostExit: number | null = null;
 try {
@@ -246,6 +247,40 @@ try {
     shutdownServerStderr += String(chunk);
   });
   await shutdownClient.connect(shutdownTransport);
+  const cancellationObservation = await observe(shutdownClient);
+  const cancellation = new AbortController();
+  const pendingCancellation = hold(
+    shutdownClient,
+    cancellationObservation,
+    cancellation.signal,
+  ).then(
+    () => "unexpected success",
+    (error: unknown) => String(error),
+  );
+  await eventually(
+    readState,
+    (state) =>
+      state.events.filter(
+        (event) => event.kind === "key_down" && event.keyCode === 49,
+      ).length === 2,
+    "MCP-cancelled hold reached fixture",
+  );
+  const cancellationStarted = Date.now();
+  cancellation.abort();
+  cancellationError = await pendingCancellation;
+  assert.match(cancellationError, /abort|cancel/i);
+  assert.ok(
+    Date.now() - cancellationStarted < 2_000,
+    "MCP cancellation returned promptly",
+  );
+  await eventually(
+    readState,
+    (state) =>
+      state.events.filter(
+        (event) => event.kind === "key_up" && event.keyCode === 49,
+      ).length === 2,
+    "MCP cancellation released Space",
+  );
   const shutdownObservation = await observe(shutdownClient);
   const pendingShutdown = hold(shutdownClient, shutdownObservation);
   await eventually(
@@ -253,7 +288,7 @@ try {
     (state) =>
       state.events.filter(
         (event) => event.kind === "key_down" && event.keyCode === 49,
-      ).length === 2,
+      ).length === 3,
     "shutdown hold reached fixture",
   );
   const exitPromise = childExit(app);
@@ -273,7 +308,7 @@ try {
     (state) =>
       state.events.filter(
         (event) => event.kind === "key_up" && event.keyCode === 49,
-      ).length === 2,
+      ).length === 3,
     "host stop released Space",
   );
   assert.equal(shutdownReleased.events.at(-1)?.kind, "key_up");
@@ -320,10 +355,10 @@ const keySpans = traceEvents.filter(
     event.event === "span_end" &&
     event.fields?.operation === "engine.press_key",
 );
-assert.equal(keySpans.length, 3);
+assert.equal(keySpans.length, 4);
 assert.equal(
   keySpans.filter((event) => event.fields?.outcome === "unknown").length,
-  2,
+  3,
 );
 await writeFile(
   resolve(artifact, "result.json"),
@@ -332,6 +367,7 @@ await writeFile(
       outcome: "passed",
       timeoutRefusal,
       timeoutReplay,
+      cancellationError,
       shutdownRefusal,
       hostExit,
       socketRemoved: !existsSync(socketPath),

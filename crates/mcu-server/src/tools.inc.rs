@@ -108,27 +108,38 @@ impl MigrationServer {
         name = "mcu_rust_press_key",
         description = "Post one validated key or modifier chord to the app from a fresh Rust observation, optionally held for up to 10000 ms. The observed focused control must still be focused and non-secure. Held input is released on intervention or target exit. Background delivery only. Migration probe only."
     )]
-    fn rust_press_key(
+    async fn rust_press_key(
         &self,
         Parameters(RustPressKeyParams {
             observation_id,
             key,
             duration_ms,
         }): Parameters<RustPressKeyParams>,
+        cancellation: CancellationToken,
     ) -> CallToolResult {
         let trace = TraceContext::root().with_benchmark_env();
         let span = self.telemetry.span(
             SafeLabel::from_static("mcp.rust_press_key"),
             trace.clone(),
         );
-        match self.engine.press_key(
-            PressKeyOptions {
-                observation_id,
-                key,
-                duration_ms: duration_ms.unwrap_or(0),
-            },
-            trace.child(),
-        ) {
+        let result = self
+            .cancellable_engine_call(
+                EngineRequest::PressKey(PressKeyOptions {
+                    observation_id,
+                    key,
+                    duration_ms: duration_ms.unwrap_or(0),
+                }),
+                trace.child(),
+                cancellation,
+            )
+            .await
+            .and_then(|response| match response {
+                EngineResponse::PressKey(result) => Ok(result),
+                _ => Err(EngineError::Transport(
+                    "press-key request returned a mismatched response".to_string(),
+                )),
+            });
+        match result {
             Ok(result) => {
                 span.finish(Outcome::Success, None);
                 CallToolResult::success(vec![ContentBlock::text(

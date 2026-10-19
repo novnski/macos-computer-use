@@ -195,3 +195,26 @@ longer block it.
 
 MCP request cancellation and disconnect still need an explicit correlated cancel frame
 (`RM-015C2`); production removal of embedded fallback remains `RM-015C3`.
+
+## MCP-to-engine cancellation checkpoint:
+
+- the engine wire is now an explicitly tagged call-or-cancel protocol. A running call keeps its UUID
+  registered with the app-owned `RequestControl`; a separate connection can cancel it. A cancel
+  that races ahead of registration enters a bounded 256-id set and is consumed when the call
+  arrives, so queue timing cannot turn cancellation into dispatch;
+- the physical-key MCP handler is asynchronous and extracts the SDK request cancellation token.
+  Engine work remains on a blocking thread. On cancellation the server sends the cancel frame and
+  continues waiting up to five seconds for the app's terminal reply, preserving whether dispatch
+  happened instead of treating client disconnect as proof of no outcome;
+- local probe mode uses the same helper with an in-process `RequestControl`; remote mode exposes no
+  duplicate engine. UUID, budget, trace and terminal outcome remain correlated across both paths;
+- SSD VM `rust-engine-deadline`: PASS in 8 s. In addition to the deadline and host-stop cases, an
+  MCP `AbortController` cancelled a real five-second Shift+Space hold. The caller rejected promptly,
+  the app recorded `unknown`, Space-up reached the fixture, the consumed token was stale, and the
+  same server/app accepted a fresh observation before the next hold. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T20-18-55-083Z/summary.json`;
+- the exact binary passed all 16 Rust VM suites. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T20-20-09-440Z/summary.json`.
+
+The remaining `RM-015C2B` applies this helper to the rest of the remote catalog and verifies server
+disconnect; `RM-015C3` then removes production embedded fallback.

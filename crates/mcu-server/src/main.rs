@@ -3,9 +3,9 @@ use std::{path::PathBuf, process::ExitCode, sync::Arc, time::Duration};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use mcu_engine::{
     AppTarget, AxActionOptions, CaptureOptions, DEFAULT_ENGINE_FRAME_BYTES, EngineError,
-    EngineService, EngineSocketClient, InsertTextOptions, LocalEngine, ObserveOptions,
-    ObservedAction, PressKeyOptions, PressOptions, SelectTextOptions, SetValueOptions,
-    TextSelection,
+    EngineRequest, EngineResponse, EngineService, EngineSocketClient, InsertTextOptions,
+    LocalEngine, ObserveOptions, ObservedAction, PressKeyOptions, PressOptions, RequestControl,
+    SelectTextOptions, SetValueOptions, TextSelection,
 };
 use mcu_protocol::{Outcome, TraceContext};
 use mcu_telemetry::{Level, SafeLabel, Telemetry, TelemetryConfig};
@@ -17,11 +17,69 @@ use rmcp::{
     transport::stdio,
 };
 use serde::{Deserialize, Serialize};
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
 
 #[derive(Clone)]
 struct MigrationServer {
     telemetry: Telemetry,
     engine: Arc<dyn EngineService>,
+    remote_engine: Option<EngineSocketClient>,
+}
+
+impl MigrationServer {
+    async fn cancellable_engine_call(
+        &self,
+        request: EngineRequest,
+        trace: TraceContext,
+        cancellation: CancellationToken,
+    ) -> Result<EngineResponse, EngineError> {
+        let control = RequestControl::unbounded();
+        if let Some(remote) = self.remote_engine.clone() {
+            let id = Uuid::new_v4();
+            let call_remote = remote.clone();
+            let call_control = control.clone();
+            let mut task = tokio::task::spawn_blocking(move || {
+                call_remote.handle_with_id(id, request, trace, call_control)
+            });
+            tokio::select! {
+                result = &mut task => join_engine(result),
+                _ = cancellation.cancelled() => {
+                    remote.cancel(id)?;
+                    tokio::time::timeout(Duration::from_secs(5), &mut task)
+                        .await
+                        .map_err(|_| EngineError::Transport(
+                            "cancelled engine call did not return its terminal outcome".to_string(),
+                        ))
+                        .and_then(join_engine)
+                }
+            }
+        } else {
+            let engine = self.engine.clone();
+            let call_control = control.clone();
+            let mut task = tokio::task::spawn_blocking(move || {
+                engine.handle_controlled(request, trace, call_control)
+            });
+            tokio::select! {
+                result = &mut task => join_engine(result),
+                _ = cancellation.cancelled() => {
+                    control.cancel();
+                    tokio::time::timeout(Duration::from_secs(5), &mut task)
+                        .await
+                        .map_err(|_| EngineError::Transport(
+                            "cancelled local engine call did not return its terminal outcome".to_string(),
+                        ))
+                        .and_then(join_engine)
+                }
+            }
+        }
+    }
+}
+
+fn join_engine(
+    result: Result<Result<EngineResponse, EngineError>, tokio::task::JoinError>,
+) -> Result<EngineResponse, EngineError> {
+    result.map_err(|error| EngineError::Transport(format!("engine task failed: {error}")))?
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
