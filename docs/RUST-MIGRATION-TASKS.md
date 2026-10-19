@@ -21,12 +21,18 @@ SSD-backed Tart test VMs.
 
 ## Current resume point
 
-No task is partially implemented. `RM-036` is complete, the full 13-suite Rust matrix passed, the
-test VM is stopped and the next task is `RM-037` (consent gates, task ownership and operator
-stop/pause state). Start it by tracing the production consent/stop contracts and selecting the
-smallest native-fixture E2E slice; mark it `in_progress` in the first implementation commit.
+`RM-040A` is `in_progress`: add the first physical Rust route as a deliberately narrow observed
+background key action. It accepts one allowlisted non-modifier key with no chord or hold, refuses a
+secure focused control before consumption, revalidates intervention state in the atomic consume
+closure, posts one down/up pair to the observed pid and returns a successor observation. Its VM E2E
+must prove exact fixture delivery, no replay, no focus change and that the server's own events do not
+invalidate the successor.
 
-Latest complete evidence:
+The preceding `RM-037` investigation found an architectural dependency: operator Pause/Stop and
+per-task app ownership are app-owned, cross-session state. They must follow the app-owned engine IPC
+task `RM-015`; the probe must not gain a caller-writable control backdoor.
+
+Latest complete evidence for `RM-036`:
 `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T18-45-09-526Z/summary.json`.
 
 ## Tasks
@@ -40,6 +46,7 @@ Latest complete evidence:
 | RM-012 | pending | RM-080, RM-063 | Make the Rust gateway the production installer/CLI default, prove direct-client compatibility, then delete the TypeScript gateway. | Gate: production gateway/distribution E2E with no `gateway.js` child. |
 | RM-013 | complete | RM-010 | Launch a standalone GPUI app without LUNA dependencies; prove OCR-visible UI, permission readback, idle lifecycle and clean exit in the VM. | `07fae25`; `rust-app`. |
 | RM-014 | pending | RM-060, RM-061, RM-063 | Replace the production Swift menu-bar/settings/setup shell with GPUI and the embedded Rust engine. | Gate: signed production identity launches and all interface/setup E2Es pass. |
+| RM-015 | pending | RM-010, RM-013 | Make the GPUI app the single engine owner and expose typed engine requests over its private Unix socket; let the Rust MCP server connect without duplicating engine state. | Gate: app-hosted and in-memory transport E2Es return identical typed results and preserve one privacy identity. |
 | RM-020 | complete | RM-010 | Implement passive permission, platform, frontmost and running-app discovery with no prompt or activation. | `07fae25`; `rust-foundation`. |
 | RM-021 | complete | RM-020 | Implement bounded multi-window AX traversal, geometry validation and native-fixture observation proof. | `e1cd068`, `8f57d34`, `61e76cb`; `rust-observe`. |
 | RM-022 | complete | RM-021 | Add bounded scalar values, secure-field leaf handling and evidence that secrets never enter artifacts or telemetry. | `bada844`; `rust-values`. |
@@ -53,10 +60,16 @@ Latest complete evidence:
 | RM-034 | complete | RM-021 | Bound reads by monotonic deadline, per-element timeout and CF identity cycle detection; stop validation when the target is found. | `ffa6feb`; `rust-read-budget`. |
 | RM-035 | complete | RM-020 | Port protected-target rules, explicit app blocks, password/finance/developer lists, JetBrains prefix and `LSApplicationCategoryType` fallback. | `5f4bf0a`, `2f38d40`, `91ac353`, `7cb9de9`; policy suites. |
 | RM-036 | complete | RM-030 | Add a bounded per-app CGEvent tap on a dedicated run loop; attach generation/quiet status to reads and atomically recheck it before mutation consume. | `rust-intervention`; complete 13-suite matrix in `2026-10-19T18-45-09-526Z`. |
-| RM-037 | pending | RM-035, RM-036 | Port consent gates, app stop/pause state, task ownership and settings/readback contracts without caller-writable escalation. | Gate: consent, interface stop and approval-model E2Es pass on Rust. |
-| RM-038 | pending | RM-036, RM-037 | Port foreground policy, idle authorization, focus guard, activation rollback and foreground leases. | Gate: focus-guard and lease-video suites preserve the user's app/Space. |
+| RM-037 | pending | RM-015, RM-035, RM-036 | Port consent target routing, global Pause/Stop, per-task app ownership and settings/readback without caller-writable escalation. | Gate: consent, interface stop and approval-model E2Es pass on Rust. |
+| RM-037A | pending | RM-015 | Add shared app-owned task/session identity plus global Pause/Stop and per-app stopped-session state with lifecycle cleanup. | Gate: multiple server sessions observe the same operator state; turn end removes only their ownership. |
+| RM-037B | pending | RM-037A, RM-035 | Apply worker-self, protected, user-blocked and operator-stop decisions at every production target/checkpoint. | Gate: no blocked read, capture or mutation reaches native dispatch. |
+| RM-038 | pending | RM-036, RM-037A | Port foreground policy, idle authorization, focus guard, activation rollback and foreground leases. | Gate: focus-guard and lease-video suites preserve the user's app/Space. |
 | RM-039 | pending | RM-024, RM-036 | Add settled successor reads, stable effects and observation refresh rules without making uncertain actions replayable. | Gate: native-actions effect/settle cases pass with bounded latency. |
-| RM-040 | pending | RM-036, RM-038 | Implement background/foreground keyboard, key chords and typed-text routes with held-key cleanup and intervention checkpoints. | Gate: native-actions and chromium-input keyboard cases pass. |
+| RM-040 | pending | RM-040A, RM-040B, RM-040C, RM-040D | Complete background/foreground keyboard, chords, holds and typed-text routes. | Gate: all native-actions and Chromium keyboard cases pass. |
+| RM-040A | in_progress | RM-030, RM-036 | Implement one observed background non-modifier key press with secure-focus refusal, atomic intervention/authority check and successor read. | Gate: new Rust key E2E proves one down/up pair, no replay, own-event filtering and focus preservation. |
+| RM-040B | pending | RM-040A | Add modifier chords and bounded holds with guaranteed reverse-order release on cancellation, intervention or target exit. | Gate: native fixture proves no stuck modifiers and uncertain actions are never replayed. |
+| RM-040C | pending | RM-038, RM-040B | Add menu-equivalent and foreground session key routes under foreground policy and leases. | Gate: shortcut/menu/lease cases pass without stealing lasting focus. |
+| RM-040D | pending | RM-039, RM-040B | Add typed-text routing, substitutions policy, line semantics and readback without logging text. | Gate: native-actions and Chromium text cases pass with privacy scans. |
 | RM-041 | pending | RM-036, RM-038 | Implement click, move and pointer routing, including PID/SkyLight provenance and guaranteed button release. | Gate: pointer route/native-actions E2Es plus focus evidence pass. |
 | RM-042 | pending | RM-041 | Implement wheel scrolling and drag paths with direction calibration, route selection, cancellation and held-button cleanup. | Gate: native-actions, topology and Chromium pointer cases pass. |
 | RM-043 | pending | RM-039, RM-040, RM-042 | Port batch, waits and workflows with per-step authority, cancellation, deadlines and repeatable artifacts. | Gate: batch, waits and workflows suites pass on Rust. |
@@ -82,8 +95,9 @@ Latest complete evidence:
 
 ## Next task order
 
-The dependency-driven path is: `RM-036` → `RM-037` → `RM-038` → `RM-039` → `RM-040` →
-`RM-041` → `RM-042`. After physical input is safe, advance native parity (`RM-024`, `RM-025`,
+The immediate path is `RM-040A` → `RM-040B`, while `RM-015` unlocks `RM-037A` and the shared
+operator/focus work. Foreground keyboard stays gated on `RM-038` through `RM-040C`; typed text stays
+gated on settled reads through `RM-040D`. Then continue `RM-041` → `RM-042`. After physical input is safe, advance native parity (`RM-024`, `RM-025`,
 `RM-043`–`RM-045`), then JavaScript/browser (`RM-050`–`RM-053`), production app/CLI
 (`RM-060`–`RM-063`), cutover/retirement (`RM-080`–`RM-083`), and benchmark cleanup
 (`RM-084`, `RM-085`). Observability tasks `RM-071` and `RM-072` travel with those phases rather
