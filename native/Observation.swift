@@ -250,9 +250,9 @@ extension Worker {
             repeat {
                 attempts += 1
                 let attemptStarted = Date()
-                before = try observe(args, changes: changes, deadline: deadline, captureIndicator: false)
+                before = try observe(args, changes: changes, deadline: deadline, captureIndicator: false, implicit: true)
                 captured = try captures.capture(selected, timeout: deadline.timeIntervalSinceNow)
-                after = try observe(args, changes: changes, deadline: deadline, captureIndicator: false)
+                after = try observe(args, changes: changes, deadline: deadline, captureIndicator: false, implicit: true)
                 interventions.drain()
                 if before["appUnresponsive"] != nil || after["appUnresponsive"] != nil {
                     throw Failure(code: "app_unresponsive", message: "\(name) did not answer some Accessibility reads, so the tree and the image cannot be paired. Nothing was sent. A screenshot (macos_screenshot) still shows it; wait, then observe again.", sentNothing: true)
@@ -372,6 +372,12 @@ extension Worker {
             // screenshot's captureId and got stale_observation).
             if deliver == nil, let shot = result["screenshot"] as? [String: Any] {
                 registerCapture(shot, pid: app.processIdentifier, bundle: app.bundleIdentifier ?? "", token: inputRead.token)
+            }
+            // The paired read is the look, once it is returned (review of 354cadd); its two reads
+            // were implicit until now.
+            if let id = result["observationId"] as? String {
+                snapshots[id]?.implicit = false
+                looked(app.processIdentifier, id: id)
             }
             accepted = true
             return result

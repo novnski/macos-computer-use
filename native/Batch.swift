@@ -192,7 +192,7 @@ extension Worker {
             // observation-free command; one that sent nothing leaves the gate as it was (smoke-2).
             let sent = records.contains { ["dispatched", "failed_uncertain"].contains($0["status"] as? String ?? "") }
             if sent { lastActed[app.processIdentifier] = started }
-            if valid != nil { looked(app.processIdentifier) } else if sent { needsObservation[app.processIdentifier] = stop != nil ? "a batch stopped after a dispatched step (\(stop?.failure.code ?? "error"))" : "a batch ended without a next observation" }
+            if let valid = valid { looked(app.processIdentifier, id: valid) } else if sent { needsObservation[app.processIdentifier] = stop != nil ? "a batch stopped after a dispatched step (\(stop?.failure.code ?? "error"))" : "a batch ended without a next observation" }
             result["elapsedMs"] = Int(Date().timeIntervalSince(started) * 1000)
             if let stop = stop {
                 result["message"] = "Stopped at step \(stop.index) (\(stop.failure.code)); later steps were not executed. Observe before deciding what to do and never replay automatically."

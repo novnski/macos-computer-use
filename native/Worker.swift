@@ -82,6 +82,9 @@ struct Snapshot {
     var carried: Set<String> = []
     /// Set for a screenshot's captureId (CaptureObservation.swift): x/y are that image's pixels.
     var image: CaptureSpace? = nil
+    /// The bounded read an observation-free command runs on: the model never saw it, so it is no
+    /// look at the app (review of 354cadd).
+    var implicit = false
 }
 
 final class Worker {
@@ -119,18 +122,29 @@ final class Worker {
     /// When an action last began dispatching to each app: a look taken after it (an observation, a
     /// screenshot's captureId, the action's own next observation) is fresh (BENCHMARK item 103).
     var lastActed: [pid_t: Date] = [:]
-    /// The session's latest look at the app since its last action, still valid.
+    /// The session's latest look at the app since its last action, still valid; never an implicit one.
     func freshLook(_ pid: pid_t) -> String? {
         let since = lastActed[pid] ?? .distantPast
-        return snapshots.values.filter { $0.pid == pid && $0.created > since && Date().timeIntervalSince($0.created) < maxAge }
+        return snapshots.values.filter { $0.pid == pid && !$0.implicit && $0.created > since && Date().timeIntervalSince($0.created) < maxAge }
             .max { $0.created < $1.created }?.id
     }
+    /// What the model last saw of each app (BENCHMARK item 103, review of 354cadd): an observation,
+    /// a screenshot's captureId or an action's next observation it was given, with the windows it
+    /// showed; never an implicit read.
+    struct Look { let id: String; let at: Date; let windows: [CGRect] }
+    var looks: [pid_t: Look] = [:]
+    /// The latest change to each app that no result of this session showed: a script ran in it,
+    /// documents opened in it, something from another app was dropped on it.
+    var unseenChanges: [pid_t: (at: Date, reason: String)] = [:]
+    func markUnseenChange(_ pid: pid_t, _ reason: String) { unseenChanges[pid] = (Date(), reason) }
     var lookAgainSince: TimeInterval?
     var lastLook: [pid_t: TimeInterval] = [:]
-    /// The app was looked at (an observation, a screenshot, an action's next observation).
-    func looked(_ pid: pid_t) {
+    /// The app was looked at (an observation, a screenshot, an action's next observation); `id`
+    /// names the observation the model was given.
+    func looked(_ pid: pid_t, id: String? = nil) {
         needsObservation.removeValue(forKey: pid)
         lastLook[pid] = uptime()
+        if let id = id, let snapshot = snapshots[id], !snapshot.implicit { looks[pid] = Look(id: id, at: snapshot.created, windows: snapshot.windows) }
     }
     /// Why an observation-free command must wait for a look at the app, or nil.
     func lookNeeded(_ pid: pid_t) -> String? {
@@ -410,13 +424,13 @@ final class Worker {
         windowCache = (pid, Date(), result)
         return result
     }
-    func observe(_ input: [String: Any], changes: UIChanges? = nil, deadline: Date? = nil, captureIndicator: Bool = true) throws -> [String: Any] {
+    func observe(_ input: [String: Any], changes: UIChanges? = nil, deadline: Date? = nil, captureIndicator: Bool = true, implicit: Bool = false) throws -> [String: Any] {
         // Every read bounded, a hung app abandoned after a few timeouts (worker-health.md, 1-4).
         try AXReadBudget.run(seconds: 16) { budget in
-            try observeReading(input, changes: changes, deadline: deadline, captureIndicator: captureIndicator, budget: budget)
+            try observeReading(input, changes: changes, deadline: deadline, captureIndicator: captureIndicator, implicit: implicit, budget: budget)
         }
     }
-    private func observeReading(_ input: [String: Any], changes: UIChanges?, deadline: Date?, captureIndicator: Bool, budget: AXReadBudget) throws -> [String: Any] {
+    private func observeReading(_ input: [String: Any], changes: UIChanges?, deadline: Date?, captureIndicator: Bool, implicit: Bool, budget: AXReadBudget) throws -> [String: Any] {
         try requireAX()
         let app = try resolve(string(input, "app"))
         try feedback.begin(app: app.localizedName ?? "App", operation: "observing", session: sessionID, pid: app.processIdentifier)
@@ -541,12 +555,14 @@ final class Worker {
             if ordered.count == rows.count { rows = ordered }
         }
         let observedWindows = windowInfo(app.processIdentifier)
-        looked(app.processIdentifier)
         captures.onUserStop = { [weak self] in self?.feedback.captureStoppedByUser() }
         if captureIndicator, CGPreflightScreenCaptureAccess(), CapturePrivacy.exclusion(.of(app)) == nil, let windowId = observedWindows.first?["windowId"] as? Int { try? captures.ensure(windowId) }
         dropObservations(of: app.processIdentifier, except: id, .replaced(source: "a later macos_observe or capture"))
         let intervention = interventions.finish(inputRead, owner: sessionID, acknowledge: input["acknowledgeIntervention"] as? Bool ?? true)
         snapshots[id] = Snapshot(id: id, pid: app.processIdentifier, bundle: app.bundleIdentifier ?? "", created: Date(), targets: targets, windows: appWindows.compactMap(frame), interventionToken: inputRead.token)
+        snapshots[id]?.implicit = implicit
+        // An implicit read is no look: the model never sees it (review of 354cadd).
+        if !implicit { looked(app.processIdentifier, id: id) }
         let currentElements = Set(targets.keys)
         stableIDs[app.processIdentifier] = stableIDs[app.processIdentifier]?.filter { currentElements.contains($0.1) }
         var result: [String: Any] = ["observationId": id, "observedAt": ISO8601DateFormatter().string(from: Date()), "app": appJSON(app), "elements": rows, "windows": observedWindows, "truncated": truncated, "expiresInSeconds": Int(maxAge), "intervention": intervention]
@@ -1258,6 +1274,16 @@ final class Worker {
         defer { actionLockHeld = false; actionLockFD = -1 }
         return try body()
     }
+    /// The process of the frontmost ordinary window under a screen point, or nil.
+    static func windowOwner(at point: CGPoint) -> pid_t? {
+        let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        for row in rows where (row[kCGWindowLayer as String] as? Int) == 0 {
+            guard let bounds = (row[kCGWindowBounds as String] as? [String: Any]).flatMap({ CGRect(dictionaryRepresentation: $0 as CFDictionary) }),
+                  bounds.contains(point), let pid = row[kCGWindowOwnerPID as String] as? Int else { continue }
+            return pid_t(pid)
+        }
+        return nil
+    }
     /// Where a click whose AXPress the element refused may go instead (review of 354cadd): the
     /// centre of a non-empty frame, on a display and inside the element's window, of an element
     /// that is not disabled, where a hit test finds that element or one of its descendants (not
@@ -1582,6 +1608,8 @@ final class Worker {
             case "drag":
                 let path = try dragPath(input, state)
                 let from = path[0], to = path[path.count - 1]
+                // A drop on another app's window changes that app where no look of it shows.
+                if let owner = Worker.windowOwner(at: to), owner != state.pid { markUnseenChange(owner, "something was dropped on it from another app") }
                 var hit: AXUIElement?
                 _ = AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(state.pid), Float(from.x), Float(from.y), &hit)
                 // The hit test can return the slider's knob (AXValueIndicator); look a few parents up.
@@ -1848,6 +1876,7 @@ final class Worker {
             try feedback.begin(app: app.localizedName ?? identity, operation: "starting", session: sessionID, pid: app.processIdentifier)
             defer { feedback.finish() }
             starts[app.processIdentifier] = (Date(), actionGeneration, wasRunning, wasRunning ? windowsBefore : [])
+            if !documents.isEmpty { markUnseenChange(app.processIdentifier, "documents were opened in it") }
             var started: [String: Any] = ["status": "dispatched", "app": appJSON(app)]
             if !documents.isEmpty { started["opened"] = documents.map { $0.isFileURL ? $0.path : $0.absoluteString } }
             // The Agent Desk manages the windows it adopts; otherwise Placement.swift moves new
