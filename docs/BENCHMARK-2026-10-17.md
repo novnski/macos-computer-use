@@ -702,13 +702,20 @@ the 22 hung-worker tasks, 5 of 5 canaries). Episodes: `macarena-run-2026-10-19T0
     disabled is turned on again and reported as a gap in watching the user's input
     (native-actions, "an app that quits during a click is reported as terminated").
 100. **System Settings ▸ Users & Groups still hangs Accessibility reads** (product, efddc032, the
-     round 4 hang): every read times out at 60 s; screenshots work. Sent to the fixer. Open: the
-     test VM (macOS 27) does not reproduce it (a plain observe takes 0.4 s, a paired one 4.7 s).
-     In smoke-2 every observe after `macos_activate_app` hangs while screenshots answer and their
-     redaction scan reads 160 elements in 62 ms, so one call in observe never returns, and the
-     watchdog restarts the worker at its deadline + 10 s. The clicks on screenshot IDs that failed
-     there waited for that observe (`action_busy`) or ran one themselves (`includeScreenshot`).
-     Next: stack samples from the MacArena lab.
+     round 4 hang): every read times out at 60 s; screenshots work. Not reproduced in the test VM
+     (macOS 27). A probe in the OSWorld lab (macOS 15.6.1) did: a plain observe saw an empty tree,
+     and the paired one hung. The worker's main thread sat idle while its connection thread waited
+     for the request forever, with AppKit's marker for an exception it swallowed on the main thread
+     at the paired read's start: a request that raised an Objective-C exception never replied, and
+     its cleanups never ran, so the action lock stayed held. The guest's log names it: "Invalid
+     number value (infinite) in JSON write" while the paired read wrote its fingerprint, from an
+     element whose frame was infinite (the native fixture's "NaN Pane" timed out at 60 s the same
+     way). Fixed (batch C): non-finite frames are
+     dropped, every reply is written NaN-safe, and each request runs inside an Objective-C `@try`
+     that answers `native_exception` and releases the lock, read budget and activity
+     (worker-health, "an element with a frame that is not finite hangs neither an observe nor a paired read", "a
+     request that raises an Objective-C exception is answered and releases the lock and the read
+     budget").
 101. **AXPress unsupported fails the click** (product, 878dd2c5, -25205). Fixed (1a437b9): a click
      whose element refuses AXPress (-25200, -25205) is sent as a pointer click at the element
      (native-actions, "a click on an element that refuses AXPress lands with the pointer").
@@ -717,11 +724,34 @@ the 22 hung-worker tasks, 5 of 5 canaries). Episodes: `macarena-run-2026-10-19T0
      invoke or `macos_press_key` names its app instead, so with app rules on (off by default and in
      the labs) a blocked app's menu command could run. The app it names is now the target, checked
      before any of its menus are read (066dbe2; consent suite, blocklist step).
-103. **A plain key was refused right after a look** (product, found with item 98): an
-     observation-free `macos_press_key` that is no menu shortcut needed an observationId even when
-     the agent had just taken a screenshot of the app. It now runs on the session's latest look at
-     the app taken after the app's last action, and reports it as `usedObservation` (805d5e2;
-     ax-actions, "a plain key with only the app runs on the screenshot just taken").
+103. **A plain key was refused right after a look** (product, found with item 98; smoke-3 refused 5
+     of the first 18 OSWorld tasks: 0a2e43bf Return, fbb548ca Escape, 4127319a Terminal ctrl+c
+     after a screenshot, 0810415c LibreOffice ctrl+2 after a menu command, c867c42d Thunderbird
+     cmd+shift+b after only an activation). An observation-free `macos_press_key` that is no menu
+     shortcut needed an observationId even when the agent had just looked at the app. It runs on
+     the session's latest look taken after the app's last action (805d5e2, `usedObservation`);
+     after any earlier look (a screenshot, an observe, an action's implicit or paired observation),
+     with no unconfirmed action since, it runs on a fresh implicit observation (batch C). Only a
+     session that never looked at the app is refused; the look gate after an unconfirmed action
+     stays (8472fece, cmd+h hid LibreOffice). ax-actions, "a plain key with only the app runs on the
+     screenshot just taken", "a plain key after an earlier look and a confirmed action runs on a
+     fresh implicit observation", "a plain key in a session that never looked at the app is refused
+     before sending". c867c42d: the matcher read every menu within its budget and found no ⇧⌘B; that
+     Thunderbird's Tools menu has no Address Book item and its Spaces toolbar binds Address Book to
+     ⌃2, so ⇧⌘B is most likely not a menu shortcut there (AppKit's upper-case key equivalents
+     match, "Upper Key Command"). Unconfirmed: no menu dump of that Thunderbird.
+104. **A menu lookup that found nothing armed the look gate** (product, smoke-3 982d12a5 VS Code
+     twice, a10b69e1 Thunderbird): `menu_item_not_found`, then the corrected path was refused
+     `observation_required`. A lookup that presses nothing (no such item, ambiguous, protected,
+     disabled, a submenu, an unreadable menu bar) is now a refusal that sends nothing and leaves the
+     gate as it was (batch C; ax-actions, "a wrong menu path leaves the look gate as it was").
+105. **VS Code's menu items with chords did not match their titles** (product, smoke-3 982d12a5):
+     Electron writes a chord an NSMenu key equivalent cannot hold into the title ("Color Theme [⌘K
+     ⌘T]"), so the path "Color Theme" was `menu_item_not_found`, and the plain key "cmd+k cmd+t"
+     matched no shortcut. A path now names the item without the bracketed chord, and the chord is
+     that item's shortcut for an observation-free key (batch C; ax-actions, "a menu path names an
+     item without the chord its title carries", "a chord in a menu title runs as that item's
+     shortcut without an observation").
 
 ### Runs discarded
 

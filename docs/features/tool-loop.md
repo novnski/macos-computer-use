@@ -648,10 +648,16 @@ placeholder that is no ID counts as none). What the observation guarded, and how
    through Accessibility, never as key events: a focused field or
    web page takes key equivalents before the menu (cmd+backspace in Finder's rename field;
    review of f6158fc), so `durationMs` and foreground delivery do not apply. The result names
-   the command (`shortcut.pressedAs`). Any other key runs on the session's own fresh look at the
-   app since its last action (a screenshot's captureId, an observation, the last action's next
-   observation; `usedObservation` names it), as if it carried that ID (BENCHMARK item 103); with
-   none it is refused before sending (`observation_required`) and the refusal says to look first.
+   the command (`shortcut.pressedAs`). A chord of more than one keystroke ("cmd+k cmd+t") fits no
+   key equivalent, so Electron writes it into the item's title in brackets ("Color Theme [⌘K ⌘T]"
+   in VS Code): that chord counts as the item's shortcut, and a menu path names the item without
+   it (BENCHMARK item 105). Any other key needs a look at the app (BENCHMARK item 103): the
+   session's own look since the app's last action (a screenshot's captureId, an observation, an
+   action's next observation; `usedObservation` names it) is used as if the key carried that ID;
+   after an earlier look (also an observation-free command's implicit one), with no unconfirmed
+   action since (item 3), the key runs on a fresh implicit observation (item 4 still refuses it
+   after outside input). Only in a session that has not looked at the app yet is it refused
+   before sending (`observation_required`), and the refusal says to look first.
 3. **A replay after an uncertain result.** Every action uses up its observation, so the agent
    must look again after a result it cannot trust; without one, nothing would stop a second
    "Delete" after a first one failed. An observation-free call is refused on an app whose last
@@ -663,7 +669,9 @@ placeholder that is no ID counts as none). What the observation guarded, and how
    has its own worker state, so another session's observation does not count. An action whose
    effect was read from the app after it (`effect.kind` changed) has a known outcome and leaves
    no gate, and the refusal names the gate's cause instead of calling a click that worked a
-   failure (smoke-2 258922d0).
+   failure (smoke-2 258922d0). Looking for a menu item sends the app nothing: a path that names no
+   item, an ambiguous, protected, disabled or submenu item, or an unreadable menu bar is refused
+   before anything is pressed and leaves the gate as it was (BENCHMARK item 104).
 4. **External input in between.** The implicit observation never acknowledges the user's own
    input, so a pending intervention still refuses with `user_intervention_requires_observation`.
    It reads Accessibility only: no window capture stream and no recording indicator.

@@ -100,6 +100,30 @@ request that never returned.
     final capture reported the monitor unavailable with the app running). The tap switches
     itself back on only when that callback runs; a check before that turns it on, counts the gap
     as possible outside input (a fresh read clears it) and says the monitor was briefly off.
+17. **A request that raised an Objective-C exception** (BENCHMARK item 100, the System Settings ▸
+    Users & Groups hang on macOS 15.6.1). Samples from the OSWorld lab showed the worker's main
+    thread idle in its run loop, the connection thread waiting forever for its request, and
+    AppKit's marker thread for an exception it swallowed on the main thread
+    (`SOME_OTHER_THREAD_SWALLOWED_AT_LEAST_ONE_EXCEPTION`) at the paired read's start. AppKit
+    catches an exception raised inside a run loop callout and carries on, so the request never
+    replied and none of its Swift cleanups ran: the action lock stayed held (`action_busy` for
+    every later action), its read budget's scope stayed open, and every later request on that
+    connection waited. The guest's log named it: `NSInvalidArgumentException`, "Invalid number
+    value (infinite) in JSON write", raised by JSONSerialization (which `try?` does not catch)
+    while the paired read wrote its fingerprint, from an element whose frame was infinite. An
+    observe of the native fixture's "NaN Pane" (an infinite size and a NaN origin) timed out at
+    60 s the same way before this change. Now:
+    - A frame with a non-finite value is no frame (the element is listed without `bounds`), and
+      every reply and every comparison is written by a JSON writer that turns such numbers into
+      null.
+    - Each request runs inside an Objective-C `@try` (`native/ObjCExceptions.h`). One that raises
+      is answered `native_exception` with the exception's name and reason (also on the worker's
+      stderr with its call stack), and the worker puts back what the skipped cleanups would have:
+      the read budget's scope, the action lock, the activity indicator and the request's
+      bookkeeping. Keys or buttons an input step held when it raised are not released; no input
+      step is known to raise.
+    - A read budget's scope whose deadline passed more than 30 s ago counts as left behind and
+      is replaced, as a backstop.
 
 ## Interfaces
 
@@ -118,6 +142,10 @@ request that never returned.
 - `MACOS_COMPUTER_USE_NATIVE_TIMEOUT_MS`: replaces every native request's transport timeout.
 - `e2e_stall {ms}`: test workers only (`--e2e-test-grants` on a private transport); holds the action
   lock and blocks the main thread, as a stuck request does.
+- `native_exception` (`details.exception`, `details.reason`, `details.method`): a request whose
+  handler raised an Objective-C exception (item 17). What it did before is unknown.
+- `e2e_raise`: test workers only, as `e2e_stall`; raises an Objective-C exception while it holds a
+  read budget, the action lock and an activity frame.
 
 ## Verification
 
@@ -138,7 +166,11 @@ private daemons:
 - a stopped daemon is ended after a client's timeout and the next request starts a new one; a
   daemon that times out a request but answers `ping` is kept;
 - a request blocking the main thread with the lock past its deadline makes the worker exit about
-  10 s after the deadline, and the next action runs on a new worker.
+  10 s after the deadline, and the next action runs on a new worker;
+- an element whose Accessibility frame is not finite is listed without bounds, and neither a plain
+  nor a paired observe of its window hangs (before the fix the plain observe timed out at 60 s);
+- a request that raises an Objective-C exception is answered `native_exception` within seconds by
+  the same worker, whose next observe reads the whole tree and whose next click takes the lock.
 
 Before the fix (probe on main 1a08713 in the test VM): a plain observe of the stopped fixture took
 21 s and a paired one 33 s, holding the lock (a click from another client waited 25 s, then got

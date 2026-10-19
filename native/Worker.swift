@@ -1845,7 +1845,7 @@ final class Worker {
         case "e2e_raise" where Consent.testMode:
             // Test-only (e2e/worker-health.ts, private transport): a request that raises an
             // Objective-C exception while it holds a read budget, the action lock and an activity
-            // frame, as a NaN in a paired read's fingerprint did (BENCHMARK item 100).
+            // frame, as an infinite frame in a paired read's fingerprint did (BENCHMARK item 100).
             return try AXReadBudget.run(seconds: 5) { _ in try withActionLock {
                 try feedback.begin(app: "Worker health", operation: "observing", session: sessionID)
                 NSException(name: .invalidArgumentException, reason: "e2e_raise", userInfo: nil).raise()

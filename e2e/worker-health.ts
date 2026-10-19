@@ -486,7 +486,7 @@ try {
   );
   // ---- A reply JSON cannot hold, and an Objective-C exception (item 17; BENCHMARK item 100) ----
   await check(
-    "an element with a NaN frame hangs neither an observe nor a paired read",
+    "an element with a frame that is not finite hangs neither an observe nor a paired read",
     async () => {
       await other?.command("nanwindow");
       assert.ok(await other?.until((state) => Number(state.nanWindow) > 0));

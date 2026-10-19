@@ -231,7 +231,7 @@ extension Worker {
             args["app"] = String(app.processIdentifier)
             args["acknowledgeIntervention"] = false
             func fingerprint(_ state: [String: Any]) throws -> Data {
-                // NaN-safe: JSONSerialization raises on a NaN an app reported (BENCHMARK item 100).
+                // JSONSerialization raised on an infinite element frame here (BENCHMARK item 100).
                 SafeJSON.data(["app": state["app"] ?? [:], "elements": state["elements"] ?? [], "windows": state["windows"] ?? []]) ?? Data()
             }
             /// The fingerprint without the values of volatile elements.

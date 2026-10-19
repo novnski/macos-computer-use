@@ -283,8 +283,8 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
                     }
                 case "closeslow": slowWindow?.close(); slowWindow = nil
                 case "nanwindow":
-                    // A window with an element whose Accessibility frame is NaN, which JSON cannot
-                    // hold (the worker-health suite; BENCHMARK item 100).
+                    // A window with an element whose Accessibility frame is not finite, which JSON
+                    // cannot hold (the worker-health suite; BENCHMARK item 100).
                     if nanWindow == nil {
                         let other = NSWindow(contentRect: NSRect(x: 860, y: 360, width: 360, height: 160), styleMask: [.titled, .closable], backing: .buffered, defer: false)
                         other.isReleasedWhenClosed = false
@@ -341,12 +341,13 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     }
 }
 
-/// Static text whose Accessibility frame is NaN ("nanwindow").
+/// Static text whose Accessibility frame is not finite ("nanwindow"): an infinite size, as an
+/// element of System Settings' Users & Groups pane reported on macOS 15.6.1, and a NaN origin.
 final class NaNFrameView: NSView {
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
     override func accessibilityLabel() -> String? { "NaN Pane" }
-    override func accessibilityFrame() -> NSRect { NSRect(x: CGFloat.nan, y: CGFloat.nan, width: CGFloat.nan, height: CGFloat.nan) }
+    override func accessibilityFrame() -> NSRect { NSRect(x: CGFloat.nan, y: CGFloat.nan, width: CGFloat.infinity, height: CGFloat.infinity) }
 }
 
 /// Static text whose Accessibility value blocks the app ("slowwindow <seconds> <reads>").
