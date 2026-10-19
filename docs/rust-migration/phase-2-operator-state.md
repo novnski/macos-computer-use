@@ -54,3 +54,27 @@ read, capture and mutation dispatch remains `RM-037B`; GPUI controls remain `RM-
 
 `RM-037` is complete. GPUI controls remain `RM-060`; foreground authorization and activation
 rollback now proceed under `RM-038`.
+
+## Background focus-guard checkpoint
+
+- the app-owned engine now tracks sessions and targets around every Rust mutation. A mutation opens
+  a three-second causal window; reads/captures do not. `turn_ended` removes only that session and
+  deletes targets without owners;
+- a dedicated bounded poller reads the actual window-server front process through
+  `_SLPSGetFrontProcess`/`GetProcessPID` (with `NSWorkspace` fallback). `NSWorkspace` alone did not
+  update reliably on the background guard thread in the first VM run;
+- when a target becomes frontmost inside agent causality without recent HID mouse/modifier/scroll or
+  gesture input, the guard restores the previous app through public activation, then AX frontmost
+  fallback, and records method/restored state. Activation after the causal window or with recent
+  deliberate input is preserved and labeled as user-caused;
+- SSD VM `rust-focus-guard`: PASS in 14 s. Pressing the native fixture's `Activate Later` control
+  made it take foreground after the Rust action; the guard restored the prior app and emitted
+  `target_self_activated`. A later command after 3.4 s stayed frontmost and emitted
+  `target_activated_by_user` with `no_agent_action_in_window`. The test restored its original app,
+  turn end removed the target, and app shutdown removed the socket. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T21-56-26-964Z/summary.json`;
+- the exact binary passed all 19 Rust VM suites. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T21-57-52-491Z/summary.json`.
+
+Persistent foreground policy/idle authorization and foreground leases remain `RM-038B` and
+`RM-038C`.

@@ -3,7 +3,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
-use crate::EngineError;
+use crate::{EngineError, FocusGuardStatus};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
@@ -23,6 +23,8 @@ pub struct OperatorStatus {
     pub active_sessions: usize,
     pub target_stopped: bool,
     pub stopped_targets: Vec<StoppedTargetStatus>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub focus_guard: Option<FocusGuardStatus>,
     pub changeable_by: String,
 }
 
@@ -166,6 +168,7 @@ fn snapshot(state: &State, session_id: &str, target_key: Option<&str>) -> Operat
                 .is_some_and(|target| target.sessions.contains(session_id))
         }),
         stopped_targets,
+        focus_guard: None,
         changeable_by:
             "the user in the app; MCP callers can only read status and end their session"
                 .to_string(),

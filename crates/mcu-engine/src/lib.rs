@@ -23,6 +23,8 @@ mod transport;
 pub use transport::{DEFAULT_ENGINE_FRAME_BYTES, EngineSocketClient, EngineSocketHost};
 mod operator;
 pub use operator::{OperatorCommand, OperatorStatus, StoppedTargetStatus};
+mod focus;
+pub use focus::{FocusGuardEvent, FocusGuardStatus, FocusTargetStatus};
 
 const DEFAULT_OBSERVATION_TTL: Duration = Duration::from_secs(60);
 const MAX_ACTIVE_OBSERVATIONS: usize = 64;

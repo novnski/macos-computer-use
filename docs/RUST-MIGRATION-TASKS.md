@@ -22,13 +22,13 @@ SSD-backed Tart test VMs.
 
 ## Current resume point
 
-`RM-038A` is `in_progress`: add an app-owned background guard that records the user's previous
-frontmost app, opens a three-second causal window around Rust mutations, detects a target becoming
-frontmost, preserves deliberate/out-of-window user switches, and performs bounded rollback with
-structured evidence. Foreground authorization and leases remain separate `RM-038B`/`RM-038C`.
+No task is partially implemented. `RM-038A` is complete, all 19 Rust VM suites passed and the test
+VM is stopped. The next task is `RM-038B`: port persistent foreground `never`/`when_idle`/`always`
+policy, HID idle readback and read-only status. Only app-owned control may change the mode; foreground
+operations must fail closed when mode/idle do not authorize them.
 
-Latest completed checkpoint: `RM-037B`, full matrix
-`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T21-36-32-002Z/summary.json`.
+Latest completed checkpoint: `RM-038A`, full matrix
+`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T21-57-52-491Z/summary.json`.
 
 ## Tasks
 
@@ -39,7 +39,6 @@ Latest completed checkpoint: `RM-037B`, full matrix
 | RM-024 | pending | RM-021 | Reach production observation parity: parent links, settable state, adaptive timeout strikes/retries, blockers, compact formatting and stable cross-action element IDs. | Gate: production `macos_observe` contract and token budgets pass on Rust. |
 | RM-025 | pending | RM-023, RM-035 | Replace proof capture with production capture parity: ScreenCaptureKit, first-capture confirmation, protected/privacy exclusions, multi-display scale/rotation and video/session paths. | Gate: capture/privacy, OCR, display and recording E2Es pass on Rust. |
 | RM-038 | pending | RM-038A, RM-038B, RM-038C | Port foreground policy, idle authorization, focus guard, activation rollback and foreground leases. | Gate: focus-guard and lease-video suites preserve the user's app/Space. |
-| RM-038A | in_progress | RM-036, RM-037 | Add app-owned background self-activation guard with causal action windows, user-switch preservation, bounded rollback and event evidence. | Gate: a target self-activation after Rust action is reverted, while an activation outside the causal window remains. |
 | RM-038B | pending | RM-037 | Port persistent foreground `never`/`when_idle`/`always` policy plus HID idle readback without caller-writable escalation. | Gate: foreground requests fail closed or authorize exactly per user mode/idle threshold. |
 | RM-038C | pending | RM-038A, RM-038B | Add foreground leases, checkpoints, previous-app/key-window restore and Space-switch handling. | Gate: lease-video/focus suites restore the user's app and release held input on every exit. |
 | RM-039 | pending | RM-024, RM-036 | Add settled successor reads, stable effects and observation refresh rules without making uncertain actions replayable. | Gate: native-actions effect/settle cases pass with bounded latency. |

@@ -4,6 +4,7 @@ pub struct LocalEngine {
     observations: Arc<Mutex<ObservationStore>>,
     interventions: Arc<intervention::InterventionMonitor>,
     operator: Arc<operator::OperatorState>,
+    focus_guard: Arc<focus::FocusGuard>,
 }
 
 impl LocalEngine {
@@ -17,6 +18,7 @@ impl LocalEngine {
             observations: Arc::new(Mutex::new(ObservationStore::new(ttl))),
             interventions: Arc::new(intervention::InterventionMonitor::new()),
             operator: Arc::new(operator::OperatorState::default()),
+            focus_guard: focus::FocusGuard::new(),
         }
     }
 
@@ -139,6 +141,9 @@ impl LocalEngine {
             observations.get(observation_id)
         }?;
         self.require_operator(control, &stored.app)?;
+        let _focus = self
+            .focus_guard
+            .begin(control.session_id(), &stored.app);
         let result = native::perform_action(&stored, element_id, action, || {
             self.consume_observation(&stored, observation_id, control)
         })?;
@@ -157,6 +162,9 @@ impl LocalEngine {
             observations.get(observation_id)
         }?;
         self.require_operator(control, &stored.app)?;
+        let _focus = self
+            .focus_guard
+            .begin(control.session_id(), &stored.app);
         let result = native::press_key(
             &stored,
             key,
@@ -182,6 +190,9 @@ impl LocalEngine {
             observations.get(observation_id)
         }?;
         self.require_operator(control, &stored.app)?;
+        let _focus = self
+            .focus_guard
+            .begin(control.session_id(), &stored.app);
         let result = native::set_value(&stored, element_id, text, || {
             self.consume_observation(&stored, observation_id, control)
         })?;
@@ -198,6 +209,9 @@ impl LocalEngine {
             observations.get(&options.observation_id)
         }?;
         self.require_operator(control, &stored.app)?;
+        let _focus = self
+            .focus_guard
+            .begin(control.session_id(), &stored.app);
         let result = native::select_text(&stored, options, || {
             self.consume_observation(&stored, &options.observation_id, control)
         })?;
@@ -214,6 +228,9 @@ impl LocalEngine {
             observations.get(&options.observation_id)
         }?;
         self.require_operator(control, &stored.app)?;
+        let _focus = self
+            .focus_guard
+            .begin(control.session_id(), &stored.app);
         let result = native::insert_text(&stored, options, || {
             self.consume_observation(&stored, &options.observation_id, control)
         })?;
@@ -302,12 +319,17 @@ impl EngineService for LocalEngine {
             EngineRequest::OperatorStatus {
                 session_id,
                 target_key,
-            } => Ok(EngineResponse::OperatorStatus(
-                self.operator.status(&session_id, target_key.as_deref()),
-            )),
-            EngineRequest::TurnEnded { session_id } => Ok(EngineResponse::TurnEnded(
-                self.operator.turn_ended(&session_id),
-            )),
+            } => {
+                let mut status = self.operator.status(&session_id, target_key.as_deref());
+                status.focus_guard = Some(self.focus_guard.status(&session_id));
+                Ok(EngineResponse::OperatorStatus(status))
+            }
+            EngineRequest::TurnEnded { session_id } => {
+                self.focus_guard.release_session(&session_id);
+                let mut status = self.operator.turn_ended(&session_id);
+                status.focus_guard = Some(self.focus_guard.status(&session_id));
+                Ok(EngineResponse::TurnEnded(status))
+            }
             }
         };
         match &result {

@@ -66,6 +66,7 @@ const allSuites: Record<string, string> = {
   "rust-engine-deadline": "bun e2e/rust-engine-deadline.ts",
   "rust-engine-read-cancel": "bun e2e/rust-engine-read-cancel.ts",
   "rust-operator-state": "bun e2e/rust-operator-state.ts",
+  "rust-focus-guard": "bun e2e/rust-focus-guard.ts",
   surfaces: "bun run e2e:surfaces",
   transfers: "bun run e2e:transfers",
   browser: "bun run e2e:browser",

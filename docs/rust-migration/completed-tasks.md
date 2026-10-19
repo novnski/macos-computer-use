@@ -55,6 +55,7 @@ All timestamp-only paths above are under
 | RM-037 | complete | RM-015, RM-035, RM-036 | Consent routing, global/per-app operator state and enforcement. | `dbde737`; operator matrix. |
 | RM-037A | complete | RM-015 | Shared task/session identity and app-owned Pause/Stop lifecycle. | `8ce9a14`; `rust-operator-state`. |
 | RM-037B | complete | RM-037A, RM-035 | Operator and protection decisions before reads, captures and mutations. | `dbde737`; `2026-10-19T21-36-32-002Z`. |
+| RM-038A | complete | RM-036, RM-037 | App-owned background self-activation guard with causal windows and user-switch preservation. | `rust-focus-guard`; full matrix `2026-10-19T21-57-52-491Z`. |
 | RM-040A | complete | RM-030, RM-036 | Observed background non-modifier key press. | `d3db197`; `rust-key`. |
 | RM-040B | complete | RM-040B1, RM-040B2 | Modifier chords, held-key cleanup, deadlines, cancellation, disconnect and shutdown release. | `0c38a2e`, `ba45205`, `6ad6815`, `14f4b9d`. |
 | RM-040B1 | complete | RM-040A | Modifier chords and held-key release on intervention/target exit. | `0c38a2e`; key matrices above. |
