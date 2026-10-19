@@ -52,15 +52,55 @@ function chromiumName(): string {
   return chromium;
 }
 
+/**
+ * Official Node distributions are self-contained apart from macOS system libraries. Homebrew's
+ * executable links a large set of `/opt/homebrew/opt/*` dylibs; sharing only its Cellar directory
+ * makes that binary fail in a clean guest before an E2E suite starts. Pick a supported (22–25)
+ * self-contained Node from PATH and fail explicitly when the host has none.
+ */
+function selfContainedNodeRoot(): string {
+  const candidates = [
+    ...new Set<string>(
+      execFileSync("/usr/bin/which", ["-a", "node"], { encoding: "utf8" })
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((path) => realpathSync(path, "utf8")),
+    ),
+  ];
+  for (const executable of candidates) {
+    const version = execFileSync(executable, ["--version"], {
+      encoding: "utf8",
+    }).trim();
+    const major = Number(version.match(/^v(\d+)\./)?.[1]);
+    if (!Number.isInteger(major) || major < 22 || major >= 26) continue;
+    const dependencies = execFileSync("otool", ["-L", executable], {
+      encoding: "utf8",
+    })
+      .split("\n")
+      .slice(1)
+      .map((line) => line.trim().split(" ")[0])
+      .filter(Boolean);
+    if (
+      dependencies.every(
+        (dependency) =>
+          dependency.startsWith("/System/Library/") ||
+          dependency.startsWith("/usr/lib/"),
+      )
+    )
+      return resolve(executable, "../..");
+  }
+  throw new Error(
+    "VM E2E needs a self-contained Node 22–25 on PATH; Homebrew's dynamically linked node cannot be shared alone",
+  );
+}
+
 /** Self-contained host tools shared into the guest. */
 function hostShares(): string[] {
   const bun = dirname(
     realpathSync(execFileSync("which", ["bun"], { encoding: "utf8" }).trim()),
   );
-  const node = resolve(
-    realpathSync(execFileSync("which", ["node"], { encoding: "utf8" }).trim()),
-    "../..",
-  );
+  const node = selfContainedNodeRoot();
   const cache = resolve(homedir(), "Library/Caches/ms-playwright");
   const chromium = chromiumName();
   return [
@@ -173,6 +213,9 @@ function sync() {
       "./build/*.sock",
       "./build/*.sock.lock",
       "./build/gateway",
+      // Rust products are built and copied into dist/ on the host. Cargo's target directory is
+      // large, host-specific build state and must never be duplicated into the constrained guest.
+      "./target",
     ].flatMap((pattern) => ["--exclude", pattern]),
     "-C",
     root,
@@ -183,7 +226,7 @@ function sync() {
       [
         "rm -rf ~/vm-sync && mkdir ~/vm-sync",
         `tar -xf "${shared}/out/${tarball}" -C ~/vm-sync`,
-        `rsync -a --delete --exclude artifacts --exclude research --exclude .claude --exclude 'build/*.sock' --exclude 'build/*.sock.lock' --exclude 'build/gateway' ~/vm-sync/ ${guestRepo}/`,
+        `rsync -a --delete --exclude artifacts --exclude research --exclude .claude --exclude target --exclude 'build/*.sock' --exclude 'build/*.sock.lock' --exclude 'build/gateway' ~/vm-sync/ ${guestRepo}/`,
         "rm -rf ~/vm-sync",
       ].join(" && "),
     );
@@ -237,6 +280,8 @@ const allSuites: Record<string, string> = {
   cancellation: "bun run e2e:cancellation --native",
   "browser-host": "bun run e2e:browser-host",
   gateway: "bun e2e/gateway.ts --native",
+  "gateway-rust": "bun e2e/gateway.ts --native --rust",
+  "rust-foundation": "bun e2e/rust-foundation.ts",
   surfaces: "bun run e2e:surfaces",
   transfers: "bun run e2e:transfers",
   browser: "bun run e2e:browser",

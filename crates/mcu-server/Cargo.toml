@@ -1,0 +1,14 @@
+[package]
+name = "mcu-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+mcu-protocol = { path = "../mcu-protocol" }
+mcu-telemetry = { path = "../mcu-telemetry" }
+rmcp.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true

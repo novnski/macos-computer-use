@@ -9,7 +9,9 @@
   },
   "scripts": {
     "build": "bun scripts/build.ts",
+    "build:rust": "cargo build --workspace --locked",
     "check": "tsc --noEmit && bun scripts/check-chrome-launches.ts && bun scripts/check-test-fixtures.ts && bun scripts/check-tool-budget.ts && bun scripts/check-setup-preview.ts && biome check src scripts e2e extension package.json tsconfig.json biome.json",
+    "check:rust": "cargo fmt --all -- --check && cargo clippy --workspace --all-targets --locked -- -D warnings",
     "format": "biome check --write src scripts e2e extension package.json tsconfig.json biome.json",
     "e2e": "bun e2e/run.ts",
     "start": "node dist/server.js",
@@ -50,7 +52,9 @@
     "e2e:capture-privacy": "bun e2e/capture-privacy.ts",
     "e2e:protocol": "bun e2e/protocol.ts",
     "e2e:structured-actions": "bun e2e/structured-actions.ts",
-    "e2e:marks": "bun e2e/marks.ts"
+    "e2e:marks": "bun e2e/marks.ts",
+    "e2e:gateway-rust": "bun e2e/gateway.ts --rust",
+    "e2e:rust-foundation": "bun e2e/rust-foundation.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/client": "^2.3.1",
