@@ -573,11 +573,16 @@ if (command === "keygen") {
       !(flag("exclude-tools")?.split(",") ?? []).includes(name),
   });
 } else if (command === "lab") {
-  // bun eval/runner.ts lab up|down|sync|status [macarena|osworld ...]
+  // bun eval/runner.ts lab up|down|sync|reset|status [macarena|osworld|osworld2 ...]
   const [action = "status", ...names] = argv
     .slice(1)
     .filter((arg) => !arg.startsWith("--"));
-  const chosen = (names.length ? names : Object.keys(labs)).map((name) => {
+  // Without names, up, sync and reset take the two everyday labs: osworld2 (full rounds only) would
+  // be a third macOS guest, and Apple allows two.
+  const everyday = ["macarena", "osworld"];
+  const fallback =
+    action === "status" || action === "down" ? Object.keys(labs) : everyday;
+  const chosen = (names.length ? names : fallback).map((name) => {
     const lab = labs[name];
     if (!lab)
       throw new Error(`unknown lab ${name}: ${Object.keys(labs).join(", ")}`);

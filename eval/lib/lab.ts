@@ -51,6 +51,16 @@ export const labs: Record<string, Lab> = {
     sshPort: 2202,
     chromiumPort: 29222,
   },
+  // A second OSWorld guest for full rounds: it takes the MacArena lab's slot once MacArena is
+  // done and runs part of the OSWorld port beside the first. `lab reset osworld2` creates it
+  // (tart clone gives the copy its own MAC).
+  osworld2: {
+    name: "osworld2",
+    vm: "mcu-osworld2",
+    golden: "mcu-osworld-golden",
+    sshPort: 2203,
+    chromiumPort: 39222,
+  },
 };
 /** gvproxy's static DHCP lease for each lab VM's own MAC (eval/lab/tart-net.py). */
 const guestIp = "192.168.127.2";
