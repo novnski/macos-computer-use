@@ -17,6 +17,7 @@ accessibility.workspace = true
 accessibility-sys.workspace = true
 core-graphics.workspace = true
 core-foundation.workspace = true
+core-foundation-sys.workspace = true
 libc.workspace = true
 objc2-app-kit.workspace = true
 objc2-foundation.workspace = true

@@ -449,3 +449,23 @@ Protected-target checkpoint:
   `rust-insert-text` pass on rerun. Evidence:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T17-34-24-654Z/summary.json` and
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T17-36-34-361Z/summary.json`.
+
+Explicit app-blocklist checkpoint:
+
+- Rust reads only `InterfaceSettings.blockedApps` from the worker's Core Foundation preferences
+  domain, accepts at most 500 bundle-or-`path:<executable>` keys, caches for one second and exposes no
+  write API. Malformed or absent values retain the existing empty-list default; legacy grant/tier
+  keys remain ignored;
+- an explicit match refuses before AX or capture work with `consent_denied` and engine telemetry code
+  `user_blocked_refused`. The migration-only settings-domain override exists solely for isolated VM
+  evidence; production defaults to `dev.novnski.macos-computer-use.worker`;
+- SSD VM `rust-blocklist`: PASS. A unique domain blocked the live Batch Fixture with no element
+  count; after deleting only that test domain, the same server observed the preference refresh and
+  returned 29 elements without activating the fixture. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T17-48-35-529Z/artifacts/rust-blocklist-1792432195923/`;
+- all eleven current Rust VM suites passed on the exact binary in 74 s total:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T17-48-35-529Z/summary.json`.
+
+Category toggles (`blockPasswordManagers`, `blockFinance`, `blockDeveloperTools`) and browser site
+patterns still use the Swift classifier and extension path; they remain gates before the Rust server
+can replace the production mutation catalog.

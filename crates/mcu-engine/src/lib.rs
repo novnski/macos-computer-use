@@ -428,6 +428,10 @@ pub enum EngineError {
         "worker_ui_protected: the computer-use process cannot target itself; nothing was read or sent"
     )]
     WorkerTarget,
+    #[error(
+        "consent_denied: the target is on the user's explicit Blocked Apps list; nothing was read or sent"
+    )]
+    UserBlocked,
     #[error("Accessibility permission is not allowed; no prompt was shown")]
     AccessibilityNotAllowed,
     #[error("Accessibility read failed: {0}")]
@@ -491,6 +495,7 @@ impl EngineError {
             Self::ApplicationAmbiguous(_) => "application_ambiguous",
             Self::ProtectedTarget(_) => "security_dialog_protected",
             Self::WorkerTarget => "worker_ui_protected",
+            Self::UserBlocked => "consent_denied",
             Self::AccessibilityNotAllowed => "accessibility_not_allowed",
             Self::AccessibilityRead(_) => "accessibility_read_failed",
             Self::ScreenRecordingNotAllowed => "screen_recording_not_allowed",
@@ -856,6 +861,10 @@ impl EngineService for LocalEngine {
                 Outcome::Refused,
                 Some(SafeLabel::from_static("protected_target_refused")),
             ),
+            Err(EngineError::UserBlocked) => span.finish(
+                Outcome::Refused,
+                Some(SafeLabel::from_static("user_blocked_refused")),
+            ),
             Err(
                 EngineError::StaleObservation
                 | EngineError::ElementNotObserved
@@ -891,6 +900,7 @@ mod native {
     use std::collections::HashSet;
     use std::ffi::c_void;
     use std::path::Path;
+    use std::sync::{Mutex, OnceLock};
     use std::time::{Duration, Instant};
 
     use accessibility::{AXAttribute, AXUIElement, AXUIElementAttributes};
@@ -901,12 +911,14 @@ mod native {
         kAXValueTypeCGSize,
     };
     use core_foundation::{
+        array::CFArray,
         base::{CFHash, CFHashCode, CFRange, CFType, TCFType},
         boolean::CFBoolean,
         dictionary::CFDictionary,
         number::CFNumber,
         string::CFString,
     };
+    use core_foundation_sys::preferences::CFPreferencesCopyAppValue;
     use core_graphics::access::ScreenCaptureAccess;
     use core_graphics::{
         geometry::{CGPoint, CGRect, CGSize},
@@ -980,6 +992,38 @@ mod native {
         ("EscrowSecurityAlert", "com.apple.EscrowSecurityAlert"),
         ("NetAuthAgent", "com.apple.NetAuthAgent"),
     ];
+
+    const DEFAULT_SETTINGS_DOMAIN: &str = "dev.novnski.macos-computer-use.worker";
+    const SETTINGS_CACHE_AGE: Duration = Duration::from_secs(1);
+    static BLOCK_POLICY: OnceLock<Mutex<BlockPolicyCache>> = OnceLock::new();
+
+    struct BlockPolicyCache {
+        domain: String,
+        read_at: Instant,
+        blocked_apps: HashSet<String>,
+    }
+
+    impl BlockPolicyCache {
+        fn empty() -> Self {
+            Self {
+                domain: String::new(),
+                read_at: Instant::now()
+                    .checked_sub(SETTINGS_CACHE_AGE)
+                    .unwrap_or_else(Instant::now),
+                blocked_apps: HashSet::new(),
+            }
+        }
+
+        fn contains(&mut self, key: &str) -> bool {
+            let domain = settings_domain();
+            if self.domain != domain || self.read_at.elapsed() >= SETTINGS_CACHE_AGE {
+                self.blocked_apps = read_blocked_apps(&domain);
+                self.domain = domain;
+                self.read_at = Instant::now();
+            }
+            self.blocked_apps.contains(key)
+        }
+    }
 
     pub fn snapshot() -> Result<EngineSnapshot, EngineError> {
         Ok(EngineSnapshot {
@@ -1676,6 +1720,15 @@ mod native {
         if let Some(kind) = protected_kind(app) {
             return Err(EngineError::ProtectedTarget(kind));
         }
+        if target_key(app).is_some_and(|key| {
+            BLOCK_POLICY
+                .get_or_init(|| Mutex::new(BlockPolicyCache::empty()))
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .contains(&key)
+        }) {
+            return Err(EngineError::UserBlocked);
+        }
         Ok(())
     }
 
@@ -1710,6 +1763,14 @@ mod native {
     }
 
     fn executable_name(pid: i32) -> Option<String> {
+        let path = executable_path(pid)?;
+        Path::new(&path)
+            .file_name()
+            .and_then(|value| value.to_str())
+            .map(ToOwned::to_owned)
+    }
+
+    fn executable_path(pid: i32) -> Option<String> {
         let mut buffer = [0_u8; 4_096];
         // SAFETY: `buffer` is valid writable storage and proc_pidpath writes at most its length.
         let written = unsafe {
@@ -1725,11 +1786,77 @@ mod native {
             .iter()
             .position(|byte| *byte == 0)
             .unwrap_or(bytes.len());
-        let path = std::str::from_utf8(bytes.get(..end)?).ok()?;
-        Path::new(path)
-            .file_name()
-            .and_then(|value| value.to_str())
+        std::str::from_utf8(bytes.get(..end)?)
+            .ok()
             .map(ToOwned::to_owned)
+    }
+
+    fn target_key(app: &RunningApplication) -> Option<String> {
+        app.bundle_id
+            .clone()
+            .or_else(|| executable_path(app.pid).map(|path| format!("path:{path}")))
+    }
+
+    fn settings_domain() -> String {
+        std::env::var("MACOS_COMPUTER_USE_MIGRATION_SETTINGS_DOMAIN")
+            .ok()
+            .filter(|value| {
+                !value.is_empty()
+                    && value.len() <= 255
+                    && value.bytes().all(|byte| {
+                        byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_')
+                    })
+            })
+            .unwrap_or_else(|| DEFAULT_SETTINGS_DOMAIN.to_string())
+    }
+
+    fn read_blocked_apps(domain: &str) -> HashSet<String> {
+        let key = CFString::new("InterfaceSettings");
+        let application = CFString::new(domain);
+        // SAFETY: both CFStrings remain alive for the call. The Copy-rule result is null or retained.
+        let raw = unsafe {
+            CFPreferencesCopyAppValue(key.as_concrete_TypeRef(), application.as_concrete_TypeRef())
+        };
+        if raw.is_null() {
+            return HashSet::new();
+        }
+        // SAFETY: CFPreferencesCopyAppValue returns a retained CF property list object.
+        let value = unsafe { CFType::wrap_under_create_rule(raw.cast()) };
+        let Some(settings) = value.downcast::<CFDictionary>() else {
+            return HashSet::new();
+        };
+        // SAFETY: this retains the same dictionary while assigning its property-list key/value
+        // types; CFPreferences dictionaries contain CFString keys and CFType values.
+        let settings: CFDictionary<CFString, CFType> =
+            unsafe { CFDictionary::wrap_under_get_rule(settings.as_concrete_TypeRef()) };
+        let blocked_key = CFString::new("blockedApps");
+        let Some(blocked) = settings
+            .find(&blocked_key)
+            .and_then(|value| value.downcast::<CFArray>())
+        else {
+            return HashSet::new();
+        };
+        // SAFETY: InterfaceSettings.blockedApps is a property-list array of CFType dictionaries.
+        let blocked: CFArray<CFType> =
+            unsafe { CFArray::wrap_under_get_rule(blocked.as_concrete_TypeRef()) };
+        let row_key = CFString::new("key");
+        blocked
+            .iter()
+            .take(500)
+            .filter_map(|value| value.downcast::<CFDictionary>())
+            .map(|row| {
+                // SAFETY: blockedApps entries are property-list dictionaries.
+                unsafe {
+                    CFDictionary::<CFString, CFType>::wrap_under_get_rule(row.as_concrete_TypeRef())
+                }
+            })
+            .filter_map(|row| {
+                row.find(&row_key)
+                    .and_then(|value| value.downcast::<CFString>())
+                    .map(|value| value.to_string())
+            })
+            .filter(|value| !value.is_empty() && value.len() <= 4_096)
+            .collect()
     }
 
     struct Traversal<'a> {

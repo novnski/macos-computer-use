@@ -489,6 +489,7 @@ fn error_outcome(error: &EngineError) -> Outcome {
     match error {
         EngineError::ProtectedTarget(_)
         | EngineError::WorkerTarget
+        | EngineError::UserBlocked
         | EngineError::StaleObservation
         | EngineError::ElementNotObserved
         | EngineError::ElementChanged

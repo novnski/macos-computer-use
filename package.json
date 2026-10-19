@@ -64,7 +64,8 @@
     "e2e:rust-select-text": "bun e2e/rust-select-text.ts",
     "e2e:rust-insert-text": "bun e2e/rust-insert-text.ts",
     "e2e:rust-read-budget": "bun e2e/rust-read-budget.ts",
-    "e2e:rust-protected-target": "bun e2e/rust-protected-target.ts"
+    "e2e:rust-protected-target": "bun e2e/rust-protected-target.ts",
+    "e2e:rust-blocklist": "bun e2e/rust-blocklist.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/client": "^2.3.1",
