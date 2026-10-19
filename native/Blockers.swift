@@ -132,33 +132,38 @@ fileprivate func blockerPartOfFileChooser(_ sheet: AXUIElement, parent: AXUIElem
     let attached = parent.map { parent in choosers.contains { CFEqual($0, parent) } } ?? false
     let inside = blockerFrame(sheet).map { frame in choosers.compactMap(blockerFrame).contains { $0.insetBy(dx: -2, dy: -2).contains(frame) } } ?? false
     guard attached || inside else { return false }
-    return blockerGoToFolder(sheet, pid: pid)
+    return blockerGoToFolder(sheet, pid: pid, attached: attached)
 }
 /// The Go to Folder sheet, by shape: an allow-list, because a wording deny-list let a restart
 /// notice, a password prompt, other languages and image-only prompts through (review of 1eea602).
 /// Exactly one text input and no secure one, and the list of folders; the whole sheet read (a cut
 /// summary fails); every view of another process the open and save panel service's (a remote view
-/// of LocalAuthentication fails, also after one of the panel's). Then either no button of any kind
-/// (untitled and pop-up buttons count), or a default and a cancel button among at most three. In
-/// the real System Settings the chooser is the panel service's, so a sheet with buttons must be
-/// drawn by it: a code entry of Settings' own with OK and Cancel has that shape too (review of
-/// fc721cf). Only the test's stand-in bundles (MACOS_COMPUTER_USE_EXTRA_SETTINGS_BUNDLE_IDS, an
-/// in-process NSOpenPanel) are exempt from that one rule; their code entry has no list of folders.
-/// Permission wording still vetoes it.
-fileprivate func blockerGoToFolder(_ sheet: AXUIElement, pid: pid_t) -> Bool {
+/// of LocalAuthentication fails, also after one of the panel's). Measured on macOS 27 (blockers,
+/// out/2026-10-18T21-41-35-404Z): the field, one folder list, one untitled control and no titled
+/// button, no default or cancel button, and no panel-service view even though the chooser itself
+/// has one. So: either no titled button and at most one untitled control, or an older sheet's Go
+/// and Cancel (a default and a cancel button among at most three) when the panel service draws it,
+/// since a code entry with OK and Cancel has that shape too (review of fc721cf). The restart
+/// notice (no field), the secure entry and the code entry (titled OK and Cancel, no list) all
+/// fail. Permission wording still vetoes it.
+fileprivate func blockerGoToFolder(_ sheet: AXUIElement, pid: pid_t, attached: Bool) -> Bool {
     let title = blockerText(sheet, kAXTitleAttribute)
-    let summary = BlockerSummary(sheet, pid: pid, title: title, deadline: Date().addingTimeInterval(0.5))
-    guard !summary.truncated, !summary.secure, summary.textInputs == 1, summary.contentViews >= 1 else { return false }
+    let summary = BlockerSummary(sheet, pid: pid, title: title, deadline: Date().addingTimeInterval(0.5), scanContent: true)
+    // Inside the folder list too: no secure field, no button and no permission text (review of e0e7257).
+    guard !summary.truncated, !summary.secure, summary.textInputs == 1, summary.contentViews >= 1, summary.contentButtons == 0 else { return false }
     let panelService = { (remote: pid_t) in ProtectedSystemUI.identity(remote).bundleId.hasPrefix("com.apple.appkit.xpc.openAndSavePanelService") }
     guard summary.remotePids.allSatisfy(panelService) else { return false }
-    if summary.buttonCount > 0 {
-        if ProtectedSystemUI.identity(pid).bundleId == ProtectedSystemUI.systemSettings { guard !summary.remotePids.isEmpty else { return false } }
-        guard summary.buttonCount <= 3,
+    if summary.buttons.isEmpty {
+        // macOS 27's sheet is attached to its chooser (its AX parent; measured): not just drawn
+        // inside the chooser's frame (review of e0e7257).
+        guard attached, summary.buttonCount <= 1 else { return false }
+    } else {
+        guard !summary.remotePids.isEmpty, summary.buttonCount <= 3,
               let defaultButton = blockerElement(blockerRead(sheet, kAXDefaultButtonAttribute)),
               let cancelButton = blockerElement(blockerRead(sheet, kAXCancelButtonAttribute)),
               !CFEqual(defaultButton, cancelButton) else { return false }
     }
-    return !ProtectedSystemUI.permissionWording(([title] + summary.texts + summary.buttons.map(\.title)).joined(separator: "\n"))
+    return !ProtectedSystemUI.permissionWording(([title] + summary.texts + summary.buttons.map(\.title) + summary.contentTexts).joined(separator: "\n"))
 }
 fileprivate func blockerFrame(_ element: AXUIElement) -> CGRect? {
     guard let position = blockerRead(element, kAXPositionAttribute), let size = blockerRead(element, kAXSizeAttribute),
@@ -186,10 +191,17 @@ struct BlockerSummary {
     var remotePids = Set<pid_t>()
     /// Every button, titled or not, pop-up and menu buttons included (window controls excepted).
     var buttonCount = 0
+    /// With `scanContent`: buttons and static text found inside content views. That text is user
+    /// data (file names), read only for the permission-wording veto and never reported.
+    var contentButtons = 0
+    var contentTexts: [String] = []
     var truncated = false
 
     init() {}
-    init(_ root: AXUIElement, pid: pid_t, title: String, deadline: Date) {
+    /// `scanContent` also walks content views (lists, tables, scroll and web areas), within the same
+    /// budget, for the signals that make a sheet fail closed: a secure field, any button, permission
+    /// text and another process's view (the file chooser's allow-list; review of e0e7257).
+    init(_ root: AXUIElement, pid: pid_t, title: String, deadline: Date, scanContent: Bool = false) {
         let content: Set<String> = [kAXScrollAreaRole, kAXOutlineRole, kAXTableRole, kAXBrowserRole, kAXListRole, kAXRowRole,
             kAXCellRole, kAXColumnRole, "AXWebArea", "AXCollection", kAXMenuRole, kAXMenuBarRole]
         let inputs: Set<String> = [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole]
@@ -209,7 +221,11 @@ struct BlockerSummary {
             let subrole = blockerText(element, kAXSubroleAttribute)
             if subrole == kAXSecureTextFieldSubrole { secure = true; textInputs += 1; return }
             if inputs.contains(role) { textInputs += 1; return }
-            if content.contains(role) { contentViews += 1; return }
+            if content.contains(role) {
+                contentViews += 1
+                if scanContent { for child in blockerRead(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] { scan(child, depth + 1) } }
+                return
+            }
             if depth > 0, role == kAXSheetRole { return } // reported as its own blocker
             if role == kAXStaticTextRole {
                 let text = blockerText(element, kAXValueAttribute).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -224,6 +240,22 @@ struct BlockerSummary {
             }
             if [kAXPopUpButtonRole, kAXMenuButtonRole].contains(role) { buttonCount += 1; return }
             for child in blockerRead(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] { visit(child, depth + 1) }
+        }
+        func scan(_ element: AXUIElement, _ depth: Int) {
+            budget -= 1
+            guard budget > 0, depth <= 14, Date() < stop else { truncated = true; return }
+            var elementPid: pid_t = 0
+            if AXUIElementGetPid(element, &elementPid) == .success, elementPid != pid { remotePids.insert(elementPid) }
+            let role = blockerText(element, kAXRoleAttribute)
+            if blockerText(element, kAXSubroleAttribute) == kAXSecureTextFieldSubrole { secure = true; return }
+            if [kAXButtonRole, kAXPopUpButtonRole, kAXMenuButtonRole].contains(role) { contentButtons += 1; return }
+            if inputs.contains(role) { return }
+            if role == kAXStaticTextRole {
+                let text = blockerText(element, kAXValueAttribute).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty, contentTexts.count < 40 { contentTexts.append(String(text.prefix(300))) }
+                return
+            }
+            for child in blockerRead(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] { scan(child, depth + 1) }
         }
         visit(root, 0)
     }

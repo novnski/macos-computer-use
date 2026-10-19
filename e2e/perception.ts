@@ -1291,6 +1291,62 @@ try {
     { statusData, manyData, nothingData, noCriteria },
   );
 
+  // A spreadsheet-sized container is read to 150 children first, so the rest of the window fits
+  // in the limit (OSWorld 1334ca3e: Calc's cells hid its status bar); rows stay in tree order.
+  await command("gridwindow");
+  const gridWindow = (
+    (await until(
+      fixtureState,
+      (value) => Number((value as { gridWindow?: number }).gridWindow) > 0,
+      "grid window",
+    )) as unknown as { gridWindow: number }
+  ).gridWindow;
+  try {
+    const grid = await ok(after, "macos_observe", {
+      app,
+      windowId: gridWindow,
+    });
+    const data = grid.structured?.data as unknown as {
+      truncated: boolean;
+      elements: {
+        elementId: string;
+        role: string;
+        title?: string;
+        parent?: string;
+      }[];
+    };
+    const elements = data.elements;
+    const table = elements.find((item) => item.role === "AXTable");
+    const cells = elements.filter((item) => item.parent === table?.elementId);
+    const afterGrid = elements.findIndex(
+      (item) => item.role === "AXButton" && item.title === "After Grid",
+    );
+    const lastCell = Math.max(...cells.map((cell) => elements.indexOf(cell)));
+    const lines = textOf(grid).split("\n");
+    const buttonLine =
+      lines.find((line) => line.includes('"After Grid"')) ?? "";
+    const tableLine = lines.find((line) => line.includes("AXTable")) ?? "";
+    const indent = (line: string) => line.length - line.trimStart().length;
+    check(
+      "a 600-cell grid leaves room for the controls after it, in tree order",
+      afterGrid > lastCell &&
+        cells.length >= 150 &&
+        data.truncated === true &&
+        buttonLine !== "" &&
+        indent(buttonLine) === indent(tableLine),
+      {
+        cells: cells.length,
+        afterGrid,
+        lastCell,
+        truncated: data.truncated,
+        buttonLine,
+        tableLine,
+      },
+    );
+  } finally {
+    await command("closegrid");
+  }
+
   // A large window: the default stays within the limits while the source exceeds them.
   await command("resize 1280 800");
   await Bun.sleep(800);

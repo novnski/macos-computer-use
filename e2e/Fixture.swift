@@ -68,6 +68,27 @@ final class PasteFixtureView: NSTextView {
     }
 }
 
+/// A spreadsheet-like grid: one view whose Accessibility children are its cells, each a text field
+/// titled with its address, as LibreOffice Calc lists the visible cells of a sheet.
+final class GridView: NSView {
+    var cells: [NSAccessibilityElement] = []
+    func fill(columns: Int, rows: Int) {
+        let width = bounds.width / CGFloat(columns), height = bounds.height / CGFloat(rows)
+        cells = (0..<rows).flatMap { row in (0..<columns).map { column -> NSAccessibilityElement in
+            let letters = column < 26 ? String(UnicodeScalar(65 + column)!) : "A" + String(UnicodeScalar(65 + column - 26)!)
+            let cell = NSAccessibilityElement.element(withRole: .textField, frame: .zero, label: nil, parent: self) as! NSAccessibilityElement
+            cell.setAccessibilityTitle("\(letters)\(row + 1)")
+            cell.setAccessibilityFrameInParentSpace(NSRect(x: CGFloat(column) * width, y: bounds.height - CGFloat(row + 1) * height, width: width, height: height))
+            return cell
+        } }
+    }
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .table }
+    override func accessibilityLabel() -> String? { "Sheet Grid" }
+    override func accessibilityChildren() -> [Any]? { cells }
+    override func draw(_ dirtyRect: NSRect) { NSColor.white.setFill(); bounds.fill() }
+}
+
 final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     var window: NSWindow!
     let status = NSTextField(labelWithString: "Clicks: 0")
@@ -81,6 +102,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     var animation: Timer?
     var animationFrame = 0
     var secondaryWindow: NSWindow?
+    var gridWindow: NSWindow?
     var sheet: NSWindow?
     var sheetFill: Timer?
     var sheetList: CountedStack?
@@ -226,6 +248,20 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
                         other.contentView?.addSubview(label); secondaryWindow = other; other.orderFront(nil)
                     }
                 case "closesecond": secondaryWindow?.close(); secondaryWindow = nil
+                case "gridwindow":
+                    // 600 cells, then a button after the grid (as Calc's status bar follows its sheet).
+                    if gridWindow == nil {
+                        let other = NSWindow(contentRect: NSRect(x: 860, y: 120, width: 520, height: 420), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+                        other.isReleasedWhenClosed = false
+                        other.title = "Grid Window"
+                        let grid = GridView(frame: NSRect(x: 10, y: 60, width: 500, height: 350))
+                        grid.fill(columns: 20, rows: 30)
+                        let after = NSButton(title: "After Grid", target: nil, action: nil)
+                        after.frame = NSRect(x: 10, y: 15, width: 140, height: 30)
+                        other.contentView?.addSubview(grid); other.contentView?.addSubview(after)
+                        gridWindow = other; other.orderFront(nil)
+                    }
+                case "closegrid": gridWindow?.close(); gridWindow = nil
                 case "sheet":
                     // A sheet that keeps filling in until "stopfill", as an open panel populates
                     // (round 3, Notes' Attach File…, 3a7c8361; docs/features/tool-loop.md, 12e). Its
@@ -261,7 +297,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
         rich.textStorage?.enumerateAttribute(.font, in: NSRange(location: 0, length: rich.textStorage?.length ?? 0)) { value, _, _ in
             if let font = value as? NSFont, font.fontDescriptor.symbolicTraits.contains(.bold) { bold = true }
         }
-        let state: [String: Any] = ["pid": Int(getpid()), "clicks": clicks, "text": field.stringValue, "slider": slider.doubleValue, "stepper": stepper.doubleValue, "scrollY": scroll.contentView.bounds.origin.y, "scrollX": scroll.contentView.bounds.origin.x, "documentHeight":scroll.documentView?.frame.height ?? 0, "documentWidth": scroll.documentView?.frame.width ?? 0,"frontmost": NSApp.isActive, "events": receivedEvents, "attemptedBeeps": fixtureBeepCount() + unhandledKeyDowns, "secureLength": secure.stringValue.count, "richText": rich.string, "richHasBold": bold, "animating": animation != nil, "animationFrame": animationFrame, "secondaryWindow": secondaryWindow != nil, "opened": opened, "sheet": sheet != nil, "sheetFilling": sheetFill != nil, "sheetReads": sheetList?.reads ?? 0]
+        let state: [String: Any] = ["pid": Int(getpid()), "clicks": clicks, "text": field.stringValue, "slider": slider.doubleValue, "stepper": stepper.doubleValue, "scrollY": scroll.contentView.bounds.origin.y, "scrollX": scroll.contentView.bounds.origin.x, "documentHeight":scroll.documentView?.frame.height ?? 0, "documentWidth": scroll.documentView?.frame.width ?? 0,"frontmost": NSApp.isActive, "events": receivedEvents, "attemptedBeeps": fixtureBeepCount() + unhandledKeyDowns, "secureLength": secure.stringValue.count, "richText": rich.string, "richHasBold": bold, "animating": animation != nil, "animationFrame": animationFrame, "secondaryWindow": secondaryWindow != nil, "gridWindow": gridWindow?.windowNumber ?? 0, "opened": opened, "sheet": sheet != nil, "sheetFilling": sheetFill != nil, "sheetReads": sheetList?.reads ?? 0]
         var recordedState = state
         recordedState["pasteMode"] = rich.pasteMode; recordedState["pasteCalls"] = rich.pasteCalls
         if let bytes = try? JSONSerialization.data(withJSONObject: recordedState, options: [.sortedKeys]), let text = String(data: bytes, encoding: .utf8), text != previous {

@@ -587,6 +587,16 @@ extension Worker {
                         order = self.topologyRows(.optionOnScreenOnly).filter { ($0[kCGWindowOwnerPID as String] as? Int) == Int(pid) }.compactMap { $0[kCGWindowNumber as String] as? Int }
                         return order.first == window.windowId
                     }
+                    // GTK applies the raise on its own loop, up to about 2 s later, and takes clicks in
+                    // its topmost window until then (GIMP's Preferences under its main window, OSWorld
+                    // fbb548ca): wait until it reports the window focused.
+                    if GtkApps.uses(NSRunningApplication(processIdentifier: pid)) {
+                        let root = AXUIElementCreateApplication(pid)
+                        result["gtkFocused"] = topologyWait(timeout: 2) {
+                            guard let focused = attribute(root, kAXFocusedWindowAttribute), CFGetTypeID(focused) == AXUIElementGetTypeID() else { return false }
+                            return CFEqual(focused, element)
+                        }
+                    }
                     let main = topologyWait(timeout: 0.5) { attribute(element, kAXMainAttribute) as? Bool == true }
                     result["appWindowOrder"] = order
                     result["frontWithinApp"] = front

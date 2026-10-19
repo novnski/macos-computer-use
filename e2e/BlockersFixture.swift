@@ -46,6 +46,7 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
     var openPanel: NSOpenPanel?
     var savePanel: NSSavePanel?
     var openSheet: NSOpenPanel?
+    var contentSheet: NSWindow?
     var alert: NSAlert?
     var previous = ""
 
@@ -255,6 +256,29 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
                 self.openSheet = nil
                 self.finish("opensheet", response == .OK ? "ok" : "cancel")
             }
+        case "contentsheet":
+            // Attached to the open panel, as its Go to Folder sheet is: one native field, and a
+            // scroll area that holds a secure field and Allow / Deny (review of e0e7257).
+            guard let panel = openSheet else { break }
+            presenting.append("contentsheet")
+            let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 220), styleMask: [.titled], backing: .buffered, defer: false)
+            sheet.contentView?.addSubview(NSTextField(frame: NSRect(x: 20, y: 184, width: 320, height: 24)))
+            let scroll = NSScrollView(frame: NSRect(x: 20, y: 20, width: 320, height: 150))
+            let document = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 140))
+            document.addSubview(NSSecureTextField(frame: NSRect(x: 10, y: 96, width: 280, height: 24)))
+            for (index, title) in ["Deny", "Allow"].enumerated() {
+                let item = NSButton(title: title, target: self, action: #selector(closeContentSheet))
+                item.frame = NSRect(x: 10 + CGFloat(index) * 140, y: 30, width: 130, height: 32)
+                document.addSubview(item)
+            }
+            scroll.documentView = document
+            sheet.contentView?.addSubview(scroll)
+            contentSheet = sheet
+            panel.beginSheet(sheet) { _ in
+                self.contentSheet = nil
+                self.finish("contentsheet", "closed")
+            }
+        case "closecontentsheet": closeContentSheet()
         case "savesheet":
             presenting.append("savesheet")
             let panel = NSSavePanel()
@@ -301,6 +325,7 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
             if let sheet = customSheet { main.endSheet(sheet) }
             if let panel = savePanel { panel.cancel(nil) }
             if let panel = openPanel { panel.cancel(nil) }
+            closeContentSheet()
             if let panel = openSheet { panel.cancel(nil) }
             closePermSheet()
             if let alert = alert {
@@ -317,6 +342,7 @@ final class BlockersFixture: NSObject, NSApplicationDelegate {
         finish("modalflag", response)
     }
     @objc func closeSheet() { if let sheet = customSheet { main.endSheet(sheet) } }
+    @objc func closeContentSheet() { if let sheet = contentSheet { openSheet?.endSheet(sheet) } }
     @objc func closePermSheet() { if let sheet = permSheet { second.endSheet(sheet) } }
     @objc func modalDone() { NSApp.stopModal(withCode: .OK) }
     func record() {
