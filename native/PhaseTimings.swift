@@ -42,12 +42,15 @@ extension Worker {
         let used = prepared["observationId"] as? String
         let operation = prepared["operation"] as? String ?? "action"
         var result: [String: Any]
+        let dispatchStarted = Date()
         do {
             result = try ForegroundLease.run(self, prepared) { input in
                 PhaseTimings.mark("lease")
                 return try self.actWithEffect(input)
             }
+            if let pid = state?.pid { lastActed[pid] = dispatchStarted }
         } catch {
+            if (error as? Failure)?.sentNothing != true, let pid = state?.pid { lastActed[pid] = dispatchStarted }
             if let id = used, let state = state, snapshots[id] == nil {
                 // act() consumed the observation on the way in. A refusal that sent nothing leaves it
                 // valid (docs/features/tool-loop.md, section 12a), unless another observation of the
@@ -74,6 +77,8 @@ extension Worker {
             }
         }
         if input["implicitObservation"] as? Bool == true { result["implicitObservation"] = true }
+        // A plain key without an observationId ran on the session's fresh look (item 103).
+        if let look = input["observedImplicitly"] as? String { result["usedObservation"] = look }
         if let key = input["shortcut"] as? String { result["shortcut"] = ["key": key, "pressedAs": input["path"] ?? []] }
         if let id = used, state != nil, snapshots[id] == nil {
             let next = result["observationId"] as? String
@@ -150,7 +155,16 @@ extension Worker {
             let match = findMenuItem(parts, pid: app.processIdentifier)
             feedback.finish()
             guard let (item, path) = match else {
-                try refuse("observation_required", "Without an observation, only a shortcut of one of \(name)'s menu commands runs; \(key) is none, so it would go to whatever has focus. Nothing was sent. Observe the app and pass its observationId.")
+                // A plain key goes to whatever has focus, so it needs a look: the session's own fresh
+                // one since the app's last action (a screenshot's captureId, an observation, the
+                // last action's next observation) counts as passed (BENCHMARK item 103).
+                if let look = freshLook(app.processIdentifier) {
+                    var output = input
+                    output["observationId"] = look
+                    output["observedImplicitly"] = look
+                    return output
+                }
+                try refuse("observation_required", "Without an observation, only a shortcut of one of \(name)'s menu commands runs; \(key) is none, so it would go to whatever has focus, and \(name) has not been looked at since its last action. Nothing was sent. Take a look (macos_observe, or macos_screenshot of its window), then send the key again or pass that observationId.")
             }
             guard attribute(item, kAXEnabledAttribute) as? Bool != false else {
                 try refuse("observation_required", "\(key) is \(path.joined(separator: " > ")), which \(name) reports disabled. Nothing was sent. A background app validates menus without a key window; observe the app, then pass its observationId (with delivery \"foreground\" if the command needs the app in front).")

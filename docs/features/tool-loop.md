@@ -648,8 +648,10 @@ placeholder that is no ID counts as none). What the observation guarded, and how
    through Accessibility, never as key events: a focused field or
    web page takes key equivalents before the menu (cmd+backspace in Finder's rename field;
    review of f6158fc), so `durationMs` and foreground delivery do not apply. The result names
-   the command (`shortcut.pressedAs`). Any other key is refused before sending
-   (`observation_required`).
+   the command (`shortcut.pressedAs`). Any other key runs on the session's own fresh look at the
+   app since its last action (a screenshot's captureId, an observation, the last action's next
+   observation; `usedObservation` names it), as if it carried that ID (BENCHMARK item 103); with
+   none it is refused before sending (`observation_required`) and the refusal says to look first.
 3. **A replay after an uncertain result.** Every action uses up its observation, so the agent
    must look again after a result it cannot trust; without one, nothing would stop a second
    "Delete" after a first one failed. An observation-free call is refused on an app whose last

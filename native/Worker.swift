@@ -114,6 +114,15 @@ final class Worker {
     /// A shortcut ran (or may have): it can change any app and returns no observation, so every app
     /// waits for its next look after this time (review of e51d009).
     /// In `uptime()` seconds: a wall clock set back would keep looks from lifting it (review of 0d3c222).
+    /// When an action last began dispatching to each app: a look taken after it (an observation, a
+    /// screenshot's captureId, the action's own next observation) is fresh (BENCHMARK item 103).
+    var lastActed: [pid_t: Date] = [:]
+    /// The session's latest look at the app since its last action, still valid.
+    func freshLook(_ pid: pid_t) -> String? {
+        let since = lastActed[pid] ?? .distantPast
+        return snapshots.values.filter { $0.pid == pid && $0.created > since && Date().timeIntervalSince($0.created) < maxAge }
+            .max { $0.created < $1.created }?.id
+    }
     var lookAgainSince: TimeInterval?
     var lastLook: [pid_t: TimeInterval] = [:]
     /// The app was looked at (an observation, a screenshot, an action's next observation).

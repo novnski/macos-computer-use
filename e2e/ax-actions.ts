@@ -903,17 +903,51 @@ try {
   await check(
     "a plain key without an observation is refused before sending",
     async () => {
+      // A screenshot-ID click uses up that look and brings back none: the app has not been
+      // looked at since its last action.
+      await clickFieldByCapture();
       const before = await state();
       const error = await refused(
         "macos_press_key",
         { app: app(), key: "return" },
         "observation_required",
       );
+      assert.match(
+        String(error?.message),
+        /not been looked at since its last action/,
+      );
       await Bun.sleep(300);
       const after = await state();
       assert.equal(after.field, before.field);
       assert.equal(after.invocations.length, before.invocations.length);
       return error;
+    },
+  );
+  // A plain key with only the app runs on the look the session just took (BENCHMARK item 103:
+  // smoke-3 0a2e43bf pressed Return, fbb548ca Escape, right after a screenshot).
+  await check(
+    "a plain key with only the app runs on the screenshot just taken",
+    async () => {
+      await fixtureCommand("field ");
+      const o = await observe();
+      const windowId = (o as unknown as { windows: { windowId: number }[] })
+        .windows[0].windowId;
+      const shot = await call("macos_screenshot", { app: app(), windowId });
+      const text = (
+        (shot.data?.content as { type: string; text?: string }[] | undefined) ??
+        []
+      ).find((item) => item.type === "text")?.text;
+      const captureId = (
+        shot.data?.captureId ? shot.data : JSON.parse(text ?? "{}")
+      ).captureId as string;
+      const data = await ok("macos_press_key", { app: app(), key: "x" });
+      assert.equal(data.usedObservation, captureId, JSON.stringify(data));
+      const after = await until(
+        state,
+        (value) => value.field === "x",
+        "x typed",
+      );
+      return { usedObservation: data.usedObservation, field: after.field };
     },
   );
   // A screenshot's captureId authorizes one action and brings back no next observation.
