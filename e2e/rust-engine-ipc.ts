@@ -5,6 +5,7 @@ import {
   type ChildProcessWithoutNullStreams,
   execFileSync,
   spawn,
+  spawnSync,
 } from "node:child_process";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
@@ -121,12 +122,24 @@ const processEnv = () =>
       (entry): entry is [string, string] => entry[1] !== undefined,
     ),
   );
+const modeFailure = (extra: Record<string, string>) => {
+  const env = processEnv();
+  delete env.MACOS_COMPUTER_USE_MIGRATION_PROBE;
+  delete env.MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER;
+  delete env.MACOS_COMPUTER_USE_ENGINE_SOCKET;
+  return spawnSync(resolve(root, "dist/mcu-server"), [], {
+    cwd: root,
+    env: { ...env, ...extra },
+    encoding: "utf8",
+    timeout: 5_000,
+  });
+};
 const serverTransport = (traceFile: string) =>
   new StdioClientTransport({
     command: resolve(root, "dist/mcu-server"),
     env: {
       ...processEnv(),
-      MACOS_COMPUTER_USE_MIGRATION_PROBE: "1",
+      MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER: "1",
       MACOS_COMPUTER_USE_ENGINE_SOCKET: socketPath,
       MACOS_COMPUTER_USE_TRACE_FILE: traceFile,
       MACOS_COMPUTER_USE_LOG_STDERR: "0",
@@ -187,6 +200,20 @@ let hostExit: number | null = null;
 let directoryMode = 0;
 let socketMode = 0;
 let socketRemoved = false;
+const missingMode = modeFailure({});
+assert.equal(missingMode.status, 78);
+assert.match(missingMode.stderr, /requires explicit connected mode/);
+const missingSocket = modeFailure({
+  MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER: "1",
+});
+assert.equal(missingSocket.status, 78);
+assert.match(missingSocket.stderr, /requires MACOS_COMPUTER_USE_ENGINE_SOCKET/);
+const ambiguousMode = modeFailure({
+  MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER: "1",
+  MACOS_COMPUTER_USE_MIGRATION_PROBE: "1",
+});
+assert.equal(ambiguousMode.status, 78);
+assert.match(ambiguousMode.stderr, /mutually exclusive/);
 try {
   fixture = await launchInBackground(
     fixtureDirectory,
@@ -348,9 +375,9 @@ const mcpTraceIds = new Set(
     .filter((value): value is string => Boolean(value)),
 );
 assert.ok(
-  appEngineSpans.every(
-    (event) => event.traceId && mcpTraceIds.has(event.traceId),
-  ),
+  appEngineSpans
+    .filter((event) => event.fields?.operation !== "engine.snapshot")
+    .every((event) => event.traceId && mcpTraceIds.has(event.traceId)),
   "trace ids cross the server/app boundary",
 );
 await writeFile(
@@ -359,6 +386,11 @@ await writeFile(
     {
       outcome: "passed",
       hostExit,
+      failClosed: {
+        missingMode: missingMode.status,
+        missingSocket: missingSocket.status,
+        ambiguousMode: ambiguousMode.status,
+      },
       directoryMode: directoryMode.toString(8),
       socketMode: socketMode.toString(8),
       socketRemoved,

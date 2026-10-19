@@ -1,10 +1,25 @@
 #[tokio::main]
 async fn main() -> ExitCode {
-    if std::env::var("MACOS_COMPUTER_USE_MIGRATION_PROBE").as_deref() != Ok("1") {
-        eprintln!(
-            "mcu-server is a migration probe, not the production server; set \
-             MACOS_COMPUTER_USE_MIGRATION_PROBE=1 only in the Rust foundation E2E suite"
-        );
+    let migration_probe = std::env::var("MACOS_COMPUTER_USE_MIGRATION_PROBE").as_deref() == Ok("1");
+    let connected =
+        std::env::var("MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER").as_deref() == Ok("1");
+    let mode = match (migration_probe, connected) {
+        (true, false) => "migration_probe",
+        (false, true) => "connected",
+        (false, false) => {
+            eprintln!(
+                "mcu-server requires explicit connected mode and an app-owned engine socket; \
+                 embedded engine is available only with MACOS_COMPUTER_USE_MIGRATION_PROBE=1"
+            );
+            return ExitCode::from(78);
+        }
+        (true, true) => {
+            eprintln!("mcu-server modes are mutually exclusive; choose connected or migration probe");
+            return ExitCode::from(78);
+        }
+    };
+    if connected && std::env::var_os("MACOS_COMPUTER_USE_ENGINE_SOCKET").is_none() {
+        eprintln!("connected mcu-server requires MACOS_COMPUTER_USE_ENGINE_SOCKET");
         return ExitCode::from(78);
     }
 
@@ -17,7 +32,7 @@ async fn main() -> ExitCode {
     };
     telemetry
         .event(Level::Info, "server_start", None)
-        .label("mode", SafeLabel::from_static("migration_probe"))
+        .label("mode", SafeLabel::from_static(mode))
         .emit();
 
     let observation_ttl = std::env::var("MACOS_COMPUTER_USE_MIGRATION_OBSERVATION_TTL_MS")
@@ -47,6 +62,13 @@ async fn main() -> ExitCode {
             None,
         ),
     };
+    if connected
+        && let Err(error) = engine.snapshot(TraceContext::root().with_benchmark_env())
+    {
+        eprintln!("connected mcu-server could not reach app-owned engine: {error}");
+        let _ = telemetry.shutdown(Duration::from_secs(1));
+        return ExitCode::from(78);
+    }
     let lifetime = CancellationToken::new();
     install_stdin_hangup(lifetime.clone());
     let service = match (MigrationServer {

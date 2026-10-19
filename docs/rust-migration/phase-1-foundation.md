@@ -246,3 +246,23 @@ disconnect; `RM-015C3` then removes production embedded fallback.
 
 Cancellation/disconnect propagation is complete for the migration catalog. Production enforcement
 of the app-owned engine remains `RM-015C3`.
+
+## Connected-server enforcement checkpoint:
+
+- `mcu-server` now requires exactly one explicit mode. `migration_probe` may embed `LocalEngine` for
+  isolated VM parity suites. `connected` requires `MACOS_COMPUTER_USE_ENGINE_SOCKET`, constructs
+  only `EngineSocketClient`, and successfully calls the app's snapshot before it begins serving MCP;
+- missing mode, connected mode without a socket, and ambiguous connected-plus-migration mode all
+  exit 78 before MCP startup. A configured but unreachable socket also fails closed during the
+  pre-serve snapshot. Connected server traces contain MCP spans only; engine state and spans stay in
+  the app process;
+- SSD VM `rust-engine-ipc`: PASS in connected mode, including all three fail-closed startup cases
+  and two independent servers sharing one app-owned store. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T21-09-41-580Z/summary.json`;
+- the exact binary passed all 17 Rust VM suites across embedded migration and connected modes.
+  Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T21-11-01-418Z/summary.json`.
+
+`RM-015` is complete: typed transport, headed lifecycle, deadlines, explicit cancellation,
+disconnect cleanup and connected-mode enforcement all have native-fixture evidence. Production tool
+catalog and installer cutover remain separate tasks.

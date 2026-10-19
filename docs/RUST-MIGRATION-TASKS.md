@@ -21,11 +21,10 @@ SSD-backed Tart test VMs.
 
 ## Current resume point
 
-`RM-015C3` is `in_progress`: add a mutually exclusive connected-server mode that requires the
-app-owned engine socket before serving MCP and has no code path to `LocalEngine`. Missing socket,
-missing mode and connected-plus-migration ambiguity must exit immediately. Embedded engine remains
-available only behind the explicit migration-probe test guard. The VM suite covers fail-closed
-startup plus a successful connected observe against one app host.
+No task is partially implemented. `RM-015C3`, parent `RM-015C`, and parent `RM-015` are complete;
+all 17 Rust VM suites passed and the test VM is stopped. The next task is `RM-037A`: add app-owned
+session/task identity plus operator global Pause/Stop and per-app stopped-session state. Multiple
+connected servers must see the same state, while turn end removes only that session's ownership.
 
 `RM-040B2` remains pending on that transport for cancellation/disconnect/shutdown propagation.
 
@@ -52,6 +51,9 @@ full matrix `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T20-20-09-440Z/s
 Latest complete evidence for `RM-015C2B`:
 full matrix `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T20-55-21-841Z/summary.json`;
 final split layout `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T21-02-42-505Z/summary.json`.
+Latest complete evidence for `RM-015C3`:
+connected mode `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T21-09-41-580Z/summary.json`;
+full matrix `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T21-11-01-418Z/summary.json`.
 
 ## Tasks
 
@@ -64,15 +66,15 @@ final split layout `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T21-02-42
 | RM-012 | pending | RM-080, RM-063 | Make the Rust gateway the production installer/CLI default, prove direct-client compatibility, then delete the TypeScript gateway. | Gate: production gateway/distribution E2E with no `gateway.js` child. |
 | RM-013 | complete | RM-010 | Launch a standalone GPUI app without LUNA dependencies; prove OCR-visible UI, permission readback, idle lifecycle and clean exit in the VM. | `07fae25`; `rust-app`. |
 | RM-014 | pending | RM-060, RM-061, RM-063 | Replace the production Swift menu-bar/settings/setup shell with GPUI and the embedded Rust engine. | Gate: signed production identity launches and all interface/setup E2Es pass. |
-| RM-015 | pending | RM-015A, RM-015B, RM-015C | Make the GPUI app the single engine owner and expose typed engine requests over its private Unix socket; let the Rust MCP server connect without duplicating engine state. | Gate: app-hosted and in-memory transport E2Es return identical typed results and preserve one privacy identity. |
+| RM-015 | complete | RM-015A, RM-015B, RM-015C | Make the GPUI app the single engine owner and expose typed engine requests over its private Unix socket; let the Rust MCP server connect without duplicating engine state. | Connected/full matrix `2026-10-19T21-11-01-418Z`. |
 | RM-015A | complete | RM-010, RM-013 | Add typed bounded framing, private app-hosted Unix socket and remote engine client behind the existing `EngineService` contract. | Full matrix `2026-10-19T19-38-47-522Z`; final focused `2026-10-19T19-45-49-346Z`. |
 | RM-015B | complete | RM-015A | Run the engine host throughout the real GPUI app lifecycle and stop/clean it on app quit without blocking the UI executor. | Headed `rust-app`; final lifecycle set `2026-10-19T19-56-48-128Z`. |
-| RM-015C | pending | RM-015C1, RM-015C2, RM-015C3 | Require the app-owned engine for connected production servers and propagate deadlines, cancellation, disconnect and shutdown without replay. | Gate: server/app transport failure and cancellation E2Es pass with no embedded duplicate engine. |
+| RM-015C | complete | RM-015C1, RM-015C2, RM-015C3 | Require the app-owned engine for connected production servers and propagate deadlines, cancellation, disconnect and shutdown without replay. | Connected/full matrix `2026-10-19T21-11-01-418Z`. |
 | RM-015C1 | complete | RM-015B, RM-040B1 | Add request budgets and host-shutdown cancellation controls with pre/post-dispatch outcome separation and bounded cleanup wait. | `rust-engine-deadline`; full matrix `2026-10-19T20-07-42-395Z`. |
 | RM-015C2 | complete | RM-015C2A, RM-015C2B | Extract MCP cancellation tokens and send correlated cancel frames on request cancellation or disconnect. | 17-suite matrix `2026-10-19T20-55-21-841Z`. |
 | RM-015C2A | complete | RM-015C1 | Propagate MCP cancellation for running physical-key calls through a correlated cancel frame and terminal app reply. | `rust-engine-deadline`; full matrix `2026-10-19T20-20-09-440Z`. |
 | RM-015C2B | complete | RM-015C2A | Apply the cancellation helper to every remote tool and server disconnect path, including safe reads and nonphysical mutations. | `rust-engine-read-cancel`; final split layout `2026-10-19T21-02-42-505Z`. |
-| RM-015C3 | in_progress | RM-015C2 | Require app-owned engine transport for production connected servers; retain embedded engine only behind explicit migration probe/test mode. | Gate: production server refuses absent app host and all connected E2Es pass. |
+| RM-015C3 | complete | RM-015C2 | Require app-owned engine transport for production connected servers; retain embedded engine only behind explicit migration probe/test mode. | `rust-engine-ipc`; full matrix `2026-10-19T21-11-01-418Z`. |
 | RM-020 | complete | RM-010 | Implement passive permission, platform, frontmost and running-app discovery with no prompt or activation. | `07fae25`; `rust-foundation`. |
 | RM-021 | complete | RM-020 | Implement bounded multi-window AX traversal, geometry validation and native-fixture observation proof. | `e1cd068`, `8f57d34`, `61e76cb`; `rust-observe`. |
 | RM-022 | complete | RM-021 | Add bounded scalar values, secure-field leaf handling and evidence that secrets never enter artifacts or telemetry. | `bada844`; `rust-values`. |
