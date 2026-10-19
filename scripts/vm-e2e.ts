@@ -284,6 +284,7 @@ const allSuites: Record<string, string> = {
   "rust-app": "bun e2e/rust-app.ts",
   "rust-foundation": "bun e2e/rust-foundation.ts",
   "rust-observe": "bun e2e/rust-observe.ts",
+  "rust-press": "bun e2e/rust-press.ts",
   surfaces: "bun run e2e:surfaces",
   transfers: "bun run e2e:transfers",
   browser: "bun run e2e:browser",

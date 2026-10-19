@@ -254,8 +254,8 @@ Accessibility-tree checkpoint:
   positive static-text geometry:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T15-16-45-293Z/summary.json`.
 
-This is not yet parity with `macos_observe`: stable observation tokens, actions, editable values,
-secure-field handling, blockers, production screenshots, effect reads and compact formatting remain
+This is not yet parity with `macos_observe`: editable values, secure-field handling, blockers,
+production screenshots, effect reads, stable cross-action element IDs and compact formatting remain
 on the Swift/TypeScript path.
 
 Window-capture checkpoint:
@@ -274,3 +274,29 @@ This uses the public Quartz window-capture API as a migration proof, not yet as 
 replacement. ScreenCaptureKit parity, first-capture confirmation handling, protected-window
 redaction, multi-display scale/rotation and privacy exclusions remain deletion gates for the Swift
 capture implementation.
+
+Guarded-mutation checkpoint:
+
+- every Rust observation now carries a random one-use UUID. Active state is bounded to 64 entries,
+  retired IDs to 256, defaults to a monotonic 60-second lifetime and replaces an older observation
+  of the same process;
+- the store retains metadata, not AX object references. `mcu_rust_press` resolves the current app and
+  tree again, then requires the observed PID/bundle/name plus the element's role, identifier, title
+  and frame to still match. It also rechecks enabled state and current AXPress support;
+- no store mutex is held across Accessibility I/O. Validation finishes first, then a short atomic
+  consume immediately precedes dispatch, so concurrent calls cannot both send. A pre-dispatch
+  refusal leaves authority usable; a dispatch or uncertain AX result consumes it and must not be
+  replayed;
+- this first action intentionally returns `requiresObservation: true` instead of manufacturing a
+  successor from stale data. Successor observations, effect reads, intervention detection, consent,
+  other AX actions and physical input remain on the Swift path;
+- SSD VM `rust-press`: PASS in 9 s against the existing Batch Fixture. One AXPress completed in
+  117.8 ms, changed the independently recorded count from 0 to 1, kept the fixture backgrounded,
+  rejected an unknown element without consuming the observation, and refused both replay and expiry
+  without a second event. A same-token two-request race then dispatched exactly one additional press
+  and refused its loser. The structured trace distinguishes the two authorized dispatches from four
+  typed refusals. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T15-54-37-847Z/artifacts/rust-press-1792425285458/`;
+- the catalog/read regression pair also passed: `rust-foundation` in under 1 s and `rust-observe` in
+  9 s, with evidence at
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T15-54-37-847Z/summary.json`.

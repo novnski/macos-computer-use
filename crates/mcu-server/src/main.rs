@@ -1,7 +1,9 @@
 use std::{process::ExitCode, time::Duration};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use mcu_engine::{AppTarget, CaptureOptions, LocalEngine, ObserveOptions};
+use mcu_engine::{
+    AppTarget, CaptureOptions, EngineError, LocalEngine, ObserveOptions, PressOptions,
+};
 use mcu_protocol::{Outcome, TraceContext};
 use mcu_telemetry::{Level, SafeLabel, Telemetry, TelemetryConfig};
 use rmcp::{
@@ -36,6 +38,14 @@ struct RustObserveParams {
 struct RustScreenshotParams {
     /// Exact app name, bundle identifier, decimal pid, or "frontmost".
     app: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct RustPressParams {
+    /// One-use UUID returned by mcu_rust_observe.
+    observation_id: String,
+    /// Element id from the same observation.
+    element_id: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -109,6 +119,55 @@ impl MigrationServer {
                 );
                 CallToolResult::error(vec![ContentBlock::text(format!(
                     "rust_observe_failed: {error}"
+                ))])
+            }
+        }
+    }
+
+    /// Dispatch one guarded AXPress from a fresh Rust observation.
+    #[tool(
+        name = "mcu_rust_press",
+        description = "Press one identified control after revalidating its Rust observation. The observation is consumed immediately before dispatch and can never be replayed. Migration probe only."
+    )]
+    fn rust_press(
+        &self,
+        Parameters(RustPressParams {
+            observation_id,
+            element_id,
+        }): Parameters<RustPressParams>,
+    ) -> CallToolResult {
+        let trace = TraceContext::root().with_benchmark_env();
+        let span = self
+            .telemetry
+            .span(SafeLabel::from_static("mcp.rust_press"), trace.clone());
+        match self.engine.press(
+            PressOptions {
+                observation_id,
+                element_id,
+            },
+            trace.child(),
+        ) {
+            Ok(result) => {
+                span.finish(Outcome::Success, None);
+                CallToolResult::success(vec![ContentBlock::text(
+                    serde_json::to_string(&result).expect("Rust press result is serializable"),
+                )])
+            }
+            Err(error) => {
+                let outcome = match error {
+                    EngineError::StaleObservation
+                    | EngineError::ElementNotObserved
+                    | EngineError::ElementChanged
+                    | EngineError::ElementIdentityUnavailable
+                    | EngineError::ElementDisabled
+                    | EngineError::ActionUnsupported
+                    | EngineError::ActionPreparation(_) => Outcome::Refused,
+                    EngineError::AccessibilityActionOutcomeUnknown(_) => Outcome::Unknown,
+                    _ => Outcome::Error,
+                };
+                span.finish(outcome, Some(SafeLabel::from_static("rust_press_failed")));
+                CallToolResult::error(vec![ContentBlock::text(format!(
+                    "rust_press_failed: {error}"
                 ))])
             }
         }
@@ -195,9 +254,14 @@ async fn main() -> ExitCode {
         .label("mode", SafeLabel::from_static("migration_probe"))
         .emit();
 
+    let observation_ttl = std::env::var("MACOS_COMPUTER_USE_MIGRATION_OBSERVATION_TTL_MS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .map(|value| Duration::from_millis(value.clamp(50, 60_000)))
+        .unwrap_or_else(|| Duration::from_secs(60));
     let service = match (MigrationServer {
         telemetry: telemetry.clone(),
-        engine: LocalEngine::new(telemetry.clone()),
+        engine: LocalEngine::with_observation_ttl(telemetry.clone(), observation_ttl),
     })
     .serve(stdio())
     .await

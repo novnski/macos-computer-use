@@ -10,6 +10,7 @@ mcu-protocol = { path = "../mcu-protocol" }
 mcu-telemetry = { path = "../mcu-telemetry" }
 serde.workspace = true
 thiserror.workspace = true
+uuid.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 accessibility.workspace = true

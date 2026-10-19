@@ -1,13 +1,24 @@
 //! Typed native engine boundary shared by the future GPUI app and external transports.
 //!
-//! Phase 2 intentionally starts with side-effect-free reads. Permission probes never request a
-//! grant and app discovery never activates an application. Mutations remain owned by Swift until
-//! their observation, consent and uncertain-outcome contracts are ported and gated.
+//! Permission probes never request a grant and app discovery never activates an application. The
+//! first migration mutation is a deliberately narrow, observation-gated AXPress; every broader
+//! input, consent and uncertain-outcome contract remains owned by Swift until its own E2E gate.
+
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::{Arc, Mutex, MutexGuard},
+    time::{Duration, Instant},
+};
 
 use mcu_protocol::{Outcome, TraceContext};
 use mcu_telemetry::{SafeLabel, Telemetry};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use uuid::Uuid;
+
+const DEFAULT_OBSERVATION_TTL: Duration = Duration::from_secs(60);
+const MAX_ACTIVE_OBSERVATIONS: usize = 64;
+const MAX_RETIRED_OBSERVATIONS: usize = 256;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "method")]
@@ -17,6 +28,7 @@ pub enum EngineRequest {
     Applications,
     Observe(ObserveOptions),
     Capture(CaptureOptions),
+    Press(PressOptions),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -27,6 +39,7 @@ pub enum EngineResponse {
     Applications(ApplicationSnapshot),
     Observe(Observation),
     Capture(ScreenCapture),
+    Press(PressResult),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -100,6 +113,13 @@ pub struct CaptureOptions {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PressOptions {
+    pub observation_id: String,
+    pub element_id: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ScreenCapture {
     pub app: RunningApplication,
     pub window_id: u32,
@@ -123,6 +143,8 @@ impl ObserveOptions {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Observation {
+    pub observation_id: String,
+    pub expires_in_ms: u64,
     pub app: RunningApplication,
     pub elements: Vec<ObservedElement>,
     pub truncated: bool,
@@ -156,6 +178,120 @@ pub struct ElementFrame {
     pub height: f64,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PressResult {
+    pub app: RunningApplication,
+    pub element_id: String,
+    pub action: String,
+    pub dispatched: bool,
+    pub requires_observation: bool,
+    pub elapsed_ms: f64,
+}
+
+#[derive(Clone)]
+struct StoredObservation {
+    created: Instant,
+    app: RunningApplication,
+    options: ObserveOptions,
+    elements: Vec<ObservedElement>,
+}
+
+struct ObservationStore {
+    ttl: Duration,
+    active: HashMap<String, StoredObservation>,
+    active_order: VecDeque<String>,
+    retired: HashMap<String, Instant>,
+    retired_order: VecDeque<String>,
+}
+
+impl ObservationStore {
+    fn new(ttl: Duration) -> Self {
+        Self {
+            ttl,
+            active: HashMap::new(),
+            active_order: VecDeque::new(),
+            retired: HashMap::new(),
+            retired_order: VecDeque::new(),
+        }
+    }
+
+    fn insert(&mut self, id: String, observation: &Observation, options: ObserveOptions) {
+        self.prune();
+        let pid = observation.app.pid;
+        let replaced = self
+            .active
+            .iter()
+            .filter_map(|(key, value)| (value.app.pid == pid).then_some(key.clone()))
+            .collect::<Vec<_>>();
+        for old in replaced {
+            self.retire(&old);
+        }
+        while self.active.len() >= MAX_ACTIVE_OBSERVATIONS {
+            let Some(oldest) = self.active_order.pop_front() else {
+                break;
+            };
+            self.retire(&oldest);
+        }
+        self.active_order.push_back(id.clone());
+        self.active.insert(
+            id,
+            StoredObservation {
+                created: Instant::now(),
+                app: observation.app.clone(),
+                options,
+                elements: observation.elements.clone(),
+            },
+        );
+    }
+
+    fn get(&mut self, id: &str) -> Result<StoredObservation, EngineError> {
+        self.prune();
+        self.active
+            .get(id)
+            .cloned()
+            .ok_or(EngineError::StaleObservation)
+    }
+
+    fn consume(&mut self, id: &str) -> bool {
+        self.prune();
+        if self.active.contains_key(id) {
+            self.retire(id);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn prune(&mut self) {
+        let now = Instant::now();
+        let expired = self
+            .active
+            .iter()
+            .filter_map(|(id, value)| {
+                (now.saturating_duration_since(value.created) >= self.ttl).then_some(id.clone())
+            })
+            .collect::<Vec<_>>();
+        for id in expired {
+            self.retire(&id);
+        }
+        while self.retired.len() > MAX_RETIRED_OBSERVATIONS {
+            let Some(oldest) = self.retired_order.pop_front() else {
+                break;
+            };
+            self.retired.remove(&oldest);
+        }
+    }
+
+    fn retire(&mut self, id: &str) {
+        if self.active.remove(id).is_some() {
+            self.active_order.retain(|entry| entry != id);
+            self.retired.insert(id.to_string(), Instant::now());
+            self.retired_order.push_back(id.to_string());
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ActivationPolicy {
@@ -183,6 +319,32 @@ pub enum EngineError {
     WindowNotFound,
     #[error("window capture failed: {0}")]
     Capture(String),
+    #[error(
+        "stale_observation: the observation expired, was replaced, or was already used; nothing was sent"
+    )]
+    StaleObservation,
+    #[error("element_not_observed: the element was not part of this observation; nothing was sent")]
+    ElementNotObserved,
+    #[error(
+        "element_changed: the element's current role, identifier, title, or frame differs from the observation; nothing was sent"
+    )]
+    ElementChanged,
+    #[error(
+        "element_identity_unavailable: guarded AXPress requires an observed identifier and frame; nothing was sent"
+    )]
+    ElementIdentityUnavailable,
+    #[error("element_disabled: the observed element is currently disabled; nothing was sent")]
+    ElementDisabled,
+    #[error(
+        "unsupported_action: the observed element does not currently expose AXPress; nothing was sent"
+    )]
+    ActionUnsupported,
+    #[error("action_preparation_failed: AXPress timeout setup failed ({0}); nothing was sent")]
+    ActionPreparation(String),
+    #[error(
+        "accessibility_action_outcome_unknown: AXPress was dispatched but macOS returned {0}; do not replay it, observe again"
+    )]
+    AccessibilityActionOutcomeUnknown(String),
 }
 
 pub trait EngineService: Send + Sync {
@@ -196,11 +358,19 @@ pub trait EngineService: Send + Sync {
 #[derive(Clone)]
 pub struct LocalEngine {
     telemetry: Telemetry,
+    observations: Arc<Mutex<ObservationStore>>,
 }
 
 impl LocalEngine {
     pub fn new(telemetry: Telemetry) -> Self {
-        Self { telemetry }
+        Self::with_observation_ttl(telemetry, DEFAULT_OBSERVATION_TTL)
+    }
+
+    pub fn with_observation_ttl(telemetry: Telemetry, ttl: Duration) -> Self {
+        Self {
+            telemetry,
+            observations: Arc::new(Mutex::new(ObservationStore::new(ttl))),
+        }
     }
 
     pub fn snapshot(&self, trace: TraceContext) -> Result<EngineSnapshot, EngineError> {
@@ -231,6 +401,23 @@ impl LocalEngine {
             _ => unreachable!("capture request returned the wrong response"),
         }
     }
+
+    pub fn press(
+        &self,
+        options: PressOptions,
+        trace: TraceContext,
+    ) -> Result<PressResult, EngineError> {
+        match self.handle(EngineRequest::Press(options), trace)? {
+            EngineResponse::Press(result) => Ok(result),
+            _ => unreachable!("press request returned the wrong response"),
+        }
+    }
+
+    fn observation_store(&self) -> MutexGuard<'_, ObservationStore> {
+        self.observations
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 }
 
 impl EngineService for LocalEngine {
@@ -245,6 +432,7 @@ impl EngineService for LocalEngine {
             EngineRequest::Applications => "engine.applications",
             EngineRequest::Observe(_) => "engine.observe",
             EngineRequest::Capture(_) => "engine.capture",
+            EngineRequest::Press(_) => "engine.press",
         };
         let mut span = self
             .telemetry
@@ -254,10 +442,38 @@ impl EngineService for LocalEngine {
             EngineRequest::Permissions => Ok(EngineResponse::Permissions(native::permissions())),
             EngineRequest::Applications => native::applications().map(EngineResponse::Applications),
             EngineRequest::Observe(options) => {
-                native::observe(&options).map(EngineResponse::Observe)
+                let observation_id = Uuid::new_v4().to_string();
+                // End the guard before the native read and registration. Keeping a temporary
+                // guard in the call expression would deadlock when `inspect` locks the store.
+                let ttl = { self.observation_store().ttl };
+                native::observe(&options, observation_id, ttl)
+                    .inspect(|observation| {
+                        self.observation_store().insert(
+                            observation.observation_id.clone(),
+                            observation,
+                            options.clone(),
+                        );
+                    })
+                    .map(EngineResponse::Observe)
             }
             EngineRequest::Capture(options) => {
                 native::capture(&options).map(EngineResponse::Capture)
+            }
+            EngineRequest::Press(options) => {
+                // Clone the bounded metadata and drop the lookup guard before validation. The
+                // consume closure takes its own short guard immediately before native dispatch.
+                let stored = {
+                    let mut observations = self.observation_store();
+                    observations.get(&options.observation_id)
+                };
+                stored
+                    .and_then(|stored| {
+                        native::press(&stored, &options.element_id, || {
+                            let mut observations = self.observation_store();
+                            observations.consume(&options.observation_id)
+                        })
+                    })
+                    .map(EngineResponse::Press)
             }
         };
         match &result {
@@ -282,9 +498,26 @@ impl EngineService for LocalEngine {
                 );
                 span.finish(Outcome::Success, None);
             }
+            Ok(EngineResponse::Press(_)) => span.finish(Outcome::Success, None),
+            Err(
+                EngineError::StaleObservation
+                | EngineError::ElementNotObserved
+                | EngineError::ElementChanged
+                | EngineError::ElementIdentityUnavailable
+                | EngineError::ElementDisabled
+                | EngineError::ActionUnsupported
+                | EngineError::ActionPreparation(_),
+            ) => span.finish(
+                Outcome::Refused,
+                Some(SafeLabel::from_static("native_action_refused")),
+            ),
+            Err(EngineError::AccessibilityActionOutcomeUnknown(_)) => span.finish(
+                Outcome::Unknown,
+                Some(SafeLabel::from_static("native_action_outcome_unknown")),
+            ),
             Err(_) => span.finish(
                 Outcome::Error,
-                Some(SafeLabel::from_static("native_read_failed")),
+                Some(SafeLabel::from_static("native_engine_failed")),
             ),
         }
         result
@@ -294,12 +527,12 @@ impl EngineService for LocalEngine {
 #[cfg(target_os = "macos")]
 mod native {
     use std::ffi::c_void;
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     use accessibility::{AXAttribute, AXUIElement, AXUIElementAttributes};
     use accessibility_sys::{
         AXIsProcessTrusted, AXValueGetType, AXValueGetValue, AXValueRef, kAXPositionAttribute,
-        kAXSizeAttribute, kAXValueTypeCGPoint, kAXValueTypeCGSize,
+        kAXPressAction, kAXSizeAttribute, kAXValueTypeCGPoint, kAXValueTypeCGSize,
     };
     use core_foundation::{
         base::{CFType, TCFType},
@@ -324,7 +557,7 @@ mod native {
     use super::{
         ActivationPolicy, AppTarget, ApplicationSnapshot, CaptureOptions, ElementFrame,
         EngineError, EngineSnapshot, Observation, ObserveOptions, ObservedElement, Permissions,
-        PlatformCapabilities, RunningApplication, ScreenCapture,
+        PlatformCapabilities, PressResult, RunningApplication, ScreenCapture, StoredObservation,
     };
 
     pub fn snapshot() -> Result<EngineSnapshot, EngineError> {
@@ -385,7 +618,11 @@ mod native {
         Ok(ApplicationSnapshot { frontmost, running })
     }
 
-    pub fn observe(options: &ObserveOptions) -> Result<Observation, EngineError> {
+    pub fn observe(
+        options: &ObserveOptions,
+        observation_id: String,
+        ttl: Duration,
+    ) -> Result<Observation, EngineError> {
         if !permissions().accessibility {
             return Err(EngineError::AccessibilityNotAllowed);
         }
@@ -400,14 +637,120 @@ mod native {
             .unwrap_or_else(|_| root.clone());
         let mut elements = Vec::with_capacity(options.limit.min(256));
         let mut truncated = false;
-        visit(&entry, 0, options, &mut elements, &mut truncated);
+        let mut selected = None;
+        visit(
+            &entry,
+            0,
+            options,
+            &mut elements,
+            &mut truncated,
+            None,
+            &mut selected,
+        );
         Ok(Observation {
+            observation_id,
+            expires_in_ms: u64::try_from(ttl.as_millis()).unwrap_or(u64::MAX),
             app,
             elements,
             truncated,
             elapsed_ms: started.elapsed().as_secs_f64() * 1_000.0,
             content_policy: "static_text_only_no_editable_values".to_string(),
         })
+    }
+
+    pub fn press(
+        state: &StoredObservation,
+        element_id: &str,
+        consume: impl FnOnce() -> bool,
+    ) -> Result<PressResult, EngineError> {
+        if !permissions().accessibility {
+            return Err(EngineError::AccessibilityNotAllowed);
+        }
+        let started = Instant::now();
+        let expected = state
+            .elements
+            .iter()
+            .find(|element| element.id == element_id)
+            .ok_or(EngineError::ElementNotObserved)?;
+        if expected.identifier.is_none() || expected.frame.is_none() {
+            return Err(EngineError::ElementIdentityUnavailable);
+        }
+        let app = resolve(&AppTarget::Pid { pid: state.app.pid })?;
+        if app.name != state.app.name || app.bundle_id != state.app.bundle_id {
+            return Err(EngineError::ElementChanged);
+        }
+        let root = AXUIElement::application(app.pid);
+        root.set_messaging_timeout(2.5)
+            .map_err(|error| EngineError::AccessibilityRead(error.to_string()))?;
+        let entry = root
+            .focused_window()
+            .or_else(|_| root.main_window())
+            .unwrap_or_else(|_| root.clone());
+        let mut elements = Vec::with_capacity(state.options.limit.min(256));
+        let mut truncated = false;
+        let mut selected = None;
+        visit(
+            &entry,
+            0,
+            &state.options,
+            &mut elements,
+            &mut truncated,
+            Some(element_id),
+            &mut selected,
+        );
+        let current = elements
+            .iter()
+            .find(|element| element.id == element_id)
+            .ok_or(EngineError::ElementChanged)?;
+        if current.role != expected.role
+            || current.identifier != expected.identifier
+            || current.title != expected.title
+            || !same_frame(current.frame, expected.frame)
+        {
+            return Err(EngineError::ElementChanged);
+        }
+        if current.enabled == Some(false) {
+            return Err(EngineError::ElementDisabled);
+        }
+        let element = selected.ok_or(EngineError::ElementChanged)?;
+        let press = CFString::from_static_string(kAXPressAction);
+        let supported = element
+            .action_names()
+            .map_err(|error| EngineError::AccessibilityRead(error.to_string()))?
+            .iter()
+            .any(|action| action.to_string() == kAXPressAction);
+        if !supported {
+            return Err(EngineError::ActionUnsupported);
+        }
+        element
+            .set_messaging_timeout(3.0)
+            .map_err(|error| EngineError::ActionPreparation(error.to_string()))?;
+        // The authority is consumed only after every check that can prove no input was sent. The
+        // store operation is atomic, so two concurrent attempts cannot both dispatch.
+        if !consume() {
+            return Err(EngineError::StaleObservation);
+        }
+        element
+            .perform_action(&press)
+            .map_err(|error| EngineError::AccessibilityActionOutcomeUnknown(error.to_string()))?;
+        Ok(PressResult {
+            app,
+            element_id: element_id.to_string(),
+            action: kAXPressAction.to_string(),
+            dispatched: true,
+            requires_observation: true,
+            elapsed_ms: started.elapsed().as_secs_f64() * 1_000.0,
+        })
+    }
+
+    fn same_frame(current: Option<ElementFrame>, expected: Option<ElementFrame>) -> bool {
+        let (Some(current), Some(expected)) = (current, expected) else {
+            return false;
+        };
+        (current.x - expected.x).abs() <= 1.0
+            && (current.y - expected.y).abs() <= 1.0
+            && (current.width - expected.width).abs() <= 1.0
+            && (current.height - expected.height).abs() <= 1.0
     }
 
     pub fn capture(options: &CaptureOptions) -> Result<ScreenCapture, EngineError> {
@@ -612,6 +955,8 @@ mod native {
         options: &ObserveOptions,
         rows: &mut Vec<ObservedElement>,
         truncated: &mut bool,
+        wanted: Option<&str>,
+        selected: &mut Option<AXUIElement>,
     ) {
         if rows.len() >= options.limit {
             *truncated = true;
@@ -632,8 +977,12 @@ mod native {
                     .map(|value| value.to_string())
             })
             .flatten();
+        let id = format!("r{}", rows.len() + 1);
+        if wanted == Some(id.as_str()) {
+            *selected = Some(element.clone());
+        }
         rows.push(ObservedElement {
-            id: format!("r{}", rows.len() + 1),
+            id,
             depth,
             role,
             title: element.title().ok().map(|value| value.to_string()),
@@ -653,7 +1002,15 @@ mod native {
         }
         if let Some(children) = children {
             for child in children.iter() {
-                visit(&child, depth + 1, options, rows, truncated);
+                visit(
+                    &child,
+                    depth + 1,
+                    options,
+                    rows,
+                    truncated,
+                    wanted,
+                    selected,
+                );
                 if rows.len() >= options.limit {
                     *truncated = true;
                     break;
@@ -747,9 +1104,11 @@ mod native {
 
 #[cfg(not(target_os = "macos"))]
 mod native {
+    use std::time::Duration;
+
     use super::{
         ApplicationSnapshot, CaptureOptions, EngineError, EngineSnapshot, Observation,
-        ObserveOptions, Permissions, ScreenCapture,
+        ObserveOptions, Permissions, PressResult, ScreenCapture, StoredObservation,
     };
 
     pub fn snapshot() -> Result<EngineSnapshot, EngineError> {
@@ -768,11 +1127,23 @@ mod native {
         Err(EngineError::UnsupportedPlatform)
     }
 
-    pub fn observe(_options: &ObserveOptions) -> Result<Observation, EngineError> {
+    pub fn observe(
+        _options: &ObserveOptions,
+        _observation_id: String,
+        _ttl: Duration,
+    ) -> Result<Observation, EngineError> {
         Err(EngineError::UnsupportedPlatform)
     }
 
     pub fn capture(_options: &CaptureOptions) -> Result<ScreenCapture, EngineError> {
+        Err(EngineError::UnsupportedPlatform)
+    }
+
+    pub fn press(
+        _state: &StoredObservation,
+        _element_id: &str,
+        _consume: impl FnOnce() -> bool,
+    ) -> Result<PressResult, EngineError> {
         Err(EngineError::UnsupportedPlatform)
     }
 }
