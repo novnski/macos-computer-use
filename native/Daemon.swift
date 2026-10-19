@@ -30,6 +30,11 @@ final class NativeDaemon {
     func start() throws {
         processLock = open((path+".lock"),O_CREAT | O_RDWR | O_NOFOLLOW,0o600)
         guard processLock >= 0, flock(processLock,LOCK_EX | LOCK_NB) == 0 else { try fail("socket_busy","Another worker owns the daemon lock") }
+        // The pid a client ends when this daemon stops answering (docs/features/worker-health.md, item 7).
+        let pid = Data("\(getpid())\n".utf8)
+        ftruncate(processLock, 0)
+        _ = pid.withUnsafeBytes { pwrite(processLock, $0.baseAddress, pid.count, 0) }
+        DaemonWatchdog.shared.start()
         listener = socket(AF_UNIX, SOCK_STREAM, 0)
         guard listener >= 0 else { try fail("socket_failed", "Cannot create local socket") }
         var address = sockaddr_un()
@@ -75,11 +80,6 @@ final class NativeDaemon {
         return result!
     }
     private func serve(_ client: Int32) {
-        let worker = onMain { Worker(feedback: self.feedback) }
-        worker.isCancelled = {
-            var byte: UInt8 = 0
-            return recv(client, &byte, 1, MSG_PEEK | MSG_DONTWAIT) == 0
-        }
         let writer = ReplyWriter { data in
             data.withUnsafeBytes { pointer -> Bool in
                 guard let base = pointer.baseAddress else { return false }
@@ -92,16 +92,31 @@ final class NativeDaemon {
                 return true
             }
         }
-        // Progress lines (written on the main thread while a request runs) go through the same
-        // writer, so they never interleave with a wait's reply. They arrive with their newline.
-        worker.progress.write = { data in _ = writer.write(Data(data.dropLast())) }
+        // The connection's worker is made on the main thread with its first request other than
+        // `ping`, so a ping on a new connection is answered while the main thread is busy
+        // (docs/features/worker-health.md, item 7).
+        var made: Worker?
+        func connectionWorker() -> Worker {
+            if let worker = made { return worker }
+            let worker = onMain { Worker(feedback: self.feedback) }
+            worker.isCancelled = {
+                var byte: UInt8 = 0
+                return recv(client, &byte, 1, MSG_PEEK | MSG_DONTWAIT) == 0
+            }
+            // Progress lines (written on the main thread while a request runs) go through the same
+            // writer, so they never interleave with a wait's reply. They arrive with their newline.
+            worker.progress.write = { data in _ = writer.write(Data(data.dropLast())) }
+            made = worker
+            return worker
+        }
         // Waits run on their own threads while this one keeps reading the client's requests
         // (docs/features/waits.md items 30-39). Only this reader detects end of file: it ends the
         // connection's waits and closes the socket after their threads have finished with it.
         let waits = DispatchGroup()
         defer {
-            Waits.endConnection(worker, waits)
-            close(client); DispatchQueue.main.async { worker.dispose() }
+            if let worker = made { Waits.endConnection(worker, waits) }
+            close(client)
+            if let worker = made { DispatchQueue.main.async { worker.dispose() } }
         }
         var pending = Data()
         var bytes = [UInt8](repeating: 0, count: 65536)
@@ -116,6 +131,13 @@ final class NativeDaemon {
                 scanned = 0
                 let received = String(decoding: pending[..<newline], as: UTF8.self)
                 pending.removeSubrange(...newline)
+                // Answered here, never on the main thread: a client tells a busy worker from a
+                // stuck one by it (docs/features/worker-health.md, item 7).
+                if let pong = Self.ping(received) {
+                    if !writer.write(pong) { return }
+                    continue
+                }
+                let worker = connectionWorker()
                 // Read-only compatibility status is handled outside normal method dispatch.
                 let (refused, line) = Consent.gate(received, worker: worker, client: client)
                 if refused == nil, Waits.isWait(line) {
@@ -127,12 +149,20 @@ final class NativeDaemon {
                     continue
                 }
                 // Structured actions run on this thread (native/StructuredActions.swift).
+                let watched = DaemonWatchdog.shared.begin(line, worker: worker)
                 let output = refused ?? Waits.response(line, worker: worker) ?? StructuredActions.response(line, worker: worker, client: client)
                     ?? onMain { WorkerMain.response(line, worker: worker) }
+                DaemonWatchdog.shared.end(watched)
                 if !writer.write(output) { return }
             }
             scanned = pending.count
         }
+    }
+    private static func ping(_ line: String) -> Data? {
+        guard line.utf8.count < 4096, line.contains("\"ping\""), let input = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
+              input["method"] as? String == "ping" else { return nil }
+        let reply: [String: Any] = ["id": input["id"] ?? NSNull(), "ok": true, "result": ["pid": Int(getpid())]]
+        return try? JSONSerialization.data(withJSONObject: reply)
     }
     deinit { if listener >= 0 { close(listener) }; if ownsSocket { unlink(path) }; if processLock >= 0 { close(processLock) } }
 }

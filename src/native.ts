@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createConnection, type Socket } from "node:net";
 import { homedir } from "node:os";
-import { dirname, resolve } from "node:path";
+import { basename, dirname, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -30,6 +30,9 @@ type Transport = { input: Writable; close(graceful?: boolean): void };
 export function nativeRequestTimeout(
   args: Record<string, unknown> = {},
 ): number {
+  // Operators and the E2E suite (docs/features/worker-health.md, item 12); unset in normal use.
+  const override = Number(process.env.MACOS_COMPUTER_USE_NATIVE_TIMEOUT_MS);
+  if (Number.isFinite(override) && override > 0) return override;
   const milliseconds = (value: unknown) =>
     typeof value === "number" && Number.isFinite(value) && value > 0
       ? value
@@ -120,6 +123,7 @@ async function abandonedLock(lock: string): Promise<boolean> {
 export function queryWorker(
   method: string,
   path = workerSocket(),
+  timeoutMs = 3000,
 ): Promise<Record<string, unknown>> {
   return new Promise((resolvePromise, reject) => {
     const socket = createConnection(path);
@@ -127,7 +131,7 @@ export function queryWorker(
     const timer = setTimeout(() => {
       socket.destroy();
       reject(new NativeError("worker_timeout", "Worker did not answer"));
-    }, 3000);
+    }, timeoutMs);
     socket.once("error", (error) => {
       clearTimeout(timer);
       reject(error);
@@ -153,6 +157,56 @@ export function queryWorker(
         );
     });
   });
+}
+/**
+ * After a request timed out on a daemon (docs/features/worker-health.md, items 7 and 8): the
+ * daemon answers `ping` on its reader thread, never the main thread, so a busy worker answers.
+ * One that does not within 5 s is stopped or deadlocked: it is ended (SIGTERM, then SIGKILL after
+ * 2 s) by the pid it records in its process lock, after checking that pid is this user's worker.
+ * Resolves true when it ended one.
+ */
+export async function endUnresponsiveDaemon(path: string): Promise<boolean> {
+  const answered = await queryWorker("ping", path, 5000).then(
+    () => true,
+    () => false,
+  );
+  if (answered) return false;
+  const pid = Number(
+    (await readFile(`${path}.lock`, "utf8").catch(() => "")).trim(),
+  );
+  if (!(pid > 0) || pid === process.pid) return false;
+  const owner = await promisify(execFile)("/bin/ps", [
+    "-o",
+    "uid=,comm=",
+    "-p",
+    String(pid),
+  ]).then(
+    ({ stdout }) => stdout.trim().split(/\s+/),
+    () => [],
+  );
+  if (
+    Number(owner[0]) !== process.getuid?.() ||
+    basename(owner.slice(1).join(" ")) !== "macos-computer-use-worker"
+  )
+    return false;
+  const alive = () => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  process.stderr.write(
+    `macos-computer-use: worker ${pid} did not answer for 5 s after a request timed out; ending it.\n`,
+  );
+  for (const signal of ["SIGTERM", "SIGKILL"] as const) {
+    if (!alive()) break;
+    process.kill(pid, signal);
+    const deadline = Date.now() + 2000;
+    while (alive() && Date.now() < deadline) await sleep(50);
+  }
+  return !alive();
 }
 /**
  * E2E suites set MACOS_COMPUTER_USE_E2E_TEST_GRANTS=1 (e2e/test-worker.ts). The worker honors the
@@ -210,6 +264,8 @@ export class NativeWorker {
   private queue: Promise<unknown> = Promise.resolve();
   /** Startups run one at a time, so concurrent first requests share one connection. */
   private starting: Promise<unknown> = Promise.resolve();
+  /** A daemon check after a timeout (endUnresponsiveDaemon); the next connection waits for it. */
+  private reaping: Promise<unknown> = Promise.resolve();
   private generation = 0;
   /** Requests in flight on the current connection; replies can arrive in any order. */
   private readonly pending = new Map<number, Pending>();
@@ -316,6 +372,7 @@ export class NativeWorker {
     }
     const path = workerSocket();
     refuseSharedSocketInTests(path);
+    await this.reaping;
     const directory = dirname(path);
     await this.replaceOutdatedWorker(app, path);
     try {
@@ -551,23 +608,27 @@ export class NativeWorker {
             signal?.removeEventListener("abort", onAbort);
             outerReject(error);
           };
-          const timer = setTimeout(
-            () =>
-              this.abort(
-                new NativeError(
-                  "worker_timeout",
-                  "Native request timed out. Mutation outcome is unknown; observe again and do not automatically retry.",
-                ),
-                false,
-                id,
+          const deadlineMs = nativeRequestTimeout(args);
+          const timer = setTimeout(() => {
+            this.abort(
+              new NativeError(
+                "worker_timeout",
+                "Native request timed out. Mutation outcome is unknown; observe again and do not automatically retry.",
               ),
-            nativeRequestTimeout(args),
-          );
+              false,
+              id,
+            );
+            // A stdio worker ends with its connection; a daemon is checked.
+            if (process.env.MACOS_COMPUTER_USE_WORKER_MODE !== "stdio") {
+              const path = workerSocket();
+              this.reaping = endUnresponsiveDaemon(path).catch(() => false);
+            }
+          }, deadlineMs);
           this.pending.set(id, { resolve, reject, timer, onProgress });
           const client = this.clientInfo?.();
           sentAt = performance.now();
           transport.input.write(
-            `${JSON.stringify({ ...args, ...(client ? { activityClient: { name: client.name, version: client.version } } : {}), ...(onProgress ? { progress: true } : {}), ...(timing ? { timings: true } : {}), id, method })}\n`,
+            `${JSON.stringify({ ...args, ...(client ? { activityClient: { name: client.name, version: client.version } } : {}), ...(onProgress ? { progress: true } : {}), ...(timing ? { timings: true } : {}), deadlineMs, id, method })}\n`,
             (error) => {
               if (error) this.abort(error);
             },

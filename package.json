@@ -25,6 +25,7 @@
     "e2e:lifecycle": "bun e2e/lifecycle.ts",
     "e2e:agent-desk": "bun e2e/agent-desk.ts",
     "e2e:waits": "bun e2e/waits.ts",
+    "e2e:worker-health": "bun e2e/worker-health.ts",
     "e2e:batch": "bun e2e/batch.ts",
     "e2e:system-ui": "bun e2e/system-ui.ts",
     "e2e:ocr": "bun e2e/ocr.ts",
