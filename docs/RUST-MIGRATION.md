@@ -181,5 +181,6 @@ covered and the Rust path is the tested default.
 
 ## Evidence log
 
+- [Canonical task tracker and resume point](RUST-MIGRATION-TASKS.md)
 - [Phase 1 foundation, GPUI and native reads](rust-migration/phase-1-foundation.md)
 - [Phase 1 guarded native mutations and policy](rust-migration/phase-1-mutations.md)

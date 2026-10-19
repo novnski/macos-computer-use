@@ -1,0 +1,98 @@
+# Rust migration task tracker
+
+Updated: 2026-10-19. Branch of record: `main`. This is the canonical resume point for the Rust
+migration governed by [RUST-MIGRATION.md](RUST-MIGRATION.md). Evidence details live in
+[`docs/rust-migration/`](rust-migration/); this file owns work status and ordering.
+
+## Status contract
+
+- `pending`: scoped but not started. The row names the dependency and completion gate.
+- `in_progress`: the only task currently being changed. Its resume card below names the exact next
+  validation step.
+- `blocked`: work cannot advance without a named external condition. A hard problem is not a block.
+- `complete`: implementation, required host checks, VM E2E artifact, documentation and the task's
+  commit are all present. A proof-of-concept can complete its own task without completing a later
+  production-cutover task.
+
+Every implementation commit updates this tracker in the same commit. Completed tasks are never
+silently reopened: add a follow-up task or change the status with a written reason. Work happens on
+`main`, completed checkpoints are committed and pushed immediately, and E2E suites run only in the
+SSD-backed Tart test VMs.
+
+## Current resume point
+
+`RM-036` is `in_progress`: add per-app intervention monitoring to every Rust observation and
+observed mutation. The first focused VM run passed. The first complete Rust matrix then exposed a
+telemetry-finalization regression in the protected-target and blocklist refusal suites; the cause
+was an early `?` return before the engine span closed, and that control flow is now fixed.
+
+Next steps, in order:
+
+1. finish the rebuilt binary;
+2. rerun `rust-protected-target` and `rust-blocklist` in `mcu-macos-27`;
+3. rerun the complete Rust matrix;
+4. add the intervention artifact to `phase-1-mutations.md`;
+5. mark `RM-036` complete, commit, inspect status/log, and push `main`.
+
+Latest focused evidence: `rust-intervention` passed in 9 s at
+`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T18-35-22-076Z/summary.json`.
+
+## Tasks
+
+| ID | Status | Depends on | Work and completion gate | Evidence / commit |
+|---|---|---|---|---|
+| RM-000 | complete | — | Establish this canonical task tracker, status contract and resume protocol. | This file. |
+| RM-001 | complete | — | Record target architecture, failure modes, privacy, deletion and performance gates before implementation. | `docs/RUST-MIGRATION.md`; `22c0c91`. |
+| RM-010 | complete | RM-001 | Create Cargo workspace, typed protocol, bounded local telemetry, guarded Rust MCP probe and build integration; strict Rust checks and VM foundation pass. | `22c0c91`; `rust-foundation`. |
+| RM-011 | complete | RM-010 | Implement the Rust per-session gateway broker with isolation, serialization, cancellation, crash recovery and idle expiry while explicitly tracing the legacy child as compatibility fallback. | `22c0c91`; `gateway-rust` artifact in `phase-1-foundation.md`. |
+| RM-012 | pending | RM-080, RM-063 | Make the Rust gateway the production installer/CLI default, prove direct-client compatibility, then delete the TypeScript gateway. | Gate: production gateway/distribution E2E with no `gateway.js` child. |
+| RM-013 | complete | RM-010 | Launch a standalone GPUI app without LUNA dependencies; prove OCR-visible UI, permission readback, idle lifecycle and clean exit in the VM. | `07fae25`; `rust-app`. |
+| RM-014 | pending | RM-060, RM-061, RM-063 | Replace the production Swift menu-bar/settings/setup shell with GPUI and the embedded Rust engine. | Gate: signed production identity launches and all interface/setup E2Es pass. |
+| RM-020 | complete | RM-010 | Implement passive permission, platform, frontmost and running-app discovery with no prompt or activation. | `07fae25`; `rust-foundation`. |
+| RM-021 | complete | RM-020 | Implement bounded multi-window AX traversal, geometry validation and native-fixture observation proof. | `e1cd068`, `8f57d34`, `61e76cb`; `rust-observe`. |
+| RM-022 | complete | RM-021 | Add bounded scalar values, secure-field leaf handling and evidence that secrets never enter artifacts or telemetry. | `bada844`; `rust-values`. |
+| RM-023 | complete | RM-020 | Implement focused-window Quartz capture and MCP image output with metadata-only telemetry. | `26124fc`; `rust-observe` capture artifact. |
+| RM-024 | pending | RM-021 | Reach production observation parity: parent links, settable state, adaptive timeout strikes/retries, blockers, compact formatting and stable cross-action element IDs. | Gate: production `macos_observe` contract and token budgets pass on Rust. |
+| RM-025 | pending | RM-023, RM-035 | Replace proof capture with production capture parity: ScreenCaptureKit, first-capture confirmation, protected/privacy exclusions, multi-display scale/rotation and video/session paths. | Gate: capture/privacy, OCR, display and recording E2Es pass on Rust. |
+| RM-030 | complete | RM-021 | Add bounded, expiring, single-use observation authority with atomic consume and no replay after uncertain dispatch. | `361fe1e`; `rust-press`. |
+| RM-031 | complete | RM-030 | Implement guarded AXPress and successor observation/effect return across multiple windows. | `361fe1e`, `41082a2`, `61e76cb`; `rust-press`. |
+| RM-032 | complete | RM-030 | Add allowlisted AXIncrement/AXDecrement, action metadata and selected-text range reads. | `8e49619`, `2fe8a04`; `rust-actions`. |
+| RM-033 | complete | RM-030, RM-022 | Add guarded set-value, UTF-16 selection and selected-text insertion with secure refusal and content-free telemetry. | `f286be6`, `ef102e9`, `1e4f83c`; text mutation suites. |
+| RM-034 | complete | RM-021 | Bound reads by monotonic deadline, per-element timeout and CF identity cycle detection; stop validation when the target is found. | `ffa6feb`; `rust-read-budget`. |
+| RM-035 | complete | RM-020 | Port protected-target rules, explicit app blocks, password/finance/developer lists, JetBrains prefix and `LSApplicationCategoryType` fallback. | `5f4bf0a`, `2f38d40`, `91ac353`, `7cb9de9`; policy suites. |
+| RM-036 | in_progress | RM-030 | Add a bounded per-app CGEvent tap on a dedicated run loop; attach generation/quiet status to reads and atomically recheck it before mutation consume. | Focused suite passed; full matrix rerun pending. |
+| RM-037 | pending | RM-035, RM-036 | Port consent gates, app stop/pause state, task ownership and settings/readback contracts without caller-writable escalation. | Gate: consent, interface stop and approval-model E2Es pass on Rust. |
+| RM-038 | pending | RM-036, RM-037 | Port foreground policy, idle authorization, focus guard, activation rollback and foreground leases. | Gate: focus-guard and lease-video suites preserve the user's app/Space. |
+| RM-039 | pending | RM-024, RM-036 | Add settled successor reads, stable effects and observation refresh rules without making uncertain actions replayable. | Gate: native-actions effect/settle cases pass with bounded latency. |
+| RM-040 | pending | RM-036, RM-038 | Implement background/foreground keyboard, key chords and typed-text routes with held-key cleanup and intervention checkpoints. | Gate: native-actions and chromium-input keyboard cases pass. |
+| RM-041 | pending | RM-036, RM-038 | Implement click, move and pointer routing, including PID/SkyLight provenance and guaranteed button release. | Gate: pointer route/native-actions E2Es plus focus evidence pass. |
+| RM-042 | pending | RM-041 | Implement wheel scrolling and drag paths with direction calibration, route selection, cancellation and held-button cleanup. | Gate: native-actions, topology and Chromium pointer cases pass. |
+| RM-043 | pending | RM-039, RM-040, RM-042 | Port batch, waits and workflows with per-step authority, cancellation, deadlines and repeatable artifacts. | Gate: batch, waits and workflows suites pass on Rust. |
+| RM-044 | pending | RM-024, RM-037 | Port broader AX/system operations: menus, structured actions, system UI, app lifecycle, topology and blocker reads. | Gate: matching native fixture suites pass with production schemas. |
+| RM-045 | pending | RM-025, RM-044 | Port OCR, marks, visual targeting and perception-budget behavior. | Gate: OCR/marks suites pass without focus or privacy regressions. |
+| RM-050 | pending | RM-080 | Build `mcu-js`: persistent bindings, redeclaration, promises, exception compatibility, bounded output and cancellation. | Gate: runtime/cancellation suites pass without Node or Bun. |
+| RM-051 | pending | RM-050 | Build Rust native messaging, tab ownership and CDP transport with profile isolation and cleanup. | Gate: browser-host and transport E2Es pass. |
+| RM-052 | pending | RM-051, RM-035 | Port blocked-site normalization, policy refresh and mutation refusal into the Rust browser path. | Gate: browser blocked-site cases pass with the TypeScript host absent. |
+| RM-053 | pending | RM-051, RM-052 | Port browser tab API, screenshots/AX, Playwright-compatible locators, DOM CUA, dialogs, downloads, history, tracing and recording. | Gate: complete browser/features/Chromium E2E catalog passes. |
+| RM-060 | pending | RM-013, RM-037 | Build production GPUI menu, settings, activity/feedback, stop/pause controls, cursors and sounds. | Gate: interface/activity/agent-desk suites and visual artifacts pass. |
+| RM-061 | pending | RM-013, RM-025 | Port onboarding, permission status, restart handling and setup scenes without host prompts during tests. | Gate: permissions/setup preview and restart E2Es pass. |
+| RM-062 | pending | RM-071 | Build `mcu-cli` doctor, diagnostics manifest, installers, direct worker commands and repair flows. | Gate: CLI/distribution E2Es and safe diagnostics artifact pass. |
+| RM-063 | pending | RM-014, RM-061, RM-062 | Finalize signing, bundle/helper placement, entitlements, update/install/uninstall and permission-preserving upgrades. | Gate: clean-VM distribution and upgrade/rollback evidence. |
+| RM-070 | complete | RM-001 | Implement metadata-only JSONL events, trace/span context, benchmark labels, bounded async writer and lifecycle flush for Rust components. | `22c0c91`; telemetry assertions in Rust suites. |
+| RM-071 | pending | RM-010, RM-011 | Finish cross-process correlation, rotation/retention ownership, dropped-event accounting, crash terminal records and privacy-safe diagnostic summaries. | Gate: telemetry failure/crash/rotation E2E artifact. |
+| RM-072 | pending | RM-080, RM-071 | Measure and meet build, startup, gateway overhead, idle CPU/wakeups, memory attribution and telemetry-overhead gates against the frozen baseline. | Gate: repeatable before/after VM performance report. |
+| RM-080 | pending | RM-024, RM-025, RM-037–RM-045, RM-050–RM-053 | Publish the production tool catalog and schemas from the Rust MCP server with no compatibility handler for covered tools. | Gate: schema, token-budget, direct MCP and Executor E2Es pass. |
+| RM-081 | pending | RM-014, RM-063, RM-080, RM-012 | Switch app, server and gateway production defaults to Rust with an explicit rollback path that cannot replay uncertain work. | Gate: installed product runs Rust by default on a clean VM. |
+| RM-082 | pending | RM-081, RM-083 | Delete retired TypeScript/Swift runtime code only after every observable contract has a Rust owner and E2E deletion artifact. | Gate: distributable contains no runtime Node/Bun/Swift dependency. |
+| RM-083 | pending | RM-081 | Run all configured build/check/format gates and every E2E suite on the exact cutover commit, including clean install and rollback. | Gate: one complete immutable VM artifact set. |
+| RM-084 | pending | RM-082, RM-071 | Simplify the benchmark runner around Rust trace taxonomy and shorten product/runner/infrastructure triage. | Gate: smoke round produces correlated phase breakdowns. |
+| RM-085 | pending | RM-084, RM-072 | Resume smoke/full benchmark rounds, fix measured regressions and update the dashboard until scores and iteration latency stop improving. | Gate: final comparison, clean lab shutdown and key revocation. |
+
+## Next task order
+
+The dependency-driven path is: `RM-036` → `RM-037` → `RM-038` → `RM-039` → `RM-040` →
+`RM-041` → `RM-042`. After physical input is safe, advance native parity (`RM-024`, `RM-025`,
+`RM-043`–`RM-045`), then JavaScript/browser (`RM-050`–`RM-053`), production app/CLI
+(`RM-060`–`RM-063`), cutover/retirement (`RM-080`–`RM-083`), and benchmark cleanup
+(`RM-084`, `RM-085`). Observability tasks `RM-071` and `RM-072` travel with those phases rather
+than waiting until the end.
