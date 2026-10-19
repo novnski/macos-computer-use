@@ -85,7 +85,7 @@ extension Worker {
                 if let next = paired["observationId"] {
                     result["observationId"] = next
                     result["elements"] = paired["elements"] ?? []
-                    needsObservation.remove(pid)
+                    looked(pid)
                 }
                 result["screenshot"] = paired["screenshot"] ?? NSNull()
                 // The screenshot is that look: no "take a new screenshot" for a captureId click.
