@@ -153,7 +153,7 @@ extension Worker {
             }
             return false
         }
-        func data(_ row: [String: Any]?) -> Data? { row.flatMap { try? JSONSerialization.data(withJSONObject: $0, options: [.sortedKeys]) } }
+        func data(_ row: [String: Any]?) -> Data? { row.flatMap { SafeJSON.data($0) } }
         for id in Set(earlier.keys).union(later.keys) where data(earlier[id]) != data(later[id]) {
             if underSheet(id, later) || underSheet(id, earlier) { return true }
         }
@@ -164,7 +164,7 @@ extension Worker {
     static func stateDifference(_ before: [String: Any], _ after: [String: Any]) -> [String: Any] {
         func same(_ a: Any?, _ b: Any?) -> Bool {
             guard let a = a, let b = b else { return a == nil && b == nil }
-            let wrap = { (value: Any) in (try? JSONSerialization.data(withJSONObject: ["v": value], options: [.sortedKeys])) ?? Data() }
+            let wrap = { (value: Any) in SafeJSON.data(["v": value]) ?? Data() }
             return wrap(a) == wrap(b)
         }
         func keys(_ a: [String: Any], _ b: [String: Any]) -> [String] { Set(a.keys).union(b.keys).filter { !same(a[$0], b[$0]) }.sorted() }
@@ -231,7 +231,8 @@ extension Worker {
             args["app"] = String(app.processIdentifier)
             args["acknowledgeIntervention"] = false
             func fingerprint(_ state: [String: Any]) throws -> Data {
-                try JSONSerialization.data(withJSONObject: ["app": state["app"] ?? [:], "elements": state["elements"] ?? [], "windows": state["windows"] ?? []], options: [.sortedKeys])
+                // NaN-safe: JSONSerialization raises on a NaN an app reported (BENCHMARK item 100).
+                SafeJSON.data(["app": state["app"] ?? [:], "elements": state["elements"] ?? [], "windows": state["windows"] ?? []]) ?? Data()
             }
             /// The fingerprint without the values of volatile elements.
             func layout(_ state: [String: Any]) throws -> Data {

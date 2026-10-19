@@ -46,7 +46,8 @@ enum SysAX {
         var point = CGPoint.zero
         var dimensions = CGSize.zero
         guard AXValueGetValue(unsafeBitCast(position, to: AXValue.self), .cgPoint, &point),
-              AXValueGetValue(unsafeBitCast(size, to: AXValue.self), .cgSize, &dimensions) else { return nil }
+              AXValueGetValue(unsafeBitCast(size, to: AXValue.self), .cgSize, &dimensions),
+              [point.x, point.y, dimensions.width, dimensions.height].allSatisfy(\.isFinite) else { return nil }
         return CGRect(origin: point, size: dimensions)
     }
 }

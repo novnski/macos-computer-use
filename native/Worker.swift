@@ -47,6 +47,8 @@ func frame(_ element: AXUIElement) -> CGRect? {
     var dimensions = CGSize.zero
     guard AXValueGetValue(unsafeBitCast(position, to: AXValue.self), .cgPoint, &point),
           AXValueGetValue(unsafeBitCast(size, to: AXValue.self), .cgSize, &dimensions) else { return nil }
+    // A frame an app reports as NaN or infinite has no place on screen (BENCHMARK item 100).
+    guard [point.x, point.y, dimensions.width, dimensions.height].allSatisfy(\.isFinite) else { return nil }
     return CGRect(origin: point, size: dimensions)
 }
 func rectJSON(_ value: CGRect) -> [String: Double] {
@@ -1221,6 +1223,7 @@ final class Worker {
     /// A foreground lease (ForegroundLease.swift) holds the lock from its snapshot to its restore
     /// and runs the wrapped action inside it; the guard adds its user-input check to every checkpoint.
     var actionLockHeld = false
+    var actionLockFD: Int32 = -1
     var actionGuard: (() throws -> Void)?
     /// Pointer events of this action move the hardware pointer first (GlobalPointerApps, in front).
     var warpPointer = false
@@ -1251,8 +1254,27 @@ final class Worker {
         ActionLockHolder.write(fd, requestInfo)
         defer { ActionLockHolder.clear(fd); flock(fd, LOCK_UN) }
         actionLockHeld = true
-        defer { actionLockHeld = false }
+        actionLockFD = fd
+        defer { actionLockHeld = false; actionLockFD = -1 }
         return try body()
+    }
+    /// After an Objective-C exception unwound a request (SafeReplies.swift), none of its Swift
+    /// cleanups ran: the read budget's scope, the action lock, the activity indicator and the
+    /// request's bookkeeping are put back here. Keys or buttons an input step held stay as they
+    /// are (docs/features/worker-health.md, item 17).
+    func recoverAfterException(feedbackDepth: Int) {
+        AXReadBudget.abandon()
+        if actionLockFD >= 0 {
+            ActionLockHolder.clear(actionLockFD)
+            flock(actionLockFD, LOCK_UN)
+            close(actionLockFD)
+            actionLockFD = -1
+        }
+        actionLockHeld = false
+        feedback.unwind(to: feedbackDepth)
+        requestInfo = nil
+        progress.end()
+        FocusGuard.shared.requestFinished(sessionID)
     }
     func checkAction() throws {
         try feedback.check()
@@ -1820,6 +1842,15 @@ final class Worker {
         case "workflow_resolve": return try workflowResolve(input)
         case let method where method.hasPrefix("teach_"): return try Teach.handle(method, input, worker: self)
         case let method where method.hasPrefix("demonstration_"): return try Demonstrations.handle(method, input, worker: self)
+        case "e2e_raise" where Consent.testMode:
+            // Test-only (e2e/worker-health.ts, private transport): a request that raises an
+            // Objective-C exception while it holds a read budget, the action lock and an activity
+            // frame, as a NaN in a paired read's fingerprint did (BENCHMARK item 100).
+            return try AXReadBudget.run(seconds: 5) { _ in try withActionLock {
+                try feedback.begin(app: "Worker health", operation: "observing", session: sessionID)
+                NSException(name: .invalidArgumentException, reason: "e2e_raise", userInfo: nil).raise()
+                return [:]
+            } }
         case "e2e_stall" where Consent.testMode:
             // Test-only (e2e/worker-health.ts, private transport): a request that holds the action
             // lock and blocks the main thread past its deadline, as the stuck read in efddc032 did.
@@ -1833,7 +1864,14 @@ final class Worker {
 @main
 enum WorkerMain {
     static let buildID = Bundle.main.object(forInfoDictionaryKey:"MacOSComputerUseBuildID") as? String ?? "development"
+    /// One request's reply, also when its handler raised an Objective-C exception (SafeReplies.swift).
     static func response(_ line: String, worker: Worker) -> Data {
+        let depth = worker.feedback.depth
+        return ExceptionSafe.reply(line, recover: { worker.recoverAfterException(feedbackDepth: depth) }) {
+            handled(line, worker: worker)
+        } ?? Data("{}".utf8)
+    }
+    private static func handled(_ line: String, worker: Worker) -> Data {
       return autoreleasepool {
         var result: [String: Any]
         var id: Any = NSNull()
@@ -1870,7 +1908,7 @@ enum WorkerMain {
         } catch {
             result = ["id": id, "ok": false, "error": ["code": "native_error", "message": String(describing: error)]]
         }
-        return (try? JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])) ?? Data("{}".utf8)
+        return SafeJSON.data(result) ?? Data("{}".utf8)
       }
     }
     static func main() {

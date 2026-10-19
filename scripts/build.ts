@@ -87,6 +87,9 @@ await swiftc(
     "AppKit",
     "-framework",
     "ApplicationServices",
+    // Requests run inside an Objective-C @try (native/ObjCExceptions.h).
+    "-import-objc-header",
+    "native/ObjCExceptions.h",
     ...workerSources,
   ],
   `${bundle}/MacOS/macos-computer-use-worker`,

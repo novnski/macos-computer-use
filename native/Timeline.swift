@@ -256,7 +256,7 @@ final class ActivityStore: @unchecked Sendable {
         unlink(temporary.path)
         let fd = try openPrivate(temporary, O_WRONLY | O_CREAT | O_EXCL)
         var data = Data()
-        for entry in entries { if let line = try? JSONSerialization.data(withJSONObject: entry, options: [.sortedKeys]) { data.append(line); data.append(10) } }
+        for entry in entries { if let line = SafeJSON.data(entry) { data.append(line); data.append(10) } }
         let written = data.withUnsafeBytes { write(fd, $0.baseAddress, data.count) }
         close(fd)
         guard written == data.count, rename(temporary.path, file.path) == 0 else {
@@ -340,7 +340,7 @@ final class ActivityStore: @unchecked Sendable {
                 reloadIfChanged()
                 let fd = try openPrivate(file, O_WRONLY | O_APPEND | O_CREAT)
                 var data = Data()
-                for row in pending { if let line = try? JSONSerialization.data(withJSONObject: row, options: [.sortedKeys]) { data.append(line); data.append(10) } }
+                for row in pending { if let line = SafeJSON.data(row) { data.append(line); data.append(10) } }
                 let written = data.withUnsafeBytes { write(fd, $0.baseAddress, data.count) }
                 close(fd)
                 guard written == data.count else { throw Failure(code: "activity_storage_failed", message: "Short write to the timeline") }

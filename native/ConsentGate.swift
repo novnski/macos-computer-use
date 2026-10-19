@@ -25,6 +25,6 @@ extension Consent {
         } catch {
             response = ["id": id, "ok": false, "error": ["code": "native_error", "message": String(describing: error)]]
         }
-        return (try? JSONSerialization.data(withJSONObject: response, options: [.sortedKeys]), line)
+        return (SafeJSON.data(response), line)
     }
 }

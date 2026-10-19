@@ -29,7 +29,9 @@ final class AXReadBudget {
     static var current: AXReadBudget? { Thread.current.threadDictionary[key] as? AXReadBudget }
     /// A scope nested in another one (a paired read's observes) shares the outer budget.
     static func run<T>(seconds: TimeInterval, perRead: TimeInterval = 1, _ body: (AXReadBudget) throws -> T) rethrows -> T {
-        if let outer = current { return try body(outer) }
+        // A scope whose deadline passed long ago was left by an exception (abandon() missed it).
+        if let outer = current, outer.deadline.timeIntervalSinceNow > -30 { return try body(outer) }
+        abandon()
         let budget = AXReadBudget(deadline: Date().addingTimeInterval(seconds), perRead: perRead)
         Thread.current.threadDictionary[key] = budget
         defer {
@@ -37,6 +39,13 @@ final class AXReadBudget {
             for element in budget.touched { AXUIElementSetMessagingTimeout(element, 0) }
         }
         return try body(budget)
+    }
+    /// Drops the calling thread's scope that an Objective-C exception unwound (its `defer` never
+    /// ran) and gives its elements the default timeout back (docs/features/worker-health.md, 17).
+    static func abandon() {
+        guard let budget = current else { return }
+        Thread.current.threadDictionary.removeObject(forKey: key)
+        for element in budget.touched { AXUIElementSetMessagingTimeout(element, 0) }
     }
     /// The time a read may take now: at most `limit`, at least 0.25 s, never past the deadline.
     private func timeout(_ limit: TimeInterval) -> TimeInterval { min(limit, max(0.25, deadline.timeIntervalSinceNow)) }

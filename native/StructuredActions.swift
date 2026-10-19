@@ -109,7 +109,7 @@ enum StructuredActions {
             } catch {
                 result = ["id": id, "ok": false, "error": ["code": "native_error", "message": String(describing: error)]]
             }
-            return (try? JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])) ?? Data("{}".utf8)
+            return SafeJSON.data(result) ?? Data("{}".utf8)
         }
     }
 

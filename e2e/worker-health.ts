@@ -484,6 +484,63 @@ try {
       }
     },
   );
+  // ---- A reply JSON cannot hold, and an Objective-C exception (item 17; BENCHMARK item 100) ----
+  await check(
+    "an element with a NaN frame hangs neither an observe nor a paired read",
+    async () => {
+      await other?.command("nanwindow");
+      assert.ok(await other?.until((state) => Number(state.nanWindow) > 0));
+      const windowId = Number((await other?.state())?.nanWindow);
+      const plain = await call(one, "macos_observe", {
+        app: responsive,
+        windowId,
+      });
+      assert.equal(plain.ok, true, JSON.stringify(plain.error));
+      const nan = (plain.data.elements as Json[]).find(
+        (row) => row.description === "NaN Pane",
+      );
+      assert.ok(nan, "the NaN Pane is listed");
+      assert.equal(nan.bounds, undefined, JSON.stringify(nan));
+      const paired = await call(one, "macos_observe", {
+        app: responsive,
+        windowId,
+        includeScreenshot: true,
+      });
+      assert.equal(paired.ok, true, JSON.stringify(paired.error));
+      const click = await clickIncrement(two, responsive);
+      assert.equal(click.ok, true, JSON.stringify(click.error));
+      await other?.command("closenan");
+      return { plainMs: plain.ms, pairedMs: paired.ms };
+    },
+  );
+  await check(
+    "a request that raises an Objective-C exception is answered and releases the lock and the read budget",
+    async () => {
+      const native = new NativeWorker();
+      try {
+        const current = await workerPid(one);
+        const started = Date.now();
+        const raised = await native.request("e2e_raise").then(
+          () => ({ code: "answered", message: "" }),
+          (error: { code?: string; message?: string }) => error,
+        );
+        const ms = Date.now() - started;
+        assert.equal(raised.code, "native_exception", JSON.stringify(raised));
+        assert.match(String(raised.message), /e2e_raise/);
+        assert.ok(ms < 3000, `answered after ${ms} ms`);
+        assert.equal((await native.request("ping")).pid, current);
+        // A read budget left open would cut this read short; a held lock would refuse the click.
+        const observed = await call(one, "macos_observe", { app: responsive });
+        assert.equal(observed.ok, true, JSON.stringify(observed.error));
+        assert.ok((observed.data.elements as Json[]).length > 5);
+        const click = await clickIncrement(two, responsive);
+        assert.equal(click.ok, true, JSON.stringify(click.error));
+        return { ms, message: raised.message };
+      } finally {
+        native.close();
+      }
+    },
+  );
   await check(
     "a request stuck past its deadline holding the lock makes its worker exit",
     async () => {

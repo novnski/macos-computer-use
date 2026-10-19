@@ -104,6 +104,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     var secondaryWindow: NSWindow?
     var gridWindow: NSWindow?
     var slowWindow: NSWindow?
+    var nanWindow: NSWindow?
     var sheet: NSWindow?
     var sheetFill: Timer?
     var sheetList: CountedStack?
@@ -281,6 +282,20 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
                         slowWindow = other; other.orderFront(nil)
                     }
                 case "closeslow": slowWindow?.close(); slowWindow = nil
+                case "nanwindow":
+                    // A window with an element whose Accessibility frame is NaN, which JSON cannot
+                    // hold (the worker-health suite; BENCHMARK item 100).
+                    if nanWindow == nil {
+                        let other = NSWindow(contentRect: NSRect(x: 860, y: 360, width: 360, height: 160), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+                        other.isReleasedWhenClosed = false
+                        other.title = "NaN Window"
+                        let nan = NaNFrameView(frame: NSRect(x: 20, y: 90, width: 200, height: 30))
+                        let after = NSButton(title: "After NaN", target: nil, action: nil)
+                        after.frame = NSRect(x: 20, y: 30, width: 140, height: 30)
+                        other.contentView?.addSubview(nan); other.contentView?.addSubview(after)
+                        nanWindow = other; other.orderFront(nil)
+                    }
+                case "closenan": nanWindow?.close(); nanWindow = nil
                 case "sheet":
                     // A sheet that keeps filling in until "stopfill", as an open panel populates
                     // (round 3, Notes' Attach File…, 3a7c8361; docs/features/tool-loop.md, 12e). Its
@@ -316,7 +331,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
         rich.textStorage?.enumerateAttribute(.font, in: NSRange(location: 0, length: rich.textStorage?.length ?? 0)) { value, _, _ in
             if let font = value as? NSFont, font.fontDescriptor.symbolicTraits.contains(.bold) { bold = true }
         }
-        let state: [String: Any] = ["pid": Int(getpid()), "clicks": clicks, "text": field.stringValue, "slider": slider.doubleValue, "stepper": stepper.doubleValue, "scrollY": scroll.contentView.bounds.origin.y, "scrollX": scroll.contentView.bounds.origin.x, "documentHeight":scroll.documentView?.frame.height ?? 0, "documentWidth": scroll.documentView?.frame.width ?? 0,"frontmost": NSApp.isActive, "events": receivedEvents, "attemptedBeeps": fixtureBeepCount() + unhandledKeyDowns, "secureLength": secure.stringValue.count, "richText": rich.string, "richHasBold": bold, "animating": animation != nil, "animationFrame": animationFrame, "secondaryWindow": secondaryWindow != nil, "gridWindow": gridWindow?.windowNumber ?? 0, "slowWindow": slowWindow?.windowNumber ?? 0, "opened": opened, "sheet": sheet != nil, "sheetFilling": sheetFill != nil, "sheetReads": sheetList?.reads ?? 0]
+        let state: [String: Any] = ["pid": Int(getpid()), "clicks": clicks, "text": field.stringValue, "slider": slider.doubleValue, "stepper": stepper.doubleValue, "scrollY": scroll.contentView.bounds.origin.y, "scrollX": scroll.contentView.bounds.origin.x, "documentHeight":scroll.documentView?.frame.height ?? 0, "documentWidth": scroll.documentView?.frame.width ?? 0,"frontmost": NSApp.isActive, "events": receivedEvents, "attemptedBeeps": fixtureBeepCount() + unhandledKeyDowns, "secureLength": secure.stringValue.count, "richText": rich.string, "richHasBold": bold, "animating": animation != nil, "animationFrame": animationFrame, "secondaryWindow": secondaryWindow != nil, "gridWindow": gridWindow?.windowNumber ?? 0, "slowWindow": slowWindow?.windowNumber ?? 0, "nanWindow": nanWindow?.windowNumber ?? 0, "opened": opened, "sheet": sheet != nil, "sheetFilling": sheetFill != nil, "sheetReads": sheetList?.reads ?? 0]
         var recordedState = state
         recordedState["pasteMode"] = rich.pasteMode; recordedState["pasteCalls"] = rich.pasteCalls
         if let bytes = try? JSONSerialization.data(withJSONObject: recordedState, options: [.sortedKeys]), let text = String(data: bytes, encoding: .utf8), text != previous {
@@ -324,6 +339,14 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
             previous = text
         }
     }
+}
+
+/// Static text whose Accessibility frame is NaN ("nanwindow").
+final class NaNFrameView: NSView {
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
+    override func accessibilityLabel() -> String? { "NaN Pane" }
+    override func accessibilityFrame() -> NSRect { NSRect(x: CGFloat.nan, y: CGFloat.nan, width: CGFloat.nan, height: CGFloat.nan) }
 }
 
 /// Static text whose Accessibility value blocks the app ("slowwindow <seconds> <reads>").
