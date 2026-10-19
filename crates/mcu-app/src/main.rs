@@ -1,10 +1,14 @@
-use std::{path::PathBuf, process::ExitCode, time::Duration};
+use std::{
+    path::PathBuf,
+    process::ExitCode,
+    time::{Duration, Instant},
+};
 
 use gpui::{
     App, Application, Bounds, Context, Render, Window, WindowBounds, WindowOptions, div,
     prelude::*, px, rgb, size,
 };
-use mcu_engine::{EngineSnapshot, LocalEngine};
+use mcu_engine::{DEFAULT_ENGINE_FRAME_BYTES, EngineSnapshot, EngineSocketHost, LocalEngine};
 use mcu_protocol::TraceContext;
 use mcu_telemetry::{Level, Telemetry, TelemetryConfig};
 
@@ -112,6 +116,59 @@ fn main() -> ExitCode {
         }
     };
     let engine = LocalEngine::new(telemetry.clone());
+    if std::env::args().any(|argument| argument == "--engine-host") {
+        if std::env::var("MACOS_COMPUTER_USE_RUST_APP_PREVIEW").as_deref() != Ok("1") {
+            eprintln!(
+                "mcu-app engine host is migration-only; set the Rust preview guard in VM E2E"
+            );
+            return ExitCode::from(78);
+        }
+        let Some(socket_path) =
+            std::env::var_os("MACOS_COMPUTER_USE_ENGINE_SOCKET").map(PathBuf::from)
+        else {
+            eprintln!("mcu-app engine host requires MACOS_COMPUTER_USE_ENGINE_SOCKET");
+            return ExitCode::from(64);
+        };
+        let frame_limit = std::env::var("MACOS_COMPUTER_USE_ENGINE_MAX_FRAME_BYTES")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .map(|value| value.clamp(256, DEFAULT_ENGINE_FRAME_BYTES))
+            .unwrap_or(DEFAULT_ENGINE_FRAME_BYTES);
+        let host = match EngineSocketHost::start(&socket_path, engine.clone(), frame_limit) {
+            Ok(value) => value,
+            Err(error) => {
+                eprintln!("mcu-app engine host failed: {error}");
+                return ExitCode::from(70);
+            }
+        };
+        telemetry
+            .event(Level::Info, "engine_host_start", None)
+            .emit();
+        let ready_file = std::env::var_os("MACOS_COMPUTER_USE_READY_FILE").map(PathBuf::from);
+        if let Some(path) = ready_file {
+            let _ = std::fs::write(path, format!("{}\n", host.path().display()));
+        }
+        let stop_file = std::env::var_os("MACOS_COMPUTER_USE_STOP_FILE").map(PathBuf::from);
+        let exit_after = std::env::var("MACOS_COMPUTER_USE_EXIT_AFTER_MS")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .map(Duration::from_millis);
+        let started = Instant::now();
+        loop {
+            if stop_file.as_ref().is_some_and(|path| path.exists())
+                || exit_after.is_some_and(|duration| started.elapsed() >= duration)
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        drop(host);
+        telemetry
+            .event(Level::Info, "engine_host_stop", None)
+            .emit();
+        let _ = telemetry.shutdown(Duration::from_secs(1));
+        return ExitCode::SUCCESS;
+    }
     let snapshot = match engine.snapshot(TraceContext::root().with_benchmark_env()) {
         Ok(value) => value,
         Err(error) => {

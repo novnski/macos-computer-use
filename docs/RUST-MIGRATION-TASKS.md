@@ -21,15 +21,11 @@ SSD-backed Tart test VMs.
 
 ## Current resume point
 
-`RM-015A` is `in_progress`: add a typed, bounded request/reply envelope, a private Unix-socket host
-owned by `mcu-app`, and a remote `EngineService` client selected explicitly by the migration server.
-The first host mode may be headless but must use the actual app binary and one `LocalEngine`.
-
-Its VM E2E launches one app host plus two independent MCP server processes. Server A observes a
-fixture, server B observes the same pid, and A's token must become stale while B's token remains
-actionable. That cross-process invalidation is the proof that both servers share the app's bounded
-observation/intervention stores. The artifact also verifies socket/directory ownership modes,
-bounded malformed-frame refusal, correlation IDs, clean host shutdown and no legacy fallback.
+No task is partially implemented. `RM-015A` is complete, all 15 Rust VM suites passed and the test
+VM is stopped. The next task is `RM-015B`: start the same `EngineSocketHost` before the preview GPUI
+window opens, keep it responsive while frames/timers run, and drop it from the app-quit lifecycle.
+The headed E2E must use the server over the socket while OCR-visible UI remains rendered, then prove
+normal GPUI quit removes the socket and leaves no host/request thread.
 
 `RM-040B2` remains pending on that transport for cancellation/disconnect/shutdown propagation.
 
@@ -37,9 +33,13 @@ The preceding `RM-037` investigation found an architectural dependency: operator
 per-task app ownership are app-owned, cross-session state. They must follow the app-owned engine IPC
 task `RM-015`; the probe must not gain a caller-writable control backdoor.
 
-Latest complete evidence for `RM-040B1`:
+Prior key evidence for `RM-040B1`:
 full matrix `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T19-14-59-150Z/summary.json`;
 post-split foundation/key `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T19-22-28-118Z/summary.json`.
+Latest complete evidence for `RM-015A`:
+focused `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T19-37-29-578Z/summary.json`;
+full matrix `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T19-38-47-522Z/summary.json`;
+final focused `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T19-45-49-346Z/summary.json`.
 
 ## Tasks
 
@@ -53,7 +53,7 @@ post-split foundation/key `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T1
 | RM-013 | complete | RM-010 | Launch a standalone GPUI app without LUNA dependencies; prove OCR-visible UI, permission readback, idle lifecycle and clean exit in the VM. | `07fae25`; `rust-app`. |
 | RM-014 | pending | RM-060, RM-061, RM-063 | Replace the production Swift menu-bar/settings/setup shell with GPUI and the embedded Rust engine. | Gate: signed production identity launches and all interface/setup E2Es pass. |
 | RM-015 | pending | RM-015A, RM-015B, RM-015C | Make the GPUI app the single engine owner and expose typed engine requests over its private Unix socket; let the Rust MCP server connect without duplicating engine state. | Gate: app-hosted and in-memory transport E2Es return identical typed results and preserve one privacy identity. |
-| RM-015A | in_progress | RM-010, RM-013 | Add typed bounded framing, private app-hosted Unix socket and remote engine client behind the existing `EngineService` contract. | Gate: two MCP server processes share one app-owned store; malformed/oversize frames fail closed. |
+| RM-015A | complete | RM-010, RM-013 | Add typed bounded framing, private app-hosted Unix socket and remote engine client behind the existing `EngineService` contract. | Full matrix `2026-10-19T19-38-47-522Z`; final focused `2026-10-19T19-45-49-346Z`. |
 | RM-015B | pending | RM-015A | Run the engine host throughout the real GPUI app lifecycle and stop/clean it on app quit without blocking the UI executor. | Gate: headed VM app serves engine calls while rendering and exits without stale socket/thread. |
 | RM-015C | pending | RM-015B | Require the app-owned engine for connected production servers and propagate deadlines, cancellation, disconnect and shutdown without replay. | Gate: server/app transport failure and cancellation E2Es pass with no embedded duplicate engine. |
 | RM-020 | complete | RM-010 | Implement passive permission, platform, frontmost and running-app discovery with no prompt or activation. | `07fae25`; `rust-foundation`. |

@@ -9,6 +9,7 @@ repository.workspace = true
 mcu-protocol = { path = "../mcu-protocol" }
 mcu-telemetry = { path = "../mcu-telemetry" }
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
 

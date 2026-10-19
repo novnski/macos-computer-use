@@ -210,10 +210,18 @@ pub enum EngineError {
         "user_intervention_requires_observation: external input invalidated this observation; observe again before acting; nothing was sent"
     )]
     UserInterventionRequiresObservation,
+    #[error("{code}: {message}")]
+    Remote {
+        code: String,
+        message: String,
+        outcome: Outcome,
+    },
+    #[error("engine_transport_failed: {0}")]
+    Transport(String),
 }
 
 impl EngineError {
-    fn code(&self) -> &'static str {
+    pub fn code(&self) -> &str {
         match self {
             Self::UnsupportedPlatform => "unsupported_platform",
             Self::ApplicationDiscovery(_) => "application_discovery_failed",
@@ -250,6 +258,38 @@ impl EngineError {
             Self::UserInterventionRequiresObservation => {
                 "user_intervention_requires_observation"
             }
+            Self::Remote { code, .. } => code,
+            Self::Transport(_) => "engine_transport_failed",
+        }
+    }
+
+    pub fn outcome(&self) -> Outcome {
+        match self {
+            Self::ProtectedTarget(_)
+            | Self::WorkerTarget
+            | Self::UserBlocked
+            | Self::StaleObservation
+            | Self::ElementNotObserved
+            | Self::ElementChanged
+            | Self::ElementIdentityUnavailable
+            | Self::ElementDisabled
+            | Self::ActionUnsupported(_)
+            | Self::ActionPreparation(_)
+            | Self::InvalidInput(_)
+            | Self::SecureField
+            | Self::ValueTargetUnsupported
+            | Self::TextNotFound
+            | Self::AmbiguousText
+            | Self::NoFocusedElement
+            | Self::UnsupportedKey(_)
+            | Self::InterventionMonitorUnavailable
+            | Self::UserInteractionActive(_)
+            | Self::UserInterventionRequiresObservation => Outcome::Refused,
+            Self::AccessibilityActionOutcomeUnknown(_)
+            | Self::InputInterrupted
+            | Self::AppTerminatedDuringInput => Outcome::Unknown,
+            Self::Remote { outcome, .. } => *outcome,
+            _ => Outcome::Error,
         }
     }
 }

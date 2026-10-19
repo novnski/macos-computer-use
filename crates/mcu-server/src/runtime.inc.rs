@@ -25,9 +25,16 @@ async fn main() -> ExitCode {
         .and_then(|value| value.parse::<u64>().ok())
         .map(|value| Duration::from_millis(value.clamp(50, 60_000)))
         .unwrap_or_else(|| Duration::from_secs(60));
+    let engine: Arc<dyn EngineService> = match std::env::var_os("MACOS_COMPUTER_USE_ENGINE_SOCKET") {
+        Some(path) => Arc::new(EngineSocketClient::new(PathBuf::from(path))),
+        None => Arc::new(LocalEngine::with_observation_ttl(
+            telemetry.clone(),
+            observation_ttl,
+        )),
+    };
     let service = match (MigrationServer {
         telemetry: telemetry.clone(),
-        engine: LocalEngine::with_observation_ttl(telemetry.clone(), observation_ttl),
+        engine,
     })
     .serve(stdio())
     .await

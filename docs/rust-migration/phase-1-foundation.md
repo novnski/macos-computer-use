@@ -114,3 +114,37 @@ This uses the public Quartz window-capture API as a migration proof, not yet as 
 replacement. ScreenCaptureKit parity, first-capture confirmation handling, protected-window
 redaction, multi-display scale/rotation and privacy exclusions remain deletion gates for the Swift
 capture implementation.
+
+## App-owned engine transport checkpoint:
+
+- `EngineService` is now the common typed boundary for both embedded and remote engines. A bounded
+  JSONL envelope carries a UUID correlation id, `TraceContext` and `EngineRequest`; replies carry
+  the matching id plus `EngineResponse` or a stable code/message/outcome. The MCP layer therefore
+  preserves refusal versus unknown outcomes across the process boundary;
+- migration-host mode in the real `mcu-app` binary owns one `LocalEngine` and a private Unix socket.
+  Its directory and socket must be owner-only (0700/0600), paths are length-bounded, an existing
+  entry is replaced only when it is an owner-owned socket, connections are capped at eight, and
+  shutdown removes only the exact device/inode the host created;
+- input and output frames share a fixed bound. Malformed and oversized frames fail closed. The
+  first VM run exposed that accepted sockets inherited nonblocking mode from the polling listener,
+  so fragmented writes could become `EAGAIN`; every accepted stream now returns to blocking mode on
+  its dedicated bounded request thread before reading;
+- `mcu-server` selects `EngineSocketClient` only when the migration socket is explicitly present.
+  Otherwise all existing probes keep their embedded engine. A connected server owns no local
+  observation or intervention store and emits only MCP spans; engine spans and native work stay in
+  the app process with the same trace id;
+- SSD VM `rust-engine-ipc`: PASS in 7 s. One app host served two independent MCP server processes.
+  Server B's observation retired server A's token, A received a remote `stale_observation`, and B
+  dispatched exactly one background AXPress. The artifact also proves malformed/oversized refusal,
+  socket permissions, cross-process trace correlation, no engine spans in either server trace and
+  clean socket removal. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T19-37-29-578Z/summary.json`;
+- the exact binary passed all 15 Rust VM suites in one matrix, covering the embedded backend and
+  the app-owned socket backend together. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T19-38-47-522Z/summary.json`. After tightening
+  request-thread slot accounting, the final build re-passed `rust-foundation` and
+  `rust-engine-ipc`:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T19-45-49-346Z/summary.json`.
+
+The host is deliberately headless in this checkpoint. Running it for the full GPUI app lifecycle,
+then propagating cancellation/disconnect/shutdown, remain `RM-015B` and `RM-015C`.

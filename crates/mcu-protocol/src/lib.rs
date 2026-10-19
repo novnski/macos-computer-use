@@ -26,8 +26,8 @@ pub enum ProtocolError {
     FrameTooLarge { limit: usize },
     #[error("protocol frame is not valid JSON: {0}")]
     InvalidJson(#[from] serde_json::Error),
-    #[error("protocol write failed: {0}")]
-    Write(#[from] std::io::Error),
+    #[error("protocol I/O failed: {0}")]
+    Io(#[from] std::io::Error),
 }
 
 /// Incremental newline-delimited JSON decoder with one bound across complete and partial frames.

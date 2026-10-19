@@ -392,31 +392,5 @@ fn app_target(app: String) -> AppTarget {
 }
 
 fn error_outcome(error: &EngineError) -> Outcome {
-    match error {
-        EngineError::ProtectedTarget(_)
-        | EngineError::WorkerTarget
-        | EngineError::UserBlocked
-        | EngineError::StaleObservation
-        | EngineError::ElementNotObserved
-        | EngineError::ElementChanged
-        | EngineError::ElementIdentityUnavailable
-        | EngineError::ElementDisabled
-        | EngineError::ActionUnsupported(_)
-        | EngineError::ActionPreparation(_)
-        | EngineError::InvalidInput(_)
-        | EngineError::SecureField
-        | EngineError::ValueTargetUnsupported
-        | EngineError::TextNotFound
-        | EngineError::AmbiguousText
-        | EngineError::NoFocusedElement
-        | EngineError::UnsupportedKey(_)
-        | EngineError::InterventionMonitorUnavailable
-        | EngineError::UserInteractionActive(_)
-        | EngineError::UserInterventionRequiresObservation => Outcome::Refused,
-        EngineError::AccessibilityActionOutcomeUnknown(_)
-        | EngineError::InputInterrupted
-        | EngineError::AppTerminatedDuringInput => Outcome::Unknown,
-        EngineError::EventCreation => Outcome::Error,
-        _ => Outcome::Error,
-    }
+    error.outcome()
 }

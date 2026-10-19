@@ -1,11 +1,3 @@
-pub trait EngineService: Send + Sync {
-    fn handle(
-        &self,
-        request: EngineRequest,
-        trace: TraceContext,
-    ) -> Result<EngineResponse, EngineError>;
-}
-
 #[derive(Clone)]
 pub struct LocalEngine {
     telemetry: Telemetry,

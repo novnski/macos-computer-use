@@ -1,10 +1,10 @@
-use std::{process::ExitCode, time::Duration};
+use std::{path::PathBuf, process::ExitCode, sync::Arc, time::Duration};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use mcu_engine::{
-    AppTarget, AxActionOptions, CaptureOptions, EngineError, InsertTextOptions, LocalEngine,
-    ObserveOptions, ObservedAction, PressKeyOptions, PressOptions, SelectTextOptions,
-    SetValueOptions, TextSelection,
+    AppTarget, AxActionOptions, CaptureOptions, EngineError, EngineService, EngineSocketClient,
+    InsertTextOptions, LocalEngine, ObserveOptions, ObservedAction, PressKeyOptions, PressOptions,
+    SelectTextOptions, SetValueOptions, TextSelection,
 };
 use mcu_protocol::{Outcome, TraceContext};
 use mcu_telemetry::{Level, SafeLabel, Telemetry, TelemetryConfig};
@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone)]
 struct MigrationServer {
     telemetry: Telemetry,
-    engine: LocalEngine,
+    engine: Arc<dyn EngineService>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]

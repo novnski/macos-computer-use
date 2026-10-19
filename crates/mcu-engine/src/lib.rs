@@ -16,6 +16,9 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
+mod transport;
+pub use transport::{DEFAULT_ENGINE_FRAME_BYTES, EngineSocketClient, EngineSocketHost};
+
 const DEFAULT_OBSERVATION_TTL: Duration = Duration::from_secs(60);
 const MAX_ACTIVE_OBSERVATIONS: usize = 64;
 const MAX_RETIRED_OBSERVATIONS: usize = 256;
@@ -340,6 +343,7 @@ pub enum ActionEffectKind {
 // Cohesive implementation fragments stay below the repository's authored-file token ceiling while
 // sharing this crate's typed boundary. They are include fragments, not separate public APIs.
 include!("store.inc.rs");
+include!("service_trait.inc.rs");
 include!("service.inc.rs");
 
 #[cfg(target_os = "macos")]
