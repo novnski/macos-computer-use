@@ -556,7 +556,12 @@ extension Worker {
         guard let path = input["path"] as? [String], (1...8).contains(path.count), path.allSatisfy({ !$0.isEmpty && $0.count <= 300 }) else {
             try fail("invalid_menu_path", "path must list 1-8 exact menu titles, starting with the top-level menu")
         }
-        let (item, titles) = try resolveMenuPath(path, pid: state.pid)
+        // An observation-free shortcut presses the item its chord matched: an Option alternate
+        // shares its primary's title (Keynote's two "New…"; review of e51d009).
+        var itemPid: pid_t = 0
+        let matched = input["shortcut"] != nil ? shortcutItem.flatMap { AXUIElementGetPid($0, &itemPid) == .success && itemPid == state.pid ? ($0, path) : nil } : nil
+        shortcutItem = nil
+        let (item, titles) = try matched ?? resolveMenuPath(path, pid: state.pid)
         guard textAttribute(item, kAXRoleAttribute) == kAXMenuItemRole, submenuOf(item) == nil else {
             try fail("menu_item_not_command", "\(titles.joined(separator: " > ")) opens a submenu; name one of its commands")
         }

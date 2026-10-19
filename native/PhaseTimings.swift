@@ -85,6 +85,7 @@ extension Worker {
     /// (docs/features/tool-loop.md, section 14). Any other request passes through unchanged.
     func implicitObservation(_ input: [String: Any]) throws -> [String: Any] {
         let operation = input["operation"] as? String ?? ""
+        shortcutItem = nil
         guard ["menu_invoke", "press_key"].contains(operation), let identity = input["app"] as? String else { return input }
         if let given = input["observationId"] as? String, snapshots[given] != nil || retired[given] != nil || UUID(uuidString: given) != nil { return input }
         let app = try resolve(identity)
@@ -109,6 +110,7 @@ extension Worker {
             output["operation"] = "menu_invoke"
             output["path"] = path
             output["shortcut"] = key
+            shortcutItem = item
             return try implicitlyObserved(output, app)
         }
         return try implicitlyObserved(input, app)

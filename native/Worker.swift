@@ -107,6 +107,9 @@ final class Worker {
     /// its outcome was not confirmed): an observation-free call waits for a fresh look at them
     /// (docs/features/tool-loop.md, section 14). Any observation or screenshot of the app clears it.
     var needsObservation = Set<pid_t>()
+    /// The menu item an observation-free shortcut matched (PhaseTimings.implicitObservation), pressed
+    /// as found: re-resolving its title would press the primary of an Option alternate.
+    var shortcutItem: AXUIElement?
     /// The last macos_start_app of each app in this session: when, the action generation it made,
     /// and the window-server windows the app already had (none when it was not running). A
     /// window-created wait right after it counts windows opened since the start (Waits.swift).
