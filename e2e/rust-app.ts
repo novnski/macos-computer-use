@@ -2,9 +2,12 @@
 // receipt, structured trace and actual desktop screenshot.
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 const run = promisify(execFile);
 const root = resolve(import.meta.dir, "..");
@@ -12,6 +15,8 @@ const artifact = resolve(root, `artifacts/rust-app-${Date.now()}`);
 const privateDirectory = resolve(artifact, "private");
 const traceFile = resolve(privateDirectory, "trace.jsonl");
 const readyFile = resolve(privateDirectory, "ready");
+const engineSocket = resolve(privateDirectory, "engine.sock");
+const serverTrace = resolve(privateDirectory, "server-trace.jsonl");
 const screenshot = resolve(artifact, "gpui-preview.png");
 const binary =
   process.env.MACOS_COMPUTER_USE_RUST_APP ?? resolve(root, "dist/mcu-app");
@@ -73,8 +78,9 @@ const app = spawn(binary, [], {
   env: {
     ...baseEnv,
     MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
+    MACOS_COMPUTER_USE_ENGINE_SOCKET: engineSocket,
     MACOS_COMPUTER_USE_READY_FILE: readyFile,
-    MACOS_COMPUTER_USE_EXIT_AFTER_MS: "4000",
+    MACOS_COMPUTER_USE_EXIT_AFTER_MS: "8000",
   },
   stdio: ["ignore", "pipe", "pipe"],
 });
@@ -92,6 +98,50 @@ assert.ok(
   await stat(readyFile).catch(() => undefined),
   "GPUI preview reports ready",
 );
+const engineSocketStat = await stat(engineSocket);
+assert.equal(engineSocketStat.isSocket(), true);
+assert.equal(engineSocketStat.mode & 0o777, 0o600);
+
+const transport = new StdioClientTransport({
+  command: resolve(root, "dist/mcu-server"),
+  env: {
+    ...baseEnv,
+    MACOS_COMPUTER_USE_MIGRATION_PROBE: "1",
+    MACOS_COMPUTER_USE_ENGINE_SOCKET: engineSocket,
+    MACOS_COMPUTER_USE_TRACE_FILE: serverTrace,
+  },
+  stderr: "pipe",
+});
+let serverStderr = "";
+transport.stderr?.on("data", (chunk) => {
+  serverStderr += String(chunk);
+});
+const client = new Client({ name: "rust-headed-engine-e2e", version: "1" });
+await client.connect(transport);
+const targetPid = snapshot.applications.frontmost?.pid;
+assert.ok(
+  targetPid,
+  "probe captured a frontmost target before the preview activated",
+);
+const remoteObserve = await client.callTool(
+  {
+    name: "mcu_rust_observe",
+    arguments: { app: String(targetPid), limit: 20, max_depth: 6 },
+  },
+  { timeout: 30_000 },
+);
+const remoteObserveText =
+  remoteObserve.content.find((item) => item.type === "text")?.text ?? "";
+assert.equal(remoteObserve.isError, false, remoteObserveText);
+const remoteObservation = JSON.parse(remoteObserveText) as {
+  app: { pid: number };
+  elements: unknown[];
+};
+assert.equal(remoteObservation.app.pid, targetPid);
+assert.ok(remoteObservation.elements.length > 0);
+await client.close();
+assert.equal(serverStderr, "");
+
 await run("screencapture", ["-x", screenshot], { timeout: 10_000 });
 const pixels = await readFile(screenshot);
 assert.equal(pixels.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
@@ -131,6 +181,11 @@ const exit = await Promise.race([
   ),
 ]);
 assert.deepEqual(exit, { code: 0, signal: null }, appStderr);
+assert.equal(
+  existsSync(engineSocket),
+  false,
+  "GPUI quit removed its engine socket",
+);
 
 const trace = (await readFile(traceFile, "utf8"))
   .trim()
@@ -139,6 +194,40 @@ const trace = (await readFile(traceFile, "utf8"))
 assert.ok(trace.some((event) => event.event === "span_end"));
 assert.ok(trace.some((event) => event.event === "gpui_start"));
 assert.ok(trace.some((event) => event.event === "gpui_stop"));
+assert.ok(trace.some((event) => event.event === "engine_host_start"));
+assert.ok(trace.some((event) => event.event === "engine_host_stop"));
+const serverEvents = (await readFile(serverTrace, "utf8"))
+  .trim()
+  .split("\n")
+  .map((line) => JSON.parse(line) as Record<string, unknown>);
+assert.equal(
+  serverEvents.some((event) =>
+    (
+      (event.fields as Record<string, unknown> | undefined)?.operation as
+        | string
+        | undefined
+    )?.startsWith("engine."),
+  ),
+  false,
+  "headed connected server embeds no engine",
+);
+const mcpTraceIds = new Set(
+  serverEvents
+    .filter(
+      (event) =>
+        (event.fields as Record<string, unknown> | undefined)?.operation ===
+        "mcp.rust_observe",
+    )
+    .map((event) => event.traceId as string),
+);
+assert.ok(
+  trace.some(
+    (event) =>
+      (event.fields as Record<string, unknown> | undefined)?.operation ===
+        "engine.observe" && mcpTraceIds.has(event.traceId as string),
+  ),
+  "headed app engine span preserves the MCP trace id",
+);
 
 await writeFile(
   resolve(artifact, "result.json"),
@@ -151,6 +240,10 @@ await writeFile(
       screenshot,
       screenshotBytes: pixels.length,
       recognized,
+      remoteObservation,
+      socketMode: (engineSocketStat.mode & 0o777).toString(8),
+      socketRemoved: !existsSync(engineSocket),
+      serverTraceEvents: serverEvents.length,
     },
     null,
     2,

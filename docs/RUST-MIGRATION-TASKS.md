@@ -21,11 +21,11 @@ SSD-backed Tart test VMs.
 
 ## Current resume point
 
-`RM-015B` is `in_progress`: in headed preview mode, start `EngineSocketHost` before the GPUI window
-opens, retain it for the entire blocking `Application::run`, and drop it before telemetry shutdown.
-Extend the headed VM E2E so an MCP server observes through the socket while the rendered window is
-still OCR-visible; let the existing GPUI timer perform a normal quit, then prove socket removal,
-clean host-stop telemetry and no request thread left behind.
+No task is partially implemented. `RM-015B` is complete and the test VM is stopped. The next task is
+`RM-015C`: add request deadlines and cancellation identity to the engine envelope, let the server
+signal cancellation/disconnect, and let host shutdown cancel active requests before removing its
+socket. It must preserve the no-replay boundary: a cancellation before dispatch is `cancelled`; one
+after a physical/uncertain dispatch is `unknown`, with held-input cleanup where applicable.
 
 `RM-040B2` remains pending on that transport for cancellation/disconnect/shutdown propagation.
 
@@ -40,6 +40,9 @@ Latest complete evidence for `RM-015A`:
 focused `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T19-37-29-578Z/summary.json`;
 full matrix `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T19-38-47-522Z/summary.json`;
 final focused `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T19-45-49-346Z/summary.json`.
+Latest complete evidence for `RM-015B`:
+headed `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T19-55-28-153Z/summary.json`;
+final lifecycle set `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T19-56-48-128Z/summary.json`.
 
 ## Tasks
 
@@ -54,7 +57,7 @@ final focused `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T19-45-49-346Z
 | RM-014 | pending | RM-060, RM-061, RM-063 | Replace the production Swift menu-bar/settings/setup shell with GPUI and the embedded Rust engine. | Gate: signed production identity launches and all interface/setup E2Es pass. |
 | RM-015 | pending | RM-015A, RM-015B, RM-015C | Make the GPUI app the single engine owner and expose typed engine requests over its private Unix socket; let the Rust MCP server connect without duplicating engine state. | Gate: app-hosted and in-memory transport E2Es return identical typed results and preserve one privacy identity. |
 | RM-015A | complete | RM-010, RM-013 | Add typed bounded framing, private app-hosted Unix socket and remote engine client behind the existing `EngineService` contract. | Full matrix `2026-10-19T19-38-47-522Z`; final focused `2026-10-19T19-45-49-346Z`. |
-| RM-015B | in_progress | RM-015A | Run the engine host throughout the real GPUI app lifecycle and stop/clean it on app quit without blocking the UI executor. | Gate: headed VM app serves engine calls while rendering and exits without stale socket/thread. |
+| RM-015B | complete | RM-015A | Run the engine host throughout the real GPUI app lifecycle and stop/clean it on app quit without blocking the UI executor. | Headed `rust-app`; final lifecycle set `2026-10-19T19-56-48-128Z`. |
 | RM-015C | pending | RM-015B | Require the app-owned engine for connected production servers and propagate deadlines, cancellation, disconnect and shutdown without replay. | Gate: server/app transport failure and cancellation E2Es pass with no embedded duplicate engine. |
 | RM-020 | complete | RM-010 | Implement passive permission, platform, frontmost and running-app discovery with no prompt or activation. | `07fae25`; `rust-foundation`. |
 | RM-021 | complete | RM-020 | Implement bounded multi-window AX traversal, geometry validation and native-fixture observation proof. | `e1cd068`, `8f57d34`, `61e76cb`; `rust-observe`. |

@@ -1,6 +1,7 @@
 use std::{
     path::PathBuf,
     process::ExitCode,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -129,12 +130,8 @@ fn main() -> ExitCode {
             eprintln!("mcu-app engine host requires MACOS_COMPUTER_USE_ENGINE_SOCKET");
             return ExitCode::from(64);
         };
-        let frame_limit = std::env::var("MACOS_COMPUTER_USE_ENGINE_MAX_FRAME_BYTES")
-            .ok()
-            .and_then(|value| value.parse::<usize>().ok())
-            .map(|value| value.clamp(256, DEFAULT_ENGINE_FRAME_BYTES))
-            .unwrap_or(DEFAULT_ENGINE_FRAME_BYTES);
-        let host = match EngineSocketHost::start(&socket_path, engine.clone(), frame_limit) {
+        let host = match EngineSocketHost::start(&socket_path, engine.clone(), engine_frame_limit())
+        {
             Ok(value) => value,
             Err(error) => {
                 eprintln!("mcu-app engine host failed: {error}");
@@ -193,7 +190,26 @@ fn main() -> ExitCode {
         );
         return ExitCode::from(78);
     }
+    let engine_host = match std::env::var_os("MACOS_COMPUTER_USE_ENGINE_SOCKET") {
+        Some(path) => {
+            match EngineSocketHost::start(PathBuf::from(path), engine.clone(), engine_frame_limit())
+            {
+                Ok(value) => {
+                    telemetry
+                        .event(Level::Info, "engine_host_start", None)
+                        .emit();
+                    Some(value)
+                }
+                Err(error) => {
+                    eprintln!("mcu-app headed engine host failed: {error}");
+                    return ExitCode::from(70);
+                }
+            }
+        }
+        None => None,
+    };
 
+    let engine_host = Arc::new(Mutex::new(engine_host));
     telemetry.event(Level::Info, "gpui_start", None).emit();
     let _ = telemetry.flush(Duration::from_secs(1));
     let ready_file = std::env::var_os("MACOS_COMPUTER_USE_READY_FILE").map(PathBuf::from);
@@ -202,9 +218,21 @@ fn main() -> ExitCode {
         .and_then(|value| value.parse::<u64>().ok())
         .filter(|value| *value > 0);
     let app_telemetry = telemetry.clone();
+    let app_engine_host = engine_host.clone();
     Application::new().run(move |cx: &mut App| {
         let quit_telemetry = app_telemetry.clone();
+        let quit_engine_host = app_engine_host.clone();
         cx.on_app_quit(move |_| {
+            let stopped_host = quit_engine_host
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take();
+            if let Some(host) = stopped_host {
+                drop(host);
+                quit_telemetry
+                    .event(Level::Info, "engine_host_stop", None)
+                    .emit();
+            }
             let quit_telemetry = quit_telemetry.clone();
             async move {
                 quit_telemetry.event(Level::Info, "gpui_stop", None).emit();
@@ -248,6 +276,24 @@ fn main() -> ExitCode {
             .detach();
         }
     });
+    if let Some(host) = engine_host
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take()
+    {
+        drop(host);
+        telemetry
+            .event(Level::Info, "engine_host_stop", None)
+            .emit();
+    }
     let _ = telemetry.shutdown(Duration::from_secs(1));
     ExitCode::SUCCESS
+}
+
+fn engine_frame_limit() -> usize {
+    std::env::var("MACOS_COMPUTER_USE_ENGINE_MAX_FRAME_BYTES")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .map(|value| value.clamp(256, DEFAULT_ENGINE_FRAME_BYTES))
+        .unwrap_or(DEFAULT_ENGINE_FRAME_BYTES)
 }

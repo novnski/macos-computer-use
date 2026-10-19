@@ -148,3 +148,25 @@ capture implementation.
 
 The host is deliberately headless in this checkpoint. Running it for the full GPUI app lifecycle,
 then propagating cancellation/disconnect/shutdown, remain `RM-015B` and `RM-015C`.
+
+## Headed app-engine lifecycle checkpoint:
+
+- headed preview mode now starts the same `EngineSocketHost` before `Application::run` opens its
+  window. The host owns a clone of the exact `LocalEngine` used for the preview snapshot and runs
+  all socket work on its own bounded threads, never GPUI's executor;
+- the first headed VM run proved GPUI's `cx.quit()` path does not unwind the outer Rust stack before
+  process exit: the app exited 0 but left its socket pathname. Host ownership now sits in a shared
+  single-take slot and `on_app_quit` drops it before the asynchronous `gpui_stop` flush. A fallback
+  take after `Application::run` covers platforms that do unwind normally;
+- SSD VM `rust-app`: PASS in 13 s. While the rendered preview remained on screen, an independent
+  MCP server observed the pre-preview frontmost app through the socket. The desktop screenshot was
+  valid PNG, Vision read the Rust title and Accessibility card, the app trace contained the
+  correlated engine span, the server trace contained no engine span, and normal timer quit emitted
+  both stop events and removed the socket. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T19-55-28-153Z/summary.json`;
+- the final build passed `rust-foundation`, headed `rust-app` and headless `rust-engine-ipc`
+  together. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T19-56-48-128Z/summary.json`.
+
+Deadline/cancellation/disconnect propagation remains `RM-015C`; headed lifecycle and ownership no
+longer block it.
