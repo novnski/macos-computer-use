@@ -21,11 +21,11 @@ SSD-backed Tart test VMs.
 
 ## Current resume point
 
-No task is partially implemented. `RM-037A` is complete, all 18 Rust VM suites passed and the test
-VM is stopped. The next task is `RM-037B`: carry the server session id into every engine invocation
-and enforce global Pause/Stop, per-target stopped membership, worker-self, protected and user-blocked
-decisions before native read, capture or mutation work. Refusals must not consume authority or emit
-content counts/pixels.
+`RM-037B` is `in_progress`: carry server session identity in `RequestControl`; enforce global Pause
+and per-target stopped membership before native observe/capture/mutation work and recheck in the
+atomic consume closure. Worker-self, protected and user-blocked rules stay in the same pre-native
+decision chain. Status and `turn_ended` remain callable while paused. Refusals must not consume
+authority or emit element/pixel counts.
 
 `RM-040B2` remains pending on that transport for cancellation/disconnect/shutdown propagation.
 
@@ -94,7 +94,7 @@ full matrix `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T21-23-23-812Z/s
 | RM-036 | complete | RM-030 | Add a bounded per-app CGEvent tap on a dedicated run loop; attach generation/quiet status to reads and atomically recheck it before mutation consume. | `rust-intervention`; complete 13-suite matrix in `2026-10-19T18-45-09-526Z`. |
 | RM-037 | pending | RM-015, RM-035, RM-036 | Port consent target routing, global Pause/Stop, per-task app ownership and settings/readback without caller-writable escalation. | Gate: consent, interface stop and approval-model E2Es pass on Rust. |
 | RM-037A | complete | RM-015 | Add shared app-owned task/session identity plus global Pause/Stop and per-app stopped-session state with lifecycle cleanup. | `rust-operator-state`; full matrix `2026-10-19T21-23-23-812Z`. |
-| RM-037B | pending | RM-037A, RM-035 | Apply worker-self, protected, user-blocked and operator-stop decisions at every production target/checkpoint. | Gate: no blocked read, capture or mutation reaches native dispatch. |
+| RM-037B | in_progress | RM-037A, RM-035 | Apply worker-self, protected, user-blocked and operator-stop decisions at every production target/checkpoint. | Gate: no blocked read, capture or mutation reaches native dispatch. |
 | RM-038 | pending | RM-036, RM-037A | Port foreground policy, idle authorization, focus guard, activation rollback and foreground leases. | Gate: focus-guard and lease-video suites preserve the user's app/Space. |
 | RM-039 | pending | RM-024, RM-036 | Add settled successor reads, stable effects and observation refresh rules without making uncertain actions replayable. | Gate: native-actions effect/settle cases pass with bounded latency. |
 | RM-040 | pending | RM-040A, RM-040B, RM-040C, RM-040D | Complete background/foreground keyboard, chords, holds and typed-text routes. | Gate: all native-actions and Chromium keyboard cases pass. |
