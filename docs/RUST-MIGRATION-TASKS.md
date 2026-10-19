@@ -21,12 +21,14 @@ SSD-backed Tart test VMs.
 
 ## Current resume point
 
-No task is partially implemented. `RM-015C1` is complete, all 16 Rust VM suites passed and the test
-VM is stopped. The next task is `RM-015C2`: make remote tool handlers extract the MCP request
-cancellation token; on cancellation or server disconnect send a separate correlated cancel frame
-to the app host while still waiting for the terminal reply that confirms pre/post-dispatch outcome.
-The cancellation connection must never be interpreted as authority to replay or as proof that an
-in-flight action did nothing.
+`RM-015C2A` is `in_progress`: make the running physical-key tool extract the MCP cancellation token,
+send a separate UUID-correlated cancel frame to the app host, and still await the terminal app reply
+that classifies pre/post-dispatch outcome. The host must remember cancel-before-register races in a
+bounded set. The VM will abort a five-second held chord through `AbortController`, then require
+key-up, an `unknown` app span, a stale consumed token and a usable fresh observation.
+
+`RM-015C2B` remains pending to apply the same cancellation helper to every other remote tool and
+server disconnect. A cancelled connection is never evidence that an in-flight action did nothing.
 
 `RM-040B2` remains pending on that transport for cancellation/disconnect/shutdown propagation.
 
@@ -64,7 +66,9 @@ full matrix `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T20-07-42-395Z/s
 | RM-015B | complete | RM-015A | Run the engine host throughout the real GPUI app lifecycle and stop/clean it on app quit without blocking the UI executor. | Headed `rust-app`; final lifecycle set `2026-10-19T19-56-48-128Z`. |
 | RM-015C | pending | RM-015C1, RM-015C2, RM-015C3 | Require the app-owned engine for connected production servers and propagate deadlines, cancellation, disconnect and shutdown without replay. | Gate: server/app transport failure and cancellation E2Es pass with no embedded duplicate engine. |
 | RM-015C1 | complete | RM-015B, RM-040B1 | Add request budgets and host-shutdown cancellation controls with pre/post-dispatch outcome separation and bounded cleanup wait. | `rust-engine-deadline`; full matrix `2026-10-19T20-07-42-395Z`. |
-| RM-015C2 | pending | RM-015C1 | Extract MCP cancellation tokens and send correlated cancel frames on request cancellation or disconnect. | Gate: client cancellation promptly ends app work with no replay and no orphaned request. |
+| RM-015C2 | pending | RM-015C2A, RM-015C2B | Extract MCP cancellation tokens and send correlated cancel frames on request cancellation or disconnect. | Gate: client cancellation promptly ends app work with no replay and no orphaned request. |
+| RM-015C2A | in_progress | RM-015C1 | Propagate MCP cancellation for running physical-key calls through a correlated cancel frame and terminal app reply. | Gate: AbortController releases a held native key, retires authority and leaves the server/app reusable. |
+| RM-015C2B | pending | RM-015C2A | Apply the cancellation helper to every remote tool and server disconnect path, including safe reads and nonphysical mutations. | Gate: cancellation matrix has no orphaned app requests and preserves outcome semantics. |
 | RM-015C3 | pending | RM-015C2 | Require app-owned engine transport for production connected servers; retain embedded engine only behind explicit migration probe/test mode. | Gate: production server refuses absent app host and all connected E2Es pass. |
 | RM-020 | complete | RM-010 | Implement passive permission, platform, frontmost and running-app discovery with no prompt or activation. | `07fae25`; `rust-foundation`. |
 | RM-021 | complete | RM-020 | Implement bounded multi-window AX traversal, geometry validation and native-fixture observation proof. | `e1cd068`, `8f57d34`, `61e76cb`; `rust-observe`. |
