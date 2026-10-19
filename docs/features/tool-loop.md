@@ -721,7 +721,9 @@ image paired with the next observation, as `macos_observe {includeScreenshot}` a
    it is cut). Element IDs are as from `macos_observe`, x/y in screen points (the image line
    says how pixels map), not a `captureId`'s pixel space. The image's own `captureId` works as a
    `macos_screenshot` captureId: an observation of that window for one action in the image's
-   pixels (smoke-2 3c1ab04a). An element destroyed while the paired read reads it (Obsidian
+   pixels (smoke-2 3c1ab04a). The two tokens are one look: an action that sends input with either
+   (or with any observation of the app) uses up every observation of the app from before it
+   (review of 354cadd). An element destroyed while the paired read reads it (Obsidian
    replaced the button the click pressed; smoke-2 5649b5ef) is left out, and the read pairs once
    its two tree reads agree; only a window that is gone fails it. A capture that failed after its read began replaced the action's
    next observation too: the result then has no observationId (`requiresObservation`) and asks
