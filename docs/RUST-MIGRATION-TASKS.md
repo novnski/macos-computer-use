@@ -21,10 +21,11 @@ SSD-backed Tart test VMs.
 
 ## Current resume point
 
-No task is partially implemented. `RM-015C2A` is complete, all 16 Rust VM suites passed and the test
-VM is stopped. The next task is `RM-015C2B`: route every remote engine tool through the shared async
-cancellation helper and verify server disconnect cancels an active app request. Safe reads may end
-as `cancelled`; a consumed or uncertain mutation must retain `unknown`/no-replay semantics.
+`RM-015C2B` is `in_progress`. First route every engine-backed MCP tool through the shared async
+cancellation helper and prove closing a server transport cancels a running held key. Then add
+cooperative `RequestControl` checkpoints to long safe reads/nonphysical native calls that otherwise
+remain inside synchronous macOS APIs after the server disconnects. Safe reads may end as
+`cancelled`; a consumed or uncertain mutation must retain `unknown`/no-replay semantics.
 
 `RM-040B2` remains pending on that transport for cancellation/disconnect/shutdown propagation.
 
@@ -67,7 +68,7 @@ full matrix `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T20-20-09-440Z/s
 | RM-015C1 | complete | RM-015B, RM-040B1 | Add request budgets and host-shutdown cancellation controls with pre/post-dispatch outcome separation and bounded cleanup wait. | `rust-engine-deadline`; full matrix `2026-10-19T20-07-42-395Z`. |
 | RM-015C2 | pending | RM-015C2A, RM-015C2B | Extract MCP cancellation tokens and send correlated cancel frames on request cancellation or disconnect. | Gate: client cancellation promptly ends app work with no replay and no orphaned request. |
 | RM-015C2A | complete | RM-015C1 | Propagate MCP cancellation for running physical-key calls through a correlated cancel frame and terminal app reply. | `rust-engine-deadline`; full matrix `2026-10-19T20-20-09-440Z`. |
-| RM-015C2B | pending | RM-015C2A | Apply the cancellation helper to every remote tool and server disconnect path, including safe reads and nonphysical mutations. | Gate: cancellation matrix has no orphaned app requests and preserves outcome semantics. |
+| RM-015C2B | in_progress | RM-015C2A | Apply the cancellation helper to every remote tool and server disconnect path, including safe reads and nonphysical mutations. | Gate: cancellation matrix has no orphaned app requests and preserves outcome semantics. |
 | RM-015C3 | pending | RM-015C2 | Require app-owned engine transport for production connected servers; retain embedded engine only behind explicit migration probe/test mode. | Gate: production server refuses absent app host and all connected E2Es pass. |
 | RM-020 | complete | RM-010 | Implement passive permission, platform, frontmost and running-app discovery with no prompt or activation. | `07fae25`; `rust-foundation`. |
 | RM-021 | complete | RM-020 | Implement bounded multi-window AX traversal, geometry validation and native-fixture observation proof. | `e1cd068`, `8f57d34`, `61e76cb`; `rust-observe`. |
