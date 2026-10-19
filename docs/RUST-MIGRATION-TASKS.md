@@ -21,11 +21,15 @@ SSD-backed Tart test VMs.
 
 ## Current resume point
 
-No task is partially implemented. `RM-040B1` is complete, the full 14-suite Rust matrix passed and
-the test VM is stopped. The next unblocked architectural task is `RM-015`: make the GPUI app the
-single owner of `LocalEngine` and serve typed `EngineRequest`/`EngineResponse` over a private Unix
-socket. The server must connect through that transport while tests can use the same handler
-in-memory; no second engine store may exist in a connected server.
+`RM-015A` is `in_progress`: add a typed, bounded request/reply envelope, a private Unix-socket host
+owned by `mcu-app`, and a remote `EngineService` client selected explicitly by the migration server.
+The first host mode may be headless but must use the actual app binary and one `LocalEngine`.
+
+Its VM E2E launches one app host plus two independent MCP server processes. Server A observes a
+fixture, server B observes the same pid, and A's token must become stale while B's token remains
+actionable. That cross-process invalidation is the proof that both servers share the app's bounded
+observation/intervention stores. The artifact also verifies socket/directory ownership modes,
+bounded malformed-frame refusal, correlation IDs, clean host shutdown and no legacy fallback.
 
 `RM-040B2` remains pending on that transport for cancellation/disconnect/shutdown propagation.
 
@@ -48,7 +52,10 @@ post-split foundation/key `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T1
 | RM-012 | pending | RM-080, RM-063 | Make the Rust gateway the production installer/CLI default, prove direct-client compatibility, then delete the TypeScript gateway. | Gate: production gateway/distribution E2E with no `gateway.js` child. |
 | RM-013 | complete | RM-010 | Launch a standalone GPUI app without LUNA dependencies; prove OCR-visible UI, permission readback, idle lifecycle and clean exit in the VM. | `07fae25`; `rust-app`. |
 | RM-014 | pending | RM-060, RM-061, RM-063 | Replace the production Swift menu-bar/settings/setup shell with GPUI and the embedded Rust engine. | Gate: signed production identity launches and all interface/setup E2Es pass. |
-| RM-015 | pending | RM-010, RM-013 | Make the GPUI app the single engine owner and expose typed engine requests over its private Unix socket; let the Rust MCP server connect without duplicating engine state. | Gate: app-hosted and in-memory transport E2Es return identical typed results and preserve one privacy identity. |
+| RM-015 | pending | RM-015A, RM-015B, RM-015C | Make the GPUI app the single engine owner and expose typed engine requests over its private Unix socket; let the Rust MCP server connect without duplicating engine state. | Gate: app-hosted and in-memory transport E2Es return identical typed results and preserve one privacy identity. |
+| RM-015A | in_progress | RM-010, RM-013 | Add typed bounded framing, private app-hosted Unix socket and remote engine client behind the existing `EngineService` contract. | Gate: two MCP server processes share one app-owned store; malformed/oversize frames fail closed. |
+| RM-015B | pending | RM-015A | Run the engine host throughout the real GPUI app lifecycle and stop/clean it on app quit without blocking the UI executor. | Gate: headed VM app serves engine calls while rendering and exits without stale socket/thread. |
+| RM-015C | pending | RM-015B | Require the app-owned engine for connected production servers and propagate deadlines, cancellation, disconnect and shutdown without replay. | Gate: server/app transport failure and cancellation E2Es pass with no embedded duplicate engine. |
 | RM-020 | complete | RM-010 | Implement passive permission, platform, frontmost and running-app discovery with no prompt or activation. | `07fae25`; `rust-foundation`. |
 | RM-021 | complete | RM-020 | Implement bounded multi-window AX traversal, geometry validation and native-fixture observation proof. | `e1cd068`, `8f57d34`, `61e76cb`; `rust-observe`. |
 | RM-022 | complete | RM-021 | Add bounded scalar values, secure-field leaf handling and evidence that secrets never enter artifacts or telemetry. | `bada844`; `rust-values`. |
