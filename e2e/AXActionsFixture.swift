@@ -227,6 +227,10 @@ final class Fixture: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItem
                     view.contentView.scroll(to: point); view.reflectScrolledClipView(view.contentView)
                 case "field": field.stringValue = parts.dropFirst().joined(separator: " "); window.makeFirstResponder(field)
                 case "blur": window.makeFirstResponder(nil)
+                case "movewindow":
+                    // "movewindow <dx>": the window moves right by dx points, as one the app moves itself.
+                    let dx = parts.count > 1 ? CGFloat(Double(parts[1]) ?? 0) : 0
+                    window.setFrameOrigin(NSPoint(x: window.frame.minX + dx, y: window.frame.minY))
                 case "clear": invocations.removeAll(); validations.removeAll(); menuEvents.removeAll()
                 case "swap":
                     if parts.dropFirst().first == "arm" { swapArmed = true } else { swapArmed = false; swapItem.title = "Swap Command" }

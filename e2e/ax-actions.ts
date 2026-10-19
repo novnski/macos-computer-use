@@ -960,6 +960,68 @@ try {
       }
     },
   );
+  // Only a look the model saw counts (review of 354cadd): a refused command's implicit read does not.
+  await check(
+    "a refused observation-free command's own read is no look for a plain key",
+    async () => {
+      const fresh = await connectSession("ax-actions-implicit");
+      try {
+        const menu = await callOn(fresh, "macos_menu", {
+          action: "invoke",
+          app: app(),
+          path: ["Actions", "Disabled Command"],
+        });
+        assert.equal(
+          menu.error?.code,
+          "menu_item_disabled",
+          JSON.stringify(menu),
+        );
+        const key = await callOn(fresh, "macos_press_key", {
+          app: app(),
+          key: "return",
+        });
+        assert.equal(
+          key.error?.code,
+          "observation_required",
+          JSON.stringify(key),
+        );
+        assert.match(String(key.error?.message), /has not looked at/);
+        return key.error;
+      } finally {
+        await fresh.close();
+      }
+    },
+  );
+  // A window that moved (or opened) since the look takes the key where the model did not see it.
+  await check(
+    "a plain key waits for a look when the focused window moved since the last one",
+    async () => {
+      const o = await observe();
+      const before = await state();
+      await fixtureCommand("movewindow 40");
+      try {
+        const error = await refused(
+          "macos_press_key",
+          { app: app(), key: "x" },
+          "observation_required",
+        );
+        assert.match(
+          String(error?.message),
+          /focused window is not one your last look showed/,
+        );
+        assert.match(
+          String(error?.message),
+          new RegExp(String(o.observationId)),
+        );
+        await Bun.sleep(300);
+        assert.equal((await state()).field, before.field);
+        return error;
+      } finally {
+        await fixtureCommand("movewindow -40");
+        await observe();
+      }
+    },
+  );
   // After an earlier look and a confirmed action, the key runs on a fresh implicit observation
   // (smoke-3 0810415c: LibreOffice ctrl+2 right after a menu command).
   await check(

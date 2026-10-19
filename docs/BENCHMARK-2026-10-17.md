@@ -745,7 +745,10 @@ the 22 hung-worker tasks, 5 of 5 canaries). Episodes: `macarena-run-2026-10-19T0
      budget").
 101. **AXPress unsupported fails the click** (product, 878dd2c5, -25205). Fixed (1a437b9): a click
      whose element refuses AXPress (-25200, -25205) is sent as a pointer click at the element
-     (native-actions, "a click on an element that refuses AXPress lands with the pointer").
+     (native-actions, "a click on an element that refuses AXPress lands with the pointer"), only
+     where a hit test finds that element at its centre and it is not disabled (review of 354cadd;
+     "a refused press on an element that another element covers keeps the refusal and clicks
+     nothing", "… that is disabled …").
 102. **Observation-free commands skipped the user's app rules** (product, review of 0d3c222):
      act's consent target came only from its observation, and an observation-free `macos_menu`
      invoke or `macos_press_key` names its app instead, so with app rules on (off by default and in
@@ -759,8 +762,12 @@ the 22 hung-worker tasks, 5 of 5 canaries). Episodes: `macarena-run-2026-10-19T0
      the session's latest look taken after the app's last action (805d5e2, `usedObservation`);
      after any earlier look (a screenshot, an observe, an action's implicit or paired observation),
      with no unconfirmed action since, it runs on a fresh implicit observation (batch C). Only a
-     session that never looked at the app is refused; the look gate after an unconfirmed action
-     stays (8472fece, cmd+h hid LibreOffice). ax-actions, "a plain key with only the app runs on the
+     look the model saw counts, never an implicit read; a script that ran, documents opened, a
+     drop from another app or a focused window the look did not show make it stale, and the
+     refusal names the retry (review of 354cadd; ax-actions, "a refused observation-free command's
+     own read is no look for a plain key", "a plain key waits for a look when the focused window
+     moved since the last one"; structured-actions, "a plain key after a script that ran waits for
+     a look"). The look gate after an unconfirmed action stays (8472fece, cmd+h hid LibreOffice). ax-actions, "a plain key with only the app runs on the
      screenshot just taken", "a plain key after an earlier look and a confirmed action runs on a
      fresh implicit observation", "a plain key in a session that never looked at the app is refused
      before sending". c867c42d: the matcher read every menu within its budget and found no ⇧⌘B; that

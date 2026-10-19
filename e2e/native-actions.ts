@@ -979,6 +979,30 @@ try {
       return { fallback: data.pressFallback, clicks: clicks.length };
     },
   );
+  // The fallback clicks only the element itself (review of 354cadd): not another element lying
+  // over its centre, and not a disabled one; both keep the refusal.
+  for (const [label, what] of [
+    ["Covered refusing press", "another element covers"],
+    ["Disabled refusing press", "is disabled"],
+  ] as const) {
+    await check(
+      `a refused press on an element that ${what} keeps the refusal and clicks nothing`,
+      async () => {
+        const t = await fixtureTime();
+        const o = await observe();
+        const button = find(o, label, "AXButton");
+        const error = await refused(
+          "macos_click",
+          { observationId: o.observationId, elementId: button.elementId },
+          "accessibility_error",
+        );
+        await Bun.sleep(300);
+        const events = await eventsSince(t, ["cover_click", "refusing_click"]);
+        assert.equal(events.length, 0, JSON.stringify(events));
+        return error;
+      },
+    );
+  }
   await check(
     "target focused without a focused element is refused",
     async () => {
@@ -1963,6 +1987,40 @@ try {
         "canvas click through the captureId",
       );
       return { captureId: image.captureId, clicks: clicks.length };
+    },
+  );
+  // One paired read hands out two tokens (its observationId and its captureId); an action with
+  // either uses up both (review of 354cadd, finding 4).
+  await check(
+    "an action with a paired read's captureId also uses up its observationId",
+    async () => {
+      const o = await observe();
+      const canvas = find(o, "Canvas");
+      const paired = await ok("macos_click", {
+        observationId: o.observationId,
+        elementId: canvas.elementId,
+        includeScreenshot: true,
+      });
+      const image = paired.screenshot as {
+        captureId: string;
+        pixelWidth: number;
+        pixelHeight: number;
+        bounds: { x: number; y: number; width: number; height: number };
+      };
+      const target = center(canvas);
+      await ok("macos_click", {
+        observationId: image.captureId,
+        x:
+          ((target.x - image.bounds.x) * image.pixelWidth) / image.bounds.width,
+        y:
+          ((target.y - image.bounds.y) * image.pixelHeight) /
+          image.bounds.height,
+      });
+      return await refused(
+        "macos_click",
+        { observationId: paired.observationId, elementId: canvas.elementId },
+        "stale_observation",
+      );
     },
   );
   // A control destroyed during the paired read is left out of it, not an incomplete read

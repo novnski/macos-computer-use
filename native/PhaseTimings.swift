@@ -48,9 +48,18 @@ extension Worker {
                 PhaseTimings.mark("lease")
                 return try self.actWithEffect(input)
             }
-            if let pid = state?.pid { lastActed[pid] = dispatchStarted }
+            if let pid = state?.pid {
+                lastActed[pid] = dispatchStarted
+                retireObservations(of: pid, before: dispatchStarted, keep: result["observationId"] as? String, operation: verb(operation))
+            }
         } catch {
             if (error as? Failure)?.sentNothing != true, let pid = state?.pid { lastActed[pid] = dispatchStarted }
+            // An action that got as far as input used up its observation; only then do the app's
+            // other observations go with it (a refusal before that, such as outside input since
+            // the read, leaves them as they were).
+            if (error as? Failure)?.sentNothing != true, let id = used, let pid = state?.pid, snapshots[id] == nil {
+                retireObservations(of: pid, before: dispatchStarted, keep: nil, operation: verb(operation))
+            }
             if let id = used, let state = state, snapshots[id] == nil {
                 // act() consumed the observation on the way in. A refusal that sent nothing leaves it
                 // valid (docs/features/tool-loop.md, section 12a), unless another observation of the
@@ -68,7 +77,7 @@ extension Worker {
             // makes the outcome known; otherwise the app waits for a look, and the refusal says why
             // (smoke-2 258922d0).
             let kind = (result["effect"] as? [String: Any])?["kind"] as? String
-            if result["observationId"] != nil { looked(pid) }
+            if let next = result["observationId"] as? String { looked(pid, id: next) }
             else if kind == "changed", result["lateAction"] == nil { needsObservation.removeValue(forKey: pid) }
             else {
                 needsObservation[pid] = result["lateAction"] != nil ? "its last action got no answer in time, so it was not confirmed"
@@ -107,7 +116,7 @@ extension Worker {
                     let isFresh = { (row: [String: Any]) in fresh.contains(row["elementId"] as? String ?? "") }
                     result["observationId"] = next
                     result["elements"] = rows.filter(isFresh) + rows.filter { !isFresh($0) }
-                    looked(pid)
+                    looked(pid, id: next as? String)
                 }
                 result["screenshot"] = paired["screenshot"] ?? NSNull()
                 // The screenshot is that look: no "take a new screenshot" for a captureId click.
@@ -132,6 +141,15 @@ extension Worker {
         return result
     }
     private func verb(_ operation: String) -> String { operation.replacingOccurrences(of: "_", with: " ") }
+    /// An action that sent input uses up every observation of the app from before it, not only the
+    /// one it named: a paired read's captureId and observationId would otherwise each authorize an
+    /// action on that state (review of 354cadd, finding 4).
+    func retireObservations(of pid: pid_t, before date: Date, keep: String?, operation: String) {
+        for (id, snapshot) in snapshots where snapshot.pid == pid && snapshot.created < date && id != keep {
+            retire(id, .replaced(source: "the \(operation) after it"), successor: keep)
+            snapshots.removeValue(forKey: id)
+        }
+    }
     /// macos_menu invoke and macos_press_key with an explicit app and no observation ID (or a
     /// placeholder that is no ID): a fresh, bounded observation of the app, taken without
     /// acknowledging the user's own input, after the checks that stand in for the agent's look
@@ -153,22 +171,7 @@ extension Worker {
             try feedback.begin(app: name, operation: "reading menus", session: sessionID, pid: app.processIdentifier)
             let match = findMenuItem(forKey: key, pid: app.processIdentifier)
             feedback.finish()
-            guard let (item, path) = match else {
-                // A plain key goes to whatever has focus, so it needs a look at the app (BENCHMARK
-                // item 103). The session's own look since the app's last action (a screenshot's
-                // captureId, an observation, an action's next observation) is used as it is. After
-                // an earlier look, with no unconfirmed action since (the look gate above), the key
-                // runs on a fresh implicit observation, whose input check still refuses it after
-                // outside input. Only an app this session never looked at needs an observe first.
-                if let look = freshLook(app.processIdentifier) {
-                    var output = input
-                    output["observationId"] = look
-                    output["observedImplicitly"] = look
-                    return output
-                }
-                if lastLook[app.processIdentifier] != nil { return try implicitlyObserved(input, app) }
-                try refuse("observation_required", "Without an observation, only a shortcut of one of \(name)'s menu commands runs; \(key) is none, so it would go to whatever has focus, and this session has not looked at \(name) yet. Nothing was sent. Take a look (macos_observe, or macos_screenshot of its window), then send the key again or pass that observationId.")
-            }
+            guard let (item, path) = match else { return try plainKeyOnLook(input, app, key: key, name: name) }
             guard attribute(item, kAXEnabledAttribute) as? Bool != false else {
                 try refuse("observation_required", "\(key) is \(path.joined(separator: " > ")), which \(name) reports disabled. Nothing was sent. A background app validates menus without a key window; observe the app, then pass its observationId (with delivery \"foreground\" if the command needs the app in front).")
             }
@@ -185,11 +188,42 @@ extension Worker {
         }
         return try implicitlyObserved(input, app)
     }
+    /// A plain key with only the app (BENCHMARK item 103; review of 354cadd). It goes to whatever has
+    /// focus, so it needs a look the model saw (an observation, a screenshot's captureId, an action's
+    /// next observation; never an implicit read), with nothing since that the model did not see: a
+    /// script that ran in the app, documents opened in it, a drop from another app, or a focused
+    /// window that look did not show. The look is used as it is while no action followed it;
+    /// otherwise, with no unconfirmed action since (the look gate before this), the key runs on a
+    /// fresh implicit observation, whose input check still refuses it after outside input. In
+    /// doubt it is refused, and the refusal names the retry.
+    private func plainKeyOnLook(_ input: [String: Any], _ app: NSRunningApplication, key: String, name: String) throws -> [String: Any] {
+        let pid = app.processIdentifier
+        guard let look = looks[pid] else {
+            try refuse("observation_required", "Without an observation, only a shortcut of one of \(name)'s menu commands runs; \(key) is none, so it would go to whatever has focus, and this session has not looked at \(name) yet. Nothing was sent. Take a look (macos_observe, or macos_screenshot of its window), then send the key again or pass that observationId.")
+        }
+        let retry = "Nothing was sent. Look again (macos_observe, or macos_screenshot of its window), then send the key again" + (snapshots[look.id] != nil ? ", or pass observationId \(look.id) to send it on your last look as it is." : ".")
+        if let change = unseenChanges[pid], change.at > look.at {
+            try refuse("observation_required", "\(name) may have changed since your last look (\(change.reason)), and \(key) would go to whatever has focus now. \(retry)")
+        }
+        let root = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(root, 1)
+        if !look.windows.isEmpty, let window = AXActionSupport.element(attribute(root, kAXFocusedWindowAttribute)), let rect = frame(window),
+           !look.windows.contains(where: { Worker.sameFrame($0, rect) }) {
+            try refuse("observation_required", "\(name)'s focused window is not one your last look showed (it opened, moved or changed size since), and \(key) would go to it. \(retry)")
+        }
+        if let fresh = freshLook(pid) {
+            var output = input
+            output["observationId"] = fresh
+            output["observedImplicitly"] = fresh
+            return output
+        }
+        return try implicitlyObserved(input, app)
+    }
     /// The bounded, AX-only observation an observation-free call runs on: no window capture
     /// stream, no recording indicator, and the user's own input left unacknowledged.
     private func implicitlyObserved(_ input: [String: Any], _ app: NSRunningApplication) throws -> [String: Any] {
         var output = input
-        output["observationId"] = try observe(["app": String(app.processIdentifier), "limit": 1, "acknowledgeIntervention": false], captureIndicator: false)["observationId"]
+        output["observationId"] = try observe(["app": String(app.processIdentifier), "limit": 1, "acknowledgeIntervention": false], captureIndicator: false, implicit: true)["observationId"]
         output["implicitObservation"] = true
         return output
     }

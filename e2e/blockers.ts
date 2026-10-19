@@ -250,7 +250,12 @@ function button(observation: Observation, title: string) {
   if (!found) throw new Error(`Button ${title} missing from observation`);
   return found;
 }
-async function present(name: string, kind: string) {
+async function present(
+  name: string,
+  kind: string,
+  // Content the dialog fills in after it appears (an open panel's out-of-process view).
+  ready: (blocker: Blocker) => boolean = () => true,
+) {
   await command(name);
   await until(state, (value) => value.presenting?.includes(name), name);
   const report = await until(
@@ -258,9 +263,13 @@ async function present(name: string, kind: string) {
     // AppKit can publish a deferred window to AX before the window server lists it.
     (value) =>
       own(value.blockers).some(
-        (item) => item.kind === kind && typeof item.windowId === "number",
+        (item) =>
+          item.kind === kind &&
+          typeof item.windowId === "number" &&
+          ready(item as Blocker),
       ),
     `${name} detected as ${kind}`,
+    15000,
   );
   return {
     report,
@@ -757,7 +766,12 @@ nodeRepl.write(JSON.stringify({ kinds: found.map((item) => item.kind), error }))
   });
 
   await foregroundOnly("open panel (NSOpenPanel.runModal)", async () => {
-    const { blocker } = await present("open", "app_dialog");
+    // The panel's buttons and file browser come from its service process, after the window.
+    const { blocker } = await present(
+      "open",
+      "app_dialog",
+      (item) => Boolean(item.remoteService) && item.buttons.length > 0,
+    );
     check(
       "open panel: app-modal panel",
       blocker.scope === "app" &&

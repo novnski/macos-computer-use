@@ -132,11 +132,21 @@ enum StructuredActions {
             }
         case "script_run":
             // A script whose outcome is unknown leaves its app for a fresh look before an
-            // observation-free command (docs/features/tool-loop.md, section 14).
-            do { return try recorded(worker, input) { try ScriptRuns.run(input, worker: worker) } }
-            catch let failure as Failure {
-                if failure.details?["outcome"] as? String == "unknown", let pid = (failure.details?["app"] as? [String: Any])?["pid"] as? Int {
-                    try Waits.onMain { worker.needsObservation[pid_t(pid)] = "a script's outcome is unknown" }
+            // observation-free command (docs/features/tool-loop.md, section 14). One that ran, or may
+            // have, changed the app in ways no look showed: a plain key waits for the next look
+            // (review of 354cadd).
+            do {
+                let result = try recorded(worker, input) { try ScriptRuns.run(input, worker: worker) }
+                if let pid = (result["app"] as? [String: Any])?["pid"] as? Int {
+                    try Waits.onMain { worker.markUnseenChange(pid_t(pid), "a script ran in it") }
+                }
+                return result
+            } catch let failure as Failure {
+                if let pid = (failure.details?["app"] as? [String: Any])?["pid"] as? Int, failure.details?["outcome"] as? String != "none" {
+                    try Waits.onMain {
+                        if failure.details?["outcome"] as? String == "unknown" { worker.needsObservation[pid_t(pid)] = "a script's outcome is unknown" }
+                        worker.markUnseenChange(pid_t(pid), "a script ran in it")
+                    }
                 }
                 throw failure
             }

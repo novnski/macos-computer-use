@@ -115,7 +115,8 @@ request that never returned.
     60 s the same way before this change. Now:
     - A frame with a non-finite value is no frame (the element is listed without `bounds`), and
       every reply and every comparison is written by a JSON writer that turns such numbers into
-      null.
+      null and says how many in `nonFiniteNumbers` (only a write that raised is rewritten, so the
+      common case costs nothing).
     - Each request runs inside an Objective-C `@try` (`native/ObjCExceptions.h`). One that raises
       is answered `native_exception` with the exception's name and reason (also on the worker's
       stderr with its call stack), and the worker puts back what the skipped cleanups would have:
@@ -145,7 +146,8 @@ request that never returned.
 - `native_exception` (`details.exception`, `details.reason`, `details.method`): a request whose
   handler raised an Objective-C exception (item 17). What it did before is unknown.
 - `e2e_raise`: test workers only, as `e2e_stall`; raises an Objective-C exception while it holds a
-  read budget, the action lock and an activity frame.
+  read budget, the action lock and an activity frame. `e2e_nonfinite`: test workers only; a result
+  with an infinite and a NaN number.
 
 ## Verification
 
@@ -170,7 +172,9 @@ private daemons:
 - an element whose Accessibility frame is not finite is listed without bounds, and neither a plain
   nor a paired observe of its window hangs (before the fix the plain observe timed out at 60 s);
 - a request that raises an Objective-C exception is answered `native_exception` within seconds by
-  the same worker, whose next observe reads the whole tree and whose next click takes the lock.
+  the same worker, whose next observe reads the whole tree and whose next click takes the lock;
+- a result with an infinite and a NaN number is answered with both as null and
+  `nonFiniteNumbers: 2`.
 
 Before the fix (probe on main 1a08713 in the test VM): a plain observe of the stopped fixture took
 21 s and a paired one 33 s, holding the lock (a click from another client waited 25 s, then got
