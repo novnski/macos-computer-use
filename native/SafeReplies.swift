@@ -8,17 +8,25 @@ enum SafeJSON {
     static func data(_ object: Any, options: JSONSerialization.WritingOptions = [.sortedKeys]) -> Data? {
         var data: Data?
         if MCUCatchException({ data = try? JSONSerialization.data(withJSONObject: object, options: options) }) == nil { return data }
-        let safe = sanitize(object)
+        var replaced = 0
+        var safe = sanitize(object, &replaced)
+        // Said in the reply: a request's result, else the object itself.
+        if replaced > 0, var dictionary = safe as? [String: Any] {
+            if var result = dictionary["result"] as? [String: Any] { result["nonFiniteNumbers"] = replaced; dictionary["result"] = result }
+            else { dictionary["nonFiniteNumbers"] = replaced }
+            safe = dictionary
+        }
         guard JSONSerialization.isValidJSONObject(safe) else { return nil }
         return try? JSONSerialization.data(withJSONObject: safe, options: options)
     }
-    static func sanitize(_ value: Any) -> Any {
+    /// `value` with NaN and infinite numbers as null (counted in `replaced`) and non-JSON values as text.
+    static func sanitize(_ value: Any, _ replaced: inout Int) -> Any {
         switch value {
         case let text as String: return text
-        case let dictionary as [String: Any]: return dictionary.mapValues(sanitize)
-        case let array as [Any]: return array.map(sanitize)
+        case let dictionary as [String: Any]: return dictionary.mapValues { sanitize($0, &replaced) }
+        case let array as [Any]: return array.map { sanitize($0, &replaced) }
         case let number as NSNumber:
-            if CFGetTypeID(number) != CFBooleanGetTypeID(), CFNumberIsFloatType(number), !number.doubleValue.isFinite { return NSNull() }
+            if CFGetTypeID(number) != CFBooleanGetTypeID(), CFNumberIsFloatType(number), !number.doubleValue.isFinite { replaced += 1; return NSNull() }
             return number
         case is NSNull: return value
         default: return String(describing: value)

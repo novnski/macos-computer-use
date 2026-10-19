@@ -1042,6 +1042,31 @@ try {
       );
     },
   );
+  // A script changes its app where no look showed it: an observation-free plain key waits for the
+  // next look (review of 354cadd).
+  await step(
+    "a script that ran makes the last look stale for a plain key",
+    async () => {
+      await b.call("macos_observe", { app: scripted.id, limit: 5 });
+      const ran = await b.call("macos_script", {
+        app: scripted.id,
+        script: `tell application id "${scripted.id}"\n  return 6 * 7\nend tell`,
+        summary: "Computes a number",
+      });
+      const key = await b.call("macos_press_key", {
+        app: scripted.id,
+        key: "return",
+      });
+      check(
+        "a plain key after a script that ran waits for a look",
+        ran.ok &&
+          !key.ok &&
+          key.error?.code === "observation_required" &&
+          /a script ran in it/.test(String(key.error?.message)),
+        key.ok ? key.data : key.error,
+      );
+    },
+  );
 
   await step(
     "Apple Events reach the target only as macOS allows, never with a prompt",
