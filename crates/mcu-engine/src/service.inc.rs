@@ -5,6 +5,7 @@ pub struct LocalEngine {
     interventions: Arc<intervention::InterventionMonitor>,
     operator: Arc<operator::OperatorState>,
     focus_guard: Arc<focus::FocusGuard>,
+    foreground_policy: Arc<foreground::ForegroundPolicy>,
 }
 
 impl LocalEngine {
@@ -19,11 +20,18 @@ impl LocalEngine {
             interventions: Arc::new(intervention::InterventionMonitor::new()),
             operator: Arc::new(operator::OperatorState::default()),
             focus_guard: focus::FocusGuard::new(),
+            foreground_policy: Arc::new(foreground::ForegroundPolicy::new()),
         }
     }
 
     pub fn apply_operator_command(&self, command: OperatorCommand) {
-        self.operator.apply(command);
+        match command {
+            OperatorCommand::SetForegroundPolicy {
+                mode,
+                idle_seconds,
+            } => self.foreground_policy.set(mode, idle_seconds),
+            other => self.operator.apply(other),
+        }
     }
 
     pub fn snapshot(&self, trace: TraceContext) -> Result<EngineSnapshot, EngineError> {
@@ -260,6 +268,7 @@ impl EngineService for LocalEngine {
             EngineRequest::InsertText(_) => "engine.insert_text",
             EngineRequest::OperatorStatus { .. } => "engine.operator_status",
             EngineRequest::TurnEnded { .. } => "engine.turn_ended",
+            EngineRequest::AuthorizeForeground { .. } => "engine.authorize_foreground",
         };
         let mut span = self
             .telemetry
@@ -322,13 +331,24 @@ impl EngineService for LocalEngine {
             } => {
                 let mut status = self.operator.status(&session_id, target_key.as_deref());
                 status.focus_guard = Some(self.focus_guard.status(&session_id));
+                status.foreground_policy = Some(self.foreground_policy.status());
                 Ok(EngineResponse::OperatorStatus(status))
             }
             EngineRequest::TurnEnded { session_id } => {
                 self.focus_guard.release_session(&session_id);
                 let mut status = self.operator.turn_ended(&session_id);
                 status.focus_guard = Some(self.focus_guard.status(&session_id));
+                status.foreground_policy = Some(self.foreground_policy.status());
                 Ok(EngineResponse::TurnEnded(status))
+            }
+            EngineRequest::AuthorizeForeground {
+                session_id,
+                operation,
+            } => {
+                self.operator.require_allowed(&session_id, None)?;
+                self.foreground_policy
+                    .authorize(&operation)
+                    .map(EngineResponse::ForegroundAuthorization)
             }
             }
         };
@@ -342,7 +362,11 @@ impl EngineService for LocalEngine {
                 span.finish(Outcome::Success, None);
             }
             Ok(EngineResponse::Permissions(_)) => span.finish(Outcome::Success, None),
-            Ok(EngineResponse::OperatorStatus(_) | EngineResponse::TurnEnded(_)) => {
+            Ok(
+                EngineResponse::OperatorStatus(_)
+                | EngineResponse::TurnEnded(_)
+                | EngineResponse::ForegroundAuthorization(_),
+            ) => {
                 span.finish(Outcome::Success, None);
             }
             Ok(EngineResponse::Observe(observation)) => {
@@ -401,7 +425,8 @@ impl EngineService for LocalEngine {
                 | EngineError::UserInteractionActive(_)
                 | EngineError::UserInterventionRequiresObservation
                 | EngineError::OperatorPaused
-                | EngineError::AppStoppedByUser,
+                | EngineError::AppStoppedByUser
+                | EngineError::ForegroundBlocked(_),
             ) => span.finish(
                 Outcome::Refused,
                 Some(SafeLabel::from_static("native_action_refused")),

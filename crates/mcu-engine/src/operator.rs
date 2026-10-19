@@ -3,7 +3,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{EngineError, FocusGuardStatus};
+use crate::{EngineError, FocusGuardStatus, ForegroundMode, ForegroundPolicyStatus};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
@@ -11,7 +11,14 @@ pub enum OperatorCommand {
     Pause,
     Resume,
     StopAll,
-    StopTarget { key: String, name: String },
+    StopTarget {
+        key: String,
+        name: String,
+    },
+    SetForegroundPolicy {
+        mode: ForegroundMode,
+        idle_seconds: u64,
+    },
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -25,6 +32,8 @@ pub struct OperatorStatus {
     pub stopped_targets: Vec<StoppedTargetStatus>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub focus_guard: Option<FocusGuardStatus>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub foreground_policy: Option<ForegroundPolicyStatus>,
     pub changeable_by: String,
 }
 
@@ -115,6 +124,7 @@ impl OperatorState {
                     );
                 }
             }
+            OperatorCommand::SetForegroundPolicy { .. } => {}
         }
     }
 
@@ -169,6 +179,7 @@ fn snapshot(state: &State, session_id: &str, target_key: Option<&str>) -> Operat
         }),
         stopped_targets,
         focus_guard: None,
+        foreground_policy: None,
         changeable_by:
             "the user in the app; MCP callers can only read status and end their session"
                 .to_string(),

@@ -78,3 +78,23 @@ rollback now proceed under `RM-038`.
 
 Persistent foreground policy/idle authorization and foreground leases remain `RM-038B` and
 `RM-038C`.
+
+## Persistent foreground-policy checkpoint
+
+- the app-owned engine now loads and atomically persists `never`, `when_idle` or `always` plus a
+  5–3,600 second idle threshold in an owner-only file. App control is the only setter; MCP status and
+  authorization are read-only. A crash may leave the previous complete file, never a partial mode;
+- status includes mode, threshold, CoreGraphics HID-system idle age, current authorization and
+  whether persistence is configured. `never` always fails closed; `when_idle` requires the observed
+  idle age to meet the stored threshold; `always` authorizes. Global operator Pause takes precedence;
+- authorization returns stable `foreground_blocked_by_policy` without activating or sending input.
+  Only safe labels/codes enter telemetry; the caller's operation label is bounded and never logged;
+- SSD VM `rust-foreground-policy`: PASS. Default `never` and a deterministic 3,600-second
+  `when_idle` policy denied; `always` authorized. The persisted file was mode 0600, the app host
+  exited cleanly, and a second app-host process restored `always` from the same file without focus
+  change. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T22-10-39-129Z/summary.json`;
+- the exact binary passed all 20 Rust VM suites. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T22-11-46-270Z/summary.json`.
+
+Foreground leases, checkpoints and restoration remain `RM-038C`.

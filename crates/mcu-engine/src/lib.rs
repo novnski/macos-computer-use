@@ -25,6 +25,8 @@ mod operator;
 pub use operator::{OperatorCommand, OperatorStatus, StoppedTargetStatus};
 mod focus;
 pub use focus::{FocusGuardEvent, FocusGuardStatus, FocusTargetStatus};
+mod foreground;
+pub use foreground::{ForegroundMode, ForegroundPolicyStatus};
 
 const DEFAULT_OBSERVATION_TTL: Duration = Duration::from_secs(60);
 const MAX_ACTIVE_OBSERVATIONS: usize = 64;
@@ -134,6 +136,10 @@ pub enum EngineRequest {
     TurnEnded {
         session_id: String,
     },
+    AuthorizeForeground {
+        session_id: String,
+        operation: String,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -152,6 +158,7 @@ pub enum EngineResponse {
     InsertText(ActionResult),
     OperatorStatus(OperatorStatus),
     TurnEnded(OperatorStatus),
+    ForegroundAuthorization(ForegroundPolicyStatus),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

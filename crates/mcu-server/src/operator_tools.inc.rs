@@ -2,6 +2,7 @@ impl MigrationServer {
     async fn operator_status_tool(
         &self,
         target_key: Option<String>,
+        foreground_operation: Option<String>,
         cancellation: CancellationToken,
     ) -> CallToolResult {
         let trace = TraceContext::root().with_benchmark_env();
@@ -9,9 +10,28 @@ impl MigrationServer {
             SafeLabel::from_static("mcp.rust_operator_status"),
             trace.clone(),
         );
-        let target_key = target_key.map(|value| value.chars().take(4_096).collect());
-        let result = self
-            .cancellable_engine_typed(
+        let result = if let Some(operation) = foreground_operation {
+            self.cancellable_engine_typed(
+                EngineRequest::AuthorizeForeground {
+                    session_id: self.session_id.clone(),
+                    operation: operation.chars().take(120).collect(),
+                },
+                trace.child(),
+                cancellation,
+                |response| match response {
+                    EngineResponse::ForegroundAuthorization(value) => Some(value),
+                    _ => None,
+                },
+                "foreground-authorization",
+            )
+            .await
+            .and_then(|value| {
+                serde_json::to_value(value)
+                    .map_err(|error| EngineError::Transport(error.to_string()))
+            })
+        } else {
+            let target_key = target_key.map(|value| value.chars().take(4_096).collect());
+            self.cancellable_engine_typed(
                 EngineRequest::OperatorStatus {
                     session_id: self.session_id.clone(),
                     target_key,
@@ -24,12 +44,17 @@ impl MigrationServer {
                 },
                 "operator-status",
             )
-            .await;
+            .await
+            .and_then(|value| {
+                serde_json::to_value(value)
+                    .map_err(|error| EngineError::Transport(error.to_string()))
+            })
+        };
         match result {
             Ok(status) => {
                 span.finish(Outcome::Success, None);
                 CallToolResult::success(vec![ContentBlock::text(
-                    serde_json::to_string(&status).expect("operator status is serializable"),
+                    status.to_string(),
                 )])
             }
             Err(error) => {

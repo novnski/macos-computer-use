@@ -411,14 +411,18 @@ impl MigrationServer {
     /// Read app-owned operator state for this server session.
     #[tool(
         name = "mcu_rust_operator_status",
-        description = "Read app-owned Pause/Stop and per-target stopped-session state for this server session. Read-only; only the user-facing app can change operator state. Migration probe only."
+        description = "Read app-owned Pause/Stop, per-target stopped-session and foreground-policy state for this server session. foreground_operation optionally requests read-only foreground authorization; it never activates or sends input. Only the user-facing app can change policy. Migration probe only."
     )]
     async fn rust_operator_status(
         &self,
-        Parameters(RustOperatorStatusParams { target_key }): Parameters<RustOperatorStatusParams>,
+        Parameters(RustOperatorStatusParams {
+            target_key,
+            foreground_operation,
+        }): Parameters<RustOperatorStatusParams>,
         cancellation: CancellationToken,
     ) -> CallToolResult {
-        self.operator_status_tool(target_key, cancellation).await
+        self.operator_status_tool(target_key, foreground_operation, cancellation)
+            .await
     }
 
     /// End this server's app-owned operator/session membership.

@@ -232,6 +232,8 @@ struct RustInsertTextParams {
 struct RustOperatorStatusParams {
     /// Optional consent key (normally a bundle id) to check for this server session.
     target_key: Option<String>,
+    /// Optional operation label to check against the app-owned foreground policy.
+    foreground_operation: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
