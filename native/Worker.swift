@@ -1394,6 +1394,17 @@ final class Worker {
                     if code == .cannotComplete, input["reportLateAction"] as? Bool == true {
                         try hold(500)
                         extraResult = ["lateAction": ["action": action, "axError": Int(code.rawValue)]]
+                    } else if code == .failure || code == .actionUnsupported, action == kAXPressAction, operation == "click",
+                              !GlobalPointerApps.uses(runningApplication(state.pid)), let rect = frame(element) {
+                        // The app refused the press or does not support it on this element, so it did
+                        // not happen: click its centre with the pointer, as for an element without
+                        // AXPress (Disk Utility -25205, smoke-2 878dd2c5). An app that clicks at the
+                        // real pointer (LibreOffice) is told instead, below.
+                        let location = CGPoint(x: rect.midX, y: rect.midY)
+                        try mouse(location, type: .leftMouseDown, button: .left, count: 1, pid: state.pid, flags: [])
+                        defer { try? mouse(location, type: .leftMouseUp, button: .left, count: 1, pid: state.pid, flags: []) }
+                        try hold(50)
+                        extraResult = ["pressFallback": ["axError": Int(code.rawValue), "route": "pointer", "x": location.x, "y": location.y]]
                     } else if code == .failure || code == .actionUnsupported, action == kAXPressAction, let rect = frame(element) {
                         // The app refused the press (Contacts' fields; round 2, 9e632e2e; Shortcuts'
                         // -25205, 2131d094; docs/features/tool-loop.md, sections 11ai and 12d): name

@@ -166,6 +166,15 @@ func stallIfRequested(_ path: String) {
     record("stall", ["ms": ms, "path": path])
     usleep(useconds_t(ms * 1000))
 }
+/// A button that refuses AXPress (the action fails) and records the pointer clicks it gets.
+final class RefusingPress: NSView {
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .button }
+    override func accessibilityLabel() -> String? { "Refusing press" }
+    override func accessibilityPerformPress() -> Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { record("refusing_click") }
+}
 /// Exits the app on mouse down: the click's mouse up finds the app gone.
 final class QuitOnPressView: NSView {
     override func isAccessibilityElement() -> Bool { true }
@@ -216,6 +225,8 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
     let secureField = NSSecureTextField(string: "hunter2")
     /// "tab-to checkbox": a control with a settable AXValue that is not text; a space toggles it.
     let tabCheckbox = TabCheckbox(checkboxWithTitle: "Tab checkbox", target: nil, action: nil)
+    /// Lists AXPress but refuses it, and takes pointer clicks (smoke-2 878dd2c5, Disk Utility).
+    let refusing = RefusingPress(frame: NSRect(x: 230, y: 480, width: 100, height: 22))
     let canvas = Canvas(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
     let probe = PointerProbe(frame: NSRect(x: 340, y: 190, width: 300, height: 80))
     var cover: NSWindow?
@@ -262,6 +273,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
         }
         tabCheckbox.frame = NSRect(x: 20, y: 480, width: 200, height: 22)
         content.addSubview(tabCheckbox)
+        content.addSubview(refusing)
         secureField.frame = NSRect(x: 340, y: 560, width: 300, height: 26)
         secureField.setAccessibilityLabel("Secret field")
         content.addSubview(secureField)

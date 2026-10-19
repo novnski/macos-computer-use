@@ -547,8 +547,10 @@ d. **A press the app answered late was a failure in a batch and gave no next obs
    dialog it opened is in `elements`), none while the app is still busy (the fixture's 7 s Slow
    press); a batch records the step as dispatched with `lateAction`, runs no later step, keeps
    its final capture, and answers `status: "unconfirmed"` (not an error). -25205 after AXPress
-   (Shortcuts 2131d094) gets the -25200 treatment of 11ai: most likely nothing happened, with the
-   element's center for a coordinate click.
+   (Shortcuts 2131d094) gets the -25200 treatment of 11ai: most likely nothing happened. A single
+   click then clicks the element's center with the pointer itself (`pressFallback`; Disk Utility,
+   smoke-2 878dd2c5), except in an app that clicks at the real pointer (LibreOffice), which gets
+   the center for a coordinate click in the error.
 e. **A capture racing a sheet or panel failed** (3a7c8361: Notes Edit > Attach File…, then
    `getScreenshot()` answered `observation_changed`; an open panel lists files for seconds). A
    paired read now retries while 1.5 times its last attempt still fits the 8 s budget after the

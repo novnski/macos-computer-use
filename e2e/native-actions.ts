@@ -954,6 +954,27 @@ try {
     );
     return { focusedTarget: data.focusedTarget, presses };
   });
+  // AXPress refused or unsupported means the press did not happen: the click goes to the element's
+  // centre with the pointer instead of failing (smoke-2 878dd2c5, Disk Utility -25205).
+  await check(
+    "a click on an element that refuses AXPress lands with the pointer",
+    async () => {
+      const t = await fixtureTime();
+      const o = await observe();
+      const button = find(o, "Refusing press", "AXButton");
+      const data = await ok("macos_click", {
+        observationId: o.observationId,
+        elementId: button.elementId,
+      });
+      assert.ok(data.pressFallback, JSON.stringify(data).slice(0, 400));
+      const clicks = await until(
+        () => eventsSince(t, ["refusing_click"]),
+        (events) => events.length > 0,
+        "pointer click on the refusing button",
+      );
+      return { fallback: data.pressFallback, clicks: clicks.length };
+    },
+  );
   await check(
     "target focused without a focused element is refused",
     async () => {
