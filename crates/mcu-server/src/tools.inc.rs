@@ -103,6 +103,48 @@ impl MigrationServer {
         }
     }
 
+    /// Dispatch one background non-modifier key to the observation's still-focused safe control.
+    #[tool(
+        name = "mcu_rust_press_key",
+        description = "Post one allowlisted non-modifier key down/up pair to the app from a fresh Rust observation. The observed focused control must still be focused and non-secure. No chords, holds or foreground delivery. Migration probe only."
+    )]
+    fn rust_press_key(
+        &self,
+        Parameters(RustPressKeyParams {
+            observation_id,
+            key,
+        }): Parameters<RustPressKeyParams>,
+    ) -> CallToolResult {
+        let trace = TraceContext::root().with_benchmark_env();
+        let span = self.telemetry.span(
+            SafeLabel::from_static("mcp.rust_press_key"),
+            trace.clone(),
+        );
+        match self.engine.press_key(
+            PressKeyOptions {
+                observation_id,
+                key,
+            },
+            trace.child(),
+        ) {
+            Ok(result) => {
+                span.finish(Outcome::Success, None);
+                CallToolResult::success(vec![ContentBlock::text(
+                    serde_json::to_string(&result).expect("Rust key result is serializable"),
+                )])
+            }
+            Err(error) => {
+                span.finish(
+                    error_outcome(&error),
+                    Some(SafeLabel::from_static("rust_press_key_failed")),
+                );
+                CallToolResult::error(vec![ContentBlock::text(format!(
+                    "rust_press_key_failed: {error}"
+                ))])
+            }
+        }
+    }
+
     /// Dispatch one allowlisted value adjustment from a fresh Rust observation.
     #[tool(
         name = "mcu_rust_ax_action",
@@ -364,10 +406,13 @@ fn error_outcome(error: &EngineError) -> Outcome {
         | EngineError::ValueTargetUnsupported
         | EngineError::TextNotFound
         | EngineError::AmbiguousText
+        | EngineError::NoFocusedElement
+        | EngineError::UnsupportedKey(_)
         | EngineError::InterventionMonitorUnavailable
         | EngineError::UserInteractionActive(_)
         | EngineError::UserInterventionRequiresObservation => Outcome::Refused,
         EngineError::AccessibilityActionOutcomeUnknown(_) => Outcome::Unknown,
+        EngineError::EventCreation => Outcome::Error,
         _ => Outcome::Error,
     }
 }

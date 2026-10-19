@@ -220,3 +220,24 @@ Rust server can replace the production mutation catalog.
 - the exact corrected binary passed all 13 Rust VM suites in 95 s total: `rust-foundation`,
   `rust-app`, every read/action/privacy/policy suite and `rust-intervention`. Evidence:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T18-45-09-526Z/summary.json`.
+
+## First physical-key checkpoint:
+
+- `mcu_rust_press_key` accepts one background non-modifier key from a small named allowlist. It
+  requires a fresh Rust observation whose focused AX element still has the same identity, geometry
+  and scalar state and is still focused and non-secure;
+- the Rust engine constructs both private-source CGEvents before consuming authority, then performs
+  the intervention-generation check and single-use consume in one closure immediately before it
+  posts one down/up pair with public `CGEventPostToPid`. Chords, holds, menu equivalents,
+  foreground/session delivery and typed text remain separate pending tasks;
+- SSD VM `rust-key`: PASS in 7 s against a dedicated native fixture. Escape and Down-arrow each
+  arrived as exactly one down/up pair while the app stayed backgrounded; an unsupported key sent
+  nothing and left authority usable; replay sent nothing; the action successors remained usable,
+  proving the server's own events did not invalidate intervention state; a populated secure field
+  refused with no event and its value never appeared in the trace. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T18-56-25-076Z/summary.json`;
+- the 14-suite Rust matrix then passed all 13 behavioral suites. Its only failure was the explicit
+  foundation catalog list still naming eight tools instead of the new nine, with evidence at
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T18-57-29-926Z/summary.json`. After updating
+  that schema assertion, `rust-foundation` and `rust-key` both passed on the same product binary:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T19-00-44-948Z/summary.json`.

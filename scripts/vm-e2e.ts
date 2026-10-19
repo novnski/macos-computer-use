@@ -61,6 +61,7 @@ const allSuites: Record<string, string> = {
   "rust-protected-target": "bun e2e/rust-protected-target.ts",
   "rust-blocklist": "bun e2e/rust-blocklist.ts",
   "rust-intervention": "bun e2e/rust-intervention.ts",
+  "rust-key": "bun e2e/rust-key.ts",
   surfaces: "bun run e2e:surfaces",
   transfers: "bun run e2e:transfers",
   browser: "bun run e2e:browser",

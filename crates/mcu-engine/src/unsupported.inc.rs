@@ -51,6 +51,14 @@ mod native {
         Err(EngineError::UnsupportedPlatform)
     }
 
+    pub fn press_key(
+        _state: &StoredObservation,
+        _key: &str,
+        _consume: impl FnOnce() -> Result<(), EngineError>,
+    ) -> Result<ActionResult, EngineError> {
+        Err(EngineError::UnsupportedPlatform)
+    }
+
     pub fn set_value(
         _state: &StoredObservation,
         _element_id: &str,

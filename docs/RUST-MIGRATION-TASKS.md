@@ -21,19 +21,17 @@ SSD-backed Tart test VMs.
 
 ## Current resume point
 
-`RM-040A` is `in_progress`: add the first physical Rust route as a deliberately narrow observed
-background key action. It accepts one allowlisted non-modifier key with no chord or hold, refuses a
-secure focused control before consumption, revalidates intervention state in the atomic consume
-closure, posts one down/up pair to the observed pid and returns a successor observation. Its VM E2E
-must prove exact fixture delivery, no replay, no focus change and that the server's own events do not
-invalidate the successor.
+No task is partially implemented. `RM-040A` is complete and the test VM is stopped. The next task is
+`RM-040B`: modifier chords and bounded holds with guaranteed reverse-order release. Before coding,
+enumerate cancellation/intervention/target-exit failure points and design the native fixture so an
+artifact proves no modifier or ordinary key remains down after every exit path.
 
 The preceding `RM-037` investigation found an architectural dependency: operator Pause/Stop and
 per-task app ownership are app-owned, cross-session state. They must follow the app-owned engine IPC
 task `RM-015`; the probe must not gain a caller-writable control backdoor.
 
-Latest complete evidence for `RM-036`:
-`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T18-45-09-526Z/summary.json`.
+Latest complete evidence for `RM-040A`:
+`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T19-00-44-948Z/summary.json`.
 
 ## Tasks
 
@@ -66,7 +64,7 @@ Latest complete evidence for `RM-036`:
 | RM-038 | pending | RM-036, RM-037A | Port foreground policy, idle authorization, focus guard, activation rollback and foreground leases. | Gate: focus-guard and lease-video suites preserve the user's app/Space. |
 | RM-039 | pending | RM-024, RM-036 | Add settled successor reads, stable effects and observation refresh rules without making uncertain actions replayable. | Gate: native-actions effect/settle cases pass with bounded latency. |
 | RM-040 | pending | RM-040A, RM-040B, RM-040C, RM-040D | Complete background/foreground keyboard, chords, holds and typed-text routes. | Gate: all native-actions and Chromium keyboard cases pass. |
-| RM-040A | in_progress | RM-030, RM-036 | Implement one observed background non-modifier key press with secure-focus refusal, atomic intervention/authority check and successor read. | Gate: new Rust key E2E proves one down/up pair, no replay, own-event filtering and focus preservation. |
+| RM-040A | complete | RM-030, RM-036 | Implement one observed background non-modifier key press with secure-focus refusal, atomic intervention/authority check and successor read. | `rust-key`; final foundation/key artifact `2026-10-19T19-00-44-948Z`. |
 | RM-040B | pending | RM-040A | Add modifier chords and bounded holds with guaranteed reverse-order release on cancellation, intervention or target exit. | Gate: native fixture proves no stuck modifiers and uncertain actions are never replayed. |
 | RM-040C | pending | RM-038, RM-040B | Add menu-equivalent and foreground session key routes under foreground policy and leases. | Gate: shortcut/menu/lease cases pass without stealing lasting focus. |
 | RM-040D | pending | RM-039, RM-040B | Add typed-text routing, substitutions policy, line semantics and readback without logging text. | Gate: native-actions and Chromium text cases pass with privacy scans. |

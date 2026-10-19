@@ -32,6 +32,7 @@ pub enum EngineRequest {
     Observe(ObserveOptions),
     Capture(CaptureOptions),
     Press(PressOptions),
+    PressKey(PressKeyOptions),
     AxAction(AxActionOptions),
     SetValue(SetValueOptions),
     SelectText(SelectTextOptions),
@@ -47,6 +48,7 @@ pub enum EngineResponse {
     Observe(Observation),
     Capture(ScreenCapture),
     Press(ActionResult),
+    PressKey(ActionResult),
     AxAction(ActionResult),
     SetValue(ActionResult),
     SelectText(ActionResult),
@@ -127,6 +129,13 @@ pub struct CaptureOptions {
 pub struct PressOptions {
     pub observation_id: String,
     pub element_id: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PressKeyOptions {
+    pub observation_id: String,
+    pub key: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

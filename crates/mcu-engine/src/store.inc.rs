@@ -180,6 +180,12 @@ pub enum EngineError {
         "ambiguous_text: the exact text and supplied context matched more than once; nothing was sent"
     )]
     AmbiguousText,
+    #[error("no_focused_element: the observation contains no focused element; nothing was sent")]
+    NoFocusedElement,
+    #[error("unsupported_key: {0}; nothing was sent")]
+    UnsupportedKey(String),
+    #[error("event_creation_failed: could not construct the keyboard event; nothing was sent")]
+    EventCreation,
     #[error(
         "accessibility_action_outcome_unknown: the observed action was dispatched but macOS returned {0}; do not replay it, observe again"
     )]
@@ -225,6 +231,9 @@ impl EngineError {
             Self::ValueTargetUnsupported => "unsupported_value_target",
             Self::TextNotFound => "text_not_found",
             Self::AmbiguousText => "ambiguous_text",
+            Self::NoFocusedElement => "no_focused_element",
+            Self::UnsupportedKey(_) => "unsupported_key",
+            Self::EventCreation => "event_creation_failed",
             Self::AccessibilityActionOutcomeUnknown(_) => "accessibility_action_outcome_unknown",
             Self::InterventionMonitorUnavailable => "intervention_monitor_unavailable",
             Self::UserInteractionActive(_) => "user_interaction_active",

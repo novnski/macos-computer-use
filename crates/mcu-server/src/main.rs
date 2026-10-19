@@ -3,8 +3,8 @@ use std::{process::ExitCode, time::Duration};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use mcu_engine::{
     AppTarget, AxActionOptions, CaptureOptions, EngineError, InsertTextOptions, LocalEngine,
-    ObserveOptions, ObservedAction, PressOptions, SelectTextOptions, SetValueOptions,
-    TextSelection,
+    ObserveOptions, ObservedAction, PressKeyOptions, PressOptions, SelectTextOptions,
+    SetValueOptions, TextSelection,
 };
 use mcu_protocol::{Outcome, TraceContext};
 use mcu_telemetry::{Level, SafeLabel, Telemetry, TelemetryConfig};
@@ -48,6 +48,14 @@ struct RustPressParams {
     observation_id: String,
     /// Element id from the same observation.
     element_id: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct RustPressKeyParams {
+    /// One-use UUID returned by mcu_rust_observe or a successful Rust action.
+    observation_id: String,
+    /// One non-modifier key from the initial background-safe allowlist.
+    key: String,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]

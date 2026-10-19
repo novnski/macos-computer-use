@@ -66,6 +66,17 @@ impl LocalEngine {
         }
     }
 
+    pub fn press_key(
+        &self,
+        options: PressKeyOptions,
+        trace: TraceContext,
+    ) -> Result<ActionResult, EngineError> {
+        match self.handle(EngineRequest::PressKey(options), trace)? {
+            EngineResponse::PressKey(result) => Ok(result),
+            _ => unreachable!("press-key request returned the wrong response"),
+        }
+    }
+
     pub fn ax_action(
         &self,
         options: AxActionOptions,
@@ -129,6 +140,21 @@ impl LocalEngine {
             observations.get(observation_id)
         }?;
         let result = native::perform_action(&stored, element_id, action, || {
+            self.consume_observation(&stored, observation_id)
+        })?;
+        Ok(self.action_successor(&stored, result))
+    }
+
+    fn observed_press_key(
+        &self,
+        observation_id: &str,
+        key: &str,
+    ) -> Result<ActionResult, EngineError> {
+        let stored = {
+            let mut observations = self.observation_store();
+            observations.get(observation_id)
+        }?;
+        let result = native::press_key(&stored, key, || {
             self.consume_observation(&stored, observation_id)
         })?;
         Ok(self.action_successor(&stored, result))
@@ -273,6 +299,7 @@ impl EngineService for LocalEngine {
             EngineRequest::Observe(_) => "engine.observe",
             EngineRequest::Capture(_) => "engine.capture",
             EngineRequest::Press(_) => "engine.press",
+            EngineRequest::PressKey(_) => "engine.press_key",
             EngineRequest::AxAction(_) => "engine.ax_action",
             EngineRequest::SetValue(_) => "engine.set_value",
             EngineRequest::SelectText(_) => "engine.select_text",
@@ -298,6 +325,9 @@ impl EngineService for LocalEngine {
                     ObservedAction::Press,
                 )
                 .map(EngineResponse::Press),
+            EngineRequest::PressKey(options) => self
+                .observed_press_key(&options.observation_id, &options.key)
+                .map(EngineResponse::PressKey),
             EngineRequest::AxAction(options) => self
                 .observed_action(&options.observation_id, &options.element_id, options.action)
                 .map(EngineResponse::AxAction),
@@ -335,6 +365,7 @@ impl EngineService for LocalEngine {
             }
             Ok(
                 EngineResponse::Press(result)
+                | EngineResponse::PressKey(result)
                 | EngineResponse::AxAction(result)
                 | EngineResponse::SetValue(result)
                 | EngineResponse::SelectText(result)
@@ -370,6 +401,8 @@ impl EngineService for LocalEngine {
                 | EngineError::ValueTargetUnsupported
                 | EngineError::TextNotFound
                 | EngineError::AmbiguousText
+                | EngineError::NoFocusedElement
+                | EngineError::UnsupportedKey(_)
                 | EngineError::InterventionMonitorUnavailable
                 | EngineError::UserInteractionActive(_)
                 | EngineError::UserInterventionRequiresObservation,
@@ -380,6 +413,10 @@ impl EngineService for LocalEngine {
             Err(EngineError::AccessibilityActionOutcomeUnknown(_)) => span.finish(
                 Outcome::Unknown,
                 Some(SafeLabel::from_static("native_action_outcome_unknown")),
+            ),
+            Err(EngineError::EventCreation) => span.finish(
+                Outcome::Error,
+                Some(SafeLabel::from_static("native_event_creation_failed")),
             ),
             Err(_) => span.finish(
                 Outcome::Error,
