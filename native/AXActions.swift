@@ -526,7 +526,7 @@ extension Worker {
             guard !matches.isEmpty else {
                 let titles = candidates.map { textAttribute($0, kAXTitleAttribute).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
                 let shown = titles.prefix(40).joined(separator: " | ") + (titles.count > 40 ? " | …" : "")
-                try refuse("menu_item_not_found", "No menu item titled \"\(segment)\" in \(level). Nothing was pressed. Its items: \(shown.isEmpty ? "none" : shown).")
+                try refuse("menu_item_not_found", "No menu item titled \"\(segment)\" in \(level). Its items: \(shown.isEmpty ? "none" : shown). Nothing was pressed.")
             }
             guard matches.count > 1 else { return matches[0] }
             // Same titles: an item and its Option alternate (Keynote's two "New…"; round 2,
