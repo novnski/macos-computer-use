@@ -189,6 +189,38 @@ async function refused(
   return reply.error;
 }
 
+/** Another MCP client: a session of its own, which has looked at nothing yet. */
+async function connectSession(name: string) {
+  const other = new Client({ name, version: "0.1.0" });
+  await other.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: [resolve(root, "dist/server.js")],
+      stderr: "pipe",
+      env: {
+        ...process.env,
+        MACOS_COMPUTER_USE_APP_PATH: workerApp,
+        MACOS_COMPUTER_USE_SOCKET_PATH: socket,
+        MACOS_COMPUTER_USE_WORKER_MODE: "daemon",
+      } as Record<string, string>,
+    }),
+  );
+  return other;
+}
+async function callOn(
+  session: Client,
+  name: string,
+  args: Record<string, unknown> = {},
+) {
+  const result = await session.callTool({ name, arguments: args });
+  const reply = (result.structuredContent as Reply | undefined) ?? {
+    ok: !result.isError,
+    data: { content: result.content },
+  };
+  calls.push({ name, args, ok: reply.ok, error: reply.error });
+  return reply;
+}
+
 let fixturePid = 0;
 let passed = false;
 let blocked: string | undefined;
@@ -900,27 +932,56 @@ try {
       return data;
     },
   );
+  // Only a session that never looked at the app needs an observe for a plain key (BENCHMARK
+  // item 103): a second client is a new session.
   await check(
-    "a plain key without an observation is refused before sending",
+    "a plain key in a session that never looked at the app is refused before sending",
     async () => {
-      // A screenshot-ID click uses up that look and brings back none: the app has not been
-      // looked at since its last action.
-      await clickFieldByCapture();
-      const before = await state();
-      const error = await refused(
-        "macos_press_key",
-        { app: app(), key: "return" },
-        "observation_required",
+      const fresh = await connectSession("ax-actions-fresh");
+      try {
+        const before = await state();
+        const reply = await callOn(fresh, "macos_press_key", {
+          app: app(),
+          key: "return",
+        });
+        assert.equal(
+          reply.error?.code,
+          "observation_required",
+          JSON.stringify(reply),
+        );
+        assert.match(String(reply.error?.message), /has not looked at/);
+        await Bun.sleep(300);
+        const after = await state();
+        assert.equal(after.field, before.field);
+        assert.equal(after.invocations.length, before.invocations.length);
+        return reply.error;
+      } finally {
+        await fresh.close();
+      }
+    },
+  );
+  // After an earlier look and a confirmed action, the key runs on a fresh implicit observation
+  // (smoke-3 0810415c: LibreOffice ctrl+2 right after a menu command).
+  await check(
+    "a plain key after an earlier look and a confirmed action runs on a fresh implicit observation",
+    async () => {
+      await fixtureCommand("field ");
+      const click = await clickFieldByCapture();
+      assert.equal(
+        (click.effect as { kind?: string } | undefined)?.kind,
+        "changed",
       );
-      assert.match(
-        String(error?.message),
-        /not been looked at since its last action/,
+      const data = await ok("macos_press_key", { app: app(), key: "x" });
+      assert.equal(data.implicitObservation, true, JSON.stringify(data));
+      const after = await until(
+        state,
+        (value) => value.field === "x",
+        "x typed",
       );
-      await Bun.sleep(300);
-      const after = await state();
-      assert.equal(after.field, before.field);
-      assert.equal(after.invocations.length, before.invocations.length);
-      return error;
+      return {
+        implicitObservation: data.implicitObservation,
+        field: after.field,
+      };
     },
   );
   // A plain key with only the app runs on the look the session just took (BENCHMARK item 103:
@@ -1063,6 +1124,54 @@ try {
       });
       await ranAfter(count, "delegate");
       return { screenshot: data.screenshot };
+    },
+  );
+  // Looking for a menu item sends nothing to the app (BENCHMARK item 104: VS Code 982d12a5).
+  await check("a wrong menu path leaves the look gate as it was", async () => {
+    await observe();
+    const count = (await state()).invocations.length;
+    const error = await refused(
+      "macos_menu",
+      { action: "invoke", app: app(), path: ["Actions", "No Such Command"] },
+      "menu_item_not_found",
+    );
+    await ok("macos_menu", {
+      action: "invoke",
+      app: app(),
+      path: ["Actions", "Delegate Command"],
+    });
+    await ranAfter(count, "delegate");
+    return error;
+  });
+  // Electron writes a chord an NSMenu cannot hold into the title (BENCHMARK item 105: VS Code's
+  // "Color Theme [⌘K ⌘T]"): the path names the item without it, and the chord is its shortcut.
+  await check(
+    "a menu path names an item without the chord its title carries",
+    async () => {
+      const count = (await state()).invocations.length;
+      const data = await ok("macos_menu", {
+        action: "invoke",
+        app: app(),
+        path: ["Actions", "Chord Command"],
+      });
+      await ranAfter(count, "chord");
+      return data.menu;
+    },
+  );
+  await check(
+    "a chord in a menu title runs as that item's shortcut without an observation",
+    async () => {
+      const count = (await state()).invocations.length;
+      const data = await ok("macos_press_key", {
+        app: app(),
+        key: "cmd+k cmd+j",
+      });
+      assert.deepEqual((data.shortcut as { pressedAs?: string[] }).pressedAs, [
+        "Actions",
+        "Chord Command [⌘K ⌘J]",
+      ]);
+      await ranAfter(count, "chord");
+      return data.shortcut;
     },
   );
   // The menu command itself, never key events: foreground delivery does not apply, so the app
