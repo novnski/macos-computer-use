@@ -866,22 +866,24 @@ mod native {
         let root = AXUIElement::application(app.pid);
         root.set_messaging_timeout(2.5)
             .map_err(|error| EngineError::AccessibilityRead(error.to_string()))?;
-        let entry = root
-            .focused_window()
-            .or_else(|_| root.main_window())
-            .unwrap_or_else(|_| root.clone());
         let mut elements = Vec::with_capacity(options.limit.min(256));
         let mut truncated = false;
         let mut selected = None;
-        visit(
-            &entry,
-            0,
-            options,
-            &mut elements,
-            &mut truncated,
-            None,
-            &mut selected,
-        );
+        for entry in observation_roots(&root) {
+            visit(
+                &entry,
+                0,
+                options,
+                &mut elements,
+                &mut truncated,
+                None,
+                &mut selected,
+            );
+            if elements.len() >= options.limit {
+                truncated = true;
+                break;
+            }
+        }
         Ok(Observation {
             observation_id,
             expires_in_ms: u64::try_from(ttl.as_millis()).unwrap_or(u64::MAX),
@@ -1006,22 +1008,23 @@ mod native {
         let root = AXUIElement::application(app.pid);
         root.set_messaging_timeout(2.5)
             .map_err(|error| EngineError::AccessibilityRead(error.to_string()))?;
-        let entry = root
-            .focused_window()
-            .or_else(|_| root.main_window())
-            .unwrap_or_else(|_| root.clone());
         let mut elements = Vec::with_capacity(state.options.limit.min(256));
-        let mut truncated = false;
+        let mut validation_truncated = false;
         let mut selected = None;
-        visit(
-            &entry,
-            0,
-            &state.options,
-            &mut elements,
-            &mut truncated,
-            Some(element_id),
-            &mut selected,
-        );
+        for entry in observation_roots(&root) {
+            visit(
+                &entry,
+                0,
+                &state.options,
+                &mut elements,
+                &mut validation_truncated,
+                Some(element_id),
+                &mut selected,
+            );
+            if selected.is_some() || elements.len() >= state.options.limit {
+                break;
+            }
+        }
         let current = elements
             .iter()
             .find(|element| element.id == element_id)
@@ -1067,6 +1070,27 @@ mod native {
             post_read_error: None,
             elapsed_ms: started.elapsed().as_secs_f64() * 1_000.0,
         }
+    }
+
+    fn observation_roots(root: &AXUIElement) -> Vec<AXUIElement> {
+        let windows = root
+            .windows()
+            .ok()
+            .map(|windows| {
+                windows
+                    .iter()
+                    .map(|window| window.clone())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        if !windows.is_empty() {
+            return windows;
+        }
+        vec![
+            root.focused_window()
+                .or_else(|_| root.main_window())
+                .unwrap_or_else(|_| root.clone()),
+        ]
     }
 
     fn same_frame(current: Option<ElementFrame>, expected: Option<ElementFrame>) -> bool {
@@ -1326,6 +1350,9 @@ mod native {
             child_count,
             frame: frame(element),
         });
+        if wanted.is_some() && selected.is_some() {
+            return;
+        }
         if depth >= options.max_depth {
             if child_count > 0 {
                 *truncated = true;
@@ -1343,6 +1370,9 @@ mod native {
                     wanted,
                     selected,
                 );
+                if wanted.is_some() && selected.is_some() {
+                    break;
+                }
                 if rows.len() >= options.limit {
                     *truncated = true;
                     break;

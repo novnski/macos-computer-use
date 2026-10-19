@@ -52,6 +52,7 @@ type FixtureState = {
   pid: number;
   active: boolean;
   count: number;
+  panelOpen: boolean;
   events: { name: string; at: number }[];
 };
 type Observation = {
@@ -105,6 +106,8 @@ let fixture: BackgroundApp | undefined;
 let observation!: Observation;
 let result: PressResult | undefined;
 let chainedResult: PressResult | undefined;
+let openPanelResult: PressResult | undefined;
+let closePanelResult: PressResult | undefined;
 let replayText = "";
 let expiredText = "";
 let invalidText = "";
@@ -321,6 +324,61 @@ try {
     "the fixture recorded one increment per distinct observation",
   );
   await mark("concurrent_press_guarded");
+
+  // A paired read covers every app window, so a control opened in another panel is immediately
+  // usable through the returned successor observation.
+  const beforePanel = await observe();
+  const openNow = beforePanel.elements.find(
+    (element) => element.identifier === "batch.open-now",
+  );
+  assert.ok(openNow, "main-window observation contains Open now");
+  const opened = await press(beforePanel.observationId, openNow?.id ?? "");
+  const openedText =
+    opened.content.find((item) => item.type === "text")?.text ?? "";
+  assert.equal(opened.isError, false, openedText);
+  openPanelResult = JSON.parse(openedText) as PressResult;
+  assert.equal(openPanelResult.effect?.kind, "changed");
+  assert.ok(
+    openPanelResult.elements?.some(
+      (element) =>
+        element.role === "AXWindow" && element.title === "Batch Panel",
+    ),
+    "successor includes the newly opened panel window",
+  );
+  const closePanel = openPanelResult.elements?.find(
+    (element) => element.identifier === "batch.close-panel",
+  );
+  assert.ok(
+    closePanel,
+    "successor includes the other window's Close panel control",
+  );
+  await eventually(
+    readState,
+    (state) => state.panelOpen,
+    "fixture panel opened",
+  );
+
+  const closed = await press(
+    openPanelResult.observationId ?? "",
+    closePanel?.id ?? "",
+  );
+  const closedText =
+    closed.content.find((item) => item.type === "text")?.text ?? "";
+  assert.equal(closed.isError, false, closedText);
+  closePanelResult = JSON.parse(closedText) as PressResult;
+  assert.equal(closePanelResult.effect?.kind, "changed");
+  assert.ok(
+    !closePanelResult.elements?.some(
+      (element) => element.title === "Batch Panel",
+    ),
+    "successor drops the closed panel",
+  );
+  await eventually(
+    readState,
+    (state) => !state.panelOpen,
+    "fixture panel closed",
+  );
+  await mark("multi_window_successor_completed");
   assertUserFocusKept(userFront, "Rust AXPress");
 } finally {
   await client.close().catch(() => {});
@@ -344,8 +402,8 @@ assert.equal(
   pressSpans.filter(
     (event) => (event.fields as Record<string, unknown>)?.outcome === "success",
   ).length,
-  3,
-  "trace records the serial chain and one concurrent-winner dispatch",
+  5,
+  "trace records the serial chain, concurrent winner and multi-window chain",
 );
 assert.ok(
   pressSpans.filter(
@@ -359,6 +417,8 @@ const evidence = {
   observation,
   result,
   chainedResult,
+  openPanelResult,
+  closePanelResult,
   invalidText,
   replayText,
   expiredText,

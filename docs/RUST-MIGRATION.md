@@ -238,7 +238,8 @@ identity; those remain deletion gates for the Swift worker.
 Accessibility-tree checkpoint:
 
 - `mcu-engine` resolves an exact frontmost app, pid, bundle identifier or localized name and performs
-  a passive bounded AX traversal with a 2.5 s messaging timeout, node cap and depth cap;
+  a passive bounded AX traversal across every app window with a 2.5 s messaging timeout, shared node
+  cap and per-root depth cap; an app without AX windows falls back to focused/main/application state;
 - the current content policy reads role/subrole/title/description/identifier, enabled/focused state,
   static-label text and bounded scalar values. Secure values are redacted without being read;
 - the guarded `mcu_rust_observe` probe tool is not a production catalog replacement;
@@ -352,3 +353,18 @@ Observed set-value checkpoint:
 - after tightening empty-string identity handling, the exact final binary passed the catalog, press,
   value-action and set-value suites together:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T16-32-54-907Z/summary.json`.
+
+Multi-window successor checkpoint:
+
+- passive observation and mutation revalidation now walk the same complete AX window list in one
+  shared node budget. Mutation validation stops as soon as the requested element is revalidated,
+  avoiding a full-tree reread when the target is early;
+- SSD VM `rust-press` opened the Batch Fixture's second panel without activation. The action's
+  successor contained both window roots and the new `Close panel` control; that returned token
+  pressed the control in the other window, and the following successor no longer contained the
+  panel. Opening took 111.1 ms and cross-window closing 32.3 ms; the fixture stayed backgrounded.
+  Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T16-38-48-342Z/artifacts/rust-press-1792427935092/`;
+- the exact multi-window binary also passed `rust-foundation`, `rust-observe`, `rust-values`,
+  `rust-actions` and `rust-set-value`:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T16-39-36-223Z/summary.json`.
