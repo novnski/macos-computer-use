@@ -12,7 +12,9 @@ serde.workspace = true
 thiserror.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+accessibility.workspace = true
 accessibility-sys.workspace = true
 core-graphics.workspace = true
+core-foundation.workspace = true
 objc2-app-kit.workspace = true
 objc2-foundation.workspace = true

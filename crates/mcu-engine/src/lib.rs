@@ -15,6 +15,7 @@ pub enum EngineRequest {
     Snapshot,
     Permissions,
     Applications,
+    Observe(ObserveOptions),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -23,6 +24,7 @@ pub enum EngineResponse {
     Snapshot(EngineSnapshot),
     Permissions(Permissions),
     Applications(ApplicationSnapshot),
+    Observe(Observation),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -72,6 +74,58 @@ pub struct RunningApplication {
     pub activation_policy: ActivationPolicy,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum AppTarget {
+    Frontmost,
+    Pid { pid: i32 },
+    Query { query: String },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ObserveOptions {
+    pub target: AppTarget,
+    pub limit: usize,
+    pub max_depth: usize,
+}
+
+impl ObserveOptions {
+    pub fn bounded(target: AppTarget, limit: usize, max_depth: usize) -> Self {
+        Self {
+            target,
+            limit: limit.clamp(1, 2_000),
+            max_depth: max_depth.clamp(1, 32),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Observation {
+    pub app: RunningApplication,
+    pub elements: Vec<ObservedElement>,
+    pub truncated: bool,
+    pub elapsed_ms: f64,
+    pub content_policy: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ObservedElement {
+    pub id: String,
+    pub depth: usize,
+    pub role: Option<String>,
+    pub title: Option<String>,
+    /// Static label text only. Editable/control values stay unread in this phase.
+    pub text: Option<String>,
+    pub description: Option<String>,
+    pub identifier: Option<String>,
+    pub enabled: Option<bool>,
+    pub focused: Option<bool>,
+    pub child_count: usize,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ActivationPolicy {
@@ -85,6 +139,14 @@ pub enum EngineError {
     UnsupportedPlatform,
     #[error("native application discovery failed: {0}")]
     ApplicationDiscovery(String),
+    #[error("target application was not found")]
+    ApplicationNotFound,
+    #[error("target application is ambiguous ({0} matches)")]
+    ApplicationAmbiguous(usize),
+    #[error("Accessibility permission is not allowed; no prompt was shown")]
+    AccessibilityNotAllowed,
+    #[error("Accessibility read failed: {0}")]
+    AccessibilityRead(String),
 }
 
 pub trait EngineService: Send + Sync {
@@ -111,6 +173,17 @@ impl LocalEngine {
             _ => unreachable!("snapshot request returned the wrong response"),
         }
     }
+
+    pub fn observe(
+        &self,
+        options: ObserveOptions,
+        trace: TraceContext,
+    ) -> Result<Observation, EngineError> {
+        match self.handle(EngineRequest::Observe(options), trace)? {
+            EngineResponse::Observe(observation) => Ok(observation),
+            _ => unreachable!("observe request returned the wrong response"),
+        }
+    }
 }
 
 impl EngineService for LocalEngine {
@@ -123,6 +196,7 @@ impl EngineService for LocalEngine {
             EngineRequest::Snapshot => "engine.snapshot",
             EngineRequest::Permissions => "engine.permissions",
             EngineRequest::Applications => "engine.applications",
+            EngineRequest::Observe(_) => "engine.observe",
         };
         let mut span = self
             .telemetry
@@ -131,6 +205,9 @@ impl EngineService for LocalEngine {
             EngineRequest::Snapshot => native::snapshot().map(EngineResponse::Snapshot),
             EngineRequest::Permissions => Ok(EngineResponse::Permissions(native::permissions())),
             EngineRequest::Applications => native::applications().map(EngineResponse::Applications),
+            EngineRequest::Observe(options) => {
+                native::observe(&options).map(EngineResponse::Observe)
+            }
         };
         match &result {
             Ok(EngineResponse::Snapshot(snapshot)) => {
@@ -142,6 +219,10 @@ impl EngineService for LocalEngine {
                 span.finish(Outcome::Success, None);
             }
             Ok(EngineResponse::Permissions(_)) => span.finish(Outcome::Success, None),
+            Ok(EngineResponse::Observe(observation)) => {
+                span.count("elements", observation.elements.len() as u64);
+                span.finish(Outcome::Success, None);
+            }
             Err(_) => span.finish(
                 Outcome::Error,
                 Some(SafeLabel::from_static("native_read_failed")),
@@ -153,14 +234,18 @@ impl EngineService for LocalEngine {
 
 #[cfg(target_os = "macos")]
 mod native {
+    use std::time::Instant;
+
+    use accessibility::{AXUIElement, AXUIElementAttributes};
     use accessibility_sys::AXIsProcessTrusted;
+    use core_foundation::string::CFString;
     use core_graphics::access::ScreenCaptureAccess;
     use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace};
     use objc2_foundation::NSProcessInfo;
 
     use super::{
-        ActivationPolicy, ApplicationSnapshot, EngineError, EngineSnapshot, Permissions,
-        PlatformCapabilities, RunningApplication,
+        ActivationPolicy, AppTarget, ApplicationSnapshot, EngineError, EngineSnapshot, Observation,
+        ObserveOptions, ObservedElement, Permissions, PlatformCapabilities, RunningApplication,
     };
 
     pub fn snapshot() -> Result<EngineSnapshot, EngineError> {
@@ -221,6 +306,121 @@ mod native {
         Ok(ApplicationSnapshot { frontmost, running })
     }
 
+    pub fn observe(options: &ObserveOptions) -> Result<Observation, EngineError> {
+        if !permissions().accessibility {
+            return Err(EngineError::AccessibilityNotAllowed);
+        }
+        let started = Instant::now();
+        let app = resolve(&options.target)?;
+        let root = AXUIElement::application(app.pid);
+        root.set_messaging_timeout(2.5)
+            .map_err(|error| EngineError::AccessibilityRead(error.to_string()))?;
+        let entry = root
+            .focused_window()
+            .or_else(|_| root.main_window())
+            .unwrap_or_else(|_| root.clone());
+        let mut elements = Vec::with_capacity(options.limit.min(256));
+        let mut truncated = false;
+        visit(&entry, 0, options, &mut elements, &mut truncated);
+        Ok(Observation {
+            app,
+            elements,
+            truncated,
+            elapsed_ms: started.elapsed().as_secs_f64() * 1_000.0,
+            content_policy: "static_text_only_no_editable_values".to_string(),
+        })
+    }
+
+    fn resolve(target: &AppTarget) -> Result<RunningApplication, EngineError> {
+        let workspace = NSWorkspace::sharedWorkspace();
+        if matches!(target, AppTarget::Frontmost) {
+            return workspace
+                .frontmostApplication()
+                .as_deref()
+                .and_then(application)
+                .ok_or(EngineError::ApplicationNotFound);
+        }
+        let mut matches = workspace
+            .runningApplications()
+            .iter()
+            .filter_map(|candidate| {
+                let app = application(&candidate)?;
+                let matched = match target {
+                    AppTarget::Pid { pid } => app.pid == *pid,
+                    AppTarget::Query { query } => {
+                        app.name.eq_ignore_ascii_case(query)
+                            || app
+                                .bundle_id
+                                .as_deref()
+                                .is_some_and(|bundle| bundle.eq_ignore_ascii_case(query))
+                    }
+                    AppTarget::Frontmost => false,
+                };
+                matched.then_some(app)
+            })
+            .collect::<Vec<_>>();
+        match matches.len() {
+            0 => Err(EngineError::ApplicationNotFound),
+            1 => Ok(matches.remove(0)),
+            count => Err(EngineError::ApplicationAmbiguous(count)),
+        }
+    }
+
+    fn visit(
+        element: &AXUIElement,
+        depth: usize,
+        options: &ObserveOptions,
+        rows: &mut Vec<ObservedElement>,
+        truncated: &mut bool,
+    ) {
+        if rows.len() >= options.limit {
+            *truncated = true;
+            return;
+        }
+        let children = element.children().ok();
+        let child_count = children
+            .as_ref()
+            .and_then(|value| usize::try_from(value.len()).ok())
+            .unwrap_or(0);
+        let role = element.role().ok().map(|value| value.to_string());
+        let text = (role.as_deref() == Some("AXStaticText"))
+            .then(|| {
+                element
+                    .value()
+                    .ok()?
+                    .downcast::<CFString>()
+                    .map(|value| value.to_string())
+            })
+            .flatten();
+        rows.push(ObservedElement {
+            id: format!("r{}", rows.len() + 1),
+            depth,
+            role,
+            title: element.title().ok().map(|value| value.to_string()),
+            text,
+            description: element.description().ok().map(|value| value.to_string()),
+            identifier: element.identifier().ok().map(|value| value.to_string()),
+            enabled: element.enabled().ok().map(bool::from),
+            focused: element.focused().ok().map(bool::from),
+            child_count,
+        });
+        if depth >= options.max_depth {
+            if child_count > 0 {
+                *truncated = true;
+            }
+            return;
+        }
+        if let Some(children) = children {
+            for child in children.iter() {
+                visit(&child, depth + 1, options, rows, truncated);
+                if rows.len() >= options.limit {
+                    *truncated = true;
+                    break;
+                }
+            }
+        }
+    }
+
     fn application(app: &NSRunningApplication) -> Option<RunningApplication> {
         let activation_policy = match app.activationPolicy() {
             NSApplicationActivationPolicy::Regular => ActivationPolicy::Regular,
@@ -244,7 +444,9 @@ mod native {
 
 #[cfg(not(target_os = "macos"))]
 mod native {
-    use super::{ApplicationSnapshot, EngineError, EngineSnapshot, Permissions};
+    use super::{
+        ApplicationSnapshot, EngineError, EngineSnapshot, Observation, ObserveOptions, Permissions,
+    };
 
     pub fn snapshot() -> Result<EngineSnapshot, EngineError> {
         Err(EngineError::UnsupportedPlatform)
@@ -259,6 +461,10 @@ mod native {
     }
 
     pub fn applications() -> Result<ApplicationSnapshot, EngineError> {
+        Err(EngineError::UnsupportedPlatform)
+    }
+
+    pub fn observe(_options: &ObserveOptions) -> Result<Observation, EngineError> {
         Err(EngineError::UnsupportedPlatform)
     }
 }

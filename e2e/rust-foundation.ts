@@ -12,7 +12,7 @@ const traceDirectory = resolve(artifact, "private");
 const traceFile = resolve(traceDirectory, "trace.jsonl");
 const binary =
   process.env.MACOS_COMPUTER_USE_RUST_SERVER ??
-  resolve(root, "target/debug/mcu-server");
+  resolve(root, "dist/mcu-server");
 
 await mkdir(traceDirectory, { recursive: true, mode: 0o700 });
 await chmod(traceDirectory, 0o700);
@@ -45,8 +45,8 @@ try {
   catalog = await client.listTools();
   assert.deepEqual(
     catalog.tools.map((tool) => tool.name),
-    ["mcu_migration_status"],
-    "the migration probe publishes only its explicit conformance tool",
+    ["mcu_migration_status", "mcu_rust_observe"],
+    "the migration probe publishes only its explicit migration tools",
   );
   result = await client.callTool({
     name: "mcu_migration_status",
@@ -56,7 +56,7 @@ try {
   assert.ok(text, "migration status returns text content");
   assert.deepEqual(JSON.parse(text), {
     runtime: "rust",
-    phase: "foundation",
+    phase: "native_read_path",
     productionReady: false,
     legacyFallbacks: 0,
     telemetrySchema: 1,

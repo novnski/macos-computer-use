@@ -1,0 +1,180 @@
+// Rust Accessibility observation E2E. The existing AppKit Protocol Fixture supplies a large real
+// tree; the guarded Rust MCP server must return a bounded metadata-only prefix without activation.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import {
+  assertUserFocusKept,
+  type BackgroundApp,
+  frontmostApp,
+  launchInBackground,
+} from "./focus-guard.js";
+import { signForTests } from "./sign.js";
+
+const root = resolve(import.meta.dir, "..");
+const artifact = resolve(root, `artifacts/rust-observe-${Date.now()}`);
+const privateDirectory = resolve(artifact, "private");
+const traceFile = resolve(privateDirectory, "trace.jsonl");
+const fixtureDirectory = resolve(artifact, "Protocol Fixture.app");
+const fixtureBinary = resolve(
+  fixtureDirectory,
+  "Contents/MacOS/protocol-fixture",
+);
+const fixtureState = resolve(privateDirectory, "fixture.json");
+const bundleId = "dev.novnski.macos-computer-use.fixture.protocol";
+await mkdir(resolve(fixtureDirectory, "Contents/MacOS"), { recursive: true });
+await mkdir(privateDirectory, { recursive: true, mode: 0o700 });
+await chmod(privateDirectory, 0o700);
+execFileSync(
+  "xcrun",
+  [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "-framework",
+    "AppKit",
+    "e2e/ProtocolFixture.swift",
+    "-o",
+    fixtureBinary,
+  ],
+  { cwd: root, stdio: "inherit" },
+);
+await writeFile(
+  resolve(fixtureDirectory, "Contents/Info.plist"),
+  `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${bundleId}</string><key>CFBundleName</key><string>Protocol Fixture</string><key>CFBundleExecutable</key><string>protocol-fixture</string><key>CFBundlePackageType</key><string>APPL</string><key>NSHighResolutionCapable</key><true/></dict></plist>`,
+);
+signForTests(fixtureDirectory);
+
+const userFront = frontmostApp();
+let fixture: BackgroundApp | undefined;
+const client = new Client({ name: "rust-observe-e2e", version: "1" });
+let observation: Record<string, unknown> | undefined;
+let stderr = "";
+try {
+  fixture = await launchInBackground(
+    fixtureDirectory,
+    [fixtureState],
+    async () =>
+      existsSync(fixtureState)
+        ? (JSON.parse(await readFile(fixtureState, "utf8")) as { pid: number })
+            .pid
+        : undefined,
+  );
+  const transport = new StdioClientTransport({
+    command: resolve(root, "dist/mcu-server"),
+    args: [],
+    env: {
+      ...Object.fromEntries(
+        Object.entries(process.env).filter(
+          (entry): entry is [string, string] => entry[1] !== undefined,
+        ),
+      ),
+      MACOS_COMPUTER_USE_MIGRATION_PROBE: "1",
+      MACOS_COMPUTER_USE_TRACE_FILE: traceFile,
+      MACOS_COMPUTER_USE_LOG_STDERR: "0",
+      MACOS_COMPUTER_USE_RUN_ID: "rust-observe-e2e",
+      MACOS_COMPUTER_USE_SUITE: "rust-observe",
+      MACOS_COMPUTER_USE_TASK_ID: "protocol-fixture-tree",
+      MACOS_COMPUTER_USE_EPISODE_ID: "single",
+    },
+    stderr: "pipe",
+  });
+  transport.stderr?.on("data", (chunk) => {
+    stderr += String(chunk);
+  });
+  await client.connect(transport);
+  const result = await client.callTool(
+    {
+      name: "mcu_rust_observe",
+      arguments: { app: bundleId, limit: 80, max_depth: 8 },
+    },
+    { timeout: 30_000 },
+  );
+  const text = result.content.find((item) => item.type === "text")?.text ?? "";
+  assert.equal(result.isError, false, text);
+  observation = JSON.parse(text) as Record<string, unknown>;
+  await writeFile(
+    resolve(artifact, "observation.json"),
+    `${JSON.stringify(observation, null, 2)}\n`,
+  );
+  const app = observation.app as {
+    pid: number;
+    name: string;
+    bundleId: string;
+  };
+  const elements = observation.elements as {
+    role?: string;
+    title?: string;
+    text?: string;
+    childCount: number;
+  }[];
+  assert.equal(app.pid, fixture.pid);
+  assert.equal(app.name, "Protocol Fixture");
+  assert.equal(app.bundleId, bundleId);
+  assert.equal(
+    observation.contentPolicy,
+    "static_text_only_no_editable_values",
+  );
+  assert.equal(elements.length, 80, "the configured node bound is enforced");
+  assert.equal(
+    observation.truncated,
+    true,
+    "the large fixture reports truncation",
+  );
+  assert.ok(
+    elements.some((element) => element.role === "AXWindow"),
+    "the real window is present",
+  );
+  assert.ok(
+    elements.some((element) => element.title === "Protocol fixture"),
+    "the real window title is present",
+  );
+  assert.ok(
+    elements.some((element) =>
+      element.text?.startsWith("Row 0001 protocol fixture"),
+    ),
+    "real fixture labels are read through Accessibility",
+  );
+  assertUserFocusKept(userFront, "Rust observation");
+} finally {
+  await client.close().catch(() => {});
+  fixture?.kill();
+  await Promise.race([
+    fixture?.exited ?? Promise.resolve(),
+    new Promise((resolveWait) => setTimeout(resolveWait, 5_000)),
+  ]);
+}
+
+const trace = (await readFile(traceFile, "utf8"))
+  .trim()
+  .split("\n")
+  .map((line) => JSON.parse(line) as Record<string, unknown>);
+assert.ok(
+  trace.some(
+    (event) =>
+      event.event === "span_end" &&
+      (event.fields as Record<string, unknown>)?.operation ===
+        "engine.observe" &&
+      (event.fields as Record<string, unknown>)?.elements === 80,
+  ),
+  "trace records the bounded native observation",
+);
+await writeFile(
+  resolve(artifact, "result.json"),
+  `${JSON.stringify(
+    {
+      outcome: "passed",
+      fixturePid: fixture?.pid,
+      observation,
+      traceEvents: trace.length,
+    },
+    null,
+    2,
+  )}\n`,
+);
+assert.equal(stderr, "", `Rust server stderr was not quiet: ${stderr}`);
+console.log(`rust observe passed: ${artifact}`);

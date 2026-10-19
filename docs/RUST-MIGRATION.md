@@ -234,3 +234,22 @@ Native-read/GPUI checkpoint:
 This checkpoint proves the GPUI lifecycle and the passive native-read seam. It does not prove
 Accessibility tree parity, capture pixels, input, consent, settings persistence or production bundle
 identity; those remain deletion gates for the Swift worker.
+
+Accessibility-tree checkpoint:
+
+- `mcu-engine` resolves an exact frontmost app, pid, bundle identifier or localized name and performs
+  a passive bounded AX traversal with a 2.5 s messaging timeout, node cap and depth cap;
+- the current content policy reads role/title/description/identifier, enabled/focused state and
+  static-label text. Editable/control values are deliberately excluded until secure-field privacy
+  parity is implemented;
+- the guarded `mcu_rust_observe` probe tool is not a production catalog replacement;
+- VM `rust-observe`: PASS in 8 s against the existing 1,100-row native Protocol Fixture. The Rust
+  path returned exactly 80 nodes in 48.9 ms, reported truncation, preserved Terminal focus and
+  included the real window title plus row labels. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T15-10-26-628Z/artifacts/rust-observe-1792422633149/`;
+- VM `rust-foundation` with both migration tools: PASS, artifact
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T15-11-27-738Z/summary.json`.
+
+This is not yet parity with `macos_observe`: stable observation tokens, frames/coordinates, actions,
+values, secure-field handling, blockers, screenshots, effect reads and compact formatting remain on
+the Swift/TypeScript path.

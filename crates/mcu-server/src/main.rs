@@ -1,19 +1,35 @@
 use std::{process::ExitCode, time::Duration};
 
+use mcu_engine::{AppTarget, LocalEngine, ObserveOptions};
 use mcu_protocol::{Outcome, TraceContext};
 use mcu_telemetry::{Level, SafeLabel, Telemetry, TelemetryConfig};
 use rmcp::{
-    ServiceExt, handler::server::wrapper::Parameters, schemars, tool, tool_router, transport::stdio,
+    ServiceExt,
+    handler::server::wrapper::Parameters,
+    model::{CallToolResult, ContentBlock},
+    schemars, tool, tool_router,
+    transport::stdio,
 };
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone)]
 struct MigrationServer {
     telemetry: Telemetry,
+    engine: LocalEngine,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 struct MigrationStatusParams {}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct RustObserveParams {
+    /// Exact app name, bundle identifier, decimal pid, or "frontmost".
+    app: String,
+    /// Maximum number of metadata-only Accessibility nodes (1–2000).
+    limit: Option<usize>,
+    /// Maximum tree depth (1–32).
+    max_depth: Option<usize>,
+}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -42,13 +58,59 @@ impl MigrationServer {
             .span(SafeLabel::from_static("mcp.migration_status"), trace);
         let result = MigrationStatus {
             runtime: "rust",
-            phase: "foundation",
+            phase: "native_read_path",
             production_ready: false,
             legacy_fallbacks: 0,
             telemetry_schema: 1,
         };
         span.finish(Outcome::Success, None);
         serde_json::to_string(&result).expect("migration status is serializable")
+    }
+
+    /// Bounded, passive Accessibility tree probe. Values and actions are intentionally absent.
+    #[tool(
+        name = "mcu_rust_observe",
+        description = "Read a bounded metadata-only Accessibility tree through the Rust engine. Migration probe only; sends no input and shows no permission prompt."
+    )]
+    fn rust_observe(
+        &self,
+        Parameters(RustObserveParams {
+            app,
+            limit,
+            max_depth,
+        }): Parameters<RustObserveParams>,
+    ) -> CallToolResult {
+        let trace = TraceContext::root().with_benchmark_env();
+        let span = self
+            .telemetry
+            .span(SafeLabel::from_static("mcp.rust_observe"), trace.clone());
+        let target = if app.eq_ignore_ascii_case("frontmost") {
+            AppTarget::Frontmost
+        } else if let Ok(pid) = app.parse::<i32>() {
+            AppTarget::Pid { pid }
+        } else {
+            AppTarget::Query { query: app }
+        };
+        match self.engine.observe(
+            ObserveOptions::bounded(target, limit.unwrap_or(100), max_depth.unwrap_or(12)),
+            trace.child(),
+        ) {
+            Ok(observation) => {
+                span.finish(Outcome::Success, None);
+                CallToolResult::success(vec![ContentBlock::text(
+                    serde_json::to_string(&observation).expect("Rust observation is serializable"),
+                )])
+            }
+            Err(error) => {
+                span.finish(
+                    Outcome::Error,
+                    Some(SafeLabel::from_static("rust_observe_failed")),
+                );
+                CallToolResult::error(vec![ContentBlock::text(format!(
+                    "rust_observe_failed: {error}"
+                ))])
+            }
+        }
     }
 }
 
@@ -76,6 +138,7 @@ async fn main() -> ExitCode {
 
     let service = match (MigrationServer {
         telemetry: telemetry.clone(),
+        engine: LocalEngine::new(telemetry.clone()),
     })
     .serve(stdio())
     .await
