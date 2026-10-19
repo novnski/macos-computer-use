@@ -53,8 +53,11 @@ extension Worker {
                 retireObservations(of: pid, before: dispatchStarted, keep: result["observationId"] as? String, operation: verb(operation))
             }
         } catch {
-            if (error as? Failure)?.sentNothing != true, let pid = state?.pid {
-                lastActed[pid] = dispatchStarted
+            if (error as? Failure)?.sentNothing != true, let pid = state?.pid { lastActed[pid] = dispatchStarted }
+            // An action that got as far as input used up its observation; only then do the app's
+            // other observations go with it (a refusal before that, such as outside input since
+            // the read, leaves them as they were).
+            if (error as? Failure)?.sentNothing != true, let id = used, let pid = state?.pid, snapshots[id] == nil {
                 retireObservations(of: pid, before: dispatchStarted, keep: nil, operation: verb(operation))
             }
             if let id = used, let state = state, snapshots[id] == nil {
