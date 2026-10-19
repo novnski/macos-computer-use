@@ -21,6 +21,7 @@ bench run in the test VMs, never on the host. UTM, `round.sh` and `verify.sh` ar
 | smoke-0 (lab, same product code as round 3) | `a8d9e98`/`d51089d` | 9 of 23 (round 3: 5) | 9 of 22 (round 3: 7) | – | `rounds/smoke-0`, `rounds/smoke-0m` |
 | smoke-1 (round 3 fixes) | `6f91869` | 14 of 23 | 11 of 22 | – | `rounds/smoke-1` (25 of 45; round 3: 12) |
 | round 4 (labs, all three suites) | `1e27fb3` | 25 of 49 (56% of 45 reachable) | 98 of 150; 22 ran behind a hung worker (item 83): 98 of 128 valid, 77% | 44 of 219; the last 26 ran on a locked lab (item 87): 44 of 193 valid, 23% | `rounds/round-4` ($55.98) |
+| smoke-2 (round 4's failures, its 22 hung-worker tasks, 10 canaries) | `520e9a8` | 7 of 25 (2 of 20 failures fixed; canaries 5 of 5) | 21 of 27 (16 of 22 hung-worker tasks; canaries 5 of 5) | – | `rounds/smoke-2` ($6.71) |
 
 Smoke rounds run the 45 tasks in `ops/smoke-r3.txt` (round 3's product failures plus 12 canaries
 that passed) with upstream's fixed delays at 30 %; they are for iteration speed, not scores.
@@ -658,6 +659,43 @@ checks are in docs/features/tool-loop.md, section 12, unless noted.
     invoke or `macos_press_key` names its app instead, so with app rules on (off by default and in
     the labs) a blocked app's menu command could run. The app it names is now the target, checked
     before any of its menus are read (066dbe2; consent suite, blocklist step).
+
+### Found in smoke-2 (main 520e9a8: 52 tasks from round 4, 28 passed)
+
+MacArena 7 of 25 (2 of round 4's 20 failures fixed, 5 of 5 canaries); macOSWorld 21 of 27 (16 of
+the 22 hung-worker tasks, 5 of 5 canaries). Episodes: `macarena-run-2026-10-19T07-19-04-368Z`
+(MacArena) and `macarena-run-2026-10-19T07-59-38-173Z` (macOSWorld).
+
+89. **Restored windows and autosaves leaked between lab tasks** (infrastructure, 7b655b3b, d012561d,
+    95575366): the soft reset kills apps with SIGKILL, so Preview reopened earlier tasks' windows
+    and an autosaved "Untitled" document with its save sheet, which blocked the next Preview tasks.
+    Fixed (a0b2fe8): the soft reset clears saved application state and autosave folders.
+90. **A MacArena grader runs bare `python`** (infrastructure, 6b2f9a53): the image has only
+    `python3` (which has PyPDF2), so a correct combined PDF scored 0. Fixed (a0b2fe8): a `python`
+    link to `python3` goes last on the saved PATH.
+91. **An upstream grader checks the wrong app** (unreachable, 450f6f33): the Contacts merge task is
+    graded against `com.philipyoungg.session-setapp`.
+92. **The OSWorld image lacks macOSWorld's "call him" reminder** (unreachable, 2f72dba5): Reminders
+    is empty on fresh clones too (round 3).
+93. **A refusal that sent nothing arms the look gate** (product, a08d4ef6): a click refused
+    `blocked_by_modal` made the suggested Escape fail `observation_required`. Sent to the fixer.
+94. **An action screenshot's captureId is a dead ID** (product, 3c1ab04a): using it as an
+    observationId gave `stale_observation`. Sent to the fixer.
+95. **`js` reports an error after acting** (product, 95575366): `setValue` changed the slider and
+    then failed "Expected an integer element index", with an 11 KB tree in the error. Sent to the
+    fixer.
+96. **An Electron paired read fails when the clicked control is replaced** (product, 5649b5ef):
+    `observation_incomplete` from -25202 on vanished elements. Sent to the fixer.
+97. **Activation lost to a Qt app holding focus** (product, 5649b5ef, one case): Anaconda-Navigator
+    kept keyboard focus. Sent to the fixer as low priority.
+98. **The look gate's message blames a failure that did not happen** (product, 258922d0): after a
+    working click whose screenshot observation was used up. Sent to the fixer.
+99. **An app quitting mid-action is reported as a monitor failure** (product, 2c38b942; also
+    035f41ba, 6f4073b8 in round 4): `intervention_monitor_unavailable` with "Restore Accessibility
+    access". Sent to the fixer.
+100. **System Settings ▸ Users & Groups still hangs Accessibility reads** (product, efddc032, the
+     round 4 hang): every read times out at 60 s; screenshots work. Sent to the fixer.
+101. **AXPress unsupported fails the click** (product, 878dd2c5, -25205). Sent to the fixer.
 
 ### Runs discarded
 
