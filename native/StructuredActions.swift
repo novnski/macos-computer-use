@@ -124,10 +124,10 @@ enum StructuredActions {
             // Worker state lives on the main thread; runs run on this reader thread.
             do {
                 let result = try recorded(worker, input) { try ShortcutsCLI.run(input, worker: worker) }
-                try Waits.onMain { worker.lookAgainSince = Date() }
+                try Waits.onMain { worker.lookAgainSince = uptime() }
                 return result
             } catch let failure as Failure {
-                if failure.details?["outcome"] as? String != "none" { try Waits.onMain { worker.lookAgainSince = Date() } }
+                if failure.details?["outcome"] as? String != "none" { try Waits.onMain { worker.lookAgainSince = uptime() } }
                 throw failure
             }
         case "script_run":

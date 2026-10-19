@@ -628,8 +628,9 @@ placeholder that is no ID counts as none). What the observation guarded, and how
 
 1. **A stale menu after a window change.** The command acts on the app's current key window and
    selection, which the agent may not have seen. The worker takes a fresh, bounded observation of
-   the app first and runs every check an observed action runs (blockers and protected UI, Pause
-   and Stop, the foreground policy); the result returns the next observation ID with its
+   the app first and runs every check an observed action runs (the user's app rules, which apply to
+   the app it names before anything is read; blockers and protected UI, Pause and Stop, the
+   foreground policy); the result returns the next observation ID with its
    elements, and its effect says which window changed.
 2. **A shortcut into the wrong focused field.** A plain key (Return, Delete, a letter) goes to
    whatever has focus, and Return can press a dialog's default Delete button. Without an

@@ -111,17 +111,18 @@ final class Worker {
     var needsObservation = Set<pid_t>()
     /// A shortcut ran (or may have): it can change any app and returns no observation, so every app
     /// waits for its next look after this time (review of e51d009).
-    var lookAgainSince: Date?
-    var lastLook: [pid_t: Date] = [:]
+    /// In `uptime()` seconds: a wall clock set back would keep looks from lifting it (review of 0d3c222).
+    var lookAgainSince: TimeInterval?
+    var lastLook: [pid_t: TimeInterval] = [:]
     /// The app was looked at (an observation, a screenshot, an action's next observation).
     func looked(_ pid: pid_t) {
         needsObservation.remove(pid)
-        lastLook[pid] = Date()
+        lastLook[pid] = uptime()
     }
     /// Why an observation-free command must wait for a look at the app, or nil.
     func lookNeeded(_ pid: pid_t) -> String? {
         if needsObservation.contains(pid) { return "its last action ended without a next observation (it failed after sending input, was not confirmed, or arranged windows)" }
-        if let since = lookAgainSince, (lastLook[pid] ?? .distantPast) < since { return "a shortcut ran since it was last observed" }
+        if let since = lookAgainSince, (lastLook[pid] ?? -.infinity) < since { return "a shortcut ran since it was last observed" }
         return nil
     }
     /// The menu item an observation-free shortcut matched (PhaseTimings.implicitObservation), pressed

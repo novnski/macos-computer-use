@@ -519,6 +519,19 @@ try {
         refused.error.details?.reason === "blocked_by_user",
       refused,
     );
+    // An observation-free menu command names its app instead of an observation: the block applies
+    // to it too, before its menus are read (review of 0d3c222).
+    const command = await a.call("macos_menu", {
+      action: "invoke",
+      app: key("plain"),
+      path: ["No Such Menu", "No Such Command"],
+    });
+    check(
+      "an observation-free menu command on a blocked app is refused",
+      command.error?.code === "consent_denied" &&
+        command.error.details?.reason === "blocked_by_user",
+      command,
+    );
     check(
       "blocked fixture received nothing",
       (await fixtureState("plain")).field === before.field &&
