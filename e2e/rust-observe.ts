@@ -120,10 +120,7 @@ try {
   assert.equal(app.pid, fixture.pid);
   assert.equal(app.name, "Protocol Fixture");
   assert.equal(app.bundleId, bundleId);
-  assert.equal(
-    observation.contentPolicy,
-    "static_text_only_no_editable_values",
-  );
+  assert.equal(observation.contentPolicy, "scalar_values_secure_redacted");
   assert.equal(elements.length, 80, "the configured node bound is enforced");
   assert.equal(
     observation.truncated,

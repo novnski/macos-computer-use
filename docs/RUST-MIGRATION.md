@@ -254,9 +254,27 @@ Accessibility-tree checkpoint:
   positive static-text geometry:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T15-16-45-293Z/summary.json`.
 
-This is not yet parity with `macos_observe`: editable values, secure-field handling, blockers,
-production screenshots, effect reads, stable cross-action element IDs and compact formatting remain
-on the Swift/TypeScript path.
+This is not yet parity with `macos_observe`: selected ranges, settable state, action lists, blockers,
+production screenshots, settled effect reads, stable cross-action element IDs and compact formatting
+remain on the Swift/TypeScript path.
+
+Value-privacy checkpoint:
+
+- Rust observation now returns bounded scalar AX values: strings are capped at 4,000 characters,
+  finite numbers and booleans use their scalar representation, and non-scalar native objects are
+  omitted rather than debug-stringified;
+- subrole is read before value or children. An `AXSecureTextField` is treated as a leaf, its AXValue
+  is never requested, and the only returned value is `[REDACTED]`; this rule also applies to paired
+  action observations and effect comparison;
+- SSD VM `rust-values`: PASS in 9 s against the existing Native Actions Fixture. A normal text field
+  returned `Keep this text`; the populated secure field returned role `AXTextField`, subrole
+  `AXSecureTextField`, `secure: true`, zero children and `[REDACTED]`. The fixture remained
+  backgrounded and unchanged, and a direct scan confirmed the saved evidence contains no secret.
+  Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T16-08-45-315Z/artifacts/rust-values-1792426135596/`;
+- the exact value-enabled binary also passed `rust-foundation`, `rust-observe` and `rust-press` in the
+  SSD VM:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T16-09-35-212Z/summary.json`.
 
 Window-capture checkpoint:
 

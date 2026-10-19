@@ -57,7 +57,8 @@
     "e2e:rust-app": "bun e2e/rust-app.ts",
     "e2e:rust-foundation": "bun e2e/rust-foundation.ts",
     "e2e:rust-observe": "bun e2e/rust-observe.ts",
-    "e2e:rust-press": "bun e2e/rust-press.ts"
+    "e2e:rust-press": "bun e2e/rust-press.ts",
+    "e2e:rust-values": "bun e2e/rust-values.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/client": "^2.3.1",

@@ -158,9 +158,13 @@ pub struct ObservedElement {
     pub id: String,
     pub depth: usize,
     pub role: Option<String>,
+    pub subrole: Option<String>,
     pub title: Option<String>,
-    /// Static label text only. Editable/control values stay unread in this phase.
+    /// Static label text, kept separately for compact model formatting.
     pub text: Option<String>,
+    /// Scalar AXValue. Secure fields are always `[REDACTED]` without reading AXValue.
+    pub value: Option<String>,
+    pub secure: bool,
     pub description: Option<String>,
     pub identifier: Option<String>,
     pub enabled: Option<bool>,
@@ -638,10 +642,12 @@ mod native {
     use accessibility::{AXAttribute, AXUIElement, AXUIElementAttributes};
     use accessibility_sys::{
         AXIsProcessTrusted, AXValueGetType, AXValueGetValue, AXValueRef, kAXPositionAttribute,
-        kAXPressAction, kAXSizeAttribute, kAXValueTypeCGPoint, kAXValueTypeCGSize,
+        kAXPressAction, kAXSecureTextFieldSubrole, kAXSizeAttribute, kAXValueTypeCGPoint,
+        kAXValueTypeCGSize,
     };
     use core_foundation::{
         base::{CFType, TCFType},
+        boolean::CFBoolean,
         dictionary::CFDictionary,
         number::CFNumber,
         string::CFString,
@@ -760,7 +766,7 @@ mod native {
             elements,
             truncated,
             elapsed_ms: started.elapsed().as_secs_f64() * 1_000.0,
-            content_policy: "static_text_only_no_editable_values".to_string(),
+            content_policy: "scalar_values_secure_redacted".to_string(),
         })
     }
 
@@ -1074,20 +1080,23 @@ mod native {
             *truncated = true;
             return;
         }
-        let children = element.children().ok();
+        let role = element.role().ok().map(|value| value.to_string());
+        let subrole = element.subrole().ok().map(|value| value.to_string());
+        let secure = subrole.as_deref() == Some(kAXSecureTextFieldSubrole);
+        // A secure element is a leaf for observation. Never ask it for AXValue or descendants: a
+        // custom accessibility implementation must not get another opportunity to expose a secret.
+        let children = (!secure).then(|| element.children().ok()).flatten();
         let child_count = children
             .as_ref()
             .and_then(|value| usize::try_from(value.len()).ok())
             .unwrap_or(0);
-        let role = element.role().ok().map(|value| value.to_string());
+        let value = if secure {
+            Some("[REDACTED]".to_string())
+        } else {
+            element.value().ok().and_then(scalar_value)
+        };
         let text = (role.as_deref() == Some("AXStaticText"))
-            .then(|| {
-                element
-                    .value()
-                    .ok()?
-                    .downcast::<CFString>()
-                    .map(|value| value.to_string())
-            })
+            .then(|| value.clone())
             .flatten();
         let id = format!("r{}", rows.len() + 1);
         if wanted == Some(id.as_str()) {
@@ -1097,8 +1106,11 @@ mod native {
             id,
             depth,
             role,
+            subrole,
             title: element.title().ok().map(|value| value.to_string()),
             text,
+            value,
+            secure,
             description: element.description().ok().map(|value| value.to_string()),
             identifier: element.identifier().ok().map(|value| value.to_string()),
             enabled: element.enabled().ok().map(bool::from),
@@ -1129,6 +1141,20 @@ mod native {
                 }
             }
         }
+    }
+
+    fn scalar_value(value: CFType) -> Option<String> {
+        if let Some(value) = value.clone().downcast::<CFString>() {
+            return Some(value.to_string().chars().take(4_000).collect());
+        }
+        if let Some(value) = value.clone().downcast::<CFBoolean>() {
+            return Some(bool::from(value).to_string());
+        }
+        value
+            .downcast::<CFNumber>()
+            .and_then(|number| number.to_f64())
+            .filter(|number| number.is_finite())
+            .map(|number| number.to_string())
     }
 
     fn frame(element: &AXUIElement) -> Option<ElementFrame> {
