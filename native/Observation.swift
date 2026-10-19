@@ -12,6 +12,9 @@ final class UIChanges {
     private var seen = Set<CFHashCode>()
     private(set) var generation = 0
     private(set) var readFailures = 0
+    /// Reads of elements destroyed during the read (a control the action replaced): those elements
+    /// are left out, not counted as failures (smoke-2 5649b5ef).
+    private(set) var vanished = 0
     private(set) var readFailureKinds: [String: Int] = [:]
     /// Generic failures (-25200) of single reads: counted as the attribute being absent.
     private(set) var toleratedKinds: [String: Int] = [:]
@@ -56,6 +59,7 @@ final class UIChanges {
         events = []
         dropped = false
         readFailures = 0
+        vanished = 0
         readFailureKinds = [:]
         toleratedKinds = [:]
     }
@@ -82,12 +86,15 @@ final class UIChanges {
         // fixture), and particular elements of Preview, TextEdit, Safari, Notes, Xcode and Finder fail
         // AXValue, AXActions, AXSubrole or AXTitle the same way on every read (MacArena run,
         // docs/features/tool-loop.md, section 5). A generic failure reads as the attribute being
-        // absent; the before/after comparison still refuses a read that changed. Transport errors
-        // (app busy), destroyed elements and a disabled API remain fatal.
+        // absent; the before/after comparison still refuses a read that changed. An element destroyed
+        // during the read (Obsidian replaced the button it clicked; smoke-2 5649b5ef) is left out of
+        // the read, and the comparison retries until both reads agree; a window that is gone fails
+        // its capture. Transport errors (app busy) and a disabled API remain fatal.
         if code == .failure, operation == kAXDescriptionAttribute { return }
         var pid: pid_t = 0
         if AXUIElementGetPid(element, &pid) == .success, let monitor = active[pid] {
             if code == .failure { monitor.toleratedKinds["\(operation):\(code.rawValue)", default: 0] += 1; return }
+            if code == .invalidUIElement { monitor.vanished += 1; return }
             monitor.readFailures += 1
             monitor.readFailureKinds["\(operation):\(code.rawValue)", default: 0] += 1
         }

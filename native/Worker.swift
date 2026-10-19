@@ -461,7 +461,8 @@ final class Worker {
             // An element that does not answer is left out with its subtree (a hung remote view
             // costs its own pane); a few of them and the app counts as not answering.
             if budget.timeouts > strikes { truncated = true; return }
-            if depth > 0, probe == .failure { return }
+            if depth > 0, probe == .failure || probe == .invalidUIElement { return }
+            let gone = changes?.vanished ?? 0
             let key: String
             if let existing = stableIDs[app.processIdentifier]?.first(where: { CFEqual($0.0, element) }) { key = existing.1 }
             else {
@@ -489,6 +490,8 @@ final class Worker {
             let children = isSecure ? [] : override ?? attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
             // A read of this element timed out: its row would be partly empty.
             guard budget.timeouts == strikes else { truncated = true; return }
+            // It was destroyed while it was read: it is no longer there (smoke-2 5649b5ef).
+            guard (changes?.vanished ?? 0) == gone else { return }
             targets[key] = Target(element: element, role: role, title: title, value: value, frame: bounds)
             rows.append(row)
             guard !isSecure else { return }

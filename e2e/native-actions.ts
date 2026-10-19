@@ -94,6 +94,8 @@ type FixtureState = {
   alertShown: boolean;
   formWindow?: boolean;
   row?: string[];
+  replacer?: boolean;
+  replaced?: boolean;
   follow: string;
   explicit: string;
   field: string;
@@ -1936,6 +1938,44 @@ try {
         "canvas click through the captureId",
       );
       return { captureId: image.captureId, clicks: clicks.length };
+    },
+  );
+  // A control destroyed during the paired read is left out of it, not an incomplete read
+  // (smoke-2 5649b5ef: Obsidian replaced the button it clicked).
+  await check(
+    "a paired read leaves out a control that vanished during it",
+    async () => {
+      await fixtureCommand("replacer");
+      await until(
+        () => state(),
+        (value) => value.replacer === true,
+        "replacer",
+      );
+      try {
+        const o = await observe();
+        const install = find(o, "Install", "AXButton");
+        const raw = await client.callTool({
+          name: "macos_click",
+          arguments: {
+            observationId: o.observationId,
+            elementId: install.elementId,
+            includeScreenshot: true,
+          },
+        });
+        const reply = raw.structuredContent as Reply;
+        assert.equal(reply.ok, true, JSON.stringify(reply.error));
+        assert.equal((await state()).replaced, true);
+        const shot = reply.data?.screenshot as { error?: unknown } | undefined;
+        assert.equal(shot?.error, undefined, JSON.stringify(shot?.error));
+        assert.equal(
+          String(reply.data?.observationId).length,
+          36,
+          JSON.stringify(reply.data),
+        );
+        return { observationId: reply.data?.observationId };
+      } finally {
+        await fixtureCommand("closereplacer");
+      }
     },
   );
   await check(

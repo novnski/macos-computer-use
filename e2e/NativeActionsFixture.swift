@@ -166,6 +166,17 @@ func stallIfRequested(_ path: String) {
     record("stall", ["ms": ms, "path": path])
     usleep(useconds_t(ms * 1000))
 }
+/// A control that leaves the window when its Accessibility value is read: the reads after that one
+/// find it destroyed (kAXErrorInvalidUIElement), as a replaced Electron button's did.
+final class VanishingView: NSView {
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
+    override func accessibilityLabel() -> String? { "Replaced control" }
+    override func accessibilityValue() -> Any? {
+        removeFromSuperview()
+        return "replaced"
+    }
+}
 /// A checkbox Tab reaches without Full Keyboard Access (the suite's machine may have it off).
 final class TabCheckbox: NSButton {
     override var canBecomeKeyView: Bool { true }
@@ -184,6 +195,10 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
     var formWindow: NSWindow?
     /// "row": 20 fields in one Tab order, as a spreadsheet row typed with \t (the Tab-row bench).
     var rowWindow: NSWindow?
+    /// "replacer": Install replaces itself with Enable and a control that leaves the window while it
+    /// is read, as Obsidian's button did during the paired read (smoke-2 5649b5ef).
+    var replaceWindow: NSWindow?
+    var replaceStack: NSStackView?
     var rowFields: [NSTextField] = []
     var detailsSheet: NSWindow?
     var followView: NSTextView!
@@ -409,6 +424,20 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
             rowWindow = row
             row.makeKeyAndOrderFront(nil)
             row.makeFirstResponder(rowFields[0])
+        case "replacer":
+            guard replaceWindow == nil else { break }
+            let window = NSWindow(contentRect: NSRect(x: 160, y: 160, width: 260, height: 140), styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.title = "Replace Window"
+            let stack = NSStackView()
+            stack.orientation = .vertical
+            stack.addArrangedSubview(NSButton(title: "Install", target: self, action: #selector(replaceInstall(_:))))
+            window.contentView = stack
+            replaceWindow = window
+            replaceStack = stack
+            window.makeKeyAndOrderFront(nil)
+        case "closereplacer":
+            replaceWindow?.close(); replaceWindow = nil; replaceStack = nil
         case "closerow":
             rowWindow?.close(); rowWindow = nil; rowFields = []
         case "form":
@@ -431,6 +460,13 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
             formWindow?.close(); formWindow = nil
         default: break
         }
+    }
+    @objc func replaceInstall(_ sender: NSButton) {
+        guard let stack = replaceStack else { return }
+        stack.removeArrangedSubview(sender); sender.removeFromSuperview()
+        stack.addArrangedSubview(NSButton(title: "Enable", target: nil, action: nil))
+        stack.addArrangedSubview(VanishingView(frame: NSRect(x: 0, y: 0, width: 200, height: 20)))
+        record("replaced")
     }
     @objc func openDetails() {
         guard let form = formWindow, detailsSheet == nil else { return }
@@ -458,6 +494,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
         }
         let fresh = NSTextView(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
         var state: [String: Any] = ["pid": Int(getpid()), "role": role, "active": NSApp.isActive, "events": events, "alertShown": alertShown, "dirty": dirty,
+            "replacer": replaceWindow != nil, "replaced": replaceStack.map { $0.arrangedSubviews.contains { ($0 as? NSButton)?.title == "Enable" } } ?? false,
             "formWindow": formWindow != nil, "detailsSheet": detailsSheet != nil, "row": rowFields.map(\.stringValue),
             "spellChecker": ["quote": NSSpellChecker.isAutomaticQuoteSubstitutionEnabled, "dash": NSSpellChecker.isAutomaticDashSubstitutionEnabled,
                              "replacement": NSSpellChecker.isAutomaticTextReplacementEnabled, "spelling": NSSpellChecker.isAutomaticSpellingCorrectionEnabled],
