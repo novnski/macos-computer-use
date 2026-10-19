@@ -673,29 +673,55 @@ the 22 hung-worker tasks, 5 of 5 canaries). Episodes: `macarena-run-2026-10-19T0
 92. **The OSWorld image lacks macOSWorld's "call him" reminder** (unreachable, 2f72dba5): Reminders
     is empty on fresh clones too (round 3).
 93. **A refusal that sent nothing arms the look gate** (product, a08d4ef6): a click refused
-    `blocked_by_modal` made the suggested Escape fail `observation_required`. Sent to the fixer.
+    `blocked_by_modal` made the suggested Escape fail `observation_required`. Fixed (c1241ec): a
+    refusal before anything is sent leaves the observation valid and arms no look gate, and a
+    batch step refused that way counts as failed, not uncertain (blockers, "alert: a refusal that
+    sent nothing leaves no look gate"; batch).
 94. **An action screenshot's captureId is a dead ID** (product, 3c1ab04a): using it as an
-    observationId gave `stale_observation`. Sent to the fixer.
+    observationId gave `stale_observation`. Fixed (90bec07): a paired read registers its captureId
+    like a `macos_screenshot`'s, so x and y are that image's pixels (native-actions, "an action
+    screenshot's captureId authorizes a click in that image's pixels").
 95. **`js` reports an error after acting** (product, 95575366): `setValue` changed the slider and
-    then failed "Expected an integer element index", with an 11 KB tree in the error. Sent to the
-    fixer.
+    then failed "Expected an integer element index", with an 11 KB tree in the error. Fixed
+    (cbd8445): element indices may be digit strings, and a failed cell leaves its trees out and
+    names what it sent before the error (runtime).
 96. **An Electron paired read fails when the clicked control is replaced** (product, 5649b5ef):
-    `observation_incomplete` from -25202 on vanished elements. Sent to the fixer.
+    `observation_incomplete` from -25202 on vanished elements. Fixed (22b8cfc): an element
+    destroyed during the read is left out (native-actions, "a paired read leaves out a control that
+    vanished during it").
 97. **Activation lost to a Qt app holding focus** (product, 5649b5ef, one case): Anaconda-Navigator
-    kept keyboard focus. Sent to the fixer as low priority.
+    kept keyboard focus. Sent to the fixer as low priority; open.
 98. **The look gate's message blames a failure that did not happen** (product, 258922d0): after a
-    working click whose screenshot observation was used up. Sent to the fixer.
+    working click whose screenshot observation was used up. Fixed (a3cbf38): the gate keeps why it
+    was armed and its refusal says so, and a confirmed effect arms none (ax-actions, "the look
+    gate's refusal names why the app needs a look", "a screenshot-ID click with a confirmed effect
+    leaves no look gate").
 99. **An app quitting mid-action is reported as a monitor failure** (product, 2c38b942; also
     035f41ba, 6f4073b8 in round 4): `intervention_monitor_unavailable` with "Restore Accessibility
-    access". Sent to the fixer.
+    access". Fixed (a3cbf38): an app that quit is `app_terminated`, and an input tap macOS
+    disabled is turned on again and reported as a gap in watching the user's input
+    (native-actions, "an app that quits during a click is reported as terminated").
 100. **System Settings ▸ Users & Groups still hangs Accessibility reads** (product, efddc032, the
-     round 4 hang): every read times out at 60 s; screenshots work. Sent to the fixer.
-101. **AXPress unsupported fails the click** (product, 878dd2c5, -25205). Sent to the fixer.
+     round 4 hang): every read times out at 60 s; screenshots work. Sent to the fixer. Open: the
+     test VM (macOS 27) does not reproduce it (a plain observe takes 0.4 s, a paired one 4.7 s).
+     In smoke-2 every observe after `macos_activate_app` hangs while screenshots answer and their
+     redaction scan reads 160 elements in 62 ms, so one call in observe never returns, and the
+     watchdog restarts the worker at its deadline + 10 s. The clicks on screenshot IDs that failed
+     there waited for that observe (`action_busy`) or ran one themselves (`includeScreenshot`).
+     Next: stack samples from the MacArena lab.
+101. **AXPress unsupported fails the click** (product, 878dd2c5, -25205). Fixed (1a437b9): a click
+     whose element refuses AXPress (-25200, -25205) is sent as a pointer click at the element
+     (native-actions, "a click on an element that refuses AXPress lands with the pointer").
 102. **Observation-free commands skipped the user's app rules** (product, review of 0d3c222):
      act's consent target came only from its observation, and an observation-free `macos_menu`
      invoke or `macos_press_key` names its app instead, so with app rules on (off by default and in
      the labs) a blocked app's menu command could run. The app it names is now the target, checked
      before any of its menus are read (066dbe2; consent suite, blocklist step).
+103. **A plain key was refused right after a look** (product, found with item 98): an
+     observation-free `macos_press_key` that is no menu shortcut needed an observationId even when
+     the agent had just taken a screenshot of the app. It now runs on the session's latest look at
+     the app taken after the app's last action, and reports it as `usedObservation` (805d5e2;
+     ax-actions, "a plain key with only the app runs on the screenshot just taken").
 
 ### Runs discarded
 
