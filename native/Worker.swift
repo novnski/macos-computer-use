@@ -109,6 +109,21 @@ final class Worker {
     /// its outcome was not confirmed): an observation-free call waits for a fresh look at them
     /// (docs/features/tool-loop.md, section 14). Any observation or screenshot of the app clears it.
     var needsObservation = Set<pid_t>()
+    /// A shortcut ran (or may have): it can change any app and returns no observation, so every app
+    /// waits for its next look after this time (review of e51d009).
+    var lookAgainSince: Date?
+    var lastLook: [pid_t: Date] = [:]
+    /// The app was looked at (an observation, a screenshot, an action's next observation).
+    func looked(_ pid: pid_t) {
+        needsObservation.remove(pid)
+        lastLook[pid] = Date()
+    }
+    /// Why an observation-free command must wait for a look at the app, or nil.
+    func lookNeeded(_ pid: pid_t) -> String? {
+        if needsObservation.contains(pid) { return "its last action ended without a next observation (it failed after sending input, was not confirmed, or arranged windows)" }
+        if let since = lookAgainSince, (lastLook[pid] ?? .distantPast) < since { return "a shortcut ran since it was last observed" }
+        return nil
+    }
     /// The menu item an observation-free shortcut matched (PhaseTimings.implicitObservation), pressed
     /// as found: re-resolving its title would press the primary of an Option alternate.
     var shortcutItem: AXUIElement?
@@ -509,7 +524,7 @@ final class Worker {
             if ordered.count == rows.count { rows = ordered }
         }
         let observedWindows = windowInfo(app.processIdentifier)
-        needsObservation.remove(app.processIdentifier)
+        looked(app.processIdentifier)
         captures.onUserStop = { [weak self] in self?.feedback.captureStoppedByUser() }
         if captureIndicator, CGPreflightScreenCaptureAccess(), CapturePrivacy.exclusion(.of(app)) == nil, let windowId = observedWindows.first?["windowId"] as? Int { try? captures.ensure(windowId) }
         dropObservations(of: app.processIdentifier, except: id, .replaced(source: "a later macos_observe or capture"))
@@ -1704,7 +1719,19 @@ final class Worker {
         case "screenshot": return try screenshot(input)
         case "zoom": return try zoom(input)
         case "macos_layout": return try desktopLayout(input)
-        case "window": return try windowOperation(input)
+        case "window":
+            // An arrangement changes the window a menu command acts on and returns no observation:
+            // an observation-free command waits for a look, as after an action (review of e51d009).
+            let arranges = input["operation"] as? String != "get"
+            let pid = arranges ? (try? resolve(string(input, "app")))?.processIdentifier : nil
+            do {
+                let result = try windowOperation(input)
+                if let pid = pid { needsObservation.insert(pid) }
+                return result
+            } catch let failure as Failure {
+                if let pid = pid, !failure.sentNothing { needsObservation.insert(pid) }
+                throw failure
+            }
         case "menu_extras": return try menuExtras(input)
         case "notifications": return try notifications(input)
         case "dock_items": return try dockItems(input)

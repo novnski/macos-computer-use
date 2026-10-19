@@ -306,7 +306,8 @@ that carry the library the worker detects.
    click at its "Theme" row, routed to Preferences, opened the main window's colour dialog (also in
    fbb548ca). Raising Preferences inside the action did not take (GTK kept the main window key and
    took the next click there, measured three times); a raise before a new screenshot does, once GTK
-   has applied it, which can take a second. So for a GTK app (`libgtk-3.0.dylib` in the bundle), a
+   has applied it, which can take a second. So for a GTK app (`libgtk-3.0.dylib`, `libgtk-4.1.dylib` or GTK 2's
+   `libgtk-quartz-2.0.0.dylib` in the bundle; GTK apps run outside a bundle are not detected), a
    screenshot click whose window another window of the app covers at the point is refused before
    sending (`window_covered`, naming both windows), and `macos_window` raise waits up to 2 s until
    GTK reports the window focused (`gtkFocused`).

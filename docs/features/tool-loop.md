@@ -646,9 +646,10 @@ placeholder that is no ID counts as none). What the observation guarded, and how
    must look again after a result it cannot trust; without one, nothing would stop a second
    "Delete" after a first one failed. An observation-free call is refused on an app whose last
    action ended without a next observation (it failed after sending something, a batch stopped
-   or went unconfirmed after a dispatched step, a script's outcome is unknown), until this
-   session observes the app again; each session has its own worker state, so another session's
-   observation does not count.
+   or went unconfirmed after a dispatched step, a script's outcome is unknown, a window
+   arrangement changed it), and on every app after a shortcut ran or may have run (a shortcut can
+   change any app; review of e51d009), until this session observes the app again; each session
+   has its own worker state, so another session's observation does not count.
 4. **External input in between.** The implicit observation never acknowledges the user's own
    input, so a pending intervention still refuses with `user_intervention_requires_observation`.
    It reads Accessibility only: no window capture stream and no recording indicator.

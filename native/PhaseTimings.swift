@@ -59,7 +59,7 @@ extension Worker {
             throw error
         }
         if let pid = state?.pid {
-            if result["observationId"] == nil { needsObservation.insert(pid) } else { needsObservation.remove(pid) }
+            if result["observationId"] == nil { needsObservation.insert(pid) } else { looked(pid) }
         }
         if input["implicitObservation"] as? Bool == true { result["implicitObservation"] = true }
         if let key = input["shortcut"] as? String { result["shortcut"] = ["key": key, "pressedAs": input["path"] ?? []] }
@@ -90,8 +90,8 @@ extension Worker {
         if let given = input["observationId"] as? String, snapshots[given] != nil || retired[given] != nil || UUID(uuidString: given) != nil { return input }
         let app = try resolve(identity)
         let name = app.localizedName ?? identity
-        if needsObservation.contains(app.processIdentifier) {
-            try refuse("observation_required", "The last action on \(name) ended without a next observation (it failed after sending input, or was not confirmed), so its outcome is unknown. Nothing was sent. Observe the app before deciding what to do; do not replay.")
+        if let reason = lookNeeded(app.processIdentifier) {
+            try refuse("observation_required", "\(name) has changed in ways not seen: \(reason), so its state is unknown. Nothing was sent. Observe the app before deciding what to do; do not replay.")
         }
         if operation == "press_key" {
             let key = try string(input, "key")

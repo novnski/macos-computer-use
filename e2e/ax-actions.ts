@@ -1125,6 +1125,31 @@ try {
       }
     },
   );
+  // A window arrangement returns no observation: an observation-free command waits for a look,
+  // as after an action (review of e51d009).
+  await check(
+    "after a window arrangement, an observation-free command waits for a look",
+    async () => {
+      const o = await observe();
+      const windowId = (o as unknown as { windows: { windowId: number }[] })
+        .windows[0].windowId;
+      await ok("macos_window", { app: app(), operation: "raise", windowId });
+      const error = await refused(
+        "macos_menu",
+        { action: "invoke", app: app(), path: ["Actions", "Delegate Command"] },
+        "observation_required",
+      );
+      await observe();
+      const count = (await state()).invocations.length;
+      await ok("macos_menu", {
+        action: "invoke",
+        app: app(),
+        path: ["Actions", "Delegate Command"],
+      });
+      await ranAfter(count, "delegate");
+      return error;
+    },
+  );
   await focusKept("observation-free menu commands");
   // ---- cua API ----
   await check(

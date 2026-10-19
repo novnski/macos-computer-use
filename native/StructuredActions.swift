@@ -118,14 +118,25 @@ enum StructuredActions {
         case "structured_cancel": return try cancelRequest(input)
         case "shortcuts": return try ShortcutsCLI.listResult(input)
         case "app_actions": return try AppActions.report(input)
-        case "shortcut_run": return try recorded(worker, input) { try ShortcutsCLI.run(input, worker: worker) }
+        case "shortcut_run":
+            // A shortcut that ran, or may have, can change any app: every app waits for a look
+            // before an observation-free command (tool-loop.md, section 14; review of e51d009).
+            // Worker state lives on the main thread; runs run on this reader thread.
+            do {
+                let result = try recorded(worker, input) { try ShortcutsCLI.run(input, worker: worker) }
+                try Waits.onMain { worker.lookAgainSince = Date() }
+                return result
+            } catch let failure as Failure {
+                if failure.details?["outcome"] as? String != "none" { try Waits.onMain { worker.lookAgainSince = Date() } }
+                throw failure
+            }
         case "script_run":
             // A script whose outcome is unknown leaves its app for a fresh look before an
             // observation-free command (docs/features/tool-loop.md, section 14).
             do { return try recorded(worker, input) { try ScriptRuns.run(input, worker: worker) } }
             catch let failure as Failure {
                 if failure.details?["outcome"] as? String == "unknown", let pid = (failure.details?["app"] as? [String: Any])?["pid"] as? Int {
-                    worker.needsObservation.insert(pid_t(pid))
+                    try Waits.onMain { worker.needsObservation.insert(pid_t(pid)) }
                 }
                 throw failure
             }

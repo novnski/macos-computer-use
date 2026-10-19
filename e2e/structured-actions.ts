@@ -649,6 +649,42 @@ try {
     );
   });
 
+  // A shortcut can change any app and returns no observation: every app waits for a look before
+  // an observation-free command (tool-loop.md, section 14; review of e51d009).
+  await step(
+    "after a shortcut, an observation-free command waits for a look",
+    async () => {
+      const target = String(apps.scripted.pid);
+      await b.call("macos_shortcuts", {
+        action: "run",
+        name: "MCU Echo",
+        text: "x",
+      });
+      const waiting = await b.call("macos_menu", {
+        action: "invoke",
+        app: target,
+        path: ["No Such Menu", "No Such Command"],
+      });
+      check(
+        "refused before anything is read or sent",
+        waiting.error?.code === "observation_required",
+        waiting.error,
+      );
+      await b.call("macos_observe", { app: target, limit: 5 });
+      const after = await b.call("macos_menu", {
+        action: "invoke",
+        app: target,
+        path: ["No Such Menu", "No Such Command"],
+      });
+      check(
+        "after a look the command gets past the gate",
+        after.error !== undefined &&
+          after.error.code !== "observation_required",
+        after.error,
+      );
+    },
+  );
+
   await step("output bounds, binary output and outputPath", async () => {
     const big = await b.call("macos_shortcuts", {
       action: "run",
