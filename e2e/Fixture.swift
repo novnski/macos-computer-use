@@ -103,6 +103,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     var animationFrame = 0
     var secondaryWindow: NSWindow?
     var gridWindow: NSWindow?
+    var slowWindow: NSWindow?
     var sheet: NSWindow?
     var sheetFill: Timer?
     var sheetList: CountedStack?
@@ -262,6 +263,24 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
                         gridWindow = other; other.orderFront(nil)
                     }
                 case "closegrid": gridWindow?.close(); gridWindow = nil
+                case "slowwindow":
+                    // "slowwindow <seconds> <reads>": a pane whose Accessibility value takes that
+                    // long, for its first <reads> reads (0: every read), as a slow or hung remote
+                    // view does (the worker-health suite).
+                    slowWindow?.close(); slowWindow = nil
+                    SlowAXView.seconds = parts.count > 1 ? Double(parts[1]) ?? 1.6 : 1.6
+                    SlowAXView.slowReads = parts.count > 2 ? Int(parts[2]) ?? 0 : 0
+                    if slowWindow == nil {
+                        let other = NSWindow(contentRect: NSRect(x: 860, y: 560, width: 360, height: 160), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+                        other.isReleasedWhenClosed = false
+                        other.title = "Slow Window"
+                        let slow = SlowAXView(frame: NSRect(x: 20, y: 90, width: 200, height: 30))
+                        let after = NSButton(title: "After Slow", target: nil, action: nil)
+                        after.frame = NSRect(x: 20, y: 30, width: 140, height: 30)
+                        other.contentView?.addSubview(slow); other.contentView?.addSubview(after)
+                        slowWindow = other; other.orderFront(nil)
+                    }
+                case "closeslow": slowWindow?.close(); slowWindow = nil
                 case "sheet":
                     // A sheet that keeps filling in until "stopfill", as an open panel populates
                     // (round 3, Notes' Attach File…, 3a7c8361; docs/features/tool-loop.md, 12e). Its
@@ -297,13 +316,28 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
         rich.textStorage?.enumerateAttribute(.font, in: NSRange(location: 0, length: rich.textStorage?.length ?? 0)) { value, _, _ in
             if let font = value as? NSFont, font.fontDescriptor.symbolicTraits.contains(.bold) { bold = true }
         }
-        let state: [String: Any] = ["pid": Int(getpid()), "clicks": clicks, "text": field.stringValue, "slider": slider.doubleValue, "stepper": stepper.doubleValue, "scrollY": scroll.contentView.bounds.origin.y, "scrollX": scroll.contentView.bounds.origin.x, "documentHeight":scroll.documentView?.frame.height ?? 0, "documentWidth": scroll.documentView?.frame.width ?? 0,"frontmost": NSApp.isActive, "events": receivedEvents, "attemptedBeeps": fixtureBeepCount() + unhandledKeyDowns, "secureLength": secure.stringValue.count, "richText": rich.string, "richHasBold": bold, "animating": animation != nil, "animationFrame": animationFrame, "secondaryWindow": secondaryWindow != nil, "gridWindow": gridWindow?.windowNumber ?? 0, "opened": opened, "sheet": sheet != nil, "sheetFilling": sheetFill != nil, "sheetReads": sheetList?.reads ?? 0]
+        let state: [String: Any] = ["pid": Int(getpid()), "clicks": clicks, "text": field.stringValue, "slider": slider.doubleValue, "stepper": stepper.doubleValue, "scrollY": scroll.contentView.bounds.origin.y, "scrollX": scroll.contentView.bounds.origin.x, "documentHeight":scroll.documentView?.frame.height ?? 0, "documentWidth": scroll.documentView?.frame.width ?? 0,"frontmost": NSApp.isActive, "events": receivedEvents, "attemptedBeeps": fixtureBeepCount() + unhandledKeyDowns, "secureLength": secure.stringValue.count, "richText": rich.string, "richHasBold": bold, "animating": animation != nil, "animationFrame": animationFrame, "secondaryWindow": secondaryWindow != nil, "gridWindow": gridWindow?.windowNumber ?? 0, "slowWindow": slowWindow?.windowNumber ?? 0, "opened": opened, "sheet": sheet != nil, "sheetFilling": sheetFill != nil, "sheetReads": sheetList?.reads ?? 0]
         var recordedState = state
         recordedState["pasteMode"] = rich.pasteMode; recordedState["pasteCalls"] = rich.pasteCalls
         if let bytes = try? JSONSerialization.data(withJSONObject: recordedState, options: [.sortedKeys]), let text = String(data: bytes, encoding: .utf8), text != previous {
             try? bytes.write(to: URL(fileURLWithPath: statePath), options: .atomic)
             previous = text
         }
+    }
+}
+
+/// Static text whose Accessibility value blocks the app ("slowwindow <seconds> <reads>").
+final class SlowAXView: NSView {
+    static var seconds = 1.6
+    static var slowReads = 0
+    private var reads = 0
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
+    override func accessibilityLabel() -> String? { "Slow Pane" }
+    override func accessibilityValue() -> Any? {
+        reads += 1
+        if Self.slowReads == 0 || reads <= Self.slowReads { Thread.sleep(forTimeInterval: Self.seconds) }
+        return "slow"
     }
 }
 

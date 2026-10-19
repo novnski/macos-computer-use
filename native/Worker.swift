@@ -22,7 +22,8 @@ func string(_ input: [String: Any], _ key: String) throws -> String {
 }
 func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
     var result: CFTypeRef?
-    let code = AXUIElementCopyAttributeValue(element, name as CFString, &result)
+    let read = { AXUIElementCopyAttributeValue(element, name as CFString, &result) }
+    guard let code = AXReadBudget.current.map({ $0.perform(element, read) }) ?? read() else { return nil }
     UIChanges.validateRead(code, element: element, operation: name)
     return code == .success ? result : nil
 }
@@ -34,7 +35,8 @@ func textAttribute(_ element: AXUIElement, _ name: String) -> String {
 }
 func actions(_ element: AXUIElement) -> [String] {
     var result: CFArray?
-    let code = AXUIElementCopyActionNames(element, &result)
+    let read = { AXUIElementCopyActionNames(element, &result) }
+    guard let code = AXReadBudget.current.map({ $0.perform(element, read) }) ?? read() else { return [] }
     UIChanges.validateRead(code, element: element, operation: "AXActions")
     return code == .success ? result as? [String] ?? [] : []
 }
@@ -107,6 +109,9 @@ final class Worker {
     /// its outcome was not confirmed): an observation-free call waits for a fresh look at them
     /// (docs/features/tool-loop.md, section 14). Any observation or screenshot of the app clears it.
     var needsObservation = Set<pid_t>()
+    /// The menu item an observation-free shortcut matched (PhaseTimings.implicitObservation), pressed
+    /// as found: re-resolving its title would press the primary of an Option alternate.
+    var shortcutItem: AXUIElement?
     /// The last macos_start_app of each app in this session: when, the action generation it made,
     /// and the window-server windows the app already had (none when it was not running). A
     /// window-created wait right after it counts windows opened since the start (Waits.swift).
@@ -307,6 +312,11 @@ final class Worker {
     /// example while the user works in a full-screen app), but the main and focused windows still
     /// resolve, so they are included explicitly.
     func axWindows(_ pid: pid_t) -> [AXUIElement] {
+        // Bounded wherever it runs (window lists, captures, observe): a hung app answers none of
+        // these reads, and at the default timeout three of them took 18 s (worker-health.md).
+        AXReadBudget.run(seconds: 3) { _ in axWindowsReading(pid) }
+    }
+    private func axWindowsReading(_ pid: pid_t) -> [AXUIElement] {
         let root = AXUIElementCreateApplication(pid)
         var result: [AXUIElement] = []
         func add(_ value: CFTypeRef?) {
@@ -372,6 +382,12 @@ final class Worker {
         return result
     }
     func observe(_ input: [String: Any], changes: UIChanges? = nil, deadline: Date? = nil, captureIndicator: Bool = true) throws -> [String: Any] {
+        // Every read bounded, a hung app abandoned after a few timeouts (worker-health.md, 1-4).
+        try AXReadBudget.run(seconds: 16) { budget in
+            try observeReading(input, changes: changes, deadline: deadline, captureIndicator: captureIndicator, budget: budget)
+        }
+    }
+    private func observeReading(_ input: [String: Any], changes: UIChanges?, deadline: Date?, captureIndicator: Bool, budget: AXReadBudget) throws -> [String: Any] {
         try requireAX()
         let app = try resolve(string(input, "app"))
         try feedback.begin(app: app.localizedName ?? "App", operation: "observing", session: sessionID, pid: app.processIdentifier)
@@ -414,6 +430,7 @@ final class Worker {
         var deferred: [(children: ArraySlice<AXUIElement>, depth: Int, parent: String)] = []
         let traversalDeadline = min(deadline ?? Date().addingTimeInterval(15), Date().addingTimeInterval(15))
         func visit(_ element: AXUIElement, _ depth: Int, _ parent: String?, children override: [AXUIElement]? = nil) {
+            guard !budget.exhausted else { truncated = true; return }
             guard Date() < traversalDeadline else { truncated = true; timedOut = true; return }
             guard rows.count < limit, depth <= depthLimit else { truncated = true; return }
             let hash = CFHash(element)
@@ -423,7 +440,12 @@ final class Worker {
             // not part of the app's state; skipping it (read raw, so it is not counted as a failed
             // read) keeps one stepper from refusing every paired capture of its app.
             var roleProbe: CFTypeRef?
-            if depth > 0, AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &roleProbe) == .failure { return }
+            let strikes = budget.timeouts
+            guard let probe = budget.perform(element, { AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &roleProbe) }) else { truncated = true; return }
+            // An element that does not answer is left out with its subtree (a hung remote view
+            // costs its own pane); a few of them and the app counts as not answering.
+            if budget.timeouts > strikes { truncated = true; return }
+            if depth > 0, probe == .failure { return }
             let key: String
             if let existing = stableIDs[app.processIdentifier]?.first(where: { CFEqual($0.0, element) }) { key = existing.1 }
             else {
@@ -437,7 +459,6 @@ final class Worker {
             let isSecure = secure(element)
             let value = isSecure ? "[REDACTED]" : textAttribute(element, kAXValueAttribute)
             let bounds = frame(element)
-            targets[key] = Target(element: element, role: role, title: title, value: value, frame: bounds)
             var row: [String: Any] = ["elementId": key, "role": role, "title": String(title.prefix(1000)), "value": String(value.prefix(4000)), "description": String(textAttribute(element, kAXDescriptionAttribute).prefix(1000)), "actions": actions(element), "depth": depth, "secure": isSecure]
             if let parent = parent { row["parent"] = parent }
             if let bounds = bounds { row["bounds"] = rectJSON(bounds) }
@@ -449,9 +470,12 @@ final class Worker {
                     row["selectedTextRange"] = ["location": range.location, "length": range.length]
                 }
             }
+            let children = isSecure ? [] : override ?? attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
+            // A read of this element timed out: its row would be partly empty.
+            guard budget.timeouts == strikes else { truncated = true; return }
+            targets[key] = Target(element: element, role: role, title: title, value: value, frame: bounds)
             rows.append(row)
             guard !isSecure else { return }
-            let children = override ?? attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
             if override == nil, children.count > wideChildren {
                 deferred.append((children[wideChildren...], depth + 1, key))
             }
@@ -464,6 +488,10 @@ final class Worker {
             for child in rest.children { visit(child, rest.depth, rest.parent) }
         }
         if !deferred.isEmpty { truncated = true }
+        if budget.timeouts > 0, rows.isEmpty {
+            let name = app.localizedName ?? "The app"
+            throw Failure(code: "app_unresponsive", message: "\(name) is not answering Accessibility (\(budget.timeouts) reads timed out), so no elements could be read. Nothing was sent. It may be busy or hung: a screenshot (macos_screenshot) still shows it; wait, then observe again.", details: ["timedOutReads": budget.timeouts], sentNothing: true)
+        }
         if widened {
             // Tree order: each row after its parent and its parent's earlier children.
             var children: [String: [[String: Any]]] = [:]
@@ -492,6 +520,8 @@ final class Worker {
         var result: [String: Any] = ["observationId": id, "observedAt": ISO8601DateFormatter().string(from: Date()), "app": appJSON(app), "elements": rows, "windows": observedWindows, "truncated": truncated, "expiresInSeconds": Int(maxAge), "intervention": intervention]
         // Only a time cut makes two reads incomparable (observeWithScreenshot).
         if timedOut { result["truncatedByTime"] = true }
+        // Parts of the app did not answer: their elements are missing (worker-health.md, item 2).
+        if budget.timeouts > 0 { result["appUnresponsive"] = ["timedOutReads": budget.timeouts, "stopped": budget.exhausted] }
         // How much of the window the tree describes, and the suggested route (docs/features/marks.md).
         result["axQuality"] = AXQuality.report(rows, truncated: truncated)
         if let web = webAccessibilityStatus(app.processIdentifier) { result["webAccessibility"] = web }
@@ -1163,6 +1193,8 @@ final class Worker {
     var warpPointer = false
     /// The window of the screenshot this action's coordinates came from (screenCoordinates).
     var captureWindow: Int?
+    /// The main-thread request this worker is running (WorkerMain.response): the lock's holder record.
+    var requestInfo: RequestInfo?
     func withActionLock<T>(_ body: () throws -> T) throws -> T {
         if actionLockHeld { return try body() }
         let directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/macos-computer-use")
@@ -1170,8 +1202,21 @@ final class Worker {
         let fd = open(directory.appendingPathComponent("action.lock").path, O_CREAT | O_RDWR | O_NOFOLLOW, 0o600)
         guard fd >= 0 else { try fail("lock_failed", "Cannot open action lock") }
         defer { close(fd) }
-        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { try fail("action_busy", "Another macOS Computer Use MCP process is acting. Observe again later.") }
-        defer { flock(fd, LOCK_UN) }
+        if flock(fd, LOCK_EX | LOCK_NB) != 0 {
+            // Name the holder; one that another process abandoned past its deadline is ended
+            // (docs/features/worker-health.md, items 9 and 10).
+            let details = ActionLockHolder.details(ActionLockHolder.read(fd))
+            guard let stale = ActionLockHolder.abandoned(details), ActionLockHolder.breakLock(fd, holder: stale) else {
+                var message = "Another macOS Computer Use request is acting"
+                if let details = details {
+                    message += " (\(details["method"] as? String ?? "a request")\((details["client"] as? String).map { " for \($0)" } ?? ""), pid \(details["holderPid"] ?? 0), for \((details["heldMs"] as? Int ?? 0) / 1000) s)"
+                    if let overdue = details["overdueMs"] as? Int { message += ", \(overdue / 1000) s past its deadline; a worker that stays stuck is restarted" }
+                }
+                throw Failure(code: "action_busy", message: message + ". Observe again later.", details: details)
+            }
+        }
+        ActionLockHolder.write(fd, requestInfo)
+        defer { ActionLockHolder.clear(fd); flock(fd, LOCK_UN) }
         actionLockHeld = true
         defer { actionLockHeld = false }
         return try body()
@@ -1571,6 +1616,9 @@ final class Worker {
     /// The window a capture takes when none is named (docs/features/tool-loop.md, section 3): the
     /// only one, else the focused window, else the main window, else the only one on screen.
     func defaultWindow(_ pid: pid_t, _ windows: [[String: Any]]) throws -> (Int, String) {
+        try AXReadBudget.run(seconds: 3) { _ in try defaultWindowReading(pid, windows) }
+    }
+    private func defaultWindowReading(_ pid: pid_t, _ windows: [[String: Any]]) throws -> (Int, String) {
         let ids = windows.compactMap { $0["windowId"] as? Int }
         guard !ids.isEmpty else {
             // The Dock and other system UI never have one (round 3, 1dac89be).
@@ -1716,6 +1764,11 @@ final class Worker {
         case "workflow_resolve": return try workflowResolve(input)
         case let method where method.hasPrefix("teach_"): return try Teach.handle(method, input, worker: self)
         case let method where method.hasPrefix("demonstration_"): return try Demonstrations.handle(method, input, worker: self)
+        case "e2e_stall" where Consent.testMode:
+            // Test-only (e2e/worker-health.ts, private transport): a request that holds the action
+            // lock and blocks the main thread past its deadline, as the stuck read in efddc032 did.
+            let milliseconds = min(max(input["ms"] as? Double ?? 0, 0), 120_000)
+            return try withActionLock { usleep(UInt32(milliseconds * 1000)); return ["stalledMs": Int(milliseconds)] }
         default: try fail("unknown_method", "Unknown native method")
         }
     }
@@ -1733,6 +1786,8 @@ enum WorkerMain {
             guard line.utf8.count <= ClipboardService.lineLimit, let data = line.data(using: .utf8), let input = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   line.utf8.count <= 1_000_000 || input["method"] as? String == "clipboard" else { try fail("invalid_request", "Expected one JSON object under 1 MB") }
             id = input["id"] ?? NSNull()
+            worker.requestInfo = RequestInfo(input)
+            defer { worker.requestInfo = nil }
             worker.progress.begin(input)
             defer { worker.progress.end() }
             result = ["id": id, "ok": true, "result": FocusGuard.shared.annotate(AgentDesk.shared.annotate(try ActivityRecorder.run(worker, input) { try worker.handle(input) }, method: input["method"] as? String, session: worker.sessionID), method: input["method"] as? String, session: worker.sessionID)]

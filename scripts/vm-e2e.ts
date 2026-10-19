@@ -209,6 +209,11 @@ function status() {
 
 /** Suites that take the foreground run only here; every suite runs once, in order. */
 const allSuites: Record<string, string> = {
+  // The call benchmark for the speed gate (ops/gate.sh runs it for main and the candidate in turn;
+  // it is not part of the suite matrix). Writes artifacts/bench-vm/result.json.
+  // The folder is cleared first: a previous run's fixture-state.json named a dead fixture pid.
+  bench:
+    "rm -rf artifacts/bench-vm && bun e2e/bench.ts --repeat 10 --label vm --out artifacts/bench-vm",
   native: "bun run e2e",
   "native-daemon": "bun run e2e:native",
   paste: "bun e2e/paste.ts",
@@ -219,6 +224,7 @@ const allSuites: Record<string, string> = {
   ocr: "bun e2e/ocr.ts",
   "ax-actions": "bun e2e/ax-actions.ts",
   waits: "bun e2e/waits.ts",
+  "worker-health": "bun e2e/worker-health.ts",
   blockers: "bun e2e/blockers.ts",
   topology: "bun e2e/topology.ts",
   "agent-desk": "bun e2e/agent-desk.ts",

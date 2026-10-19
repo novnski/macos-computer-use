@@ -1,0 +1,123 @@
+# Worker health: an app that stops answering, a worker that stops answering
+
+MacArena round 4, episode efddc032 (index 116 of 138, main 1e27fb3): `macos_observe` of System
+Settings (Users & Groups) ran into `worker_timeout` after 60 s, and so did four more observes and
+a `js` `getApp`. Window screenshots of the same app answered in 0.3 s, so the time went to
+Accessibility, not ScreenCaptureKit. The server dropped its connection, but the shared worker
+daemon kept holding `action.lock` for more than 30 minutes: every action in that episode and in
+the next 18 episodes (new sessions, new servers) got `action_busy` until the process was killed
+by hand. Their observes kept answering, so the main thread was alive; the lock was held by a
+request that never returned.
+
+## Failure modes, written before implementation
+
+### An app that stops answering Accessibility
+
+1. **Every element read at the system default.** `observe` gave only the app element a 1 s
+   messaging timeout. A timeout set on one `AXUIElement` applies to that object alone, so every
+   window and descendant was read with the system default (about 6 s), and an element costs a
+   dozen reads (role, title, value, description, actions, position, size, enabled, focused,
+   selection, children, subrole). One window of a hung app takes more than a minute. Every element
+   observe reads gets its own short timeout, never past the read's deadline.
+2. **A hung app reached through every element.** An element whose first read times out
+   (`kAXErrorCannotComplete` after the read's whole time) is skipped with its subtree, and after
+   three such timeouts the read stops: the app is not answering. An instant
+   `kAXErrorCannotComplete` (Chromium answers it while it builds its tree) is no timeout. The
+   first read that times out is asked once more with 3 s: an app that answers then is slow, not
+   hung (a large web area's or outline's first children read), and the rest of the read gives it
+   3 s per message, as close to the old behavior as the deadline allows (review of 7015789). The result keeps what was read and says so (`appUnresponsive`,
+   `truncated`); when nothing could be read the call fails with `app_unresponsive` (nothing sent,
+   a screenshot still works, observe again later). A remote view that hangs (System Settings'
+   panes are extensions in their own process) costs its own subtree, not the sidebar.
+3. **The deadline checked only between elements.** The traversal deadline was checked when an
+   element was entered, so one slow element could run far past it. With every read bounded and a
+   timed-out element abandoned at its first read, an element overruns the deadline by at most one
+   read.
+4. **Reads around the traversal.** The window list, the focused window, the web accessibility
+   switch and paired reads' change watching (an `AXObserver` registration per element is an
+   Accessibility message too) use the same bounded timeouts and skip elements that timed out.
+5. **A paired read holds the action lock.** `includeScreenshot` holds the lock across both tree
+   reads and the capture; with (1)-(4) it ends within its 8 s budget plus one read.
+
+### A worker that stops answering its clients
+
+6. **The server gives up, the worker does not.** `worker_timeout` and `worker_disconnected` end
+   only the client's connection. The shared daemon keeps running the request, and a request that
+   holds the action lock blocks every client of the user, including new servers. Every request
+   now carries the deadline its server waits for (`deadlineMs`), measured on the uptime clock,
+   which pauses while the Mac sleeps as the client's timers do, so a batch that runs across a
+   sleep is not overdue on wake. A daemon watchdog thread checks
+   each running request; one still running 10 s past its deadline while it holds the action lock
+   or blocks the main thread means the worker is broken: it logs why and terminates itself
+   (SIGTERM, so recordings and the Agent Desk restore as on any SIGTERM, then exit). The kernel
+   releases the lock, clients get `worker_disconnected` once, and the next request starts a fresh
+   worker.
+7. **A worker that cannot run its watchdog.** A stopped or deadlocked process runs no thread.
+   After a `worker_timeout` the server pings the daemon; the ping is answered on the connection's
+   reader thread, never the main thread, so a busy but healthy worker answers it. No answer within
+   5 s: the server terminates the daemon (SIGTERM, SIGKILL after 2 s), found by the pid and start
+   time the daemon records in its process lock file, checked to be this user's worker executable
+   started at that time (a reused pid is never signaled), and the next
+   request starts a fresh one. A stdio worker is already killed with its connection.
+8. **Killing a healthy worker other clients use.** Only (6) or (7) end a worker: a request past
+   its own deadline that holds the lock or the main thread, or a daemon that does not answer a
+   ping off the main thread. A slow observe, a long key hold or a wait inside its deadline never
+   does.
+9. **`action_busy` names nobody.** The lock file records its holder (pid, process start time,
+   method, client, since, deadline); a row whose pid now has another start time names nobody. `action_busy` reports `holderPid`, `heldMs`, `method`, `client` and, past the
+   deadline, `overdueMs`.
+10. **A lock held by a worker no server owns.** Another worker process (a stdio worker, another
+    daemon on its own socket) can hold the shared lock. A worker that gets `action_busy` from a
+    holder past its recorded deadline plus 10 s, which is this user's worker executable, terminates
+    it (SIGTERM, SIGKILL after 2 s) and takes the lock once more. Within the deadline, or for any
+    other process, it only reports.
+11. **Input held by a terminated worker.** A request ends its own key and button holds when its
+    client disconnects; the watchdog and the server act only on a request that no longer reaches
+    its own checks. A terminated worker can leave a held key down; the stuck requests seen so far
+    (Accessibility reads, captures) hold none.
+12. **Tests that wait a minute.** `MACOS_COMPUTER_USE_NATIVE_TIMEOUT_MS` replaces the computed
+    transport timeout of every native request (operators and the E2E suite; unset in normal use).
+
+## Interfaces
+
+- `macos_observe` of an app that answers no read: error `app_unresponsive` (`details.timedOutReads`),
+  nothing sent. A tree with parts that did not answer: `appUnresponsive: {timedOutReads, stopped}`
+  and a status line in the text output. A paired read (`includeScreenshot`) with any read that did
+  not answer fails with `app_unresponsive` instead of pairing an incomplete tree.
+- Native protocol: every request from the gateway carries `deadlineMs`, the transport timeout it
+  waits for (`nativeRequestTimeout`); a client that sends none gets the same rule computed by the
+  worker. `ping` is answered on the connection's reader thread with `{pid}`, never on the main
+  thread. The daemon writes its pid into its process lock file (`<socket>.lock`).
+- `action_busy` details: `holderPid`, `holderIsThisWorker`, `heldMs`, `method`, `client`, and
+  `overdueMs` past the holder's deadline. The lock row and the daemon's lock file carry the
+  process start time; times in the row are uptime milliseconds.
+- Not covered by E2E: sleep (the suite cannot sleep its VM); the uptime clock is the reasoning.
+- `MACOS_COMPUTER_USE_NATIVE_TIMEOUT_MS`: replaces every native request's transport timeout.
+- `e2e_stall {ms}`: test workers only (`--e2e-test-grants` on a private transport); holds the action
+  lock and blocks the main thread, as a stuck request does.
+
+## Verification
+
+`e2e/worker-health.ts` (suite `worker-health` in the test VM), against two native fixtures and
+private daemons:
+
+- a stopped fixture (SIGSTOP): `macos_observe` answers `app_unresponsive` within seconds; a paired
+  read ends within its budget and lets go of the lock (a click on the other fixture runs); after
+  SIGCONT the app reads normally;
+- a pane that takes 1.5 s on its first read only is read, and the app is not unresponsive;
+- a pane whose Accessibility value takes 4 s on every read is left out, the rest of the window is
+  read, and the result says `appUnresponsive`;
+- a lock-file row naming a live worker with another start time is not reported as the holder,
+  and that worker is not signaled;
+- `action_busy` while a batch holds the lock names the batch, its client, pid and held time;
+- a worker stopped while it holds the lock past its deadline is ended by the next worker (on
+  another socket) that needs the lock, which then acts;
+- a stopped daemon is ended after a client's timeout and the next request starts a new one; a
+  daemon that times out a request but answers `ping` is kept;
+- a request blocking the main thread with the lock past its deadline makes the worker exit about
+  10 s after the deadline, and the next action runs on a new worker.
+
+Before the fix (probe on main 1a08713 in the test VM): a plain observe of the stopped fixture took
+21 s and a paired one 33 s, holding the lock (a click from another client waited 25 s, then got
+`action_busy`); the worker's stack showed `axWindows` and `defaultWindow` reads waiting in
+`mach_msg` at the default timeout.

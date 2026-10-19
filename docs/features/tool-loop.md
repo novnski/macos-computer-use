@@ -634,7 +634,8 @@ placeholder that is no ID counts as none). What the observation guarded, and how
 2. **A shortcut into the wrong focused field.** A plain key (Return, Delete, a letter) goes to
    whatever has focus, and Return can press a dialog's default Delete button. Without an
    observation, only a chord that the app's menu bar maps to an enabled item runs, and it runs
-   as that menu command, pressed through Accessibility, never as key events: a focused field or
+   as that menu command, the item the chord matched (an Option alternate shares its primary's
+   title; review of e51d009), pressed through Accessibility, never as key events: a focused field or
    web page takes key equivalents before the menu (cmd+backspace in Finder's rename field;
    review of f6158fc), so `durationMs` and foreground delivery do not apply. The result names
    the command (`shortcut.pressedAs`). Any other key is refused before sending

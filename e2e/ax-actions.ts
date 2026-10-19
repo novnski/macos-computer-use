@@ -1003,6 +1003,25 @@ try {
       return { data, entry };
     },
   );
+  // The item the chord matched, not its title: an Option alternate shares its primary's title
+  // (Keynote's two "New…"; review of e51d009).
+  await check(
+    "an observation-free shortcut of an Option alternate presses the alternate",
+    async () => {
+      const count = (await state()).invocations.length;
+      const data = await ok("macos_press_key", {
+        app: app(),
+        key: "cmd+alt+t",
+      });
+      const ran = await ranAfter(count, "twinAlternate");
+      assert.equal(
+        ran.some((entry) => entry.name === "twin"),
+        false,
+        JSON.stringify(ran),
+      );
+      return { shortcut: data.shortcut, ran: ran.map((entry) => entry.name) };
+    },
+  );
   await check(
     "a batch that stops after a dispatched step leaves an observation-free command waiting for a look",
     async () => {

@@ -18,7 +18,8 @@ extension Worker {
     /// The fallback is limited to apps detected as Chromium, because the enhanced-interface flag
     /// changes AppKit window behavior (animated AX-driven moves) in other apps.
     func enableWebAccessibility(_ root: AXUIElement, pid: pid_t) {
-        let manual = AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        let set = { AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue) }
+        guard let manual = AXReadBudget.current.map({ $0.perform(root, set) }) ?? set() else { return }
         guard PointerPolicy.kind(runningApplication(pid)) == .chromium else { return }
         var answer: [String: Any] = webAccessibilityAnswers[pid] ?? ["firstRequestedAt": ISO8601DateFormatter().string(from: Date())]
         answer["manualAccessibility"] = manual == .success ? "accepted" : "refused (AXError \(manual.rawValue))"
