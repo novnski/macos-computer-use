@@ -21,6 +21,37 @@ enum PointerAppKind: String {
     case appkit
 }
 
+/// Apps whose mouse handling reads the real pointer instead of the event's position. LibreOffice's
+/// VCL takes every click's position from `[NSEvent mouseLocation]` (vcl/osx/salframeview.mm,
+/// sendMouseEventToFrame), so a click posted to the process lands wherever the hardware pointer
+/// is. Found from VCL's macOS backend in the bundle (libvclplug_osxlo.dylib in LibreOffice 25.2,
+/// whose other libraries are merged; libvcllo.dylib in unmerged builds).
+enum GlobalPointerApps {
+    private static var known: [String: Bool] = [:]
+    static func uses(_ app: NSRunningApplication?) -> Bool {
+        guard let url = app?.bundleURL else { return false }
+        if let found = known[url.path] { return found }
+        let frameworks = url.appendingPathComponent("Contents/Frameworks")
+        let found = ["libvclplug_osxlo.dylib", "libvcllo.dylib"].contains { FileManager.default.fileExists(atPath: frameworks.appendingPathComponent($0).path) }
+        known[url.path] = found
+        return found
+    }
+}
+
+/// GTK apps (GIMP): GDK's macOS backend takes a press outside the event window's view in the
+/// toplevel under the point, so a click meant for a covered window goes to the window above it.
+enum GtkApps {
+    private static var known: [String: Bool] = [:]
+    static func uses(_ app: NSRunningApplication?) -> Bool {
+        guard let url = app?.bundleURL else { return false }
+        if let found = known[url.path] { return found }
+        let found = ["Contents/Resources/lib/libgtk-3.0.dylib", "Contents/Frameworks/libgtk-3.0.dylib", "Contents/Resources/lib/libgtk-4.1.dylib"]
+            .contains { FileManager.default.fileExists(atPath: url.appendingPathComponent($0).path) }
+        known[url.path] = found
+        return found
+    }
+}
+
 struct PointerPlan {
     var route: PointerRoute = .pid
     /// Add ⌘ to pointer events sent to an app that is not frontmost.
@@ -31,12 +62,15 @@ struct PointerPlan {
     var primed = false
     var used = false
     var commandApplied = false
+    /// The hardware pointer was moved to the events' points (a global-pointer app under a lease).
+    var movedPointer = false
     var fallback: String?
     var json: [String: Any] {
         var result: [String: Any] = ["route": route.rawValue, "appKind": kind.rawValue, "requestedRoute": requestedRoute,
             "requestedModifier": requestedModifier, "backgroundCommand": backgroundCommand,
             "commandApplied": commandApplied, "primerSent": primed]
         if let fallback = fallback { result["fallback"] = fallback }
+        if movedPointer { result["movedPointer"] = true }
         return result
     }
 }

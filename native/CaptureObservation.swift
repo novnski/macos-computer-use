@@ -12,6 +12,8 @@ struct CaptureSpace {
     let bounds: CGRect
     let width: Int
     let height: Int
+    /// The captured window: a click at a point of its image goes to it.
+    var windowId: Int? = nil
     /// Screen point for a pixel of the image.
     func point(_ x: Double, _ y: Double) -> CGPoint {
         CGPoint(x: bounds.minX + x * bounds.width / Double(width), y: bounds.minY + y * bounds.height / Double(height))
@@ -43,7 +45,7 @@ extension Worker {
         snapshots = snapshots.filter { Date().timeIntervalSince($0.value.created) < maxAge }
         needsObservation.remove(pid)
         snapshots[id] = Snapshot(id: id, pid: pid, bundle: bundle, created: Date(), targets: [:], windows: [bounds],
-                                 interventionToken: token, image: CaptureSpace(bounds: bounds, width: width, height: height))
+                                 interventionToken: token, image: CaptureSpace(bounds: bounds, width: width, height: height, windowId: result["windowId"] as? Int))
     }
     /// The act input with an image observation's pixel coordinates as screen points. Pixels outside
     /// the image are refused before anything else is checked.
@@ -65,6 +67,10 @@ extension Worker {
             output["points"] = try rawDragPoints(input).map { try pixel(Double($0.x), Double($0.y)) }.map { [Double($0.x), Double($0.y)] }
         }
         output["coordinateSpace"] = "screenshot"
+        // The point is one the model saw in that window's image: it goes to that window, also when
+        // another window of the app covers it there (GIMP's Preferences under its main window
+        // took a click meant for its sidebar; OSWorld fbb548ca).
+        if let window = space.windowId { output["captureWindowId"] = window }
         return output
     }
 }

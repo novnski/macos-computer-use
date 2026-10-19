@@ -107,6 +107,13 @@ before it acts. This feature bounds all three without weakening the paired-read 
     secret character by character.
 37. **Freshness.** The search makes a new observation; its ids follow the usual rules (one
     mutation, 60 seconds, replaced by the next observation of that app).
+38. **One wide container uses up the limit.** LibreOffice Calc lists every visible cell of a
+    sheet (about 600 `AXTextField`s titled A1, B1, …) under one `AXTable`; a depth-first read
+    spent the whole limit there, and neither `macos_observe` nor `macos_find` reached the
+    status bar after it (OSWorld 1334ca3e). A container with more than 150 children is read to
+    its first 150, the rest of the tree follows, and its other children are read last while
+    the limit allows; rows are returned in tree order, so the text form stays indented under
+    the right parent. A tree with no such container reads exactly as before.
 
 ### Tool profiles and descriptions
 
@@ -288,6 +295,10 @@ reads changes. `structuredContent` keeps the full JSON for programmatic clients.
 `macos_wait` returns its fresh observation the same way (`format: "text" | "json"`): the
 wait's own fields as one JSON line, then the observation as a text tree. Its
 `structuredContent` is unchanged.
+
+A container with more than 150 children (a sheet's cells, a long list) is read to its first 150
+children before the rest of the window; its other children come last while the limit allows,
+and rows are returned in tree order (failure mode 38).
 
 `macos_find` makes a fresh observation (up to 2000 elements, depth 30) and returns only
 matches: `role` (exact, `AX` prefix and case optional), `title`, `value` and `text` (title,

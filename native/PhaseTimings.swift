@@ -173,7 +173,9 @@ extension Worker {
         guard input["delivery"] as? String == "foreground", input["foreground"] == nil || input["foreground"] is NSNull,
               !["set_value", "select_text", "secondary_action", "scroll_to", "menu_invoke"].contains(input["operation"] as? String ?? "") else { return false }
         let state = try validSnapshot(input)
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier != state.pid else { return false }
+        // Pointer input to an app that reads the real pointer is leased even when it is already in
+        // front: moving the pointer needs the policy, the user's-input watch and the restore.
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier != state.pid || pointerInputToGlobalPointerApp(input, state) else { return false }
         if ForegroundPolicy.shared.mode == .never {
             throw Failure(code: "foreground_blocked_by_policy", message: "delivery \"foreground\" needs the app in front, and the user's foreground policy is \"never\". Nothing was sent. Use delivery \"background\" (the default), which sends input without raising the app.")
         }
