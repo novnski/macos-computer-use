@@ -124,6 +124,16 @@ pub struct ObservedElement {
     pub enabled: Option<bool>,
     pub focused: Option<bool>,
     pub child_count: usize,
+    pub frame: Option<ElementFrame>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ElementFrame {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -234,18 +244,25 @@ impl EngineService for LocalEngine {
 
 #[cfg(target_os = "macos")]
 mod native {
+    use std::ffi::c_void;
     use std::time::Instant;
 
-    use accessibility::{AXUIElement, AXUIElementAttributes};
-    use accessibility_sys::AXIsProcessTrusted;
+    use accessibility::{AXAttribute, AXUIElement, AXUIElementAttributes};
+    use accessibility_sys::{
+        AXIsProcessTrusted, AXValueGetType, AXValueGetValue, AXValueRef, kAXPositionAttribute,
+        kAXSizeAttribute, kAXValueTypeCGPoint, kAXValueTypeCGSize,
+    };
+    use core_foundation::base::CFType;
     use core_foundation::string::CFString;
     use core_graphics::access::ScreenCaptureAccess;
+    use core_graphics::geometry::{CGPoint, CGSize};
     use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace};
     use objc2_foundation::NSProcessInfo;
 
     use super::{
-        ActivationPolicy, AppTarget, ApplicationSnapshot, EngineError, EngineSnapshot, Observation,
-        ObserveOptions, ObservedElement, Permissions, PlatformCapabilities, RunningApplication,
+        ActivationPolicy, AppTarget, ApplicationSnapshot, ElementFrame, EngineError,
+        EngineSnapshot, Observation, ObserveOptions, ObservedElement, Permissions,
+        PlatformCapabilities, RunningApplication,
     };
 
     pub fn snapshot() -> Result<EngineSnapshot, EngineError> {
@@ -403,6 +420,7 @@ mod native {
             enabled: element.enabled().ok().map(bool::from),
             focused: element.focused().ok().map(bool::from),
             child_count,
+            frame: frame(element),
         });
         if depth >= options.max_depth {
             if child_count > 0 {
@@ -419,6 +437,68 @@ mod native {
                 }
             }
         }
+    }
+
+    fn frame(element: &AXUIElement) -> Option<ElementFrame> {
+        let position = ax_point(element, kAXPositionAttribute)?;
+        let size = ax_size(element, kAXSizeAttribute)?;
+        if !position.x.is_finite()
+            || !position.y.is_finite()
+            || !size.width.is_finite()
+            || !size.height.is_finite()
+            || size.width < 0.0
+            || size.height < 0.0
+        {
+            return None;
+        }
+        Some(ElementFrame {
+            x: position.x,
+            y: position.y,
+            width: size.width,
+            height: size.height,
+        })
+    }
+
+    fn ax_point(element: &AXUIElement, name: &'static str) -> Option<CGPoint> {
+        let attribute: AXAttribute<CFType> = AXAttribute::new(&CFString::from_static_string(name));
+        let value = element.attribute(&attribute).ok()?;
+        use core_foundation::base::TCFType as _;
+        let reference = value.as_CFTypeRef().cast_mut().cast() as AXValueRef;
+        // SAFETY: `value` is a retained CF object and remains alive through this function.
+        if unsafe { AXValueGetType(reference) } != kAXValueTypeCGPoint {
+            return None;
+        }
+        let mut point = CGPoint::new(0.0, 0.0);
+        // SAFETY: the AX value type was checked as CGPoint and `point` is valid writable storage.
+        unsafe {
+            AXValueGetValue(
+                reference,
+                kAXValueTypeCGPoint,
+                (&raw mut point).cast::<c_void>(),
+            )
+        }
+        .then_some(point)
+    }
+
+    fn ax_size(element: &AXUIElement, name: &'static str) -> Option<CGSize> {
+        let attribute: AXAttribute<CFType> = AXAttribute::new(&CFString::from_static_string(name));
+        let value = element.attribute(&attribute).ok()?;
+        use core_foundation::base::TCFType as _;
+        let reference = value.as_CFTypeRef().cast_mut().cast() as AXValueRef;
+        // SAFETY: `value` is a retained CF object and remains alive through this function.
+        if unsafe { AXValueGetType(reference) } != kAXValueTypeCGSize {
+            return None;
+        }
+        let mut size = CGSize::new(0.0, 0.0);
+        // SAFETY: the AX value type was checked as CGSize and `size` is valid writable storage.
+        unsafe {
+            AXValueGetValue(
+                reference,
+                kAXValueTypeCGSize,
+                (&raw mut size).cast::<c_void>(),
+            )
+        }
+        .then_some(size)
     }
 
     fn application(app: &NSRunningApplication) -> Option<RunningApplication> {

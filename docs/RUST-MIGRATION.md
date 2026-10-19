@@ -249,6 +249,10 @@ Accessibility-tree checkpoint:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T15-10-26-628Z/artifacts/rust-observe-1792422633149/`;
 - VM `rust-foundation` with both migration tools: PASS, artifact
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T15-11-27-738Z/summary.json`.
+- AX position/size values are decoded only after checking their Core Foundation type and rejecting
+  non-finite or negative geometry. VM `rust-observe` re-passed with a 520×452 window frame and
+  positive static-text geometry:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T15-16-45-293Z/summary.json`.
 
 This is not yet parity with `macos_observe`: stable observation tokens, frames/coordinates, actions,
 values, secure-field handling, blockers, screenshots, effect reads and compact formatting remain on

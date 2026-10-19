@@ -111,6 +111,7 @@ try {
     title?: string;
     text?: string;
     childCount: number;
+    frame?: { x: number; y: number; width: number; height: number };
   }[];
   assert.equal(app.pid, fixture.pid);
   assert.equal(app.name, "Protocol Fixture");
@@ -129,6 +130,11 @@ try {
     elements.some((element) => element.role === "AXWindow"),
     "the real window is present",
   );
+  const window = elements.find((element) => element.role === "AXWindow");
+  assert.ok(
+    window?.frame && window.frame.width >= 500 && window.frame.height >= 400,
+    `the window has a validated AX frame: ${JSON.stringify(window)}`,
+  );
   assert.ok(
     elements.some((element) => element.title === "Protocol fixture"),
     "the real window title is present",
@@ -138,6 +144,15 @@ try {
       element.text?.startsWith("Row 0001 protocol fixture"),
     ),
     "real fixture labels are read through Accessibility",
+  );
+  const firstLabel = elements.find((element) =>
+    element.text?.startsWith("Row 0001 protocol fixture"),
+  );
+  assert.ok(
+    firstLabel?.frame &&
+      firstLabel.frame.width > 0 &&
+      firstLabel.frame.height > 0,
+    `static text has a validated AX frame: ${JSON.stringify(firstLabel)}`,
   );
   assertUserFocusKept(userFront, "Rust observation");
 } finally {
