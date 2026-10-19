@@ -34,6 +34,7 @@ mod native {
         _options: &ObserveOptions,
         _observation_id: String,
         _ttl: Duration,
+        _control: Option<&super::RequestControl>,
     ) -> Result<Observation, EngineError> {
         Err(EngineError::UnsupportedPlatform)
     }

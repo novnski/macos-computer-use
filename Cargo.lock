@@ -2847,6 +2847,7 @@ name = "mcu-server"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "libc",
  "mcu-engine",
  "mcu-protocol",
  "mcu-telemetry",

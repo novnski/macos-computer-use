@@ -358,7 +358,9 @@ try {
   const eventsBeforeSecure = (
     await eventually(
       (state) =>
-        state.events.at(-1)?.keyCode === 53 && state.events.at(-1)?.flags === 0,
+        state.events.at(-1)?.kind === "key_up" &&
+        state.events.at(-1)?.keyCode === 53 &&
+        state.events.at(-1)?.flags === 0,
       "post-intervention recovery key",
     )
   ).events.length;

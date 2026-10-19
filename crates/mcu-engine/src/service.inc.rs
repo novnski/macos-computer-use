@@ -224,7 +224,7 @@ impl LocalEngine {
         let next_observation_id = Uuid::new_v4().to_string();
         let ttl = { self.observation_store().ttl };
         let intervention_read = self.interventions.begin(stored.app.pid);
-        match native::observe(&next_options, next_observation_id, ttl) {
+        match native::observe(&next_options, next_observation_id, ttl, None) {
             Ok(mut observation) => {
                 observation.intervention = self.interventions.finish(intervention_read, true);
                 result.effect = Some(classify_effect(&stored.elements, &observation.elements));
@@ -265,7 +265,11 @@ impl LocalEngine {
         }
     }
 
-    fn guarded_observe(&self, options: ObserveOptions) -> Result<Observation, EngineError> {
+    fn guarded_observe(
+        &self,
+        options: ObserveOptions,
+        control: &RequestControl,
+    ) -> Result<Observation, EngineError> {
         let observation_id = Uuid::new_v4().to_string();
         let ttl = { self.observation_store().ttl };
         let resolved = native::resolve_target(&options.target)?;
@@ -275,7 +279,7 @@ impl LocalEngine {
             options.max_depth,
         );
         let intervention_read = self.interventions.begin(resolved.pid);
-        match native::observe(&options, observation_id, ttl) {
+        match native::observe(&options, observation_id, ttl, Some(control)) {
             Ok(mut observation) => {
                 observation.intervention = self.interventions.finish(intervention_read, true);
                 self.observation_store().insert(
@@ -324,7 +328,7 @@ impl EngineService for LocalEngine {
             EngineRequest::Permissions => Ok(EngineResponse::Permissions(native::permissions())),
             EngineRequest::Applications => native::applications().map(EngineResponse::Applications),
             EngineRequest::Observe(options) => self
-                .guarded_observe(options)
+                .guarded_observe(options, &control)
                 .map(EngineResponse::Observe),
             EngineRequest::Capture(options) => {
                 native::capture(&options).map(EngineResponse::Capture)

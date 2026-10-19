@@ -47,10 +47,13 @@ async fn main() -> ExitCode {
             None,
         ),
     };
+    let lifetime = CancellationToken::new();
+    install_stdin_hangup(lifetime.clone());
     let service = match (MigrationServer {
         telemetry: telemetry.clone(),
         engine,
         remote_engine,
+        lifetime,
     })
     .serve(stdio())
     .await
@@ -88,4 +91,31 @@ async fn main() -> ExitCode {
             ExitCode::from(70)
         }
     }
+}
+
+fn install_stdin_hangup(lifetime: CancellationToken) {
+    let _ = std::thread::Builder::new()
+        .name("mcu-stdio-hangup".to_string())
+        .spawn(move || {
+            let mut descriptor = libc::pollfd {
+                fd: libc::STDIN_FILENO,
+                events: libc::POLLHUP | libc::POLLERR,
+                revents: 0,
+            };
+            loop {
+                // SAFETY: descriptor points to one valid pollfd for the duration of the call.
+                let result = unsafe { libc::poll(&raw mut descriptor, 1, -1) };
+                if result > 0
+                    && descriptor.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0
+                {
+                    lifetime.cancel();
+                    break;
+                }
+                if result < 0
+                    && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted
+                {
+                    break;
+                }
+            }
+        });
 }

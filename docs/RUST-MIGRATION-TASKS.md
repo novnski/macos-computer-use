@@ -21,11 +21,11 @@ SSD-backed Tart test VMs.
 
 ## Current resume point
 
-`RM-015C2B` is `in_progress`. First route every engine-backed MCP tool through the shared async
-cancellation helper and prove closing a server transport cancels a running held key. Then add
-cooperative `RequestControl` checkpoints to long safe reads/nonphysical native calls that otherwise
-remain inside synchronous macOS APIs after the server disconnects. Safe reads may end as
-`cancelled`; a consumed or uncertain mutation must retain `unknown`/no-replay semantics.
+No task is partially implemented. `RM-015C2A`, `RM-015C2B` and parent `RM-015C2` are complete; all
+17 Rust VM suites passed and the test VM is stopped. The next task is `RM-015C3`: introduce an
+explicit production-connected server mode that requires the app-owned engine socket and fails
+closed when it is absent. Embedded `LocalEngine` remains available only under the named migration
+probe/test guard until the production catalog cutover tasks consume this mode.
 
 `RM-040B2` remains pending on that transport for cancellation/disconnect/shutdown propagation.
 
@@ -49,6 +49,9 @@ full matrix `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T20-07-42-395Z/s
 Latest complete evidence for `RM-015C2A`:
 focused `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T20-18-55-083Z/summary.json`;
 full matrix `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T20-20-09-440Z/summary.json`.
+Latest complete evidence for `RM-015C2B`:
+full matrix `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T20-55-21-841Z/summary.json`;
+final split layout `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T21-02-42-505Z/summary.json`.
 
 ## Tasks
 
@@ -66,9 +69,9 @@ full matrix `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T20-20-09-440Z/s
 | RM-015B | complete | RM-015A | Run the engine host throughout the real GPUI app lifecycle and stop/clean it on app quit without blocking the UI executor. | Headed `rust-app`; final lifecycle set `2026-10-19T19-56-48-128Z`. |
 | RM-015C | pending | RM-015C1, RM-015C2, RM-015C3 | Require the app-owned engine for connected production servers and propagate deadlines, cancellation, disconnect and shutdown without replay. | Gate: server/app transport failure and cancellation E2Es pass with no embedded duplicate engine. |
 | RM-015C1 | complete | RM-015B, RM-040B1 | Add request budgets and host-shutdown cancellation controls with pre/post-dispatch outcome separation and bounded cleanup wait. | `rust-engine-deadline`; full matrix `2026-10-19T20-07-42-395Z`. |
-| RM-015C2 | pending | RM-015C2A, RM-015C2B | Extract MCP cancellation tokens and send correlated cancel frames on request cancellation or disconnect. | Gate: client cancellation promptly ends app work with no replay and no orphaned request. |
+| RM-015C2 | complete | RM-015C2A, RM-015C2B | Extract MCP cancellation tokens and send correlated cancel frames on request cancellation or disconnect. | 17-suite matrix `2026-10-19T20-55-21-841Z`. |
 | RM-015C2A | complete | RM-015C1 | Propagate MCP cancellation for running physical-key calls through a correlated cancel frame and terminal app reply. | `rust-engine-deadline`; full matrix `2026-10-19T20-20-09-440Z`. |
-| RM-015C2B | in_progress | RM-015C2A | Apply the cancellation helper to every remote tool and server disconnect path, including safe reads and nonphysical mutations. | Gate: cancellation matrix has no orphaned app requests and preserves outcome semantics. |
+| RM-015C2B | complete | RM-015C2A | Apply the cancellation helper to every remote tool and server disconnect path, including safe reads and nonphysical mutations. | `rust-engine-read-cancel`; final split layout `2026-10-19T21-02-42-505Z`. |
 | RM-015C3 | pending | RM-015C2 | Require app-owned engine transport for production connected servers; retain embedded engine only behind explicit migration probe/test mode. | Gate: production server refuses absent app host and all connected E2Es pass. |
 | RM-020 | complete | RM-010 | Implement passive permission, platform, frontmost and running-app discovery with no prompt or activation. | `07fae25`; `rust-foundation`. |
 | RM-021 | complete | RM-020 | Implement bounded multi-window AX traversal, geometry validation and native-fixture observation proof. | `e1cd068`, `8f57d34`, `61e76cb`; `rust-observe`. |

@@ -25,9 +25,28 @@ struct MigrationServer {
     telemetry: Telemetry,
     engine: Arc<dyn EngineService>,
     remote_engine: Option<EngineSocketClient>,
+    lifetime: CancellationToken,
 }
 
 impl MigrationServer {
+    async fn cancellable_engine_typed<T: Send>(
+        &self,
+        request: EngineRequest,
+        trace: TraceContext,
+        cancellation: CancellationToken,
+        extract: fn(EngineResponse) -> Option<T>,
+        expected: &'static str,
+    ) -> Result<T, EngineError> {
+        let response = self
+            .cancellable_engine_call(request, trace, cancellation)
+            .await?;
+        extract(response).ok_or_else(|| {
+            EngineError::Transport(format!(
+                "engine request returned a mismatched {expected} response"
+            ))
+        })
+    }
+
     async fn cancellable_engine_call(
         &self,
         request: EngineRequest,
@@ -35,6 +54,7 @@ impl MigrationServer {
         cancellation: CancellationToken,
     ) -> Result<EngineResponse, EngineError> {
         let control = RequestControl::unbounded();
+        let lifetime = self.lifetime.clone();
         if let Some(remote) = self.remote_engine.clone() {
             let id = Uuid::new_v4();
             let call_remote = remote.clone();
@@ -42,9 +62,15 @@ impl MigrationServer {
             let mut task = tokio::task::spawn_blocking(move || {
                 call_remote.handle_with_id(id, request, trace, call_control)
             });
+            let cancelled = async move {
+                tokio::select! {
+                    _ = cancellation.cancelled() => {},
+                    _ = lifetime.cancelled() => {},
+                }
+            };
             tokio::select! {
                 result = &mut task => join_engine(result),
-                _ = cancellation.cancelled() => {
+                _ = cancelled => {
                     remote.cancel(id)?;
                     tokio::time::timeout(Duration::from_secs(5), &mut task)
                         .await
@@ -55,14 +81,21 @@ impl MigrationServer {
                 }
             }
         } else {
+            let lifetime = self.lifetime.clone();
             let engine = self.engine.clone();
             let call_control = control.clone();
             let mut task = tokio::task::spawn_blocking(move || {
                 engine.handle_controlled(request, trace, call_control)
             });
+            let cancelled = async move {
+                tokio::select! {
+                    _ = cancellation.cancelled() => {},
+                    _ = lifetime.cancelled() => {},
+                }
+            };
             tokio::select! {
                 result = &mut task => join_engine(result),
-                _ = cancellation.cancelled() => {
+                _ = cancelled => {
                     control.cancel();
                     tokio::time::timeout(Duration::from_secs(5), &mut task)
                         .await

@@ -218,3 +218,31 @@ MCP request cancellation and disconnect still need an explicit correlated cancel
 
 The remaining `RM-015C2B` applies this helper to the rest of the remote catalog and verifies server
 disconnect; `RM-015C3` then removes production embedded fallback.
+
+## Full catalog cancellation and disconnect checkpoint:
+
+- every engine-backed MCP tool now runs through the shared asynchronous helper and receives both
+  its SDK request cancellation token and the server-lifetime token. Engine work stays on blocking
+  threads; cancellation sends a correlated app frame and awaits the terminal reply;
+- bounded AX observation checks `RequestControl` at every visited element, including immediately
+  after synchronous native attribute calls return. Safe read cancellation therefore ends as
+  `cancelled`, while already consumed/uncertain mutations retain `unknown` and no-replay wording;
+- graceful stdio hangup is detected by a non-consuming `poll(POLLHUP)` watcher that never reads MCP
+  bytes. Independently, each app-engine call socket has its own non-consuming HUP monitor, so killing
+  the MCP server process cancels app work even though no server remains to send a cancel frame;
+- SSD VM `rust-engine-read-cancel`: PASS in 9 s against a native fixture whose Accessibility
+  children call blocks for 750 ms. AbortController and actual MCP server process termination each
+  produced an app `engine.observe` span with outcome `cancelled` under two seconds; fresh clients
+  immediately observed the same app, and host shutdown left no socket. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T20-46-23-250Z/summary.json`;
+- held-input deadline/cancel/disconnect/shutdown re-passed with real key-up evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T20-48-56-410Z/summary.json`;
+- all 17 Rust VM suites passed together. A first aggregate exposed a fixture race that counted
+  recovery key-down before key-up; the tightened fixture re-passed and the final aggregate is:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T20-55-21-841Z/summary.json`;
+- after mechanically splitting transport framing to keep authored files below 20 KB, the final
+  build re-passed foundation and both cancellation suites:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T21-02-42-505Z/summary.json`.
+
+Cancellation/disconnect propagation is complete for the migration catalog. Production enforcement
+of the app-owned engine remains `RM-015C3`.

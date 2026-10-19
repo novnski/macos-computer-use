@@ -29,23 +29,37 @@ impl MigrationServer {
         name = "mcu_rust_observe",
         description = "Read a bounded Accessibility tree with scalar values and secure-field redaction through the Rust engine. Migration probe only; sends no input and shows no permission prompt."
     )]
-    fn rust_observe(
+    async fn rust_observe(
         &self,
         Parameters(RustObserveParams {
             app,
             limit,
             max_depth,
         }): Parameters<RustObserveParams>,
+        cancellation: CancellationToken,
     ) -> CallToolResult {
         let trace = TraceContext::root().with_benchmark_env();
         let span = self
             .telemetry
             .span(SafeLabel::from_static("mcp.rust_observe"), trace.clone());
         let target = app_target(app);
-        match self.engine.observe(
-            ObserveOptions::bounded(target, limit.unwrap_or(100), max_depth.unwrap_or(12)),
-            trace.child(),
-        ) {
+        let result = self
+            .cancellable_engine_typed(
+                EngineRequest::Observe(ObserveOptions::bounded(
+                    target,
+                    limit.unwrap_or(100),
+                    max_depth.unwrap_or(12),
+                )),
+                trace.child(),
+                cancellation,
+                |response| match response {
+                    EngineResponse::Observe(value) => Some(value),
+                    _ => None,
+                },
+                "observe",
+            )
+            .await;
+        match result {
             Ok(observation) => {
                 span.finish(Outcome::Success, None);
                 CallToolResult::success(vec![ContentBlock::text(
@@ -69,24 +83,34 @@ impl MigrationServer {
         name = "mcu_rust_press",
         description = "Press one identified control after revalidating its Rust observation. The observation is consumed immediately before dispatch and can never be replayed. A successful paired read returns the next observationId, elements and effect; otherwise requiresObservation stays true. Migration probe only."
     )]
-    fn rust_press(
+    async fn rust_press(
         &self,
         Parameters(RustPressParams {
             observation_id,
             element_id,
         }): Parameters<RustPressParams>,
+        cancellation: CancellationToken,
     ) -> CallToolResult {
         let trace = TraceContext::root().with_benchmark_env();
         let span = self
             .telemetry
             .span(SafeLabel::from_static("mcp.rust_press"), trace.clone());
-        match self.engine.press(
-            PressOptions {
-                observation_id,
-                element_id,
-            },
-            trace.child(),
-        ) {
+        let result = self
+            .cancellable_engine_typed(
+                EngineRequest::Press(PressOptions {
+                    observation_id,
+                    element_id,
+                }),
+                trace.child(),
+                cancellation,
+                |response| match response {
+                    EngineResponse::Press(value) => Some(value),
+                    _ => None,
+                },
+                "press",
+            )
+            .await;
+        match result {
             Ok(result) => {
                 span.finish(Outcome::Success, None);
                 CallToolResult::success(vec![ContentBlock::text(
@@ -163,26 +187,36 @@ impl MigrationServer {
         name = "mcu_rust_ax_action",
         description = "Perform AXIncrement or AXDecrement on one revalidated observed control. Authority, successor observation and no-replay behavior match mcu_rust_press. Migration probe only."
     )]
-    fn rust_ax_action(
+    async fn rust_ax_action(
         &self,
         Parameters(RustAxActionParams {
             observation_id,
             element_id,
             action,
         }): Parameters<RustAxActionParams>,
+        cancellation: CancellationToken,
     ) -> CallToolResult {
         let trace = TraceContext::root().with_benchmark_env();
         let span = self
             .telemetry
             .span(SafeLabel::from_static("mcp.rust_ax_action"), trace.clone());
-        match self.engine.ax_action(
-            AxActionOptions {
-                observation_id,
-                element_id,
-                action: action.into(),
-            },
-            trace.child(),
-        ) {
+        let result = self
+            .cancellable_engine_typed(
+                EngineRequest::AxAction(AxActionOptions {
+                    observation_id,
+                    element_id,
+                    action: action.into(),
+                }),
+                trace.child(),
+                cancellation,
+                |response| match response {
+                    EngineResponse::AxAction(value) => Some(value),
+                    _ => None,
+                },
+                "AX action",
+            )
+            .await;
+        match result {
             Ok(result) => {
                 span.finish(Outcome::Success, None);
                 CallToolResult::success(vec![ContentBlock::text(
@@ -207,26 +241,36 @@ impl MigrationServer {
         name = "mcu_rust_set_value",
         description = "Replace one revalidated, non-secure AXTextField or AXTextArea value. Secure and unsupported controls refuse before consuming authority. The value is never logged. Migration probe only."
     )]
-    fn rust_set_value(
+    async fn rust_set_value(
         &self,
         Parameters(RustSetValueParams {
             observation_id,
             element_id,
             text,
         }): Parameters<RustSetValueParams>,
+        cancellation: CancellationToken,
     ) -> CallToolResult {
         let trace = TraceContext::root().with_benchmark_env();
         let span = self
             .telemetry
             .span(SafeLabel::from_static("mcp.rust_set_value"), trace.clone());
-        match self.engine.set_value(
-            SetValueOptions {
-                observation_id,
-                element_id,
-                text,
-            },
-            trace.child(),
-        ) {
+        let result = self
+            .cancellable_engine_typed(
+                EngineRequest::SetValue(SetValueOptions {
+                    observation_id,
+                    element_id,
+                    text,
+                }),
+                trace.child(),
+                cancellation,
+                |response| match response {
+                    EngineResponse::SetValue(value) => Some(value),
+                    _ => None,
+                },
+                "set-value",
+            )
+            .await;
+        match result {
             Ok(result) => {
                 span.finish(Outcome::Success, None);
                 CallToolResult::success(vec![ContentBlock::text(
@@ -251,7 +295,7 @@ impl MigrationServer {
         name = "mcu_rust_select_text",
         description = "Select an exact unique substring in an observed non-secure text control, optionally disambiguated by adjacent prefix/suffix, or place the cursor before/after it. Uses UTF-16 AX ranges. Migration probe only."
     )]
-    fn rust_select_text(
+    async fn rust_select_text(
         &self,
         Parameters(RustSelectTextParams {
             observation_id,
@@ -261,23 +305,33 @@ impl MigrationServer {
             suffix,
             selection,
         }): Parameters<RustSelectTextParams>,
+        cancellation: CancellationToken,
     ) -> CallToolResult {
         let trace = TraceContext::root().with_benchmark_env();
         let span = self.telemetry.span(
             SafeLabel::from_static("mcp.rust_select_text"),
             trace.clone(),
         );
-        match self.engine.select_text(
-            SelectTextOptions {
-                observation_id,
-                element_id,
-                text,
-                prefix,
-                suffix,
-                selection: selection.into(),
-            },
-            trace.child(),
-        ) {
+        let result = self
+            .cancellable_engine_typed(
+                EngineRequest::SelectText(SelectTextOptions {
+                    observation_id,
+                    element_id,
+                    text,
+                    prefix,
+                    suffix,
+                    selection: selection.into(),
+                }),
+                trace.child(),
+                cancellation,
+                |response| match response {
+                    EngineResponse::SelectText(value) => Some(value),
+                    _ => None,
+                },
+                "select-text",
+            )
+            .await;
+        match result {
             Ok(result) => {
                 span.finish(Outcome::Success, None);
                 CallToolResult::success(vec![ContentBlock::text(
@@ -303,27 +357,37 @@ impl MigrationServer {
         name = "mcu_rust_insert_text",
         description = "Insert non-empty text at or replace the observed selection in a revalidated, non-secure AXTextField or AXTextArea. The text is never logged. Migration probe only."
     )]
-    fn rust_insert_text(
+    async fn rust_insert_text(
         &self,
         Parameters(RustInsertTextParams {
             observation_id,
             element_id,
             text,
         }): Parameters<RustInsertTextParams>,
+        cancellation: CancellationToken,
     ) -> CallToolResult {
         let trace = TraceContext::root().with_benchmark_env();
         let span = self.telemetry.span(
             SafeLabel::from_static("mcp.rust_insert_text"),
             trace.clone(),
         );
-        match self.engine.insert_text(
-            InsertTextOptions {
-                observation_id,
-                element_id,
-                text,
-            },
-            trace.child(),
-        ) {
+        let result = self
+            .cancellable_engine_typed(
+                EngineRequest::InsertText(InsertTextOptions {
+                    observation_id,
+                    element_id,
+                    text,
+                }),
+                trace.child(),
+                cancellation,
+                |response| match response {
+                    EngineResponse::InsertText(value) => Some(value),
+                    _ => None,
+                },
+                "insert-text",
+            )
+            .await;
+        match result {
             Ok(result) => {
                 span.finish(Outcome::Success, None);
                 CallToolResult::success(vec![ContentBlock::text(
@@ -349,20 +413,30 @@ impl MigrationServer {
         name = "mcu_rust_screenshot",
         description = "Capture one app's focused window as PNG through the Rust engine. Migration probe only; sends no input and shows no permission prompt."
     )]
-    fn rust_screenshot(
+    async fn rust_screenshot(
         &self,
         Parameters(RustScreenshotParams { app }): Parameters<RustScreenshotParams>,
+        cancellation: CancellationToken,
     ) -> CallToolResult {
         let trace = TraceContext::root().with_benchmark_env();
         let span = self
             .telemetry
             .span(SafeLabel::from_static("mcp.rust_screenshot"), trace.clone());
-        match self.engine.capture(
-            CaptureOptions {
-                target: app_target(app),
-            },
-            trace.child(),
-        ) {
+        let result = self
+            .cancellable_engine_typed(
+                EngineRequest::Capture(CaptureOptions {
+                    target: app_target(app),
+                }),
+                trace.child(),
+                cancellation,
+                |response| match response {
+                    EngineResponse::Capture(value) => Some(value),
+                    _ => None,
+                },
+                "capture",
+            )
+            .await;
+        match result {
             Ok(capture) => {
                 let metadata = serde_json::json!({
                     "app": capture.app,

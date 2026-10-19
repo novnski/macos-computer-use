@@ -44,7 +44,7 @@
         InterventionStatus,
         OBSERVATION_BUDGET, Observation, ObserveOptions, ObservedAction, ObservedElement,
         Permissions, PlatformCapabilities, RunningApplication, ScreenCapture, SelectTextOptions,
-        StoredObservation, TextRange, TextSelection, VALIDATION_BUDGET,
+        RequestControl, StoredObservation, TextRange, TextSelection, VALIDATION_BUDGET,
     };
 
     const PROTECTED_BUNDLES: &[(&str, &str)] = &[
@@ -309,6 +309,7 @@
         options: &ObserveOptions,
         observation_id: String,
         ttl: Duration,
+        control: Option<&RequestControl>,
     ) -> Result<Observation, EngineError> {
         if !permissions().accessibility {
             return Err(EngineError::AccessibilityNotAllowed);
@@ -321,6 +322,7 @@
         let mut elements = Vec::with_capacity(options.limit.min(256));
         let mut truncated = false;
         let mut selected = None;
+        let mut cancelled = None;
         let deadline = Instant::now() + OBSERVATION_BUDGET;
         let mut seen = HashSet::new();
         {
@@ -332,6 +334,8 @@
                 selected: &mut selected,
                 deadline,
                 seen: &mut seen,
+                control,
+                cancelled: &mut cancelled,
             };
             for entry in observation_roots(&root) {
                 visit(&entry, 0, &mut traversal);
@@ -340,6 +344,9 @@
                     break;
                 }
             }
+        }
+        if let Some(error) = cancelled {
+            return Err(error);
         }
         Ok(Observation {
             observation_id,

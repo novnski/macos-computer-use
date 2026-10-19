@@ -272,6 +272,7 @@
         let mut selected = None;
         let deadline = Instant::now() + VALIDATION_BUDGET;
         let mut seen = HashSet::new();
+        let mut cancelled = None;
         {
             let mut traversal = Traversal {
                 options: &state.options,
@@ -281,6 +282,8 @@
                 selected: &mut selected,
                 deadline,
                 seen: &mut seen,
+                control: None,
+                cancelled: &mut cancelled,
             };
             for entry in observation_roots(&root) {
                 visit(&entry, 0, &mut traversal);
@@ -288,6 +291,9 @@
                     break;
                 }
             }
+        }
+        if let Some(error) = cancelled {
+            return Err(error);
         }
         let current = elements
             .iter()

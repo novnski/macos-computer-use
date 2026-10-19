@@ -28,6 +28,10 @@ const stopPath = resolve(privateDirectory, "stop");
 const appTrace = resolve(privateDirectory, "app-trace.jsonl");
 const deadlineTrace = resolve(privateDirectory, "deadline-server-trace.jsonl");
 const shutdownTrace = resolve(privateDirectory, "shutdown-server-trace.jsonl");
+const disconnectTrace = resolve(
+  privateDirectory,
+  "disconnect-server-trace.jsonl",
+);
 const fixtureState = resolve(privateDirectory, "fixture.json");
 const fixtureDirectory = resolve(artifact, "Rust Key Fixture.app");
 const fixtureBinary = resolve(
@@ -156,13 +160,20 @@ let app: ChildProcessWithoutNullStreams | undefined;
 let appStderr = "";
 const deadlineClient = new Client({ name: "engine-deadline", version: "1" });
 const shutdownClient = new Client({ name: "engine-shutdown", version: "1" });
+const disconnectClient = new Client({
+  name: "engine-disconnect",
+  version: "1",
+});
 const deadlineTransport = makeTransport(500, deadlineTrace);
 const shutdownTransport = makeTransport(10_000, shutdownTrace);
+const disconnectTransport = makeTransport(10_000, disconnectTrace);
 let deadlineServerStderr = "";
 let shutdownServerStderr = "";
+let disconnectServerStderr = "";
 let timeoutRefusal = "";
 let timeoutReplay = "";
 let cancellationError = "";
+let disconnectError = "";
 let shutdownRefusal = "";
 let hostExit: number | null = null;
 try {
@@ -281,6 +292,52 @@ try {
       ).length === 2,
     "MCP cancellation released Space",
   );
+
+  disconnectTransport.stderr?.on("data", (chunk) => {
+    disconnectServerStderr += String(chunk);
+  });
+  await disconnectClient.connect(disconnectTransport);
+  const disconnectObservation = await observe(disconnectClient);
+  const pendingDisconnect = hold(disconnectClient, disconnectObservation).then(
+    () => "unexpected success",
+    (error: unknown) => String(error),
+  );
+  await eventually(
+    readState,
+    (state) =>
+      state.events.filter(
+        (event) => event.kind === "key_down" && event.keyCode === 49,
+      ).length === 3,
+    "disconnect hold reached fixture",
+  );
+  const disconnectStarted = Date.now();
+  const disconnectPid = disconnectTransport.pid;
+  assert.ok(disconnectPid, "disconnect server pid is available");
+  process.kill(disconnectPid, "SIGTERM");
+  disconnectError = await Promise.race([
+    pendingDisconnect,
+    new Promise<never>((_, rejectDisconnect) =>
+      setTimeout(
+        () => rejectDisconnect(new Error("disconnected call stayed orphaned")),
+        2_000,
+      ),
+    ),
+  ]);
+  assert.match(disconnectError, /cancel|close|abort|transport/i);
+  assert.ok(
+    Date.now() - disconnectStarted < 2_000,
+    "server disconnect cancelled promptly",
+  );
+  await disconnectClient.close().catch(() => {});
+  await eventually(
+    readState,
+    (state) =>
+      state.events.filter(
+        (event) => event.kind === "key_up" && event.keyCode === 49,
+      ).length === 3,
+    "server disconnect released Space",
+  );
+
   const shutdownObservation = await observe(shutdownClient);
   const pendingShutdown = hold(shutdownClient, shutdownObservation);
   await eventually(
@@ -288,7 +345,7 @@ try {
     (state) =>
       state.events.filter(
         (event) => event.kind === "key_down" && event.keyCode === 49,
-      ).length === 3,
+      ).length === 4,
     "shutdown hold reached fixture",
   );
   const exitPromise = childExit(app);
@@ -308,7 +365,7 @@ try {
     (state) =>
       state.events.filter(
         (event) => event.kind === "key_up" && event.keyCode === 49,
-      ).length === 3,
+      ).length === 4,
     "host stop released Space",
   );
   assert.equal(shutdownReleased.events.at(-1)?.kind, "key_up");
@@ -328,6 +385,7 @@ try {
 } finally {
   await deadlineClient.close().catch(() => {});
   await shutdownClient.close().catch(() => {});
+  await disconnectClient.close().catch(() => {});
   if (app && app.exitCode === null) {
     await writeFile(stopPath, "stop\n").catch(() => {});
     await Promise.race([
@@ -346,6 +404,7 @@ try {
 assert.equal(appStderr, "");
 assert.equal(deadlineServerStderr, "");
 assert.equal(shutdownServerStderr, "");
+assert.equal(disconnectServerStderr, "");
 const traceEvents = (await readFile(appTrace, "utf8"))
   .trim()
   .split("\n")
@@ -355,10 +414,10 @@ const keySpans = traceEvents.filter(
     event.event === "span_end" &&
     event.fields?.operation === "engine.press_key",
 );
-assert.equal(keySpans.length, 4);
+assert.equal(keySpans.length, 5);
 assert.equal(
   keySpans.filter((event) => event.fields?.outcome === "unknown").length,
-  3,
+  4,
 );
 await writeFile(
   resolve(artifact, "result.json"),
@@ -368,6 +427,7 @@ await writeFile(
       timeoutRefusal,
       timeoutReplay,
       cancellationError,
+      disconnectError,
       shutdownRefusal,
       hostExit,
       socketRemoved: !existsSync(socketPath),

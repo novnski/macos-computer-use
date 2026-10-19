@@ -6,9 +6,17 @@
         selected: &'a mut Option<AXUIElement>,
         deadline: Instant,
         seen: &'a mut HashSet<CFHashCode>,
+        control: Option<&'a RequestControl>,
+        cancelled: &'a mut Option<EngineError>,
     }
 
     fn visit(element: &AXUIElement, depth: usize, traversal: &mut Traversal<'_>) {
+        if let Some(control) = traversal.control
+            && let Err(error) = control.check_before_dispatch()
+        {
+            *traversal.cancelled = Some(error);
+            return;
+        }
         let now = Instant::now();
         if traversal.rows.len() >= traversal.options.limit || now >= traversal.deadline {
             *traversal.truncated = true;
@@ -92,6 +100,9 @@
         if let Some(children) = children {
             for child in children.iter() {
                 visit(&child, depth + 1, traversal);
+                if traversal.cancelled.is_some() {
+                    break;
+                }
                 if traversal.wanted.is_some() && traversal.selected.is_some() {
                     break;
                 }
