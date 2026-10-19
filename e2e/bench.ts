@@ -1160,11 +1160,27 @@ try {
     if (permissions.accessibility) {
       // The fixture writes its state before macOS publishes its tree; wait for the real control.
       const deadline = Date.now() + 15000;
+      // What the last read showed, for the error when the control never appears.
+      let last = "no observation";
       for (;;) {
-        const state = await observe().catch(() => undefined);
+        const state = await observe().catch((error: Error) => {
+          last = error.message.slice(0, 600);
+          return undefined;
+        });
         if (state?.elements.some(isIncrement)) break;
+        if (state)
+          last = JSON.stringify({
+            elements: state.elements.length,
+            windows: state.windows.length,
+            truncated: (state as { truncated?: boolean }).truncated,
+            first: state.elements
+              .slice(0, 12)
+              .map((item) => `${item.role}:${item.title ?? ""}`),
+          });
         if (Date.now() > deadline)
-          throw new Error("fixture Accessibility controls never appeared");
+          throw new Error(
+            `fixture Accessibility controls never appeared; last observe: ${last}`,
+          );
         await Bun.sleep(150);
       }
     }
