@@ -171,7 +171,12 @@ final class RefusingPress: NSView {
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .button }
     override func accessibilityLabel() -> String? { "Refusing press" }
-    override func accessibilityPerformPress() -> Bool { false }
+    // AppKit answers AXPress with -25200 (kAXErrorFailure) when the press handler raises; returning
+    // false still answers success (measured in the test VM, macOS 27).
+    override func accessibilityPerformPress() -> Bool {
+        NSException(name: .genericException, reason: "press refused", userInfo: nil).raise()
+        return false
+    }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) { record("refusing_click") }
 }

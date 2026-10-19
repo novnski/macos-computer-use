@@ -126,6 +126,7 @@ final class InterventionMonitor {
             target.invalidate(source: "monitor_gap", type: .tapDisabledByTimeout)
         }
         guard let target = targets[pid], target.owners[owner] != nil, target.available else {
+            if Self.quitting(pid) { try Self.terminated(pid) }
             try fail("intervention_monitor_unavailable", "The app input monitor is unavailable. Further input is blocked; an in-flight action may have partially completed. Restore Accessibility access and observe again without replaying the action.")
         }
         if target.remaining > 0 {
@@ -137,6 +138,21 @@ final class InterventionMonitor {
         guard target.token == token, target.owners[owner] == target.generation else {
             try fail("user_intervention_requires_observation", "External input invalidated this session's observation. Call getAXState, getScreenshot, or macos_observe before deciding on another action; do not replay the interrupted action.")
         }
+    }
+    /// The process is gone or on its way out (in exit(), or a zombie). A quitting app's input tap
+    /// goes away with its window server connection, before the process ends, so a lost tap is
+    /// checked against the process for up to `seconds` (native-actions, quit during a click).
+    static func quitting(_ pid: pid_t, within seconds: TimeInterval = 1) -> Bool {
+        let deadline = ProcessInfo.processInfo.systemUptime + seconds
+        repeat {
+            if kill(pid, 0) != 0, errno == ESRCH { return true }
+            var info = proc_bsdinfo()
+            let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+            if proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size,
+               info.pbi_status == UInt32(SZOMB) || info.pbi_flags & UInt32(PROC_FLAG_INEXIT) != 0 { return true }
+            usleep(10_000)
+        } while ProcessInfo.processInfo.systemUptime < deadline
+        return false
     }
     /// The app is gone: whatever the action did before it quit may have happened.
     static func terminated(_ pid: pid_t) throws -> Never {

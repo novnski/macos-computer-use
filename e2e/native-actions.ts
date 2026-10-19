@@ -966,7 +966,11 @@ try {
         observationId: o.observationId,
         elementId: button.elementId,
       });
-      assert.ok(data.pressFallback, JSON.stringify(data).slice(0, 400));
+      assert.equal(
+        (data.pressFallback as { axError?: number } | undefined)?.axError,
+        -25200,
+        JSON.stringify(data).slice(0, 400),
+      );
       const clicks = await until(
         () => eventsSince(t, ["refusing_click"]),
         (events) => events.length > 0,

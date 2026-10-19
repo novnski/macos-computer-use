@@ -203,7 +203,7 @@ extension Worker {
             defer { if !accepted { snapshots = snapshots.filter { $0.value.pid != app.processIdentifier } } }
             let inputRead = interventions.begin(app, owner: sessionID)
             guard inputRead.target.available else {
-                if kill(app.processIdentifier, 0) != 0, errno == ESRCH { try InterventionMonitor.terminated(app.processIdentifier) }
+                if InterventionMonitor.quitting(app.processIdentifier) { try InterventionMonitor.terminated(app.processIdentifier) }
                 try fail("intervention_monitor_unavailable", "App input cannot be monitored, so a paired state and image cannot be validated.")
             }
             var windows = windowInfo(app.processIdentifier)

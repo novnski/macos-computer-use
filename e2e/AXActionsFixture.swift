@@ -39,6 +39,11 @@ final class RevealableRow: NSView {
 
 /// Commands without a target travel the responder chain; the window implements them so the record
 /// shows whether a background press reached a window-level responder.
+/// Takes keyboard focus on the first click also while its window is inactive, so a click on it
+/// is a confirmed change whether or not the fixture is in front (ax-actions, look gate checks).
+final class FirstClickField: NSTextField {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
 final class FixtureWindow: NSWindow {
     @objc func windowCommand(_ sender: Any?) { Fixture.shared.invoked("window", sender) }
     @objc func contextCommand(_ sender: Any?) { Fixture.shared.invoked("context", sender) }
@@ -61,7 +66,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItem
     var window: FixtureWindow!
     let scroll = NSScrollView()
     let plain = NSScrollView()
-    let field = NSTextField(string: "hello world")
+    let field = FirstClickField(string: "hello world")
     let checkbox = NSButton(checkboxWithTitle: "Context enabled", target: nil, action: nil)
     var previous = ""
     var pending = false
@@ -217,6 +222,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItem
                     let view = parts.count > 3 && parts[3] == "plain" ? plain : scroll
                     view.contentView.scroll(to: point); view.reflectScrolledClipView(view.contentView)
                 case "field": field.stringValue = parts.dropFirst().joined(separator: " "); window.makeFirstResponder(field)
+                case "blur": window.makeFirstResponder(nil)
                 case "clear": invocations.removeAll(); validations.removeAll(); menuEvents.removeAll()
                 case "swap":
                     if parts.dropFirst().first == "arm" { swapArmed = true } else { swapArmed = false; swapItem.title = "Swap Command" }

@@ -950,13 +950,15 @@ try {
       return { usedObservation: data.usedObservation, field: after.field };
     },
   );
-  // A screenshot's captureId authorizes one action and brings back no next observation.
-  // `right` moves the click that many points right of the field's centre (630: the blank area
-  // right of the checkbox, where a click changes nothing).
+  // A screenshot's captureId authorizes one action and brings back no next observation. A click
+  // on the field moves keyboard focus to it (a confirmed change), so the field gives up focus
+  // first. `right` moves the click that many points right of the field's centre (450: the blank
+  // area right of the checkbox, inside the 760-point window, where a click changes nothing).
   async function clickFieldByCapture(
     extra: Record<string, unknown> = {},
     right = 0,
   ) {
+    if (right === 0) await fixtureCommand("blur");
     const o = await observe();
     const field = find(o, (item) => item.role === "AXTextField", "field");
     const windowId = (o as unknown as { windows: { windowId: number }[] })
@@ -991,7 +993,7 @@ try {
     "after an action without a next observation, an observation-free command waits for a look",
     async () => {
       // A click on the blank area shows no confirmed change, so its outcome is not known.
-      await clickFieldByCapture({}, 630);
+      await clickFieldByCapture({}, 450);
       const count = (await state()).invocations.length;
       const error = await refused(
         "macos_menu",
@@ -1034,7 +1036,7 @@ try {
   await check(
     "the look gate's refusal names why the app needs a look",
     async () => {
-      await clickFieldByCapture({}, 630);
+      await clickFieldByCapture({}, 450);
       const error = await refused(
         "macos_menu",
         { action: "invoke", app: app(), path: ["Actions", "Delegate Command"] },
@@ -1051,7 +1053,7 @@ try {
     "an action's own screenshot counts as the look an observation-free command waits for",
     async () => {
       // On the blank area: without its screenshot this click would leave a look gate.
-      const data = await clickFieldByCapture({ includeScreenshot: true }, 630);
+      const data = await clickFieldByCapture({ includeScreenshot: true }, 450);
       assert.equal(String(data.observationId).length, 36, JSON.stringify(data));
       const count = (await state()).invocations.length;
       await ok("macos_menu", {

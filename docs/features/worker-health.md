@@ -92,7 +92,9 @@ request that never returned.
 15. **An app that quits during an action.** Its input monitor goes with it, and the action's next
     check reported `intervention_monitor_unavailable` ("Restore Accessibility access") while the
     app was simply gone (smoke-2 2c38b942, Automator). A gone process is now `app_terminated`,
-    in actions and in paired reads.
+    in actions and in paired reads. The tap goes away with the app's window server connection,
+    before the process has exited, so a lost tap is checked against the process for up to 1 s: one
+    that ends, turns zombie or is flagged as exiting in that time is `app_terminated`.
 16. **A monitor macOS switched off.** macOS disables an event tap whose callback waits too long on
     a busy main thread (a long LibreOffice typing batch; round 4 035f41ba and 6f4073b8, where the
     final capture reported the monitor unavailable with the app running). The tap switches
