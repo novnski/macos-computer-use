@@ -24,7 +24,7 @@
     use core_foundation_sys::preferences::CFPreferencesCopyAppValue;
     use core_graphics::access::ScreenCaptureAccess;
     use core_graphics::{
-        event::CGEvent,
+        event::{CGEvent, CGEventFlags, CGEventType},
         event_source::{CGEventSource, CGEventSourceStateID},
         geometry::{CGPoint, CGRect, CGSize},
         window::{

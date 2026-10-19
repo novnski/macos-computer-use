@@ -149,14 +149,19 @@ impl LocalEngine {
         &self,
         observation_id: &str,
         key: &str,
+        duration_ms: u64,
     ) -> Result<ActionResult, EngineError> {
         let stored = {
             let mut observations = self.observation_store();
             observations.get(observation_id)
         }?;
-        let result = native::press_key(&stored, key, || {
-            self.consume_observation(&stored, observation_id)
-        })?;
+        let result = native::press_key(
+            &stored,
+            key,
+            duration_ms,
+            || self.consume_observation(&stored, observation_id),
+            || self.interventions.validate(&stored.intervention),
+        )?;
         Ok(self.action_successor(&stored, result))
     }
 
@@ -326,7 +331,11 @@ impl EngineService for LocalEngine {
                 )
                 .map(EngineResponse::Press),
             EngineRequest::PressKey(options) => self
-                .observed_press_key(&options.observation_id, &options.key)
+                .observed_press_key(
+                    &options.observation_id,
+                    &options.key,
+                    options.duration_ms,
+                )
                 .map(EngineResponse::PressKey),
             EngineRequest::AxAction(options) => self
                 .observed_action(&options.observation_id, &options.element_id, options.action)
@@ -414,6 +423,11 @@ impl EngineService for LocalEngine {
                 Outcome::Unknown,
                 Some(SafeLabel::from_static("native_action_outcome_unknown")),
             ),
+            Err(EngineError::InputInterrupted | EngineError::AppTerminatedDuringInput) => span
+                .finish(
+                    Outcome::Unknown,
+                    Some(SafeLabel::from_static("physical_input_outcome_unknown")),
+                ),
             Err(EngineError::EventCreation) => span.finish(
                 Outcome::Error,
                 Some(SafeLabel::from_static("native_event_creation_failed")),

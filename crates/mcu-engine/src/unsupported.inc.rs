@@ -54,7 +54,9 @@ mod native {
     pub fn press_key(
         _state: &StoredObservation,
         _key: &str,
+        _duration_ms: u64,
         _consume: impl FnOnce() -> Result<(), EngineError>,
+        _checkpoint: impl FnMut() -> Result<(), EngineError>,
     ) -> Result<ActionResult, EngineError> {
         Err(EngineError::UnsupportedPlatform)
     }

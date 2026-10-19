@@ -1,0 +1,203 @@
+    pub fn press_key(
+        state: &StoredObservation,
+        key: &str,
+        duration_ms: u64,
+        consume: impl FnOnce() -> Result<(), EngineError>,
+        mut checkpoint: impl FnMut() -> Result<(), EngineError>,
+    ) -> Result<ActionResult, EngineError> {
+        if duration_ms > 10_000 {
+            return Err(EngineError::InvalidInput(
+                "durationMs exceeds 10000".to_string(),
+            ));
+        }
+        let started = Instant::now();
+        let chord = key_chord(key)?;
+        let focused = state
+            .elements
+            .iter()
+            .find(|element| element.focused == Some(true))
+            .ok_or(EngineError::NoFocusedElement)?;
+        let target = validated_target(state, &focused.id)?;
+        if target.observed.focused != Some(true) {
+            return Err(EngineError::ElementChanged);
+        }
+        if target.observed.secure {
+            return Err(EngineError::SecureField);
+        }
+        let events = prepare_key_events(&chord)?;
+        consume()?;
+        let pid = target.app.pid;
+        let mut release = KeyRelease::new(pid, events.up);
+        for event in events.down {
+            event.post_to_pid(pid);
+        }
+        let deadline = Instant::now() + Duration::from_millis(duration_ms);
+        while Instant::now() < deadline {
+            dispatched_key_checkpoint(pid, &mut checkpoint)?;
+            std::thread::sleep(
+                Duration::from_millis(10).min(deadline.saturating_duration_since(Instant::now())),
+            );
+        }
+        dispatched_key_checkpoint(pid, &mut checkpoint)?;
+        release.release();
+        Ok(action_result(
+            target.app,
+            &focused.id,
+            "CGEventKeyPress",
+            started,
+        ))
+    }
+
+    struct KeyChord {
+        modifiers: Vec<(u16, CGEventFlags)>,
+        code: u16,
+    }
+
+    struct PreparedKeyEvents {
+        down: Vec<CGEvent>,
+        up: Vec<CGEvent>,
+    }
+
+    struct KeyRelease {
+        pid: i32,
+        events: Option<Vec<CGEvent>>,
+    }
+
+    impl KeyRelease {
+        fn new(pid: i32, events: Vec<CGEvent>) -> Self {
+            Self {
+                pid,
+                events: Some(events),
+            }
+        }
+
+        fn release(&mut self) {
+            if let Some(events) = self.events.take() {
+                for event in events {
+                    event.post_to_pid(self.pid);
+                }
+            }
+        }
+    }
+
+    impl Drop for KeyRelease {
+        fn drop(&mut self) {
+            self.release();
+        }
+    }
+
+    fn key_chord(key: &str) -> Result<KeyChord, EngineError> {
+        let normalized = key.trim().to_ascii_lowercase();
+        let parts = normalized.split('+').collect::<Vec<_>>();
+        if normalized.len() > 128
+            || parts.is_empty()
+            || parts.len() > 5
+            || parts.iter().any(|part| part.is_empty())
+        {
+            return Err(EngineError::UnsupportedKey(
+                key.chars().take(64).collect(),
+            ));
+        }
+        let code = key_code(parts[parts.len() - 1]).ok_or_else(|| {
+            EngineError::UnsupportedKey(parts[parts.len() - 1].chars().take(64).collect())
+        })?;
+        let mut modifiers = Vec::with_capacity(parts.len().saturating_sub(1));
+        let mut seen = HashSet::new();
+        for part in &parts[..parts.len() - 1] {
+            let modifier = modifier_key(part).ok_or_else(|| {
+                EngineError::UnsupportedKey(part.chars().take(64).collect())
+            })?;
+            if !seen.insert(modifier.1.bits()) {
+                return Err(EngineError::UnsupportedKey(
+                    "duplicate modifier".to_string(),
+                ));
+            }
+            modifiers.push(modifier);
+        }
+        Ok(KeyChord { modifiers, code })
+    }
+
+    fn modifier_key(key: &str) -> Option<(u16, CGEventFlags)> {
+        Some(match key {
+            "cmd" | "command" | "meta" | "super" => (55, CGEventFlags::CGEventFlagCommand),
+            "shift" => (56, CGEventFlags::CGEventFlagShift),
+            "alt" | "option" => (58, CGEventFlags::CGEventFlagAlternate),
+            "ctrl" | "control" => (59, CGEventFlags::CGEventFlagControl),
+            _ => return None,
+        })
+    }
+
+    fn key_code(key: &str) -> Option<u16> {
+        Some(match key {
+            "return" | "enter" => 36,
+            "tab" => 48,
+            "space" => 49,
+            "backspace" | "delete" => 51,
+            "escape" | "esc" => 53,
+            "home" => 115,
+            "pageup" => 116,
+            "forwarddelete" => 117,
+            "end" => 119,
+            "pagedown" => 121,
+            "left" => 123,
+            "right" => 124,
+            "down" => 125,
+            "up" => 126,
+            _ => return None,
+        })
+    }
+
+    fn prepare_key_events(chord: &KeyChord) -> Result<PreparedKeyEvents, EngineError> {
+        let source = CGEventSource::new(CGEventSourceStateID::Private)
+            .map_err(|()| EngineError::EventCreation)?;
+        let mut flags = CGEventFlags::empty();
+        let mut down = Vec::with_capacity(chord.modifiers.len() + 1);
+        for (code, flag) in &chord.modifiers {
+            flags.insert(*flag);
+            let event = CGEvent::new_keyboard_event(source.clone(), *code, true)
+                .map_err(|()| EngineError::EventCreation)?;
+            event.set_flags(flags);
+            event.set_type(CGEventType::FlagsChanged);
+            down.push(event);
+        }
+        let key_down = CGEvent::new_keyboard_event(source.clone(), chord.code, true)
+            .map_err(|()| EngineError::EventCreation)?;
+        key_down.set_flags(flags);
+        down.push(key_down);
+
+        let mut up = Vec::with_capacity(chord.modifiers.len() + 1);
+        let key_up = CGEvent::new_keyboard_event(source.clone(), chord.code, false)
+            .map_err(|()| EngineError::EventCreation)?;
+        key_up.set_flags(flags);
+        up.push(key_up);
+        for (code, flag) in chord.modifiers.iter().rev() {
+            flags.remove(*flag);
+            let event = CGEvent::new_keyboard_event(source.clone(), *code, false)
+                .map_err(|()| EngineError::EventCreation)?;
+            event.set_flags(flags);
+            event.set_type(CGEventType::FlagsChanged);
+            up.push(event);
+        }
+        Ok(PreparedKeyEvents { down, up })
+    }
+
+    fn dispatched_key_checkpoint(
+        pid: i32,
+        checkpoint: &mut impl FnMut() -> Result<(), EngineError>,
+    ) -> Result<(), EngineError> {
+        // SAFETY: kill(pid, 0) sends no signal and only checks whether the process still exists.
+        if unsafe { libc::kill(pid, 0) } != 0
+            && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+        {
+            return Err(EngineError::AppTerminatedDuringInput);
+        }
+        match checkpoint() {
+            Ok(()) => Ok(()),
+            Err(
+                EngineError::InterventionMonitorUnavailable
+                | EngineError::UserInteractionActive(_)
+                | EngineError::UserInterventionRequiresObservation,
+            ) => Err(EngineError::InputInterrupted),
+            Err(error) => Err(error),
+        }
+    }

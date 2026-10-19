@@ -4,6 +4,11 @@ import AppKit
 
 let statePath = CommandLine.arguments.dropFirst().first ?? ""
 var events: [[String: Any]] = []
+func record(_ kind: String, _ event: NSEvent) {
+    events.append(["kind": kind, "keyCode": Int(event.keyCode),
+                   "characters": event.characters ?? "", "active": NSApp.isActive,
+                   "flags": event.modifierFlags.rawValue])
+}
 
 final class KeyTarget: NSView {
     override var acceptsFirstResponder: Bool { true }
@@ -16,10 +21,6 @@ final class KeyTarget: NSView {
     override func draw(_ dirtyRect: NSRect) {
         NSColor.systemTeal.withAlphaComponent(0.25).setFill()
         bounds.fill()
-    }
-    private func record(_ kind: String, _ event: NSEvent) {
-        events.append(["kind": kind, "keyCode": Int(event.keyCode),
-                       "characters": event.characters ?? "", "active": NSApp.isActive])
     }
 }
 

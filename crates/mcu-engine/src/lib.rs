@@ -136,6 +136,7 @@ pub struct PressOptions {
 pub struct PressKeyOptions {
     pub observation_id: String,
     pub key: String,
+    pub duration_ms: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -354,6 +355,7 @@ mod intervention {
 #[cfg(target_os = "macos")]
 mod native {
     include!("native_base.inc.rs");
+    include!("native_keys.inc.rs");
     include!("native_actions.inc.rs");
     include!("native_capture.inc.rs");
     include!("native_policy.inc.rs");

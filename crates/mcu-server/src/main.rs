@@ -54,8 +54,10 @@ struct RustPressParams {
 struct RustPressKeyParams {
     /// One-use UUID returned by mcu_rust_observe or a successful Rust action.
     observation_id: String,
-    /// One non-modifier key from the initial background-safe allowlist.
+    /// One background-safe key, optionally prefixed by modifier names joined with `+`.
     key: String,
+    /// Optional hold duration from 0 through 10000 ms.
+    duration_ms: Option<u64>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]

@@ -21,24 +21,21 @@ SSD-backed Tart test VMs.
 
 ## Current resume point
 
-`RM-040B1` is `in_progress`: add modifier chords and bounded timed holds. Validate the full chord and
-construct every down/up event before consuming authority; post modifiers in order; release the base
-key and modifiers in reverse order on success or any later error; recheck intervention and target
-liveness during a hold; classify an interruption after dispatch as non-replayable. Extend the native
-key fixture to record flags and use OS-delivered input from `ExternalInput.swift` to interrupt a long
-hold. The artifact must show every held key released, a prompt error, no replay and recovery only
-through a fresh quiet observation.
+No task is partially implemented. `RM-040B1` is complete, the full 14-suite Rust matrix passed and
+the test VM is stopped. The next unblocked architectural task is `RM-015`: make the GPUI app the
+single owner of `LocalEngine` and serve typed `EngineRequest`/`EngineResponse` over a private Unix
+socket. The server must connect through that transport while tests can use the same handler
+in-memory; no second engine store may exist in a connected server.
 
-`RM-040B2` remains pending for transport cancellation and crash cleanup. The standalone probe has no
-cancellation token to propagate yet; that work must build on the typed app/server transport instead
-of adding a test-only caller control.
+`RM-040B2` remains pending on that transport for cancellation/disconnect/shutdown propagation.
 
 The preceding `RM-037` investigation found an architectural dependency: operator Pause/Stop and
 per-task app ownership are app-owned, cross-session state. They must follow the app-owned engine IPC
 task `RM-015`; the probe must not gain a caller-writable control backdoor.
 
-Latest complete evidence for `RM-040A`:
-`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T19-00-44-948Z/summary.json`.
+Latest complete evidence for `RM-040B1`:
+full matrix `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T19-14-59-150Z/summary.json`;
+post-split foundation/key `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T19-22-28-118Z/summary.json`.
 
 ## Tasks
 
@@ -73,7 +70,7 @@ Latest complete evidence for `RM-040A`:
 | RM-040 | pending | RM-040A, RM-040B, RM-040C, RM-040D | Complete background/foreground keyboard, chords, holds and typed-text routes. | Gate: all native-actions and Chromium keyboard cases pass. |
 | RM-040A | complete | RM-030, RM-036 | Implement one observed background non-modifier key press with secure-focus refusal, atomic intervention/authority check and successor read. | `rust-key`; final foundation/key artifact `2026-10-19T19-00-44-948Z`. |
 | RM-040B | pending | RM-040B1, RM-040B2 | Complete modifier chords and held-key cleanup across intervention, target exit, transport cancellation and process failure. | Gate: native fixture proves no stuck modifiers and uncertain actions are never replayed. |
-| RM-040B1 | in_progress | RM-040A | Add validated modifier chords and bounded holds with reverse-order release, intervention checkpoints and target-liveness checks. | Gate: normal and externally interrupted VM holds leave every key up and require fresh observation after interruption. |
+| RM-040B1 | complete | RM-040A | Add validated modifier chords and bounded holds with reverse-order release, intervention checkpoints and target-liveness checks. | Full matrix `2026-10-19T19-14-59-150Z`; final split layout `2026-10-19T19-22-28-118Z`. |
 | RM-040B2 | pending | RM-015, RM-040B1 | Propagate cancellation/deadline through typed transport and release held input on client cancellation, disconnect or engine shutdown. | Gate: cancellation/crash E2E artifacts show release and no replay. |
 | RM-040C | pending | RM-038, RM-040B | Add menu-equivalent and foreground session key routes under foreground policy and leases. | Gate: shortcut/menu/lease cases pass without stealing lasting focus. |
 | RM-040D | pending | RM-039, RM-040B | Add typed-text routing, substitutions policy, line semantics and readback without logging text. | Gate: native-actions and Chromium text cases pass with privacy scans. |
@@ -102,7 +99,7 @@ Latest complete evidence for `RM-040A`:
 
 ## Next task order
 
-The immediate path is `RM-040A` → `RM-040B`, while `RM-015` unlocks `RM-037A` and the shared
+The immediate path is `RM-015` → `RM-037A`, while the typed transport also unlocks `RM-040B2` and the shared
 operator/focus work. Foreground keyboard stays gated on `RM-038` through `RM-040C`; typed text stays
 gated on settled reads through `RM-040D`. Then continue `RM-041` → `RM-042`. After physical input is safe, advance native parity (`RM-024`, `RM-025`,
 `RM-043`–`RM-045`), then JavaScript/browser (`RM-050`–`RM-053`), production app/CLI

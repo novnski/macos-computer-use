@@ -103,16 +103,17 @@ impl MigrationServer {
         }
     }
 
-    /// Dispatch one background non-modifier key to the observation's still-focused safe control.
+    /// Dispatch one background key or modifier chord to the still-focused safe control.
     #[tool(
         name = "mcu_rust_press_key",
-        description = "Post one allowlisted non-modifier key down/up pair to the app from a fresh Rust observation. The observed focused control must still be focused and non-secure. No chords, holds or foreground delivery. Migration probe only."
+        description = "Post one validated key or modifier chord to the app from a fresh Rust observation, optionally held for up to 10000 ms. The observed focused control must still be focused and non-secure. Held input is released on intervention or target exit. Background delivery only. Migration probe only."
     )]
     fn rust_press_key(
         &self,
         Parameters(RustPressKeyParams {
             observation_id,
             key,
+            duration_ms,
         }): Parameters<RustPressKeyParams>,
     ) -> CallToolResult {
         let trace = TraceContext::root().with_benchmark_env();
@@ -124,6 +125,7 @@ impl MigrationServer {
             PressKeyOptions {
                 observation_id,
                 key,
+                duration_ms: duration_ms.unwrap_or(0),
             },
             trace.child(),
         ) {
@@ -411,7 +413,9 @@ fn error_outcome(error: &EngineError) -> Outcome {
         | EngineError::InterventionMonitorUnavailable
         | EngineError::UserInteractionActive(_)
         | EngineError::UserInterventionRequiresObservation => Outcome::Refused,
-        EngineError::AccessibilityActionOutcomeUnknown(_) => Outcome::Unknown,
+        EngineError::AccessibilityActionOutcomeUnknown(_)
+        | EngineError::InputInterrupted
+        | EngineError::AppTerminatedDuringInput => Outcome::Unknown,
         EngineError::EventCreation => Outcome::Error,
         _ => Outcome::Error,
     }

@@ -26,6 +26,7 @@ const fixtureBinary = resolve(
   fixtureDirectory,
   "Contents/MacOS/rust-key-fixture",
 );
+const injector = resolve(artifact, "external-input");
 const bundleId = "dev.novnski.macos-computer-use.fixture.rust-key";
 await mkdir(resolve(fixtureDirectory, "Contents/MacOS"), { recursive: true });
 await mkdir(privateDirectory, { recursive: true, mode: 0o700 });
@@ -44,6 +45,10 @@ execFileSync(
   ],
   { cwd: root, stdio: "inherit" },
 );
+execFileSync("xcrun", ["swiftc", "e2e/ExternalInput.swift", "-o", injector], {
+  cwd: root,
+  stdio: "inherit",
+});
 await writeFile(
   resolve(fixtureDirectory, "Contents/Info.plist"),
   `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${bundleId}</string><key>CFBundleName</key><string>Rust Key Fixture</string><key>CFBundleExecutable</key><string>rust-key-fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
@@ -51,10 +56,11 @@ await writeFile(
 signForTests(fixtureDirectory);
 
 type KeyEvent = {
-  kind: "key_down" | "key_up";
+  kind: "key_down" | "key_up" | "flags_changed";
   keyCode: number;
   characters: string;
   active: boolean;
+  flags: number;
 };
 type FixtureState = {
   pid: number;
@@ -119,8 +125,12 @@ let fixture: BackgroundApp | undefined;
 let initial!: Observation;
 let firstResult!: KeyResult;
 let secondResult!: KeyResult;
+let chordResult!: KeyResult;
+let chordReleaseResult!: KeyResult;
+let recoveryResult!: KeyResult;
 let unsupportedRefusal = "";
 let replayRefusal = "";
+let interruptionRefusal = "";
 let secureRefusal = "";
 let stderr = "";
 try {
@@ -164,11 +174,15 @@ try {
     assert.equal(response.isError, false, text ?? "observe returned no text");
     return JSON.parse(text ?? "") as Observation;
   };
-  const press = (observationId: string, key: string) =>
+  const press = (observationId: string, key: string, durationMs?: number) =>
     client.callTool(
       {
         name: "mcu_rust_press_key",
-        arguments: { observation_id: observationId, key },
+        arguments: {
+          observation_id: observationId,
+          key,
+          ...(durationMs === undefined ? {} : { duration_ms: durationMs }),
+        },
       },
       { timeout: 30_000 },
     );
@@ -245,6 +259,110 @@ try {
     ],
   );
 
+  const chord = await press(
+    secondResult.observationId ?? "",
+    "shift+down",
+    120,
+  );
+  const chordText =
+    chord.content.find((item) => item.type === "text")?.text ?? "";
+  assert.equal(chord.isError, false, chordText);
+  chordResult = JSON.parse(chordText) as KeyResult;
+  const chordState = await eventually(
+    (state) => state.events.length === 6,
+    "Shift+Down chord delivery",
+  );
+  assert.deepEqual(
+    chordState.events.slice(4).map((event) => [event.kind, event.keyCode]),
+    [
+      ["key_down", 125],
+      ["key_up", 125],
+    ],
+  );
+  assert.ok((chordState.events[4]?.flags ?? 0) & 0x0002_0000);
+  assert.ok((chordState.events[5]?.flags ?? 0) & 0x0002_0000);
+  const releaseProof = await press(chordResult.observationId ?? "", "escape");
+  const releaseProofText =
+    releaseProof.content.find((item) => item.type === "text")?.text ?? "";
+  assert.equal(releaseProof.isError, false, releaseProofText);
+  chordReleaseResult = JSON.parse(releaseProofText) as KeyResult;
+  const releaseProofState = await eventually(
+    (state) => state.events.length === 8,
+    "unmodified key after chord release",
+  );
+  assert.deepEqual(
+    releaseProofState.events
+      .slice(6)
+      .map((event) => [event.kind, event.keyCode, event.flags]),
+    [
+      ["key_down", 53, 0],
+      ["key_up", 53, 0],
+    ],
+  );
+
+  const heldStarted = Date.now();
+  const held = press(
+    chordReleaseResult.observationId ?? "",
+    "shift+space",
+    5_000,
+  );
+  await eventually(
+    (state) =>
+      state.events
+        .slice(8)
+        .some((event) => event.kind === "key_down" && event.keyCode === 49),
+    "held Space reached the fixture",
+  );
+  execFileSync(injector, [String(fixture.pid)]);
+  const interrupted = await held;
+  interruptionRefusal =
+    interrupted.content.find((item) => item.type === "text")?.text ?? "";
+  assert.equal(interrupted.isError, true, interruptionRefusal);
+  assert.match(interruptionRefusal, /user_interaction_active/);
+  assert.match(interruptionRefusal, /do not replay/);
+  assert.ok(
+    Date.now() - heldStarted < 3_000,
+    "interrupted hold returned promptly",
+  );
+  const releasedState = await eventually((state) => {
+    const own = state.events.slice(8).filter((event) => event.keyCode === 49);
+    return own.some((event) => event.kind === "key_up" && event.keyCode === 49);
+  }, "interrupted chord released Space");
+  assert.deepEqual(
+    releasedState.events
+      .slice(8)
+      .filter((event) => event.keyCode === 49)
+      .map((event) => [event.kind, event.keyCode]),
+    [
+      ["key_down", 49],
+      ["key_up", 49],
+    ],
+  );
+  const interruptedReplay = await press(
+    chordReleaseResult.observationId ?? "",
+    "escape",
+  );
+  const interruptedReplayText =
+    interruptedReplay.content.find((item) => item.type === "text")?.text ?? "";
+  assert.equal(interruptedReplay.isError, true, interruptedReplayText);
+  assert.match(interruptedReplayText, /stale_observation/);
+
+  await Bun.sleep(900);
+  const recoveryObservation = await observe();
+  assert.equal(recoveryObservation.intervention.requiresRequery, false);
+  const recovered = await press(recoveryObservation.observationId, "escape");
+  const recoveryText =
+    recovered.content.find((item) => item.type === "text")?.text ?? "";
+  assert.equal(recovered.isError, false, recoveryText);
+  recoveryResult = JSON.parse(recoveryText) as KeyResult;
+  const eventsBeforeSecure = (
+    await eventually(
+      (state) =>
+        state.events.at(-1)?.keyCode === 53 && state.events.at(-1)?.flags === 0,
+      "post-intervention recovery key",
+    )
+  ).events.length;
+
   await command("focus secure", "secure");
   const secureObservation = await observe();
   assert.ok(
@@ -262,7 +380,7 @@ try {
   assert.equal(secure.isError, true, secureRefusal);
   assert.match(secureRefusal, /secure_field/);
   const finalState = await readState();
-  assert.equal(finalState.events.length, 4);
+  assert.equal(finalState.events.length, eventsBeforeSecure);
   assert.equal(finalState.secureUnchanged, true);
   assert.equal(finalState.active, false);
   assertUserFocusKept(userFront, "Rust background keys");
@@ -286,12 +404,19 @@ const keySpans = trace.filter(
     event.event === "span_end" &&
     (event.fields as Record<string, unknown>)?.operation === "engine.press_key",
 );
-assert.equal(keySpans.length, 5);
+assert.equal(keySpans.length, 10);
 assert.equal(
   keySpans.filter(
     (event) => (event.fields as Record<string, unknown>)?.outcome === "success",
   ).length,
-  2,
+  5,
+);
+assert.equal(
+  keySpans.filter(
+    (event) => (event.fields as Record<string, unknown>)?.outcome === "unknown",
+  ).length,
+  1,
+  "the dispatched interrupted hold is explicitly non-replayable",
 );
 assert.equal(stderr, "", `Rust server stderr was not quiet: ${stderr}`);
 await writeFile(
@@ -304,6 +429,10 @@ await writeFile(
       firstResult,
       replayRefusal,
       secondResult,
+      chordResult,
+      chordReleaseResult,
+      interruptionRefusal,
+      recoveryResult,
       secureRefusal,
       fixture: await readState(),
       keySpans,

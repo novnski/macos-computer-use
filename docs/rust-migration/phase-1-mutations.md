@@ -241,3 +241,30 @@ Rust server can replace the production mutation catalog.
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T18-57-29-926Z/summary.json`. After updating
   that schema assertion, `rust-foundation` and `rust-key` both passed on the same product binary:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T19-00-44-948Z/summary.json`.
+
+## Modifier-chord and held-key checkpoint:
+
+- the same tool now parses up to four unique Command/Shift/Option/Control modifiers plus one
+  allowlisted base key and accepts a bounded `durationMs` of at most 10 seconds. Invalid chords,
+  duplicate modifiers, event-construction failures, changed focus and secure focus all refuse
+  before authority is consumed;
+- every down and release CGEvent is constructed before the atomic intervention/authority check.
+  Modifiers go down in request order; the base key and modifiers are released in reverse order by
+  an RAII guard on success or any subsequent error. A hold checks target liveness and intervention
+  every 10 ms;
+- outside input after dispatch returns `user_interaction_active` with explicit no-replay wording,
+  retires the observation and records telemetry outcome `unknown`. The release guard runs before
+  the error crosses the engine boundary. Transport cancellation and process-crash propagation stay
+  tracked separately because the current standalone probe has no cancellation token;
+- SSD VM `rust-key`: PASS in 9 s. Shift+Down arrived with the Shift flag, the following
+  successor-authorized Escape arrived with flags zero, and a five-second Shift+Space hold was
+  interrupted by OS-delivered Control input from a separate process. Rust returned in under three
+  seconds, Space-up reached the fixture, replay was stale, and a fresh quiet observation delivered
+  an unmodified recovery key with flags zero. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T19-13-42-112Z/summary.json`;
+- the exact binary passed all 14 Rust VM suites, including intervention, privacy and every earlier
+  mutation path. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T19-14-59-150Z/summary.json`. After a
+  mechanical source split to keep every authored file below 20 KB, the rebuilt final layout passed
+  `rust-foundation` and `rust-key` again:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T19-22-28-118Z/summary.json`.

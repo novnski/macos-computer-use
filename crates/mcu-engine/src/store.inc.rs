@@ -187,6 +187,14 @@ pub enum EngineError {
     #[error("event_creation_failed: could not construct the keyboard event; nothing was sent")]
     EventCreation,
     #[error(
+        "user_interaction_active: external input interrupted a dispatched key action; held input was released; observe again before deciding what to do and do not replay"
+    )]
+    InputInterrupted,
+    #[error(
+        "app_terminated: the target app quit during dispatched key input; held input was released where possible; observe a restarted app before deciding what to do and do not replay"
+    )]
+    AppTerminatedDuringInput,
+    #[error(
         "accessibility_action_outcome_unknown: the observed action was dispatched but macOS returned {0}; do not replay it, observe again"
     )]
     AccessibilityActionOutcomeUnknown(String),
@@ -234,6 +242,8 @@ impl EngineError {
             Self::NoFocusedElement => "no_focused_element",
             Self::UnsupportedKey(_) => "unsupported_key",
             Self::EventCreation => "event_creation_failed",
+            Self::InputInterrupted => "user_interaction_active",
+            Self::AppTerminatedDuringInput => "app_terminated",
             Self::AccessibilityActionOutcomeUnknown(_) => "accessibility_action_outcome_unknown",
             Self::InterventionMonitorUnavailable => "intervention_monitor_unavailable",
             Self::UserInteractionActive(_) => "user_interaction_active",
