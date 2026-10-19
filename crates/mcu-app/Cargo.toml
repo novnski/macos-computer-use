@@ -1,0 +1,13 @@
+[package]
+name = "mcu-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+gpui.workspace = true
+mcu-engine = { path = "../mcu-engine" }
+mcu-protocol = { path = "../mcu-protocol" }
+mcu-telemetry = { path = "../mcu-telemetry" }
+serde_json.workspace = true

@@ -1,0 +1,159 @@
+// Rust GPUI shell + passive native-engine E2E. Runs only inside the test VM and leaves a JSON
+// receipt, structured trace and actual desktop screenshot.
+import assert from "node:assert/strict";
+import { execFile, spawn } from "node:child_process";
+import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { promisify } from "node:util";
+
+const run = promisify(execFile);
+const root = resolve(import.meta.dir, "..");
+const artifact = resolve(root, `artifacts/rust-app-${Date.now()}`);
+const privateDirectory = resolve(artifact, "private");
+const traceFile = resolve(privateDirectory, "trace.jsonl");
+const readyFile = resolve(privateDirectory, "ready");
+const screenshot = resolve(artifact, "gpui-preview.png");
+const binary =
+  process.env.MACOS_COMPUTER_USE_RUST_APP ?? resolve(root, "dist/mcu-app");
+
+await mkdir(privateDirectory, { recursive: true, mode: 0o700 });
+await chmod(privateDirectory, 0o700);
+const baseEnv = {
+  ...process.env,
+  MACOS_COMPUTER_USE_TRACE_FILE: traceFile,
+  MACOS_COMPUTER_USE_LOG_STDERR: "0",
+  MACOS_COMPUTER_USE_RUN_ID: "rust-app-e2e",
+  MACOS_COMPUTER_USE_SUITE: "rust-app",
+  MACOS_COMPUTER_USE_TASK_ID: "gpui-native-read",
+  MACOS_COMPUTER_USE_EPISODE_ID: "single",
+} as Record<string, string>;
+
+const probe = await run(binary, ["--probe-json"], {
+  cwd: root,
+  env: baseEnv,
+  timeout: 10_000,
+  maxBuffer: 4 * 1024 * 1024,
+});
+const snapshot = JSON.parse(probe.stdout) as {
+  runtime: string;
+  phase: string;
+  platform: {
+    os: string;
+    architecture: string;
+    osVersion: string;
+    gpuiShell: boolean;
+  };
+  permissions: {
+    accessibility: boolean;
+    screenRecording: boolean;
+    passive: boolean;
+  };
+  applications: {
+    frontmost?: { name: string; pid: number };
+    running: { name: string; pid: number }[];
+  };
+};
+assert.equal(snapshot.runtime, "rust");
+assert.equal(snapshot.phase, "native_read_path");
+assert.equal(snapshot.platform.os, "macos");
+assert.equal(snapshot.platform.architecture, "arm64");
+assert.equal(snapshot.platform.gpuiShell, true);
+assert.match(snapshot.platform.osVersion, /macOS/i);
+assert.equal(snapshot.permissions.passive, true);
+assert.equal(typeof snapshot.permissions.accessibility, "boolean");
+assert.equal(typeof snapshot.permissions.screenRecording, "boolean");
+assert.ok(
+  snapshot.applications.running.length > 0,
+  "native app discovery returns running apps",
+);
+
+let appStderr = "";
+const app = spawn(binary, [], {
+  cwd: root,
+  env: {
+    ...baseEnv,
+    MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
+    MACOS_COMPUTER_USE_READY_FILE: readyFile,
+    MACOS_COMPUTER_USE_EXIT_AFTER_MS: "4000",
+  },
+  stdio: ["ignore", "pipe", "pipe"],
+});
+app.stderr.setEncoding("utf8");
+app.stderr.on("data", (chunk: string) => {
+  appStderr += chunk;
+});
+
+const readyDeadline = Date.now() + 10_000;
+while (Date.now() < readyDeadline) {
+  if (await stat(readyFile).catch(() => undefined)) break;
+  await new Promise((resolveWait) => setTimeout(resolveWait, 50));
+}
+assert.ok(
+  await stat(readyFile).catch(() => undefined),
+  "GPUI preview reports ready",
+);
+await run("screencapture", ["-x", screenshot], { timeout: 10_000 });
+const pixels = await readFile(screenshot);
+assert.equal(pixels.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+assert.ok(
+  pixels.length > 10_000,
+  `desktop capture is non-empty (${pixels.length} bytes)`,
+);
+const imageText = resolve(artifact, "image-text");
+await run("xcrun", ["swiftc", "e2e/ImageText.swift", "-O", "-o", imageText], {
+  cwd: root,
+  timeout: 60_000,
+});
+const recognized = JSON.parse(
+  (await run(imageText, [screenshot], { timeout: 30_000 })).stdout,
+) as string[];
+assert.ok(
+  recognized.some((line) => /Rust preview/i.test(line)),
+  `GPUI title is visible in real pixels: ${JSON.stringify(recognized)}`,
+);
+assert.ok(
+  recognized.some((line) => /Accessibility/i.test(line)),
+  `GPUI permission content is visible in real pixels: ${JSON.stringify(recognized)}`,
+);
+
+const exit = await Promise.race([
+  new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
+    (resolveExit) => {
+      app.once("exit", (code, signal) => resolveExit({ code, signal }));
+    },
+  ),
+  new Promise<never>((_, reject) =>
+    setTimeout(
+      () =>
+        reject(new Error("GPUI preview did not exit after its fixture timer")),
+      10_000,
+    ),
+  ),
+]);
+assert.deepEqual(exit, { code: 0, signal: null }, appStderr);
+
+const trace = (await readFile(traceFile, "utf8"))
+  .trim()
+  .split("\n")
+  .map((line) => JSON.parse(line) as Record<string, unknown>);
+assert.ok(trace.some((event) => event.event === "span_end"));
+assert.ok(trace.some((event) => event.event === "gpui_start"));
+assert.ok(trace.some((event) => event.event === "gpui_stop"));
+
+await writeFile(
+  resolve(artifact, "result.json"),
+  `${JSON.stringify(
+    {
+      outcome: "passed",
+      binary,
+      snapshot,
+      traceEvents: trace.length,
+      screenshot,
+      screenshotBytes: pixels.length,
+      recognized,
+    },
+    null,
+    2,
+  )}\n`,
+);
+console.log(`rust app passed: ${artifact}`);

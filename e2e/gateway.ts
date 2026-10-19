@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -25,6 +25,14 @@ const env = {
   MACOS_COMPUTER_USE_GATEWAY_DIR: gatewayDir,
   MACOS_COMPUTER_USE_SOCKET_PATH: socketPath(),
 } as Record<string, string>;
+const rustGateway = process.argv.includes("--rust");
+// The migration gateway must run the legacy server and its persistent Node REPL on the same
+// self-contained Node selected and staged by vm-e2e.ts.
+if (rustGateway) env.MACOS_COMPUTER_USE_NODE_PATH = "node";
+const gatewayCommand = rustGateway ? resolve(root, "dist/mcu-gateway") : "node";
+const gatewayArgs = rustGateway ? [] : [resolve(root, "dist/gateway.js")];
+const stopGateway = () =>
+  execFileSync(gatewayCommand, [...gatewayArgs, "--stop"], { env });
 const records: unknown[] = [];
 let outcome = "failed";
 type Note = { at: number; progress: number; total?: number; message?: string };
@@ -36,8 +44,8 @@ const call = async (
   const client = new Client({ name: "gateway-e2e", version: "1" });
   const started = Date.now();
   const transport = new StdioClientTransport({
-    command: "node",
-    args: [resolve(root, "dist/gateway.js")],
+    command: gatewayCommand,
+    args: gatewayArgs,
     env,
     stderr: "pipe",
   });
@@ -130,8 +138,8 @@ try {
   const cancelled = new Client({ name: "gateway-cancel-e2e", version: "1" });
   await cancelled.connect(
     new StdioClientTransport({
-      command: "node",
-      args: [resolve(root, "dist/gateway.js")],
+      command: gatewayCommand,
+      args: gatewayArgs,
       env,
       stderr: "pipe",
     }),
@@ -263,7 +271,7 @@ try {
   for (const extra of [...extras, crashed])
     await call("session_close", { session_id: extra.session_id });
   // Reconnect after daemon restart must reject the old ID, not create an empty runtime.
-  execFileSync("node", [resolve(root, "dist/gateway.js"), "--stop"], { env });
+  stopGateway();
   for (let i = 0; i < 60; i++) {
     try {
       process.kill(b.daemonPid, 0);
@@ -277,7 +285,7 @@ try {
   const lost = await js(b.session_id, 'nodeRepl.write("must not execute")');
   assert.equal(lost.result.isError, true);
   assert.match(lost.text, /session_not_found/);
-  execFileSync("node", [resolve(root, "dist/gateway.js"), "--stop"], { env });
+  stopGateway();
   await new Promise((done) => setTimeout(done, 250));
   env.MACOS_COMPUTER_USE_GATEWAY_IDLE_MS = "1000";
   const expiring = await openSession();
@@ -303,8 +311,15 @@ try {
   outcome = "passed";
 } finally {
   try {
-    execFileSync("node", [resolve(root, "dist/gateway.js"), "--stop"], { env });
+    stopGateway();
   } catch {}
+  const daemonLog = await readFile(
+    resolve(gatewayDir, "daemon.log"),
+    "utf8",
+  ).catch(() => "");
+  if (daemonLog) records.push({ daemonLog: daemonLog.slice(-16_000) });
+  if (outcome !== "passed" && daemonLog)
+    console.error(`gateway daemon log:\n${daemonLog.slice(-8_000)}`);
   // The sessions' daemon worker (without --native); the socket helper ends it if it stays.
   await queryWorker(
     "shutdown_if_idle",
@@ -312,7 +327,16 @@ try {
   ).catch(() => {});
   await writeFile(
     resolve(directory, "result.json"),
-    JSON.stringify({ outcome, gatewayDir, records }, null, 2),
+    JSON.stringify(
+      {
+        outcome,
+        runtime: rustGateway ? "rust" : "typescript",
+        gatewayDir,
+        records,
+      },
+      null,
+      2,
+    ),
   );
   console.log(JSON.stringify({ outcome, records: records.length, directory }));
 }

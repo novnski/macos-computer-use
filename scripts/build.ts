@@ -286,6 +286,29 @@ const result = await Bun.build({
 });
 if (!result.success) throw new Error(result.logs.join("\n"));
 await chmod(resolve(root, "dist/cli.js"), 0o755);
+
+// Rust migration candidates. They are built and exercised by VM E2E before either replaces the
+// production entrypoint. `--locked` makes the migration dependency graph as reproducible as Bun's
+// frozen lockfile; release mode is the only meaningful runtime-performance build.
+await run([
+  "cargo",
+  "build",
+  "--release",
+  "--locked",
+  "-p",
+  "mcu-server",
+  "-p",
+  "mcu-gateway",
+  "-p",
+  "mcu-app",
+]);
+for (const binary of ["mcu-server", "mcu-gateway", "mcu-app"]) {
+  await copyFile(
+    resolve(root, "target/release", binary),
+    resolve(root, "dist", binary),
+  );
+  await chmod(resolve(root, "dist", binary), 0o755);
+}
 const extension = await Bun.build({
   entrypoints: [
     resolve(root, "extension/background.ts"),

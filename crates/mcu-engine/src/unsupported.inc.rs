@@ -1,0 +1,72 @@
+#[cfg(not(target_os = "macos"))]
+mod native {
+    use std::time::Duration;
+
+    use super::{
+        ActionResult, ApplicationSnapshot, CaptureOptions, EngineError, EngineSnapshot,
+        InsertTextOptions, Observation, ObserveOptions, ObservedAction, Permissions, ScreenCapture,
+        SelectTextOptions, StoredObservation,
+    };
+
+    pub fn snapshot() -> Result<EngineSnapshot, EngineError> {
+        Err(EngineError::UnsupportedPlatform)
+    }
+
+    pub fn permissions() -> Permissions {
+        Permissions {
+            accessibility: false,
+            screen_recording: false,
+            passive: true,
+        }
+    }
+
+    pub fn applications() -> Result<ApplicationSnapshot, EngineError> {
+        Err(EngineError::UnsupportedPlatform)
+    }
+
+    pub fn observe(
+        _options: &ObserveOptions,
+        _observation_id: String,
+        _ttl: Duration,
+    ) -> Result<Observation, EngineError> {
+        Err(EngineError::UnsupportedPlatform)
+    }
+
+    pub fn capture(_options: &CaptureOptions) -> Result<ScreenCapture, EngineError> {
+        Err(EngineError::UnsupportedPlatform)
+    }
+
+    pub fn perform_action(
+        _state: &StoredObservation,
+        _element_id: &str,
+        _action: ObservedAction,
+        _consume: impl FnOnce() -> bool,
+    ) -> Result<ActionResult, EngineError> {
+        Err(EngineError::UnsupportedPlatform)
+    }
+
+    pub fn set_value(
+        _state: &StoredObservation,
+        _element_id: &str,
+        _text: &str,
+        _consume: impl FnOnce() -> bool,
+    ) -> Result<ActionResult, EngineError> {
+        Err(EngineError::UnsupportedPlatform)
+    }
+
+    pub fn select_text(
+        _state: &StoredObservation,
+        _options: &SelectTextOptions,
+        _consume: impl FnOnce() -> bool,
+    ) -> Result<ActionResult, EngineError> {
+        Err(EngineError::UnsupportedPlatform)
+    }
+
+    pub fn insert_text(
+        _state: &StoredObservation,
+        _options: &InsertTextOptions,
+        _consume: impl FnOnce() -> bool,
+    ) -> Result<ActionResult, EngineError> {
+        Err(EngineError::UnsupportedPlatform)
+    }
+}

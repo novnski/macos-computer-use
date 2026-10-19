@@ -1,0 +1,358 @@
+pub trait EngineService: Send + Sync {
+    fn handle(
+        &self,
+        request: EngineRequest,
+        trace: TraceContext,
+    ) -> Result<EngineResponse, EngineError>;
+}
+
+#[derive(Clone)]
+pub struct LocalEngine {
+    telemetry: Telemetry,
+    observations: Arc<Mutex<ObservationStore>>,
+}
+
+impl LocalEngine {
+    pub fn new(telemetry: Telemetry) -> Self {
+        Self::with_observation_ttl(telemetry, DEFAULT_OBSERVATION_TTL)
+    }
+
+    pub fn with_observation_ttl(telemetry: Telemetry, ttl: Duration) -> Self {
+        Self {
+            telemetry,
+            observations: Arc::new(Mutex::new(ObservationStore::new(ttl))),
+        }
+    }
+
+    pub fn snapshot(&self, trace: TraceContext) -> Result<EngineSnapshot, EngineError> {
+        match self.handle(EngineRequest::Snapshot, trace)? {
+            EngineResponse::Snapshot(snapshot) => Ok(snapshot),
+            _ => unreachable!("snapshot request returned the wrong response"),
+        }
+    }
+
+    pub fn observe(
+        &self,
+        options: ObserveOptions,
+        trace: TraceContext,
+    ) -> Result<Observation, EngineError> {
+        match self.handle(EngineRequest::Observe(options), trace)? {
+            EngineResponse::Observe(observation) => Ok(observation),
+            _ => unreachable!("observe request returned the wrong response"),
+        }
+    }
+
+    pub fn capture(
+        &self,
+        options: CaptureOptions,
+        trace: TraceContext,
+    ) -> Result<ScreenCapture, EngineError> {
+        match self.handle(EngineRequest::Capture(options), trace)? {
+            EngineResponse::Capture(capture) => Ok(capture),
+            _ => unreachable!("capture request returned the wrong response"),
+        }
+    }
+
+    pub fn press(
+        &self,
+        options: PressOptions,
+        trace: TraceContext,
+    ) -> Result<ActionResult, EngineError> {
+        match self.handle(EngineRequest::Press(options), trace)? {
+            EngineResponse::Press(result) => Ok(result),
+            _ => unreachable!("press request returned the wrong response"),
+        }
+    }
+
+    pub fn ax_action(
+        &self,
+        options: AxActionOptions,
+        trace: TraceContext,
+    ) -> Result<ActionResult, EngineError> {
+        match self.handle(EngineRequest::AxAction(options), trace)? {
+            EngineResponse::AxAction(result) => Ok(result),
+            _ => unreachable!("AX action request returned the wrong response"),
+        }
+    }
+
+    pub fn set_value(
+        &self,
+        options: SetValueOptions,
+        trace: TraceContext,
+    ) -> Result<ActionResult, EngineError> {
+        match self.handle(EngineRequest::SetValue(options), trace)? {
+            EngineResponse::SetValue(result) => Ok(result),
+            _ => unreachable!("set-value request returned the wrong response"),
+        }
+    }
+
+    pub fn select_text(
+        &self,
+        options: SelectTextOptions,
+        trace: TraceContext,
+    ) -> Result<ActionResult, EngineError> {
+        match self.handle(EngineRequest::SelectText(options), trace)? {
+            EngineResponse::SelectText(result) => Ok(result),
+            _ => unreachable!("select-text request returned the wrong response"),
+        }
+    }
+
+    pub fn insert_text(
+        &self,
+        options: InsertTextOptions,
+        trace: TraceContext,
+    ) -> Result<ActionResult, EngineError> {
+        match self.handle(EngineRequest::InsertText(options), trace)? {
+            EngineResponse::InsertText(result) => Ok(result),
+            _ => unreachable!("insert-text request returned the wrong response"),
+        }
+    }
+
+    fn observation_store(&self) -> MutexGuard<'_, ObservationStore> {
+        self.observations
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn observed_action(
+        &self,
+        observation_id: &str,
+        element_id: &str,
+        action: ObservedAction,
+    ) -> Result<ActionResult, EngineError> {
+        // Clone the bounded metadata and drop the lookup guard before validation. The consume
+        // closure takes its own short guard immediately before native dispatch.
+        let stored = {
+            let mut observations = self.observation_store();
+            observations.get(observation_id)
+        }?;
+        let result = native::perform_action(&stored, element_id, action, || {
+            let mut observations = self.observation_store();
+            observations.consume(observation_id)
+        })?;
+        Ok(self.action_successor(&stored, result))
+    }
+
+    fn observed_set_value(
+        &self,
+        observation_id: &str,
+        element_id: &str,
+        text: &str,
+    ) -> Result<ActionResult, EngineError> {
+        let stored = {
+            let mut observations = self.observation_store();
+            observations.get(observation_id)
+        }?;
+        let result = native::set_value(&stored, element_id, text, || {
+            let mut observations = self.observation_store();
+            observations.consume(observation_id)
+        })?;
+        Ok(self.action_successor(&stored, result))
+    }
+
+    fn observed_select_text(
+        &self,
+        options: &SelectTextOptions,
+    ) -> Result<ActionResult, EngineError> {
+        let stored = {
+            let mut observations = self.observation_store();
+            observations.get(&options.observation_id)
+        }?;
+        let result = native::select_text(&stored, options, || {
+            let mut observations = self.observation_store();
+            observations.consume(&options.observation_id)
+        })?;
+        Ok(self.action_successor(&stored, result))
+    }
+
+    fn observed_insert_text(
+        &self,
+        options: &InsertTextOptions,
+    ) -> Result<ActionResult, EngineError> {
+        let stored = {
+            let mut observations = self.observation_store();
+            observations.get(&options.observation_id)
+        }?;
+        let result = native::insert_text(&stored, options, || {
+            let mut observations = self.observation_store();
+            observations.consume(&options.observation_id)
+        })?;
+        Ok(self.action_successor(&stored, result))
+    }
+
+    fn action_successor(
+        &self,
+        stored: &StoredObservation,
+        mut result: ActionResult,
+    ) -> ActionResult {
+        let next_options = ObserveOptions::bounded(
+            AppTarget::Pid {
+                pid: stored.app.pid,
+            },
+            stored.options.limit,
+            stored.options.max_depth,
+        );
+        let next_observation_id = Uuid::new_v4().to_string();
+        let ttl = { self.observation_store().ttl };
+        match native::observe(&next_options, next_observation_id, ttl) {
+            Ok(observation) => {
+                result.effect = Some(classify_effect(&stored.elements, &observation.elements));
+                result.requires_observation = false;
+                result.observation_id = Some(observation.observation_id.clone());
+                result.expires_in_ms = Some(observation.expires_in_ms);
+                result.elements = Some(observation.elements.clone());
+                result.truncated = Some(observation.truncated);
+                self.observation_store().insert(
+                    observation.observation_id.clone(),
+                    &observation,
+                    next_options,
+                );
+            }
+            Err(error) => {
+                // The action already returned success. A failed paired read cannot turn it into a
+                // replayable error or claim that its effect is known.
+                result.post_read_error = Some(error.code().to_string());
+            }
+        }
+        result
+    }
+}
+
+impl EngineService for LocalEngine {
+    fn handle(
+        &self,
+        request: EngineRequest,
+        trace: TraceContext,
+    ) -> Result<EngineResponse, EngineError> {
+        let operation = match request {
+            EngineRequest::Snapshot => "engine.snapshot",
+            EngineRequest::Permissions => "engine.permissions",
+            EngineRequest::Applications => "engine.applications",
+            EngineRequest::Observe(_) => "engine.observe",
+            EngineRequest::Capture(_) => "engine.capture",
+            EngineRequest::Press(_) => "engine.press",
+            EngineRequest::AxAction(_) => "engine.ax_action",
+            EngineRequest::SetValue(_) => "engine.set_value",
+            EngineRequest::SelectText(_) => "engine.select_text",
+            EngineRequest::InsertText(_) => "engine.insert_text",
+        };
+        let mut span = self
+            .telemetry
+            .span(SafeLabel::from_static(operation), trace);
+        let result = match request {
+            EngineRequest::Snapshot => native::snapshot().map(EngineResponse::Snapshot),
+            EngineRequest::Permissions => Ok(EngineResponse::Permissions(native::permissions())),
+            EngineRequest::Applications => native::applications().map(EngineResponse::Applications),
+            EngineRequest::Observe(options) => {
+                let observation_id = Uuid::new_v4().to_string();
+                // End the guard before the native read and registration. Keeping a temporary
+                // guard in the call expression would deadlock when `inspect` locks the store.
+                let ttl = { self.observation_store().ttl };
+                native::observe(&options, observation_id, ttl)
+                    .inspect(|observation| {
+                        self.observation_store().insert(
+                            observation.observation_id.clone(),
+                            observation,
+                            options.clone(),
+                        );
+                    })
+                    .map(EngineResponse::Observe)
+            }
+            EngineRequest::Capture(options) => {
+                native::capture(&options).map(EngineResponse::Capture)
+            }
+            EngineRequest::Press(options) => self
+                .observed_action(
+                    &options.observation_id,
+                    &options.element_id,
+                    ObservedAction::Press,
+                )
+                .map(EngineResponse::Press),
+            EngineRequest::AxAction(options) => self
+                .observed_action(&options.observation_id, &options.element_id, options.action)
+                .map(EngineResponse::AxAction),
+            EngineRequest::SetValue(options) => self
+                .observed_set_value(&options.observation_id, &options.element_id, &options.text)
+                .map(EngineResponse::SetValue),
+            EngineRequest::SelectText(options) => self
+                .observed_select_text(&options)
+                .map(EngineResponse::SelectText),
+            EngineRequest::InsertText(options) => self
+                .observed_insert_text(&options)
+                .map(EngineResponse::InsertText),
+        };
+        match &result {
+            Ok(EngineResponse::Snapshot(snapshot)) => {
+                span.count("applications", snapshot.applications.running.len() as u64);
+                span.finish(Outcome::Success, None);
+            }
+            Ok(EngineResponse::Applications(applications)) => {
+                span.count("applications", applications.running.len() as u64);
+                span.finish(Outcome::Success, None);
+            }
+            Ok(EngineResponse::Permissions(_)) => span.finish(Outcome::Success, None),
+            Ok(EngineResponse::Observe(observation)) => {
+                span.count("elements", observation.elements.len() as u64);
+                span.finish(Outcome::Success, None);
+            }
+            Ok(EngineResponse::Capture(capture)) => {
+                span.count("pngBytes", capture.png.len() as u64);
+                span.count(
+                    "pixels",
+                    u64::from(capture.pixel_width) * u64::from(capture.pixel_height),
+                );
+                span.finish(Outcome::Success, None);
+            }
+            Ok(
+                EngineResponse::Press(result)
+                | EngineResponse::AxAction(result)
+                | EngineResponse::SetValue(result)
+                | EngineResponse::SelectText(result)
+                | EngineResponse::InsertText(result),
+            ) => {
+                span.count(
+                    "successorElements",
+                    result
+                        .elements
+                        .as_ref()
+                        .map_or(0, |elements| elements.len()) as u64,
+                );
+                span.finish(Outcome::Success, None);
+            }
+            Err(EngineError::ProtectedTarget(_) | EngineError::WorkerTarget) => span.finish(
+                Outcome::Refused,
+                Some(SafeLabel::from_static("protected_target_refused")),
+            ),
+            Err(EngineError::UserBlocked) => span.finish(
+                Outcome::Refused,
+                Some(SafeLabel::from_static("user_blocked_refused")),
+            ),
+            Err(
+                EngineError::StaleObservation
+                | EngineError::ElementNotObserved
+                | EngineError::ElementChanged
+                | EngineError::ElementIdentityUnavailable
+                | EngineError::ElementDisabled
+                | EngineError::ActionUnsupported(_)
+                | EngineError::ActionPreparation(_)
+                | EngineError::InvalidInput(_)
+                | EngineError::SecureField
+                | EngineError::ValueTargetUnsupported
+                | EngineError::TextNotFound
+                | EngineError::AmbiguousText,
+            ) => span.finish(
+                Outcome::Refused,
+                Some(SafeLabel::from_static("native_action_refused")),
+            ),
+            Err(EngineError::AccessibilityActionOutcomeUnknown(_)) => span.finish(
+                Outcome::Unknown,
+                Some(SafeLabel::from_static("native_action_outcome_unknown")),
+            ),
+            Err(_) => span.finish(
+                Outcome::Error,
+                Some(SafeLabel::from_static("native_engine_failed")),
+            ),
+        }
+        result
+    }
+}

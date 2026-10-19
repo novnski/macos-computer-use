@@ -1,0 +1,185 @@
+# Rust migration: one runtime, observable by default
+
+This document is the contract for replacing the shipped TypeScript and Swift runtime with Rust.
+It is deliberately written before the implementation. The benchmark harness stays unchanged until
+the product runtime reaches parity, so every comparison uses the same tasks, model prompts and
+graders.
+
+## Why this is a rewrite, not a translation
+
+The current product has three runtime boundaries:
+
+1. a TypeScript MCP server, persistent JavaScript evaluator and browser controller;
+2. a TypeScript gateway that owns one server process per Executor session; and
+3. a Swift menu-bar app and automation worker reached through newline-delimited JSON on a Unix
+   socket.
+
+On `main` at `319561f`, those boundaries contain about 24,200 lines of TypeScript and 25,700 lines
+of Swift. A clean native build on the development machine takes 126 seconds because `swiftc -O`
+compiles the complete worker in one invocation. Failures are split between stderr, optional result
+timings and benchmark artifacts, without one correlation ID that follows an episode through the
+gateway, server and worker.
+
+The rewrite must remove process and language boundaries where they do not protect permissions or
+fault isolation. It must not merely reproduce the same layout in Rust.
+
+## Target architecture
+
+The distributable product is a Cargo workspace and ships no Node, Bun or Swift runtime. Its desktop
+shape follows the useful boundary in LUNA without depending on LUNA at build time or runtime:
+
+- `mcu-app`: the signed GPUI menu-bar application, settings/setup UI and lifecycle owner;
+- `mcu-engine`: macOS Accessibility, input, capture, OCR, consent and workflow execution;
+- `mcu-server`: the direct stdio MCP server, built on the official Rust MCP SDK;
+- `mcu-gateway`: the short-lived stdio proxy and persistent per-session broker;
+- `mcu-js`: the persistent JavaScript environment and `cua` bindings;
+- `mcu-browser`: Chromium native messaging, CDP and Playwright-compatible operations;
+- `mcu-cli`: doctor, installers and direct worker commands;
+- `mcu-protocol`: bounded IPC types, errors, cancellation and deadlines shared by every process;
+- `mcu-telemetry`: local-only structured traces, metrics and diagnostic summaries.
+
+`mcu-app` embeds `mcu-engine` in the normal product so UI and automation share one signed privacy
+identity and one process. The server uses the same typed engine service over the private Unix socket;
+tests may substitute an in-memory transport without changing handlers. This is the same useful
+connect-or-embed separation that keeps LUNA's GPUI shell independent from its engine, adapted for
+the worker's macOS permission requirements. The scripts helper remains a separate least-privilege executable because it must not
+inherit Accessibility, Screen Recording or the worker's automation grants. A minimal Objective-C
+exception boundary is allowed only where a public macOS C/Objective-C API can throw an
+`NSException` that Rust cannot catch. It must contain no product behavior.
+
+During migration, Rust binaries can call the legacy implementation behind an explicit compatibility
+boundary. A compatibility path is never counted as migrated, never becomes the default without its
+matching E2E suite, and emits a `compatibility_fallback` trace event.
+
+GPUI and its macOS platform crates are pinned and vendored in this repository with their exact
+provenance and license set. The build must never refer to LUNA's checkout, target directory, sockets,
+data, credentials or patched packages. `gpui_tokio` is the only UI/runtime bridge: Tokio networking
+and process work runs on Tokio, while GPUI entity updates, timers and waits remain on GPUI's executor.
+No code may call a Tokio timer from a GPUI-only task; native launch verification is required because
+this class of mistake can compile successfully and panic only at startup.
+
+## Failure modes to solve before implementation
+
+### Behavior and safety
+
+- A translated action dispatches input twice after a timeout or disconnect.
+- Cancellation drops the client response but leaves a queued mutation runnable.
+- A panic crosses FFI, corrupts worker state or leaves a held key/mouse button down.
+- Rust changes observation consumption, consent, foreground leases, protected-dialog handling or
+  uncertain-outcome wording.
+- A new server publishes a different schema, annotations, image shape or client-specific result.
+- The new JavaScript engine changes persistent bindings, top-level redeclaration, async behavior or
+  exception text.
+- Signing, bundle identifiers or helper placement change and invalidate macOS privacy grants.
+- A macOS framework call is made from the wrong thread or outlives its Objective-C object.
+- A GPUI task calls a Tokio timer or reactor API without a Tokio runtime and panics after launch.
+- An engine callback mutates a GPUI entity directly instead of crossing the UI executor boundary.
+- Browser migration activates windows, loses ownership, leaks profiles or logs page contents.
+
+### Performance and resource use
+
+- A Rust binary starts faster but keeps more idle processes or resident memory overall.
+- GPUI's display link, animations or presence timers keep submitting frames while the app is idle.
+- Metal/IOSurface physical footprint is misreported as ordinary Rust heap growth.
+- The gateway serializes unrelated sessions, holds locks across awaits or performs unbounded copies.
+- Images and accessibility trees are repeatedly encoded, decoded or cloned between layers.
+- Structured logging blocks an action, allocates without bounds or dominates short tool calls.
+- Cargo release builds become the new iteration bottleneck through unnecessary workspace rebuilds.
+- A compatibility subprocess hides the real startup and memory cost in benchmarks.
+
+### Diagnostics and privacy
+
+- A trace ends at a process boundary, so the original failing operation cannot be reconstructed.
+- Events are missing after crashes because buffers were never flushed.
+- Logs contain typed text, clipboard values, screenshots, accessibility values, URLs, tokens or MCP
+  arguments/results.
+- Log rotation fails and fills the disk.
+- Clock jumps make durations or event ordering misleading.
+- High-volume progress or accessibility events hide the first causal error.
+- A benchmark result cannot distinguish product failure, model failure, runner failure and lab
+  infrastructure failure.
+
+### Migration and rollback
+
+- Old and new implementations silently diverge while both report success.
+- A partial build packages mismatched Rust and legacy components.
+- The new worker cannot reuse the installed app's permissions.
+- A rollback replays an uncertain action or starts two workers on the same socket.
+- Removing a legacy file also removes a contract that has no Rust owner or E2E coverage.
+
+## Observability contract
+
+Every externally initiated operation receives a `trace_id`; every process hop adds a `span_id` and
+preserves the parent. Benchmark runs also carry `run_id`, `suite`, `task_id` and `episode_id` when
+provided by the runner. A tool span records:
+
+- monotonic start and duration;
+- component and operation name;
+- queue, transport, handler and native phase durations;
+- success, refusal, cancellation, timeout, crash or unknown outcome;
+- stable error code and the process/build identity;
+- safe counts and sizes, never raw content.
+
+Events are newline-delimited JSON written to stderr and, when enabled, a bounded local file. The
+file writer is asynchronous and loss-aware: it records the number of dropped events instead of
+blocking computer use. Logs are local-only, have no network exporter, use owner-only permissions,
+rotate at a fixed size and retain a fixed number of files.
+
+One long-lived process owns each canonical log. A second writer never rotates or truncates a live
+writer's file; short-lived gateway proxies report through stderr and the persistent gateway daemon's
+correlated span instead of racing to append to one path. Panic location and backtrace are mirrored
+to the process log because Finder-launched UI processes have no useful terminal.
+
+The default field policy is metadata-only. Arguments, results, user text, clipboard contents,
+accessibility values, screenshots, file contents, URLs and credentials are forbidden. New fields
+must be explicitly classified before they can be emitted.
+
+An abnormal exit leaves a small crash-safe terminal record when possible. `mcu doctor --diagnostics`
+produces a manifest that points to the relevant trace files and summarizes failures without copying
+sensitive payloads.
+
+## Performance gates
+
+The first checked-in baseline is the existing build and runtime measured on the same VM image as a
+candidate. Targets are gates, not aspirations:
+
+- incremental product build after one crate edit: under 10 seconds;
+- direct MCP process ready for initialization: p95 under 50 ms;
+- warm gateway proxy overhead excluding the called tool: p95 under 2 ms;
+- no more than one persistent product process for a direct session;
+- no Node or Bun process in a fully migrated episode;
+- bounded telemetry overhead: p95 under 0.25 ms per emitted event and no action-path disk I/O;
+- headed idle CPU and wakeups are flat with no requested work, and the GPUI display link parks;
+- macOS memory evidence reports physical footprint plus allocator and graphics attribution, not RSS
+  alone;
+- no regression in schema/token budgets or the existing native-fixture E2E suites.
+
+Clean release builds are recorded but do not replace incremental latency as the iteration-speed
+gate. Benchmark task duration is reported as setup, model, tool queue, server, worker, settle,
+grader and teardown time so a score change cannot hide a runtime slowdown.
+
+## Migration order and deletion gates
+
+1. **Foundation:** Cargo workspace, shared protocol, local telemetry, build metadata and a Rust MCP
+   conformance executable.
+2. **Session plane:** replace the gateway and direct MCP transport while forwarding to legacy
+   handlers behind an explicit compatibility boundary.
+3. **Native read path:** permissions, app discovery, Accessibility observation and capture.
+4. **Native mutation path:** consent, observation tokens, input, waits, batch and workflows.
+5. **JavaScript and browser:** persistent evaluator, `cua`, native messaging and CDP.
+6. **Application and CLI:** GPUI setup/settings/menu UI, doctor, installers and packaging. Verify the
+   signed native binary actually launches; compilation is not runtime proof.
+7. **Retirement:** remove TypeScript/Swift runtime code only after contract, native-fixture, protocol,
+   gateway, distribution and performance suites pass against the Rust default.
+8. **Benchmark runner:** after the product is Rust-only, simplify the runner and use the new trace
+   taxonomy to shorten failure triage and smoke rounds.
+
+For every migrated capability, the handover must name the owning Rust crate, the legacy files it
+replaces, its E2E suite and artifact, and before/after latency and memory evidence. A file is not
+deleted because equivalent-looking Rust exists; it is deleted when its observable contract is
+covered and the Rust path is the tested default.
+
+## Evidence log
+
+- [Phase 1 foundation, GPUI and native reads](rust-migration/phase-1-foundation.md)
+- [Phase 1 guarded native mutations and policy](rust-migration/phase-1-mutations.md)

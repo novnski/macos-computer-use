@@ -1,213 +1,23 @@
-// Runs E2E suites inside a Tart macOS VM, so steps that take the foreground (activation, full
-// screen, leases, status menus, the Agent Desk display) never touch the host's desktop.
-//
-//   bun scripts/vm-e2e.ts prepare <vm>          start headless, sync this checkout, check the guest
-//   bun scripts/vm-e2e.ts grant <vm>            show the VM window for the one-time permission grant
-//   bun scripts/vm-e2e.ts approve <vm>          approve Terminal's monthly screen-capture alert
-//   bun scripts/vm-e2e.ts run <vm> [suite...]   run suites with MACOS_COMPUTER_USE_E2E_FOREGROUND=1
-//   bun scripts/vm-e2e.ts stop <vm>
-//
-// Nothing is downloaded into the guest: this checkout (with its signed build and node_modules),
-// the host's Bun and Node, and the host's Chrome for Testing are shared read-only and copied in.
-// Build on the host first (`bun run build`); the worker keeps the host's signing identity, so its
-// permission grants survive rebuilds. Test-only fixtures use explicit VM-only ad-hoc signing;
-// developer private keys are never copied into a guest.
-import { execFileSync, spawn } from "node:child_process";
-import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-} from "node:fs";
+import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 
-const root = resolve(import.meta.dir, "..");
-const [command, vm, ...rest] = process.argv.slice(2);
-if (!command || !vm) {
-  console.error(
-    "usage: bun scripts/vm-e2e.ts prepare|grant|approve|run|stop <vm> [suite...]",
-  );
-  process.exit(2);
-}
-const shared = "/Volumes/My Shared Files";
-const guestRepo = "~/macos-computer-use";
-// One fixed exchange folder per VM, not per checkout: a running VM keeps the shares it started
-// with, so any checkout (the fixer's, the gate's) can run suites in the same long-lived VM.
-const out = resolve(homedir(), "Library/Caches/mcu-vm", vm, "out");
+import {
+  command,
+  guest,
+  guestRepo,
+  out,
+  rest,
+  root,
+  shared,
+  start,
+  status,
+  sync,
+  tart,
+  tools,
+  vm,
+} from "./vm-e2e-host.js";
 
-// check-chrome-launches: no launch. This file copies Chrome for Testing into the guest; the
-// suites that launch it there pass the keychain flags themselves.
-/** The newest Chrome for Testing in the host's Playwright cache, e.g. chromium-1200. */
-function chromiumName(): string {
-  const cache = resolve(homedir(), "Library/Caches/ms-playwright");
-  const chromium = readdirSync(cache)
-    .filter((name) => /^chromium-\d+$/.test(name))
-    .sort((a, b) => Number(b.split("-")[1]) - Number(a.split("-")[1]))[0];
-  if (!chromium)
-    throw new Error("No Chrome for Testing in the host's Playwright cache");
-  return chromium;
-}
-
-/** Self-contained host tools shared into the guest. */
-function hostShares(): string[] {
-  const bun = dirname(
-    realpathSync(execFileSync("which", ["bun"], { encoding: "utf8" }).trim()),
-  );
-  const node = resolve(
-    realpathSync(execFileSync("which", ["node"], { encoding: "utf8" }).trim()),
-    "../..",
-  );
-  const cache = resolve(homedir(), "Library/Caches/ms-playwright");
-  const chromium = chromiumName();
-  return [
-    `--dir=bun:${bun}:ro`,
-    `--dir=node:${node}:ro`,
-    `--dir=pw:${resolve(cache, chromium)}:ro`,
-    `--dir=out:${out}`,
-  ];
-}
-
-function tart(args: string[], options: { allowFailure?: boolean } = {}) {
-  try {
-    return execFileSync("tart", args, {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-  } catch (error) {
-    if (options.allowFailure) return "";
-    throw error;
-  }
-}
-function running() {
-  const rows = JSON.parse(tart(["list", "--format", "json"]) || "[]") as {
-    Name: string;
-    State?: string;
-    Running?: boolean;
-  }[];
-  return rows.some(
-    (row) =>
-      row.Name === vm && (row.State === "running" || row.Running === true),
-  );
-}
-/** Runs a login shell command in the guest's user session through the Tart Guest Agent. */
-function guest(script: string, options: { allowFailure?: boolean } = {}) {
-  return tart(["exec", vm, "/bin/zsh", "-lc", script], options);
-}
-async function start(graphics: boolean) {
-  if (running()) return;
-  await mkdir(out, { recursive: true });
-  // No clipboard sharing: the guest agent would copy the suites' clipboard writes to the host
-  // (and the host's into the guest, which replaced a paste's clipboard mid-paste).
-  const args = ["run", vm, "--no-clipboard", ...hostShares()];
-  if (!graphics) args.push("--no-graphics");
-  const child = spawn("tart", args, { detached: true, stdio: "ignore" });
-  child.unref();
-  const deadline = Date.now() + 240_000;
-  while (Date.now() < deadline) {
-    if (guestReady()) return;
-    await Bun.sleep(2000);
-  }
-  throw new Error(`${vm} did not answer through the Tart Guest Agent`);
-}
-function guestReady() {
-  return guest("echo ready", { allowFailure: true }).trim() === "ready";
-}
-const tools = `export PATH="$HOME/vm-tools/bun:$HOME/vm-tools/node/bin:$PATH"`;
-
-/** Copies this checkout and the shared tools into the guest. */
-function sync() {
-  mkdirSync(out, { recursive: true });
-  // The marks suite also exercises Electron. Reuse only its matching host-cached macOS archive;
-  // do not silently skip that feature or download/install anything inside the guest.
-  let electronArchive: string | undefined;
-  try {
-    const version = JSON.parse(
-      readFileSync(resolve(root, "node_modules/electron/package.json"), "utf8"),
-    ).version as string;
-    if (/^\d+\.\d+\.\d+(?:[.-][A-Za-z0-9.-]+)?$/.test(version)) {
-      const name = `electron-v${version}-darwin-${process.arch === "arm64" ? "arm64" : "x64"}.zip`;
-      const cache = resolve(homedir(), "Library/Caches/electron");
-      const source = readdirSync(cache)
-        .map((entry) => resolve(cache, entry, name))
-        .find(existsSync);
-      if (source) {
-        mkdirSync(resolve(out, "electron-cache"), { recursive: true });
-        copyFileSync(source, resolve(out, "electron-cache", name));
-        electronArchive = name;
-      }
-    }
-  } catch {
-    /* The suite reports a missing Electron binary as unverified. */
-  }
-  guest(
-    [
-      `mkdir -p ~/vm-tools ~/Library/Caches/ms-playwright ${guestRepo}`,
-      `rsync -a --delete "${shared}/bun/" ~/vm-tools/bun/`,
-      `rsync -a --delete "${shared}/node/" ~/vm-tools/node/`,
-      // The browser suites look for ms-playwright/chromium-<revision>, the host's own name.
-      `rm -rf ~/Library/Caches/ms-playwright/pw ~/Library/Caches/ms-playwright/chromium-shared`,
-      `rsync -a "${shared}/pw/" ~/Library/Caches/ms-playwright/${chromiumName()}/`,
-      ...(electronArchive
-        ? [
-            "mkdir -p ~/Library/Caches/electron/mcu-vm",
-            `cp "${shared}/out/electron-cache/${electronArchive}" ~/Library/Caches/electron/mcu-vm/`,
-          ]
-        : []),
-    ].join(" && "),
-  );
-  // The guest's virtiofs view of a running VM's share serves stale data for minutes after the
-  // host rewrites a file (a rebuilt worker arrived as the previous build). A tarball under a
-  // new name cannot be stale, so the checkout travels that way.
-  const tarball = `sync-${Date.now()}.tar`;
-  execFileSync("tar", [
-    "-cf",
-    resolve(out, tarball),
-    ...[
-      "./artifacts",
-      "./research",
-      "./.claude",
-      "./build/*.sock",
-      "./build/*.sock.lock",
-      "./build/gateway",
-    ].flatMap((pattern) => ["--exclude", pattern]),
-    "-C",
-    root,
-    ".",
-  ]);
-  try {
-    guest(
-      [
-        "rm -rf ~/vm-sync && mkdir ~/vm-sync",
-        `tar -xf "${shared}/out/${tarball}" -C ~/vm-sync`,
-        `rsync -a --delete --exclude artifacts --exclude research --exclude .claude --exclude 'build/*.sock' --exclude 'build/*.sock.lock' --exclude 'build/gateway' ~/vm-sync/ ${guestRepo}/`,
-        "rm -rf ~/vm-sync",
-      ].join(" && "),
-    );
-  } finally {
-    execFileSync("rm", ["-f", resolve(out, tarball)]);
-  }
-}
-
-function status() {
-  return guest(
-    [
-      tools,
-      "echo session=$(launchctl managername)",
-      "echo sip=$(csrutil status | sed 's/.*: //')",
-      "echo os=$(sw_vers -productVersion)",
-      "echo clt=$(xcrun --find swiftc >/dev/null 2>&1 && echo yes || echo no)",
-      "echo bun=$(bun --version) node=$(node --version)",
-      `cd ${guestRepo} && bun -e 'import { stageTestWorker } from "./e2e/test-worker.ts"; process.env.MACOS_COMPUTER_USE_SOCKET_PATH = process.env.HOME + "/Library/Caches/macos-computer-use/s-vm.sock"; process.env.MACOS_COMPUTER_USE_WORKER_MODE = "daemon"; await stageTestWorker(process.cwd()); const { NativeWorker } = await import("./src/native.ts"); const w = new NativeWorker(); const p = await w.request("permissions"); console.log("worker accessibility=" + p.accessibility + " screenRecording=" + p.screenRecording + " policy=" + JSON.stringify(p.foregroundPolicy?.mode ?? p.foregroundPolicy)); await w.request("shutdown_if_idle").catch(() => {}); w.close();'`,
-    ].join("; "),
-    { allowFailure: true },
-  );
-}
-
-/** Suites that take the foreground run only here; every suite runs once, in order. */
 const allSuites: Record<string, string> = {
   // The call benchmark for the speed gate (ops/gate.sh runs it for main and the candidate in turn;
   // it is not part of the suite matrix). Writes artifacts/bench-vm/result.json.
@@ -237,6 +47,19 @@ const allSuites: Record<string, string> = {
   cancellation: "bun run e2e:cancellation --native",
   "browser-host": "bun run e2e:browser-host",
   gateway: "bun e2e/gateway.ts --native",
+  "gateway-rust": "bun e2e/gateway.ts --native --rust",
+  "rust-app": "bun e2e/rust-app.ts",
+  "rust-foundation": "bun e2e/rust-foundation.ts",
+  "rust-observe": "bun e2e/rust-observe.ts",
+  "rust-press": "bun e2e/rust-press.ts",
+  "rust-values": "bun e2e/rust-values.ts",
+  "rust-actions": "bun e2e/rust-actions.ts",
+  "rust-set-value": "bun e2e/rust-set-value.ts",
+  "rust-select-text": "bun e2e/rust-select-text.ts",
+  "rust-insert-text": "bun e2e/rust-insert-text.ts",
+  "rust-read-budget": "bun e2e/rust-read-budget.ts",
+  "rust-protected-target": "bun e2e/rust-protected-target.ts",
+  "rust-blocklist": "bun e2e/rust-blocklist.ts",
   surfaces: "bun run e2e:surfaces",
   transfers: "bun run e2e:transfers",
   browser: "bun run e2e:browser",

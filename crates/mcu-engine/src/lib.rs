@@ -1,0 +1,317 @@
+//! Typed native engine boundary shared by the future GPUI app and external transports.
+//!
+//! Permission probes never request a grant and app discovery never activates an application. The
+//! first migration mutation is a deliberately narrow, observation-gated AXPress; every broader
+//! input, consent and uncertain-outcome contract remains owned by Swift until its own E2E gate.
+
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::{Arc, Mutex, MutexGuard},
+    time::{Duration, Instant},
+};
+
+use mcu_protocol::{Outcome, TraceContext};
+use mcu_telemetry::{SafeLabel, Telemetry};
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+use uuid::Uuid;
+
+const DEFAULT_OBSERVATION_TTL: Duration = Duration::from_secs(60);
+const MAX_ACTIVE_OBSERVATIONS: usize = 64;
+const MAX_RETIRED_OBSERVATIONS: usize = 256;
+const OBSERVATION_BUDGET: Duration = Duration::from_secs(15);
+const VALIDATION_BUDGET: Duration = Duration::from_secs(3);
+const AX_READ_TIMEOUT: Duration = Duration::from_secs(1);
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "method")]
+pub enum EngineRequest {
+    Snapshot,
+    Permissions,
+    Applications,
+    Observe(ObserveOptions),
+    Capture(CaptureOptions),
+    Press(PressOptions),
+    AxAction(AxActionOptions),
+    SetValue(SetValueOptions),
+    SelectText(SelectTextOptions),
+    InsertText(InsertTextOptions),
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "method", content = "data")]
+pub enum EngineResponse {
+    Snapshot(EngineSnapshot),
+    Permissions(Permissions),
+    Applications(ApplicationSnapshot),
+    Observe(Observation),
+    Capture(ScreenCapture),
+    Press(ActionResult),
+    AxAction(ActionResult),
+    SetValue(ActionResult),
+    SelectText(ActionResult),
+    InsertText(ActionResult),
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineSnapshot {
+    pub runtime: String,
+    pub phase: String,
+    pub platform: PlatformCapabilities,
+    pub permissions: Permissions,
+    pub applications: ApplicationSnapshot,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlatformCapabilities {
+    pub os: String,
+    pub architecture: String,
+    pub os_version: String,
+    pub accessibility_api: bool,
+    pub screen_capture_api: bool,
+    pub gpui_shell: bool,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Permissions {
+    pub accessibility: bool,
+    pub screen_recording: bool,
+    /// Permission reads in this phase are passive and never raise a system prompt.
+    pub passive: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApplicationSnapshot {
+    pub frontmost: Option<RunningApplication>,
+    pub running: Vec<RunningApplication>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunningApplication {
+    pub pid: i32,
+    pub name: String,
+    pub bundle_id: Option<String>,
+    pub active: bool,
+    pub activation_policy: ActivationPolicy,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum AppTarget {
+    Frontmost,
+    Pid { pid: i32 },
+    Query { query: String },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ObserveOptions {
+    pub target: AppTarget,
+    pub limit: usize,
+    pub max_depth: usize,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptureOptions {
+    pub target: AppTarget,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PressOptions {
+    pub observation_id: String,
+    pub element_id: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AxActionOptions {
+    pub observation_id: String,
+    pub element_id: String,
+    pub action: ObservedAction,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetValueOptions {
+    pub observation_id: String,
+    pub element_id: String,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SelectTextOptions {
+    pub observation_id: String,
+    pub element_id: String,
+    pub text: String,
+    pub prefix: Option<String>,
+    pub suffix: Option<String>,
+    pub selection: TextSelection,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InsertTextOptions {
+    pub observation_id: String,
+    pub element_id: String,
+    pub text: String,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextSelection {
+    Text,
+    CursorBefore,
+    CursorAfter,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ObservedAction {
+    Press,
+    Increment,
+    Decrement,
+}
+
+impl ObservedAction {
+    fn ax_name(self) -> &'static str {
+        match self {
+            Self::Press => "AXPress",
+            Self::Increment => "AXIncrement",
+            Self::Decrement => "AXDecrement",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScreenCapture {
+    pub app: RunningApplication,
+    pub window_id: u32,
+    pub frame: ElementFrame,
+    pub pixel_width: u32,
+    pub pixel_height: u32,
+    pub png: Vec<u8>,
+    pub elapsed_ms: f64,
+}
+
+impl ObserveOptions {
+    pub fn bounded(target: AppTarget, limit: usize, max_depth: usize) -> Self {
+        Self {
+            target,
+            limit: limit.clamp(1, 2_000),
+            max_depth: max_depth.clamp(1, 32),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Observation {
+    pub observation_id: String,
+    pub expires_in_ms: u64,
+    pub app: RunningApplication,
+    pub elements: Vec<ObservedElement>,
+    pub truncated: bool,
+    pub elapsed_ms: f64,
+    pub content_policy: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ObservedElement {
+    pub id: String,
+    pub depth: usize,
+    pub role: Option<String>,
+    pub subrole: Option<String>,
+    pub title: Option<String>,
+    /// Static label text, kept separately for compact model formatting.
+    pub text: Option<String>,
+    /// Scalar AXValue. Secure fields are always `[REDACTED]` without reading AXValue.
+    pub value: Option<String>,
+    pub secure: bool,
+    pub actions: Vec<String>,
+    pub selected_text_range: Option<TextRange>,
+    pub description: Option<String>,
+    pub identifier: Option<String>,
+    pub enabled: Option<bool>,
+    pub focused: Option<bool>,
+    pub child_count: usize,
+    pub frame: Option<ElementFrame>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TextRange {
+    pub location: usize,
+    pub length: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ElementFrame {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActionResult {
+    pub app: RunningApplication,
+    pub element_id: String,
+    pub action: String,
+    pub dispatched: bool,
+    pub requires_observation: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub observation_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expires_in_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub elements: Option<Vec<ObservedElement>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub truncated: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effect: Option<ActionEffect>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub post_read_error: Option<String>,
+    pub elapsed_ms: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActionEffect {
+    pub kind: ActionEffectKind,
+    pub changed_elements: usize,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActionEffectKind {
+    Changed,
+    Unchanged,
+}
+
+// Cohesive implementation fragments stay below the repository's authored-file token ceiling while
+// sharing this crate's typed boundary. They are include fragments, not separate public APIs.
+include!("store.inc.rs");
+include!("service.inc.rs");
+
+#[cfg(target_os = "macos")]
+mod native {
+    include!("native_base.inc.rs");
+    include!("native_actions.inc.rs");
+    include!("native_capture.inc.rs");
+    include!("native_policy.inc.rs");
+    include!("native_observation.inc.rs");
+}
+
+include!("unsupported.inc.rs");

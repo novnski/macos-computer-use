@@ -1,0 +1,340 @@
+    use std::collections::HashSet;
+    use std::ffi::c_void;
+    use std::path::Path;
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+
+    use accessibility::{AXAttribute, AXUIElement, AXUIElementAttributes};
+    use accessibility_sys::{
+        AXIsProcessTrusted, AXValueCreate, AXValueGetType, AXValueGetValue, AXValueRef,
+        kAXPositionAttribute, kAXSecureTextFieldSubrole, kAXSelectedTextAttribute,
+        kAXSelectedTextRangeAttribute, kAXSizeAttribute, kAXValueTypeCFRange, kAXValueTypeCGPoint,
+        kAXValueTypeCGSize,
+    };
+    use core_foundation::{
+        array::CFArray,
+        base::{CFHash, CFHashCode, CFRange, CFType, TCFType},
+        boolean::CFBoolean,
+        dictionary::CFDictionary,
+        number::CFNumber,
+        string::CFString,
+    };
+    use core_foundation_sys::preferences::CFPreferencesCopyAppValue;
+    use core_graphics::access::ScreenCaptureAccess;
+    use core_graphics::{
+        geometry::{CGPoint, CGRect, CGSize},
+        window::{
+            CGWindowID, create_description_from_array, create_image, create_window_list,
+            kCGNullWindowID, kCGWindowBounds, kCGWindowImageBestResolution,
+            kCGWindowImageBoundsIgnoreFraming, kCGWindowLayer, kCGWindowListExcludeDesktopElements,
+            kCGWindowListOptionIncludingWindow, kCGWindowListOptionOnScreenOnly, kCGWindowNumber,
+            kCGWindowOwnerPID,
+        },
+    };
+    use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace};
+    use objc2_foundation::NSProcessInfo;
+
+    use super::{
+        AX_READ_TIMEOUT, ActionResult, ActivationPolicy, AppTarget, ApplicationSnapshot,
+        CaptureOptions, ElementFrame, EngineError, EngineSnapshot, InsertTextOptions,
+        OBSERVATION_BUDGET, Observation, ObserveOptions, ObservedAction, ObservedElement,
+        Permissions, PlatformCapabilities, RunningApplication, ScreenCapture, SelectTextOptions,
+        StoredObservation, TextRange, TextSelection, VALIDATION_BUDGET,
+    };
+
+    const PROTECTED_BUNDLES: &[(&str, &str)] = &[
+        ("com.apple.SecurityAgent", "system_security"),
+        ("com.apple.LocalAuthentication.UIAgent", "system_security"),
+        (
+            "com.apple.LocalAuthenticationRemoteService",
+            "system_security",
+        ),
+        (
+            "com.apple.security.Keychain-Circle-Notification",
+            "system_security",
+        ),
+        ("com.apple.EscrowSecurityAlert", "system_security"),
+        ("com.apple.NetAuthAgent", "system_security"),
+        (
+            "com.apple.accessibility.universalAccessAuthWarn",
+            "system_permission",
+        ),
+        (
+            "com.apple.tcc.AuthorizationPromptService",
+            "system_permission",
+        ),
+        ("com.apple.CoreLocationAgent", "system_permission"),
+        ("com.apple.screencaptureui", "system_permission"),
+        ("com.apple.UserNotificationCenter", "system_alert"),
+        ("com.apple.coreservices.uiagent", "system_gatekeeper"),
+        ("com.apple.XProtectFramework.XProtect", "system_gatekeeper"),
+    ];
+
+    const PROTECTED_EXECUTABLES: &[(&str, &str)] = &[
+        ("SecurityAgent", "com.apple.SecurityAgent"),
+        ("coreautha", "com.apple.LocalAuthentication.UIAgent"),
+        (
+            "LocalAuthenticationRemoteService",
+            "com.apple.LocalAuthenticationRemoteService",
+        ),
+        (
+            "universalAccessAuthWarn",
+            "com.apple.accessibility.universalAccessAuthWarn",
+        ),
+        (
+            "AuthorizationPromptService",
+            "com.apple.tcc.AuthorizationPromptService",
+        ),
+        ("UserNotificationCenter", "com.apple.UserNotificationCenter"),
+        ("CoreServicesUIAgent", "com.apple.coreservices.uiagent"),
+        ("XProtect", "com.apple.XProtectFramework.XProtect"),
+        ("screencaptureui", "com.apple.screencaptureui"),
+        ("CoreLocationAgent", "com.apple.CoreLocationAgent"),
+        ("EscrowSecurityAlert", "com.apple.EscrowSecurityAlert"),
+        ("NetAuthAgent", "com.apple.NetAuthAgent"),
+    ];
+
+    const DEFAULT_SETTINGS_DOMAIN: &str = "dev.novnski.macos-computer-use.worker";
+    const SETTINGS_CACHE_AGE: Duration = Duration::from_secs(1);
+    const PASSWORD_MANAGERS: &[&str] = &[
+        "com.1password.1password",
+        "com.agilebits.onepassword7",
+        "com.agilebits.onepassword-osx",
+        "com.agilebits.onepassword4",
+        "com.bitwarden.desktop",
+        "com.lastpass.LastPass",
+        "com.dashlane.Dashlane",
+        "com.dashlane.dashlanephonefinal",
+        "org.keepassxc.keepassxc",
+        "com.keepassium.mac",
+        "in.sinew.Enpass-Desktop",
+        "com.callpod.keepermac.lite",
+        "com.keepersecurity.keeper",
+        "com.nordpass.macos.NordPass",
+        "me.proton.pass.electron",
+        "com.apple.Passwords",
+        "com.markmcguill.strongbox.mac",
+        "com.siber.roboform",
+        "com.roboform.desktop",
+        "com.agilebits.onepassword",
+        "com.apple.keychainaccess",
+    ];
+    const FINANCE_APPS: &[&str] = &[
+        "com.coinbase.Coinbase",
+        "com.coinbase.wallet",
+        "com.ledger.live",
+        "io.trezor.TrezorSuite",
+        "com.electron.exodus",
+        "org.electrum.electrum",
+        "com.binance.BinanceDesktop",
+        "com.kraken.desktop",
+        "com.tradingview.tradingviewapp.desktop",
+        "com.interactivebrokers.tws",
+        "com.interactivebrokers.ibkr",
+        "com.webull.desktop.v1",
+        "com.webull.trade",
+        "com.robinhood.desktop",
+        "com.tdameritrade.thinkorswim",
+        "com.schwab.thinkorswim",
+        "net.metaquotes.MetaTrader5",
+        "com.etoro.desktop",
+        "com.revolut.desktop",
+        "com.wise.desktop",
+        "com.paypal.desktop",
+    ];
+    const DEVELOPER_APPS: &[&str] = &[
+        "com.apple.Terminal",
+        "com.googlecode.iterm2",
+        "dev.warp.Warp-Stable",
+        "dev.warp.Warp",
+        "dev.warp.Warp-Preview",
+        "com.mitchellh.ghostty",
+        "net.kovidgoyal.kitty",
+        "org.alacritty",
+        "io.alacritty",
+        "com.github.wez.wezterm",
+        "co.zeit.hyper",
+        "org.tabby",
+        "com.raphaelamorim.rio",
+        "com.termius-dmg.mac",
+        "com.panic.Prompt3",
+        "com.apple.dt.Xcode",
+        "com.microsoft.VSCode",
+        "com.microsoft.VSCodeInsiders",
+        "com.visualstudio.code.oss",
+        "com.vscodium",
+        "com.todesktop.230313mzl4w4u92",
+        "com.exafunction.windsurf",
+        "dev.zed.Zed",
+        "dev.zed.Zed-Preview",
+        "com.sublimetext.4",
+        "com.sublimetext.3",
+        "com.panic.Nova",
+        "com.google.android.studio",
+        "org.vim.MacVim",
+        "org.gnu.Emacs",
+        "com.barebones.bbedit",
+    ];
+    static BLOCK_POLICY: OnceLock<Mutex<BlockPolicyCache>> = OnceLock::new();
+
+    struct BlockPolicyCache {
+        domain: String,
+        read_at: Instant,
+        blocked_apps: HashSet<String>,
+        block_password_managers: bool,
+        block_finance: bool,
+        block_developer_tools: bool,
+    }
+
+    impl BlockPolicyCache {
+        fn empty() -> Self {
+            Self {
+                domain: String::new(),
+                read_at: Instant::now()
+                    .checked_sub(SETTINGS_CACHE_AGE)
+                    .unwrap_or_else(Instant::now),
+                blocked_apps: HashSet::new(),
+                block_password_managers: false,
+                block_finance: false,
+                block_developer_tools: false,
+            }
+        }
+
+        fn blocks(&mut self, app: &RunningApplication) -> bool {
+            let domain = settings_domain();
+            if self.domain != domain || self.read_at.elapsed() >= SETTINGS_CACHE_AGE {
+                let values = read_block_policy(&domain);
+                self.blocked_apps = values.blocked_apps;
+                self.block_password_managers = values.block_password_managers;
+                self.block_finance = values.block_finance;
+                self.block_developer_tools = values.block_developer_tools;
+                self.domain = domain;
+                self.read_at = Instant::now();
+            }
+            if target_key(app).is_some_and(|key| self.blocked_apps.contains(&key)) {
+                return true;
+            }
+            let Some(bundle) = app.bundle_id.as_deref() else {
+                return false;
+            };
+            (self.block_password_managers && PASSWORD_MANAGERS.contains(&bundle))
+                || (self.block_finance && FINANCE_APPS.contains(&bundle))
+                || (self.block_developer_tools
+                    && (DEVELOPER_APPS.contains(&bundle) || bundle.starts_with("com.jetbrains.")))
+        }
+    }
+
+    #[derive(Default)]
+    struct BlockPolicyValues {
+        blocked_apps: HashSet<String>,
+        block_password_managers: bool,
+        block_finance: bool,
+        block_developer_tools: bool,
+    }
+
+    pub fn snapshot() -> Result<EngineSnapshot, EngineError> {
+        Ok(EngineSnapshot {
+            runtime: "rust".to_string(),
+            phase: "native_read_path".to_string(),
+            platform: platform(),
+            permissions: permissions(),
+            applications: applications()?,
+        })
+    }
+
+    pub fn platform() -> PlatformCapabilities {
+        let version = NSProcessInfo::processInfo()
+            .operatingSystemVersionString()
+            .to_string();
+        let architecture = match std::env::consts::ARCH {
+            "aarch64" => "arm64",
+            value => value,
+        };
+        PlatformCapabilities {
+            os: "macos".to_string(),
+            architecture: architecture.to_string(),
+            os_version: format!("macOS {version}"),
+            accessibility_api: true,
+            screen_capture_api: true,
+            gpui_shell: true,
+        }
+    }
+
+    pub fn permissions() -> Permissions {
+        // SAFETY: AXIsProcessTrusted is a parameterless, read-only system permission query.
+        let accessibility = unsafe { AXIsProcessTrusted() };
+        Permissions {
+            accessibility,
+            screen_recording: ScreenCaptureAccess.preflight(),
+            passive: true,
+        }
+    }
+
+    pub fn applications() -> Result<ApplicationSnapshot, EngineError> {
+        let workspace = NSWorkspace::sharedWorkspace();
+        let frontmost = workspace
+            .frontmostApplication()
+            .as_deref()
+            .and_then(application)
+            .filter(|app| protected_kind(app).is_none() && !is_worker(app));
+        let mut running = workspace
+            .runningApplications()
+            .iter()
+            .filter_map(|app| application(&app))
+            .filter(|app| protected_kind(app).is_none() && !is_worker(app))
+            .collect::<Vec<_>>();
+        running.sort_by(|left, right| {
+            left.name
+                .to_ascii_lowercase()
+                .cmp(&right.name.to_ascii_lowercase())
+                .then_with(|| left.pid.cmp(&right.pid))
+        });
+        Ok(ApplicationSnapshot { frontmost, running })
+    }
+
+    pub fn observe(
+        options: &ObserveOptions,
+        observation_id: String,
+        ttl: Duration,
+    ) -> Result<Observation, EngineError> {
+        if !permissions().accessibility {
+            return Err(EngineError::AccessibilityNotAllowed);
+        }
+        let started = Instant::now();
+        let app = resolve(&options.target)?;
+        let root = AXUIElement::application(app.pid);
+        root.set_messaging_timeout(2.5)
+            .map_err(|error| EngineError::AccessibilityRead(error.to_string()))?;
+        let mut elements = Vec::with_capacity(options.limit.min(256));
+        let mut truncated = false;
+        let mut selected = None;
+        let deadline = Instant::now() + OBSERVATION_BUDGET;
+        let mut seen = HashSet::new();
+        {
+            let mut traversal = Traversal {
+                options,
+                rows: &mut elements,
+                truncated: &mut truncated,
+                wanted: None,
+                selected: &mut selected,
+                deadline,
+                seen: &mut seen,
+            };
+            for entry in observation_roots(&root) {
+                visit(&entry, 0, &mut traversal);
+                if traversal.rows.len() >= options.limit {
+                    *traversal.truncated = true;
+                    break;
+                }
+            }
+        }
+        Ok(Observation {
+            observation_id,
+            expires_in_ms: u64::try_from(ttl.as_millis()).unwrap_or(u64::MAX),
+            app,
+            elements,
+            truncated,
+            elapsed_ms: started.elapsed().as_secs_f64() * 1_000.0,
+            content_policy: "scalar_values_secure_redacted".to_string(),
+        })
+    }
