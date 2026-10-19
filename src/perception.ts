@@ -220,18 +220,20 @@ export function elementLine(element: ObservedElement, depth = element.depth) {
 /**
  * The elements an action's successor observation adds (a window, sheet or menu the action
  * opened, the newly focused element; docs/features/tool-loop.md, section 1), as observe's text
- * lines: controls and labelled text only, at most 40.
+ * lines: controls and labelled text only, at most 40, with how many qualified. With
+ * includeScreenshot the rows are the paired read's, the action's new elements first (section 15).
  */
-export function successorLines(rows: ObservedElement[]): string[] {
-  return rows
-    .filter(
-      (row) =>
-        isInteractive(row) ||
-        ((row.role === "AXStaticText" || row.role === "AXHeading") &&
-          Boolean(row.value || row.title)),
-    )
-    .slice(0, 40)
-    .map((row) => elementLine(row));
+export function successorList(rows: ObservedElement[]) {
+  const listed = rows.filter(
+    (row) =>
+      isInteractive(row) ||
+      ((row.role === "AXStaticText" || row.role === "AXHeading") &&
+        Boolean(row.value || row.title)),
+  );
+  return {
+    lines: listed.slice(0, 40).map((row) => elementLine(row)),
+    total: listed.length,
+  };
 }
 /** The JSON element without default-valued fields; depth is implied by parent. */
 export function compactElement(element: ObservedElement) {

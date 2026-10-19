@@ -83,8 +83,13 @@ extension Worker {
                 // A fresh look: it also lifts the observation-free gate (section 14, item 3). Its
                 // elements go with its ID, so every listed element is usable (review of 4496d9b).
                 if let next = paired["observationId"] {
+                    // The action's new elements first: a sheet or dialog it opened comes last in tree
+                    // order, after the window's rows, and the list shows 40.
+                    let fresh = Set((result["elements"] as? [[String: Any]] ?? []).compactMap { $0["elementId"] as? String })
+                    let rows = paired["elements"] as? [[String: Any]] ?? []
+                    let isFresh = { (row: [String: Any]) in fresh.contains(row["elementId"] as? String ?? "") }
                     result["observationId"] = next
-                    result["elements"] = paired["elements"] ?? []
+                    result["elements"] = rows.filter(isFresh) + rows.filter { !isFresh($0) }
                     looked(pid)
                 }
                 result["screenshot"] = paired["screenshot"] ?? NSNull()

@@ -179,6 +179,10 @@ final class FixtureTextView: NSTextView {
 
 final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScriptMessageHandler, WKNavigationDelegate {
     var window: NSWindow!
+    /// "form": a window with more rows than an action's element list shows, whose button opens a
+    /// sheet (includeScreenshot lists the sheet's controls first; tool-loop.md, section 15).
+    var formWindow: NSWindow?
+    var detailsSheet: NSWindow?
     var followView: NSTextView!
     var explicitView: NSTextView!
     let field = NSTextField(string: "")
@@ -380,8 +384,39 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
             let text = String(repeating: "abcdefghij", count: ((Int(words.last ?? "") ?? 0) + 9) / 10).prefix(Int(words.last ?? "") ?? 0)
             if words.first == "web-ta" { web.evaluateJavaScript("document.getElementById('ta').value='\(text)'") } else { followView.string = String(text) }
         case "dirty": dirty = true
+        case "form":
+            guard formWindow == nil else { break }
+            let form = NSWindow(contentRect: NSRect(x: 120, y: 80, width: 360, height: 1000), styleMask: [.titled], backing: .buffered, defer: false)
+            form.isReleasedWhenClosed = false
+            form.title = "Long Form"
+            let stack = NSStackView()
+            stack.orientation = .vertical
+            stack.alignment = .leading
+            stack.spacing = 2
+            stack.addArrangedSubview(NSButton(title: "Open Details", target: self, action: #selector(openDetails)))
+            for row in 1...45 { stack.addArrangedSubview(NSTextField(labelWithString: "Form row \(row)")) }
+            form.contentView = stack
+            formWindow = form
+            form.makeKeyAndOrderFront(nil)
+        case "closeform":
+            if let sheet = detailsSheet { formWindow?.endSheet(sheet) }
+            detailsSheet = nil
+            formWindow?.close(); formWindow = nil
         default: break
         }
+    }
+    @objc func openDetails() {
+        guard let form = formWindow, detailsSheet == nil else { return }
+        let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 120), styleMask: [.titled], backing: .buffered, defer: false)
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.addArrangedSubview(NSTextField(labelWithString: "Details sheet"))
+        stack.addArrangedSubview(NSButton(title: "Details OK", target: nil, action: nil))
+        stack.addArrangedSubview(NSButton(title: "Details Cancel", target: nil, action: nil))
+        sheet.contentView = stack
+        detailsSheet = sheet
+        form.beginSheet(sheet)
+        record("details_opened")
     }
     func write() {
         if let text = try? String(contentsOfFile: statePath + ".cmd", encoding: .utf8), !text.isEmpty {
@@ -396,6 +431,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
         }
         let fresh = NSTextView(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
         var state: [String: Any] = ["pid": Int(getpid()), "role": role, "active": NSApp.isActive, "events": events, "alertShown": alertShown, "dirty": dirty,
+            "formWindow": formWindow != nil, "detailsSheet": detailsSheet != nil,
             "spellChecker": ["quote": NSSpellChecker.isAutomaticQuoteSubstitutionEnabled, "dash": NSSpellChecker.isAutomaticDashSubstitutionEnabled,
                              "replacement": NSSpellChecker.isAutomaticTextReplacementEnabled, "spelling": NSSpellChecker.isAutomaticSpellingCorrectionEnabled],
             "freshViewFlags": flags(fresh)]

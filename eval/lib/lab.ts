@@ -128,13 +128,24 @@ export const labRunning = (lab: Lab) => {
   return launcher !== undefined && alive(launcher);
 };
 
-async function waitForSsh(lab: Lab, timeoutMs: number): Promise<void> {
+/**
+ * Waits for SSH and for the automatic login: SSH answers about two seconds before loginwindow
+ * hands the console to the user, and until then the console reads as locked.
+ */
+async function waitForLogin(lab: Lab, timeoutMs: number): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if ((await labSsh(lab, "true", 10000)).code === 0) return;
+    const login = await labSsh(
+      lab,
+      '[ "$(stat -f %Su /dev/console)" != root ] && pgrep -x Dock >/dev/null',
+      10000,
+    );
+    if (login.code === 0) return;
     await Bun.sleep(1000);
   }
-  throw new Error(`${lab.vm}: SSH on 127.0.0.1:${lab.sshPort} not ready`);
+  throw new Error(
+    `${lab.vm}: no login over SSH on 127.0.0.1:${lab.sshPort} after ${timeoutMs / 1000} s`,
+  );
 }
 
 /** Exposes a host port on 127.0.0.1 for a guest port through gvproxy's API. */
@@ -168,7 +179,7 @@ export async function labUp(root: string, lab: Lab): Promise<void> {
     );
     child.unref();
   }
-  await waitForSsh(lab, 180000);
+  await waitForLogin(lab, 180000);
   await expose(lab, lab.chromiumPort, 9222);
 }
 
@@ -181,11 +192,15 @@ export async function labDown(lab: Lab): Promise<void> {
   if (labRunning(lab)) await execLocal("tart", ["stop", lab.vm]);
 }
 
-/** Reboots the guest: the hard reset between tasks after an environment failure. */
-export async function labReboot(lab: Lab): Promise<void> {
-  await labSsh(lab, "sudo -n shutdown -r now", 15000);
-  await Bun.sleep(5000);
-  await waitForSsh(lab, 180000);
+/**
+ * Restarts the guest from the host: the hard reset between tasks after an environment failure or a
+ * locked screen. A reboot from inside the headless guest (shutdown -r) came back with its console
+ * locked and no display online, so every capture and activation failed (round 4's reruns); a cold
+ * start of the VM logs in unlocked.
+ */
+export async function labReboot(root: string, lab: Lab): Promise<void> {
+  await labDown(lab);
+  await labUp(root, lab);
 }
 
 /**
@@ -391,7 +406,7 @@ export class LabProvider implements Provider {
     // A retry after an environment failure gets the full restart upstream gives every task, and a
     // locked screen gets one too (the images log in automatically).
     if (/-[2-9]$/.test(episode) || (await screenLocked(this.lab))) {
-      await labReboot(this.lab);
+      await labReboot(this.root, this.lab);
       await labSsh(this.lab, noLockScript, 30000);
     }
     const reset = await labSsh(this.lab, softResetScript, 60000);
@@ -399,9 +414,12 @@ export class LabProvider implements Provider {
       throw new Error(
         `${this.lab.vm}: reset failed: ${reset.stderr.slice(-300)}`,
       );
-    if (this.expected && (await drifted(this.lab))) {
+    // A task can leave the guest so it boots locked (round 4: every capture and activation of the
+    // following tasks failed), and only the golden copy undoes that.
+    const locked = await screenLocked(this.lab);
+    if (this.expected && (locked || (await drifted(this.lab)))) {
       console.log(
-        `${this.lab.vm}: installed apps changed; resetting to ${this.lab.golden}`,
+        `${this.lab.vm}: ${locked ? "screen still locked" : "installed apps changed"}; resetting to ${this.lab.golden}`,
       );
       await labReset(this.root, this.lab, this.expected, (line) =>
         console.log(line),
