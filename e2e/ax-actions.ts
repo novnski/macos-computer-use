@@ -1111,7 +1111,16 @@ try {
         ).stdout || "{}",
       );
       assert.equal(pressed.ok, true, JSON.stringify(pressed).slice(0, 300));
+      // The menu's action runs after the press returns: wait until the Stop is in force (an
+      // observe reads no menus).
+      const stoppedNow = async () =>
+        (await call("macos_observe", { app: app(), limit: 1 })).error?.code;
       try {
+        await until(
+          stoppedNow,
+          (code) => code === "app_stopped_by_user",
+          "Stop in force",
+        );
         const error = await refused(
           "macos_press_key",
           { app: app(), key: "cmd+j" },
@@ -1122,6 +1131,7 @@ try {
         return error;
       } finally {
         await call("turn_ended");
+        await until(stoppedNow, (code) => code === undefined, "Stop cleared");
       }
     },
   );
