@@ -401,3 +401,18 @@ Selected-text mutation checkpoint:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T17-03-55-483Z/artifacts/rust-select-text-1792429486848/`;
 - the exact final binary passed all seven current Rust VM suites in 46 s total:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T17-03-55-483Z/summary.json`.
+
+Selected-text insertion checkpoint:
+
+- all observed mutations now revalidate the target's scalar value and selected range in addition to
+  identity and geometry, so a user's intervening edit or caret move refuses before dispatch;
+- `mcu_rust_insert_text` writes non-empty text (up to 100,000 characters) through
+  `AXSelectedText`, replacing the observed selection or inserting at its caret. Secure, unsupported
+  and non-settable controls refuse without consuming authority, and text never enters telemetry;
+- SSD VM `rust-insert-text`: PASS. A secure refusal left the token usable to put the caret after
+  `Keep`; insertion produced `Keep Ω🙂 this text` with UTF-16 cursor `8:0`, and the returned token
+  inserted `!` to produce `Keep Ω🙂! this text` with cursor `9:0`. Replay sent nothing, the app
+  remained backgrounded and the secure field stayed unchanged. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T17-12-35-237Z/artifacts/rust-insert-text-1792430013367/`;
+- the exact final binary passed all eight current Rust VM suites in 52 s total:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T17-12-35-237Z/summary.json`.

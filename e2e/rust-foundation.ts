@@ -48,6 +48,7 @@ try {
     [
       "mcu_migration_status",
       "mcu_rust_ax_action",
+      "mcu_rust_insert_text",
       "mcu_rust_observe",
       "mcu_rust_press",
       "mcu_rust_screenshot",

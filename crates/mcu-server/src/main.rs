@@ -2,8 +2,9 @@ use std::{process::ExitCode, time::Duration};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use mcu_engine::{
-    AppTarget, AxActionOptions, CaptureOptions, EngineError, LocalEngine, ObserveOptions,
-    ObservedAction, PressOptions, SelectTextOptions, SetValueOptions, TextSelection,
+    AppTarget, AxActionOptions, CaptureOptions, EngineError, InsertTextOptions, LocalEngine,
+    ObserveOptions, ObservedAction, PressOptions, SelectTextOptions, SetValueOptions,
+    TextSelection,
 };
 use mcu_protocol::{Outcome, TraceContext};
 use mcu_telemetry::{Level, SafeLabel, Telemetry, TelemetryConfig};
@@ -114,6 +115,14 @@ struct RustSelectTextParams {
     /// Optional adjacent context for disambiguation.
     suffix: Option<String>,
     selection: RustTextSelection,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct RustInsertTextParams {
+    observation_id: String,
+    element_id: String,
+    /// Non-empty text inserted at or replacing the observed selection.
+    text: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -426,6 +435,67 @@ impl MigrationServer {
                 );
                 CallToolResult::error(vec![ContentBlock::text(format!(
                     "rust_select_text_failed: {error}"
+                ))])
+            }
+        }
+    }
+
+    /// Insert text at the observed non-secure control's current selection.
+    #[tool(
+        name = "mcu_rust_insert_text",
+        description = "Insert non-empty text at or replace the observed selection in a revalidated, non-secure AXTextField or AXTextArea. The text is never logged. Migration probe only."
+    )]
+    fn rust_insert_text(
+        &self,
+        Parameters(RustInsertTextParams {
+            observation_id,
+            element_id,
+            text,
+        }): Parameters<RustInsertTextParams>,
+    ) -> CallToolResult {
+        let trace = TraceContext::root().with_benchmark_env();
+        let span = self.telemetry.span(
+            SafeLabel::from_static("mcp.rust_insert_text"),
+            trace.clone(),
+        );
+        match self.engine.insert_text(
+            InsertTextOptions {
+                observation_id,
+                element_id,
+                text,
+            },
+            trace.child(),
+        ) {
+            Ok(result) => {
+                span.finish(Outcome::Success, None);
+                CallToolResult::success(vec![ContentBlock::text(
+                    serde_json::to_string(&result)
+                        .expect("Rust insert-text result is serializable"),
+                )])
+            }
+            Err(error) => {
+                let outcome = match error {
+                    EngineError::StaleObservation
+                    | EngineError::ElementNotObserved
+                    | EngineError::ElementChanged
+                    | EngineError::ElementIdentityUnavailable
+                    | EngineError::ElementDisabled
+                    | EngineError::ActionUnsupported(_)
+                    | EngineError::ActionPreparation(_)
+                    | EngineError::InvalidInput(_)
+                    | EngineError::SecureField
+                    | EngineError::ValueTargetUnsupported
+                    | EngineError::TextNotFound
+                    | EngineError::AmbiguousText => Outcome::Refused,
+                    EngineError::AccessibilityActionOutcomeUnknown(_) => Outcome::Unknown,
+                    _ => Outcome::Error,
+                };
+                span.finish(
+                    outcome,
+                    Some(SafeLabel::from_static("rust_insert_text_failed")),
+                );
+                CallToolResult::error(vec![ContentBlock::text(format!(
+                    "rust_insert_text_failed: {error}"
                 ))])
             }
         }
