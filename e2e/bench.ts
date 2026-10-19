@@ -861,9 +861,17 @@ const result: Result = {
     commit: git(["rev-parse", "HEAD"]),
     branch,
     dirty: git(["status", "--porcelain"]) !== "",
-    benchCommit: execFileSync("git", ["-C", root, "rev-parse", "HEAD"], {
-      encoding: "utf8",
-    }).trim(),
+    // A checkout synced into a VM has no usable .git (a worktree's .git names a host path).
+    benchCommit: (() => {
+      try {
+        return execFileSync("git", ["-C", root, "rev-parse", "HEAD"], {
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "ignore"],
+        }).trim();
+      } catch {
+        return "unknown";
+      }
+    })(),
     server: serverPath,
     runtime: `${runtime} ${execFileSync(runtime === "bun" ? process.execPath : "node", ["--version"], { encoding: "utf8" }).trim()}`,
     worker: appPath,
