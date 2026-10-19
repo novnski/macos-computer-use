@@ -31,6 +31,7 @@ pub enum EngineRequest {
     Press(PressOptions),
     AxAction(AxActionOptions),
     SetValue(SetValueOptions),
+    SelectText(SelectTextOptions),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -44,6 +45,7 @@ pub enum EngineResponse {
     Press(ActionResult),
     AxAction(ActionResult),
     SetValue(ActionResult),
+    SelectText(ActionResult),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -136,6 +138,25 @@ pub struct SetValueOptions {
     pub observation_id: String,
     pub element_id: String,
     pub text: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SelectTextOptions {
+    pub observation_id: String,
+    pub element_id: String,
+    pub text: String,
+    pub prefix: Option<String>,
+    pub suffix: Option<String>,
+    pub selection: TextSelection,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextSelection {
+    Text,
+    CursorBefore,
+    CursorAfter,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -422,12 +443,18 @@ pub enum EngineError {
     ActionPreparation(String),
     #[error("invalid_input: {0}; nothing was sent")]
     InvalidInput(String),
-    #[error("secure_field: secure values cannot be set; nothing was sent")]
+    #[error("secure_field: secure text controls cannot be modified; nothing was sent")]
     SecureField,
     #[error(
         "unsupported_value_target: only settable text fields and text areas are supported; nothing was sent"
     )]
     ValueTargetUnsupported,
+    #[error("text_not_found: the exact text and supplied context were not found; nothing was sent")]
+    TextNotFound,
+    #[error(
+        "ambiguous_text: the exact text and supplied context matched more than once; nothing was sent"
+    )]
+    AmbiguousText,
     #[error(
         "accessibility_action_outcome_unknown: the observed action was dispatched but macOS returned {0}; do not replay it, observe again"
     )]
@@ -456,6 +483,8 @@ impl EngineError {
             Self::InvalidInput(_) => "invalid_input",
             Self::SecureField => "secure_field",
             Self::ValueTargetUnsupported => "unsupported_value_target",
+            Self::TextNotFound => "text_not_found",
+            Self::AmbiguousText => "ambiguous_text",
             Self::AccessibilityActionOutcomeUnknown(_) => "accessibility_action_outcome_unknown",
         }
     }
@@ -567,6 +596,17 @@ impl LocalEngine {
         }
     }
 
+    pub fn select_text(
+        &self,
+        options: SelectTextOptions,
+        trace: TraceContext,
+    ) -> Result<ActionResult, EngineError> {
+        match self.handle(EngineRequest::SelectText(options), trace)? {
+            EngineResponse::SelectText(result) => Ok(result),
+            _ => unreachable!("select-text request returned the wrong response"),
+        }
+    }
+
     fn observation_store(&self) -> MutexGuard<'_, ObservationStore> {
         self.observations
             .lock()
@@ -605,6 +645,21 @@ impl LocalEngine {
         let result = native::set_value(&stored, element_id, text, || {
             let mut observations = self.observation_store();
             observations.consume(observation_id)
+        })?;
+        Ok(self.action_successor(&stored, result))
+    }
+
+    fn observed_select_text(
+        &self,
+        options: &SelectTextOptions,
+    ) -> Result<ActionResult, EngineError> {
+        let stored = {
+            let mut observations = self.observation_store();
+            observations.get(&options.observation_id)
+        }?;
+        let result = native::select_text(&stored, options, || {
+            let mut observations = self.observation_store();
+            observations.consume(&options.observation_id)
         })?;
         Ok(self.action_successor(&stored, result))
     }
@@ -662,6 +717,7 @@ impl EngineService for LocalEngine {
             EngineRequest::Press(_) => "engine.press",
             EngineRequest::AxAction(_) => "engine.ax_action",
             EngineRequest::SetValue(_) => "engine.set_value",
+            EngineRequest::SelectText(_) => "engine.select_text",
         };
         let mut span = self
             .telemetry
@@ -701,6 +757,9 @@ impl EngineService for LocalEngine {
             EngineRequest::SetValue(options) => self
                 .observed_set_value(&options.observation_id, &options.element_id, &options.text)
                 .map(EngineResponse::SetValue),
+            EngineRequest::SelectText(options) => self
+                .observed_select_text(&options)
+                .map(EngineResponse::SelectText),
         };
         match &result {
             Ok(EngineResponse::Snapshot(snapshot)) => {
@@ -727,7 +786,8 @@ impl EngineService for LocalEngine {
             Ok(
                 EngineResponse::Press(result)
                 | EngineResponse::AxAction(result)
-                | EngineResponse::SetValue(result),
+                | EngineResponse::SetValue(result)
+                | EngineResponse::SelectText(result),
             ) => {
                 span.count(
                     "successorElements",
@@ -748,7 +808,9 @@ impl EngineService for LocalEngine {
                 | EngineError::ActionPreparation(_)
                 | EngineError::InvalidInput(_)
                 | EngineError::SecureField
-                | EngineError::ValueTargetUnsupported,
+                | EngineError::ValueTargetUnsupported
+                | EngineError::TextNotFound
+                | EngineError::AmbiguousText,
             ) => span.finish(
                 Outcome::Refused,
                 Some(SafeLabel::from_static("native_action_refused")),
@@ -773,9 +835,9 @@ mod native {
 
     use accessibility::{AXAttribute, AXUIElement, AXUIElementAttributes};
     use accessibility_sys::{
-        AXIsProcessTrusted, AXValueGetType, AXValueGetValue, AXValueRef, kAXPositionAttribute,
-        kAXSecureTextFieldSubrole, kAXSelectedTextRangeAttribute, kAXSizeAttribute,
-        kAXValueTypeCFRange, kAXValueTypeCGPoint, kAXValueTypeCGSize,
+        AXIsProcessTrusted, AXValueCreate, AXValueGetType, AXValueGetValue, AXValueRef,
+        kAXPositionAttribute, kAXSecureTextFieldSubrole, kAXSelectedTextRangeAttribute,
+        kAXSizeAttribute, kAXValueTypeCFRange, kAXValueTypeCGPoint, kAXValueTypeCGSize,
     };
     use core_foundation::{
         base::{CFRange, CFType, TCFType},
@@ -802,7 +864,7 @@ mod native {
         ActionResult, ActivationPolicy, AppTarget, ApplicationSnapshot, CaptureOptions,
         ElementFrame, EngineError, EngineSnapshot, Observation, ObserveOptions, ObservedAction,
         ObservedElement, Permissions, PlatformCapabilities, RunningApplication, ScreenCapture,
-        StoredObservation, TextRange,
+        SelectTextOptions, StoredObservation, TextRange, TextSelection,
     };
 
     pub fn snapshot() -> Result<EngineSnapshot, EngineError> {
@@ -980,6 +1042,115 @@ mod native {
             .set_value(CFString::new(text).into_CFType())
             .map_err(|error| EngineError::AccessibilityActionOutcomeUnknown(error.to_string()))?;
         Ok(action_result(target.app, element_id, "AXSetValue", started))
+    }
+
+    pub fn select_text(
+        state: &StoredObservation,
+        options: &SelectTextOptions,
+        consume: impl FnOnce() -> bool,
+    ) -> Result<ActionResult, EngineError> {
+        if options.text.is_empty() {
+            return Err(EngineError::InvalidInput(
+                "text must not be empty".to_string(),
+            ));
+        }
+        if options.text.chars().count() > 100_000 {
+            return Err(EngineError::InvalidInput(
+                "text exceeds 100000 characters".to_string(),
+            ));
+        }
+        if options
+            .prefix
+            .as_deref()
+            .is_some_and(|value| value.chars().count() > 10_000)
+            || options
+                .suffix
+                .as_deref()
+                .is_some_and(|value| value.chars().count() > 10_000)
+        {
+            return Err(EngineError::InvalidInput(
+                "prefix and suffix must not exceed 10000 characters".to_string(),
+            ));
+        }
+        let started = Instant::now();
+        let target = validated_target(state, &options.element_id)?;
+        if target.observed.secure {
+            return Err(EngineError::SecureField);
+        }
+        if !matches!(
+            target.observed.role.as_deref(),
+            Some("AXTextField" | "AXTextArea")
+        ) {
+            return Err(EngineError::ValueTargetUnsupported);
+        }
+        let value = target
+            .observed
+            .value
+            .as_deref()
+            .ok_or(EngineError::ValueTargetUnsupported)?;
+        let prefix = options.prefix.as_deref().unwrap_or("");
+        let suffix = options.suffix.as_deref().unwrap_or("");
+        let sought = format!("{prefix}{}{suffix}", options.text);
+        let mut matches = value.match_indices(&sought);
+        let (matched_at, _) = matches.next().ok_or(EngineError::TextNotFound)?;
+        if matches.next().is_some() {
+            return Err(EngineError::AmbiguousText);
+        }
+        let text_at = matched_at + prefix.len();
+        let mut location = value[..text_at].encode_utf16().count();
+        let mut length = options.text.encode_utf16().count();
+        match options.selection {
+            TextSelection::Text => {}
+            TextSelection::CursorBefore => length = 0,
+            TextSelection::CursorAfter => {
+                location = location.saturating_add(length);
+                length = 0;
+            }
+        }
+        let location = isize::try_from(location).map_err(|_| {
+            EngineError::InvalidInput("selected-text location exceeds CFIndex".to_string())
+        })?;
+        let length = isize::try_from(length).map_err(|_| {
+            EngineError::InvalidInput("selected-text length exceeds CFIndex".to_string())
+        })?;
+        let attribute: AXAttribute<CFType> =
+            AXAttribute::new(&CFString::from_static_string(kAXSelectedTextRangeAttribute));
+        let settable = target
+            .element
+            .is_settable(&attribute)
+            .map_err(|error| EngineError::AccessibilityRead(error.to_string()))?;
+        if !settable {
+            return Err(EngineError::ValueTargetUnsupported);
+        }
+        target
+            .element
+            .set_messaging_timeout(3.0)
+            .map_err(|error| EngineError::ActionPreparation(error.to_string()))?;
+        let range = CFRange::init(location, length);
+        // SAFETY: `range` remains alive through AXValueCreate; the create-rule result is wrapped
+        // immediately and released by CFType on every later path.
+        let reference =
+            unsafe { AXValueCreate(kAXValueTypeCFRange, (&raw const range).cast::<c_void>()) };
+        if reference.is_null() {
+            return Err(EngineError::ActionPreparation(
+                "AXValueCreate returned null".to_string(),
+            ));
+        }
+        // SAFETY: AXValueCreate returns a retained Core Foundation object compatible with CFType.
+        let range_value = unsafe { CFType::wrap_under_create_rule(reference.cast()) };
+        if !consume() {
+            return Err(EngineError::StaleObservation);
+        }
+        target
+            .element
+            .set_attribute(&attribute, range_value)
+            .map_err(|error| EngineError::AccessibilityActionOutcomeUnknown(error.to_string()))?;
+        Ok(action_result(
+            target.app,
+            &options.element_id,
+            "AXSelectText",
+            started,
+        ))
     }
 
     struct ValidatedTarget {
@@ -1560,7 +1731,8 @@ mod native {
 
     use super::{
         ActionResult, ApplicationSnapshot, CaptureOptions, EngineError, EngineSnapshot,
-        Observation, ObserveOptions, ObservedAction, Permissions, ScreenCapture, StoredObservation,
+        Observation, ObserveOptions, ObservedAction, Permissions, ScreenCapture, SelectTextOptions,
+        StoredObservation,
     };
 
     pub fn snapshot() -> Result<EngineSnapshot, EngineError> {
@@ -1604,6 +1776,14 @@ mod native {
         _state: &StoredObservation,
         _element_id: &str,
         _text: &str,
+        _consume: impl FnOnce() -> bool,
+    ) -> Result<ActionResult, EngineError> {
+        Err(EngineError::UnsupportedPlatform)
+    }
+
+    pub fn select_text(
+        _state: &StoredObservation,
+        _options: &SelectTextOptions,
         _consume: impl FnOnce() -> bool,
     ) -> Result<ActionResult, EngineError> {
         Err(EngineError::UnsupportedPlatform)

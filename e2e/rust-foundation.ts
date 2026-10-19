@@ -51,6 +51,7 @@ try {
       "mcu_rust_observe",
       "mcu_rust_press",
       "mcu_rust_screenshot",
+      "mcu_rust_select_text",
       "mcu_rust_set_value",
     ],
     "the migration probe publishes only its explicit migration tools",

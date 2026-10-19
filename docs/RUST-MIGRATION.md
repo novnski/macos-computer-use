@@ -384,3 +384,20 @@ Action/selection metadata checkpoint:
 - the optimized binary also passed the foundation, large-tree observation, multi-window press and
   secure set-value suites:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T16-52-38-866Z/summary.json`.
+
+Selected-text mutation checkpoint:
+
+- `mcu_rust_select_text` matches an exact unique substring with optional adjacent prefix/suffix and
+  supports text selection plus cursor-before/cursor-after modes. Input bounds match the existing
+  contract (100,000 characters of text, 10,000 per context);
+- match locations and lengths are converted from Rust UTF-8 strings to Accessibility's UTF-16
+  `CFRange`. Missing, ambiguous, secure, unsupported and non-settable targets refuse before token
+  consumption; only the final range write is outcome-uncertain;
+- SSD VM `rust-select-text`: PASS. After a secure-field refusal, the same token set the safe field to
+  `A🙂B🙂C`; selecting `B` returned range `3:1`, while selecting the first emoji returned `1:2`.
+  An unqualified emoji match refused as ambiguous without consuming authority, replay was stale,
+  the app stayed backgrounded, its secure value stayed unchanged and telemetry contained no field
+  text. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T17-03-55-483Z/artifacts/rust-select-text-1792429486848/`;
+- the exact final binary passed all seven current Rust VM suites in 46 s total:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T17-03-55-483Z/summary.json`.

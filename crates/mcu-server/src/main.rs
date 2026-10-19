@@ -3,7 +3,7 @@ use std::{process::ExitCode, time::Duration};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use mcu_engine::{
     AppTarget, AxActionOptions, CaptureOptions, EngineError, LocalEngine, ObserveOptions,
-    ObservedAction, PressOptions, SetValueOptions,
+    ObservedAction, PressOptions, SelectTextOptions, SetValueOptions, TextSelection,
 };
 use mcu_protocol::{Outcome, TraceContext};
 use mcu_telemetry::{Level, SafeLabel, Telemetry, TelemetryConfig};
@@ -83,6 +83,37 @@ struct RustSetValueParams {
     element_id: String,
     /// Replacement value. The engine caps this at 100000 characters and never logs it.
     text: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum RustTextSelection {
+    Text,
+    CursorBefore,
+    CursorAfter,
+}
+
+impl From<RustTextSelection> for TextSelection {
+    fn from(value: RustTextSelection) -> Self {
+        match value {
+            RustTextSelection::Text => Self::Text,
+            RustTextSelection::CursorBefore => Self::CursorBefore,
+            RustTextSelection::CursorAfter => Self::CursorAfter,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct RustSelectTextParams {
+    observation_id: String,
+    element_id: String,
+    /// Exact non-empty substring to select or place the cursor around.
+    text: String,
+    /// Optional adjacent context for disambiguation.
+    prefix: Option<String>,
+    /// Optional adjacent context for disambiguation.
+    suffix: Option<String>,
+    selection: RustTextSelection,
 }
 
 #[derive(Debug, Serialize)]
@@ -201,7 +232,9 @@ impl MigrationServer {
                     | EngineError::ActionPreparation(_)
                     | EngineError::InvalidInput(_)
                     | EngineError::SecureField
-                    | EngineError::ValueTargetUnsupported => Outcome::Refused,
+                    | EngineError::ValueTargetUnsupported
+                    | EngineError::TextNotFound
+                    | EngineError::AmbiguousText => Outcome::Refused,
                     EngineError::AccessibilityActionOutcomeUnknown(_) => Outcome::Unknown,
                     _ => Outcome::Error,
                 };
@@ -255,7 +288,9 @@ impl MigrationServer {
                     | EngineError::ActionPreparation(_)
                     | EngineError::InvalidInput(_)
                     | EngineError::SecureField
-                    | EngineError::ValueTargetUnsupported => Outcome::Refused,
+                    | EngineError::ValueTargetUnsupported
+                    | EngineError::TextNotFound
+                    | EngineError::AmbiguousText => Outcome::Refused,
                     EngineError::AccessibilityActionOutcomeUnknown(_) => Outcome::Unknown,
                     _ => Outcome::Error,
                 };
@@ -312,7 +347,9 @@ impl MigrationServer {
                     | EngineError::ActionPreparation(_)
                     | EngineError::InvalidInput(_)
                     | EngineError::SecureField
-                    | EngineError::ValueTargetUnsupported => Outcome::Refused,
+                    | EngineError::ValueTargetUnsupported
+                    | EngineError::TextNotFound
+                    | EngineError::AmbiguousText => Outcome::Refused,
                     EngineError::AccessibilityActionOutcomeUnknown(_) => Outcome::Unknown,
                     _ => Outcome::Error,
                 };
@@ -322,6 +359,73 @@ impl MigrationServer {
                 );
                 CallToolResult::error(vec![ContentBlock::text(format!(
                     "rust_set_value_failed: {error}"
+                ))])
+            }
+        }
+    }
+
+    /// Select one exact unique substring or place the cursor around it.
+    #[tool(
+        name = "mcu_rust_select_text",
+        description = "Select an exact unique substring in an observed non-secure text control, optionally disambiguated by adjacent prefix/suffix, or place the cursor before/after it. Uses UTF-16 AX ranges. Migration probe only."
+    )]
+    fn rust_select_text(
+        &self,
+        Parameters(RustSelectTextParams {
+            observation_id,
+            element_id,
+            text,
+            prefix,
+            suffix,
+            selection,
+        }): Parameters<RustSelectTextParams>,
+    ) -> CallToolResult {
+        let trace = TraceContext::root().with_benchmark_env();
+        let span = self.telemetry.span(
+            SafeLabel::from_static("mcp.rust_select_text"),
+            trace.clone(),
+        );
+        match self.engine.select_text(
+            SelectTextOptions {
+                observation_id,
+                element_id,
+                text,
+                prefix,
+                suffix,
+                selection: selection.into(),
+            },
+            trace.child(),
+        ) {
+            Ok(result) => {
+                span.finish(Outcome::Success, None);
+                CallToolResult::success(vec![ContentBlock::text(
+                    serde_json::to_string(&result)
+                        .expect("Rust select-text result is serializable"),
+                )])
+            }
+            Err(error) => {
+                let outcome = match error {
+                    EngineError::StaleObservation
+                    | EngineError::ElementNotObserved
+                    | EngineError::ElementChanged
+                    | EngineError::ElementIdentityUnavailable
+                    | EngineError::ElementDisabled
+                    | EngineError::ActionUnsupported(_)
+                    | EngineError::ActionPreparation(_)
+                    | EngineError::InvalidInput(_)
+                    | EngineError::SecureField
+                    | EngineError::ValueTargetUnsupported
+                    | EngineError::TextNotFound
+                    | EngineError::AmbiguousText => Outcome::Refused,
+                    EngineError::AccessibilityActionOutcomeUnknown(_) => Outcome::Unknown,
+                    _ => Outcome::Error,
+                };
+                span.finish(
+                    outcome,
+                    Some(SafeLabel::from_static("rust_select_text_failed")),
+                );
+                CallToolResult::error(vec![ContentBlock::text(format!(
+                    "rust_select_text_failed: {error}"
                 ))])
             }
         }
