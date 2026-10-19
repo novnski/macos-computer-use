@@ -24,9 +24,9 @@ const fixtureState = resolve(privateDirectory, "fixture.json");
 const settingsPlist = resolve(privateDirectory, "settings.plist");
 const fixtureDirectory = resolve(artifact, "Batch Fixture.app");
 const fixtureBinary = resolve(fixtureDirectory, "Contents/MacOS/batch-fixture");
-// A known finance bundle id from the production classifier; the executable and pixels remain the
-// harmless Batch Fixture inside this disposable VM.
-const bundleId = "com.coinbase.Coinbase";
+// This identifier is intentionally absent from the production lists. The harmless fixture declares
+// the standard finance category so the E2E proves the bundle-metadata fallback.
+const bundleId = "dev.novnski.macos-computer-use.category-finance";
 const settingsDomain = `dev.novnski.macos-computer-use.worker.rust-blocklist-${process.pid}-${Date.now()}`;
 await mkdir(resolve(fixtureDirectory, "Contents/MacOS"), { recursive: true });
 await mkdir(privateDirectory, { recursive: true, mode: 0o700 });
@@ -47,7 +47,7 @@ execFileSync(
 );
 await writeFile(
   resolve(fixtureDirectory, "Contents/Info.plist"),
-  `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${bundleId}</string><key>CFBundleName</key><string>Batch Fixture</string><key>CFBundleExecutable</key><string>batch-fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
+  `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${bundleId}</string><key>CFBundleName</key><string>Batch Fixture</string><key>CFBundleExecutable</key><string>batch-fixture</string><key>CFBundlePackageType</key><string>APPL</string><key>LSApplicationCategoryType</key><string>public.app-category.finance</string></dict></plist>`,
 );
 signForTests(fixtureDirectory);
 await writeFile(

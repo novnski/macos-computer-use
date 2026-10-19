@@ -187,7 +187,11 @@ This continues the [Phase 1 foundation evidence](phase-1-foundation.md) and the 
   after that toggle was removed. Every transition came through the one-second cache and the fixture
   stayed backgrounded. Evidence:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T17-57-50-536Z/artifacts/rust-blocklist-1792432678993/`.
+- Rust now mirrors the Swift fallback to a running app bundle's `LSApplicationCategoryType` for
+  finance and developer-tools blocks. The revised VM fixture uses an identifier absent from every
+  built-in list and declares only `public.app-category.finance`; the exact Rust build refused it
+  while `blockFinance` was set, allowed it after refresh, and kept it backgrounded. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T18-25-15-481Z/summary.json`.
 
-`LSApplicationCategoryType` fallback classification and browser site patterns still use the Swift
-classifier/extension path; they remain gates before the Rust server can replace the production
-mutation catalog.
+Browser site patterns still use the TypeScript host/extension path; they remain a gate before the
+Rust server can replace the production mutation catalog.

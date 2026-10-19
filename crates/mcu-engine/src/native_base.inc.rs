@@ -18,7 +18,9 @@
         dictionary::CFDictionary,
         number::CFNumber,
         string::CFString,
+        url::CFURL,
     };
+    use core_foundation_sys::bundle::CFBundleCopyInfoDictionaryForURL;
     use core_foundation_sys::preferences::CFPreferencesCopyAppValue;
     use core_graphics::access::ScreenCaptureAccess;
     use core_graphics::{
@@ -217,10 +219,18 @@
             let Some(bundle) = app.bundle_id.as_deref() else {
                 return false;
             };
-            (self.block_password_managers && PASSWORD_MANAGERS.contains(&bundle))
+            if (self.block_password_managers && PASSWORD_MANAGERS.contains(&bundle))
                 || (self.block_finance && FINANCE_APPS.contains(&bundle))
                 || (self.block_developer_tools
                     && (DEVELOPER_APPS.contains(&bundle) || bundle.starts_with("com.jetbrains.")))
+            {
+                return true;
+            }
+            match application_category(app).as_deref() {
+                Some("public.app-category.finance") => self.block_finance,
+                Some("public.app-category.developer-tools") => self.block_developer_tools,
+                _ => false,
+            }
         }
     }
 

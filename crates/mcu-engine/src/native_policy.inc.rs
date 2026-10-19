@@ -122,6 +122,23 @@
             .or_else(|| executable_path(app.pid).map(|path| format!("path:{path}")))
     }
 
+    fn application_category(app: &RunningApplication) -> Option<String> {
+        let native = NSRunningApplication::runningApplicationWithProcessIdentifier(app.pid)?;
+        let path = native.bundleURL()?.path()?.to_string();
+        let url = CFURL::from_path(path, true)?;
+        // SAFETY: `url` stays alive for the call. The Copy-rule result is null or retained.
+        let raw = unsafe { CFBundleCopyInfoDictionaryForURL(url.as_concrete_TypeRef()) };
+        if raw.is_null() {
+            return None;
+        }
+        // SAFETY: CFBundleCopyInfoDictionaryForURL returns a retained property-list dictionary.
+        let info: CFDictionary<CFString, CFType> =
+            unsafe { CFDictionary::wrap_under_create_rule(raw) };
+        info.find(CFString::new("LSApplicationCategoryType"))
+            .and_then(|value| value.downcast::<CFString>())
+            .map(|value| value.to_string())
+    }
+
     fn settings_domain() -> String {
         std::env::var("MACOS_COMPUTER_USE_MIGRATION_SETTINGS_DOMAIN")
             .ok()
