@@ -103,6 +103,22 @@ final class Worker {
     var lastCapture: RetainedCapture?
     /// Counts input and window actions so a zoom can report that the app may have changed since.
     var actionGeneration = 0
+    /// The last macos_start_app of each app in this session: when, the action generation it made,
+    /// and the window-server windows the app already had (none when it was not running). A
+    /// window-created wait right after it counts windows opened since the start (Waits.swift).
+    var starts: [pid_t: (at: Date, generation: Int, wasRunning: Bool, windows: Set<Int>)] = [:]
+    /// The start record a window-created wait may use: same app, within 2 minutes, with no
+    /// action since. Taken once.
+    func takeStart(_ pid: pid_t) -> (wasRunning: Bool, windows: Set<Int>)? {
+        guard let start = starts.removeValue(forKey: pid), start.generation == actionGeneration,
+              Date().timeIntervalSince(start.at) < 120 else { return nil }
+        return (start.wasRunning, start.windows)
+    }
+    static func windowNumbers(_ pid: pid_t) -> Set<Int> {
+        Set((CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? [])
+            .filter { ($0[kCGWindowOwnerPID as String] as? Int) == Int(pid) }
+            .compactMap { $0[kCGWindowNumber as String] as? Int })
+    }
     /// Progress lines for the current request (WorkerProgress.swift).
     let progress = WorkerProgress()
     init(feedback: Feedback = Feedback()) {
@@ -386,6 +402,12 @@ final class Worker {
         var seen = Set<CFHashCode>()
         var truncated = false
         var timedOut = false
+        // A wide container (a spreadsheet's hundreds of visible cells) is read up to its first
+        // `wideChildren` children; the rest wait until the remaining tree is read, so the
+        // window's other controls (a status bar, the toolbars) fit in the limit. Rows go back
+        // into tree order below. Narrower trees read exactly as before (OSWorld 1334ca3e).
+        let wideChildren = 150
+        var deferred: [(children: ArraySlice<AXUIElement>, depth: Int, parent: String)] = []
         let traversalDeadline = min(deadline ?? Date().addingTimeInterval(15), Date().addingTimeInterval(15))
         func visit(_ element: AXUIElement, _ depth: Int, _ parent: String?, children override: [AXUIElement]? = nil) {
             guard Date() < traversalDeadline else { truncated = true; timedOut = true; return }
@@ -425,9 +447,35 @@ final class Worker {
             }
             rows.append(row)
             guard !isSecure else { return }
-            for child in override ?? attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] { visit(child, depth + 1, key) }
+            let children = override ?? attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
+            if override == nil, children.count > wideChildren {
+                deferred.append((children[wideChildren...], depth + 1, key))
+            }
+            for child in override == nil ? Array(children.prefix(wideChildren)) : children { visit(child, depth + 1, key) }
         }
         visit(root, 0, nil, children: rootChildren)
+        let widened = !deferred.isEmpty
+        while !deferred.isEmpty, rows.count < limit, Date() < traversalDeadline {
+            let rest = deferred.removeFirst()
+            for child in rest.children { visit(child, rest.depth, rest.parent) }
+        }
+        if !deferred.isEmpty { truncated = true }
+        if widened {
+            // Tree order: each row after its parent and its parent's earlier children.
+            var children: [String: [[String: Any]]] = [:]
+            var tops: [[String: Any]] = []
+            for row in rows {
+                if let parent = row["parent"] as? String { children[parent, default: []].append(row) } else { tops.append(row) }
+            }
+            var ordered: [[String: Any]] = []
+            ordered.reserveCapacity(rows.count)
+            func emit(_ row: [String: Any]) {
+                ordered.append(row)
+                for child in children[row["elementId"] as? String ?? ""] ?? [] { emit(child) }
+            }
+            tops.forEach(emit)
+            if ordered.count == rows.count { rows = ordered }
+        }
         let observedWindows = windowInfo(app.processIdentifier)
         captures.onUserStop = { [weak self] in self?.feedback.captureStoppedByUser() }
         if captureIndicator, CGPreflightScreenCaptureAccess(), CapturePrivacy.exclusion(.of(app)) == nil, let windowId = observedWindows.first?["windowId"] as? Int { try? captures.ensure(windowId) }
@@ -673,6 +721,7 @@ final class Worker {
         guard let element = focusedElement(pid) else { try refuse("no_text_focus", "Nothing in the app has keyboard focus, so typing would only play the alert sound. Nothing was typed; click or focus a text field first.") }
         guard !secure(element) else { try fail("secure_field", "Text input into secure fields is not supported") }
         if typesLines(text, into: element, pid: pid) { try typeLines(text, pid: pid); return }
+        if typesFields(text, into: element) { try typeFields(text, from: element, pid: pid); return }
         if !foreground, try insertText(text, into: element) { return }
         try sendText(text, pid: pid)
     }
@@ -690,6 +739,96 @@ final class Worker {
             if index > 0 { try checkAction(); try sendKey(["return"], pid) }
             if !line.isEmpty { try sendText(line, pid: pid) }
         }
+    }
+    /// A tab or line break typed into a one-line field is the Tab or Return key, as on a keyboard:
+    /// a spreadsheet cell moves on to the next cell or row, a form to its next field. Inserted as
+    /// text, LibreOffice Calc kept "Total\t=SUM(…)\t…" in one cell (OSWorld 0a2e43bf;
+    /// docs/features/native-actions.md, section 8).
+    func typesFields(_ text: String, into element: AXUIElement) -> Bool {
+        text.contains(where: { $0 == "\t" || $0 == "\n" || $0 == "\r" })
+            && [kAXTextFieldRole, kAXComboBoxRole, "AXSearchField"].contains(textAttribute(element, kAXRoleAttribute))
+    }
+    func typeFields(_ text: String, from element: AXUIElement, pid: pid_t) throws {
+        let normalized = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        // A line break before the end presses Return mid-text, which can send a message or submit a
+        // form and type the rest wherever focus lands: only a grid cell moves on to the next row
+        // (review of 90cee1b). A trailing one is Return, as before.
+        if normalized.dropLast().contains("\n"), !gridCell(element) {
+            try refuse("invalid_input", "The text has a line break before its end, and the focused element is a one-line field, where it would press Return (send or submit) and type the rest wherever focus lands. Nothing was typed. Type the parts separately, and press Return with macos_press_key when you mean it.")
+        }
+        let window = windowOf(element)
+        var focused = element
+        var run = "", typed = 0
+        let characters = Array(normalized)
+        for (index, character) in characters.enumerated() {
+            guard character == "\t" || character == "\n" else { run.append(character); continue }
+            if !run.isEmpty {
+                try sendText(run, pid: pid)
+                typed += run.count
+                // Typing can move focus itself (Calc edits a cell in a new text area): the key's own
+                // move is measured from where focus is once the run has arrived.
+                focused = try focusAfterText(run, pid: pid) ?? focused
+                run = ""
+            }
+            try checkAction()
+            let key = character == "\t" ? "Tab" : "Return"
+            try sendKey([character == "\t" ? "tab" : "return"], pid)
+            typed += 1
+            guard index < characters.count - 1 else { break }
+            // The key moves focus asynchronously. The rest is typed only once focus has settled on
+            // another editable, non-secure element of the same window; anything else stops here
+            // with nothing more sent (review of 90cee1b).
+            func stop(_ code: String, _ why: String) -> Failure {
+                Failure(code: code, message: "\(key) \(why), so the rest of the text was not typed (\(typed) of \(normalized.count) characters were). Observe before deciding what to do; do not replay.", details: ["typedCharacters": typed, "totalCharacters": normalized.count])
+            }
+            let deadline = Date().addingTimeInterval(1)
+            var now = focusedElement(pid)
+            while now.map({ CFEqual($0, focused) }) ?? true, Date() < deadline {
+                try hold(20)
+                now = focusedElement(pid)
+            }
+            guard let current = now, !CFEqual(current, focused) else { throw stop("focus_not_moved", "did not move keyboard focus within 1 s") }
+            if secure(current) { throw stop("secure_field", "moved keyboard focus to a secure field; text input into secure fields is not supported") }
+            guard editableText(current), let here = window, let there = windowOf(current), CFEqual(here, there) else {
+                throw stop("focus_unconfirmed", "moved keyboard focus to an element that is not an editable field of the same window")
+            }
+            focused = current
+        }
+        if !run.isEmpty { try sendText(run, pid: pid) }
+    }
+    /// The focused element once it shows the typed run (0.5 s at most; its value may be unreadable
+    /// or changed by the app, then whatever has focus at the end).
+    func focusAfterText(_ run: String, pid: pid_t) throws -> AXUIElement? {
+        let deadline = Date().addingTimeInterval(0.5)
+        var now = focusedElement(pid)
+        while Date() < deadline {
+            if let current = now, let value = stringValue(current), value.contains(run) { return current }
+            try hold(15)
+            now = focusedElement(pid)
+        }
+        return now
+    }
+    /// A spreadsheet cell: Return moves to the next row there (Calc lists cells in an AXTable).
+    func gridCell(_ element: AXUIElement) -> Bool {
+        if textAttribute(element, kAXRoleAttribute) == kAXCellRole { return true }
+        guard let parent = attribute(element, kAXParentAttribute), CFGetTypeID(parent) == AXUIElementGetTypeID() else { return false }
+        return [kAXTableRole, "AXGrid"].contains(textAttribute(unsafeBitCast(parent, to: AXUIElement.self), kAXRoleAttribute))
+    }
+    /// A field that takes typed text.
+    func editableText(_ element: AXUIElement) -> Bool {
+        [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(textAttribute(element, kAXRoleAttribute))
+            || AXActionSupport.settable(element, kAXValueAttribute)
+    }
+    /// The element's window: AXWindow, else the nearest ancestor that is one.
+    func windowOf(_ element: AXUIElement) -> AXUIElement? {
+        if let window = attribute(element, kAXWindowAttribute), CFGetTypeID(window) == AXUIElementGetTypeID() { return unsafeBitCast(window, to: AXUIElement.self) }
+        var current = element
+        for _ in 0..<40 {
+            if [kAXWindowRole, kAXSheetRole].contains(textAttribute(current, kAXRoleAttribute)) { return current }
+            guard let parent = attribute(current, kAXParentAttribute), CFGetTypeID(parent) == AXUIElementGetTypeID() else { return nil }
+            current = unsafeBitCast(parent, to: AXUIElement.self)
+        }
+        return nil
     }
     // findMenuItem/menuShortcut live in AXActions.swift.
     func sendText(_ text: String, pid: pid_t) throws {
@@ -911,8 +1050,13 @@ final class Worker {
     }
     func mouse(_ point: CGPoint, type: CGEventType, button: CGMouseButton, count: Int, pid: pid_t, flags: CGEventFlags = []) throws {
         if ![CGEventType.leftMouseUp, .rightMouseUp, .otherMouseUp].contains(type) { try checkAction() }
+        if warpPointer {
+            CGWarpMouseCursorPosition(point)
+            CGAssociateMouseAndMouseCursorPosition(1)
+            pointer.movedPointer = true
+        }
         let windows = windowInfo(pid, cached: true)
-        let window = modalAwareWindow(containing: point, in: windows) ?? windows.first
+        let window = capturedWindow(containing: point, in: windows) ?? modalAwareWindow(containing: point, in: windows) ?? windows.first
         let windowId = window?["windowId"] as? Int ?? 0
         try primePointerIfNeeded(type, pid: pid, window: window)
         guard let cocoaType = NSEvent.EventType(rawValue: UInt(type.rawValue)),
@@ -941,6 +1085,43 @@ final class Worker {
         }
         try postPointer(event, pid: pid)
     }
+    /// The action would post pointer events to an app that reads the real pointer (GlobalPointerApps):
+    /// a coordinate click, a click on an element without AXPress that is not a text-like element it
+    /// focuses, a right-click, a drag, a scroll, or a context menu opened by a right-click.
+    func pointerInputToGlobalPointerApp(_ input: [String: Any], _ state: Snapshot) -> Bool {
+        let operation = input["operation"] as? String ?? ""
+        guard ["click", "drag", "scroll", "context_menu"].contains(operation), GlobalPointerApps.uses(runningApplication(state.pid)) else { return false }
+        let element = input["elementId"] != nil ? try? target(input, state) : nil
+        switch operation {
+        case "click":
+            let special = (input["button"] as? String ?? "left") != "left" || (input["count"] as? Int ?? 1) != 1 || input["key"] != nil || (input["durationMs"] as? Double ?? 0) > 0
+            guard let element = element, !special else { return true }
+            return !actions(element).contains(kAXPressAction) && !focusableTextElement(element)
+        case "context_menu":
+            let method = input["menuMethod"] as? String ?? "auto"
+            return method == "right_click" || !(element.map { actions($0).contains("AXShowMenu") } ?? false)
+        default: return true
+        }
+    }
+    func focusableTextElement(_ element: AXUIElement) -> Bool {
+        [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole, "AXSearchField", kAXCellRole].contains(textAttribute(element, kAXRoleAttribute))
+            && AXActionSupport.settable(element, kAXFocusedAttribute)
+    }
+    /// The app's window that covers this action's point above the screenshot's window, if any.
+    func windowCoveringCapture(at point: CGPoint, pid: pid_t) -> BlockerScreenWindow? {
+        guard let id = captureWindow else { return nil }
+        let rows = blockerScreenWindows().filter { $0.pid == pid && $0.layer == 0 && $0.bounds.contains(point) }
+        guard let index = rows.firstIndex(where: { $0.id == id }), index > 0 else { return nil }
+        return rows.first
+    }
+    /// The screenshot's window, when this action's point came from its image and lies in it.
+    func capturedWindow(containing point: CGPoint, in windows: [[String: Any]]) -> [String: Any]? {
+        guard let id = captureWindow else { return nil }
+        return windows.first { row in
+            (row["windowId"] as? Int) == id
+                && ((row["bounds"] as? [String: Any]).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) }?.contains(point) ?? false)
+        }
+    }
     func windowLocal(_ point: CGPoint, bounds: CGRect, pid: pid_t) -> CGPoint {
         // CGEventSetWindowLocation uses top-left coordinates. AppKit performs
         // its own conversion to locationInWindow; pre-flipping inverts input.
@@ -948,10 +1129,15 @@ final class Worker {
     }
     func routeScroll(_ event: CGEvent, point: CGPoint, pid: pid_t) throws {
         let windows = windowInfo(pid, cached: true)
-        let window = modalAwareWindow(containing: point, in: windows) ?? windows.first
+        let window = capturedWindow(containing: point, in: windows) ?? modalAwareWindow(containing: point, in: windows) ?? windows.first
         guard let window = window, let id = window["windowId"] as? Int,
               let bounds = window["bounds"] as? [String: Any], let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { try fail("window_not_found", "No window for scroll delivery") }
         event.location = point
+        if warpPointer {
+            CGWarpMouseCursorPosition(point)
+            CGAssociateMouseAndMouseCursorPosition(1)
+            pointer.movedPointer = true
+        }
         event.setIntegerValueField(.eventTargetUnixProcessID, value: Int64(pid))
         event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(id))
         event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(id))
@@ -968,6 +1154,10 @@ final class Worker {
     /// and runs the wrapped action inside it; the guard adds its user-input check to every checkpoint.
     var actionLockHeld = false
     var actionGuard: (() throws -> Void)?
+    /// Pointer events of this action move the hardware pointer first (GlobalPointerApps, in front).
+    var warpPointer = false
+    /// The window of the screenshot this action's coordinates came from (screenCoordinates).
+    var captureWindow: Int?
     func withActionLock<T>(_ body: () throws -> T) throws -> T {
         if actionLockHeld { return try body() }
         let directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/macos-computer-use")
@@ -1051,6 +1241,36 @@ final class Worker {
             }
             let specialClick = (input["button"] as? String ?? "left") != "left" || (input["count"] as? Int ?? 1) != 1 || input["key"] != nil || duration > 0
             let axClick = try operation == "click" && input["elementId"] != nil && !specialClick && actions(target(input,state)).contains(kAXPressAction)
+            // LibreOffice (VCL) places a click at the real pointer, not at the event's position, so a
+            // click sent in the background lands wherever the user's pointer is (OSWorld 1334ca3e,
+            // 0bf05a7d, 0a2e43bf). An element that takes focus (a sheet's cell) is focused through
+            // Accessibility; other pointer input needs the app in front under a lease, which moves
+            // the pointer for it and puts it back (docs/features/native-actions.md, section 11).
+            let globalPointer = pointerInputToGlobalPointerApp(input, state)
+            // Focusing is what a click does only for text-like elements (a cell, a field); a radio
+            // button focused this way stays unselected (measured in LibreOffice's Zoom dialog).
+            let focusClick = GlobalPointerApps.uses(runningApplication(state.pid)) && operation == "click" && input["elementId"] != nil && !axClick && !specialClick
+                && ((try? target(input, state)).map(focusableTextElement) ?? false)
+            // Moving the real pointer is foreground input: only under a lease (delivery "foreground"
+            // always makes one for these actions, also for an app already in front), which applies
+            // the user's foreground policy, watches their input and puts the pointer back (review
+            // of 90cee1b).
+            let pointerLeased = actionGuard != nil && NSWorkspace.shared.frontmostApplication?.processIdentifier == state.pid
+            if globalPointer, !pointerLeased {
+                throw Failure(code: "pointer_requires_foreground", message: "\(runningApplication(state.pid)?.localizedName ?? "This app") takes a click's position from the real mouse pointer, not from the event, so pointer input sent in the background lands wherever the pointer is. Nothing was sent. Click a cell or another focusable element by elementId (it is selected through Accessibility), use keys and macos_menu, or pass delivery \"foreground\": the pointer then moves to the point for the action and is put back, when the user's foreground policy allows it.", details: ["appKind": "global_pointer"], sentNothing: true)
+            }
+            captureWindow = input["captureWindowId"] as? Int
+            defer { captureWindow = nil }
+            // GTK takes a click in the topmost of the app's windows under the point, whatever window
+            // the event names: a click in GIMP's Preferences, under its main window, opened the main
+            // window's colour dialog (OSWorld fbb548ca). Raising it inside the action did not take
+            // (GTK kept the main window key, measured); a raise before the screenshot does.
+            if ["click", "drag"].contains(operation), let x = input["x"] as? Double, let y = input["y"] as? Double,
+               GtkApps.uses(runningApplication(state.pid)), let cover = windowCoveringCapture(at: CGPoint(x: x, y: y), pid: state.pid), let captured = captureWindow {
+                throw Failure(code: "window_covered", message: "Window \(cover.id)\(cover.name.isEmpty ? "" : " \"\(cover.name)\"") of the app covers this point above the screenshot's window \(captured), and this app (GTK) takes a click in the topmost of its windows there. Nothing was sent. Raise the screenshot's window first with macos_window {operation: \"raise\", windowId: \(captured)}, then take a new screenshot of it.", details: ["coveringWindowId": cover.id, "windowId": captured], sentNothing: true)
+            }
+            warpPointer = globalPointer && pointerLeased
+            defer { warpPointer = false }
             try feedback.begin(app: runningApplication(state.pid)?.localizedName ?? state.bundle, operation: operation, session: sessionID, pid: state.pid)
             defer { feedback.finish() }
             let location: CGPoint?
@@ -1066,7 +1286,7 @@ final class Worker {
                 if operation == "click" { try feedback.press() }
             }
             try checkAction()
-            let needsEvents = ["type_text", "press_key", "paste", "scroll", "drag", "move", "context_menu"].contains(operation) || (operation == "click" && !axClick)
+            let needsEvents = ["type_text", "press_key", "paste", "scroll", "drag", "move", "context_menu"].contains(operation) || (operation == "click" && !axClick && !focusClick)
             let wasBackground = NSWorkspace.shared.frontmostApplication?.processIdentifier != state.pid
             let background = input["delivery"] as? String == "background"
             if needsEvents && wasBackground {
@@ -1107,6 +1327,11 @@ final class Worker {
                         let reason = code == .failure ? "-25200: the app refused it" : "-25205: the app does not support it on this element"
                         try fail("accessibility_error", "AXPress failed (AX error \(reason), so it most likely did not happen). Observe again; if the element is unchanged, click its center with x \(Int(rect.midX.rounded())), y \(Int(rect.midY.rounded())) instead, which such apps accept.")
                     } else { try axCheck(code, action) }
+                } else if focusClick {
+                    let element = try target(input, state)
+                    try checkAction()
+                    try axCheck(AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue), "focus the element")
+                    extraResult = ["selection": ["route": "accessibility_focus"]]
                 } else {
                     let location: CGPoint
                     if input["elementId"] != nil, let rect = frame(try target(input,state)) { location = CGPoint(x:rect.midX,y:rect.midY) }
@@ -1128,6 +1353,7 @@ final class Worker {
                         defer { try? mouse(location, type: up, button: button, count: count, pid: state.pid, flags: flags) }
                         try hold(duration > 0 ? duration : 50)
                     }
+
                 }
             case "set_value":
                 let element = try target(input, state)
@@ -1263,6 +1489,10 @@ final class Worker {
                 }
             default: try fail("unknown_operation", "Unsupported action \(operation)")
             }
+            // The app reads the pointer when it handles each event, not when it was posted: keep it
+            // there until the input is handled, watching for the user's own (the lease's check
+            // stops the action); the lease then puts the pointer back.
+            if warpPointer { for _ in 0..<5 { try hold(30); try checkAction() } }
             // The single tools add the next observation (Successor.swift); batch steps strip these keys.
             var result: [String: Any] = ["status": "dispatched", "operation": operation, "message": input["coordinateSpace"] as? String == "screenshot"
                 ? "Dispatched, not verified. Never replay it blindly. The screenshot's observation is used up: take a new screenshot or observe for the next action."
@@ -1454,7 +1684,9 @@ final class Worker {
                 try fail("app_stopped_by_user", "The user stopped this app in the current task; no app was launched")
             }
             let bundleId = Bundle(url: url)?.bundleIdentifier
-            let wasRunning = NSWorkspace.shared.runningApplications.contains { $0.bundleURL?.standardizedFileURL == url.standardizedFileURL || (bundleId != nil && $0.bundleIdentifier == bundleId) }
+            let running = NSWorkspace.shared.runningApplications.first { $0.bundleURL?.standardizedFileURL == url.standardizedFileURL || (bundleId != nil && $0.bundleIdentifier == bundleId) }
+            let wasRunning = running != nil
+            let windowsBefore = running.map { Worker.windowNumbers($0.processIdentifier) } ?? []
             let onAgentDesk = input["onAgentDesk"] as? Bool == true
             if onAgentDesk { try requireAX(); try AgentDesk.shared.requireEnabled() }
             let documents = try documentURLs(input["open"], app: bundleId, appURL: url)
@@ -1463,6 +1695,7 @@ final class Worker {
                 : try openDocuments(documents, with: url)
             try feedback.begin(app: app.localizedName ?? identity, operation: "starting", session: sessionID, pid: app.processIdentifier)
             defer { feedback.finish() }
+            starts[app.processIdentifier] = (Date(), actionGeneration, wasRunning, wasRunning ? windowsBefore : [])
             var started: [String: Any] = ["status": "dispatched", "app": appJSON(app)]
             if !documents.isEmpty { started["opened"] = documents.map { $0.isFileURL ? $0.path : $0.absoluteString } }
             // The Agent Desk manages the windows it adopts; otherwise Placement.swift moves new

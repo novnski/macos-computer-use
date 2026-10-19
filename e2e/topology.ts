@@ -932,6 +932,34 @@ try {
     decision?: { agentDisplay: number | null };
     reason?: string;
   };
+  // A window-created wait right after macos_start_app counts the windows opened since the start.
+  // These three opened before the wait, which used to wait out its whole timeout (fbb548ca).
+  const createdSinceStart = await call("macos_wait", {
+    app: placementApp,
+    conditions: [{ kind: "window", event: "created" }],
+    timeoutMs: 3000,
+    observe: false,
+  });
+  const sinceStart = (
+    createdSinceStart.conditions as { detail?: { since?: string } }[]
+  )[0];
+  check(
+    "a window-created wait right after start_app counts windows opened since the start",
+    createdSinceStart.matched === true &&
+      sinceStart?.detail?.since === "start_app",
+    createdSinceStart,
+  );
+  // Taken once: the next wait compares with the windows open when it starts.
+  await call(
+    "macos_wait",
+    {
+      app: placementApp,
+      conditions: [{ kind: "window", event: "created" }],
+      timeoutMs: 500,
+      observe: false,
+    },
+    "wait_timeout",
+  );
   // The agent display shows a full-screen Space: the windows go to its hidden desktop Space,
   // and every result says so.
   const agentShowsFullScreen =

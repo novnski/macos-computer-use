@@ -150,8 +150,9 @@ says which ID replaced the one you sent.
 
 To click what a screenshot shows, pass the window screenshot's `captureId` as `observationId`
 with `x`/`y` in that image's pixels (no conversion to screen points); it works for one action,
-then capture again or observe. A trailing newline in `macos_type_text` presses Return in a
-one-line field.
+then capture again or observe. In a one-line field, a spreadsheet cell included,
+`macos_type_text` types a tab as Tab and a line break as Return, as a keyboard does:
+`"Total\t=SUM(B2:B11)\n"` fills two cells and moves down a row.
 
 Input goes to the app in the background by default. `delivery: "foreground"` (or
 `foreground: "lease"`) brings the app to the front for one action and gives the user's app back
@@ -174,6 +175,16 @@ positions. Secure fields are never written or read. A drag that selects an area 
 marquee) goes from one corner to the opposite corner; look at the selection before acting on it
 (crop, delete). The Dock has no window: its items are elements of
 `macos_observe {app: "com.apple.dock"}`.
+
+LibreOffice places clicks at the real pointer, so its background coordinate clicks are refused
+(`pointer_requires_foreground`). In Calc, click a cell by its element ID (cells are text fields
+titled with their address, `AXTextField "D2"`), type a row with `\t` between cells and `\n` at the
+end, extend a selection with keys (`shift+down`, `shift+cmd+down`), and use `macos_menu` for
+commands (View > Zoom > Zoom… opens the zoom dialog). Radio buttons and other non-text controls
+in its dialogs need `delivery: "foreground"`. GIMP's windows expose no controls: use screenshots,
+`macos_menu` (GIMP > Settings…, Image > Scale Image…, File > Export As… writes a copy) and keys.
+A click in a GIMP window that another of its windows covers is refused (`window_covered`): raise
+it with `macos_window`, take a new screenshot, then click.
 
 With the CLI each command is one connection, so IDs do not carry between commands: target
 by attributes instead.

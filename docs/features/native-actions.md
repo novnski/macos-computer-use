@@ -198,6 +198,22 @@ scale/zoom, batching and whole-display capture are other pages.
 8. Regression: the fixture's insertion stall, with the default `type_text` and no options,
    must leave the text exactly once, both for a stall longer than two messaging timeouts and
    for a stall after a context menu call.
+9. (Follow-up, written before implementation) A tab or line break typed into a one-line field
+   (`AXTextField`, `AXComboBox`, `AXSearchField`) must be the Tab or Return key, as on a
+   keyboard. Inserted as text, LibreOffice Calc kept `Total\t=SUM(B2:B11)\t…` in one cell,
+   where a person's Tab moves to the next cell and Return to the next row (OSWorld 0a2e43bf).
+   The text between them goes as key events, in order behind the keys, so it lands where the
+   key moved focus; Accessibility insertion would go to the element read before the key. Text
+   areas keep their rule (line breaks are Return, a tab stays text). Fail closed (review of
+   90cee1b): after each key the rest is typed only once focus has settled (within 1 s) on
+   another editable, non-secure element of the same window, measured from where focus was once
+   the text before the key had arrived (Calc edits a cell in a new text area). Focus that did not
+   move (`focus_not_moved`), moved into a secure field (`secure_field`) or to anything else
+   (`focus_unconfirmed`) stops the call with nothing more sent, and it says how much was typed.
+   A line break before the end of the text presses Return mid-text (send, submit), so it is
+   refused before anything is typed (`invalid_input`), except in a grid cell (an `AXCell`, or a
+   field in an `AXTable` as Calc's cells), where Return moves to the next row; a trailing one is
+   Return, as before. `textRoute` `accessibility` and `value` still insert the text as it is.
 
 ### 9. Context menus and the user's own input (follow-up, written before implementation)
 
@@ -253,6 +269,50 @@ clicks and steps left it at 0.71. Failure modes:
 `cua`'s `setValue(index, value)` takes a number or text. Checked in `bun e2e/batch.ts` ("a refusal
 that sent nothing keeps its observation"): the fixture's step slider (value not settable, steps of
 0.0625) goes from 0.75 to exactly 0.5 by increments, and the NSSlider to 60 by value.
+
+### 11. Pointer input by app toolkit (OSWorld port, LibreOffice and GIMP; written before implementation)
+
+Measured in the OSWorld lab (macOS 15.6.1, LibreOffice 25.2, GIMP 3.2) with the CLI and an MCP
+client, then covered by stand-ins in `bun e2e/native-actions.ts`: this fixture's binary in bundles
+that carry the library the worker detects.
+
+1. **LibreOffice places a click at the real pointer.** VCL's macOS backend takes every click's
+   position from `[NSEvent mouseLocation]` (vcl/osx/salframeview.mm, `sendMouseEventToFrame`),
+   never from the event. A click posted to the process lands wherever the user's pointer is: every
+   coordinate click of the three Calc episodes (1334ca3e, 0bf05a7d, 0a2e43bf) did nothing,
+   `delivery: "foreground"` included, so no cell was ever selected and the typing went into A1.
+   Found from the bundle's `Contents/Frameworks/libvclplug_osxlo.dylib` (25.2 merges the other
+   libraries) or `libvcllo.dylib`.
+2. **A cell or field is focused through Accessibility.** Calc lists its visible cells as
+   `AXTextField`s titled with their address; setting `AXFocused` on one moves the cell cursor there
+   (the Name Box reads it). A `macos_click` by `elementId` on a text-like element (text field, text
+   area, combo box, search field, cell) of such an app does that, in the background, and reports
+   `selection.route: "accessibility_focus"`. Not for radio buttons or check boxes: focused that way,
+   LibreOffice's Zoom dialog radio stayed unselected.
+3. **Other pointer input needs a foreground lease.** In the background, a coordinate click, a
+   right-click, a drag, a scroll or a right-click context menu is refused before anything is sent
+   (`pointer_requires_foreground`), with the routes that work. Moving the real pointer is
+   foreground input (review of 90cee1b): `delivery: "foreground"` always runs it as a lease, also
+   for an app already in front, so the user's foreground policy decides (refused under never,
+   the idle wait under when_idle); the hardware pointer moves to each event's point (as a hover
+   in a lease already does) and stays 150 ms after the input, since the app reads it when it
+   handles the event, while the lease's input check stops the action if the user moves the mouse
+   (`user_input_during_lease`); the lease puts the pointer back. `pointer.movedPointer` says so.
+4. **A screenshot click goes to the screenshot's window.** x/y of a window screenshot's
+   `captureId` are points the model saw in that window: the events name that window when it
+   contains the point, even if another window of the app covers the point (before, the topmost of
+   the app's windows there took them).
+5. **GTK takes a click in its topmost window there.** GIMP's Preferences under its main window: a
+   click at its "Theme" row, routed to Preferences, opened the main window's colour dialog (also in
+   fbb548ca). Raising Preferences inside the action did not take (GTK kept the main window key and
+   took the next click there, measured three times); a raise before a new screenshot does, once GTK
+   has applied it, which can take a second. So for a GTK app (`libgtk-3.0.dylib` in the bundle), a
+   screenshot click whose window another window of the app covers at the point is refused before
+   sending (`window_covered`, naming both windows), and `macos_window` raise waits up to 2 s until
+   GTK reports the window focused (`gtkFocused`).
+6. GIMP's windows expose no content to Accessibility (title-bar buttons only), so GIMP is screenshots,
+   coordinate clicks, keys and menus; `macos_menu` works for both apps (GIMP > Settings…, View >
+   Zoom > Zoom…).
 
 ## API
 

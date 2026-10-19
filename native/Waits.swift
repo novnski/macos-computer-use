@@ -312,6 +312,9 @@ fileprivate final class Condition {
     var windowTitle: String?
     var windowExact = false
     var baselineSurfaces: [AXUIElement] = []
+    /// A created-window condition right after macos_start_app compares with the app's windows at
+    /// the start, not at the wait (fbb548ca waited 60 s for a window that opened in between).
+    var sinceStart = false
     var baselineFocus: AXUIElement?
     var bundleId: String?
     var baselinePids = Set<pid_t>()
@@ -723,6 +726,8 @@ final class Waiter {
     private let observeAtEnd: Bool
     private var targetName = ""
     private var targetLaunch: Date?
+    /// The app's start record (Worker.takeStart), when this wait follows its macos_start_app.
+    private var startRecord: (wasRunning: Bool, windows: Set<Int>)?
     private let queue: DispatchQueue
     // Signalling state, guarded by `signal`.
     private let signal = NSCondition()
@@ -925,6 +930,7 @@ final class Waiter {
                 pid = app.processIdentifier
                 targetLaunch = app.launchDate
                 targetName = app.localizedName ?? app.bundleIdentifier ?? identity
+                if conditions.contains(where: { $0.kind == "window" && $0.state == "created" }) { startRecord = worker.takeStart(app.processIdentifier) }
                 // Registers the app in the menu (so per-app Stop reaches this wait) and refuses a
                 // paused worker or an app the user stopped for this session.
                 try worker.feedback.begin(app: targetName, operation: "waiting", session: session, pid: app.processIdentifier)
@@ -1051,7 +1057,17 @@ final class Waiter {
                 case ("window", _):
                     guard snap.complete else { try fail("wait_baseline_unavailable", "The app did not answer while reading its windows (\(snap.problem ?? "incomplete")). Observe, then wait again.") }
                     let surfaces = snap.surfaces
-                    if condition.state == "created" { condition.baselineSurfaces = surfaces.map(\.element) }
+                    if condition.state == "created", let start = startRecord {
+                        // Windows the app had before the start stay the baseline; any other one opened
+                        // since. A surface without a window number (an AX-only one) counts as new only
+                        // after a fresh launch.
+                        condition.baselineSurfaces = surfaces.filter { surface in
+                            guard start.wasRunning else { return false }
+                            guard let id = TopologyPrivate.windowID(surface.element) else { return true }
+                            return start.windows.contains(id)
+                        }.map(\.element)
+                        condition.sinceStart = true
+                    } else if condition.state == "created" { condition.baselineSurfaces = surfaces.map(\.element) }
                     else {
                         condition.baselineSurfaces = surfaces.filter { condition.surfaceMatches($0) }.map(\.element)
                         guard !condition.baselineSurfaces.isEmpty else {
@@ -1146,6 +1162,7 @@ final class Waiter {
             let surfaces = snap.surfaces
             detail["surfaces"] = surfaces.map { ["type": condition.surfaceType($0), "title": String($0.title.prefix(200)), "role": $0.role, "subrole": $0.subrole] }
             if condition.state == "created" {
+                if condition.sinceStart { detail["since"] = "start_app" }
                 let created = surfaces.first { node in condition.surfaceMatches(node) && !condition.baselineSurfaces.contains { CFEqual($0, node.element) } }
                 if let created = created { detail["surface"] = ["type": condition.surfaceType(created), "title": created.title, "role": created.role, "subrole": created.subrole] }
                 condition.update(holds: created != nil, trigger: trigger, detail: detail, at: now)

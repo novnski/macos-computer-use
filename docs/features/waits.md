@@ -52,6 +52,12 @@ never a silent success.
     cannot satisfy a value match or `valueChanged`.
 15. The macOS screen-sharing indicator window that a capture attaches to an app
     is not app content and must not satisfy `window created`.
+15a. (Follow-up) `window created` right after `macos_start_app` must count the windows the
+   launch opened, even when they opened before the wait began: OSWorld fbb548ca started GIMP,
+   waited for a window, and waited out 60 s because GIMP's two windows were already open at the
+   wait's start. The first window-created wait of that app after its start, with no action in
+   between and within 2 minutes, compares with the app's windows at the start (none after a
+   fresh launch) and says `detail.since: "start_app"`; later waits compare with their own start.
 16. Windows on another Space are omitted by `kAXWindows`; main/focused windows
     are still included. A window moved to another Space can look closed
     (documented limit, not hidden).
@@ -180,7 +186,7 @@ MCP tool `macos_wait` (read-only):
 | kind | fields | semantics |
 | --- | --- | --- |
 | `element` | `state`: `appears` `disappears` `enabled` `focused` `valueChanged`; `match` {`role`, `subrole`, `title`, `identifier`, `value`, `description`, `exact`}; `fromValue` | level states hold while true (also at the start); `valueChanged` latches when the first match differs from its starting value or `fromValue`. Role/subrole compare exactly, other fields by substring unless `exact`. |
-| `window` | `event`: `created` `closed`; `type`: `any` `window` `sheet` `dialog`; `title`, `exact` | relative to the start; latches. `dialog` = subrole `AXDialog`/`AXSystemDialog`, `sheet` = role `AXSheet`. |
+| `window` | `event`: `created` `closed`; `type`: `any` `window` `sheet` `dialog`; `title`, `exact` | relative to the start (for the first `created` wait after `macos_start_app` of that app with no action between: relative to the app's start, failure mode 15a); latches. `dialog` = subrole `AXDialog`/`AXSystemDialog`, `sheet` = role `AXSheet`. |
 | `focusChanged` | optional `match` | the app's focused element differs from the start (and matches); latches. |
 | `app` | `event`: `launched` (needs `bundleId`), `terminated` (`bundleId` or the target), `notResponding` (target; `thresholdMs` 250–10000, default 2000) | `launched`/`notResponding` latch; `terminated` holds while no process remains. |
 | `visualSettle` | `quietMs` 100–10000 (default 500), `windowId` | no changed frame for `quietMs`; needs Screen Recording. |
