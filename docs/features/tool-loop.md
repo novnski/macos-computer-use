@@ -682,9 +682,12 @@ image paired with the next observation, as `macos_observe {includeScreenshot}` a
    observation of its own (a `captureId` click, a late answer) still gets the capture: the paired
    read is the look the agent would take next, so it also lifts the observation-free gate
    (section 14, item 3). An action that fails gets none.
-5. **One ID, one meaning.** The paired observation replaces the action's next observation: element
-   IDs as from `macos_observe`, x/y in screen points (the image line says how pixels map), not a
-   `captureId`'s pixel space.
+5. **One ID, one meaning.** The paired observation replaces the action's next observation, with
+   its own element list, so every listed element is usable with its ID: element IDs as from
+   `macos_observe`, x/y in screen points (the image line says how pixels map), not a
+   `captureId`'s pixel space. A capture that failed after its read began replaced the action's
+   next observation too: the result then has no observationId (`requiresObservation`) and asks
+   for an observe, never a dead ID (review of 4496d9b).
 6. **Tokens.** One downscaled image per call that asks (the default image limits); batch steps and
    `finalCapture` are unchanged; the speed gate's budgets apply only to calls without it.
 

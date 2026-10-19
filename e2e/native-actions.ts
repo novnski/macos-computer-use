@@ -1774,6 +1774,10 @@ try {
       assert.equal(image?.type, "image", JSON.stringify(shot));
       assert.ok((image?.data?.length ?? 0) > 1000);
       assert.ok(Number(shot.pixelWidth) > 0);
+      // Its elements come with its ID (review of 4496d9b): the canvas click opened nothing new,
+      // so these are the paired read's, not the action's new ones.
+      const listed = (reply.data?.elements as string[] | undefined) ?? [];
+      assert.ok(listed.length > 0, JSON.stringify(reply.data));
       // The paired read is the next observation: it authorizes the next action.
       const next = await ok("macos_click", {
         observationId: reply.data?.observationId,
