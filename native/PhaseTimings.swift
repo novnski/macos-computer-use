@@ -96,7 +96,12 @@ extension Worker {
         if operation == "press_key" {
             let key = try string(input, "key")
             let parts = key.lowercased().split(separator: "+").map(String.init)
-            guard let (item, path) = findMenuItem(parts, pid: app.processIdentifier) else {
+            // The operator's Pause and Stop and the activity indicator come before the app's menus
+            // are read, as for any other read of the app (review of f6158fc).
+            try feedback.begin(app: name, operation: "reading menus", session: sessionID, pid: app.processIdentifier)
+            let match = findMenuItem(parts, pid: app.processIdentifier)
+            feedback.finish()
+            guard let (item, path) = match else {
                 try refuse("observation_required", "Without an observation, only a shortcut of one of \(name)'s menu commands runs; \(key) is none, so it would go to whatever has focus. Nothing was sent. Observe the app and pass its observationId.")
             }
             guard attribute(item, kAXEnabledAttribute) as? Bool != false else {

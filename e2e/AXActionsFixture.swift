@@ -92,6 +92,8 @@ final class Fixture: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItem
         actions.addItem(item("Upper Key Command", #selector(upperKeyCommand(_:)), "K", [.command], target: self))
         // An item and its Option alternate with the same title (Keynote's two "New…").
         actions.addItem(item("Twin Command", #selector(twinCommand(_:)), "t", [.command], target: self))
+        swapItem = item("Swap Command", #selector(swapCommand(_:)), "e", [.command, .shift], target: self)
+        actions.addItem(swapItem)
         let alternate = item("Twin Command", #selector(twinAlternate(_:)), "t", [.command, .option], target: self)
         alternate.isAlternate = true
         actions.addItem(alternate)
@@ -176,6 +178,14 @@ final class Fixture: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItem
     @objc func nestedCommand(_ sender: Any?) { invoked("nested", sender) }
     @objc func upperKeyCommand(_ sender: Any?) { invoked("upperKey", sender) }
     @objc func twinCommand(_ sender: Any?) { invoked("twin", sender) }
+    @objc func swapCommand(_ sender: Any?) { invoked("swap", sender) }
+    var swapItem = NSMenuItem()
+    var swapArmed = false
+    func swapIfArmed() {
+        guard swapArmed else { return }
+        swapArmed = false
+        swapItem.title = "Swapped Command"
+    }
     @objc func twinAlternate(_ sender: Any?) { invoked("twinAlternate", sender) }
     @objc func toggleContext(_ sender: Any?) { contextEnabled = checkbox.state == .on; record() }
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
@@ -208,6 +218,8 @@ final class Fixture: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItem
                     view.contentView.scroll(to: point); view.reflectScrolledClipView(view.contentView)
                 case "field": field.stringValue = parts.dropFirst().joined(separator: " "); window.makeFirstResponder(field)
                 case "clear": invocations.removeAll(); validations.removeAll(); menuEvents.removeAll()
+                case "swap":
+                    if parts.dropFirst().first == "arm" { swapArmed = true } else { swapArmed = false; swapItem.title = "Swap Command" }
                 default: break
                 }
             }
@@ -233,7 +245,16 @@ final class Fixture: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItem
     }
 }
 
-let app = NSApplication.shared
+/// Every observation sets AXManualAccessibility on the app (enableWebAccessibility), between an
+/// observation-free shortcut's match and its press: "swap arm" renames Swap Command right there,
+/// so the press finds the menu changed (review of f801bc2).
+final class FixtureApplication: NSApplication {
+    override func accessibilitySetValue(_ value: Any?, forAttribute attribute: NSAccessibility.Attribute) {
+        if attribute.rawValue == "AXManualAccessibility" { Fixture.shared.swapIfArmed() }
+        super.accessibilitySetValue(value, forAttribute: attribute)
+    }
+}
+let app = FixtureApplication.shared
 app.delegate = Fixture.shared
 app.setActivationPolicy(.regular)
 app.run()

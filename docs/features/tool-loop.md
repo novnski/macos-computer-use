@@ -635,7 +635,9 @@ placeholder that is no ID counts as none). What the observation guarded, and how
    whatever has focus, and Return can press a dialog's default Delete button. Without an
    observation, only a chord that the app's menu bar maps to an enabled item runs, and it runs
    as that menu command, the item the chord matched (an Option alternate shares its primary's
-   title; review of e51d009), pressed through Accessibility, never as key events: a focused field or
+   title; review of e51d009), read again just before the press (still that title and that chord,
+   or `menu_changed` and nothing is pressed, never a title lookup; review of f801bc2), pressed
+   through Accessibility, never as key events: a focused field or
    web page takes key equivalents before the menu (cmd+backspace in Finder's rename field;
    review of f6158fc), so `durationMs` and foreground delivery do not apply. The result names
    the command (`shortcut.pressedAs`). Any other key is refused before sending

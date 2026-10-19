@@ -851,8 +851,11 @@ final class Worker {
     }
     /// A field that takes typed text.
     func editableText(_ element: AXUIElement) -> Bool {
+        // Text roles, or an element whose text selection can be set (a web contenteditable area).
+        // A settable AXValue alone is no text: a checkbox or slider has one, and a space toggles
+        // the checkbox (review of eabeb57).
         [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(textAttribute(element, kAXRoleAttribute))
-            || AXActionSupport.settable(element, kAXValueAttribute)
+            || AXActionSupport.settable(element, kAXSelectedTextRangeAttribute)
     }
     /// The element's window: AXWindow, else the nearest ancestor that is one.
     func windowOf(_ element: AXUIElement) -> AXUIElement? {

@@ -3,7 +3,7 @@
 // worker daemon, against e2e/AXActionsFixture.swift. Needs the signed worker's Accessibility grant;
 // uses no screenshots. Writes artifacts/ax-actions-<timestamp>/result.json.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
@@ -1003,6 +1003,28 @@ try {
       return { shortcut: data.shortcut, ran: ran.map((entry) => entry.name) };
     },
   );
+  // The item is read again just before the press: the fixture renames Swap Command while the
+  // implicit observation runs, between the chord's match and the press (review of f801bc2).
+  await check(
+    "an observation-free shortcut whose menu item changed before the press presses nothing",
+    async () => {
+      await fixtureCommand("swap arm");
+      try {
+        const count = (await state()).invocations.length;
+        const error = await refused(
+          "macos_press_key",
+          { app: app(), key: "cmd+shift+e" },
+          "menu_changed",
+        );
+        await Bun.sleep(300);
+        const ran = await invocationsSince(count);
+        assert.equal(ran.length, 0, JSON.stringify(ran));
+        return error;
+      } finally {
+        await fixtureCommand("swap restore");
+      }
+    },
+  );
   await check(
     "a batch that stops after a dispatched step leaves an observation-free command waiting for a look",
     async () => {
@@ -1051,6 +1073,56 @@ try {
       });
       await ranAfter(count, "delegate");
       return { batch: batch.status, error };
+    },
+  );
+  // Pause and Stop come before the app's menus are read (review of f6158fc): with the app stopped
+  // from the status menu, the shortcut is refused and its menus are never validated.
+  await check(
+    "an observation-free shortcut on an app the user stopped reads none of its menus",
+    async () => {
+      if (!foregroundAllowed) {
+        skipped.push("stopped app shortcut (opens the status menu)");
+        return { skipped: true };
+      }
+      const menuTool = resolve(dir, "menu");
+      execFileSync("xcrun", ["swiftc", "e2e/SetupAX.swift", "-o", menuTool], {
+        cwd: root,
+        stdio: "pipe",
+      });
+      const worker = Number((await ok("macos_permissions")).pid);
+      // The fixture keeps the last 200 validations: start from none, and from a quiet menu
+      // (AppKit validates a menu at most about once per second).
+      await fixtureCommand("clear");
+      await Bun.sleep(1200);
+      const validations = async () =>
+        ((await state()) as { validations?: unknown[] }).validations?.length ??
+        0;
+      const before = await validations();
+      const pressed = JSON.parse(
+        spawnSync(
+          menuTool,
+          [
+            "menu",
+            String(worker),
+            "AX Actions Fixture",
+            "Stop using AX Actions Fixture",
+          ],
+          { encoding: "utf8" },
+        ).stdout || "{}",
+      );
+      assert.equal(pressed.ok, true, JSON.stringify(pressed).slice(0, 300));
+      try {
+        const error = await refused(
+          "macos_press_key",
+          { app: app(), key: "cmd+j" },
+          "app_stopped_by_user",
+        );
+        await Bun.sleep(300);
+        assert.equal(await validations(), before);
+        return error;
+      } finally {
+        await call("turn_ended");
+      }
     },
   );
   await focusKept("observation-free menu commands");
