@@ -170,3 +170,28 @@ then propagating cancellation/disconnect/shutdown, remain `RM-015B` and `RM-015C
 
 Deadline/cancellation/disconnect propagation remains `RM-015C`; headed lifecycle and ownership no
 longer block it.
+
+## Engine deadline and host-shutdown checkpoint:
+
+- every typed engine call now carries a relative request budget. The app converts it once to a
+  monotonic `RequestControl`; the embedded backend uses the same controlled handler with an
+  unbounded default. Connected servers may tighten the budget but never extend it beyond their
+  configured maximum;
+- mutations check control state immediately before the atomic observation consume. Held physical
+  input also checks every 10 ms. Expiry/cancellation before consume is `timeout`/`cancelled` with no
+  dispatch; after dispatch it is `unknown`, the observation stays retired, held input is released
+  and the reply says not to replay;
+- the app host registers active controls by correlation UUID. Teardown stops accept, repeatedly
+  cancels even controls that registered during the shutdown race, waits up to five seconds for the
+  bounded request threads to clean up, and only then removes the exact socket inode;
+- SSD VM `rust-engine-deadline`: PASS in 8 s against the native key fixture. A 500 ms wire deadline
+  interrupted a five-second Shift+Space hold, returned `request_timeout` in under two seconds and
+  delivered Space-up before the reply; replay was stale. A second ten-second-budget hold was then
+  cancelled by app-host stop, returned `cancelled_after_dispatch`, delivered Space-up before the app
+  exited, and left no socket. Both engine spans were `unknown`. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T20-06-20-409Z/summary.json`;
+- the exact binary passed all 16 Rust VM suites. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T20-07-42-395Z/summary.json`.
+
+MCP request cancellation and disconnect still need an explicit correlated cancel frame
+(`RM-015C2`); production removal of embedded fallback remains `RM-015C3`.

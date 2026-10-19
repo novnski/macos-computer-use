@@ -2,9 +2,10 @@ use std::{path::PathBuf, process::ExitCode, sync::Arc, time::Duration};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use mcu_engine::{
-    AppTarget, AxActionOptions, CaptureOptions, EngineError, EngineService, EngineSocketClient,
-    InsertTextOptions, LocalEngine, ObserveOptions, ObservedAction, PressKeyOptions, PressOptions,
-    SelectTextOptions, SetValueOptions, TextSelection,
+    AppTarget, AxActionOptions, CaptureOptions, DEFAULT_ENGINE_FRAME_BYTES, EngineError,
+    EngineService, EngineSocketClient, InsertTextOptions, LocalEngine, ObserveOptions,
+    ObservedAction, PressKeyOptions, PressOptions, SelectTextOptions, SetValueOptions,
+    TextSelection,
 };
 use mcu_protocol::{Outcome, TraceContext};
 use mcu_telemetry::{Level, SafeLabel, Telemetry, TelemetryConfig};

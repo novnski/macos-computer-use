@@ -1,10 +1,11 @@
+use std::collections::HashMap;
 use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::{
-    Arc,
+    Arc, Mutex,
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 use std::thread::JoinHandle;
@@ -14,7 +15,9 @@ use mcu_protocol::{Outcome, ProtocolError, TraceContext, write_json_line};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{EngineError, EngineRequest, EngineResponse, EngineService, LocalEngine};
+use crate::{
+    EngineError, EngineRequest, EngineResponse, EngineService, LocalEngine, RequestControl,
+};
 
 pub const DEFAULT_ENGINE_FRAME_BYTES: usize = mcu_protocol::DEFAULT_MAX_FRAME_BYTES;
 const MAX_CLIENTS: usize = 8;
@@ -24,6 +27,7 @@ const MAX_CLIENTS: usize = 8;
 struct EngineCall {
     id: Uuid,
     trace: TraceContext,
+    timeout_ms: u64,
     request: EngineRequest,
 }
 
@@ -100,19 +104,36 @@ impl EngineSocketClient {
 }
 
 impl EngineService for EngineSocketClient {
-    fn handle(
+    fn handle_controlled(
         &self,
         request: EngineRequest,
         trace: TraceContext,
+        control: RequestControl,
     ) -> Result<EngineResponse, EngineError> {
+        control.check_before_dispatch()?;
+        let request_timeout = control
+            .remaining()
+            .unwrap_or(self.timeout)
+            .min(self.timeout)
+            .max(Duration::from_millis(1));
+        let io_timeout = request_timeout.saturating_add(Duration::from_secs(2));
         let id = Uuid::new_v4();
         let mut stream = UnixStream::connect(&self.path)
             .map_err(|error| EngineError::Transport(error.to_string()))?;
         stream
-            .set_read_timeout(Some(self.timeout))
-            .and_then(|()| stream.set_write_timeout(Some(self.timeout)))
+            .set_read_timeout(Some(io_timeout))
+            .and_then(|()| stream.set_write_timeout(Some(io_timeout)))
             .map_err(|error| EngineError::Transport(error.to_string()))?;
-        write_json_line(&mut stream, &EngineCall { id, trace, request }).map_err(protocol_error)?;
+        write_json_line(
+            &mut stream,
+            &EngineCall {
+                id,
+                trace,
+                timeout_ms: request_timeout.as_millis().min(u128::from(u64::MAX)) as u64,
+                request,
+            },
+        )
+        .map_err(protocol_error)?;
         stream
             .flush()
             .map_err(|error| EngineError::Transport(error.to_string()))?;
@@ -146,6 +167,8 @@ pub struct EngineSocketHost {
     path: PathBuf,
     identity: FileIdentity,
     stopping: Arc<AtomicBool>,
+    active: Arc<AtomicUsize>,
+    controls: Arc<Mutex<HashMap<Uuid, RequestControl>>>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -168,6 +191,9 @@ impl EngineSocketHost {
         let stopping = Arc::new(AtomicBool::new(false));
         let thread_stop = stopping.clone();
         let active = Arc::new(AtomicUsize::new(0));
+        let thread_active = active.clone();
+        let controls = Arc::new(Mutex::new(HashMap::new()));
+        let thread_controls = controls.clone();
         let frame_limit = max_frame_bytes.max(256);
         let thread = std::thread::Builder::new()
             .name("mcu-engine-host".to_string())
@@ -178,8 +204,8 @@ impl EngineSocketHost {
                             if stream.set_nonblocking(false).is_err() {
                                 continue;
                             }
-                            if active.fetch_add(1, Ordering::AcqRel) >= MAX_CLIENTS {
-                                active.fetch_sub(1, Ordering::AcqRel);
+                            if thread_active.fetch_add(1, Ordering::AcqRel) >= MAX_CLIENTS {
+                                thread_active.fetch_sub(1, Ordering::AcqRel);
                                 let _ = write_failure(
                                     stream,
                                     "engine_busy",
@@ -189,16 +215,22 @@ impl EngineSocketHost {
                                 continue;
                             }
                             let request_engine = engine.clone();
-                            let request_active = active.clone();
+                            let request_active = thread_active.clone();
+                            let request_controls = thread_controls.clone();
                             if std::thread::Builder::new()
                                 .name("mcu-engine-request".to_string())
                                 .spawn(move || {
-                                    handle_connection(stream, request_engine, frame_limit);
+                                    handle_connection(
+                                        stream,
+                                        request_engine,
+                                        frame_limit,
+                                        request_controls,
+                                    );
                                     request_active.fetch_sub(1, Ordering::AcqRel);
                                 })
                                 .is_err()
                             {
-                                active.fetch_sub(1, Ordering::AcqRel);
+                                thread_active.fetch_sub(1, Ordering::AcqRel);
                             }
                         }
                         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -213,6 +245,8 @@ impl EngineSocketHost {
             path,
             identity,
             stopping,
+            active,
+            controls,
             thread: Some(thread),
         })
     }
@@ -225,8 +259,38 @@ impl EngineSocketHost {
 impl Drop for EngineSocketHost {
     fn drop(&mut self) {
         self.stopping.store(true, Ordering::Release);
+        for control in self
+            .controls
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+        {
+            control.cancel();
+        }
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
+        }
+        for control in self
+            .controls
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+        {
+            control.cancel();
+        }
+        let cleanup_deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while self.active.load(Ordering::Acquire) > 0
+            && std::time::Instant::now() < cleanup_deadline
+        {
+            for control in self
+                .controls
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .values()
+            {
+                control.cancel();
+            }
+            std::thread::sleep(Duration::from_millis(10));
         }
         if file_identity(&self.path).ok().as_ref() == Some(&self.identity) {
             let _ = fs::remove_file(&self.path);
@@ -291,7 +355,12 @@ fn prepare_socket(path: &Path) -> Result<(), EngineError> {
     Ok(())
 }
 
-fn handle_connection(mut stream: UnixStream, engine: LocalEngine, max_frame_bytes: usize) {
+fn handle_connection(
+    mut stream: UnixStream,
+    engine: LocalEngine,
+    max_frame_bytes: usize,
+    controls: Arc<Mutex<HashMap<Uuid, RequestControl>>>,
+) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(35)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(35)));
     let frame = match read_frame(&mut stream, max_frame_bytes) {
@@ -326,12 +395,22 @@ fn handle_connection(mut stream: UnixStream, engine: LocalEngine, max_frame_byte
             return;
         }
     };
-    let reply = match engine.handle(call.request, call.trace) {
+    let control =
+        RequestControl::with_timeout(Duration::from_millis(call.timeout_ms.clamp(1, 120_000)));
+    controls
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(call.id, control.clone());
+    let reply = match engine.handle_controlled(call.request, call.trace, control) {
         Ok(response) => EngineReply::success(call.id, response),
         Err(error) => {
             EngineReply::failure(call.id, error.code(), error.to_string(), error.outcome())
         }
     };
+    controls
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(&call.id);
     let _ = write_reply(&mut stream, &reply, max_frame_bytes);
 }
 

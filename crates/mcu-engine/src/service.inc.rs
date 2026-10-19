@@ -124,6 +124,7 @@ impl LocalEngine {
         observation_id: &str,
         element_id: &str,
         action: ObservedAction,
+        control: &RequestControl,
     ) -> Result<ActionResult, EngineError> {
         // Clone the bounded metadata and drop the lookup guard before validation. The consume
         // closure takes its own short guard immediately before native dispatch.
@@ -132,7 +133,7 @@ impl LocalEngine {
             observations.get(observation_id)
         }?;
         let result = native::perform_action(&stored, element_id, action, || {
-            self.consume_observation(&stored, observation_id)
+            self.consume_observation(&stored, observation_id, control)
         })?;
         Ok(self.action_successor(&stored, result))
     }
@@ -142,6 +143,7 @@ impl LocalEngine {
         observation_id: &str,
         key: &str,
         duration_ms: u64,
+        control: &RequestControl,
     ) -> Result<ActionResult, EngineError> {
         let stored = {
             let mut observations = self.observation_store();
@@ -151,8 +153,11 @@ impl LocalEngine {
             &stored,
             key,
             duration_ms,
-            || self.consume_observation(&stored, observation_id),
-            || self.interventions.validate(&stored.intervention),
+            || self.consume_observation(&stored, observation_id, control),
+            || {
+                control.check_after_dispatch()?;
+                self.interventions.validate(&stored.intervention)
+            },
         )?;
         Ok(self.action_successor(&stored, result))
     }
@@ -162,13 +167,14 @@ impl LocalEngine {
         observation_id: &str,
         element_id: &str,
         text: &str,
+        control: &RequestControl,
     ) -> Result<ActionResult, EngineError> {
         let stored = {
             let mut observations = self.observation_store();
             observations.get(observation_id)
         }?;
         let result = native::set_value(&stored, element_id, text, || {
-            self.consume_observation(&stored, observation_id)
+            self.consume_observation(&stored, observation_id, control)
         })?;
         Ok(self.action_successor(&stored, result))
     }
@@ -176,13 +182,14 @@ impl LocalEngine {
     fn observed_select_text(
         &self,
         options: &SelectTextOptions,
+        control: &RequestControl,
     ) -> Result<ActionResult, EngineError> {
         let stored = {
             let mut observations = self.observation_store();
             observations.get(&options.observation_id)
         }?;
         let result = native::select_text(&stored, options, || {
-            self.consume_observation(&stored, &options.observation_id)
+            self.consume_observation(&stored, &options.observation_id, control)
         })?;
         Ok(self.action_successor(&stored, result))
     }
@@ -190,13 +197,14 @@ impl LocalEngine {
     fn observed_insert_text(
         &self,
         options: &InsertTextOptions,
+        control: &RequestControl,
     ) -> Result<ActionResult, EngineError> {
         let stored = {
             let mut observations = self.observation_store();
             observations.get(&options.observation_id)
         }?;
         let result = native::insert_text(&stored, options, || {
-            self.consume_observation(&stored, &options.observation_id)
+            self.consume_observation(&stored, &options.observation_id, control)
         })?;
         Ok(self.action_successor(&stored, result))
     }
@@ -246,7 +254,9 @@ impl LocalEngine {
         &self,
         stored: &StoredObservation,
         observation_id: &str,
+        control: &RequestControl,
     ) -> Result<(), EngineError> {
+        control.check_before_dispatch()?;
         self.interventions.validate(&stored.intervention)?;
         if self.observation_store().consume(observation_id) {
             Ok(())
@@ -284,10 +294,11 @@ impl LocalEngine {
 }
 
 impl EngineService for LocalEngine {
-    fn handle(
+    fn handle_controlled(
         &self,
         request: EngineRequest,
         trace: TraceContext,
+        control: RequestControl,
     ) -> Result<EngineResponse, EngineError> {
         let operation = match request {
             EngineRequest::Snapshot => "engine.snapshot",
@@ -305,7 +316,10 @@ impl EngineService for LocalEngine {
         let mut span = self
             .telemetry
             .span(SafeLabel::from_static(operation), trace);
-        let result = match request {
+        let result = if let Err(error) = control.check_before_dispatch() {
+            Err(error)
+        } else {
+            match request {
             EngineRequest::Snapshot => native::snapshot().map(EngineResponse::Snapshot),
             EngineRequest::Permissions => Ok(EngineResponse::Permissions(native::permissions())),
             EngineRequest::Applications => native::applications().map(EngineResponse::Applications),
@@ -320,6 +334,7 @@ impl EngineService for LocalEngine {
                     &options.observation_id,
                     &options.element_id,
                     ObservedAction::Press,
+                    &control,
                 )
                 .map(EngineResponse::Press),
             EngineRequest::PressKey(options) => self
@@ -327,20 +342,32 @@ impl EngineService for LocalEngine {
                     &options.observation_id,
                     &options.key,
                     options.duration_ms,
+                    &control,
                 )
                 .map(EngineResponse::PressKey),
             EngineRequest::AxAction(options) => self
-                .observed_action(&options.observation_id, &options.element_id, options.action)
+                .observed_action(
+                    &options.observation_id,
+                    &options.element_id,
+                    options.action,
+                    &control,
+                )
                 .map(EngineResponse::AxAction),
             EngineRequest::SetValue(options) => self
-                .observed_set_value(&options.observation_id, &options.element_id, &options.text)
+                .observed_set_value(
+                    &options.observation_id,
+                    &options.element_id,
+                    &options.text,
+                    &control,
+                )
                 .map(EngineResponse::SetValue),
             EngineRequest::SelectText(options) => self
-                .observed_select_text(&options)
+                .observed_select_text(&options, &control)
                 .map(EngineResponse::SelectText),
             EngineRequest::InsertText(options) => self
-                .observed_insert_text(&options)
+                .observed_insert_text(&options, &control)
                 .map(EngineResponse::InsertText),
+            }
         };
         match &result {
             Ok(EngineResponse::Snapshot(snapshot)) => {
@@ -416,6 +443,19 @@ impl EngineService for LocalEngine {
                 Some(SafeLabel::from_static("native_action_outcome_unknown")),
             ),
             Err(EngineError::InputInterrupted | EngineError::AppTerminatedDuringInput) => span
+                .finish(
+                    Outcome::Unknown,
+                    Some(SafeLabel::from_static("physical_input_outcome_unknown")),
+                ),
+            Err(EngineError::CancelledBeforeDispatch) => span.finish(
+                Outcome::Cancelled,
+                Some(SafeLabel::from_static("engine_request_cancelled")),
+            ),
+            Err(EngineError::TimeoutBeforeDispatch) => span.finish(
+                Outcome::Timeout,
+                Some(SafeLabel::from_static("engine_request_timeout")),
+            ),
+            Err(EngineError::CancelledAfterDispatch | EngineError::TimeoutAfterDispatch) => span
                 .finish(
                     Outcome::Unknown,
                     Some(SafeLabel::from_static("physical_input_outcome_unknown")),

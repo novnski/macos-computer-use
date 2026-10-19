@@ -6,7 +6,10 @@
 
 use std::{
     collections::{HashMap, VecDeque},
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -25,6 +28,63 @@ const MAX_RETIRED_OBSERVATIONS: usize = 256;
 const OBSERVATION_BUDGET: Duration = Duration::from_secs(15);
 const VALIDATION_BUDGET: Duration = Duration::from_secs(3);
 const AX_READ_TIMEOUT: Duration = Duration::from_secs(1);
+
+#[derive(Clone, Debug)]
+pub struct RequestControl {
+    cancelled: Arc<AtomicBool>,
+    deadline: Option<Instant>,
+}
+
+impl RequestControl {
+    pub fn unbounded() -> Self {
+        Self {
+            cancelled: Arc::new(AtomicBool::new(false)),
+            deadline: None,
+        }
+    }
+
+    pub fn with_timeout(timeout: Duration) -> Self {
+        Self {
+            cancelled: Arc::new(AtomicBool::new(false)),
+            deadline: Some(Instant::now() + timeout),
+        }
+    }
+
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Release);
+    }
+
+    pub fn remaining(&self) -> Option<Duration> {
+        self.deadline
+            .map(|deadline| deadline.saturating_duration_since(Instant::now()))
+    }
+
+    fn check_before_dispatch(&self) -> Result<(), EngineError> {
+        if self.cancelled.load(Ordering::Acquire) {
+            return Err(EngineError::CancelledBeforeDispatch);
+        }
+        if self
+            .remaining()
+            .is_some_and(|remaining| remaining.is_zero())
+        {
+            return Err(EngineError::TimeoutBeforeDispatch);
+        }
+        Ok(())
+    }
+
+    fn check_after_dispatch(&self) -> Result<(), EngineError> {
+        if self.cancelled.load(Ordering::Acquire) {
+            return Err(EngineError::CancelledAfterDispatch);
+        }
+        if self
+            .remaining()
+            .is_some_and(|remaining| remaining.is_zero())
+        {
+            return Err(EngineError::TimeoutAfterDispatch);
+        }
+        Ok(())
+    }
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "method")]

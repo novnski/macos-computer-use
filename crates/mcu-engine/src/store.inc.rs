@@ -218,6 +218,18 @@ pub enum EngineError {
     },
     #[error("engine_transport_failed: {0}")]
     Transport(String),
+    #[error("cancelled: the engine request was cancelled before dispatch; nothing was sent")]
+    CancelledBeforeDispatch,
+    #[error("request_timeout: the engine request deadline expired before dispatch; nothing was sent")]
+    TimeoutBeforeDispatch,
+    #[error(
+        "cancelled_after_dispatch: the engine request was cancelled after input dispatch; held input was released; observe before deciding what to do and do not replay"
+    )]
+    CancelledAfterDispatch,
+    #[error(
+        "request_timeout: the engine request deadline expired after input dispatch; held input was released; observe before deciding what to do and do not replay"
+    )]
+    TimeoutAfterDispatch,
 }
 
 impl EngineError {
@@ -260,6 +272,10 @@ impl EngineError {
             }
             Self::Remote { code, .. } => code,
             Self::Transport(_) => "engine_transport_failed",
+            Self::CancelledBeforeDispatch => "cancelled",
+            Self::TimeoutBeforeDispatch => "request_timeout",
+            Self::CancelledAfterDispatch => "cancelled_after_dispatch",
+            Self::TimeoutAfterDispatch => "request_timeout",
         }
     }
 
@@ -289,6 +305,9 @@ impl EngineError {
             | Self::InputInterrupted
             | Self::AppTerminatedDuringInput => Outcome::Unknown,
             Self::Remote { outcome, .. } => *outcome,
+            Self::CancelledBeforeDispatch => Outcome::Cancelled,
+            Self::TimeoutBeforeDispatch => Outcome::Timeout,
+            Self::CancelledAfterDispatch | Self::TimeoutAfterDispatch => Outcome::Unknown,
             _ => Outcome::Error,
         }
     }

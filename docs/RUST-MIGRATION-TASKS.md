@@ -21,14 +21,12 @@ SSD-backed Tart test VMs.
 
 ## Current resume point
 
-`RM-015C1` is `in_progress`: carry a bounded monotonic request budget in every engine call, create a
-host-side request control, and cancel all active controls when the app host stops. Host teardown must
-wait for bounded request cleanup before removing the socket. A timeout/cancel before consume is
-`timeout`/`cancelled`; after physical dispatch it is `unknown` and non-replayable.
-
-The VM E2E will hold a real key through the app-owned engine, use a short host-side deadline and then
-the host stop path, and require key-up before the app exits. MCP request cancellation/disconnect is
-separate `RM-015C2`; production removal of the embedded fallback is `RM-015C3`.
+No task is partially implemented. `RM-015C1` is complete, all 16 Rust VM suites passed and the test
+VM is stopped. The next task is `RM-015C2`: make remote tool handlers extract the MCP request
+cancellation token; on cancellation or server disconnect send a separate correlated cancel frame
+to the app host while still waiting for the terminal reply that confirms pre/post-dispatch outcome.
+The cancellation connection must never be interpreted as authority to replay or as proof that an
+in-flight action did nothing.
 
 `RM-040B2` remains pending on that transport for cancellation/disconnect/shutdown propagation.
 
@@ -46,6 +44,9 @@ final focused `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T19-45-49-346Z
 Latest complete evidence for `RM-015B`:
 headed `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T19-55-28-153Z/summary.json`;
 final lifecycle set `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T19-56-48-128Z/summary.json`.
+Latest complete evidence for `RM-015C1`:
+focused `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T20-06-20-409Z/summary.json`;
+full matrix `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T20-07-42-395Z/summary.json`.
 
 ## Tasks
 
@@ -62,7 +63,7 @@ final lifecycle set `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T19-56-4
 | RM-015A | complete | RM-010, RM-013 | Add typed bounded framing, private app-hosted Unix socket and remote engine client behind the existing `EngineService` contract. | Full matrix `2026-10-19T19-38-47-522Z`; final focused `2026-10-19T19-45-49-346Z`. |
 | RM-015B | complete | RM-015A | Run the engine host throughout the real GPUI app lifecycle and stop/clean it on app quit without blocking the UI executor. | Headed `rust-app`; final lifecycle set `2026-10-19T19-56-48-128Z`. |
 | RM-015C | pending | RM-015C1, RM-015C2, RM-015C3 | Require the app-owned engine for connected production servers and propagate deadlines, cancellation, disconnect and shutdown without replay. | Gate: server/app transport failure and cancellation E2Es pass with no embedded duplicate engine. |
-| RM-015C1 | in_progress | RM-015B, RM-040B1 | Add request budgets and host-shutdown cancellation controls with pre/post-dispatch outcome separation and bounded cleanup wait. | Gate: deadline and host stop release a real held key before terminal reply/app exit. |
+| RM-015C1 | complete | RM-015B, RM-040B1 | Add request budgets and host-shutdown cancellation controls with pre/post-dispatch outcome separation and bounded cleanup wait. | `rust-engine-deadline`; full matrix `2026-10-19T20-07-42-395Z`. |
 | RM-015C2 | pending | RM-015C1 | Extract MCP cancellation tokens and send correlated cancel frames on request cancellation or disconnect. | Gate: client cancellation promptly ends app work with no replay and no orphaned request. |
 | RM-015C3 | pending | RM-015C2 | Require app-owned engine transport for production connected servers; retain embedded engine only behind explicit migration probe/test mode. | Gate: production server refuses absent app host and all connected E2Es pass. |
 | RM-020 | complete | RM-010 | Implement passive permission, platform, frontmost and running-app discovery with no prompt or activation. | `07fae25`; `rust-foundation`. |

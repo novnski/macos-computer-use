@@ -1,9 +1,18 @@
 pub trait EngineService: Send + Sync {
+    fn handle_controlled(
+        &self,
+        request: EngineRequest,
+        trace: TraceContext,
+        control: RequestControl,
+    ) -> Result<EngineResponse, EngineError>;
+
     fn handle(
         &self,
         request: EngineRequest,
         trace: TraceContext,
-    ) -> Result<EngineResponse, EngineError>;
+    ) -> Result<EngineResponse, EngineError> {
+        self.handle_controlled(request, trace, RequestControl::unbounded())
+    }
 
     fn snapshot(&self, trace: TraceContext) -> Result<EngineSnapshot, EngineError> {
         match self.handle(EngineRequest::Snapshot, trace)? {
