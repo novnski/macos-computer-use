@@ -22,10 +22,11 @@ SSD-backed Tart test VMs.
 
 ## Current resume point
 
-No task is partially implemented. `RM-038B` is complete, all 20 Rust VM suites passed and the test
-VM is stopped. The next task is `RM-038C`: add foreground leases with authorization and idle
-checkpoints, previous-app/key-window restoration, intervention/cancellation cleanup, and bounded
-lease status evidence. No lease may bypass operator Pause or foreground policy.
+`RM-038C1` is `in_progress`: add an explicit `foreground: "lease"` route for guarded key input.
+The app-owned engine must authorize policy/operator state, capture the previous foreground, allow
+the target through the background self-activation guard, activate and verify it, dispatch the key,
+then restore the prior app on normal completion with bounded status evidence. No implicit or boolean
+foreground route is accepted.
 
 Latest completed checkpoint: `RM-038B`, full matrix
 `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T22-11-46-270Z/summary.json`.
@@ -39,7 +40,10 @@ Latest completed checkpoint: `RM-038B`, full matrix
 | RM-024 | pending | RM-021 | Reach production observation parity: parent links, settable state, adaptive timeout strikes/retries, blockers, compact formatting and stable cross-action element IDs. | Gate: production `macos_observe` contract and token budgets pass on Rust. |
 | RM-025 | pending | RM-023, RM-035 | Replace proof capture with production capture parity: ScreenCaptureKit, first-capture confirmation, protected/privacy exclusions, multi-display scale/rotation and video/session paths. | Gate: capture/privacy, OCR, display and recording E2Es pass on Rust. |
 | RM-038 | pending | RM-038A, RM-038B, RM-038C | Port foreground policy, idle authorization, focus guard, activation rollback and foreground leases. | Gate: focus-guard and lease-video suites preserve the user's app/Space. |
-| RM-038C | pending | RM-038A, RM-038B | Add foreground leases, checkpoints, previous-app/key-window restore and Space-switch handling. | Gate: lease-video/focus suites restore the user's app and release held input on every exit. |
+| RM-038C | pending | RM-038C1, RM-038C2, RM-038C3 | Add foreground leases, checkpoints, previous-app/key-window restore and Space-switch handling. | Gate: lease-video/focus suites restore the user's app and release held input on every exit. |
+| RM-038C1 | in_progress | RM-038A, RM-038B | Add explicitly authorized foreground key lease with target activation and previous-app restoration on normal completion. | Gate: native fixture receives session key while frontmost and the prior app is restored. |
+| RM-038C2 | pending | RM-038C1 | Recheck policy/operator/intervention/cancellation throughout leases; release held input and restore on every abnormal exit. | Gate: interrupted/cancelled held lease is non-replayable, key-up arrives, prior app returns. |
+| RM-038C3 | pending | RM-038C2 | Restore prior key window/Space and add bounded window-server fallback with loop protection. | Gate: full-screen/Space and stubborn-activation fixture evidence passes. |
 | RM-039 | pending | RM-024, RM-036 | Add settled successor reads, stable effects and observation refresh rules without making uncertain actions replayable. | Gate: native-actions effect/settle cases pass with bounded latency. |
 | RM-040 | pending | RM-040A, RM-040B, RM-040C, RM-040D | Complete background/foreground keyboard, chords, holds and typed-text routes. | Gate: all native-actions and Chromium keyboard cases pass. |
 | RM-040C | pending | RM-038, RM-040B | Add menu-equivalent and foreground session key routes under foreground policy and leases. | Gate: shortcut/menu/lease cases pass without stealing lasting focus. |
