@@ -683,9 +683,11 @@ image paired with the next observation, as `macos_observe {includeScreenshot}` a
    read is the look the agent would take next, so it also lifts the observation-free gate
    (section 14, item 3). An action that fails gets none.
 5. **One ID, one meaning.** The paired observation replaces the action's next observation, with
-   its own element list, so every listed element is usable with its ID: element IDs as from
-   `macos_observe`, x/y in screen points (the image line says how pixels map), not a
-   `captureId`'s pixel space. A capture that failed after its read began replaced the action's
+   its own element list, so every listed element is usable with its ID. The action's new
+   elements come first: a sheet or dialog it opened is last in tree order, after the window's
+   rows, and the list shows 40 (`elementsShown`/`elementsTotal` and "observe for the rest" when
+   it is cut). Element IDs are as from `macos_observe`, x/y in screen points (the image line
+   says how pixels map), not a `captureId`'s pixel space. A capture that failed after its read began replaced the action's
    next observation too: the result then has no observationId (`requiresObservation`) and asks
    for an observe, never a dead ID (review of 4496d9b).
 6. **Tokens.** One downscaled image per call that asks (the default image limits); batch steps and

@@ -36,7 +36,7 @@ import {
   presentImage,
   presentObservation,
   registerPerceptionTools,
-  successorLines,
+  successorList,
   trackToolProfile,
   withoutImageOptions,
 } from "./perception.js";
@@ -106,8 +106,19 @@ async function invoke(method: string, args: Record<string, unknown> = {}) {
   try {
     let data = await worker.request(method, args);
     // An action's next observation lists the elements it brought up as observe's text lines.
-    if (method === "act" && Array.isArray(data.elements))
-      data.elements = successorLines(data.elements as ObservedElement[]);
+    if (method === "act" && Array.isArray(data.elements)) {
+      const { lines, total } = successorList(
+        data.elements as ObservedElement[],
+      );
+      data.elements = lines;
+      // A cut list says so (docs/features/tool-loop.md, section 15).
+      if (total > lines.length) {
+        data.elementsShown = lines.length;
+        data.elementsTotal = total;
+        data.message =
+          `${data.message ?? ""} Elements: ${lines.length} of ${total} shown; observe for the rest.`.trim();
+      }
+    }
     // The next observation's ID leads the text: a model that reused the spent one missed it
     // after the effect and elements (round 2, dc6870aa; docs/features/tool-loop.md, 11aa).
     if (method === "act" && typeof data.observationId === "string") {
