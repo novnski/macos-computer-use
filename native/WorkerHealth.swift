@@ -2,20 +2,32 @@ import AppKit
 import Darwin
 import Foundation
 
+/// The clock deadlines are measured with: system uptime, which pauses while the Mac sleeps, as
+/// the client's own timers do (Node's are monotonic). A batch running across a sleep is not
+/// overdue on wake (review of 7015789). Comparable between processes of one boot.
+func uptime() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
+
+/// A process's start time in microseconds since 1970, which a reused pid does not share.
+func processStart(_ pid: pid_t) -> Int64? {
+    var info = proc_bsdinfo()
+    guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, Int32(MemoryLayout<proc_bsdinfo>.size)) > 0 else { return nil }
+    return Int64(info.pbi_start_tvsec) * 1_000_000 + Int64(info.pbi_start_tvusec)
+}
+
 /// The request a worker is running on the main thread, and the deadline its client waits for
-/// (docs/features/worker-health.md, items 6 and 9).
+/// (docs/features/worker-health.md, items 6 and 9), in `uptime()` seconds.
 struct RequestInfo {
     let method: String
     let client: String
-    let started: Date
-    let deadline: Date
+    let started: TimeInterval
+    let deadline: TimeInterval
     /// The client's transport deadline (`deadlineMs`), else the gateway's own rule for one
     /// (src/native.ts nativeRequestTimeout) for clients that send none.
-    init(_ input: [String: Any], received: Date = Date()) {
+    init(_ input: [String: Any], received: TimeInterval = uptime()) {
         method = input["method"] as? String ?? "?"
         client = (input["activityClient"] as? [String: Any])?["name"] as? String ?? ""
         started = received
-        deadline = received.addingTimeInterval(RequestInfo.deadlineSeconds(input))
+        deadline = received + RequestInfo.deadlineSeconds(input)
     }
     static func deadlineSeconds(_ input: [String: Any]) -> TimeInterval {
         if let explicit = input["deadlineMs"] as? Double, explicit > 0 { return explicit / 1000 }
@@ -30,12 +42,15 @@ struct RequestInfo {
 enum ActionLockHolder {
     /// How long past its deadline a holder may run before it counts as abandoned.
     static let grace: TimeInterval = 10
+    /// This process's start time, recorded so a reused pid is never signaled (review of 7015789).
+    static let ownStart = processStart(getpid()) ?? 0
     static func write(_ fd: Int32, _ info: RequestInfo?) {
-        var row: [String: Any] = ["pid": Int(getpid()), "since": Int(Date().timeIntervalSince1970 * 1000)]
+        // Times in uptime milliseconds (`uptime()`).
+        var row: [String: Any] = ["pid": Int(getpid()), "start": ownStart, "since": Int(uptime() * 1000)]
         if let info = info {
             row["method"] = info.method
             row["client"] = info.client
-            row["deadline"] = Int(info.deadline.timeIntervalSince1970 * 1000)
+            row["deadline"] = Int(info.deadline * 1000)
         }
         guard let data = try? JSONSerialization.data(withJSONObject: row) else { return }
         ftruncate(fd, 0)
@@ -51,8 +66,10 @@ enum ActionLockHolder {
     /// The details `action_busy` reports; nil when the file names no live holder (written by a
     /// holder that already let go, or not yet written by a new one).
     static func details(_ holder: [String: Any]?) -> [String: Any]? {
-        guard let holder = holder, let pid = holder["pid"] as? Int, pid > 0, kill(pid_t(pid), 0) == 0 || errno == EPERM else { return nil }
-        let now = Date().timeIntervalSince1970 * 1000
+        // A row whose pid is gone, or now names another process, is no holder.
+        guard let holder = holder, let pid = holder["pid"] as? Int, pid > 0, let start = processStart(pid_t(pid)),
+              (holder["start"] as? NSNumber)?.int64Value == start else { return nil }
+        let now = uptime() * 1000
         var details: [String: Any] = ["holderPid": pid, "holderIsThisWorker": pid == Int(getpid())]
         if let since = holder["since"] as? Double { details["heldMs"] = Int(now - since) }
         if let method = holder["method"] as? String { details["method"] = method }
@@ -76,8 +93,11 @@ enum ActionLockHolder {
     }
     /// SIGTERM, then SIGKILL after 2 s, until `fd` can be locked (at most 4 s in all).
     static func breakLock(_ fd: Int32, holder pid: pid_t) -> Bool {
+        guard let start = processStart(pid) else { return flock(fd, LOCK_EX | LOCK_NB) == 0 }
         fputs("macos-computer-use: worker \(pid) held the action lock past its deadline; terminating it.\n", stderr)
         for (signal, wait) in [(SIGTERM, 2.0), (SIGKILL, 2.0)] {
+            // The same process, not one that reused its pid since.
+            guard processStart(pid) == start else { break }
             kill(pid, signal)
             let until = Date().addingTimeInterval(wait)
             while Date() < until {
@@ -104,7 +124,7 @@ final class DaemonWatchdog: @unchecked Sendable {
     private let lock = NSLock()
     private var entries: [Int: Entry] = [:]
     private var next = 0
-    private var heartbeat = Date()
+    private var heartbeat = uptime()
     private var started = false
     func begin(_ line: String, worker: Worker) -> Int {
         let input = line.utf8.count <= 1_000_000 ? ((try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] ?? [:]) : [:]
@@ -123,7 +143,7 @@ final class DaemonWatchdog: @unchecked Sendable {
         let thread = Thread { [self] in
             while true {
                 Thread.sleep(forTimeInterval: 1)
-                RunLoop.main.perform(inModes: [.common]) { [self] in lock.lock(); heartbeat = Date(); lock.unlock() }
+                RunLoop.main.perform(inModes: [.common]) { [self] in lock.lock(); heartbeat = uptime(); lock.unlock() }
                 CFRunLoopWakeUp(CFRunLoopGetMain())
                 check()
             }
@@ -133,14 +153,14 @@ final class DaemonWatchdog: @unchecked Sendable {
     }
     private func check() {
         lock.lock()
-        let now = Date()
-        let mainStale = now.timeIntervalSince(heartbeat) > 10
-        let overdue = entries.values.filter { now.timeIntervalSince($0.info.deadline) > ActionLockHolder.grace }
+        let now = uptime()
+        let mainStale = now - heartbeat > 10
+        let overdue = entries.values.filter { now - $0.info.deadline > ActionLockHolder.grace }
         lock.unlock()
         for entry in overdue {
             let holdsLock = entry.worker?.actionLockHeld == true
             guard holdsLock || mainStale else { continue }
-            let late = Int(now.timeIntervalSince(entry.info.deadline))
+            let late = Int(now - entry.info.deadline)
             let client = entry.info.client.isEmpty ? "" : " for \(entry.info.client)"
             fputs("macos-computer-use: watchdog: \(entry.info.method)\(client) is \(late) s past its deadline and \(holdsLock ? "holds the action lock" : "the main thread has not turned for 10 s"); the worker exits so the next request starts a new one.\n", stderr)
             // SIGTERM first: a running recording and the Agent Desk restore as on any SIGTERM.

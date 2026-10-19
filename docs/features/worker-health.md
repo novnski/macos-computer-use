@@ -20,8 +20,12 @@ request that never returned.
    selection, children, subrole). One window of a hung app takes more than a minute. Every element
    observe reads gets its own short timeout, never past the read's deadline.
 2. **A hung app reached through every element.** An element whose first read times out
-   (`kAXErrorCannotComplete`) is skipped with its subtree, and after a few timeouts the read stops:
-   the app is not answering. The result keeps what was read and says so (`appUnresponsive`,
+   (`kAXErrorCannotComplete` after the read's whole time) is skipped with its subtree, and after
+   three such timeouts the read stops: the app is not answering. An instant
+   `kAXErrorCannotComplete` (Chromium answers it while it builds its tree) is no timeout. The
+   first read that times out is asked once more with 3 s: an app that answers then is slow, not
+   hung (a large web area's or outline's first children read), and the rest of the read gives it
+   3 s per message, as close to the old behavior as the deadline allows (review of 7015789). The result keeps what was read and says so (`appUnresponsive`,
    `truncated`); when nothing could be read the call fails with `app_unresponsive` (nothing sent,
    a screenshot still works, observe again later). A remote view that hangs (System Settings'
    panes are extensions in their own process) costs its own subtree, not the sidebar.
@@ -40,7 +44,9 @@ request that never returned.
 6. **The server gives up, the worker does not.** `worker_timeout` and `worker_disconnected` end
    only the client's connection. The shared daemon keeps running the request, and a request that
    holds the action lock blocks every client of the user, including new servers. Every request
-   now carries the deadline its server waits for (`deadlineMs`). A daemon watchdog thread checks
+   now carries the deadline its server waits for (`deadlineMs`), measured on the uptime clock,
+   which pauses while the Mac sleeps as the client's timers do, so a batch that runs across a
+   sleep is not overdue on wake. A daemon watchdog thread checks
    each running request; one still running 10 s past its deadline while it holds the action lock
    or blocks the main thread means the worker is broken: it logs why and terminates itself
    (SIGTERM, so recordings and the Agent Desk restore as on any SIGTERM, then exit). The kernel
@@ -49,15 +55,16 @@ request that never returned.
 7. **A worker that cannot run its watchdog.** A stopped or deadlocked process runs no thread.
    After a `worker_timeout` the server pings the daemon; the ping is answered on the connection's
    reader thread, never the main thread, so a busy but healthy worker answers it. No answer within
-   5 s: the server terminates the daemon (SIGTERM, SIGKILL after 2 s), found by the pid the daemon
-   records in its process lock file and checked to be this user's worker executable, and the next
+   5 s: the server terminates the daemon (SIGTERM, SIGKILL after 2 s), found by the pid and start
+   time the daemon records in its process lock file, checked to be this user's worker executable
+   started at that time (a reused pid is never signaled), and the next
    request starts a fresh one. A stdio worker is already killed with its connection.
 8. **Killing a healthy worker other clients use.** Only (6) or (7) end a worker: a request past
    its own deadline that holds the lock or the main thread, or a daemon that does not answer a
    ping off the main thread. A slow observe, a long key hold or a wait inside its deadline never
    does.
-9. **`action_busy` names nobody.** The lock file records its holder (pid, method, client, since,
-   deadline). `action_busy` reports `holderPid`, `heldMs`, `method`, `client` and, past the
+9. **`action_busy` names nobody.** The lock file records its holder (pid, process start time,
+   method, client, since, deadline); a row whose pid now has another start time names nobody. `action_busy` reports `holderPid`, `heldMs`, `method`, `client` and, past the
    deadline, `overdueMs`.
 10. **A lock held by a worker no server owns.** Another worker process (a stdio worker, another
     daemon on its own socket) can hold the shared lock. A worker that gets `action_busy` from a
@@ -82,7 +89,9 @@ request that never returned.
   worker. `ping` is answered on the connection's reader thread with `{pid}`, never on the main
   thread. The daemon writes its pid into its process lock file (`<socket>.lock`).
 - `action_busy` details: `holderPid`, `holderIsThisWorker`, `heldMs`, `method`, `client`, and
-  `overdueMs` past the holder's deadline.
+  `overdueMs` past the holder's deadline. The lock row and the daemon's lock file carry the
+  process start time; times in the row are uptime milliseconds.
+- Not covered by E2E: sleep (the suite cannot sleep its VM); the uptime clock is the reasoning.
 - `MACOS_COMPUTER_USE_NATIVE_TIMEOUT_MS`: replaces every native request's transport timeout.
 - `e2e_stall {ms}`: test workers only (`--e2e-test-grants` on a private transport); holds the action
   lock and blocks the main thread, as a stuck request does.
@@ -95,8 +104,11 @@ private daemons:
 - a stopped fixture (SIGSTOP): `macos_observe` answers `app_unresponsive` within seconds; a paired
   read ends within its budget and lets go of the lock (a click on the other fixture runs); after
   SIGCONT the app reads normally;
-- a pane whose Accessibility value takes 1.6 s is left out, the rest of the window is read, and
-  the result says `appUnresponsive`;
+- a pane that takes 1.5 s on its first read only is read, and the app is not unresponsive;
+- a pane whose Accessibility value takes 4 s on every read is left out, the rest of the window is
+  read, and the result says `appUnresponsive`;
+- a lock-file row naming a live worker with another start time is not reported as the holder,
+  and that worker is not signaled;
 - `action_busy` while a batch holds the lock names the batch, its client, pid and held time;
 - a worker stopped while it holds the lock past its deadline is ended by the next worker (on
   another socket) that needs the lock, which then acts;

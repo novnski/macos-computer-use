@@ -105,9 +105,8 @@ final class UIChanges {
         // Each registration is an Accessibility message too: bounded like a read (worker-health.md).
         let budget = AXReadBudget.current
         for name in names {
-            if let budget = budget, !budget.prepare(element) { return }
-            let code = AXObserverAddNotification(observer, element, name as CFString, Unmanaged.passUnretained(self).toOpaque())
-            budget?.record(code)
+            let add = { AXObserverAddNotification(observer, element, name as CFString, Unmanaged.passUnretained(self).toOpaque()) }
+            guard let code = budget.map({ $0.perform(element, add) }) ?? add() else { return }
             if code == .success {
                 registrations.append((element, name))
             } else if code == .cannotComplete { return }

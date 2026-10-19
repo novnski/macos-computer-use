@@ -5,14 +5,19 @@ import Foundation
 /// set on one AXUIElement applies to that object only, so without one every read of a hung app
 /// waits the system default (about 6 s). Inside `run`, each read through attribute(), actions()
 /// and the observe traversal first gives its element a short timeout that never ends past the
-/// scope's deadline, and timed-out reads are counted: after `strikes` of them the app counts as
-/// not answering and later reads in the scope return nothing without asking it. When the scope
-/// ends, the elements it touched get the default timeout back, so actions wait as before.
+/// scope's deadline. A read that used up its time counts as a strike (an instant
+/// kAXErrorCannotComplete, which Chromium answers while it builds its tree, does not). The first
+/// such read is asked once more with `allowance`: an app that answers then is slow, not hung, and
+/// the rest of the scope gives it that much per read. After `strikes` the app counts as not
+/// answering and later reads in the scope return nothing without asking it. When the scope ends,
+/// the elements it touched get the default timeout back, so actions wait as before.
 final class AXReadBudget {
     static let strikes = 3
+    static let allowance: TimeInterval = 3
     let deadline: Date
-    let perRead: TimeInterval
+    private(set) var perRead: TimeInterval
     private(set) var timeouts = 0
+    private var allowanceUsed = false
     private var touched: [AXUIElement] = []
     var exhausted: Bool { timeouts >= Self.strikes }
     private init(deadline: Date, perRead: TimeInterval) {
@@ -33,15 +38,26 @@ final class AXReadBudget {
         }
         return try body(budget)
     }
-    /// Before a read: gives the element the remaining time (at most `perRead`, at least 0.25 s),
-    /// or answers false once the app stopped answering, and the read is skipped.
-    func prepare(_ element: AXUIElement) -> Bool {
-        guard !exhausted else { return false }
-        AXUIElementSetMessagingTimeout(element, Float(min(perRead, max(0.25, deadline.timeIntervalSinceNow))))
+    /// The time a read may take now: at most `limit`, at least 0.25 s, never past the deadline.
+    private func timeout(_ limit: TimeInterval) -> TimeInterval { min(limit, max(0.25, deadline.timeIntervalSinceNow)) }
+    /// One Accessibility message through the budget, or nil once the app stopped answering (the
+    /// message is not sent).
+    func perform(_ element: AXUIElement, _ message: () -> AXError) -> AXError? {
+        guard !exhausted else { return nil }
         if touched.last.map({ !CFEqual($0, element) }) ?? true { touched.append(element) }
-        return true
-    }
-    func record(_ code: AXError) {
-        if code == .cannotComplete { timeouts += 1 }
+        var limit = timeout(perRead)
+        AXUIElementSetMessagingTimeout(element, Float(limit))
+        var started = Date()
+        var code = message()
+        if code == .cannotComplete, Date().timeIntervalSince(started) >= limit * 0.8, !allowanceUsed {
+            allowanceUsed = true
+            limit = timeout(Self.allowance)
+            AXUIElementSetMessagingTimeout(element, Float(limit))
+            started = Date()
+            code = message()
+            if code != .cannotComplete { perRead = max(perRead, limit) }
+        }
+        if code == .cannotComplete, Date().timeIntervalSince(started) >= limit * 0.8 { timeouts += 1 }
+        return code
     }
 }

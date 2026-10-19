@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
+import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -23,6 +24,11 @@ const root = resolve(import.meta.dir, "..");
 const dir = resolve(root, `artifacts/worker-health-${Date.now()}`);
 await mkdir(dir, { recursive: true });
 const socket = socketPath();
+// The shared action lock every worker of this user takes (native/Worker.swift withActionLock).
+const lockFile = resolve(
+  homedir(),
+  "Library/Caches/macos-computer-use/action.lock",
+);
 const otherSocket = socketPath("v.sock");
 const env = {
   ...process.env,
@@ -184,13 +190,13 @@ try {
     "an observe of an app that stopped answering returns app_unresponsive within seconds",
     async () => {
       const result = await call(one, "macos_observe", { app: target });
-      if (result.ms > 8000) sample(pid, "observe");
+      if (result.ms > 10000) sample(pid, "observe");
       assert.equal(
         result.error?.code,
         "app_unresponsive",
         JSON.stringify(result),
       );
-      assert.ok(result.ms < 8000, `took ${result.ms} ms`);
+      assert.ok(result.ms < 10000, `took ${result.ms} ms`);
       return { ms: result.ms, details: result.error?.details };
     },
   );
@@ -217,23 +223,46 @@ try {
   });
 
   await check(
-    "a pane that does not answer is left out and the rest of the tree is read",
+    "a pane that answers slowly on its first read is read, and the app is not unresponsive",
     async () => {
-      await stopped?.command("slowwindow");
+      // 1.5 s for the first value read only: slow, not hung (review of 7015789).
+      await stopped?.command("slowwindow 1.5 1");
       assert.ok(await stopped?.until((state) => Number(state.slowWindow) > 0));
       const result = await call(one, "macos_observe", { app: target });
       assert.equal(result.ok, true, JSON.stringify(result.error));
       const elements = result.data.elements as Json[];
+      assert.ok(
+        elements.some((row) => row.description === "Slow Pane"),
+        elements.map((row) => `${row.role}:${row.description}`).join(", "),
+      );
+      assert.equal(
+        result.data.appUnresponsive,
+        undefined,
+        JSON.stringify(result.data.appUnresponsive),
+      );
+      return { ms: result.ms };
+    },
+  );
+  await check(
+    "a pane that does not answer is left out and the rest of the tree is read",
+    async () => {
+      // 4 s for every value read: longer than the read and its one retry.
+      await stopped?.command("slowwindow 4 0");
+      await sleep(400);
+      const result = await call(one, "macos_observe", { app: target });
+      assert.equal(result.ok, true, JSON.stringify(result.error));
+      const elements = result.data.elements as Json[];
       const titles = elements.map((row) => `${row.role}:${row.title}`);
-      assert.ok(titles.includes("AXButton:After Slow"), titles.join(", "));
+      assert.ok(titles.includes("AXButton:Increment"), titles.join(", "));
       assert.equal(
         elements.some((row) => row.description === "Slow Pane"),
         false,
       );
       assert.ok(result.data.appUnresponsive?.timedOutReads >= 1);
-      assert.equal(result.data.appUnresponsive?.stopped, false);
-      assert.ok(result.ms < 8000, `took ${result.ms} ms`);
+      assert.ok(result.ms < 12000, `took ${result.ms} ms`);
       await stopped?.command("closeslow");
+      // The app answers the queued reads before it reads its command file again.
+      assert.ok(await stopped?.until((state) => state.slowWindow === 0, 20000));
       return { ms: result.ms, appUnresponsive: result.data.appUnresponsive };
     },
   );
@@ -300,6 +329,41 @@ try {
         clickMs: Date.now() - started,
         ended: pid,
       };
+    },
+  );
+  await check(
+    "a lock-file row whose pid now names another process is never signaled",
+    async () => {
+      // A row naming a live worker (the second daemon) with another start time, as a reused
+      // pid would leave, and the lock held by a process that is no worker.
+      const second = workers[workers.length - 1];
+      await writeFile(
+        lockFile,
+        JSON.stringify({
+          pid: second,
+          start: 1,
+          since: 0,
+          deadline: 0,
+          method: "stale",
+        }),
+      );
+      const holder = Bun.spawn(
+        ["/usr/bin/lockf", "-k", "-t", "0", lockFile, "/bin/sleep", "30"],
+        { stdout: "ignore", stderr: "ignore" },
+      );
+      try {
+        await sleep(500);
+        // From another worker: client one's daemon (its first one was ended above).
+        const busy = await clickIncrement(one, responsive);
+        assert.equal(busy.error?.code, "action_busy", JSON.stringify(busy));
+        assert.equal(busy.error?.details?.holderPid, undefined);
+        await sleep(4500);
+        assert.equal(alive(second), true, "the named worker was not signaled");
+        return { busy: busy.error?.message };
+      } finally {
+        holder.kill();
+        await holder.exited;
+      }
     },
   );
   // Clients of the ended daemon start a new one with their next request.

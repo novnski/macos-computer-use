@@ -43,12 +43,9 @@ enum TopologyPrivate {
     /// the element is not backed by a window.
     static func windowID(_ element: AXUIElement) -> Int? {
         guard let getWindow = getWindow else { return nil }
-        let budget = AXReadBudget.current
-        if let budget = budget, !budget.prepare(element) { return nil }
         var id: CGWindowID = 0
-        let code = getWindow(element, &id)
-        budget?.record(code)
-        guard code == .success, id != 0 else { return nil }
+        let read = { getWindow(element, &id) }
+        guard let code = AXReadBudget.current.map({ $0.perform(element, read) }) ?? read(), code == .success, id != 0 else { return nil }
         return Int(id)
     }
     /// Raw managed-display Space dictionaries; callers must whitelist fields (they also carry

@@ -171,22 +171,39 @@ export async function endUnresponsiveDaemon(path: string): Promise<boolean> {
     () => false,
   );
   if (answered) return false;
-  const pid = Number(
-    (await readFile(`${path}.lock`, "utf8").catch(() => "")).trim(),
-  );
-  if (!(pid > 0) || pid === process.pid) return false;
+  // "<pid> <start in µs since 1970>": a process that reused the pid has another start time.
+  const [pidText, startText] = (
+    await readFile(`${path}.lock`, "utf8").catch(() => "")
+  )
+    .trim()
+    .split(/\s+/);
+  const pid = Number(pidText);
+  const recordedStart = Number(startText) / 1e6;
+  if (!(pid > 0) || pid === process.pid || !(recordedStart > 0)) return false;
   const owner = await promisify(execFile)("/bin/ps", [
     "-o",
-    "uid=,comm=",
+    "uid=,etime=,comm=",
     "-p",
     String(pid),
   ]).then(
     ({ stdout }) => stdout.trim().split(/\s+/),
     () => [],
   );
+  // etime is [[dd-]hh:]mm:ss since the process started.
+  const [days, clock] = (owner[1] ?? "").includes("-")
+    ? (owner[1] ?? "").split("-")
+    : ["0", owner[1] ?? ""];
+  const elapsed =
+    Number(days) * 86400 +
+    clock
+      .split(":")
+      .map(Number)
+      .reduce((total, part) => total * 60 + part, 0);
   if (
     Number(owner[0]) !== process.getuid?.() ||
-    basename(owner.slice(1).join(" ")) !== "macos-computer-use-worker"
+    basename(owner.slice(2).join(" ")) !== "macos-computer-use-worker" ||
+    !Number.isFinite(elapsed) ||
+    Math.abs(Date.now() / 1000 - elapsed - recordedStart) > 2
   )
     return false;
   const alive = () => {

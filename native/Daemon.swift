@@ -31,7 +31,8 @@ final class NativeDaemon {
         processLock = open((path+".lock"),O_CREAT | O_RDWR | O_NOFOLLOW,0o600)
         guard processLock >= 0, flock(processLock,LOCK_EX | LOCK_NB) == 0 else { try fail("socket_busy","Another worker owns the daemon lock") }
         // The pid a client ends when this daemon stops answering (docs/features/worker-health.md, item 7).
-        let pid = Data("\(getpid())\n".utf8)
+        // With its start time, so a client never signals a process that reused the pid.
+        let pid = Data("\(getpid()) \(ActionLockHolder.ownStart)\n".utf8)
         ftruncate(processLock, 0)
         _ = pid.withUnsafeBytes { pwrite(processLock, $0.baseAddress, pid.count, 0) }
         DaemonWatchdog.shared.start()

@@ -264,8 +264,12 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
                     }
                 case "closegrid": gridWindow?.close(); gridWindow = nil
                 case "slowwindow":
-                    // A pane whose Accessibility value takes 1.6 s, as a hung remote view does
-                    // (the worker-health suite's partial tree).
+                    // "slowwindow <seconds> <reads>": a pane whose Accessibility value takes that
+                    // long, for its first <reads> reads (0: every read), as a slow or hung remote
+                    // view does (the worker-health suite).
+                    slowWindow?.close(); slowWindow = nil
+                    SlowAXView.seconds = parts.count > 1 ? Double(parts[1]) ?? 1.6 : 1.6
+                    SlowAXView.slowReads = parts.count > 2 ? Int(parts[2]) ?? 0 : 0
                     if slowWindow == nil {
                         let other = NSWindow(contentRect: NSRect(x: 860, y: 560, width: 360, height: 160), styleMask: [.titled, .closable], backing: .buffered, defer: false)
                         other.isReleasedWhenClosed = false
@@ -322,13 +326,17 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     }
 }
 
-/// Static text whose Accessibility value blocks the app for 1.6 s ("slowwindow").
+/// Static text whose Accessibility value blocks the app ("slowwindow <seconds> <reads>").
 final class SlowAXView: NSView {
+    static var seconds = 1.6
+    static var slowReads = 0
+    private var reads = 0
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
     override func accessibilityLabel() -> String? { "Slow Pane" }
     override func accessibilityValue() -> Any? {
-        Thread.sleep(forTimeInterval: 1.6)
+        reads += 1
+        if Self.slowReads == 0 || reads <= Self.slowReads { Thread.sleep(forTimeInterval: Self.seconds) }
         return "slow"
     }
 }

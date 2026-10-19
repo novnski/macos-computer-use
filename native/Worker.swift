@@ -21,11 +21,9 @@ func string(_ input: [String: Any], _ key: String) throws -> String {
     return value
 }
 func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
-    let budget = AXReadBudget.current
-    if let budget = budget, !budget.prepare(element) { return nil }
     var result: CFTypeRef?
-    let code = AXUIElementCopyAttributeValue(element, name as CFString, &result)
-    budget?.record(code)
+    let read = { AXUIElementCopyAttributeValue(element, name as CFString, &result) }
+    guard let code = AXReadBudget.current.map({ $0.perform(element, read) }) ?? read() else { return nil }
     UIChanges.validateRead(code, element: element, operation: name)
     return code == .success ? result : nil
 }
@@ -36,11 +34,9 @@ func textAttribute(_ element: AXUIElement, _ name: String) -> String {
     return ""
 }
 func actions(_ element: AXUIElement) -> [String] {
-    let budget = AXReadBudget.current
-    if let budget = budget, !budget.prepare(element) { return [] }
     var result: CFArray?
-    let code = AXUIElementCopyActionNames(element, &result)
-    budget?.record(code)
+    let read = { AXUIElementCopyActionNames(element, &result) }
+    guard let code = AXReadBudget.current.map({ $0.perform(element, read) }) ?? read() else { return [] }
     UIChanges.validateRead(code, element: element, operation: "AXActions")
     return code == .success ? result as? [String] ?? [] : []
 }
@@ -438,12 +434,10 @@ final class Worker {
             // read) keeps one stepper from refusing every paired capture of its app.
             var roleProbe: CFTypeRef?
             let strikes = budget.timeouts
-            guard budget.prepare(element) else { truncated = true; return }
-            let probe = AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &roleProbe)
-            budget.record(probe)
+            guard let probe = budget.perform(element, { AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &roleProbe) }) else { truncated = true; return }
             // An element that does not answer is left out with its subtree (a hung remote view
             // costs its own pane); a few of them and the app counts as not answering.
-            if probe == .cannotComplete { truncated = true; return }
+            if budget.timeouts > strikes { truncated = true; return }
             if depth > 0, probe == .failure { return }
             let key: String
             if let existing = stableIDs[app.processIdentifier]?.first(where: { CFEqual($0.0, element) }) { key = existing.1 }
