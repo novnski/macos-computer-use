@@ -2,7 +2,7 @@
         state: &StoredObservation,
         element_id: &str,
         action: ObservedAction,
-        consume: impl FnOnce() -> bool,
+        consume: impl FnOnce() -> Result<(), EngineError>,
     ) -> Result<ActionResult, EngineError> {
         let started = Instant::now();
         let target = validated_target(state, element_id)?;
@@ -23,9 +23,7 @@
             .map_err(|error| EngineError::ActionPreparation(error.to_string()))?;
         // The authority is consumed only after every check that can prove no input was sent. The
         // store operation is atomic, so two concurrent attempts cannot both dispatch.
-        if !consume() {
-            return Err(EngineError::StaleObservation);
-        }
+        consume()?;
         element
             .perform_action(&native_action)
             .map_err(|error| EngineError::AccessibilityActionOutcomeUnknown(error.to_string()))?;
@@ -36,7 +34,7 @@
         state: &StoredObservation,
         element_id: &str,
         text: &str,
-        consume: impl FnOnce() -> bool,
+        consume: impl FnOnce() -> Result<(), EngineError>,
     ) -> Result<ActionResult, EngineError> {
         if text.chars().count() > 100_000 {
             return Err(EngineError::InvalidInput(
@@ -65,9 +63,7 @@
             .element
             .set_messaging_timeout(3.0)
             .map_err(|error| EngineError::ActionPreparation(error.to_string()))?;
-        if !consume() {
-            return Err(EngineError::StaleObservation);
-        }
+        consume()?;
         target
             .element
             .set_value(CFString::new(text).into_CFType())
@@ -78,7 +74,7 @@
     pub fn select_text(
         state: &StoredObservation,
         options: &SelectTextOptions,
-        consume: impl FnOnce() -> bool,
+        consume: impl FnOnce() -> Result<(), EngineError>,
     ) -> Result<ActionResult, EngineError> {
         if options.text.is_empty() {
             return Err(EngineError::InvalidInput(
@@ -169,9 +165,7 @@
         }
         // SAFETY: AXValueCreate returns a retained Core Foundation object compatible with CFType.
         let range_value = unsafe { CFType::wrap_under_create_rule(reference.cast()) };
-        if !consume() {
-            return Err(EngineError::StaleObservation);
-        }
+        consume()?;
         target
             .element
             .set_attribute(&attribute, range_value)
@@ -187,7 +181,7 @@
     pub fn insert_text(
         state: &StoredObservation,
         options: &InsertTextOptions,
-        consume: impl FnOnce() -> bool,
+        consume: impl FnOnce() -> Result<(), EngineError>,
     ) -> Result<ActionResult, EngineError> {
         if options.text.is_empty() {
             return Err(EngineError::InvalidInput(
@@ -224,9 +218,7 @@
             .element
             .set_messaging_timeout(3.0)
             .map_err(|error| EngineError::ActionPreparation(error.to_string()))?;
-        if !consume() {
-            return Err(EngineError::StaleObservation);
-        }
+        consume()?;
         target
             .element
             .set_attribute(&attribute, CFString::new(&options.text).into_CFType())
@@ -268,7 +260,7 @@
         if expected.frame.is_none() || !has_identity {
             return Err(EngineError::ElementIdentityUnavailable);
         }
-        let app = resolve(&AppTarget::Pid { pid: state.app.pid })?;
+        let app = resolve_target(&AppTarget::Pid { pid: state.app.pid })?;
         if app.name != state.app.name || app.bundle_id != state.app.bundle_id {
             return Err(EngineError::ElementChanged);
         }
@@ -340,6 +332,7 @@
             expires_in_ms: None,
             elements: None,
             truncated: None,
+            intervention: None,
             effect: None,
             post_read_error: None,
             elapsed_ms: started.elapsed().as_secs_f64() * 1_000.0,

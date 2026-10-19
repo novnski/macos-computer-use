@@ -218,10 +218,35 @@ pub struct Observation {
     pub observation_id: String,
     pub expires_in_ms: u64,
     pub app: RunningApplication,
+    pub intervention: InterventionStatus,
     pub elements: Vec<ObservedElement>,
     pub truncated: bool,
     pub elapsed_ms: f64,
     pub content_policy: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InterventionStatus {
+    pub pid: i32,
+    pub available: bool,
+    pub generation: String,
+    pub requires_requery: bool,
+    pub quiet_remaining_ms: u64,
+    pub last_source: String,
+}
+
+impl InterventionStatus {
+    fn unavailable(pid: i32) -> Self {
+        Self {
+            pid,
+            available: false,
+            generation: String::new(),
+            requires_requery: true,
+            quiet_remaining_ms: 0,
+            last_source: "monitor_unavailable".to_string(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -280,6 +305,8 @@ pub struct ActionResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub truncated: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub intervention: Option<InterventionStatus>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub effect: Option<ActionEffect>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub post_read_error: Option<String>,
@@ -304,6 +331,16 @@ pub enum ActionEffectKind {
 // sharing this crate's typed boundary. They are include fragments, not separate public APIs.
 include!("store.inc.rs");
 include!("service.inc.rs");
+
+#[cfg(target_os = "macos")]
+mod intervention {
+    include!("native_intervention.inc.rs");
+}
+
+#[cfg(not(target_os = "macos"))]
+mod intervention {
+    include!("unsupported_intervention.inc.rs");
+}
 
 #[cfg(target_os = "macos")]
 mod native {

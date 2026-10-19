@@ -21,21 +21,13 @@ SSD-backed Tart test VMs.
 
 ## Current resume point
 
-`RM-036` is `in_progress`: add per-app intervention monitoring to every Rust observation and
-observed mutation. The first focused VM run passed. The first complete Rust matrix then exposed a
-telemetry-finalization regression in the protected-target and blocklist refusal suites; the cause
-was an early `?` return before the engine span closed, and that control flow is now fixed.
+No task is partially implemented. `RM-036` is complete, the full 13-suite Rust matrix passed, the
+test VM is stopped and the next task is `RM-037` (consent gates, task ownership and operator
+stop/pause state). Start it by tracing the production consent/stop contracts and selecting the
+smallest native-fixture E2E slice; mark it `in_progress` in the first implementation commit.
 
-Next steps, in order:
-
-1. finish the rebuilt binary;
-2. rerun `rust-protected-target` and `rust-blocklist` in `mcu-macos-27`;
-3. rerun the complete Rust matrix;
-4. add the intervention artifact to `phase-1-mutations.md`;
-5. mark `RM-036` complete, commit, inspect status/log, and push `main`.
-
-Latest focused evidence: `rust-intervention` passed in 9 s at
-`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T18-35-22-076Z/summary.json`.
+Latest complete evidence:
+`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T18-45-09-526Z/summary.json`.
 
 ## Tasks
 
@@ -60,7 +52,7 @@ Latest focused evidence: `rust-intervention` passed in 9 s at
 | RM-033 | complete | RM-030, RM-022 | Add guarded set-value, UTF-16 selection and selected-text insertion with secure refusal and content-free telemetry. | `f286be6`, `ef102e9`, `1e4f83c`; text mutation suites. |
 | RM-034 | complete | RM-021 | Bound reads by monotonic deadline, per-element timeout and CF identity cycle detection; stop validation when the target is found. | `ffa6feb`; `rust-read-budget`. |
 | RM-035 | complete | RM-020 | Port protected-target rules, explicit app blocks, password/finance/developer lists, JetBrains prefix and `LSApplicationCategoryType` fallback. | `5f4bf0a`, `2f38d40`, `91ac353`, `7cb9de9`; policy suites. |
-| RM-036 | in_progress | RM-030 | Add a bounded per-app CGEvent tap on a dedicated run loop; attach generation/quiet status to reads and atomically recheck it before mutation consume. | Focused suite passed; full matrix rerun pending. |
+| RM-036 | complete | RM-030 | Add a bounded per-app CGEvent tap on a dedicated run loop; attach generation/quiet status to reads and atomically recheck it before mutation consume. | `rust-intervention`; complete 13-suite matrix in `2026-10-19T18-45-09-526Z`. |
 | RM-037 | pending | RM-035, RM-036 | Port consent gates, app stop/pause state, task ownership and settings/readback contracts without caller-writable escalation. | Gate: consent, interface stop and approval-model E2Es pass on Rust. |
 | RM-038 | pending | RM-036, RM-037 | Port foreground policy, idle authorization, focus guard, activation rollback and foreground leases. | Gate: focus-guard and lease-video suites preserve the user's app/Space. |
 | RM-039 | pending | RM-024, RM-036 | Add settled successor reads, stable effects and observation refresh rules without making uncertain actions replayable. | Gate: native-actions effect/settle cases pass with bounded latency. |

@@ -7,7 +7,7 @@
             return Err(EngineError::ScreenRecordingNotAllowed);
         }
         let started = Instant::now();
-        let app = resolve(&options.target)?;
+        let app = resolve_target(&options.target)?;
         let root = AXUIElement::application(app.pid);
         root.set_messaging_timeout(2.5)
             .map_err(|error| EngineError::AccessibilityRead(error.to_string()))?;

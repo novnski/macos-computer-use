@@ -10,6 +10,7 @@ pub trait EngineService: Send + Sync {
 pub struct LocalEngine {
     telemetry: Telemetry,
     observations: Arc<Mutex<ObservationStore>>,
+    interventions: Arc<intervention::InterventionMonitor>,
 }
 
 impl LocalEngine {
@@ -21,6 +22,7 @@ impl LocalEngine {
         Self {
             telemetry,
             observations: Arc::new(Mutex::new(ObservationStore::new(ttl))),
+            interventions: Arc::new(intervention::InterventionMonitor::new()),
         }
     }
 
@@ -127,8 +129,7 @@ impl LocalEngine {
             observations.get(observation_id)
         }?;
         let result = native::perform_action(&stored, element_id, action, || {
-            let mut observations = self.observation_store();
-            observations.consume(observation_id)
+            self.consume_observation(&stored, observation_id)
         })?;
         Ok(self.action_successor(&stored, result))
     }
@@ -144,8 +145,7 @@ impl LocalEngine {
             observations.get(observation_id)
         }?;
         let result = native::set_value(&stored, element_id, text, || {
-            let mut observations = self.observation_store();
-            observations.consume(observation_id)
+            self.consume_observation(&stored, observation_id)
         })?;
         Ok(self.action_successor(&stored, result))
     }
@@ -159,8 +159,7 @@ impl LocalEngine {
             observations.get(&options.observation_id)
         }?;
         let result = native::select_text(&stored, options, || {
-            let mut observations = self.observation_store();
-            observations.consume(&options.observation_id)
+            self.consume_observation(&stored, &options.observation_id)
         })?;
         Ok(self.action_successor(&stored, result))
     }
@@ -174,8 +173,7 @@ impl LocalEngine {
             observations.get(&options.observation_id)
         }?;
         let result = native::insert_text(&stored, options, || {
-            let mut observations = self.observation_store();
-            observations.consume(&options.observation_id)
+            self.consume_observation(&stored, &options.observation_id)
         })?;
         Ok(self.action_successor(&stored, result))
     }
@@ -194,14 +192,17 @@ impl LocalEngine {
         );
         let next_observation_id = Uuid::new_v4().to_string();
         let ttl = { self.observation_store().ttl };
+        let intervention_read = self.interventions.begin(stored.app.pid);
         match native::observe(&next_options, next_observation_id, ttl) {
-            Ok(observation) => {
+            Ok(mut observation) => {
+                observation.intervention = self.interventions.finish(intervention_read, true);
                 result.effect = Some(classify_effect(&stored.elements, &observation.elements));
                 result.requires_observation = false;
                 result.observation_id = Some(observation.observation_id.clone());
                 result.expires_in_ms = Some(observation.expires_in_ms);
                 result.elements = Some(observation.elements.clone());
                 result.truncated = Some(observation.truncated);
+                result.intervention = Some(observation.intervention.clone());
                 self.observation_store().insert(
                     observation.observation_id.clone(),
                     &observation,
@@ -209,12 +210,53 @@ impl LocalEngine {
                 );
             }
             Err(error) => {
+                let _ = self.interventions.finish(intervention_read, false);
                 // The action already returned success. A failed paired read cannot turn it into a
                 // replayable error or claim that its effect is known.
                 result.post_read_error = Some(error.code().to_string());
             }
         }
         result
+    }
+
+    fn consume_observation(
+        &self,
+        stored: &StoredObservation,
+        observation_id: &str,
+    ) -> Result<(), EngineError> {
+        self.interventions.validate(&stored.intervention)?;
+        if self.observation_store().consume(observation_id) {
+            Ok(())
+        } else {
+            Err(EngineError::StaleObservation)
+        }
+    }
+
+    fn guarded_observe(&self, options: ObserveOptions) -> Result<Observation, EngineError> {
+        let observation_id = Uuid::new_v4().to_string();
+        let ttl = { self.observation_store().ttl };
+        let resolved = native::resolve_target(&options.target)?;
+        let options = ObserveOptions::bounded(
+            AppTarget::Pid { pid: resolved.pid },
+            options.limit,
+            options.max_depth,
+        );
+        let intervention_read = self.interventions.begin(resolved.pid);
+        match native::observe(&options, observation_id, ttl) {
+            Ok(mut observation) => {
+                observation.intervention = self.interventions.finish(intervention_read, true);
+                self.observation_store().insert(
+                    observation.observation_id.clone(),
+                    &observation,
+                    options,
+                );
+                Ok(observation)
+            }
+            Err(error) => {
+                let _ = self.interventions.finish(intervention_read, false);
+                Err(error)
+            }
+        }
     }
 }
 
@@ -243,21 +285,9 @@ impl EngineService for LocalEngine {
             EngineRequest::Snapshot => native::snapshot().map(EngineResponse::Snapshot),
             EngineRequest::Permissions => Ok(EngineResponse::Permissions(native::permissions())),
             EngineRequest::Applications => native::applications().map(EngineResponse::Applications),
-            EngineRequest::Observe(options) => {
-                let observation_id = Uuid::new_v4().to_string();
-                // End the guard before the native read and registration. Keeping a temporary
-                // guard in the call expression would deadlock when `inspect` locks the store.
-                let ttl = { self.observation_store().ttl };
-                native::observe(&options, observation_id, ttl)
-                    .inspect(|observation| {
-                        self.observation_store().insert(
-                            observation.observation_id.clone(),
-                            observation,
-                            options.clone(),
-                        );
-                    })
-                    .map(EngineResponse::Observe)
-            }
+            EngineRequest::Observe(options) => self
+                .guarded_observe(options)
+                .map(EngineResponse::Observe),
             EngineRequest::Capture(options) => {
                 native::capture(&options).map(EngineResponse::Capture)
             }
@@ -339,7 +369,10 @@ impl EngineService for LocalEngine {
                 | EngineError::SecureField
                 | EngineError::ValueTargetUnsupported
                 | EngineError::TextNotFound
-                | EngineError::AmbiguousText,
+                | EngineError::AmbiguousText
+                | EngineError::InterventionMonitorUnavailable
+                | EngineError::UserInteractionActive(_)
+                | EngineError::UserInterventionRequiresObservation,
             ) => span.finish(
                 Outcome::Refused,
                 Some(SafeLabel::from_static("native_action_refused")),

@@ -1,4 +1,6 @@
-    fn resolve(target: &AppTarget) -> Result<RunningApplication, EngineError> {
+    pub(super) fn resolve_target(
+        target: &AppTarget,
+    ) -> Result<RunningApplication, EngineError> {
         let workspace = NSWorkspace::sharedWorkspace();
         if matches!(target, AppTarget::Frontmost) {
             let app = workspace

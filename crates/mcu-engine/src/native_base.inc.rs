@@ -39,6 +39,7 @@
     use super::{
         AX_READ_TIMEOUT, ActionResult, ActivationPolicy, AppTarget, ApplicationSnapshot,
         CaptureOptions, ElementFrame, EngineError, EngineSnapshot, InsertTextOptions,
+        InterventionStatus,
         OBSERVATION_BUDGET, Observation, ObserveOptions, ObservedAction, ObservedElement,
         Permissions, PlatformCapabilities, RunningApplication, ScreenCapture, SelectTextOptions,
         StoredObservation, TextRange, TextSelection, VALIDATION_BUDGET,
@@ -311,7 +312,7 @@
             return Err(EngineError::AccessibilityNotAllowed);
         }
         let started = Instant::now();
-        let app = resolve(&options.target)?;
+        let app = resolve_target(&options.target)?;
         let root = AXUIElement::application(app.pid);
         root.set_messaging_timeout(2.5)
             .map_err(|error| EngineError::AccessibilityRead(error.to_string()))?;
@@ -342,6 +343,7 @@
             observation_id,
             expires_in_ms: u64::try_from(ttl.as_millis()).unwrap_or(u64::MAX),
             app,
+            intervention: InterventionStatus::unavailable(0),
             elements,
             truncated,
             elapsed_ms: started.elapsed().as_secs_f64() * 1_000.0,

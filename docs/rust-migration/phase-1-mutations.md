@@ -21,7 +21,7 @@ This continues the [Phase 1 foundation evidence](phase-1-foundation.md) and the 
   expiry, elements and truncation at the action result's top level. A metadata diff classifies the
   immediate effect as changed or unchanged. If that paired read fails, the already-dispatched action
   remains a success with `requiresObservation: true` and a stable `postReadError`; it never restores
-  or replays the consumed authority. Settling, intervention detection, consent, AX actions beyond
+  or replays the consumed authority. Settling, consent, AX actions beyond
   press/increment/decrement and physical input remain on the Swift path;
 - SSD VM `rust-press`: PASS in 9 s against the existing Batch Fixture. One AXPress completed in
   120.8 ms, returned a changed successor observing `Count: 1`, and kept the fixture backgrounded.
@@ -195,3 +195,28 @@ This continues the [Phase 1 foundation evidence](phase-1-foundation.md) and the 
 
 Browser site patterns still use the TypeScript host/extension path; they remain a gate before the
 Rust server can replace the production mutation catalog.
+
+## Intervention checkpoint:
+
+- each Rust engine owns a bounded set of at most 64 per-app event taps. Every tap runs on its own
+  Core Foundation run-loop thread, observes input routed to exactly one pid, returns events
+  unchanged and ignores events whose source pid is the Rust server itself;
+- every observation and action successor carries monitor availability, an opaque generation, the
+  remaining 750 ms quiet period, the last source class and whether a deliberate requery is needed.
+  An event during the AX read prevents that read from acknowledging the new generation;
+- immediately before the one-use observation is consumed, every Rust mutation rechecks monitor
+  availability, quiet time and generation in the same closure. Active outside input and a stale
+  post-intervention read both refuse without dispatch or authority consumption;
+- SSD VM `rust-intervention`: PASS in 9 s. A separately compiled helper posted real OS-delivered
+  Control-key events to the background Batch Fixture. Rust reported `external_process`, refused
+  during the quiet period, refused the same token afterward with
+  `user_intervention_requires_observation`, then accepted a fresh quiet observation and dispatched
+  exactly one AXPress without taking focus. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T18-35-22-076Z/summary.json`;
+- the first full matrix exposed an early-return hole that skipped refusal-span finalization for
+  protected and user-blocked reads. After moving guarded observation behind the normal result path,
+  both targeted suites passed at
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T18-43-54-258Z/summary.json`;
+- the exact corrected binary passed all 13 Rust VM suites in 95 s total: `rust-foundation`,
+  `rust-app`, every read/action/privacy/policy suite and `rust-intervention`. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T18-45-09-526Z/summary.json`.

@@ -3,6 +3,7 @@ struct StoredObservation {
     created: Instant,
     app: RunningApplication,
     options: ObserveOptions,
+    intervention: InterventionStatus,
     elements: Vec<ObservedElement>,
 }
 
@@ -49,6 +50,7 @@ impl ObservationStore {
                 created: Instant::now(),
                 app: observation.app.clone(),
                 options,
+                intervention: observation.intervention.clone(),
                 elements: observation.elements.clone(),
             },
         );
@@ -182,6 +184,18 @@ pub enum EngineError {
         "accessibility_action_outcome_unknown: the observed action was dispatched but macOS returned {0}; do not replay it, observe again"
     )]
     AccessibilityActionOutcomeUnknown(String),
+    #[error(
+        "intervention_monitor_unavailable: the app input monitor is unavailable; nothing was sent; restore Accessibility access and observe again"
+    )]
+    InterventionMonitorUnavailable,
+    #[error(
+        "user_interaction_active: external input interrupted this app; wait at least {0} ms, then explicitly observe again; nothing was sent"
+    )]
+    UserInteractionActive(u64),
+    #[error(
+        "user_intervention_requires_observation: external input invalidated this observation; observe again before acting; nothing was sent"
+    )]
+    UserInterventionRequiresObservation,
 }
 
 impl EngineError {
@@ -212,6 +226,11 @@ impl EngineError {
             Self::TextNotFound => "text_not_found",
             Self::AmbiguousText => "ambiguous_text",
             Self::AccessibilityActionOutcomeUnknown(_) => "accessibility_action_outcome_unknown",
+            Self::InterventionMonitorUnavailable => "intervention_monitor_unavailable",
+            Self::UserInteractionActive(_) => "user_interaction_active",
+            Self::UserInterventionRequiresObservation => {
+                "user_intervention_requires_observation"
+            }
         }
     }
 }

@@ -8,6 +8,12 @@ mod native {
         SelectTextOptions, StoredObservation,
     };
 
+    pub(super) fn resolve_target(
+        _target: &super::AppTarget,
+    ) -> Result<super::RunningApplication, EngineError> {
+        Err(EngineError::UnsupportedPlatform)
+    }
+
     pub fn snapshot() -> Result<EngineSnapshot, EngineError> {
         Err(EngineError::UnsupportedPlatform)
     }
@@ -40,7 +46,7 @@ mod native {
         _state: &StoredObservation,
         _element_id: &str,
         _action: ObservedAction,
-        _consume: impl FnOnce() -> bool,
+        _consume: impl FnOnce() -> Result<(), EngineError>,
     ) -> Result<ActionResult, EngineError> {
         Err(EngineError::UnsupportedPlatform)
     }
@@ -49,7 +55,7 @@ mod native {
         _state: &StoredObservation,
         _element_id: &str,
         _text: &str,
-        _consume: impl FnOnce() -> bool,
+        _consume: impl FnOnce() -> Result<(), EngineError>,
     ) -> Result<ActionResult, EngineError> {
         Err(EngineError::UnsupportedPlatform)
     }
@@ -57,7 +63,7 @@ mod native {
     pub fn select_text(
         _state: &StoredObservation,
         _options: &SelectTextOptions,
-        _consume: impl FnOnce() -> bool,
+        _consume: impl FnOnce() -> Result<(), EngineError>,
     ) -> Result<ActionResult, EngineError> {
         Err(EngineError::UnsupportedPlatform)
     }
@@ -65,7 +71,7 @@ mod native {
     pub fn insert_text(
         _state: &StoredObservation,
         _options: &InsertTextOptions,
-        _consume: impl FnOnce() -> bool,
+        _consume: impl FnOnce() -> Result<(), EngineError>,
     ) -> Result<ActionResult, EngineError> {
         Err(EngineError::UnsupportedPlatform)
     }

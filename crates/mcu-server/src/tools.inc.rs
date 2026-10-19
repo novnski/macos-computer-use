@@ -363,7 +363,10 @@ fn error_outcome(error: &EngineError) -> Outcome {
         | EngineError::SecureField
         | EngineError::ValueTargetUnsupported
         | EngineError::TextNotFound
-        | EngineError::AmbiguousText => Outcome::Refused,
+        | EngineError::AmbiguousText
+        | EngineError::InterventionMonitorUnavailable
+        | EngineError::UserInteractionActive(_)
+        | EngineError::UserInterventionRequiresObservation => Outcome::Refused,
         EngineError::AccessibilityActionOutcomeUnknown(_) => Outcome::Unknown,
         _ => Outcome::Error,
     }
