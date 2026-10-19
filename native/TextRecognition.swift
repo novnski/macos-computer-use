@@ -529,7 +529,7 @@ extension Worker {
         guard let row = current?["bounds"] as? [String: Any], let now = CGRect(dictionaryRepresentation: row as CFDictionary),
               abs(now.minX - entry.windowBounds.minX) < 0.5, abs(now.minY - entry.windowBounds.minY) < 0.5,
               abs(now.width - entry.windowBounds.width) < 0.5, abs(now.height - entry.windowBounds.height) < 0.5 else {
-            try fail("text_target_stale", "The window moved, resized or closed since its text was read. Nothing was sent; read text again before clicking.")
+            try refuse("text_target_stale", "The window moved, resized or closed since its text was read. Nothing was sent; read text again before clicking.")
         }
         var output = input
         output.removeValue(forKey: "textId")

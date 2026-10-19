@@ -204,7 +204,7 @@ extension Worker {
         // front: moving the pointer needs the policy, the user's-input watch and the restore.
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier != state.pid || pointerInputToGlobalPointerApp(input, state) else { return false }
         if ForegroundPolicy.shared.mode == .never {
-            throw Failure(code: "foreground_blocked_by_policy", message: "delivery \"foreground\" needs the app in front, and the user's foreground policy is \"never\". Nothing was sent. Use delivery \"background\" (the default), which sends input without raising the app.")
+            throw Failure(code: "foreground_blocked_by_policy", message: "delivery \"foreground\" needs the app in front, and the user's foreground policy is \"never\". Nothing was sent. Use delivery \"background\" (the default), which sends input without raising the app.", sentNothing: true)
         }
         input["foreground"] = "lease"
         return true

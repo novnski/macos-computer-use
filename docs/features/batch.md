@@ -309,7 +309,8 @@ and out-of-range values, with `invalid_step` before anything runs. Batch-level `
 `settleMs` and `effect` are defaults for steps that omit them.
 
 The result lists every step with `status` (`dispatched`, `waited`, `captured`, `failed`,
-`failed_uncertain` for an action that failed after it began, `not_executed`), its
+`failed_uncertain` for an action that failed after it began and may have sent something; a
+refusal that sent nothing is `failed`, `not_executed`), its
 `effect`, `expectation` and `elapsedMs`. The tool answers in `content` only: the first item is
 the whole result as JSON (`{ok, data}`, or `{ok: false, error, data}` with `isError` when the
 batch stopped: the stopping step's `error`, `stoppedAt`, `notExecuted` and the full step list),

@@ -289,6 +289,8 @@ async function clickElement(title: string, expectError?: string) {
   return {
     result,
     ok: expectError ? result.error?.code === expectError : result.ok,
+    observationId: observation.observationId,
+    elementId: target.elementId,
   };
 }
 async function clickPoint(x: number, y: number) {
@@ -535,6 +537,28 @@ try {
       "alert: error message names the blocker",
       (blocked.result.error?.message ?? "").includes("Fixture Alert Title"),
       blocked.result.error?.message,
+    );
+    // A refusal that sent nothing leaves its observation and the look gate as they were (smoke-2,
+    // a08d4ef6): the same observation is refused again for the same reason, and an
+    // observation-free command is not sent to look first.
+    const again = await call("macos_click", {
+      observationId: blocked.observationId,
+      elementId: blocked.elementId,
+    });
+    check(
+      "alert: the refused click's observation still works",
+      again.error?.code === "blocked_by_modal",
+      again.error,
+    );
+    const free = await call("macos_menu", {
+      action: "invoke",
+      app: fixtureId,
+      path: ["No Such Menu", "No Such Command"],
+    });
+    check(
+      "alert: a refusal that sent nothing leaves no look gate",
+      free.error !== undefined && free.error.code !== "observation_required",
+      free.error,
     );
     const observation = await observe();
     const main = observation.windows.find(
