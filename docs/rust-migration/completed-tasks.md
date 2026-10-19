@@ -1,0 +1,62 @@
+# Rust migration completed-task ledger
+
+Append-only completion ledger for the canonical [task tracker](../RUST-MIGRATION-TASKS.md).
+Completed rows move here only after implementation, host checks, VM evidence, documentation, commit
+and push. Reopening work requires a new follow-up task or an explicit status change in the canonical
+tracker.
+
+## Completion evidence carried from the tracker
+
+- `RM-040B1`: full matrix
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T19-14-59-150Z/summary.json`; final split
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T19-22-28-118Z/summary.json`.
+- `RM-015A`: focused `2026-10-19T19-37-29-578Z`; full matrix `2026-10-19T19-38-47-522Z`;
+  final focused `2026-10-19T19-45-49-346Z` under the VM output root.
+- `RM-015B`: headed `2026-10-19T19-55-28-153Z`; lifecycle set `2026-10-19T19-56-48-128Z`.
+- `RM-015C1`: focused `2026-10-19T20-06-20-409Z`; full matrix `2026-10-19T20-07-42-395Z`.
+- `RM-015C2A`: focused `2026-10-19T20-18-55-083Z`; full matrix `2026-10-19T20-20-09-440Z`.
+- `RM-015C2B`: full matrix `2026-10-19T20-55-21-841Z`; final split `2026-10-19T21-02-42-505Z`.
+- `RM-015C3`: connected mode `2026-10-19T21-09-41-580Z`; full matrix `2026-10-19T21-11-01-418Z`.
+- `RM-037A`: focused `2026-10-19T21-22-07-201Z`; full matrix `2026-10-19T21-23-23-812Z`.
+- `RM-037B`: focused `2026-10-19T21-35-15-771Z`; full matrix `2026-10-19T21-36-32-002Z`.
+
+All timestamp-only paths above are under
+`~/Library/Caches/mcu-vm/mcu-macos-27/out/<timestamp>/summary.json`.
+
+## Completed tasks
+
+| ID | Status | Depends on | Completed work | Evidence / commit |
+|---|---|---|---|---|
+| RM-000 | complete | — | Establish canonical task tracker, status contract and resume protocol. | Tracker system; `83a0f66`. |
+| RM-001 | complete | — | Record target architecture, failure modes, privacy, deletion and performance gates. | `docs/RUST-MIGRATION.md`; `22c0c91`. |
+| RM-010 | complete | RM-001 | Cargo workspace, typed protocol, bounded local telemetry, guarded Rust MCP probe and build integration. | `22c0c91`; `rust-foundation`. |
+| RM-011 | complete | RM-010 | Rust per-session gateway broker with isolation, serialization, cancellation, crash recovery and idle expiry. | `22c0c91`; gateway artifact. |
+| RM-013 | complete | RM-010 | Standalone GPUI preview with OCR-visible UI, passive permissions and clean VM lifecycle. | `07fae25`; `rust-app`. |
+| RM-015 | complete | RM-015A, RM-015B, RM-015C | App-owned engine and typed private transport across connected MCP servers. | `eac51f6`; connected/full matrix `2026-10-19T21-11-01-418Z`. |
+| RM-015A | complete | RM-010, RM-013 | Bounded framing, private app-hosted socket and remote engine client. | `9d8d987`; full matrix `2026-10-19T19-38-47-522Z`. |
+| RM-015B | complete | RM-015A | Engine host integrated with real GPUI lifecycle and quit cleanup. | `cfb0805`; `2026-10-19T19-56-48-128Z`. |
+| RM-015C | complete | RM-015C1, RM-015C2, RM-015C3 | Deadlines, cancellation, disconnect, shutdown and connected-mode enforcement. | `eac51f6`; `2026-10-19T21-11-01-418Z`. |
+| RM-015C1 | complete | RM-015B, RM-040B1 | Request budgets and host-shutdown cancellation with pre/post-dispatch outcome separation. | `ba45205`; `rust-engine-deadline`. |
+| RM-015C2 | complete | RM-015C2A, RM-015C2B | Correlated cancel frames and disconnect cancellation. | `14f4b9d`; 17-suite matrix. |
+| RM-015C2A | complete | RM-015C1 | MCP cancellation for running held physical input. | `6ad6815`; `rust-engine-deadline`. |
+| RM-015C2B | complete | RM-015C2A | Full remote catalog cancellation, safe-read checkpoints and peer-HUP cancellation. | `14f4b9d`; `rust-engine-read-cancel`. |
+| RM-015C3 | complete | RM-015C2 | Connected server requires app-owned engine; embedded engine is migration-only. | `eac51f6`; `rust-engine-ipc`. |
+| RM-020 | complete | RM-010 | Passive permission, platform, frontmost and running-app discovery. | `07fae25`; `rust-foundation`. |
+| RM-021 | complete | RM-020 | Bounded multi-window AX traversal and geometry validation. | `e1cd068`, `8f57d34`, `61e76cb`; `rust-observe`. |
+| RM-022 | complete | RM-021 | Bounded scalar values and secure-field privacy. | `bada844`; `rust-values`. |
+| RM-023 | complete | RM-020 | Focused-window Quartz capture and MCP image output. | `26124fc`; capture artifact. |
+| RM-030 | complete | RM-021 | Bounded expiring single-use observation authority. | `361fe1e`; `rust-press`. |
+| RM-031 | complete | RM-030 | Guarded AXPress and successor observations across windows. | `361fe1e`, `41082a2`, `61e76cb`. |
+| RM-032 | complete | RM-030 | Allowlisted increment/decrement and action/selection metadata. | `8e49619`, `2fe8a04`; `rust-actions`. |
+| RM-033 | complete | RM-030, RM-022 | Guarded value, UTF-16 selection and selected-text insertion. | `f286be6`, `ef102e9`, `1e4f83c`. |
+| RM-034 | complete | RM-021 | Monotonic AX deadlines, cycle detection and early target stop. | `ffa6feb`; `rust-read-budget`. |
+| RM-035 | complete | RM-020 | Protected targets, explicit/category app blocks and LS category fallback. | `5f4bf0a`, `2f38d40`, `91ac353`, `7cb9de9`. |
+| RM-036 | complete | RM-030 | Per-app intervention tap, generation/quiet status and atomic recheck. | `c46ebcd`; 13-suite matrix. |
+| RM-037 | complete | RM-015, RM-035, RM-036 | Consent routing, global/per-app operator state and enforcement. | `dbde737`; operator matrix. |
+| RM-037A | complete | RM-015 | Shared task/session identity and app-owned Pause/Stop lifecycle. | `8ce9a14`; `rust-operator-state`. |
+| RM-037B | complete | RM-037A, RM-035 | Operator and protection decisions before reads, captures and mutations. | `dbde737`; `2026-10-19T21-36-32-002Z`. |
+| RM-040A | complete | RM-030, RM-036 | Observed background non-modifier key press. | `d3db197`; `rust-key`. |
+| RM-040B | complete | RM-040B1, RM-040B2 | Modifier chords, held-key cleanup, deadlines, cancellation, disconnect and shutdown release. | `0c38a2e`, `ba45205`, `6ad6815`, `14f4b9d`. |
+| RM-040B1 | complete | RM-040A | Modifier chords and held-key release on intervention/target exit. | `0c38a2e`; key matrices above. |
+| RM-040B2 | complete | RM-015, RM-040B1 | Cancellation/deadline propagation and held-input release across transport failure. | `ba45205`, `6ad6815`, `14f4b9d`. |
+| RM-070 | complete | RM-001 | Metadata-only JSONL telemetry and trace/span context. | `22c0c91`; Rust-suite telemetry assertions. |
