@@ -77,6 +77,17 @@ request that never returned.
     (Accessibility reads, captures) hold none.
 12. **Tests that wait a minute.** `MACOS_COMPUTER_USE_NATIVE_TIMEOUT_MS` replaces the computed
     transport timeout of every native request (operators and the E2E suite; unset in normal use).
+13. **A healthy worker that cannot answer the ping.** Each connection's reader used the shared GCD
+    pool. Readers waiting for the main thread (behind a long request) could take every pool
+    thread, so a new connection's ping went unanswered and the client ended a healthy worker
+    (review of 7015789). The accept loop and every connection run on their own threads.
+14. **A caller's own timeout inside a read budget.** A budget sets each element it reads to its
+    own timeout and resets the elements it touched to the default when it ends. A caller that set
+    a shorter timeout on the same element object (blockers 0.5 s, capture privacy 0.25 s) gets the
+    budget's one inside the scope, still bounded by the budget's deadline and its three timeouts,
+    and the default after it. No caller keeps such an element past the scope today (each makes
+    its own app element and uses it within the call), so nothing changes; a caller that does must
+    set its timeout again after the scope (review of 7015789, note 4).
 
 ## Interfaces
 

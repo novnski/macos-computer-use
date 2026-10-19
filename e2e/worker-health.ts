@@ -11,7 +11,7 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { NativeWorker } from "../src/native.js";
+import { NativeWorker, queryWorker } from "../src/native.js";
 import {
   buildFixture,
   type RunningFixture,
@@ -451,6 +451,36 @@ try {
         return { waited };
       } finally {
         native.close();
+      }
+    },
+  );
+  // Every connection has its own reader thread: readers waiting for the main thread cannot keep
+  // a new connection's ping from being answered (worker-health.md, item 13).
+  await check(
+    "a ping is answered while many connections wait for the main thread",
+    async () => {
+      const stall = sendRaw(socket, {
+        id: 1,
+        method: "e2e_stall",
+        ms: 6000,
+        deadlineMs: 60000,
+      });
+      const waiting: ReturnType<typeof sendRaw>[] = [];
+      try {
+        await sleep(300);
+        for (let index = 0; index < 70; index++)
+          waiting.push(sendRaw(socket, { id: 1, method: "list_apps" }));
+        await sleep(500);
+        const started = Date.now();
+        const pong = await queryWorker("ping", socket, 2000);
+        const ms = Date.now() - started;
+        assert.equal(Number(pong.pid), pid);
+        assert.ok(ms < 2000, `ping took ${ms} ms`);
+        return { pingMs: ms };
+      } finally {
+        await sleep(6000);
+        stall.destroy();
+        for (const connection of waiting) connection.destroy();
       }
     },
   );

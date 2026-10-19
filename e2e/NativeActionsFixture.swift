@@ -166,6 +166,11 @@ func stallIfRequested(_ path: String) {
     record("stall", ["ms": ms, "path": path])
     usleep(useconds_t(ms * 1000))
 }
+/// A checkbox Tab reaches without Full Keyboard Access (the suite's machine may have it off).
+final class TabCheckbox: NSButton {
+    override var canBecomeKeyView: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+}
 final class FixtureTextView: NSTextView {
     override func setAccessibilitySelectedText(_ text: String?) { stallIfRequested("ax_selected_text"); super.setAccessibilitySelectedText(text) }
     override func setAccessibilityValue(_ value: Any?) { stallIfRequested("ax_value"); super.setAccessibilityValue(value) }
@@ -183,6 +188,8 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
     let field = NSTextField(string: "")
     let prefilled = NSTextField(string: "Keep this text")
     let secureField = NSSecureTextField(string: "hunter2")
+    /// "tab-to checkbox": a control with a settable AXValue that is not text; a space toggles it.
+    let tabCheckbox = TabCheckbox(checkboxWithTitle: "Tab checkbox", target: nil, action: nil)
     let canvas = Canvas(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
     let probe = PointerProbe(frame: NSRect(x: 340, y: 190, width: 300, height: 80))
     var cover: NSWindow?
@@ -225,6 +232,8 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
             item.setAccessibilityLabel(name)
             content.addSubview(item)
         }
+        tabCheckbox.frame = NSRect(x: 20, y: 480, width: 200, height: 22)
+        content.addSubview(tabCheckbox)
         secureField.frame = NSRect(x: 340, y: 560, width: 300, height: 26)
         secureField.setAccessibilityLabel("Secret field")
         content.addSubview(secureField)
@@ -358,10 +367,10 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
                 cover = other
             }
         case "tab-to":
-            // tab-to <prefilled|secure|none>: where Tab from the text field goes.
-            field.nextKeyView = argument == "prefilled" ? prefilled : argument == "secure" ? secureField : nil
+            // tab-to <prefilled|secure|checkbox|none>: where Tab from the text field goes.
+            field.nextKeyView = argument == "prefilled" ? prefilled : argument == "secure" ? secureField : argument == "checkbox" ? tabCheckbox : nil
         case "clear":
-            followView.string = ""; explicitView.string = ""; field.stringValue = ""; prefilled.stringValue = "Keep this text"
+            followView.string = ""; explicitView.string = ""; field.stringValue = ""; prefilled.stringValue = "Keep this text"; tabCheckbox.state = .off
             web.evaluateJavaScript("document.getElementById('ta').value=''; document.getElementById('ce').innerText=''")
             canvas.keys = ""
             events.removeAll()
@@ -433,6 +442,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextViewDelegate, WKScri
             state["prefilled"] = prefilled.stringValue
             state["canvasKeys"] = canvas.keys
             state["secureUnchanged"] = secureField.stringValue == "hunter2"
+            state["checkbox"] = tabCheckbox.state == .on
             state["mainWindowNumber"] = window.windowNumber
             state["coverWindowNumber"] = cover?.windowNumber ?? 0
             // The field being edited is the field editor's delegate.

@@ -188,7 +188,7 @@ extension Worker {
             result["requiresObservation"] = valid == nil
             // A batch that ends without a next observation (stopped or unconfirmed after a dispatched
             // step) leaves the app for a fresh look before an observation-free command.
-            if valid == nil { needsObservation.insert(app.processIdentifier) } else { needsObservation.remove(app.processIdentifier) }
+            if valid == nil { needsObservation.insert(app.processIdentifier) } else { looked(app.processIdentifier) }
             result["elapsedMs"] = Int(Date().timeIntervalSince(started) * 1000)
             if let stop = stop {
                 result["message"] = "Stopped at step \(stop.index) (\(stop.failure.code)); later steps were not executed. Observe before deciding what to do and never replay automatically."

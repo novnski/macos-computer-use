@@ -635,7 +635,9 @@ placeholder that is no ID counts as none). What the observation guarded, and how
    whatever has focus, and Return can press a dialog's default Delete button. Without an
    observation, only a chord that the app's menu bar maps to an enabled item runs, and it runs
    as that menu command, the item the chord matched (an Option alternate shares its primary's
-   title; review of e51d009), pressed through Accessibility, never as key events: a focused field or
+   title; review of e51d009), read again just before the press (still that title and that chord,
+   or `menu_changed` and nothing is pressed, never a title lookup; review of f801bc2), pressed
+   through Accessibility, never as key events: a focused field or
    web page takes key equivalents before the menu (cmd+backspace in Finder's rename field;
    review of f6158fc), so `durationMs` and foreground delivery do not apply. The result names
    the command (`shortcut.pressedAs`). Any other key is refused before sending
@@ -644,9 +646,10 @@ placeholder that is no ID counts as none). What the observation guarded, and how
    must look again after a result it cannot trust; without one, nothing would stop a second
    "Delete" after a first one failed. An observation-free call is refused on an app whose last
    action ended without a next observation (it failed after sending something, a batch stopped
-   or went unconfirmed after a dispatched step, a script's outcome is unknown), until this
-   session observes the app again; each session has its own worker state, so another session's
-   observation does not count.
+   or went unconfirmed after a dispatched step, a script's outcome is unknown, a window
+   arrangement changed it), and on every app after a shortcut ran or may have run (a shortcut can
+   change any app; review of e51d009), until this session observes the app again; each session
+   has its own worker state, so another session's observation does not count.
 4. **External input in between.** The implicit observation never acknowledges the user's own
    input, so a pending intervention still refuses with `user_intervention_requires_observation`.
    It reads Accessibility only: no window capture stream and no recording indicator.

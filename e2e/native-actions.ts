@@ -99,6 +99,7 @@ type FixtureState = {
   prefilled: string;
   canvasKeys: string;
   secureUnchanged: boolean;
+  checkbox?: boolean;
   followFlags: Record<string, boolean>;
   explicitFlags: Record<string, boolean>;
   freshViewFlags: Record<string, boolean>;
@@ -745,6 +746,24 @@ try {
       "the text before the Tab",
     );
     assert.equal(s.secureUnchanged, true);
+    await fixtureCommand("tab-to none");
+    return { error, field: s.field };
+  });
+  // Focus that settles on a control that is no text (a checkbox's AXValue is settable too) stops
+  // the typing: a space would toggle it (review of eabeb57).
+  await check("text never follows a Tab into a checkbox", async () => {
+    await fixtureCommand("clear");
+    await fixtureCommand("tab-to checkbox");
+    await fixtureCommand("focus field");
+    const o = await observe();
+    const error = await refused(
+      "macos_type_text",
+      { observationId: o.observationId, text: "ab\t x" },
+      "focus_unconfirmed",
+    );
+    await Bun.sleep(300);
+    const s = await state();
+    assert.equal(s.checkbox, false, JSON.stringify(s));
     await fixtureCommand("tab-to none");
     return { error, field: s.field };
   });
@@ -1690,34 +1709,40 @@ try {
       return { data, events };
     },
   );
-  const gtk = await standIn("GTK Stand-in", "Resources/lib/libgtk-3.0.dylib");
-  await check(
-    "a GTK app's covered window is refused, never clicked through the window above",
-    async () => {
-      await fixtureCommand("cover on", "GTK Stand-in");
-      const covered = await until(
-        gtk.read,
-        (value) => Number(value.coverWindowNumber) > 0,
-        "cover window",
-      );
-      const o = await observe(gtk.id);
-      const target = center(find(o, "Canvas"));
-      const image = await shot(gtk.id, Number(covered.mainWindowNumber));
-      const error = await refused(
-        "macos_click",
-        { observationId: image.captureId, ...image.pixel(target) },
-        "window_covered",
-      );
-      assert.equal(
-        (await gtk.read()).events.filter((event) =>
-          ["canvas_click", "cover_click"].includes(event.kind),
-        ).length,
-        0,
-      );
-      await fixtureCommand("cover off", "GTK Stand-in");
-      return error;
-    },
-  );
+  // GTK 3 (GIMP 3) and GTK 2 (GIMP 2.10's libgtk-quartz) bundles (review of 90cee1b).
+  for (const [name, library] of [
+    ["GTK Stand-in", "Resources/lib/libgtk-3.0.dylib"],
+    ["GTK Two Stand-in", "Resources/lib/libgtk-quartz-2.0.0.dylib"],
+  ] as const) {
+    const gtk = await standIn(name, library);
+    await check(
+      `a GTK app's covered window is refused, never clicked through the window above (${name})`,
+      async () => {
+        await fixtureCommand("cover on", name);
+        const covered = await until(
+          gtk.read,
+          (value) => Number(value.coverWindowNumber) > 0,
+          "cover window",
+        );
+        const o = await observe(gtk.id);
+        const target = center(find(o, "Canvas"));
+        const image = await shot(gtk.id, Number(covered.mainWindowNumber));
+        const error = await refused(
+          "macos_click",
+          { observationId: image.captureId, ...image.pixel(target) },
+          "window_covered",
+        );
+        assert.equal(
+          (await gtk.read()).events.filter((event) =>
+            ["canvas_click", "cover_click"].includes(event.kind),
+          ).length,
+          0,
+        );
+        await fixtureCommand("cover off", name);
+        return error;
+      },
+    );
+  }
   await focusKept("toolkit stand-ins");
 
   // ---- 8. Quit ----

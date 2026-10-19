@@ -59,7 +59,7 @@ extension Worker {
             throw error
         }
         if let pid = state?.pid {
-            if result["observationId"] == nil { needsObservation.insert(pid) } else { needsObservation.remove(pid) }
+            if result["observationId"] == nil { needsObservation.insert(pid) } else { looked(pid) }
         }
         if input["implicitObservation"] as? Bool == true { result["implicitObservation"] = true }
         if let key = input["shortcut"] as? String { result["shortcut"] = ["key": key, "pressedAs": input["path"] ?? []] }
@@ -90,7 +90,7 @@ extension Worker {
                     let isFresh = { (row: [String: Any]) in fresh.contains(row["elementId"] as? String ?? "") }
                     result["observationId"] = next
                     result["elements"] = rows.filter(isFresh) + rows.filter { !isFresh($0) }
-                    needsObservation.remove(pid)
+                    looked(pid)
                 }
                 result["screenshot"] = paired["screenshot"] ?? NSNull()
                 // The screenshot is that look: no "take a new screenshot" for a captureId click.
@@ -126,13 +126,18 @@ extension Worker {
         if let given = input["observationId"] as? String, snapshots[given] != nil || retired[given] != nil || UUID(uuidString: given) != nil { return input }
         let app = try resolve(identity)
         let name = app.localizedName ?? identity
-        if needsObservation.contains(app.processIdentifier) {
-            try refuse("observation_required", "The last action on \(name) ended without a next observation (it failed after sending input, or was not confirmed), so its outcome is unknown. Nothing was sent. Observe the app before deciding what to do; do not replay.")
+        if let reason = lookNeeded(app.processIdentifier) {
+            try refuse("observation_required", "\(name) has changed in ways not seen: \(reason), so its state is unknown. Nothing was sent. Observe the app before deciding what to do; do not replay.")
         }
         if operation == "press_key" {
             let key = try string(input, "key")
             let parts = key.lowercased().split(separator: "+").map(String.init)
-            guard let (item, path) = findMenuItem(parts, pid: app.processIdentifier) else {
+            // The operator's Pause and Stop and the activity indicator come before the app's menus
+            // are read, as for any other read of the app (review of f6158fc).
+            try feedback.begin(app: name, operation: "reading menus", session: sessionID, pid: app.processIdentifier)
+            let match = findMenuItem(parts, pid: app.processIdentifier)
+            feedback.finish()
+            guard let (item, path) = match else {
                 try refuse("observation_required", "Without an observation, only a shortcut of one of \(name)'s menu commands runs; \(key) is none, so it would go to whatever has focus. Nothing was sent. Observe the app and pass its observationId.")
             }
             guard attribute(item, kAXEnabledAttribute) as? Bool != false else {

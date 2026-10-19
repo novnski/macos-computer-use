@@ -562,7 +562,20 @@ extension Worker {
         let matched = input["shortcut"] != nil ? shortcutItem.flatMap { AXUIElementGetPid($0, &itemPid) == .success && itemPid == state.pid ? ($0, path) : nil } : nil
         shortcutItem = nil
         let (item, titles) = try matched ?? resolveMenuPath(path, pid: state.pid)
-        guard textAttribute(item, kAXRoleAttribute) == kAXMenuItemRole, submenuOf(item) == nil else {
+        let role = textAttribute(item, kAXRoleAttribute)
+        // The kept item, read again just before the press: still that title and that chord, or the
+        // menu changed in between and nothing is pressed (review of f801bc2). Never a title lookup.
+        if let (kept, _) = matched, let key = input["shortcut"] as? String {
+            guard role == kAXMenuItemRole, textAttribute(kept, kAXTitleAttribute) == path.last,
+                  menuChordMatcher(key.lowercased().split(separator: "+").map(String.init))?(kept) == true else {
+                try refuse("menu_changed", "\(titles.joined(separator: " > ")) is no longer the \(key) command of this menu: the menu changed since the shortcut was matched. Nothing was pressed. Observe the app, then try again.")
+            }
+        }
+        // An item that no longer answers was removed or its menu rebuilt; it opens no submenu.
+        guard !role.isEmpty else {
+            try refuse("menu_changed", "\(titles.joined(separator: " > ")) is no longer in the menu (it was removed or the menu was rebuilt). Nothing was pressed. Read the menu again (macos_menu list) or observe the app.")
+        }
+        guard role == kAXMenuItemRole, submenuOf(item) == nil else {
             try fail("menu_item_not_command", "\(titles.joined(separator: " > ")) opens a submenu; name one of its commands")
         }
         let frontBefore = NSWorkspace.shared.frontmostApplication?.processIdentifier
@@ -586,30 +599,34 @@ extension Worker {
     // MARK: Shortcuts through menus
 
     enum MenuShortcutMatch { case pressed([String]), disabled([String]), none }
-    /// The first menu item, in menu order as AppKit's key-equivalent search, whose shortcut equals the
-    /// chord. Function keys match AXMenuItemCmdVirtualKey or their function-key character.
-    func findMenuItem(_ parts: [String], pid: pid_t) -> (AXUIElement, [String])? {
+    /// Whether a menu item's shortcut is the chord (cmd+shift+a syntax), or nil for a chord no menu
+    /// item can have: findMenuItem's test, and the observation-free press's re-check.
+    func menuChordMatcher(_ parts: [String]) -> ((AXUIElement) -> Bool)? {
         guard parts.count > 1, let key = parts.last else { return nil }
         for modifier in parts.dropLast() where !["cmd", "command", "meta", "super", "shift", "ctrl", "control", "alt", "option"].contains(modifier) { return nil }
         guard key.count == 1 || keyCodes[key] != nil else { return nil }
-        guard let bar = try? menuBarElement(pid, wait: false) else { return nil }
         let modifiers = Set(parts.dropLast())
         var mask = 0
         if modifiers.contains("shift") { mask |= 1 }
         if !modifiers.isDisjoint(with: ["alt", "option"]) { mask |= 2 }
         if !modifiers.isDisjoint(with: ["ctrl", "control"]) { mask |= 4 }
         if modifiers.isDisjoint(with: ["cmd", "command", "meta", "super"]) { mask |= 8 }
-        let functionChars = Worker.functionKeyNames.filter { $0.value == key || ($0.value == "return" && key == "enter") || ($0.value == "delete" && key == "backspace") || ($0.value == "escape" && key == "esc") }.keys
+        let functionChars = Set(Worker.functionKeyNames.filter { $0.value == key || ($0.value == "return" && key == "enter") || ($0.value == "delete" && key == "backspace") || ($0.value == "escape" && key == "esc") }.keys)
         let virtualKey = key.count > 1 ? keyCodes[key].map(Int.init) : nil
-        var budget = 3000
-        let deadline = Date().addingTimeInterval(2)
-        func matches(_ element: AXUIElement) -> Bool {
+        return { element in
             guard (attribute(element, kAXMenuItemCmdModifiersAttribute) as? NSNumber)?.intValue == mask else { return false }
             let char = textAttribute(element, kAXMenuItemCmdCharAttribute)
             if key.count == 1 { return !char.isEmpty && char.lowercased() == key }
             if let virtualKey = virtualKey, (attribute(element, kAXMenuItemCmdVirtualKeyAttribute) as? NSNumber)?.intValue == virtualKey { return true }
             return char.unicodeScalars.count == 1 && functionChars.contains(char.unicodeScalars.first!.value)
         }
+    }
+    /// The first menu item, in menu order as AppKit's key-equivalent search, whose shortcut equals the
+    /// chord. Function keys match AXMenuItemCmdVirtualKey or their function-key character.
+    func findMenuItem(_ parts: [String], pid: pid_t) -> (AXUIElement, [String])? {
+        guard let matches = menuChordMatcher(parts), let bar = try? menuBarElement(pid, wait: false) else { return nil }
+        var budget = 3000
+        let deadline = Date().addingTimeInterval(2)
         func find(_ menu: AXUIElement, _ path: [String], _ top: Int, _ depth: Int) -> (AXUIElement, [String])? {
             for item in AXActionSupport.children(menu) {
                 budget -= 1

@@ -57,7 +57,10 @@ final class NativeDaemon {
         ownsSocket = true
         chmod(path, 0o600)
         guard listen(listener, 16) == 0 else { try fail("socket_listen_failed", "Cannot listen on local socket") }
-        DispatchQueue.global(qos: .userInitiated).async { [self] in
+        // Dedicated threads, not the shared GCD pool: connections whose readers wait for the main
+        // thread could take every pool thread, and a new connection's ping would go unanswered, so
+        // a client would end a healthy worker (docs/features/worker-health.md, item 13).
+        let acceptor = Thread { [self] in
             while true {
                 let client = accept(listener, nil, nil)
                 if client < 0 { break }
@@ -65,9 +68,15 @@ final class NativeDaemon {
                 guard getpeereid(client, &uid, &gid) == 0, uid == getuid() else { close(client); continue }
                 var enabled: Int32 = 1
                 setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &enabled, socklen_t(MemoryLayout<Int32>.size))
-                DispatchQueue.global(qos: .userInitiated).async { [self] in serve(client) }
+                let reader = Thread { [self] in serve(client) }
+                reader.name = "macos-computer-use.connection"
+                reader.qualityOfService = .userInitiated
+                reader.start()
             }
         }
+        acceptor.name = "macos-computer-use.accept"
+        acceptor.qualityOfService = .userInitiated
+        acceptor.start()
     }
     /// Runs a request on the main thread through the run loop rather than the serial main queue, so
     /// while one client's action waits in a nested run loop (key hold, drag, capture) other clients

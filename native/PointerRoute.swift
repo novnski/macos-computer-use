@@ -45,7 +45,9 @@ enum GtkApps {
     static func uses(_ app: NSRunningApplication?) -> Bool {
         guard let url = app?.bundleURL else { return false }
         if let found = known[url.path] { return found }
-        let found = ["Contents/Resources/lib/libgtk-3.0.dylib", "Contents/Frameworks/libgtk-3.0.dylib", "Contents/Resources/lib/libgtk-4.1.dylib"]
+        // GTK 3 and 4, and GTK 2's Quartz backend (GIMP 2.10; review of 90cee1b).
+        let found = ["Contents/Resources/lib/libgtk-3.0.dylib", "Contents/Frameworks/libgtk-3.0.dylib", "Contents/Resources/lib/libgtk-4.1.dylib",
+                     "Contents/Resources/lib/libgtk-quartz-2.0.0.dylib", "Contents/Frameworks/libgtk-quartz-2.0.0.dylib"]
             .contains { FileManager.default.fileExists(atPath: url.appendingPathComponent($0).path) }
         known[url.path] = found
         return found
