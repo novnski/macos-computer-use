@@ -24,6 +24,9 @@ struct ProcessSerialNumber {
 type GetFrontProcess = unsafe extern "C" fn(*mut ProcessSerialNumber) -> i32;
 type GetProcessPid = unsafe extern "C" fn(*const ProcessSerialNumber, *mut i32) -> i32;
 static FRONT_FUNCTIONS: OnceLock<Option<(GetFrontProcess, GetProcessPid)>> = OnceLock::new();
+type GetProcessForPid = unsafe extern "C" fn(i32, *mut ProcessSerialNumber) -> i32;
+type SetFrontProcess = unsafe extern "C" fn(*mut ProcessSerialNumber, u32, u32) -> i32;
+static ACTIVATE_FUNCTIONS: OnceLock<Option<(GetProcessForPid, SetFrontProcess)>> = OnceLock::new();
 
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
@@ -82,6 +85,7 @@ struct State {
     targets: HashMap<i32, Target>,
     events: Vec<FocusGuardEvent>,
     incident_until: Option<Instant>,
+    reverts: HashMap<i32, Vec<Instant>>,
 }
 
 pub(crate) struct FocusGuard {
@@ -327,6 +331,32 @@ impl FocusGuard {
             let Some(previous) = previous else {
                 return;
             };
+            let recent = state
+                .reverts
+                .entry(front_pid)
+                .or_default()
+                .iter()
+                .copied()
+                .filter(|at| now.saturating_duration_since(*at) < Duration::from_secs(10))
+                .collect::<Vec<_>>();
+            if recent.len() >= 3 {
+                state.reverts.insert(front_pid, recent);
+                push_event(
+                    &mut state,
+                    FocusGuardEvent {
+                        kind: "target_activation_loop".to_string(),
+                        target_pid: front_pid,
+                        previous_pid: Some(previous.pid),
+                        restored: Some(false),
+                        method: None,
+                        reason: Some("three_restores_in_ten_seconds".to_string()),
+                    },
+                );
+                return;
+            }
+            state
+                .reverts
+                .insert(front_pid, recent.into_iter().chain([now]).collect());
             state.incident_until = Some(now + Duration::from_millis(500));
             Some((front_pid, previous))
         };
@@ -383,7 +413,46 @@ pub(crate) fn activate_pid(pid: i32) -> (bool, String) {
         let _ = root.set_frontmost(true);
         std::thread::sleep(Duration::from_millis(150));
     }
+    if frontmost_pid() != Some(pid) && activate_window_server(pid) {
+        method = "window_server_front_process".to_string();
+        std::thread::sleep(Duration::from_millis(150));
+    }
     (frontmost_pid() == Some(pid), method)
+}
+
+fn activate_window_server(pid: i32) -> bool {
+    let functions = ACTIVATE_FUNCTIONS.get_or_init(|| {
+        // Provenance: the legacy worker's isolated FrontProcess fallback and the public yabai /
+        // AeroSpace integrations use these Process Manager and SkyLight symbols on macOS.
+        // SAFETY: names are static C strings and null results are rejected.
+        let lookup = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"GetProcessForPID".as_ptr()) };
+        // SAFETY: same as above.
+        let front = unsafe {
+            libc::dlsym(
+                libc::RTLD_DEFAULT,
+                c"_SLPSSetFrontProcessWithOptions".as_ptr(),
+            )
+        };
+        if lookup.is_null() || front.is_null() {
+            None
+        } else {
+            // SAFETY: dlsym returned the named functions and null was rejected.
+            Some(unsafe {
+                (
+                    std::mem::transmute::<*mut std::ffi::c_void, GetProcessForPid>(lookup),
+                    std::mem::transmute::<*mut std::ffi::c_void, SetFrontProcess>(front),
+                )
+            })
+        }
+    });
+    let Some((lookup, set_front)) = functions else {
+        return false;
+    };
+    let mut serial = ProcessSerialNumber { high: 0, low: 0 };
+    // SAFETY: serial is valid writable storage; the returned PSN is passed directly to SkyLight.
+    (unsafe { lookup(pid, &raw mut serial) }) == 0
+        // SAFETY: set_front receives the PSN initialized above and documented option values.
+        && (unsafe { set_front(&raw mut serial, 0, 0x200) }) == 0
 }
 
 pub(crate) fn frontmost_pid() -> Option<i32> {

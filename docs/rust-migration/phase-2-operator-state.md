@@ -141,3 +141,21 @@ Abnormal lease checkpoints and Space/key-window restoration remain `RM-038C2`/`R
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T22-43-33-039Z/summary.json`.
 
 Prior key-window/Space restoration and the bounded window-server fallback remain `RM-038C3`.
+
+## Window-server fallback and activation-loop checkpoint
+
+- front-process reads use isolated `_SLPSGetFrontProcess`/`GetProcessPID` functions with
+  `NSWorkspace` fallback. Restoration now tries public activation, AX frontmost, then the isolated
+  `_SLPSSetFrontProcessWithOptions` route with exact legacy/yabai/AeroSpace provenance;
+- the guard keeps per-target restore timestamps. After three restores within ten seconds it stops
+  ping-ponging, preserves the target foreground and emits `target_activation_loop` with structured
+  reason/restored state. Older timestamps are pruned and targets remain session-owned;
+- SSD VM `rust-focus-guard`: PASS in 16 s. In addition to causal/out-of-window behavior, a renewed
+  causal window drove repeated native fixture activations: the guard restored the first three, then
+  preserved the next and emitted the bounded loop event. The test restored its original app and
+  turn end removed guard state. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T22-53-23-859Z/summary.json`;
+- the exact binary passed all 21 Rust VM suites. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T22-54-58-861Z/summary.json`.
+
+Prior key-window and full-screen Space capture/restoration remain `RM-038C3B`.

@@ -267,6 +267,91 @@ try {
     (front) => front.pid === userFront.pid,
     "test restored original frontmost app",
   );
+
+  const causalRead = await client.callTool(
+    {
+      name: "mcu_rust_observe",
+      arguments: { app: bundleId, limit: 80, max_depth: 10 },
+    },
+    { timeout: 30_000 },
+  );
+  const causalText =
+    causalRead.content.find((item) => item.type === "text")?.text ?? "";
+  assert.equal(causalRead.isError, false, causalText);
+  const causalObservation = JSON.parse(causalText) as Observation;
+  const countButton = causalObservation.elements.find(
+    (element) => element.title === "Count",
+  );
+  assert.ok(countButton, JSON.stringify(causalObservation.elements));
+  const counted = await client.callTool(
+    {
+      name: "mcu_rust_press",
+      arguments: {
+        observation_id: causalObservation.observationId,
+        element_id: countButton.id,
+      },
+    },
+    { timeout: 30_000 },
+  );
+  assert.equal(
+    counted.isError,
+    false,
+    counted.content.find((item) => item.type === "text")?.text ?? "",
+  );
+  let restoredEvents =
+    (await status()).focusGuard?.events.filter(
+      (event) => event.kind === "target_self_activated" && event.restored,
+    ).length ?? 0;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const before = (await readState()).activations.length;
+    await writeFile(commandPath, "activate 0\n");
+    await eventually(
+      readState,
+      (state) => state.activations.length > before,
+      `loop activation ${attempt + 1}`,
+    );
+    await eventually(
+      async () => frontmostApp(),
+      (front) => front.pid === userFront.pid,
+      `loop restore ${attempt + 1}`,
+    );
+    restoredEvents += 1;
+    await eventually(
+      status,
+      (value) =>
+        value.focusGuard?.events.filter(
+          (event) => event.kind === "target_self_activated" && event.restored,
+        ).length === restoredEvents,
+      `loop restore event ${attempt + 1}`,
+    );
+  }
+  const beforeLoop = (await readState()).activations.length;
+  await writeFile(commandPath, "activate 0\n");
+  await eventually(
+    readState,
+    (state) => state.activations.length > beforeLoop,
+    "loop-limit activation",
+  );
+  await eventually(
+    async () => frontmostApp(),
+    (front) => front.pid === fixture?.pid,
+    "loop-limit preserves target",
+  );
+  const loopStatus = await eventually(
+    status,
+    (value) =>
+      value.focusGuard?.events.some(
+        (event) => event.kind === "target_activation_loop" && !event.restored,
+      ) === true,
+    "activation loop event",
+  );
+  records.push({ loop: loopStatus.focusGuard?.events.at(-1) });
+  execFileSync("open", ["-b", userFront.bundleId]);
+  await eventually(
+    async () => frontmostApp(),
+    (front) => front.pid === userFront.pid,
+    "test restored original app after loop",
+  );
   const ended = await client.callTool(
     { name: "mcu_rust_turn_ended", arguments: {} },
     { timeout: 30_000 },
