@@ -426,7 +426,7 @@ export function registerTeachTool(server: McpServer, request: NativeCall) {
     {
       title: "Teach the user step by step",
       description:
-        "Show 1–20 steps as tooltips anchored to an element (elementId or semantic target) or a window region, in a panel that never takes the user's focus. Each step waits for the user's Next (then its optional actions run with fresh resolution and expectation checks) or Exit. Returns per-step answers, action reports and the fresh app state. Long-running: allow up to timeoutMs per step.",
+        "Show 1–20 tooltip steps anchored to an element (elementId or target) or a window region, in a panel that never takes focus. Each waits for the user's Next (then its actions run, freshly resolved and checked) or Exit. Returns answers, action reports and fresh app state; allow timeoutMs per step.",
       inputSchema: z.object({
         ...summaryInput,
         app: z.string().min(1).max(1024),

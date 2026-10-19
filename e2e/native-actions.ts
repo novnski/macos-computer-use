@@ -1748,6 +1748,8 @@ try {
   const quitInstance = async (which: "quit-clean" | "quit-dirty") => {
     const path = resolve(dir, `${which}-state.json`);
     statePaths.set(which, path);
+    // A second instance must not read the pid an earlier one left in the same state file.
+    await rm(path, { force: true });
     const instance = await launchInBackground(
       fixtureApp,
       [path, which],
@@ -1770,6 +1772,63 @@ try {
     await instance.exited;
     return data;
   });
+  // An action's own screenshot (docs/features/tool-loop.md, section 15).
+  await check(
+    "an action with includeScreenshot returns the window image and a usable next observation",
+    async () => {
+      const o = await observe();
+      const canvas = find(o, "Canvas").elementId;
+      const raw = await client.callTool({
+        name: "macos_click",
+        arguments: {
+          observationId: o.observationId,
+          elementId: canvas,
+          includeScreenshot: true,
+        },
+      });
+      const reply = raw.structuredContent as Reply;
+      assert.equal(reply.ok, true, JSON.stringify(reply.error));
+      const shot = reply.data?.screenshot as {
+        contentIndex?: number;
+        pixelWidth?: number;
+        mimeType?: string;
+      };
+      const image = (raw.content as { type: string; data?: string }[])[
+        shot?.contentIndex ?? -1
+      ];
+      assert.equal(image?.type, "image", JSON.stringify(shot));
+      assert.ok((image?.data?.length ?? 0) > 1000);
+      assert.ok(Number(shot.pixelWidth) > 0);
+      // Its elements come with its ID (review of 4496d9b): the canvas click opened nothing new,
+      // so these are the paired read's, not the action's new ones.
+      const listed = (reply.data?.elements as string[] | undefined) ?? [];
+      assert.ok(listed.length > 0, JSON.stringify(reply.data));
+      // The paired read is the next observation: it authorizes the next action.
+      const next = await ok("macos_click", {
+        observationId: reply.data?.observationId,
+        elementId: canvas,
+      });
+      return { screenshot: shot, next: next.status };
+    },
+  );
+  await check(
+    "a capture that fails after the action leaves the action dispatched",
+    async () => {
+      const instance = await quitInstance("quit-clean");
+      const o = await observe(String(instance.pid));
+      const data = await ok("macos_menu", {
+        action: "invoke",
+        observationId: o.observationId,
+        path: ["Native Actions Fixture", "Quit Native Actions Fixture"],
+        includeScreenshot: true,
+      });
+      await instance.exited;
+      assert.equal(data.status, "dispatched", JSON.stringify(data));
+      const shot = data.screenshot as { error?: { code: string } } | undefined;
+      assert.ok(shot?.error?.code, JSON.stringify(shot));
+      return { screenshot: shot };
+    },
+  );
   await check(
     "quit with unsaved changes reports the save prompt and forces nothing",
     async () => {

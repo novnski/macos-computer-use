@@ -660,6 +660,40 @@ Trade-off: the agent can run a command on a window it has not looked at; the men
 equivalent) decides what that means, as it does for a person at the keyboard, and the result
 shows what changed. Cost: one bounded observation per observation-free call.
 
+### 15. An action's own screenshot (round 4; written before implementation)
+
+18 of round 4's first 35 step-limit failures spent three or more steps on "act, then screenshot
+or observe" (88 steps; e9b2a963 Keynote, 99666500 Pages). `macos_click`, `macos_type_text`,
+`macos_press_key`, `macos_scroll`, `macos_drag` and `macos_menu` invoke now take
+`includeScreenshot: true`: after the action and its effect check, the result carries the window
+image paired with the next observation, as `macos_observe {includeScreenshot}` and a batch's
+`finalCapture` already do. Off by default, so only a caller who asks pays for the image.
+
+1. **An image taken before the UI settled.** The capture runs after the effect check's settle
+   (`settleMs`, `expect`), and it is the same paired read as `macos_observe`: the tree is read
+   around the capture and a change between them retries or fails (`observation_changed`), so
+   the image and the observation describe one state.
+2. **A capture racing the next action.** The capture is part of the action's reply, so the
+   session's next action cannot start before it; it runs after a foreground lease ended, on the
+   window as the user's app left it in front (a window capture shows a covered window).
+3. **Protected UI in the image.** The capture applies every rule a screenshot applies: protected
+   windows are never captured (`security_dialog_protected`), secure fields and excluded apps are
+   redacted, and Screen Recording consent is respected.
+4. **A capture that fails must not turn the action into an error.** The action was dispatched;
+   an error would invite a replay. A failed capture leaves the action's own result and next
+   observation, and says why under `screenshot.error`. An action that brings back no next
+   observation of its own (a `captureId` click, a late answer) still gets the capture: the paired
+   read is the look the agent would take next, so it also lifts the observation-free gate
+   (section 14, item 3). An action that fails gets none.
+5. **One ID, one meaning.** The paired observation replaces the action's next observation, with
+   its own element list, so every listed element is usable with its ID: element IDs as from
+   `macos_observe`, x/y in screen points (the image line says how pixels map), not a
+   `captureId`'s pixel space. A capture that failed after its read began replaced the action's
+   next observation too: the result then has no observationId (`requiresObservation`) and asks
+   for an observe, never a dead ID (review of 4496d9b).
+6. **Tokens.** One downscaled image per call that asks (the default image limits); batch steps and
+   `finalCapture` are unchanged; the speed gate's budgets apply only to calls without it.
+
 ## Behavior
 
 ### Action results (native/Successor.swift, native/Effects.swift)

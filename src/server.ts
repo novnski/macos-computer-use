@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod/v4";
+import { withActionImage } from "./action-image.js";
 import { registerActivityTool, summaryInput } from "./activity.js";
 import { onAgentDesk, registerAgentDeskTools } from "./agent-desk.js";
 import {
@@ -160,6 +161,8 @@ const observationId = z
   .describe(
     "From macos_observe, an action result or a screenshot's captureId (x/y then in its pixels); single use.",
   );
+// The window image after the action, paired with the next observation (tool-loop.md, section 15).
+const actionScreenshot = { includeScreenshot: z.boolean().optional() };
 const elementId = z
   .string()
   .min(1)
@@ -464,11 +467,12 @@ server.registerTool(
   "macos_click",
   {
     title: "Click observed control",
-    description: `Click an element (AXPress), text (textId), mark (markId) or screen point x/y. ${actionDescription}`,
+    description: `Click an element (AXPress), textId, markId or screen point x/y. ${actionDescription}`,
     inputSchema: z
       .object({
         observationId,
         ...actionOptions,
+        ...actionScreenshot,
         delivery,
         ...leaseInput,
         elementId: elementId.optional(),
@@ -486,7 +490,7 @@ server.registerTool(
         key: z
           .string()
           .optional()
-          .describe("Held keys: cmd adds to a selection, shift extends it."),
+          .describe("Held keys: cmd adds, shift extends."),
         durationMs: z.number().int().min(0).max(120000).optional(),
         pointerRoute,
         backgroundModifier,
@@ -505,7 +509,7 @@ server.registerTool(
     outputSchema,
     annotations: mutation,
   },
-  (args) => invoke("act", { ...args, operation: "click" }),
+  (args) => withActionImage(invoke("act", { ...args, operation: "click" })),
 );
 
 server.registerTool(
@@ -535,6 +539,7 @@ server.registerTool(
     inputSchema: z.object({
       observationId,
       ...actionOptions,
+      ...actionScreenshot,
       delivery,
       ...leaseInput,
       text: z.string().min(1).max(100000),
@@ -544,7 +549,7 @@ server.registerTool(
     outputSchema,
     annotations: mutation,
   },
-  (args) => invoke("act", { ...args, operation: "type_text" }),
+  (args) => withActionImage(invoke("act", { ...args, operation: "type_text" })),
 );
 
 server.registerTool(
@@ -557,10 +562,9 @@ server.registerTool(
         observationId: appCommandObservationId.optional(),
         app: app
           .optional()
-          .describe(
-            "Instead of observationId: only a menu command's shortcut runs.",
-          ),
+          .describe("Without observationId: menu shortcuts only."),
         ...actionOptions,
+        ...actionScreenshot,
         delivery,
         ...leaseInput,
         key: z.string().min(1).max(100),
@@ -575,7 +579,7 @@ server.registerTool(
     outputSchema,
     annotations: mutation,
   },
-  (args) => invoke("act", { ...args, operation: "press_key" }),
+  (args) => withActionImage(invoke("act", { ...args, operation: "press_key" })),
 );
 
 server.registerTool(
@@ -628,6 +632,7 @@ server.registerTool(
       .object({
         observationId,
         ...actionOptions,
+        ...actionScreenshot,
         delivery,
         ...leaseInput,
         elementId: elementId.optional(),
@@ -646,7 +651,7 @@ server.registerTool(
     // Scrolling moves a view; it changes no content, but each call scrolls further.
     annotations: { ...localChange, idempotentHint: false },
   },
-  (args) => invoke("act", { ...args, operation: "scroll" }),
+  (args) => withActionImage(invoke("act", { ...args, operation: "scroll" })),
 );
 registerAxActionTools(server, {
   invoke,
@@ -667,6 +672,7 @@ server.registerTool(
       .object({
         observationId,
         ...actionOptions,
+        ...actionScreenshot,
         delivery,
         ...leaseInput,
         x: z.number().finite().optional(),
@@ -682,7 +688,8 @@ server.registerTool(
     outputSchema,
     annotations: mutation,
   },
-  (args) => invoke("act", { ...dragArgs(args), operation: "drag" }),
+  (args) =>
+    withActionImage(invoke("act", { ...dragArgs(args), operation: "drag" })),
 );
 registerNativeActionTools(server, {
   invoke,
