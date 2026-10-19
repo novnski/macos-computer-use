@@ -222,6 +222,7 @@ const allSuites: Record<string, string> = {
   ocr: "bun e2e/ocr.ts",
   "ax-actions": "bun e2e/ax-actions.ts",
   waits: "bun e2e/waits.ts",
+  "worker-health": "bun e2e/worker-health.ts",
   blockers: "bun e2e/blockers.ts",
   topology: "bun e2e/topology.ts",
   "agent-desk": "bun e2e/agent-desk.ts",

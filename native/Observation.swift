@@ -102,10 +102,14 @@ final class UIChanges {
         } else if role == kAXWindowRole {
             names += [kAXWindowMovedNotification, kAXWindowResizedNotification, kAXLayoutChangedNotification]
         }
+        // Each registration is an Accessibility message too: bounded like a read (worker-health.md).
+        let budget = AXReadBudget.current
         for name in names {
-            if AXObserverAddNotification(observer, element, name as CFString, Unmanaged.passUnretained(self).toOpaque()) == .success {
+            let add = { AXObserverAddNotification(observer, element, name as CFString, Unmanaged.passUnretained(self).toOpaque()) }
+            guard let code = budget.map({ $0.perform(element, add) }) ?? add() else { return }
+            if code == .success {
                 registrations.append((element, name))
-            }
+            } else if code == .cannotComplete { return }
         }
     }
     func stop() {
@@ -184,7 +188,8 @@ extension Worker {
         }
         let app = try resolve(string(input, "app"))
         try CapturePrivacy.refuseExcluded(app)
-        return try withActionLock {
+        // One read budget for the window choice and both tree reads (worker-health.md, item 5).
+        return try AXReadBudget.run(seconds: 9) { _ in try withActionLock {
             try feedback.begin(app: app.localizedName ?? "App", operation: "capturing state", session: sessionID, pid: app.processIdentifier)
             defer { feedback.finish() }
             var accepted = false
@@ -238,6 +243,9 @@ extension Worker {
                 captured = try captures.capture(selected, timeout: deadline.timeIntervalSinceNow)
                 after = try observe(args, changes: changes, deadline: deadline, captureIndicator: false)
                 interventions.drain()
+                if before["appUnresponsive"] != nil || after["appUnresponsive"] != nil {
+                    throw Failure(code: "app_unresponsive", message: "\(name) did not answer some Accessibility reads, so the tree and the image cannot be paired. Nothing was sent. A screenshot (macos_screenshot) still shows it; wait, then observe again.", sentNothing: true)
+                }
                 try feedback.check()
                 if isCancelled() { try fail("cancelled", "The client disconnected during capture; no paired observation was returned.") }
                 // A tree cut by limit or depth is cut at the same place in both reads, so it can be
@@ -350,6 +358,6 @@ extension Worker {
             if volatile { result["coherence"] = (result["coherence"] as? [String: Any] ?? [:]).merging(["volatile": changedValues]) { _, new in new } }
             accepted = true
             return result
-        }
+        } }
     }
 }

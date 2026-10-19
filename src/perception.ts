@@ -118,6 +118,8 @@ export type ObservationData = {
   elements?: ObservedElement[];
   windows?: ObservedWindow[];
   truncated?: boolean;
+  /** Reads the app did not answer (docs/features/worker-health.md, item 2). */
+  appUnresponsive?: { timedOutReads: number; stopped: boolean };
   expiresInSeconds?: number;
   intervention?: {
     available?: boolean;
@@ -299,7 +301,11 @@ function statusLines(data: ObservationData): string[] {
     lines.push(
       `[No screenshot: ${data.screenshotSkipped.code}. This observation is the tree alone; take macos_screenshot for pixels.]`,
     );
-  if (data.truncated)
+  if (data.appUnresponsive)
+    lines.push(
+      `[The app did not answer ${data.appUnresponsive.timedOutReads} Accessibility reads: the elements it did not answer are missing${data.appUnresponsive.stopped ? " and the read stopped" : ""}. It may be busy; wait, then observe again (macos_screenshot still shows it).]`,
+    );
+  else if (data.truncated)
     lines.push(
       "[Tree truncated by limit, depth or time; raise limit/depth or use macos_find.]",
     );
