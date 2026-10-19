@@ -254,9 +254,9 @@ Accessibility-tree checkpoint:
   positive static-text geometry:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T15-16-45-293Z/summary.json`.
 
-This is not yet parity with `macos_observe`: parent links, settable state, per-read failure budgets,
-blockers, production screenshots, settled effect reads, stable cross-action element IDs and compact
-formatting remain on the Swift/TypeScript path.
+This is not yet parity with `macos_observe`: parent links, settable state, adaptive timeout
+strike/retry handling, blockers, production screenshots, settled effect reads, stable cross-action
+element IDs and compact formatting remain on the Swift/TypeScript path.
 
 Value-privacy checkpoint:
 
@@ -416,3 +416,18 @@ Selected-text insertion checkpoint:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T17-12-35-237Z/artifacts/rust-insert-text-1792430013367/`;
 - the exact final binary passed all eight current Rust VM suites in 52 s total:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T17-12-35-237Z/summary.json`.
+
+Traversal-budget checkpoint:
+
+- passive observation has one monotonic 15-second deadline across every window, with each element's
+  messaging timeout capped at 1 second and further reads refused when the deadline is reached;
+  mutation revalidation uses the same traversal with a tighter 3-second deadline and stops once the
+  target is found;
+- Core Foundation element identities are tracked across roots and descendants, so duplicate or
+  cyclic accessibility children are visited once rather than consuming the node/depth budget;
+- SSD VM `rust-read-budget`: PASS against a native element whose only child is itself. Rust returned
+  seven elements with the cycle node exactly once, did not report truncation, completed in 58.3 ms
+  and preserved foreground focus. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T17-21-02-578Z/artifacts/rust-read-budget-1792430470149/`;
+- the exact budgeted binary passed all nine current Rust VM suites in 61 s total:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T17-21-51-910Z/summary.json`.

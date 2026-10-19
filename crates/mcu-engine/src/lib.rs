@@ -19,6 +19,9 @@ use uuid::Uuid;
 const DEFAULT_OBSERVATION_TTL: Duration = Duration::from_secs(60);
 const MAX_ACTIVE_OBSERVATIONS: usize = 64;
 const MAX_RETIRED_OBSERVATIONS: usize = 256;
+const OBSERVATION_BUDGET: Duration = Duration::from_secs(15);
+const VALIDATION_BUDGET: Duration = Duration::from_secs(3);
+const AX_READ_TIMEOUT: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "method")]
@@ -871,6 +874,7 @@ impl EngineService for LocalEngine {
 
 #[cfg(target_os = "macos")]
 mod native {
+    use std::collections::HashSet;
     use std::ffi::c_void;
     use std::time::{Duration, Instant};
 
@@ -882,7 +886,7 @@ mod native {
         kAXValueTypeCGSize,
     };
     use core_foundation::{
-        base::{CFRange, CFType, TCFType},
+        base::{CFHash, CFHashCode, CFRange, CFType, TCFType},
         boolean::CFBoolean,
         dictionary::CFDictionary,
         number::CFNumber,
@@ -903,10 +907,11 @@ mod native {
     use objc2_foundation::NSProcessInfo;
 
     use super::{
-        ActionResult, ActivationPolicy, AppTarget, ApplicationSnapshot, CaptureOptions,
-        ElementFrame, EngineError, EngineSnapshot, InsertTextOptions, Observation, ObserveOptions,
-        ObservedAction, ObservedElement, Permissions, PlatformCapabilities, RunningApplication,
-        ScreenCapture, SelectTextOptions, StoredObservation, TextRange, TextSelection,
+        AX_READ_TIMEOUT, ActionResult, ActivationPolicy, AppTarget, ApplicationSnapshot,
+        CaptureOptions, ElementFrame, EngineError, EngineSnapshot, InsertTextOptions,
+        OBSERVATION_BUDGET, Observation, ObserveOptions, ObservedAction, ObservedElement,
+        Permissions, PlatformCapabilities, RunningApplication, ScreenCapture, SelectTextOptions,
+        StoredObservation, TextRange, TextSelection, VALIDATION_BUDGET,
     };
 
     pub fn snapshot() -> Result<EngineSnapshot, EngineError> {
@@ -983,19 +988,24 @@ mod native {
         let mut elements = Vec::with_capacity(options.limit.min(256));
         let mut truncated = false;
         let mut selected = None;
-        for entry in observation_roots(&root) {
-            visit(
-                &entry,
-                0,
+        let deadline = Instant::now() + OBSERVATION_BUDGET;
+        let mut seen = HashSet::new();
+        {
+            let mut traversal = Traversal {
                 options,
-                &mut elements,
-                &mut truncated,
-                None,
-                &mut selected,
-            );
-            if elements.len() >= options.limit {
-                truncated = true;
-                break;
+                rows: &mut elements,
+                truncated: &mut truncated,
+                wanted: None,
+                selected: &mut selected,
+                deadline,
+                seen: &mut seen,
+            };
+            for entry in observation_roots(&root) {
+                visit(&entry, 0, &mut traversal);
+                if traversal.rows.len() >= options.limit {
+                    *traversal.truncated = true;
+                    break;
+                }
             }
         }
         Ok(Observation {
@@ -1289,18 +1299,23 @@ mod native {
         let mut elements = Vec::with_capacity(state.options.limit.min(256));
         let mut validation_truncated = false;
         let mut selected = None;
-        for entry in observation_roots(&root) {
-            visit(
-                &entry,
-                0,
-                &state.options,
-                &mut elements,
-                &mut validation_truncated,
-                Some(element_id),
-                &mut selected,
-            );
-            if selected.is_some() || elements.len() >= state.options.limit {
-                break;
+        let deadline = Instant::now() + VALIDATION_BUDGET;
+        let mut seen = HashSet::new();
+        {
+            let mut traversal = Traversal {
+                options: &state.options,
+                rows: &mut elements,
+                truncated: &mut validation_truncated,
+                wanted: Some(element_id),
+                selected: &mut selected,
+                deadline,
+                seen: &mut seen,
+            };
+            for entry in observation_roots(&root) {
+                visit(&entry, 0, &mut traversal);
+                if traversal.selected.is_some() || traversal.rows.len() >= state.options.limit {
+                    break;
+                }
             }
         }
         let current = elements
@@ -1579,17 +1594,31 @@ mod native {
         }
     }
 
-    fn visit(
-        element: &AXUIElement,
-        depth: usize,
-        options: &ObserveOptions,
-        rows: &mut Vec<ObservedElement>,
-        truncated: &mut bool,
-        wanted: Option<&str>,
-        selected: &mut Option<AXUIElement>,
-    ) {
-        if rows.len() >= options.limit {
-            *truncated = true;
+    struct Traversal<'a> {
+        options: &'a ObserveOptions,
+        rows: &'a mut Vec<ObservedElement>,
+        truncated: &'a mut bool,
+        wanted: Option<&'a str>,
+        selected: &'a mut Option<AXUIElement>,
+        deadline: Instant,
+        seen: &'a mut HashSet<CFHashCode>,
+    }
+
+    fn visit(element: &AXUIElement, depth: usize, traversal: &mut Traversal<'_>) {
+        let now = Instant::now();
+        if traversal.rows.len() >= traversal.options.limit || now >= traversal.deadline {
+            *traversal.truncated = true;
+            return;
+        }
+        // SAFETY: the retained AXUIElement is a Core Foundation object alive for this call.
+        let identity = unsafe { CFHash(element.as_CFTypeRef()) };
+        if !traversal.seen.insert(identity) {
+            return;
+        }
+        let remaining = traversal.deadline.saturating_duration_since(now);
+        let per_read = AX_READ_TIMEOUT.min(remaining).as_secs_f32().max(0.01);
+        if element.set_messaging_timeout(per_read).is_err() {
+            *traversal.truncated = true;
             return;
         }
         let role = element.role().ok().map(|value| value.to_string());
@@ -1625,11 +1654,11 @@ mod native {
         let selected_text_range = (!secure && role.as_deref().is_some_and(may_have_text_selection))
             .then(|| ax_range(element, kAXSelectedTextRangeAttribute))
             .flatten();
-        let id = format!("r{}", rows.len() + 1);
-        if wanted == Some(id.as_str()) {
-            *selected = Some(element.clone());
+        let id = format!("r{}", traversal.rows.len() + 1);
+        if traversal.wanted == Some(id.as_str()) {
+            *traversal.selected = Some(element.clone());
         }
-        rows.push(ObservedElement {
+        traversal.rows.push(ObservedElement {
             id,
             depth,
             role,
@@ -1647,31 +1676,23 @@ mod native {
             child_count,
             frame: frame(element),
         });
-        if wanted.is_some() && selected.is_some() {
+        if traversal.wanted.is_some() && traversal.selected.is_some() {
             return;
         }
-        if depth >= options.max_depth {
+        if depth >= traversal.options.max_depth {
             if child_count > 0 {
-                *truncated = true;
+                *traversal.truncated = true;
             }
             return;
         }
         if let Some(children) = children {
             for child in children.iter() {
-                visit(
-                    &child,
-                    depth + 1,
-                    options,
-                    rows,
-                    truncated,
-                    wanted,
-                    selected,
-                );
-                if wanted.is_some() && selected.is_some() {
+                visit(&child, depth + 1, traversal);
+                if traversal.wanted.is_some() && traversal.selected.is_some() {
                     break;
                 }
-                if rows.len() >= options.limit {
-                    *truncated = true;
+                if traversal.rows.len() >= traversal.options.limit {
+                    *traversal.truncated = true;
                     break;
                 }
             }

@@ -62,7 +62,8 @@
     "e2e:rust-actions": "bun e2e/rust-actions.ts",
     "e2e:rust-set-value": "bun e2e/rust-set-value.ts",
     "e2e:rust-select-text": "bun e2e/rust-select-text.ts",
-    "e2e:rust-insert-text": "bun e2e/rust-insert-text.ts"
+    "e2e:rust-insert-text": "bun e2e/rust-insert-text.ts",
+    "e2e:rust-read-budget": "bun e2e/rust-read-budget.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/client": "^2.3.1",
