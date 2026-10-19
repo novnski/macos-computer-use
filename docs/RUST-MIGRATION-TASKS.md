@@ -21,11 +21,11 @@ SSD-backed Tart test VMs.
 
 ## Current resume point
 
-No task is partially implemented. `RM-015C2A`, `RM-015C2B` and parent `RM-015C2` are complete; all
-17 Rust VM suites passed and the test VM is stopped. The next task is `RM-015C3`: introduce an
-explicit production-connected server mode that requires the app-owned engine socket and fails
-closed when it is absent. Embedded `LocalEngine` remains available only under the named migration
-probe/test guard until the production catalog cutover tasks consume this mode.
+`RM-015C3` is `in_progress`: add a mutually exclusive connected-server mode that requires the
+app-owned engine socket before serving MCP and has no code path to `LocalEngine`. Missing socket,
+missing mode and connected-plus-migration ambiguity must exit immediately. Embedded engine remains
+available only behind the explicit migration-probe test guard. The VM suite covers fail-closed
+startup plus a successful connected observe against one app host.
 
 `RM-040B2` remains pending on that transport for cancellation/disconnect/shutdown propagation.
 
@@ -72,7 +72,7 @@ final split layout `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T21-02-42
 | RM-015C2 | complete | RM-015C2A, RM-015C2B | Extract MCP cancellation tokens and send correlated cancel frames on request cancellation or disconnect. | 17-suite matrix `2026-10-19T20-55-21-841Z`. |
 | RM-015C2A | complete | RM-015C1 | Propagate MCP cancellation for running physical-key calls through a correlated cancel frame and terminal app reply. | `rust-engine-deadline`; full matrix `2026-10-19T20-20-09-440Z`. |
 | RM-015C2B | complete | RM-015C2A | Apply the cancellation helper to every remote tool and server disconnect path, including safe reads and nonphysical mutations. | `rust-engine-read-cancel`; final split layout `2026-10-19T21-02-42-505Z`. |
-| RM-015C3 | pending | RM-015C2 | Require app-owned engine transport for production connected servers; retain embedded engine only behind explicit migration probe/test mode. | Gate: production server refuses absent app host and all connected E2Es pass. |
+| RM-015C3 | in_progress | RM-015C2 | Require app-owned engine transport for production connected servers; retain embedded engine only behind explicit migration probe/test mode. | Gate: production server refuses absent app host and all connected E2Es pass. |
 | RM-020 | complete | RM-010 | Implement passive permission, platform, frontmost and running-app discovery with no prompt or activation. | `07fae25`; `rust-foundation`. |
 | RM-021 | complete | RM-020 | Implement bounded multi-window AX traversal, geometry validation and native-fixture observation proof. | `e1cd068`, `8f57d34`, `61e76cb`; `rust-observe`. |
 | RM-022 | complete | RM-021 | Add bounded scalar values, secure-field leaf handling and evidence that secrets never enter artifacts or telemetry. | `bada844`; `rust-values`. |
