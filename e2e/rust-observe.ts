@@ -25,6 +25,8 @@ const fixtureBinary = resolve(
   "Contents/MacOS/protocol-fixture",
 );
 const fixtureState = resolve(privateDirectory, "fixture.json");
+const capturePath = resolve(artifact, "rust-window.png");
+const imageText = resolve(artifact, "image-text");
 const bundleId = "dev.novnski.macos-computer-use.fixture.protocol";
 await mkdir(resolve(fixtureDirectory, "Contents/MacOS"), { recursive: true });
 await mkdir(privateDirectory, { recursive: true, mode: 0o700 });
@@ -53,6 +55,8 @@ const userFront = frontmostApp();
 let fixture: BackgroundApp | undefined;
 const client = new Client({ name: "rust-observe-e2e", version: "1" });
 let observation: Record<string, unknown> | undefined;
+let captureMetadata: Record<string, unknown> | undefined;
+let recognized: string[] = [];
 let stderr = "";
 try {
   fixture = await launchInBackground(
@@ -154,6 +158,37 @@ try {
       firstLabel.frame.height > 0,
     `static text has a validated AX frame: ${JSON.stringify(firstLabel)}`,
   );
+  const capture = await client.callTool(
+    { name: "mcu_rust_screenshot", arguments: { app: bundleId } },
+    { timeout: 30_000 },
+  );
+  const captureText =
+    capture.content.find((item) => item.type === "text")?.text ?? "";
+  assert.equal(capture.isError, false, captureText);
+  captureMetadata = JSON.parse(captureText) as Record<string, unknown>;
+  const image = capture.content.find((item) => item.type === "image") as
+    | { data: string; mimeType: string }
+    | undefined;
+  assert.equal(image?.mimeType, "image/png");
+  const png = Buffer.from(image?.data ?? "", "base64");
+  assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+  assert.ok(
+    png.length > 10_000,
+    `Rust capture is non-empty (${png.length} bytes)`,
+  );
+  await writeFile(capturePath, png);
+  execFileSync(
+    "xcrun",
+    ["swiftc", "e2e/ImageText.swift", "-O", "-o", imageText],
+    { cwd: root, stdio: "inherit" },
+  );
+  recognized = JSON.parse(
+    execFileSync(imageText, [capturePath], { encoding: "utf8" }),
+  ) as string[];
+  assert.ok(
+    recognized.some((line) => /protocol fixture label/i.test(line)),
+    `Rust window capture contains real fixture pixels: ${JSON.stringify(recognized)}`,
+  );
   assertUserFocusKept(userFront, "Rust observation");
 } finally {
   await client.close().catch(() => {});
@@ -178,6 +213,16 @@ assert.ok(
   ),
   "trace records the bounded native observation",
 );
+assert.ok(
+  trace.some(
+    (event) =>
+      event.event === "span_end" &&
+      (event.fields as Record<string, unknown>)?.operation ===
+        "engine.capture" &&
+      Number((event.fields as Record<string, unknown>)?.pngBytes) > 10_000,
+  ),
+  "trace records the Rust window capture without its pixels",
+);
 await writeFile(
   resolve(artifact, "result.json"),
   `${JSON.stringify(
@@ -185,6 +230,9 @@ await writeFile(
       outcome: "passed",
       fixturePid: fixture?.pid,
       observation,
+      captureMetadata,
+      capturePath,
+      recognized,
       traceEvents: trace.length,
     },
     null,

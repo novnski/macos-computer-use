@@ -254,6 +254,23 @@ Accessibility-tree checkpoint:
   positive static-text geometry:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T15-16-45-293Z/summary.json`.
 
-This is not yet parity with `macos_observe`: stable observation tokens, frames/coordinates, actions,
-values, secure-field handling, blockers, screenshots, effect reads and compact formatting remain on
-the Swift/TypeScript path.
+This is not yet parity with `macos_observe`: stable observation tokens, actions, editable values,
+secure-field handling, blockers, production screenshots, effect reads and compact formatting remain
+on the Swift/TypeScript path.
+
+Window-capture checkpoint:
+
+- the Rust engine maps the focused AX window to the nearest on-screen, layer-zero CoreGraphics
+  window owned by the same pid, captures only that window and converts the 8-bit BGRA buffer to PNG
+  in Rust;
+- `mcu_rust_screenshot` returns normal MCP image content plus safe dimensions/timing metadata. Raw
+  pixels are never copied into structured telemetry; only pixel and encoded-byte counts are logged;
+- VM `rust-foundation` and `rust-observe`: PASS. The latter produced a 1044×908 Retina PNG (181 KiB)
+  in 277 ms, preserved Terminal focus, and Vision OCR read the real fixture rows from the captured
+  pixels. Evidence and image:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T15-25-03-461Z/artifacts/rust-observe-1792423513124/`.
+
+This uses the public Quartz window-capture API as a migration proof, not yet as the production
+replacement. ScreenCaptureKit parity, first-capture confirmation handling, protected-window
+redaction, multi-display scale/rotation and privacy exclusions remain deletion gates for the Swift
+capture implementation.

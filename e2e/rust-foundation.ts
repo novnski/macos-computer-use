@@ -45,7 +45,7 @@ try {
   catalog = await client.listTools();
   assert.deepEqual(
     catalog.tools.map((tool) => tool.name),
-    ["mcu_migration_status", "mcu_rust_observe"],
+    ["mcu_migration_status", "mcu_rust_observe", "mcu_rust_screenshot"],
     "the migration probe publishes only its explicit migration tools",
   );
   result = await client.callTool({

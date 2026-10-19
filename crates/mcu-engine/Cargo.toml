@@ -18,3 +18,4 @@ core-graphics.workspace = true
 core-foundation.workspace = true
 objc2-app-kit.workspace = true
 objc2-foundation.workspace = true
+png.workspace = true

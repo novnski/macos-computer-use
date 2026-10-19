@@ -2805,6 +2805,7 @@ dependencies = [
  "mcu-telemetry",
  "objc2-app-kit",
  "objc2-foundation",
+ "png 0.18.1",
  "serde",
  "thiserror 2.0.21",
 ]
@@ -2841,6 +2842,7 @@ dependencies = [
 name = "mcu-server"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "mcu-engine",
  "mcu-protocol",
  "mcu-telemetry",

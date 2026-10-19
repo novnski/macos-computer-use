@@ -1,6 +1,7 @@
 use std::{process::ExitCode, time::Duration};
 
-use mcu_engine::{AppTarget, LocalEngine, ObserveOptions};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use mcu_engine::{AppTarget, CaptureOptions, LocalEngine, ObserveOptions};
 use mcu_protocol::{Outcome, TraceContext};
 use mcu_telemetry::{Level, SafeLabel, Telemetry, TelemetryConfig};
 use rmcp::{
@@ -29,6 +30,12 @@ struct RustObserveParams {
     limit: Option<usize>,
     /// Maximum tree depth (1–32).
     max_depth: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct RustScreenshotParams {
+    /// Exact app name, bundle identifier, decimal pid, or "frontmost".
+    app: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -84,13 +91,7 @@ impl MigrationServer {
         let span = self
             .telemetry
             .span(SafeLabel::from_static("mcp.rust_observe"), trace.clone());
-        let target = if app.eq_ignore_ascii_case("frontmost") {
-            AppTarget::Frontmost
-        } else if let Ok(pid) = app.parse::<i32>() {
-            AppTarget::Pid { pid }
-        } else {
-            AppTarget::Query { query: app }
-        };
+        let target = app_target(app);
         match self.engine.observe(
             ObserveOptions::bounded(target, limit.unwrap_or(100), max_depth.unwrap_or(12)),
             trace.child(),
@@ -111,6 +112,64 @@ impl MigrationServer {
                 ))])
             }
         }
+    }
+
+    /// Capture the target's focused window through the Rust native engine.
+    #[tool(
+        name = "mcu_rust_screenshot",
+        description = "Capture one app's focused window as PNG through the Rust engine. Migration probe only; sends no input and shows no permission prompt."
+    )]
+    fn rust_screenshot(
+        &self,
+        Parameters(RustScreenshotParams { app }): Parameters<RustScreenshotParams>,
+    ) -> CallToolResult {
+        let trace = TraceContext::root().with_benchmark_env();
+        let span = self
+            .telemetry
+            .span(SafeLabel::from_static("mcp.rust_screenshot"), trace.clone());
+        match self.engine.capture(
+            CaptureOptions {
+                target: app_target(app),
+            },
+            trace.child(),
+        ) {
+            Ok(capture) => {
+                let metadata = serde_json::json!({
+                    "app": capture.app,
+                    "windowId": capture.window_id,
+                    "frame": capture.frame,
+                    "pixelWidth": capture.pixel_width,
+                    "pixelHeight": capture.pixel_height,
+                    "pngBytes": capture.png.len(),
+                    "elapsedMs": capture.elapsed_ms,
+                });
+                let png = STANDARD.encode(capture.png);
+                span.finish(Outcome::Success, None);
+                CallToolResult::success(vec![
+                    ContentBlock::text(metadata.to_string()),
+                    ContentBlock::image(png, "image/png"),
+                ])
+            }
+            Err(error) => {
+                span.finish(
+                    Outcome::Error,
+                    Some(SafeLabel::from_static("rust_screenshot_failed")),
+                );
+                CallToolResult::error(vec![ContentBlock::text(format!(
+                    "rust_screenshot_failed: {error}"
+                ))])
+            }
+        }
+    }
+}
+
+fn app_target(app: String) -> AppTarget {
+    if app.eq_ignore_ascii_case("frontmost") {
+        AppTarget::Frontmost
+    } else if let Ok(pid) = app.parse::<i32>() {
+        AppTarget::Pid { pid }
+    } else {
+        AppTarget::Query { query: app }
     }
 }
 
