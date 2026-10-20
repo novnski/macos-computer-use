@@ -108,11 +108,13 @@ impl LocalEngine {
         let ttl = { self.observation_store().ttl };
         let resolved = native::resolve_target(&options.target)?;
         self.require_operator(control, &resolved)?;
+        let include_blockers = options.include_blockers;
         let options = ObserveOptions::bounded(
             AppTarget::Pid { pid: resolved.pid },
             options.limit,
             options.max_depth,
-        );
+        )
+        .with_blockers(include_blockers);
         let intervention_read = self.interventions.begin(resolved.pid);
         match native::observe(&options, observation_id, ttl, Some(control)) {
             Ok(mut observation) => {

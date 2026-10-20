@@ -1,0 +1,46 @@
+use serde::{Deserialize, Serialize};
+
+use crate::ElementFrame;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Blocker {
+    pub kind: String,
+    pub scope: String,
+    pub owner_bundle_id: String,
+    pub owner_pid: i32,
+    pub owner_name: String,
+    pub window_id: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_window_id: Option<u32>,
+    pub title: String,
+    pub message: String,
+    pub buttons: Vec<String>,
+    pub button_element_ids: Vec<String>,
+    pub blocks_target: bool,
+    pub agent_may_dismiss: bool,
+    pub protected: bool,
+    pub reason: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bounds: Option<ElementFrame>,
+    pub has_secure_field: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subrole: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layer: Option<i64>,
+    pub readable: bool,
+    pub text_truncated: bool,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlockerScanStatus {
+    pub window_rows: usize,
+    pub eligible_rows: usize,
+    pub protected_processes: usize,
+    pub blockers: usize,
+}

@@ -40,8 +40,9 @@
         event_source::{CGEventSource, CGEventSourceStateID},
         geometry::{CGPoint, CGRect, CGSize},
         window::{
-            CGWindowID, create_description_from_array, create_image, create_window_list,
-            kCGNullWindowID, kCGWindowBounds, kCGWindowImageBestResolution,
+            CGWindowID, copy_window_info, create_description_from_array, create_image,
+            create_window_list,
+            kCGNullWindowID, kCGWindowAlpha, kCGWindowBounds, kCGWindowImageBestResolution,
             kCGWindowImageBoundsIgnoreFraming, kCGWindowLayer, kCGWindowListExcludeDesktopElements,
             kCGWindowIsOnscreen, kCGWindowListOptionIncludingWindow,
             kCGWindowListOptionOnScreenOnly, kCGWindowName, kCGWindowNumber, kCGWindowOwnerPID,
@@ -56,7 +57,7 @@
 
     use super::{
         AX_READ_TIMEOUT, ActionResult, ActivationPolicy, AppTarget, AppUnresponsiveStatus,
-        ApplicationSnapshot,
+        ApplicationSnapshot, Blocker, BlockerScanStatus,
         CaptureOptions, ClickOptions, DragDeliveryRoute, DragOptions, DragResult, ElementFrame,
         EngineError, EngineSnapshot, InsertTextOptions,
         InterventionStatus, KeyDelivery, KeyRoute, KeyRouteResult, MovePointerOptions,
@@ -381,6 +382,11 @@
             return Err(EngineError::AppUnresponsive(timed_out_reads));
         }
         let windows = observed_windows(app.pid, &elements);
+        let (native_blockers, blocker_scan) = if options.include_blockers {
+            protected_blockers(Some(&app))
+        } else {
+            (Vec::new(), None)
+        };
         Ok(Observation {
             observation_id,
             observed_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
@@ -388,6 +394,8 @@
             app,
             intervention: InterventionStatus::unavailable(0),
             windows,
+            native_blockers,
+            blocker_scan,
             elements,
             truncated,
             elapsed_ms: started.elapsed().as_secs_f64() * 1_000.0,

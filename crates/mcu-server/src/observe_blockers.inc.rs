@@ -1,30 +1,4 @@
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct PresentedBlocker {
-    kind: String,
-    scope: String,
-    owner_bundle_id: String,
-    owner_pid: i32,
-    owner_name: String,
-    window_id: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    parent_window_id: Option<u32>,
-    title: String,
-    message: String,
-    buttons: Vec<String>,
-    button_element_ids: Vec<String>,
-    blocks_target: bool,
-    agent_may_dismiss: bool,
-    protected: bool,
-    reason: String,
-    style: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    bounds: Option<mcu_engine::ElementFrame>,
-    has_secure_field: bool,
-    role: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    subrole: Option<String>,
-}
+type PresentedBlocker = mcu_engine::Blocker;
 
 fn app_blockers(observation: &PresentedObservation) -> Vec<PresentedBlocker> {
     let by_id = observation
@@ -116,11 +90,14 @@ fn app_blockers(observation: &PresentedObservation) -> Vec<PresentedBlocker> {
                 agent_may_dismiss: true,
                 protected: false,
                 reason: if sheet { "sheet_on_window" } else { "app_modal" }.to_string(),
-                style: style.to_string(),
+                style: Some(style.to_string()),
                 bounds: candidate.bounds,
                 has_secure_field: descendants.iter().any(|element| element.secure),
-                role: candidate.role.clone(),
+                role: Some(candidate.role.clone()),
                 subrole: candidate.subrole.clone(),
+                layer: None,
+                readable: true,
+                text_truncated: false,
             }
         })
         .collect()

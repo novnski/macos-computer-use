@@ -354,6 +354,12 @@ impl EngineService for LocalEngine {
             }
             Ok(EngineResponse::Observe(observation)) => {
                 span.count("elements", observation.elements.len() as u64);
+                if let Some(scan) = observation.blocker_scan {
+                    span.count("blockerWindowRows", scan.window_rows as u64);
+                    span.count("blockerEligibleRows", scan.eligible_rows as u64);
+                    span.count("protectedProcesses", scan.protected_processes as u64);
+                    span.count("blockers", scan.blockers as u64);
+                }
                 span.finish(Outcome::Success, None);
             }
             Ok(EngineResponse::Capture(capture)) => {

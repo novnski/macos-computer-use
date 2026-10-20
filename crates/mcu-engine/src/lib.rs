@@ -27,6 +27,10 @@ mod focus;
 pub use focus::{FocusGuardEvent, FocusGuardStatus, FocusTargetStatus};
 mod foreground;
 pub use foreground::{ForegroundMode, ForegroundPolicyStatus};
+mod blockers;
+pub use blockers::{Blocker, BlockerScanStatus};
+mod windows;
+pub use windows::{ObservedWindow, WindowBounds};
 
 const DEFAULT_OBSERVATION_TTL: Duration = Duration::from_secs(60);
 const MAX_ACTIVE_OBSERVATIONS: usize = 64;
@@ -475,6 +479,10 @@ pub struct Observation {
     pub intervention: InterventionStatus,
     pub elements: Vec<ObservedElement>,
     pub windows: Vec<ObservedWindow>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub native_blockers: Vec<Blocker>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocker_scan: Option<BlockerScanStatus>,
     pub truncated: bool,
     pub elapsed_ms: f64,
     pub content_policy: String,
@@ -483,29 +491,6 @@ pub struct Observation {
     pub truncated_by_time: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub web_accessibility: Option<WebAccessibilityStatus>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ObservedWindow {
-    pub window_id: u32,
-    pub title: String,
-    pub bounds: WindowBounds,
-    pub on_screen: bool,
-    #[serde(rename = "match")]
-    pub match_strategy: String,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct WindowBounds {
-    #[serde(rename = "X")]
-    pub x: f64,
-    #[serde(rename = "Y")]
-    pub y: f64,
-    #[serde(rename = "Width")]
-    pub width: f64,
-    #[serde(rename = "Height")]
-    pub height: f64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -690,6 +675,7 @@ mod native {
     include!("native_actions.inc.rs");
     include!("native_capture.inc.rs");
     include!("native_policy.inc.rs");
+    include!("native_blockers.inc.rs");
     include!("native_read_budget.inc.rs");
     include!("native_chromium_accessibility.inc.rs");
     include!("native_observation.inc.rs");

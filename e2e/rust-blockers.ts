@@ -25,7 +25,16 @@ const fixtureBinary = resolve(
 );
 const fixtureState = resolve(privateDirectory, "fixture.json");
 const bundleId = "dev.novnski.macos-computer-use.fixture.rust-blockers";
+const protectedDirectory = resolve(artifact, "Protected Blocker Fixture.app");
+const protectedBinary = resolve(
+  protectedDirectory,
+  "Contents/MacOS/protected-blocker-fixture",
+);
+const protectedState = resolve(privateDirectory, "protected.json");
+const protectedBundle =
+  "dev.novnski.macos-computer-use.fixture.rust-protected-blocker";
 await mkdir(resolve(fixtureDirectory, "Contents/MacOS"), { recursive: true });
+await mkdir(resolve(protectedDirectory, "Contents/MacOS"), { recursive: true });
 await mkdir(privateDirectory, { recursive: true, mode: 0o700 });
 await chmod(privateDirectory, 0o700);
 execFileSync(
@@ -42,13 +51,38 @@ execFileSync(
   ],
   { cwd: root, stdio: "inherit" },
 );
+execFileSync(
+  "xcrun",
+  [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "-framework",
+    "AppKit",
+    "e2e/RustProtectedBlockerFixture.swift",
+    "-o",
+    protectedBinary,
+  ],
+  { cwd: root, stdio: "inherit" },
+);
 await writeFile(
   resolve(fixtureDirectory, "Contents/Info.plist"),
   `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${bundleId}</string><key>CFBundleName</key><string>Rust Blockers Fixture</string><key>CFBundleExecutable</key><string>rust-blockers-fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
 );
 signForTests(fixtureDirectory);
+await writeFile(
+  resolve(protectedDirectory, "Contents/Info.plist"),
+  `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${protectedBundle}</string><key>CFBundleName</key><string>Protected Blocker Fixture</string><key>CFBundleExecutable</key><string>protected-blocker-fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
+);
+signForTests(protectedDirectory);
 
-type FixtureState = { pid: number; active: boolean; sheetVisible: boolean };
+type FixtureState = {
+  pid: number;
+  active: boolean;
+  sheetVisible: boolean;
+  windowIds?: number[];
+  windowNames?: string[];
+};
 type Element = {
   elementId: string;
   role: string;
@@ -74,11 +108,18 @@ type Blocker = {
   reason: string;
   style?: string;
   hasSecureField?: boolean;
+  readable?: boolean;
 };
 type Observation = {
   observationId: string;
   elements: Element[];
   blockers?: Blocker[];
+  blockerScan?: {
+    windowRows: number;
+    eligibleRows: number;
+    protectedProcesses: number;
+    blockers: number;
+  };
 };
 
 const processEnv = () =>
@@ -89,6 +130,17 @@ const processEnv = () =>
   );
 const readState = async (): Promise<FixtureState> =>
   JSON.parse(await readFile(fixtureState, "utf8"));
+const readProtectedState = async (): Promise<FixtureState> =>
+  JSON.parse(await readFile(protectedState, "utf8"));
+async function protectedWindowState(): Promise<FixtureState> {
+  const deadline = Date.now() + 3_000;
+  let state = await readProtectedState();
+  while ((state.windowIds?.length ?? 0) === 0 && Date.now() < deadline) {
+    await Bun.sleep(25);
+    state = await readProtectedState();
+  }
+  return state;
+}
 const dataOf = (result: { structuredContent?: unknown }) => {
   const output = result.structuredContent as
     | { ok?: boolean; data?: Observation }
@@ -100,6 +152,7 @@ const dataOf = (result: { structuredContent?: unknown }) => {
 
 const userFront = frontmostApp();
 let fixture: BackgroundApp | undefined;
+let protectedFixture: BackgroundApp | undefined;
 let stderr = "";
 const client = new Client({ name: "rust-blockers-e2e", version: "1" });
 let defaultObservation: Observation | undefined;
@@ -111,6 +164,15 @@ try {
     async () =>
       existsSync(fixtureState) ? (await readState()).pid : undefined,
   );
+  protectedFixture = await launchInBackground(
+    protectedDirectory,
+    [protectedState],
+    async () =>
+      existsSync(protectedState)
+        ? (JSON.parse(await readFile(protectedState, "utf8")) as FixtureState)
+            .pid
+        : undefined,
+  );
   const transport = new StdioClientTransport({
     command: resolve(root, "dist/mcu-server"),
     env: {
@@ -118,6 +180,7 @@ try {
       MACOS_COMPUTER_USE_MIGRATION_PROBE: "1",
       MACOS_COMPUTER_USE_TRACE_FILE: traceFile,
       MACOS_COMPUTER_USE_LOG_STDERR: "0",
+      MACOS_COMPUTER_USE_EXTRA_PROTECTED_BUNDLE_IDS: protectedBundle,
       MACOS_COMPUTER_USE_RUN_ID: "rust-blockers-e2e",
       MACOS_COMPUTER_USE_SUITE: "rust-blockers",
       MACOS_COMPUTER_USE_TASK_ID: "target-owned-sheet",
@@ -135,6 +198,22 @@ try {
   const observeSchema = JSON.stringify(observeTool?.inputSchema ?? {});
   assert.ok(observeSchema.includes("includeBlockers"));
   assert.ok(!observeSchema.includes("include_blockers"));
+  const protectedFixtureState = await protectedWindowState();
+  assert.ok(
+    (protectedFixtureState.windowIds?.length ?? 0) > 0,
+    JSON.stringify(protectedFixtureState),
+  );
+  const protectedRead = await client.callTool(
+    {
+      name: "mcu_rust_observe",
+      arguments: { app: protectedBundle, limit: 20, max_depth: 4 },
+    },
+    { timeout: 30_000 },
+  );
+  const protectedReadText =
+    protectedRead.content.find((item) => item.type === "text")?.text ?? "";
+  assert.equal(protectedRead.isError, true, protectedReadText);
+  assert.match(protectedReadText, /security_dialog_protected/);
 
   const ordinary = await client.callTool(
     {
@@ -200,13 +279,44 @@ try {
     !JSON.stringify(blockerObservation).includes("blocker-secret-7319"),
   );
   assert.ok(includedText.includes("Blocking UI for Rust Blockers Fixture"));
+  const protectedBlocker = blockerObservation.blockers?.find(
+    (candidate) => candidate.ownerBundleId === protectedBundle,
+  );
+  assert.ok(
+    protectedBlocker,
+    JSON.stringify({
+      blockers: blockerObservation.blockers,
+      scan: blockerObservation.blockerScan,
+    }),
+  );
+  assert.equal(protectedBlocker.kind, "system_security");
+  assert.equal(protectedBlocker.scope, "system");
+  assert.equal(protectedBlocker.ownerPid, protectedFixture.pid);
+  assert.equal(protectedBlocker.protected, true);
+  assert.equal(protectedBlocker.agentMayDismiss, false);
+  assert.equal(protectedBlocker.blocksTarget, true);
+  assert.equal(protectedBlocker.reason, "covers_target_window");
+  assert.equal(protectedBlocker.title, "Protected test stand-in");
+  assert.equal(protectedBlocker.message, "");
+  assert.equal(protectedBlocker.readable, false);
+  assert.deepEqual(protectedBlocker.buttons, []);
+  assert.deepEqual(protectedBlocker.buttonElementIds ?? [], []);
   assert.equal((await readState()).active, false);
+  assert.equal(
+    (JSON.parse(await readFile(protectedState, "utf8")) as FixtureState).active,
+    false,
+  );
   assertUserFocusKept(userFront, "Rust blocker observation");
 } finally {
   await client.close().catch(() => {});
   fixture?.kill();
+  protectedFixture?.kill();
   await Promise.race([
     fixture?.exited ?? Promise.resolve(),
+    new Promise((resolveWait) => setTimeout(resolveWait, 5_000)),
+  ]);
+  await Promise.race([
+    protectedFixture?.exited ?? Promise.resolve(),
     new Promise((resolveWait) => setTimeout(resolveWait, 5_000)),
   ]);
 }
@@ -219,6 +329,9 @@ await writeFile(
       defaultObservation,
       blockerObservation,
       fixtureState: existsSync(fixtureState) ? await readState() : undefined,
+      protectedState: existsSync(protectedState)
+        ? JSON.parse(await readFile(protectedState, "utf8"))
+        : undefined,
     },
     null,
     2,

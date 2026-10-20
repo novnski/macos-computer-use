@@ -179,3 +179,43 @@ Evidence:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T11-27-57-197Z/summary.json`;
 - isolated read-budget retry, including slow/hung/SIGSTOP cases: pass:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T11-36-03-707Z/summary.json`.
+
+## Protected-process window context
+
+RM-024C2B1 extends an explicit blocker observation with one front-to-back
+`CGWindowListCopyWindowInfo` snapshot. Rows are bounded to on-screen, non-transparent windows at
+least 40×40 points. For each owner, the existing protected-bundle/executable policy determines
+whether it is security, permission, Gatekeeper or system-alert UI. The path deliberately performs
+no AX read against that PID and returns no message or buttons: its row is `readable:false`,
+`protected:true`, `agentMayDismiss:false` and carries only owner/window metadata.
+
+Relation to the target is computed from the same snapshot. A protected window in front of and
+intersecting an on-screen target window is `blocksTarget:true` with
+`reason:"covers_target_window"`; an unrelated protected window remains visible context with
+`reason:"on_screen"`. Target-owned AX blockers from C2A and protected rows share one typed engine
+`Blocker` schema and one presentation list.
+
+The opted-in result and engine trace expose only bounded counts in `blockerScan`: total window rows,
+eligible geometry rows, unique protected processes and emitted blockers. These counts contain no
+window text and made an option-propagation bug observable: the operator authorization boundary had
+rebuilt `ObserveOptions` without `include_blockers`, so the native scan was never reached. The flag
+is now preserved across that boundary; successor reads still default to no blocker scan.
+
+The E2E launches a clearly labeled ordinary stand-in whose bundle is added to protection only in the
+server environment. It first proves WindowServer sees a positive window id and direct observe is
+refused as `security_dialog_protected`; then it proves the ordinary target's explicit blocker read
+reports that exact protected owner/window without reading the stand-in's AX text or changing focus.
+The final artifact recorded 49 window rows, 48 eligible rows, one protected process and one protected
+blocker.
+
+Evidence:
+
+- red C2A-only report (protected owner absent):
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T11-41-12-289Z/summary.json`;
+- focused protected owner/relation/privacy gate: pass:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T12-30-35-034Z/summary.json`;
+- exact 32-suite matrix: 29/32 pass; three unrelated short-deadline/fixture cases failed during a
+  uniformly slow run:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T12-11-46-186Z/summary.json`;
+- exact isolated retries (`rust-press`, `rust-engine-deadline`, `rust-scroll-routing`): pass:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T12-21-19-543Z/summary.json`.

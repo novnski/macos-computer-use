@@ -31,6 +31,10 @@ struct PresentedObservation {
     content_policy: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     blockers: Option<Vec<PresentedBlocker>>,
+    #[serde(skip)]
+    native_blockers: Vec<mcu_engine::Blocker>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    blocker_scan: Option<mcu_engine::BlockerScanStatus>,
     #[serde(skip_serializing_if = "Option::is_none")]
     app_unresponsive: Option<mcu_engine::AppUnresponsiveStatus>,
     #[serde(skip_serializing_if = "is_false")]
@@ -77,6 +81,7 @@ fn is_false(value: &bool) -> bool {
 
 impl From<mcu_engine::Observation> for PresentedObservation {
     fn from(value: mcu_engine::Observation) -> Self {
+        let native_blockers = value.native_blockers;
         Self {
             observation_id: value.observation_id,
             observed_at: value.observed_at,
@@ -90,6 +95,8 @@ impl From<mcu_engine::Observation> for PresentedObservation {
             elapsed_ms: value.elapsed_ms,
             content_policy: value.content_policy,
             blockers: None,
+            native_blockers,
+            blocker_scan: value.blocker_scan,
             app_unresponsive: value.app_unresponsive,
             truncated_by_time: value.truncated_by_time,
             web_accessibility: value.web_accessibility,
@@ -409,7 +416,9 @@ fn present_observation(
 ) -> CallToolResult {
     let mut observation = PresentedObservation::from(observation);
     if include_blockers {
-        observation.blockers = Some(app_blockers(&observation));
+        let mut blockers = app_blockers(&observation);
+        blockers.append(&mut observation.native_blockers);
+        observation.blockers = Some(blockers);
     }
     let filtered = filtered_observation(&observation, filter);
     let structured = serde_json::json!({ "ok": true, "data": filtered });
