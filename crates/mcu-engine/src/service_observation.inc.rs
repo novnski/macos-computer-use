@@ -157,7 +157,8 @@ impl LocalEngine {
             .map_or(settle_deadline, |request_deadline| settle_deadline.min(request_deadline));
         let mut post_read_error = None;
         let mut settled = false;
-        let mut reads = 0_u8;
+        let mut complete_reads = 0_u8;
+        let mut structural_retry_used = false;
         let mut last_complete: Option<Observation> = None;
         let mut candidate_active = false;
         let prior = Arc::new(before.unwrap_or(&[]).to_vec());
@@ -169,7 +170,6 @@ impl LocalEngine {
         };
         let selected = loop {
             self.successor_checkpoint(control, app, intervention, lease)?;
-            reads = reads.saturating_add(1);
             let native_read = match self.bounded_successor_read(
                 &next_options,
                 ttl,
@@ -193,23 +193,36 @@ impl LocalEngine {
                 Ok((observation, structurally_complete)) => {
                     self.successor_checkpoint(control, app, intervention, lease)?;
                     let deadline_exceeded = Instant::now() >= deadline;
-                    if !structurally_complete
-                        || observation.truncated_by_time
+                    if observation.truncated_by_time
                         || observation.app_unresponsive.is_some()
                         || deadline_exceeded
                     {
-                        post_read_error = Some(
-                            if observation.truncated_by_time
-                                || observation.app_unresponsive.is_some()
-                                || deadline_exceeded
-                            {
-                                "successor_read_timeout".to_string()
-                            } else {
-                                "successor_read_incomplete".to_string()
-                            },
-                        );
+                        post_read_error = Some("successor_read_timeout".to_string());
                         break None;
                     }
+                    if !structurally_complete {
+                        // A fast structural miss can be transient while the UI publishes a
+                        // delayed update. Retry it once only, with room for a useful AX read.
+                        let retry_quiet = Duration::from_millis(75);
+                        let read_headroom = Duration::from_millis(250);
+                        if !structural_retry_used
+                            && deadline.saturating_duration_since(Instant::now())
+                                > retry_quiet + read_headroom
+                        {
+                            structural_retry_used = true;
+                            self.successor_quiet_wait(
+                                retry_quiet,
+                                control,
+                                app,
+                                intervention,
+                                lease,
+                            )?;
+                            continue;
+                        }
+                        post_read_error = Some("successor_read_incomplete".to_string());
+                        break None;
+                    }
+                    complete_reads = complete_reads.saturating_add(1);
                     let net_changed = before
                         .is_some_and(|before| successor_settle_changed(before, &observation.elements));
                     if settle_cap.is_zero() {
@@ -234,7 +247,7 @@ impl LocalEngine {
                     // Preserve the last complete read when there is too little time for another
                     // useful AX traversal. Waiting still checks interruption.
                     let read_headroom = Duration::from_millis(250);
-                    let quiet = if reads == 1 && !net_changed {
+                    let quiet = if complete_reads == 1 && !net_changed {
                         Duration::from_millis(650)
                     } else {
                         Duration::from_millis(75)
