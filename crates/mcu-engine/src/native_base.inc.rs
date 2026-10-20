@@ -57,7 +57,7 @@
 
     use super::{
         AX_READ_TIMEOUT, ActionResult, ActivationPolicy, AppTarget, AppUnresponsiveStatus,
-        ApplicationSnapshot, Blocker, BlockerScanStatus,
+        ApplicationSnapshot, Blocker, BlockerScanStatus, BlockerSnapshot,
         CaptureOptions, ClickOptions, DragDeliveryRoute, DragOptions, DragResult, ElementFrame,
         EngineError, EngineSnapshot, InsertTextOptions,
         InterventionStatus, KeyDelivery, KeyRoute, KeyRouteResult, MovePointerOptions,
@@ -347,7 +347,10 @@
         let mut cancelled = None;
         let deadline = Instant::now() + OBSERVATION_BUDGET;
         let mut budget = NativeAxReadBudget::new(deadline);
-        let web_accessibility = enable_chromium_accessibility(&app, &root, &mut budget);
+        let web_accessibility = options
+            .request_web_accessibility
+            .then(|| enable_chromium_accessibility(&app, &root, &mut budget))
+            .flatten();
         let roots = observation_roots_budgeted(&root, &mut budget);
         let mut seen = HashSet::new();
         {

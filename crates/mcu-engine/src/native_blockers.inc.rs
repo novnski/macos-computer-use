@@ -9,6 +9,59 @@ struct ScreenWindow {
     order: usize,
 }
 
+pub(super) fn blocker_snapshot(
+    target: Option<RunningApplication>,
+    limit: usize,
+    max_depth: usize,
+    observation_id: String,
+    ttl: Duration,
+    control: Option<&RequestControl>,
+) -> Result<BlockerSnapshot, EngineError> {
+    if !permissions().accessibility {
+        return Err(EngineError::AccessibilityNotAllowed);
+    }
+    let checked_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let window_names_readable = permissions().screen_recording;
+    if let Some(app) = target {
+        if protected_kind(&app).is_some() {
+            let (blockers, blocker_scan) = external_blockers(Some(&app));
+            return Ok(BlockerSnapshot {
+                target: Some(app),
+                observation: None,
+                blockers,
+                blocker_scan,
+                checked_at,
+                window_names_readable,
+            });
+        }
+        let observation = observe(
+            &ObserveOptions::bounded(AppTarget::Pid { pid: app.pid }, limit, max_depth)
+                .with_blockers(true)
+                .passive_only(),
+            observation_id,
+            ttl,
+            control,
+        )?;
+        return Ok(BlockerSnapshot {
+            target: Some(app),
+            observation: Some(observation),
+            blockers: Vec::new(),
+            blocker_scan: None,
+            checked_at,
+            window_names_readable,
+        });
+    }
+    let (blockers, blocker_scan) = external_blockers(None);
+    Ok(BlockerSnapshot {
+        target: None,
+        observation: None,
+        blockers,
+        blocker_scan,
+        checked_at,
+        window_names_readable,
+    })
+}
+
 /// External blockers from one front-to-back CoreGraphics snapshot. Protected processes are never
 /// AX-read. At most four overlapping ordinary pids share one short, passive AX read budget.
 fn external_blockers(

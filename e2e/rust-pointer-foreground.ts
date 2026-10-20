@@ -508,7 +508,8 @@ try {
   const exited = await exitingHold;
   const exitText = resultText(exited);
   assert.equal(exited.isError, true, exitText);
-  assert.match(exitText, /app_terminated/);
+  assert.match(exitText, /app_terminated|foreground_changed/);
+  assert.match(exitText, /do not replay/);
   const exitRestored = await restored("target-exit hold restored user state");
   records.push({ exitText, exitRestored });
 

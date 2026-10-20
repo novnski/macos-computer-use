@@ -28,9 +28,11 @@ pub use focus::{FocusGuardEvent, FocusGuardStatus, FocusTargetStatus};
 mod foreground;
 pub use foreground::{ForegroundMode, ForegroundPolicyStatus};
 mod blockers;
-pub use blockers::{Blocker, BlockerScanStatus};
+pub use blockers::{Blocker, BlockerOptions, BlockerScanStatus, BlockerSnapshot};
 mod windows;
 pub use windows::{ObservedWindow, WindowBounds};
+mod observation;
+pub use observation::{AppUnresponsiveStatus, Observation, ObserveOptions, WebAccessibilityStatus};
 
 const DEFAULT_OBSERVATION_TTL: Duration = Duration::from_secs(60);
 const MAX_ACTIVE_OBSERVATIONS: usize = 64;
@@ -126,6 +128,7 @@ pub enum EngineRequest {
     Permissions,
     Applications,
     Observe(ObserveOptions),
+    Blockers(BlockerOptions),
     Capture(CaptureOptions),
     Press(PressOptions),
     PressKey(PressKeyOptions),
@@ -157,6 +160,7 @@ pub enum EngineResponse {
     Permissions(Permissions),
     Applications(ApplicationSnapshot),
     Observe(Observation),
+    Blockers(BlockerSnapshot),
     Capture(ScreenCapture),
     Press(ActionResult),
     PressKey(ActionResult),
@@ -226,15 +230,6 @@ pub enum AppTarget {
     Frontmost,
     Pid { pid: i32 },
     Query { query: String },
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ObserveOptions {
-    pub target: AppTarget,
-    pub limit: usize,
-    pub max_depth: usize,
-    pub include_blockers: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -453,62 +448,6 @@ pub struct ScreenCapture {
     pub elapsed_ms: f64,
 }
 
-impl ObserveOptions {
-    pub fn bounded(target: AppTarget, limit: usize, max_depth: usize) -> Self {
-        Self {
-            target,
-            limit: limit.clamp(1, 2_000),
-            max_depth: max_depth.clamp(1, 32),
-            include_blockers: false,
-        }
-    }
-
-    pub fn with_blockers(mut self, include_blockers: bool) -> Self {
-        self.include_blockers = include_blockers;
-        self
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Observation {
-    pub observation_id: String,
-    pub observed_at: String,
-    pub expires_in_ms: u64,
-    pub app: RunningApplication,
-    pub intervention: InterventionStatus,
-    pub elements: Vec<ObservedElement>,
-    pub windows: Vec<ObservedWindow>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub native_blockers: Vec<Blocker>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub blocker_scan: Option<BlockerScanStatus>,
-    pub truncated: bool,
-    pub elapsed_ms: f64,
-    pub content_policy: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub app_unresponsive: Option<AppUnresponsiveStatus>,
-    pub truncated_by_time: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub web_accessibility: Option<WebAccessibilityStatus>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WebAccessibilityStatus {
-    pub manual_accessibility: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub enhanced_user_interface: Option<String>,
-    pub requested_once: bool,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AppUnresponsiveStatus {
-    pub timed_out_reads: u8,
-    pub stopped: bool,
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InterventionStatus {
@@ -649,6 +588,7 @@ include!("service_trait.inc.rs");
 include!("service.inc.rs");
 include!("service_metadata.inc.rs");
 include!("service_observation.inc.rs");
+include!("service_blockers.inc.rs");
 include!("service_keys.inc.rs");
 include!("service_pointer.inc.rs");
 

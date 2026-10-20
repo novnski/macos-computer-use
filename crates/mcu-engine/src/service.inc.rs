@@ -240,6 +240,9 @@ impl EngineService for LocalEngine {
             EngineRequest::Observe(options) => self
                 .guarded_observe(options, &control)
                 .map(EngineResponse::Observe),
+            EngineRequest::Blockers(options) => self
+                .guarded_blockers(options, &control)
+                .map(EngineResponse::Blockers),
             EngineRequest::Capture(options) => {
                 self.guarded_capture(options, &control)
                     .map(EngineResponse::Capture)
@@ -350,6 +353,14 @@ impl EngineService for LocalEngine {
                     span.count("blockerTimedOutReads", u64::from(scan.timed_out_reads));
                     span.count("blockers", scan.blockers as u64);
                 }
+                span.finish(Outcome::Success, None);
+            }
+            Ok(EngineResponse::Blockers(snapshot)) => {
+                let blockers = snapshot
+                    .observation
+                    .as_ref()
+                    .map_or(snapshot.blockers.len(), |value| value.native_blockers.len());
+                span.count("blockers", blockers as u64);
                 span.finish(Outcome::Success, None);
             }
             Ok(EngineResponse::Capture(capture)) => {

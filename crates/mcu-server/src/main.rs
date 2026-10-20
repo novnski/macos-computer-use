@@ -141,6 +141,12 @@ struct RustObserveParams {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct RustBlockersParams {
+    /// Optional exact app name, bundle identifier, decimal pid, or "frontmost".
+    app: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 struct RustScreenshotParams {
     /// Exact app name, bundle identifier, decimal pid, or "frontmost".
     app: String,
@@ -399,6 +405,7 @@ struct MigrationStatus {
 // The migration catalog and runtime are split into cohesive fragments to stay reviewable.
 include!("observe_presentation.inc.rs");
 include!("observe_blockers.inc.rs");
+include!("blocker_router.inc.rs");
 include!("tools.inc.rs");
 include!("scroll_router.inc.rs");
 include!("drag_router.inc.rs");
@@ -410,7 +417,10 @@ include!("runtime.inc.rs");
 
 impl MigrationServer {
     fn tool_router() -> rmcp::handler::server::router::tool::ToolRouter<Self> {
-        Self::main_tool_router() + Self::scroll_tool_router() + Self::drag_tool_router()
+        Self::main_tool_router()
+            + Self::scroll_tool_router()
+            + Self::drag_tool_router()
+            + Self::blocker_tool_router()
     }
 }
 

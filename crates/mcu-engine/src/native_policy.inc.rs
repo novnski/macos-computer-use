@@ -1,15 +1,39 @@
     pub(super) fn resolve_target(
         target: &AppTarget,
     ) -> Result<RunningApplication, EngineError> {
+        let app = resolve_target_candidate(target)?;
+        ensure_target_allowed(&app)?;
+        Ok(app)
+    }
+
+    pub(super) fn resolve_blocker_target(
+        target: &AppTarget,
+    ) -> Result<RunningApplication, EngineError> {
+        let app = resolve_target_candidate(target)?;
+        if is_worker(&app) {
+            return Err(EngineError::WorkerTarget);
+        }
+        if BLOCK_POLICY
+            .get_or_init(|| Mutex::new(BlockPolicyCache::empty()))
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .blocks(&app)
+        {
+            return Err(EngineError::UserBlocked);
+        }
+        Ok(app)
+    }
+
+    fn resolve_target_candidate(
+        target: &AppTarget,
+    ) -> Result<RunningApplication, EngineError> {
         let workspace = NSWorkspace::sharedWorkspace();
         if matches!(target, AppTarget::Frontmost) {
-            let app = workspace
+            return workspace
                 .frontmostApplication()
                 .as_deref()
                 .and_then(application)
-                .ok_or(EngineError::ApplicationNotFound)?;
-            ensure_target_allowed(&app)?;
-            return Ok(app);
+                .ok_or(EngineError::ApplicationNotFound);
         }
         let mut matches = workspace
             .runningApplications()
@@ -32,11 +56,7 @@
             .collect::<Vec<_>>();
         match matches.len() {
             0 => Err(EngineError::ApplicationNotFound),
-            1 => {
-                let app = matches.remove(0);
-                ensure_target_allowed(&app)?;
-                Ok(app)
-            }
+            1 => Ok(matches.remove(0)),
             count => Err(EngineError::ApplicationAmbiguous(count)),
         }
     }

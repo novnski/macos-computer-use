@@ -3,15 +3,33 @@ mod native {
     use std::time::Duration;
 
     use super::{
-        ActionResult, ApplicationSnapshot, CaptureOptions, ClickOptions, DragOptions, EngineError,
-        EngineSnapshot, InsertTextOptions, KeyDelivery, MovePointerOptions, Observation,
-        ObserveOptions, ObservedAction, Permissions, ScreenCapture, ScrollOptions,
-        SelectTextOptions, StoredObservation,
+        ActionResult, ApplicationSnapshot, BlockerSnapshot, CaptureOptions, ClickOptions,
+        DragOptions, EngineError, EngineSnapshot, InsertTextOptions, KeyDelivery,
+        MovePointerOptions, Observation, ObserveOptions, ObservedAction, Permissions,
+        RequestControl, RunningApplication, ScreenCapture, ScrollOptions, SelectTextOptions,
+        StoredObservation,
     };
 
     pub(super) fn resolve_target(
         _target: &super::AppTarget,
     ) -> Result<super::RunningApplication, EngineError> {
+        Err(EngineError::UnsupportedPlatform)
+    }
+
+    pub(super) fn resolve_blocker_target(
+        _target: &super::AppTarget,
+    ) -> Result<RunningApplication, EngineError> {
+        Err(EngineError::UnsupportedPlatform)
+    }
+
+    pub(super) fn blocker_snapshot(
+        _target: Option<RunningApplication>,
+        _limit: usize,
+        _max_depth: usize,
+        _observation_id: String,
+        _ttl: Duration,
+        _control: Option<&RequestControl>,
+    ) -> Result<BlockerSnapshot, EngineError> {
         Err(EngineError::UnsupportedPlatform)
     }
 

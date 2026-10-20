@@ -1,0 +1,78 @@
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    AppTarget, Blocker, BlockerScanStatus, InterventionStatus, ObservedElement, ObservedWindow,
+    RunningApplication,
+};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ObserveOptions {
+    pub target: AppTarget,
+    pub limit: usize,
+    pub max_depth: usize,
+    pub include_blockers: bool,
+    pub request_web_accessibility: bool,
+}
+
+impl ObserveOptions {
+    pub fn bounded(target: AppTarget, limit: usize, max_depth: usize) -> Self {
+        Self {
+            target,
+            limit: limit.clamp(1, 2_000),
+            max_depth: max_depth.clamp(1, 32),
+            include_blockers: false,
+            request_web_accessibility: true,
+        }
+    }
+
+    pub fn with_blockers(mut self, include_blockers: bool) -> Self {
+        self.include_blockers = include_blockers;
+        self
+    }
+
+    pub fn passive_only(mut self) -> Self {
+        self.request_web_accessibility = false;
+        self
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Observation {
+    pub observation_id: String,
+    pub observed_at: String,
+    pub expires_in_ms: u64,
+    pub app: RunningApplication,
+    pub intervention: InterventionStatus,
+    pub elements: Vec<ObservedElement>,
+    pub windows: Vec<ObservedWindow>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub native_blockers: Vec<Blocker>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocker_scan: Option<BlockerScanStatus>,
+    pub truncated: bool,
+    pub elapsed_ms: f64,
+    pub content_policy: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app_unresponsive: Option<AppUnresponsiveStatus>,
+    pub truncated_by_time: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub web_accessibility: Option<WebAccessibilityStatus>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebAccessibilityStatus {
+    pub manual_accessibility: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enhanced_user_interface: Option<String>,
+    pub requested_once: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppUnresponsiveStatus {
+    pub timed_out_reads: u8,
+    pub stopped: bool,
+}

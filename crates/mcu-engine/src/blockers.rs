@@ -1,6 +1,24 @@
 use serde::{Deserialize, Serialize};
 
-use crate::ElementFrame;
+use crate::{AppTarget, ElementFrame, Observation, RunningApplication};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlockerOptions {
+    pub target: Option<AppTarget>,
+    pub limit: usize,
+    pub max_depth: usize,
+}
+
+impl BlockerOptions {
+    pub fn bounded(target: Option<AppTarget>, limit: usize, max_depth: usize) -> Self {
+        Self {
+            target,
+            limit: limit.clamp(1, 2_000),
+            max_depth: max_depth.clamp(1, 32),
+        }
+    }
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -49,4 +67,17 @@ pub struct BlockerScanStatus {
     pub settings_file_panels_skipped: usize,
     pub timed_out_reads: u8,
     pub blockers: usize,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlockerSnapshot {
+    pub target: Option<RunningApplication>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub observation: Option<Observation>,
+    pub blockers: Vec<Blocker>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocker_scan: Option<BlockerScanStatus>,
+    pub checked_at: String,
+    pub window_names_readable: bool,
 }

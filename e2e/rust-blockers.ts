@@ -12,6 +12,17 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import {
+  observationData as dataOf,
+  onScreenWindowState,
+  processEnv,
+  blockerReportData as reportOf,
+} from "./rust-blockers-helpers.js";
+import type {
+  BlockerReport,
+  FixtureState,
+  Observation,
+} from "./rust-blockers-types.js";
 import { signForTests } from "./sign.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -132,90 +143,12 @@ await writeFile(
 );
 signForTests(settingsDirectory);
 
-type FixtureState = {
-  pid: number;
-  active: boolean;
-  sheetVisible: boolean;
-  windowIds?: number[];
-  windowNames?: string[];
-};
-type Element = {
-  elementId: string;
-  role: string;
-  title: string;
-  secure: boolean;
-  modal?: boolean;
-};
-type Blocker = {
-  kind: string;
-  scope: string;
-  ownerBundleId: string;
-  ownerPid: number;
-  ownerName: string;
-  windowId: number | null;
-  parentWindowId?: number;
-  title: string;
-  message: string;
-  buttons: string[];
-  buttonElementIds?: string[];
-  blocksTarget: boolean;
-  agentMayDismiss: boolean;
-  protected: boolean;
-  reason: string;
-  style?: string;
-  hasSecureField?: boolean;
-  readable?: boolean;
-};
-type Observation = {
-  observationId: string;
-  elements: Element[];
-  blockers?: Blocker[];
-  blockerScan?: {
-    windowRows: number;
-    eligibleRows: number;
-    protectedProcesses: number;
-    foreignProcesses: number;
-    foreignModalBlockers: number;
-    timedOutReads: number;
-    settingsProcesses?: number;
-    settingsSheets?: number;
-    settingsFilePanelsSkipped?: number;
-    blockers: number;
-  };
-};
-
-const processEnv = () =>
-  Object.fromEntries(
-    Object.entries(process.env).filter(
-      (entry): entry is [string, string] => entry[1] !== undefined,
-    ),
-  );
 const readState = async (): Promise<FixtureState> =>
   JSON.parse(await readFile(fixtureState, "utf8"));
 const readProtectedState = async (): Promise<FixtureState> =>
   JSON.parse(await readFile(protectedState, "utf8"));
 const readForeignState = async (): Promise<FixtureState> =>
   JSON.parse(await readFile(foreignState, "utf8"));
-async function onScreenWindowState(
-  read: () => Promise<FixtureState>,
-): Promise<FixtureState> {
-  const deadline = Date.now() + 3_000;
-  let state = await read();
-  while ((state.windowIds?.length ?? 0) === 0 && Date.now() < deadline) {
-    await Bun.sleep(25);
-    state = await read();
-  }
-  return state;
-}
-const dataOf = (result: { structuredContent?: unknown }) => {
-  const output = result.structuredContent as
-    | { ok?: boolean; data?: Observation }
-    | undefined;
-  assert.equal(output?.ok, true);
-  assert.ok(output?.data);
-  return output.data;
-};
-
 const userFront = frontmostApp();
 let fixture: BackgroundApp | undefined;
 let protectedFixture: BackgroundApp | undefined;
@@ -225,6 +158,9 @@ let stderr = "";
 const client = new Client({ name: "rust-blockers-e2e", version: "1" });
 let defaultObservation: Observation | undefined;
 let blockerObservation: Observation | undefined;
+let standaloneReport: BlockerReport | undefined;
+let systemReport: BlockerReport | undefined;
+let protectedReport: BlockerReport | undefined;
 try {
   fixture = await launchInBackground(
     fixtureDirectory,
@@ -278,12 +214,17 @@ try {
     stderr += String(chunk);
   });
   await client.connect(transport);
-  const observeTool = (await client.listTools()).tools.find(
-    (tool) => tool.name === "mcu_rust_observe",
-  );
+  const tools = (await client.listTools()).tools;
+  const observeTool = tools.find((tool) => tool.name === "mcu_rust_observe");
   const observeSchema = JSON.stringify(observeTool?.inputSchema ?? {});
   assert.ok(observeSchema.includes("includeBlockers"));
   assert.ok(!observeSchema.includes("include_blockers"));
+  const blockersTool = tools.find((tool) => tool.name === "mcu_rust_blockers");
+  assert.ok(blockersTool, "standalone Rust blockers tool is published");
+  assert.equal(blockersTool.annotations?.readOnlyHint, true);
+  assert.equal(blockersTool.annotations?.destructiveHint, false);
+  assert.equal(blockersTool.annotations?.idempotentHint, true);
+  assert.ok(JSON.stringify(blockersTool.inputSchema).includes("app"));
   const protectedFixtureState = await onScreenWindowState(readProtectedState);
   assert.ok(
     (protectedFixtureState.windowIds?.length ?? 0) > 0,
@@ -442,6 +383,89 @@ try {
   assert.equal(blockerObservation.blockerScan?.settingsProcesses, 1);
   assert.equal(blockerObservation.blockerScan?.settingsSheets, 1);
   assert.equal(blockerObservation.blockerScan?.settingsFilePanelsSkipped, 1);
+
+  const standalone = await client.callTool(
+    { name: "mcu_rust_blockers", arguments: { app: bundleId } },
+    { timeout: 30_000 },
+  );
+  const standaloneText =
+    standalone.content.find((item) => item.type === "text")?.text ?? "";
+  assert.equal(standalone.isError, false, standaloneText);
+  standaloneReport = reportOf(standalone);
+  assert.equal(standaloneReport.target?.pid, fixture.pid);
+  assert.equal(standaloneReport.target?.bundleId, bundleId);
+  assert.equal(standaloneReport.blocked, true);
+  assert.ok(!Number.isNaN(Date.parse(standaloneReport.checkedAt)));
+  assert.ok(standaloneText.includes("Blocking UI for Rust Blockers Fixture"));
+  assert.ok(
+    standaloneReport.blockers.some(
+      (candidate) =>
+        candidate.kind === "app_sheet" && candidate.ownerBundleId === bundleId,
+    ),
+  );
+  assert.ok(
+    standaloneReport.blockers.some(
+      (candidate) => candidate.ownerBundleId === protectedBundle,
+    ),
+  );
+  assert.ok(
+    standaloneReport.blockers.some(
+      (candidate) => candidate.ownerBundleId === foreignBundle,
+    ),
+  );
+  assert.ok(
+    standaloneReport.blockers.some(
+      (candidate) => candidate.ownerBundleId === settingsBundle,
+    ),
+  );
+  assert.ok(
+    standaloneReport.blockers.every(
+      (candidate) => (candidate.buttonElementIds?.length ?? 0) === 0,
+    ),
+  );
+  assert.ok(!("observationId" in standaloneReport));
+  assert.ok(!("elements" in standaloneReport));
+
+  const systemOnly = await client.callTool(
+    { name: "mcu_rust_blockers", arguments: {} },
+    { timeout: 30_000 },
+  );
+  systemReport = reportOf(systemOnly);
+  assert.equal(systemReport.target, null);
+  assert.equal(systemReport.blocked, false);
+  assert.ok(
+    systemReport.blockers.some(
+      (candidate) => candidate.ownerBundleId === protectedBundle,
+    ),
+  );
+  assert.ok(
+    systemReport.blockers.some(
+      (candidate) => candidate.ownerBundleId === settingsBundle,
+    ),
+  );
+  assert.ok(
+    systemReport.blockers.every(
+      (candidate) =>
+        candidate.ownerBundleId !== bundleId &&
+        candidate.ownerBundleId !== foreignBundle &&
+        !candidate.blocksTarget,
+    ),
+  );
+
+  const protectedOnly = await client.callTool(
+    { name: "mcu_rust_blockers", arguments: { app: protectedBundle } },
+    { timeout: 30_000 },
+  );
+  protectedReport = reportOf(protectedOnly);
+  assert.equal(protectedReport.target?.pid, protectedFixture.pid);
+  assert.ok(
+    protectedReport.blockers.some(
+      (candidate) =>
+        candidate.ownerBundleId === protectedBundle &&
+        candidate.reason === "target_is_system_ui" &&
+        candidate.blocksTarget,
+    ),
+  );
   assert.equal((await readState()).active, false);
   assert.equal(
     (JSON.parse(await readFile(protectedState, "utf8")) as FixtureState).active,
@@ -487,6 +511,9 @@ await writeFile(
       outcome: "passed",
       defaultObservation,
       blockerObservation,
+      standaloneReport,
+      systemReport,
+      protectedReport,
       fixtureState: existsSync(fixtureState) ? await readState() : undefined,
       protectedState: existsSync(protectedState)
         ? JSON.parse(await readFile(protectedState, "utf8"))

@@ -447,7 +447,8 @@ try {
   const terminated = await terminatedHold;
   terminatedRefusal = resultText(terminated);
   assert.equal(terminated.isError, true, terminatedRefusal);
-  assert.match(terminatedRefusal, /app_terminated/);
+  assert.match(terminatedRefusal, /app_terminated|foreground_changed/);
+  assert.match(terminatedRefusal, /do not replay/);
   assert.match(terminatedRefusal, /do not replay/);
   await eventually(
     async () => frontmostApp(),

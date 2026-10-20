@@ -22,16 +22,16 @@ SSD-backed Tart test VMs.
 
 ## Current resume point
 
-`RM-024C2B2B2` is `in_progress`: publish a standalone, read-only blocker report tool for
-target-specific and system-only reads. It must reuse the exact native report from observation,
-create no observation/action authority, preserve protected-target visibility, and expose compact
-text plus typed structured content. `RM-024C2C` follows with distractions.
+`RM-024C2C` is `in_progress`: add action/first-observation window baselines, persistent flags and
+bounded foreign/in-app system-lookalike distraction context. Distractions never set `blocked`,
+never refuse input and never repeat protected/system blockers. Text and button reads remain bounded,
+secure/input values are excluded, and known Apple system surfaces are not labeled lookalikes.
 
-Latest completed checkpoint: `RM-024C2B2B1`, exact-source Settings/file-panel gate
-`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T14-09-29-594Z/summary.json`, exact 32-suite
-matrix `2026-10-20T13-52-44-159Z` (31 pass; unrelated drag fixture-clear miss), isolated drag retry
-`2026-10-20T14-01-57-232Z`, and blocker/pointer-termination focused gate
-`2026-10-20T13-49-53-796Z`.
+Latest completed checkpoint: `RM-024C2B2B2` and parent blocker tasks, focused catalog/standalone/
+foreground gate `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T14-55-03-255Z/summary.json`,
+exact-source standalone blocker gate `2026-10-20T15-13-14-759Z`,
+exact 32-suite matrix `2026-10-20T14-58-12-805Z` (30 pass; known key-window startup and drag-corner
+fixture misses), and isolated two-suite retry `2026-10-20T15-07-38-535Z`.
 
 Latest completed checkpoint: `RM-024B`, exact focused/full/retry gate
 `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T09-32-15-953Z/summary.json`,
@@ -46,11 +46,7 @@ Latest completed checkpoint: `RM-024B`, exact focused/full/retry gate
 | RM-014 | pending | RM-060, RM-061, RM-063 | Replace the production Swift menu-bar/settings/setup shell with GPUI and the embedded Rust engine. | Gate: signed production identity launches and all interface/setup E2Es pass. |
 | RM-024 | pending | RM-024A, RM-024B, RM-024C1, RM-024C2 | Reach production observation parity: parent links, settable state, adaptive timeout strikes/retries, blockers, compact formatting and stable cross-action element IDs. | Gate: production `macos_observe` contract and token budgets pass on Rust. |
 | RM-024C2 | pending | RM-024C2A, RM-024C2B, RM-024C2C | Add bounded blocker/distraction context without leaking secure or unrelated data. | Gate: blocker/distraction fixtures pass on Rust and distinguish protected system prompts from ordinary modal UI. |
-| RM-024C2B | pending | RM-024C2B1, RM-024C2B2 | Add protected system, System Settings and bounded foreign-modal blocker reports plus a standalone read tool. | Gate: protected/foreign fixture cases preserve owner, scope, user-only policy and read-only behavior. |
-| RM-024C2B2 | pending | RM-024C2B2A, RM-024C2B2B | Add System Settings sheets, bounded foreign AX-modal reads and a standalone blocker report tool. | Gate: settings/file-panel and foreign-modal cases preserve privacy, scope and read-only behavior. |
-| RM-024C2B2B | pending | RM-024C2B2B1, RM-024C2B2B2 | Add System Settings protected-sheet/file-panel policy and publish the standalone blocker tool. | Gate: settings/file-panel and target/system-only standalone reports match production policy. |
-| RM-024C2B2B2 | in_progress | RM-024C2B2B1 | Publish a read-only standalone blocker tool using the same native report without observation authority. | Gate: target-specific/system-only tool schemas and results match observe context. |
-| RM-024C2C | pending | RM-024C2B | Add action/first-observation window baselines and bounded foreign/in-app system-lookalike distractions. | Gate: distraction fixtures prove non-blocking behavior, persistence and privacy bounds. |
+| RM-024C2C | in_progress | RM-024C2B | Add action/first-observation window baselines and bounded foreign/in-app system-lookalike distractions. | Gate: distraction fixtures prove non-blocking behavior, persistence and privacy bounds. |
 | RM-025 | pending | RM-023, RM-035 | Replace proof capture with production capture parity: ScreenCaptureKit, first-capture confirmation, protected/privacy exclusions, multi-display scale/rotation and video/session paths. | Gate: capture/privacy, OCR, display and recording E2Es pass on Rust. |
 | RM-039 | pending | RM-024, RM-036 | Add settled successor reads, stable effects and observation refresh rules without making uncertain actions replayable. | Gate: native-actions effect/settle cases pass with bounded latency. |
 | RM-040 | pending | RM-040A, RM-040B, RM-040C, RM-040D | Complete background/foreground keyboard, chords, holds and typed-text routes. | Gate: all native-actions and Chromium keyboard cases pass. |
@@ -78,8 +74,6 @@ Latest completed checkpoint: `RM-024B`, exact focused/full/retry gate
 ## Next task order
 
 With `RM-024B` complete, advance observation parity through `RM-024C1` → `RM-024C2A` →
-`RM-024C2B1` → `RM-024C2B2A` → `RM-024C2B2B1` → `RM-024C2B2B2` → `RM-024C2B2B` →
-`RM-024C2B2` → `RM-024C2B` →
 `RM-024C2C` → `RM-024C2` → `RM-024`,
 then settled reads/capture through `RM-039` →
 `RM-040D` and `RM-025`, then native workflows (`RM-043`–`RM-045`), JavaScript/browser
