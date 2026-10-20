@@ -595,6 +595,7 @@ include!("service.inc.rs");
 include!("service_telemetry.inc.rs");
 include!("service_metadata.inc.rs");
 include!("service_observation.inc.rs");
+include!("service_successor_worker.inc.rs");
 include!("service_distractions.inc.rs");
 include!("service_blockers.inc.rs");
 include!("service_keys.inc.rs");

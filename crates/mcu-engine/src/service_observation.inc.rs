@@ -138,7 +138,8 @@ impl LocalEngine {
             AppTarget::Pid { pid: app.pid },
             limit,
             max_depth,
-        );
+        )
+        .passive_only();
         let ttl = { self.observation_store().ttl };
         let intervention_read = self.interventions.begin(app.pid);
         let started = Instant::now();
@@ -153,17 +154,36 @@ impl LocalEngine {
         let mut reads = 0_u8;
         let mut last_complete: Option<Observation> = None;
         let mut candidate_active = false;
+        let prior = Arc::new(before.unwrap_or(&[]).to_vec());
+        let wait = SuccessorWait {
+            control,
+            app,
+            intervention,
+            lease,
+        };
         let selected = loop {
             self.successor_checkpoint(control, app, intervention, lease)?;
             reads = reads.saturating_add(1);
-            match native::observe_successor(
+            let native_read = match self.bounded_successor_read(
                 &next_options,
-                Uuid::new_v4().to_string(),
                 ttl,
-                Some(control),
                 deadline,
-                before.unwrap_or(&[]),
-            ) {
+                &prior,
+                &wait,
+            )? {
+                PassiveSuccessorRead::Completed(result) => *result,
+                PassiveSuccessorRead::Deadline => {
+                    self.successor_checkpoint(control, app, intervention, lease)?;
+                    post_read_error = Some("successor_read_deadline".to_string());
+                    break None;
+                }
+                PassiveSuccessorRead::Unavailable => {
+                    self.successor_checkpoint(control, app, intervention, lease)?;
+                    post_read_error = Some("successor_read_unavailable".to_string());
+                    break None;
+                }
+            };
+            match native_read {
                 Ok((observation, structurally_complete)) => {
                     self.successor_checkpoint(control, app, intervention, lease)?;
                     let deadline_exceeded = Instant::now() >= deadline;
