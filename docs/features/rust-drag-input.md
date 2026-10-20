@@ -1,6 +1,6 @@
 # Rust drag input
 
-Status: RM-042B1 background transport complete on 2026-10-20. Foreground ownership is RM-042B2;
+Status: RM-042B1 background transport and RM-042B2 foreground ownership complete on 2026-10-20;
 ignored-slider effect repair is RM-042B3. Canonical ordering lives in the
 [Rust migration tracker](../RUST-MIGRATION-TASKS.md).
 
@@ -34,6 +34,24 @@ focus release. The target remains inactive; user foreground and hardware pointer
 The result reports `CGEventPointerDrag`, pointer-route provenance, input/dispatched point counts,
 samples per segment and `buttonReleased`.
 
+## Foreground ownership
+
+`foreground: "lease"` requires `pointer_route: auto` and the app-owned foreground policy. The engine
+validates the observed/all-Space window while backgrounded, begins the app/key-window lease at atomic
+authority consumption, activates/raises that retained window, rechecks every path point against its
+current bounds, and rebuilds the session events with the activated window mapping.
+
+The real cursor is captured before activation and owned inside the outer app lease. It moves to the
+start before down and to every interpolation point before the corresponding session event. A measured
+30 ms foreground sample dwell prevents AppKit from handling an event after the cursor has advanced;
+background samples remain 10 ms. The release owner includes its own 50 ms error-path dwell, preserving
+unwind order even on cancellation: up is handled at the last point, then cursor restores, then the
+previous app/key window/full-screen Space restores. Success retains the existing checked 150 ms final
+dwell.
+
+Policy refusal and a foreground PID/SkyLight override send nothing and preserve authority. Normal,
+cancellation and Pause cases all restore the user's exact secondary full-screen window and cursor.
+
 ## Native-fixture evidence
 
 `RustDragFixture.swift` exposes one observed drag pad and records target/source PID, window fields,
@@ -57,4 +75,13 @@ Evidence:
 - final focused B1 with target exit:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T06-29-17-028Z/summary.json`;
 - exact clean-boot 28/28 Rust matrix:
-  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T06-22-25-560Z/summary.json`.
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T06-22-25-560Z/summary.json`;
+- B2 red (unknown foreground stayed on background route and refused the off-Space path):
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T06-34-42-630Z/summary.json`;
+- B2 focused green with per-event cursor equality and exact full-screen restoration:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T06-59-36-233Z/summary.json`;
+- exact 29-suite matrix: both drag suites and 25 others passed; `rust-focus-guard` and
+  `rust-key-window-lease` hit unrelated cumulative activation/start-state flakes:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T07-02-33-723Z/summary.json`;
+- exact isolated retry of those two suites: pass:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T07-09-43-321Z/summary.json`.

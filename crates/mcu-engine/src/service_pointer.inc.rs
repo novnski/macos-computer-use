@@ -179,13 +179,46 @@ impl LocalEngine {
         let _focus = self
             .focus_guard
             .begin(control.session_id(), &stored.app);
+        let foreground_delivery = matches!(options.delivery, KeyDelivery::ForegroundLease);
+        let previous_pointer = foreground_delivery
+            .then(native::hardware_pointer_location)
+            .transpose()?;
+        let lease = RefCell::new(None);
         let result = native::drag(
             &stored,
             &options,
-            || self.consume_observation(&stored, &options.observation_id, control),
-            || self.pointer_checkpoint(control, &stored.app, &stored.intervention, None),
+            previous_pointer,
+            |point| {
+                self.interventions
+                    .expect_pointer(stored.app.pid, point.x, point.y)
+            },
+            || {
+                if foreground_delivery {
+                    *lease.borrow_mut() = Some(foreground::ForegroundLease::begin(
+                        self.foreground_policy.clone(),
+                        self.focus_guard.clone(),
+                        &stored.app,
+                        Duration::from_secs(30),
+                        "foreground drag lease",
+                    )?);
+                }
+                self.consume_observation(&stored, &options.observation_id, control)
+            },
+            || {
+                let active_lease = lease.borrow();
+                self.pointer_checkpoint(
+                    control,
+                    &stored.app,
+                    &stored.intervention,
+                    active_lease.as_ref(),
+                )
+            },
         )?;
-        Ok(self.action_successor(&stored, result))
+        let mut result = self.action_successor(&stored, result);
+        if let Some(lease) = lease.into_inner() {
+            result.foreground_lease = Some(lease.finish());
+        }
+        Ok(result)
     }
 
     fn pointer_checkpoint(

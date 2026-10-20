@@ -117,6 +117,8 @@ mod native {
     pub fn drag(
         _state: &StoredObservation,
         _options: &DragOptions,
+        _previous_pointer: Option<HardwarePointerPosition>,
+        _expect_pointer: impl Fn(HardwarePointerPosition),
         _consume: impl FnOnce() -> Result<(), EngineError>,
         _checkpoint: impl FnMut() -> Result<(), EngineError>,
     ) -> Result<ActionResult, EngineError> {

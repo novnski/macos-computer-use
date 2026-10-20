@@ -22,7 +22,10 @@ impl MigrationServer {
                     })
                     .collect(),
                 pointer_route: params.pointer_route.map(Into::into).unwrap_or_default(),
-                delivery: KeyDelivery::Background,
+                delivery: match params.foreground {
+                    Some(RustForegroundRoute::Lease) => KeyDelivery::ForegroundLease,
+                    None => KeyDelivery::Background,
+                },
             },
             cancellation,
         )

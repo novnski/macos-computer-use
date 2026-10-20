@@ -1,14 +1,12 @@
     pub fn drag(
         state: &StoredObservation,
         options: &DragOptions,
+        previous_pointer: Option<CGPoint>,
+        expect_pointer: impl Fn(CGPoint),
         consume: impl FnOnce() -> Result<(), EngineError>,
         mut checkpoint: impl FnMut() -> Result<(), EngineError>,
     ) -> Result<ActionResult, EngineError> {
-        if !matches!(options.delivery, KeyDelivery::Background) {
-            return Err(EngineError::InvalidInput(
-                "foreground drag is not available in this checkpoint".to_string(),
-            ));
-        }
+        let foreground = matches!(options.delivery, KeyDelivery::ForegroundLease);
         if !(2..=20).contains(&options.points.len()) {
             return Err(EngineError::InvalidDragPath(
                 "points needs 2 to 20 finite screen points".to_string(),
@@ -34,16 +32,17 @@
             state,
             window.0,
             options.pointer_route,
-            KeyDelivery::Background,
+            options.delivery,
         )?;
         let path = options
             .points
             .iter()
             .map(|point| CGPoint::new(point.x, point.y))
             .collect::<Vec<_>>();
-        if path
-            .iter()
-            .any(|point| !prepared.window_bounds.contains(point))
+        if !foreground
+            && path
+                .iter()
+                .any(|point| !prepared.window_bounds.contains(point))
         {
             return Err(EngineError::PointerOutsideWindow);
         }
@@ -52,45 +51,9 @@
         let steps = drag_steps(&path, points_per_segment);
         let source = CGEventSource::new(CGEventSourceStateID::Private)
             .map_err(|()| EngineError::EventCreation)?;
-        let down = routed_mouse_event(
-            source.clone(),
-            &prepared,
-            CGEventType::LeftMouseDown,
-            CGMouseButton::Left,
-            1,
-            path[0],
-        )?;
-        let up_at_start = routed_mouse_event(
-            source.clone(),
-            &prepared,
-            CGEventType::LeftMouseUp,
-            CGMouseButton::Left,
-            1,
-            path[0],
-        )?;
-        let events = steps
-            .iter()
-            .map(|point| {
-                Ok((
-                    routed_mouse_event(
-                        source.clone(),
-                        &prepared,
-                        CGEventType::LeftMouseDragged,
-                        CGMouseButton::Left,
-                        0,
-                        *point,
-                    )?,
-                    routed_mouse_event(
-                        source.clone(),
-                        &prepared,
-                        CGEventType::LeftMouseUp,
-                        CGMouseButton::Left,
-                        1,
-                        *point,
-                    )?,
-                ))
-            })
-            .collect::<Result<Vec<_>, EngineError>>()?;
+        let mut events = (!foreground)
+            .then(|| prepare_drag_events(source.clone(), &prepared, &path, &steps))
+            .transpose()?;
         let primer = matches!(prepared.plan.selected, PointerRoute::SkylightPrimer)
             .then(|| prepare_pointer_primer(source.clone(), &prepared))
             .transpose()?;
@@ -105,6 +68,28 @@
             })
             .transpose()?;
         consume()?;
+        if foreground {
+            refresh_foreground_target(&mut prepared)
+                .map_err(|error| EngineError::ForegroundPointerPreparation(error.to_string()))?;
+            if path
+                .iter()
+                .any(|point| !prepared.window_bounds.contains(point))
+            {
+                return Err(EngineError::ForegroundPointerPreparation(
+                    "drag path moved outside the activated window".to_string(),
+                ));
+            }
+            events = Some(
+                prepare_drag_events(source, &prepared, &path, &steps).map_err(|error| {
+                    EngineError::ForegroundPointerPreparation(error.to_string())
+                })?,
+            );
+        }
+        let mut cursor = previous_pointer
+            .map(|previous| PointerCursorLease::new(previous, expect_pointer));
+        if let Some(cursor) = cursor.as_mut() {
+            cursor.move_to(path[0])?;
+        }
         let mut synthetic_focus = if let Some((focus_on, focus_off)) = focus_events {
             focus_on.post_to_pid(prepared.app.pid);
             let release = SyntheticFocusRelease::new(focus_off, prepared.app.pid);
@@ -119,19 +104,42 @@
             post_pointer_event(&primer_up, prepared.app.pid, prepared.plan.selected);
             dispatched_pointer_checkpoint(prepared.app.pid, &mut checkpoint)?;
         }
+        let DragEvents {
+            down,
+            up_at_start,
+            dragged,
+        } = events.expect("drag events prepared before dispatch");
         let mut release = PointerRelease::new(up_at_start, prepared.app.pid, prepared.plan.selected);
+        if foreground {
+            release.set_release_delay(Duration::from_millis(50));
+        }
         post_pointer_event(&down, prepared.app.pid, prepared.plan.selected);
         dispatched_pointer_checkpoint(prepared.app.pid, &mut checkpoint)?;
-        for (dragged, up) in events {
+        if foreground {
+            hold_pointer(prepared.app.pid, 30, &mut checkpoint)?;
+        }
+        for (point, dragged, up) in dragged {
+            if let Some(cursor) = cursor.as_mut() {
+                cursor.move_drag_to(point)?;
+            }
             release.replace(up);
             post_pointer_event(&dragged, prepared.app.pid, prepared.plan.selected);
-            hold_pointer(prepared.app.pid, 10, &mut checkpoint)?;
+            hold_pointer(
+                prepared.app.pid,
+                if foreground { 30 } else { 10 },
+                &mut checkpoint,
+            )?;
         }
         release.release();
         dispatched_pointer_checkpoint(prepared.app.pid, &mut checkpoint)?;
+        if foreground {
+            hold_pointer(prepared.app.pid, 150, &mut checkpoint)?;
+        }
         if let Some(synthetic_focus) = synthetic_focus.as_mut() {
             synthetic_focus.release();
         }
+        let previous_pointer = cursor.as_ref().map(|cursor| cursor.previous);
+        let pointer_restored = cursor.map(PointerCursorLease::finish);
         let mut result = action_result(
             prepared.app.clone(),
             &prepared.element_id,
@@ -142,8 +150,8 @@
             &prepared,
             matches!(prepared.plan.selected, PointerRoute::SkylightPrimer),
             Some(true),
-            None,
-            None,
+            previous_pointer,
+            pointer_restored,
         ));
         result.drag = Some(DragResult {
             input_points: path.len(),
@@ -152,6 +160,65 @@
             button_released: true,
         });
         Ok(result)
+    }
+
+    struct DragEvents {
+        down: CGEvent,
+        up_at_start: CGEvent,
+        dragged: Vec<(CGPoint, CGEvent, CGEvent)>,
+    }
+
+    fn prepare_drag_events(
+        source: CGEventSource,
+        prepared: &PreparedPointerTarget,
+        path: &[CGPoint],
+        steps: &[CGPoint],
+    ) -> Result<DragEvents, EngineError> {
+        let down = routed_mouse_event(
+            source.clone(),
+            prepared,
+            CGEventType::LeftMouseDown,
+            CGMouseButton::Left,
+            1,
+            path[0],
+        )?;
+        let up_at_start = routed_mouse_event(
+            source.clone(),
+            prepared,
+            CGEventType::LeftMouseUp,
+            CGMouseButton::Left,
+            1,
+            path[0],
+        )?;
+        let dragged = steps
+            .iter()
+            .map(|point| {
+                Ok((
+                    *point,
+                    routed_mouse_event(
+                        source.clone(),
+                        prepared,
+                        CGEventType::LeftMouseDragged,
+                        CGMouseButton::Left,
+                        0,
+                        *point,
+                    )?,
+                    routed_mouse_event(
+                        source.clone(),
+                        prepared,
+                        CGEventType::LeftMouseUp,
+                        CGMouseButton::Left,
+                        1,
+                        *point,
+                    )?,
+                ))
+            })
+            .collect::<Result<Vec<_>, EngineError>>()?;
+        Ok(DragEvents {
+            down,
+            up_at_start,
+            dragged,
+        })
     }
 
     fn drag_steps(path: &[CGPoint], points_per_segment: usize) -> Vec<CGPoint> {

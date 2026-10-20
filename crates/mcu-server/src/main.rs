@@ -287,6 +287,8 @@ struct RustDragParams {
     points: Vec<RustDragPoint>,
     /// Diagnostic per-process route. Defaults to auto.
     pointer_route: Option<RustPointerRoute>,
+    /// Explicit foreground session route. Omit for background; `lease` is the only value.
+    foreground: Option<RustForegroundRoute>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]

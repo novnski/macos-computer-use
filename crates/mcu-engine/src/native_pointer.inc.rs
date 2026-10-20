@@ -39,6 +39,7 @@
         pid: i32,
         route: PointerRoute,
         released: bool,
+        release_delay: Duration,
     }
 
     struct SyntheticFocusRelease {
@@ -76,6 +77,18 @@
             } else {
                 Err(EngineError::PointerWarpFailed(-1))
             }
+        }
+
+        fn move_drag_to(&mut self, point: CGPoint) -> Result<(), EngineError> {
+            (self.expect_pointer)(point);
+            CGDisplay::warp_mouse_cursor_position(point)
+                .map_err(EngineError::PointerWarpFailed)?;
+            self.moved = true;
+            CGDisplay::associate_mouse_and_mouse_cursor_position(true)
+                .map_err(EngineError::PointerWarpFailed)?;
+            wait_for_pointer(point, Duration::from_millis(100))
+                .then_some(())
+                .ok_or(EngineError::PointerWarpFailed(-1))
         }
 
         fn finish(mut self) -> bool {
@@ -135,13 +148,21 @@
                 pid,
                 route,
                 released: false,
+                release_delay: Duration::ZERO,
             }
+        }
+
+        fn set_release_delay(&mut self, delay: Duration) {
+            self.release_delay = delay;
         }
 
         fn release(&mut self) {
             if let Some(event) = self.event.take() {
                 post_pointer_event(&event, self.pid, self.route);
                 self.released = true;
+                if !self.release_delay.is_zero() {
+                    std::thread::sleep(self.release_delay);
+                }
             }
         }
 
