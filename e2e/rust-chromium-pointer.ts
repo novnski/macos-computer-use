@@ -6,7 +6,14 @@ import {
   spawn,
 } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  writeFile,
+} from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -18,6 +25,10 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import {
+  RustCdp as Cdp,
+  readHardwarePointer as hardwarePointer,
+} from "./rust-cdp.js";
 
 const root = resolve(import.meta.dir, "..");
 const artifact = resolve(root, `artifacts/rust-chromium-pointer-${Date.now()}`);
@@ -26,74 +37,31 @@ const profile = resolve(privateDirectory, "chrome-profile");
 const socketPath = resolve(privateDirectory, "engine.sock");
 const readyPath = resolve(privateDirectory, "ready");
 const stopPath = resolve(privateDirectory, "stop");
+const operatorPath = resolve(privateDirectory, "operator.json");
+const operatorTemp = resolve(privateDirectory, "operator.tmp");
+const policyPath = resolve(privateDirectory, "foreground-policy.json");
 await mkdir(privateDirectory, { recursive: true, mode: 0o700 });
 await chmod(privateDirectory, 0o700);
 
+await writeFile(
+  policyPath,
+  `${JSON.stringify({ mode: "never", idleSeconds: 30 })}\n`,
+  { mode: 0o600 },
+);
 const page = `<!doctype html><meta charset="utf-8"><title>Rust Chromium Pointer</title>
-<style>body{font:18px system-ui;margin:24px}#scroller{width:360px;height:180px;overflow:auto;border:2px solid #666}#content{width:1400px;height:3200px;background:linear-gradient(#def,#fed)}</style>
-<h2>Rust Chromium pointer fixture</h2><div id="scroller" role="region" tabindex="0" aria-label="Rust probe scroller"><div id="content">scroll content</div></div>
+<style>body{font:18px system-ui;margin:24px}#scroller{width:360px;height:180px;overflow:auto;border:2px solid #666}#content{width:1400px;height:3200px;background:linear-gradient(#def,#fed)}#drag{width:360px;height:180px;border:2px dashed #639;margin-top:16px;user-select:none}</style>
+<h2>Rust Chromium pointer fixture</h2><div id="scroller" role="region" tabindex="0" aria-label="Rust probe scroller"><div id="content">scroll content</div></div><div id="drag" role="button" tabindex="0" aria-label="Rust drag target">drag target</div>
 <script>
-const log=[]; const scroller=document.getElementById('scroller');
-scroller.addEventListener('wheel',e=>{log.push({deltaX:e.deltaX,deltaY:e.deltaY,focus:document.hasFocus(),trusted:e.isTrusted});if(log.length>100)log.shift()},{capture:true});
-window.__state=()=>({x:scroller.scrollLeft,y:scroller.scrollTop,log:log.slice(),focus:document.hasFocus(),vis:document.visibilityState});
+const log=[]; const scroller=document.getElementById('scroller'); const drag=document.getElementById('drag');
+const rec=e=>{log.push({type:e.type,deltaX:e.deltaX||0,deltaY:e.deltaY||0,x:e.clientX,y:e.clientY,button:e.button,buttons:e.buttons,focus:document.hasFocus(),trusted:e.isTrusted});if(log.length>300)log.shift()};
+for(const type of ['wheel','pointerdown','pointermove','pointerup','mousedown','mousemove','mouseup'])addEventListener(type,rec,true);
+window.__state=()=>({x:scroller.scrollLeft,y:scroller.scrollTop,log:log.slice(),focus:document.hasFocus(),vis:document.visibilityState,dragRect:drag.getBoundingClientRect().toJSON()});
 window.__place=(x,y)=>{log.length=0;scroller.scrollLeft=x;scroller.scrollTop=y;return true};
+window.__clear=()=>{log.length=0;return true};
 </script>`;
 const pagePath = resolve(artifact, "fixture.html");
 await writeFile(pagePath, page);
 const pageUrl = pathToFileURL(pagePath).href;
-
-class Cdp {
-  private id = 0;
-  private pending = new Map<
-    number,
-    { resolve: (value: unknown) => void; reject: (error: Error) => void }
-  >();
-  private constructor(private socket: WebSocket) {
-    socket.onmessage = (message) => {
-      const data = JSON.parse(String(message.data));
-      const waiter =
-        data.id === undefined ? undefined : this.pending.get(data.id);
-      if (!waiter) return;
-      this.pending.delete(data.id);
-      if (data.error) waiter.reject(new Error(JSON.stringify(data.error)));
-      else waiter.resolve(data.result);
-    };
-  }
-  static open(url: string) {
-    return new Promise<Cdp>((resolveOpen, rejectOpen) => {
-      const socket = new WebSocket(url);
-      socket.onopen = () => resolveOpen(new Cdp(socket));
-      socket.onerror = () =>
-        rejectOpen(new Error(`CDP connect failed: ${url}`));
-    });
-  }
-  send<T = Record<string, unknown>>(
-    method: string,
-    params: Record<string, unknown> = {},
-  ) {
-    const id = ++this.id;
-    this.socket.send(JSON.stringify({ id, method, params }));
-    return new Promise<T>((resolveSend, rejectSend) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        rejectSend(new Error(`CDP timeout: ${method}`));
-      }, 5_000);
-      this.pending.set(id, {
-        resolve: (value) => {
-          clearTimeout(timer);
-          resolveSend(value as T);
-        },
-        reject: (error) => {
-          clearTimeout(timer);
-          rejectSend(error);
-        },
-      });
-    });
-  }
-  close() {
-    this.socket.close();
-  }
-}
 
 type Point = { x: number; y: number };
 type Observation = {
@@ -114,12 +82,36 @@ type ScrollResult = {
   };
   scroll?: { effectDirection?: string; route?: string };
 };
+type DragResult = {
+  pointerRoute?: {
+    route: string;
+    pointerRestored?: boolean;
+    buttonReleased?: boolean;
+  };
+  foregroundLease?: {
+    restored: boolean;
+    previousPid?: number;
+    keyWindowRestored?: boolean;
+  };
+  drag?: { dispatchedPoints: number; buttonReleased: boolean };
+};
 type PageState = {
   x: number;
   y: number;
-  log: { deltaX: number; deltaY: number; focus: boolean; trusted: boolean }[];
+  log: {
+    type: string;
+    deltaX: number;
+    deltaY: number;
+    x: number;
+    y: number;
+    button: number;
+    buttons: number;
+    focus: boolean;
+    trusted: boolean;
+  }[];
   focus: boolean;
   vis: string;
+  dragRect: { x: number; y: number; width: number; height: number };
 };
 const processEnv = () =>
   Object.fromEntries(
@@ -148,22 +140,6 @@ const childExit = (child: ChildProcessWithoutNullStreams) =>
   new Promise<number | null>((resolveExit) =>
     child.once("exit", (code) => resolveExit(code)),
   );
-const hardwarePointer = (): Point => {
-  const output = execFileSync(
-    "xcrun",
-    [
-      "swift",
-      "-e",
-      'import CoreGraphics; let p = CGEvent(source: nil)!.location; print("\\(p.x) \\(p.y)")',
-    ],
-    { encoding: "utf8" },
-  )
-    .trim()
-    .split(" ")
-    .map(Number);
-  return { x: output[0], y: output[1] };
-};
-
 const userFront = frontmostApp();
 let chrome: BackgroundApp | undefined;
 let app: ChildProcessWithoutNullStreams | undefined;
@@ -230,7 +206,12 @@ try {
     20_000,
   );
   chromePid = chrome.pid;
-  assertUserFocusKept(userFront, "Chrome process launch");
+  execFileSync("open", ["-b", userFront.bundleId]);
+  await eventually(
+    async () => frontmostApp(),
+    (front) => front.pid === userFront.pid,
+    "restore user after Chrome process launch",
+  );
   assert.ok(browserCdp);
   const created = await browserCdp.send<{ targetId: string }>(
     "Target.createTarget",
@@ -274,7 +255,12 @@ try {
     "Chrome page ready",
   );
   await Bun.sleep(1_000);
-  assertUserFocusKept(userFront, "Chrome page window creation");
+  execFileSync("open", ["-b", userFront.bundleId]);
+  await eventually(
+    async () => frontmostApp(),
+    (front) => front.pid === userFront.pid,
+    "restore user after Chrome page window creation",
+  );
 
   app = spawn(resolve(root, "dist/mcu-app"), ["--engine-host"], {
     cwd: root,
@@ -284,6 +270,8 @@ try {
       MACOS_COMPUTER_USE_ENGINE_SOCKET: socketPath,
       MACOS_COMPUTER_USE_READY_FILE: readyPath,
       MACOS_COMPUTER_USE_STOP_FILE: stopPath,
+      MACOS_COMPUTER_USE_OPERATOR_CONTROL_FILE: operatorPath,
+      MACOS_COMPUTER_USE_FOREGROUND_POLICY_FILE: policyPath,
       MACOS_COMPUTER_USE_LOG_STDERR: "0",
     },
     stdio: ["pipe", "pipe", "pipe"],
@@ -377,6 +365,184 @@ try {
     assertUserFocusKept(userFront, `background Chrome scroll ${direction}`);
     records.push({ direction, result, state, settled, pointerAfter });
   }
+
+  const dragTarget = (observation: Observation) => {
+    const matches = observation.elements.filter((element) =>
+      [element.title, element.description].includes("Rust drag target"),
+    );
+    const element =
+      matches.find((candidate) => candidate.role === "AXGroup") ?? matches[0];
+    assert.ok(element?.frame, JSON.stringify(matches));
+    return element;
+  };
+  const dragPath = (observation: Observation, long = false): Point[] => {
+    const frame = dragTarget(observation).frame;
+    assert.ok(frame);
+    if (long)
+      return Array.from({ length: 20 }, (_, index) => ({
+        x: frame.x + 25 + (index % 2) * (frame.width - 50),
+        y: frame.y + 25 + (index / 2) * 4,
+      }));
+    return [
+      { x: frame.x + 25, y: frame.y + 25 },
+      { x: frame.x + frame.width - 25, y: frame.y + 25 },
+      { x: frame.x + frame.width - 25, y: frame.y + frame.height - 25 },
+      { x: frame.x + 25, y: frame.y + frame.height - 25 },
+      { x: frame.x + frame.width / 2, y: frame.y + frame.height / 2 },
+    ];
+  };
+  const drag = (
+    observationId: string,
+    points: Point[],
+    foreground: boolean,
+    signal?: AbortSignal,
+  ) =>
+    client.callTool(
+      {
+        name: "mcu_rust_drag",
+        arguments: {
+          observation_id: observationId,
+          points,
+          ...(foreground ? { foreground: "lease" } : {}),
+        },
+      },
+      { timeout: 30_000, signal },
+    );
+  const command = async (value: Record<string, unknown>) => {
+    await writeFile(operatorTemp, `${JSON.stringify(value)}\n`);
+    await rename(operatorTemp, operatorPath);
+    await eventually(
+      async () => existsSync(operatorPath),
+      (exists) => !exists,
+      "foreground policy command",
+    );
+  };
+  await evaluate("window.__clear()");
+  const dragObservation = await observe();
+  const points = dragPath(dragObservation);
+  const background = await drag(dragObservation.observationId, points, false);
+  const backgroundText = resultText(background);
+  assert.equal(background.isError, true, backgroundText);
+  assert.match(backgroundText, /pointer_requires_foreground/);
+  const denied = await drag(dragObservation.observationId, points, true);
+  const deniedText = resultText(denied);
+  assert.equal(denied.isError, true, deniedText);
+  assert.match(deniedText, /foreground_blocked_by_policy/);
+  await command({
+    action: "set_foreground_policy",
+    mode: "always",
+    idle_seconds: 30,
+  });
+  await eventually(
+    async () => {
+      const result = await client.callTool(
+        { name: "mcu_rust_operator_status", arguments: {} },
+        { timeout: 30_000 },
+      );
+      return JSON.parse(resultText(result)) as {
+        foregroundPolicy?: { mode?: string };
+      };
+    },
+    (value) => value.foregroundPolicy?.mode === "always",
+    "Chrome foreground policy applied",
+  );
+  const dragged = await drag(dragObservation.observationId, points, true);
+  const draggedText = resultText(dragged);
+  assert.equal(dragged.isError, false, draggedText);
+  const dragResult = JSON.parse(draggedText) as DragResult;
+  assert.equal(dragResult.pointerRoute?.route, "foreground_session");
+  assert.equal(dragResult.pointerRoute?.pointerRestored, true);
+  assert.equal(dragResult.pointerRoute?.buttonReleased, true);
+  assert.equal(dragResult.foregroundLease?.previousPid, userFront.pid);
+  assert.equal(dragResult.foregroundLease?.keyWindowRestored, true);
+  assert.equal(dragResult.drag?.dispatchedPoints, 40);
+  const dragState = await eventually(
+    () => evaluate<PageState>("window.__state()"),
+    (state) => state.log.some((event) => event.type === "mouseup"),
+    "Chrome foreground drag up",
+  );
+  const downs = dragState.log.filter((event) => event.type === "mousedown");
+  const moves = dragState.log.filter((event) => event.type === "mousemove");
+  const ups = dragState.log.filter((event) => event.type === "mouseup");
+  assert.equal(downs.length, 1);
+  assert.equal(ups.length, 1);
+  assert.ok(moves.length > 10);
+  assert.ok(
+    downs.concat(moves, ups).every((event) => event.trusted && event.focus),
+  );
+  assert.ok(
+    Math.hypot(
+      downs[0].x - (dragState.dragRect.x + 25),
+      downs[0].y - (dragState.dragRect.y + 25),
+    ) <= 2,
+  );
+  assert.ok(
+    Math.hypot(
+      ups[0].x - (dragState.dragRect.x + dragState.dragRect.width / 2),
+      ups[0].y - (dragState.dragRect.y + dragState.dragRect.height / 2),
+    ) <= 2,
+  );
+  assertUserFocusKept(userFront, "foreground Chrome drag restore");
+  const dragPointer = hardwarePointer();
+  assert.ok(
+    Math.hypot(
+      dragPointer.x - pointerBefore.x,
+      dragPointer.y - pointerBefore.y,
+    ) <= 1,
+  );
+  records.push({ backgroundText, deniedText, dragResult, dragState });
+
+  await evaluate("window.__clear()");
+  const cancelObservation = await observe();
+  const controller = new AbortController();
+  const pending = drag(
+    cancelObservation.observationId,
+    dragPath(cancelObservation, true),
+    true,
+    controller.signal,
+  ).then(
+    () => "unexpected success",
+    (error: unknown) => String(error),
+  );
+  await eventually(
+    () => evaluate<PageState>("window.__state()"),
+    (state) => state.log.some((event) => event.type === "mousemove"),
+    "Chrome cancelled drag move",
+  );
+  controller.abort();
+  assert.match(await pending, /abort|cancel/i);
+  const cancelled = await eventually(
+    () => evaluate<PageState>("window.__state()"),
+    (state) => state.log.some((event) => event.type === "mouseup"),
+    "Chrome cancelled drag up",
+  );
+  assert.equal(
+    cancelled.log.filter((event) => event.type === "mousedown").length,
+    1,
+  );
+  assert.equal(
+    cancelled.log.filter((event) => event.type === "mouseup").length,
+    1,
+  );
+  await eventually(
+    async () => ({ front: frontmostApp(), pointer: hardwarePointer() }),
+    (value) =>
+      value.front.pid === userFront.pid &&
+      Math.hypot(
+        value.pointer.x - pointerBefore.x,
+        value.pointer.y - pointerBefore.y,
+      ) <= 1,
+    "cancelled Chrome drag lease restoration",
+  );
+  assertUserFocusKept(userFront, "cancelled Chrome drag restore");
+  const cancelPointer = hardwarePointer();
+  assert.ok(
+    Math.hypot(
+      cancelPointer.x - pointerBefore.x,
+      cancelPointer.y - pointerBefore.y,
+    ) <= 1,
+  );
+  records.push({ cancelled });
 
   await client.callTool(
     { name: "mcu_rust_turn_ended", arguments: {} },

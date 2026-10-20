@@ -80,4 +80,7 @@ All timestamp-only paths above are under
 | RM-042B3 | complete | RM-042B2 | One retained/revalidated AX-slider endpoint repair only when mouse drag value remained unchanged. | `rust-drag-slider` `2026-10-20T07-21-43-560Z`; 30-suite matrix/retry `07-24-14-981Z`, `07-31-14-548Z`. |
 | RM-042B | complete | RM-042B1, RM-042B2, RM-042B3 | Background/foreground multi-point drag with observed-window authority, guaranteed up cleanup and ignored-slider effect repair. | Three drag suites; gates above. |
 | RM-042C1 | complete | RM-042A | Automatic SkyLight Chromium wheel delivery with four-way trusted DOM delta and scroll-position readback. | `rust-chromium-pointer` `2026-10-20T07-38-30-313Z`. |
+| RM-042C2 | complete | RM-042B, RM-042C1 | Pre-consumption background Chromium drag refusal plus policy-gated foreground trusted DOM drag/cancellation/restoration. | `rust-chromium-pointer` `2026-10-20T07-54-31-380Z`; 31-suite matrix/retry `07-57-19-261Z`, `08-04-54-697Z`. |
+| RM-042C | complete | RM-042C1, RM-042C2 | Chromium SkyLight wheel integration and honest foreground-only drag behavior with DOM readback. | Focused Chromium gate plus parent regression `2026-10-20T08-07-20-676Z`. |
+| RM-042 | complete | RM-042A, RM-042B, RM-042C | Calibrated wheel and multi-point drag across AppKit and Chromium with route/effect evidence and no-replay cleanup. | 31 Rust suites plus native-actions/topology/chromium-input parent gate. |
 | RM-070 | complete | RM-001 | Metadata-only JSONL telemetry and trace/span context. | `22c0c91`; Rust-suite telemetry assertions. |

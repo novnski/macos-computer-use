@@ -210,6 +210,8 @@ pub enum EngineError {
     PointerWindowUnavailable,
     #[error("outside_app_window: the observed element center is outside its current app window; nothing was sent")]
     PointerOutsideWindow,
+    #[error("pointer_requires_foreground: this app does not honor a background drag without real hardware cursor/button state; nothing was sent; retry with foreground lease if policy allows")]
+    PointerRequiresForeground,
     #[error("window_routing_unavailable: CGEventSetWindowLocation is unavailable; nothing was sent")]
     WindowRoutingUnavailable,
     #[error("skylight_unavailable: SLEventPostToPid is unavailable; nothing was sent; use pointer_route pid")]
@@ -332,6 +334,7 @@ impl EngineError {
             Self::PointerFrameUnavailable => "pointer_frame_unavailable",
             Self::PointerWindowUnavailable => "pointer_window_unavailable",
             Self::PointerOutsideWindow => "outside_app_window",
+            Self::PointerRequiresForeground => "pointer_requires_foreground",
             Self::WindowRoutingUnavailable => "window_routing_unavailable",
             Self::SkyLightUnavailable => "skylight_unavailable",
             Self::PointerPositionUnavailable => "pointer_position_unavailable",
@@ -390,6 +393,7 @@ impl EngineError {
             | Self::PointerFrameUnavailable
             | Self::PointerWindowUnavailable
             | Self::PointerOutsideWindow
+            | Self::PointerRequiresForeground
             | Self::WindowRoutingUnavailable
             | Self::SkyLightUnavailable
             | Self::PointerPositionUnavailable

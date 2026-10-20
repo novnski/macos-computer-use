@@ -1,7 +1,7 @@
 # Rust Chromium pointer integration
 
-Status: RM-042C1 wheel gate complete on 2026-10-20. Chromium drag refusal/foreground delivery remains
-RM-042C2. See [Rust wheel input](rust-wheel-input.md) and [Rust drag input](rust-drag-input.md) for the
+Status: RM-042C and parent RM-042 complete on 2026-10-20. See
+[Rust wheel input](rust-wheel-input.md) and [Rust drag input](rust-drag-input.md) for the
 native transport contracts.
 
 ## Test boundary
@@ -42,9 +42,29 @@ Evidence:
 - final four-way pass:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T07-38-30-313Z/summary.json`.
 
-## Pending drag gate
+## Chromium drag gate
 
-Chromium ignores a synthetic background dragged stream without real hardware button state. RM-042C2
-must refuse that route before consuming authority, then prove the same path through a policy-gated
-foreground lease with trusted DOM mouse events and exact user restoration. Cancellation remains
-non-replayable and must deliver one matching up before cursor/app unwind.
+Chromium ignores a synthetic background dragged stream without real hardware button state. Rust now
+returns `pointer_requires_foreground` after app/route classification but before event construction or
+observation consumption. Default foreground policy refusal also preserves that same observation. Once
+policy changes to `always`, the original authority succeeds through `foreground_session`.
+
+The focused page records only trusted DOM events. A five-input path dispatches 40 native samples and
+arrives as one `mousedown`, coalesced `mousemove`s and one exact endpoint `mouseup` while the page has
+focus. The lease then restores the previous app and exact hardware cursor. Cancellation after move
+produces exactly one DOM down/up; the release dwell completes before cursor/app restoration, and the
+consumed observation is never replayed.
+
+C2 evidence:
+
+- red background false-success:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T07-43-39-847Z/summary.json`;
+- final wheel+drag+cancel focused pass:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T07-54-31-380Z/summary.json`;
+- exact 31-suite matrix: Chromium and every pointer/drag/scroll suite passed; `rust-focus-guard`
+  alone hit its known self-activation loop flake:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T07-57-19-261Z/summary.json`;
+- exact isolated focus retry: pass:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T08-04-54-697Z/summary.json`;
+- parent breadth gate (`native-actions`, `topology`, `chromium-input`): all pass:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T08-07-20-676Z/summary.json`.

@@ -34,6 +34,9 @@
             options.pointer_route,
             options.delivery,
         )?;
+        if !foreground && matches!(prepared.plan.app_kind, PointerAppKind::Chromium) {
+            return Err(EngineError::PointerRequiresForeground);
+        }
         let path = options
             .points
             .iter()
