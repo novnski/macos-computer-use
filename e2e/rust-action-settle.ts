@@ -357,12 +357,12 @@ try {
   );
   const interventionRecoveryState = await eventually(
     readKey,
-    (state) => state.events.length === 8,
+    (state) => state.events.length === 10,
     "fresh key after intervention",
   );
   assert.deepEqual(
     interventionRecoveryState.events
-      .slice(6)
+      .slice(8)
       .map((event) => [event.kind, event.keyCode]),
     [
       ["key_down", 125],
