@@ -336,7 +336,7 @@
         ttl: Duration,
         control: Option<&RequestControl>,
     ) -> Result<Observation, EngineError> {
-        observe_with_deadline(options, observation_id, ttl, control, None)
+        observe_with_deadline(options, observation_id, ttl, control, None, None)
             .map(|(observation, _)| observation)
     }
 
@@ -346,8 +346,16 @@
         ttl: Duration,
         control: Option<&RequestControl>,
         deadline: Instant,
+        prior_elements: &[ObservedElement],
     ) -> Result<(Observation, bool), EngineError> {
-        observe_with_deadline(options, observation_id, ttl, control, Some(deadline))
+        observe_with_deadline(
+            options,
+            observation_id,
+            ttl,
+            control,
+            Some(deadline),
+            Some(prior_elements),
+        )
     }
 
     fn observe_with_deadline(
@@ -356,6 +364,7 @@
         ttl: Duration,
         control: Option<&RequestControl>,
         successor_deadline: Option<Instant>,
+        prior_elements: Option<&[ObservedElement]>,
     ) -> Result<(Observation, bool), EngineError> {
         if !permissions().accessibility {
             return Err(EngineError::AccessibilityNotAllowed);
@@ -379,6 +388,12 @@
             .flatten();
         let roots = observation_roots_budgeted(&root, &mut budget);
         let mut seen = HashSet::new();
+        let prior_child_counts = prior_elements.map(|elements| {
+            elements
+                .iter()
+                .map(|element| (element.id.clone(), element.child_count))
+                .collect::<HashMap<_, _>>()
+        });
         {
             let mut traversal = Traversal {
                 pid: app.pid,
@@ -390,6 +405,7 @@
                 selected: &mut selected,
                 deadline,
                 seen: &mut seen,
+                prior_child_counts: prior_child_counts.as_ref(),
                 control,
                 cancelled: &mut cancelled,
             };

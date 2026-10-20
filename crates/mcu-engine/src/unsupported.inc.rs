@@ -76,6 +76,7 @@ mod native {
         _ttl: Duration,
         _control: Option<&super::RequestControl>,
         _deadline: std::time::Instant,
+        _prior_elements: &[super::ObservedElement],
     ) -> Result<(Observation, bool), EngineError> {
         Err(EngineError::UnsupportedPlatform)
     }

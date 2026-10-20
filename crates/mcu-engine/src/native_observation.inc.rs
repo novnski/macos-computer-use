@@ -23,6 +23,7 @@
         selected: &'a mut Option<AXUIElement>,
         deadline: Instant,
         seen: &'a mut HashSet<CFHashCode>,
+        prior_child_counts: Option<&'a HashMap<String, usize>>,
         control: Option<&'a RequestControl>,
         cancelled: &'a mut Option<EngineError>,
     }
@@ -64,6 +65,7 @@
             }
             return;
         }
+        let id = stable_element_id(traversal.pid, element);
         let subrole = traversal
             .budget
             .read(element, || element.subrole())
@@ -71,10 +73,17 @@
         let secure = subrole.as_deref() == Some(kAXSecureTextFieldSubrole);
         // A secure element is a leaf for observation. Never ask it for AXValue or descendants: a
         // custom accessibility implementation must not get another opportunity to expose a secret.
-        // Successor authority requires complete children for containers. A known leaf role can
-        // legitimately omit AXChildren; any other role may hide a subtree when that read fails.
+        // A prior zero-child row is evidence for this exact stable element. Populated prior
+        // nodes still require AXChildren, even if their role normally describes a leaf.
         let allow_absent_children = !traversal.budget.strict
-            || role.as_deref().is_some_and(permits_absent_children);
+            || match traversal
+                .prior_child_counts
+                .and_then(|counts| counts.get(&id))
+            {
+                Some(0) => true,
+                Some(_) => false,
+                None => role.as_deref().is_some_and(permits_absent_children),
+            };
         let children = (!secure)
             .then(|| {
                 traversal
@@ -166,7 +175,6 @@
             *traversal.truncated = true;
             return;
         }
-        let id = stable_element_id(traversal.pid, element);
         if traversal.wanted == Some(id.as_str()) {
             *traversal.selected = Some(element.clone());
         }
@@ -285,12 +293,9 @@
                 | "AXRadioButton"
                 | "AXSlider"
                 | "AXProgressIndicator"
-                | "AXTextArea"
                 | "AXTextField"
                 | "AXSearchField"
                 | "AXSeparator"
-                | "AXLayoutArea"
-                | "AXScrollBar"
         )
     }
 

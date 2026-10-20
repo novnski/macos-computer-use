@@ -285,6 +285,7 @@
                 selected: &mut selected,
                 deadline,
                 seen: &mut seen,
+                prior_child_counts: None,
                 control: None,
                 cancelled: &mut cancelled,
             };

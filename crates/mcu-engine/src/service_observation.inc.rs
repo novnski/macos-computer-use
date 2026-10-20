@@ -160,6 +160,7 @@ impl LocalEngine {
                 ttl,
                 Some(control),
                 deadline,
+                before.unwrap_or(&[]),
             ) {
                 Ok((observation, structurally_complete)) => {
                     self.successor_checkpoint(control, app, intervention, lease)?;
