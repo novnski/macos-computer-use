@@ -57,6 +57,8 @@ fn successor_settle_changed(before: &[ObservedElement], after: &[ObservedElement
 }
 
 fn settle_element_equal(left: &ObservedElement, right: &ObservedElement) -> bool {
+    // Child counts can change when macOS publishes a title-bar control. Actionable new
+    // children are checked explicitly above; the count alone cannot establish settlement.
     left.parent_id == right.parent_id
         && left.role == right.role
         && left.subrole == right.subrole
@@ -71,6 +73,5 @@ fn settle_element_equal(left: &ObservedElement, right: &ObservedElement) -> bool
         && left.description == right.description
         && left.identifier == right.identifier
         && left.enabled == right.enabled
-        && left.child_count == right.child_count
         && left.frame == right.frame
 }
