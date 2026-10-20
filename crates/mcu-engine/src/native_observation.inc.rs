@@ -71,8 +71,15 @@
         let secure = subrole.as_deref() == Some(kAXSecureTextFieldSubrole);
         // A secure element is a leaf for observation. Never ask it for AXValue or descendants: a
         // custom accessibility implementation must not get another opportunity to expose a secret.
+        // Successor authority requires a complete child graph. A missing AXChildren response on
+        // any non-secure node may hide controls, even when the current row looks like a leaf.
+        let allow_absent_children = !traversal.budget.strict;
         let children = (!secure)
-            .then(|| traversal.budget.read_structural(element, true, || element.children()))
+            .then(|| {
+                traversal
+                    .budget
+                    .read_structural(element, allow_absent_children, || element.children())
+            })
             .flatten();
         let child_count = children
             .as_ref()
