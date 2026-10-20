@@ -144,7 +144,10 @@ impl LocalEngine {
         let started = Instant::now();
         // This is the one deadline for the whole paired read, including immediate successors.
         // A zero settle cap changes polling only; it never restores the native 15 s budget.
-        let deadline = started + Duration::from_millis(1_300);
+        let settle_deadline = started + Duration::from_millis(1_300);
+        let deadline = control
+            .deadline
+            .map_or(settle_deadline, |request_deadline| settle_deadline.min(request_deadline));
         let mut post_read_error = None;
         let mut settled = false;
         let mut reads = 0_u8;
@@ -160,12 +163,22 @@ impl LocalEngine {
             ) {
                 Ok((observation, structurally_complete)) => {
                     self.successor_checkpoint(control, app, intervention, lease)?;
-                    if !structurally_complete || observation.truncated_by_time || observation.app_unresponsive.is_some() {
-                        post_read_error = Some(if observation.truncated_by_time || observation.app_unresponsive.is_some() {
-                            "successor_read_timeout".to_string()
-                        } else {
-                            "successor_read_incomplete".to_string()
-                        });
+                    let deadline_exceeded = Instant::now() >= deadline;
+                    if !structurally_complete
+                        || observation.truncated_by_time
+                        || observation.app_unresponsive.is_some()
+                        || deadline_exceeded
+                    {
+                        post_read_error = Some(
+                            if observation.truncated_by_time
+                                || observation.app_unresponsive.is_some()
+                                || deadline_exceeded
+                            {
+                                "successor_read_timeout".to_string()
+                            } else {
+                                "successor_read_incomplete".to_string()
+                            },
+                        );
                         break None;
                     }
                     let changed = before
@@ -232,6 +245,7 @@ impl LocalEngine {
             // An unchanged adaptive read at cap is diagnostic only. It grants no new action.
             if !settled {
                 result.requires_observation = true;
+                result.intervention = Some(observation.intervention.clone());
                 self.successor_checkpoint(control, app, &observation.intervention, lease)?;
                 return Ok(result);
             }
