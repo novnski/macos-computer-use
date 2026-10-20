@@ -254,10 +254,7 @@
         pid: i32,
         checkpoint: &mut impl FnMut() -> Result<(), EngineError>,
     ) -> Result<(), EngineError> {
-        // SAFETY: kill(pid, 0) sends no signal and only checks whether the process still exists.
-        if unsafe { libc::kill(pid, 0) } != 0
-            && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
-        {
+        if process_terminated(pid) {
             return Err(EngineError::AppTerminatedDuringInput);
         }
         match checkpoint() {
@@ -267,6 +264,9 @@
                 | EngineError::UserInteractionActive(_)
                 | EngineError::UserInterventionRequiresObservation,
             ) => Err(EngineError::InputInterrupted),
+            Err(EngineError::ForegroundChanged) if process_terminated(pid) => {
+                Err(EngineError::AppTerminatedDuringInput)
+            }
             Err(error) => Err(error),
         }
     }

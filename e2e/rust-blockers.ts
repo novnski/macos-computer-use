@@ -41,9 +41,18 @@ const foreignBinary = resolve(
 const foreignState = resolve(privateDirectory, "foreign.json");
 const foreignBundle =
   "dev.novnski.macos-computer-use.fixture.rust-foreign-modal";
+const settingsDirectory = resolve(artifact, "Settings Blocker Fixture.app");
+const settingsBinary = resolve(
+  settingsDirectory,
+  "Contents/MacOS/settings-blocker-fixture",
+);
+const settingsState = resolve(privateDirectory, "settings.json");
+const settingsBundle =
+  "dev.novnski.macos-computer-use.fixture.rust-settings-blocker";
 await mkdir(resolve(fixtureDirectory, "Contents/MacOS"), { recursive: true });
 await mkdir(resolve(protectedDirectory, "Contents/MacOS"), { recursive: true });
 await mkdir(resolve(foreignDirectory, "Contents/MacOS"), { recursive: true });
+await mkdir(resolve(settingsDirectory, "Contents/MacOS"), { recursive: true });
 await mkdir(privateDirectory, { recursive: true, mode: 0o700 });
 await chmod(privateDirectory, 0o700);
 execFileSync(
@@ -57,6 +66,20 @@ execFileSync(
     "e2e/RustBlockersFixture.swift",
     "-o",
     fixtureBinary,
+  ],
+  { cwd: root, stdio: "inherit" },
+);
+execFileSync(
+  "xcrun",
+  [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "-framework",
+    "AppKit",
+    "e2e/RustSettingsBlockerFixture.swift",
+    "-o",
+    settingsBinary,
   ],
   { cwd: root, stdio: "inherit" },
 );
@@ -103,6 +126,11 @@ await writeFile(
   `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${foreignBundle}</string><key>CFBundleName</key><string>Foreign Modal Fixture</string><key>CFBundleExecutable</key><string>foreign-modal-fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
 );
 signForTests(foreignDirectory);
+await writeFile(
+  resolve(settingsDirectory, "Contents/Info.plist"),
+  `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${settingsBundle}</string><key>CFBundleName</key><string>Settings Blocker Fixture</string><key>CFBundleExecutable</key><string>settings-blocker-fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
+);
+signForTests(settingsDirectory);
 
 type FixtureState = {
   pid: number;
@@ -149,6 +177,9 @@ type Observation = {
     foreignProcesses: number;
     foreignModalBlockers: number;
     timedOutReads: number;
+    settingsProcesses?: number;
+    settingsSheets?: number;
+    settingsFilePanelsSkipped?: number;
     blockers: number;
   };
 };
@@ -189,6 +220,7 @@ const userFront = frontmostApp();
 let fixture: BackgroundApp | undefined;
 let protectedFixture: BackgroundApp | undefined;
 let foreignFixture: BackgroundApp | undefined;
+let settingsFixture: BackgroundApp | undefined;
 let stderr = "";
 const client = new Client({ name: "rust-blockers-e2e", version: "1" });
 let defaultObservation: Observation | undefined;
@@ -217,6 +249,15 @@ try {
         ? (JSON.parse(await readFile(foreignState, "utf8")) as FixtureState).pid
         : undefined,
   );
+  settingsFixture = await launchInBackground(
+    settingsDirectory,
+    [settingsState],
+    async () =>
+      existsSync(settingsState)
+        ? (JSON.parse(await readFile(settingsState, "utf8")) as FixtureState)
+            .pid
+        : undefined,
+  );
   const transport = new StdioClientTransport({
     command: resolve(root, "dist/mcu-server"),
     env: {
@@ -225,6 +266,7 @@ try {
       MACOS_COMPUTER_USE_TRACE_FILE: traceFile,
       MACOS_COMPUTER_USE_LOG_STDERR: "0",
       MACOS_COMPUTER_USE_EXTRA_PROTECTED_BUNDLE_IDS: protectedBundle,
+      MACOS_COMPUTER_USE_EXTRA_SETTINGS_BUNDLE_IDS: settingsBundle,
       MACOS_COMPUTER_USE_RUN_ID: "rust-blockers-e2e",
       MACOS_COMPUTER_USE_SUITE: "rust-blockers",
       MACOS_COMPUTER_USE_TASK_ID: "target-owned-sheet",
@@ -373,9 +415,40 @@ try {
   );
   assert.equal(blockerObservation.blockerScan?.foreignModalBlockers, 1);
   assert.equal(blockerObservation.blockerScan?.timedOutReads, 0);
+  const settingsBlockers = blockerObservation.blockers?.filter(
+    (candidate) => candidate.ownerBundleId === settingsBundle,
+  );
+  assert.equal(settingsBlockers?.length, 1, JSON.stringify(settingsBlockers));
+  const settingsBlocker = settingsBlockers?.[0];
+  assert.equal(settingsBlocker?.kind, "system_permission");
+  assert.equal(settingsBlocker?.scope, "system");
+  assert.equal(settingsBlocker?.ownerPid, settingsFixture.pid);
+  assert.equal(settingsBlocker?.protected, true);
+  assert.equal(settingsBlocker?.agentMayDismiss, false);
+  assert.equal(settingsBlocker?.blocksTarget, true);
+  assert.equal(settingsBlocker?.reason, "covers_target_window");
+  assert.ok(
+    `${settingsBlocker?.title}\n${settingsBlocker?.message}`.includes(
+      "Quit & Reopen",
+    ),
+  );
+  assert.deepEqual(
+    new Set(settingsBlocker?.buttons),
+    new Set(["Quit & Reopen", "Cancel"]),
+  );
+  assert.ok(
+    !JSON.stringify(blockerObservation).includes("settings-file-secret-6327"),
+  );
+  assert.equal(blockerObservation.blockerScan?.settingsProcesses, 1);
+  assert.equal(blockerObservation.blockerScan?.settingsSheets, 1);
+  assert.equal(blockerObservation.blockerScan?.settingsFilePanelsSkipped, 1);
   assert.equal((await readState()).active, false);
   assert.equal(
     (JSON.parse(await readFile(protectedState, "utf8")) as FixtureState).active,
+    false,
+  );
+  assert.equal(
+    (JSON.parse(await readFile(settingsState, "utf8")) as FixtureState).active,
     false,
   );
   assert.equal(
@@ -388,8 +461,13 @@ try {
   fixture?.kill();
   protectedFixture?.kill();
   foreignFixture?.kill();
+  settingsFixture?.kill();
   await Promise.race([
     fixture?.exited ?? Promise.resolve(),
+    new Promise((resolveWait) => setTimeout(resolveWait, 5_000)),
+  ]);
+  await Promise.race([
+    settingsFixture?.exited ?? Promise.resolve(),
     new Promise((resolveWait) => setTimeout(resolveWait, 5_000)),
   ]);
   await Promise.race([
@@ -415,6 +493,9 @@ await writeFile(
         : undefined,
       foreignState: existsSync(foreignState)
         ? JSON.parse(await readFile(foreignState, "utf8"))
+        : undefined,
+      settingsState: existsSync(settingsState)
+        ? JSON.parse(await readFile(settingsState, "utf8"))
         : undefined,
     },
     null,

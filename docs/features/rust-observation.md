@@ -255,3 +255,37 @@ Evidence:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T13-02-23-305Z/summary.json`;
 - cold isolated engine-deadline retry: pass:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T13-07-41-356Z/summary.json`.
+
+## System Settings sheets and file-panel exclusion
+
+RM-024C2B2B1 recognizes System Settings by its production bundle id or the additive
+`MACOS_COMPUTER_USE_EXTRA_SETTINGS_BUNDLE_IDS` test hook. At most two Settings PIDs share a
+two-second AX budget. The scan reads only top-level windows and direct sheets, deduplicates retained
+sheet identities, and checks the sheet and parent `AXIdentifier` before any content summary.
+`open-panel` and `save-panel` candidates are skipped at that point, so their file names, static text,
+buttons and fields never enter a result or trace.
+
+Every remaining Settings sheet is a protected `system_permission` row with
+`agentMayDismiss:false`. It reuses the bounded static-text/button summary, exact owner and
+front-to-back target relation; the report carries Settings process, emitted sheet, skipped file-panel
+and timeout counts. The background fixture presents one permission-worded sheet and one fake
+open-panel sheet containing a unique filename sentinel. Acceptance requires exactly one protected
+Settings row, one pre-summary file-panel skip, no sentinel anywhere, zero focus changes and no input.
+
+The matrix also made the foreground target-exit outcome deterministic. A terminating app can leave
+the foreground before `kill(pid, 0)` reports `ESRCH`; physical-input checkpoints now also consult
+`NSRunningApplication.isTerminated` and remap a concurrent foreground change to `app_terminated`.
+Held input release, previous-app restoration and no-replay semantics are unchanged.
+
+Evidence:
+
+- red settings report absent:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T13-23-49-677Z/summary.json`;
+- exact-source Settings/file-panel gate: pass:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T14-09-29-594Z/summary.json`;
+- blocker plus repaired pointer-termination focused gate: pass:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T13-49-53-796Z/summary.json`;
+- exact 32-suite matrix: 31/32 pass; the unrelated drag fixture missed its clear-generation update:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T13-52-44-159Z/summary.json`;
+- isolated drag retry: pass:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T14-01-57-232Z/summary.json`.

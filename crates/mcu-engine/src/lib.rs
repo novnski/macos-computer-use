@@ -677,6 +677,7 @@ mod native {
     include!("native_capture.inc.rs");
     include!("native_policy.inc.rs");
     include!("native_blockers.inc.rs");
+    include!("native_settings_blockers.inc.rs");
     include!("native_read_budget.inc.rs");
     include!("native_chromium_accessibility.inc.rs");
     include!("native_observation.inc.rs");

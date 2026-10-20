@@ -428,3 +428,13 @@
         }
         vec![root.clone()]
     }
+
+    fn process_terminated(pid: i32) -> bool {
+        // SAFETY: kill(pid, 0) sends no signal and only checks process existence.
+        let missing = unsafe { libc::kill(pid, 0) } != 0
+            && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+        missing
+            || NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+                .as_deref()
+                .is_none_or(NSRunningApplication::isTerminated)
+    }

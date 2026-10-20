@@ -341,6 +341,12 @@ impl EngineService for LocalEngine {
                     span.count("protectedProcesses", scan.protected_processes as u64);
                     span.count("foreignProcesses", scan.foreign_processes as u64);
                     span.count("foreignModalBlockers", scan.foreign_modal_blockers as u64);
+                    span.count("settingsProcesses", scan.settings_processes as u64);
+                    span.count("settingsSheets", scan.settings_sheets as u64);
+                    span.count(
+                        "settingsFilePanelsSkipped",
+                        scan.settings_file_panels_skipped as u64,
+                    );
                     span.count("blockerTimedOutReads", u64::from(scan.timed_out_reads));
                     span.count("blockers", scan.blockers as u64);
                 }

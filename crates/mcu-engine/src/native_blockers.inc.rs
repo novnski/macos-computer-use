@@ -77,6 +77,41 @@ fn external_blockers(
             })
         })
         .collect::<Vec<_>>();
+    let mut settings_pids = HashSet::new();
+    let mut settings_owners = Vec::new();
+    for window in &eligible {
+        if settings_pids.len() >= 2 || settings_pids.contains(&window.pid) {
+            continue;
+        }
+        let Some(owner) = NSRunningApplication::runningApplicationWithProcessIdentifier(window.pid)
+            .as_deref()
+            .and_then(application) else {
+            continue;
+        };
+        if is_settings_app(&owner) {
+            settings_pids.insert(owner.pid);
+            settings_owners.push(owner);
+        }
+    }
+    let mut settings_budget =
+        NativeAxReadBudget::new(Instant::now() + Duration::from_secs(2));
+    let mut settings_sheets = 0;
+    let mut settings_file_panels_skipped = 0;
+    for owner in &settings_owners {
+        let (mut found, skipped) = settings_sheet_blockers(
+            owner,
+            &eligible,
+            target,
+            &target_windows,
+            &mut settings_budget,
+        );
+        settings_sheets += found.len();
+        settings_file_panels_skipped += skipped;
+        blockers.append(&mut found);
+        if settings_budget.exhausted() {
+            break;
+        }
+    }
     let mut foreign_pids = HashSet::new();
     let mut foreign_modal_blockers = 0;
     let mut budget = NativeAxReadBudget::new(Instant::now() + Duration::from_secs(1));
@@ -123,7 +158,12 @@ fn external_blockers(
         protected_processes: protected_pids.len(),
         foreign_processes: foreign_pids.len(),
         foreign_modal_blockers,
-        timed_out_reads: budget.timed_out(),
+        settings_processes: settings_pids.len(),
+        settings_sheets,
+        settings_file_panels_skipped,
+        timed_out_reads: budget
+            .timed_out()
+            .saturating_add(settings_budget.timed_out()),
         blockers: blockers.len(),
     };
     (blockers, Some(scan))
