@@ -125,6 +125,7 @@ pub(crate) struct ForegroundLease {
     previous_pid: Option<i32>,
     activation_method: String,
     previous_window: Option<AXUIElement>,
+    operation: &'static str,
     focus_guard: Arc<FocusGuard>,
     policy: Arc<ForegroundPolicy>,
     finished: bool,
@@ -136,8 +137,9 @@ impl ForegroundLease {
         focus_guard: Arc<FocusGuard>,
         target: &RunningApplication,
         duration: Duration,
+        operation: &'static str,
     ) -> Result<Self, EngineError> {
-        policy.authorize("foreground key lease")?;
+        policy.authorize(operation)?;
         let previous_pid = focus::frontmost_pid().filter(|pid| *pid != target.pid);
         let previous_window = previous_pid.and_then(focused_window);
         focus_guard.allow(target.pid, duration.saturating_add(Duration::from_secs(3)));
@@ -157,6 +159,7 @@ impl ForegroundLease {
             previous_pid,
             activation_method,
             previous_window,
+            operation,
             focus_guard,
             policy,
             finished: false,
@@ -164,7 +167,7 @@ impl ForegroundLease {
     }
 
     pub(crate) fn checkpoint(&self) -> Result<(), EngineError> {
-        self.policy.authorize("foreground key lease")?;
+        self.policy.authorize(self.operation)?;
         if focus::frontmost_pid() != Some(self.target_pid) {
             return Err(EngineError::ForegroundChanged);
         }

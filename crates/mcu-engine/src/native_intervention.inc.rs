@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::c_void;
 use std::ptr;
 use std::sync::{
@@ -17,6 +17,7 @@ use core_foundation_sys::runloop::{
     kCFRunLoopDefaultMode,
 };
 use core_graphics::sys::CGEventRef;
+use core_graphics::geometry::CGPoint;
 use uuid::Uuid;
 
 use super::{EngineError, InterventionStatus};
@@ -26,6 +27,8 @@ const MAX_TARGETS: usize = 64;
 const EVENT_SOURCE_UNIX_PROCESS_ID: u32 = 41;
 const TAP_DISABLED_BY_TIMEOUT: u32 = 0xffff_fffe;
 const TAP_DISABLED_BY_USER_INPUT: u32 = 0xffff_ffff;
+const MOUSE_MOVED: u32 = 5;
+const EXPECTED_POINTER_AGE: Duration = Duration::from_secs(1);
 
 type EventTapCallback = unsafe extern "C" fn(
     proxy: *const c_void,
@@ -45,6 +48,7 @@ unsafe extern "C" {
         user_info: *mut c_void,
     ) -> CFMachPortRef;
     fn CGEventGetIntegerValueField(event: CGEventRef, field: u32) -> i64;
+    fn CGEventGetLocation(event: CGEventRef) -> CGPoint;
 }
 
 struct TargetState {
@@ -53,6 +57,7 @@ struct TargetState {
     quiet_until: Instant,
     available: bool,
     last_source: String,
+    expected_pointers: VecDeque<(f64, f64, Instant)>,
 }
 
 impl TargetState {
@@ -63,6 +68,7 @@ impl TargetState {
             quiet_until: Instant::now(),
             available: false,
             last_source: "none".to_string(),
+            expected_pointers: VecDeque::new(),
         }
     }
 
@@ -199,6 +205,28 @@ impl InterventionMonitor {
         }
         Ok(())
     }
+
+    pub(super) fn expect_pointer(&self, pid: i32, x: f64, y: f64) {
+        let targets = self
+            .targets
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(target) = targets.get(&pid) else {
+            return;
+        };
+        let mut state = target
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let now = Instant::now();
+        state
+            .expected_pointers
+            .retain(|(_, _, at)| now.saturating_duration_since(*at) <= EXPECTED_POINTER_AGE);
+        while state.expected_pointers.len() >= 4 {
+            state.expected_pointers.pop_front();
+        }
+        state.expected_pointers.push_back((x, y, now));
+    }
 }
 
 fn start_target(pid: i32) -> TargetMonitor {
@@ -296,6 +324,19 @@ unsafe extern "C" fn event_callback(
         .state
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !disabled && event_type == MOUSE_MOVED {
+        let now = Instant::now();
+        state
+            .expected_pointers
+            .retain(|(_, _, at)| now.saturating_duration_since(*at) <= EXPECTED_POINTER_AGE);
+        // SAFETY: CoreGraphics supplied a live event for this callback.
+        let point = unsafe { CGEventGetLocation(event) };
+        if state.expected_pointers.iter().any(|(x, y, _)| {
+            (point.x - *x).abs() <= 1.0 && (point.y - *y).abs() <= 1.0
+        }) {
+            return event;
+        }
+    }
     state.generation = state.generation.wrapping_add(1);
     state.quiet_until = Instant::now() + QUIET_TIME;
     state.last_source = if disabled {

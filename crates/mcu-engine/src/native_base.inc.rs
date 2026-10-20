@@ -42,8 +42,8 @@
     };
     use foreign_types::ForeignType;
     use objc2_app_kit::{
-        NSApplicationActivationPolicy, NSEvent, NSEventModifierFlags, NSEventType,
-        NSRunningApplication, NSWorkspace,
+        NSApplicationActivationOptions, NSApplicationActivationPolicy, NSEvent,
+        NSEventModifierFlags, NSEventType, NSRunningApplication, NSWorkspace,
     };
     use objc2_foundation::{NSPoint, NSProcessInfo};
 

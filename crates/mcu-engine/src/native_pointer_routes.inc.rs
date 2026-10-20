@@ -1,10 +1,19 @@
     fn pointer_plan(
         app: &RunningApplication,
         requested: PointerRouteRequest,
+        delivery: KeyDelivery,
     ) -> Result<PointerPlan, EngineError> {
         let app_kind = pointer_app_kind(app);
         let sky = skylight_pointer();
-        let selected = match requested {
+        let selected = if matches!(delivery, KeyDelivery::ForegroundLease) {
+            if !matches!(requested, PointerRouteRequest::Auto) {
+                return Err(EngineError::InvalidInput(
+                    "pointer_route must be auto with foreground".to_string(),
+                ));
+            }
+            PointerRoute::ForegroundSession
+        } else {
+            match requested {
             PointerRouteRequest::Auto => match app_kind {
                 PointerAppKind::Appkit => PointerRoute::Pid,
                 PointerAppKind::Chromium if sky.is_some() => PointerRoute::Skylight,
@@ -22,6 +31,7 @@
                     return Err(EngineError::SkyLightUnavailable);
                 }
                 PointerRoute::SkylightPrimer
+            }
             }
         };
         Ok(PointerPlan {
@@ -254,6 +264,8 @@
         prepared: &PreparedPointerTarget,
         primer_sent: bool,
         button_released: Option<bool>,
+        previous_pointer: Option<CGPoint>,
+        pointer_restored: Option<bool>,
     ) -> PointerRouteResult {
         PointerRouteResult {
             route: prepared.plan.selected,
@@ -267,8 +279,13 @@
                 x: prepared.point.x,
                 y: prepared.point.y,
             },
-            hardware_pointer_moved: false,
+            hardware_pointer_moved: matches!(prepared.plan.selected, PointerRoute::ForegroundSession),
             synthetic_focus: prepared.synthetic_focus,
+            previous_pointer: previous_pointer.map(|point| PointerPoint {
+                x: point.x,
+                y: point.y,
+            }),
+            pointer_restored,
             button_released,
         }
     }
@@ -336,6 +353,7 @@
                     unsafe { (sky.post)(pid, event.as_ptr()) };
                 }
             }
+            PointerRoute::ForegroundSession => event.post(CGEventTapLocation::Session),
         }
     }
 

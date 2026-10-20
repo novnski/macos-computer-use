@@ -216,6 +216,8 @@ struct RustClickParams {
     duration_ms: Option<u64>,
     /// Diagnostic per-process route. Defaults to auto.
     pointer_route: Option<RustPointerRoute>,
+    /// Explicit foreground session route. Omit for background; `lease` is the only value.
+    foreground: Option<RustForegroundRoute>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -224,8 +226,12 @@ struct RustMovePointerParams {
     observation_id: String,
     /// Element id from the same observation; this checkpoint moves to its finite center.
     element_id: String,
+    /// Optional dwell duration from 0 through 10000 ms.
+    duration_ms: Option<u64>,
     /// Diagnostic per-process route. Defaults to auto.
     pointer_route: Option<RustPointerRoute>,
+    /// Explicit foreground session route. Omit for background; `lease` is the only value.
+    foreground: Option<RustForegroundRoute>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]

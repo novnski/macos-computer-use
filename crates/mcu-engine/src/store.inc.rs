@@ -212,6 +212,16 @@ pub enum EngineError {
     WindowRoutingUnavailable,
     #[error("skylight_unavailable: SLEventPostToPid is unavailable; nothing was sent; use pointer_route pid")]
     SkyLightUnavailable,
+    #[error("pointer_position_unavailable: the hardware cursor position could not be read; nothing was sent")]
+    PointerPositionUnavailable,
+    #[error(
+        "pointer_warp_failed: foreground cursor movement or restoration failed (CoreGraphics error {0}); observe cursor and app state before deciding what happened and do not replay"
+    )]
+    PointerWarpFailed(i32),
+    #[error(
+        "foreground_pointer_preparation_failed: the target window or event changed after activation ({0}); cursor/app state was restored; observe before deciding what happened and do not replay"
+    )]
+    ForegroundPointerPreparation(String),
     #[error("event_creation_failed: could not construct the keyboard event; nothing was sent")]
     EventCreation,
     #[error(
@@ -321,6 +331,9 @@ impl EngineError {
             Self::PointerOutsideWindow => "outside_app_window",
             Self::WindowRoutingUnavailable => "window_routing_unavailable",
             Self::SkyLightUnavailable => "skylight_unavailable",
+            Self::PointerPositionUnavailable => "pointer_position_unavailable",
+            Self::PointerWarpFailed(_) => "pointer_warp_failed",
+            Self::ForegroundPointerPreparation(_) => "foreground_pointer_preparation_failed",
             Self::EventCreation => "event_creation_failed",
             Self::InputInterrupted => "user_interaction_active",
             Self::AppTerminatedDuringInput => "app_terminated",
@@ -375,6 +388,7 @@ impl EngineError {
             | Self::PointerOutsideWindow
             | Self::WindowRoutingUnavailable
             | Self::SkyLightUnavailable
+            | Self::PointerPositionUnavailable
             | Self::InterventionMonitorUnavailable
             | Self::UserInteractionActive(_)
             | Self::UserInterventionRequiresObservation => Outcome::Refused,
@@ -386,7 +400,9 @@ impl EngineError {
             Self::AccessibilityActionOutcomeUnknown(_)
             | Self::InputInterrupted
             | Self::AppTerminatedDuringInput
-            | Self::PhysicalInputInterrupted(_) => Outcome::Unknown,
+            | Self::PhysicalInputInterrupted(_)
+            | Self::PointerWarpFailed(_) => Outcome::Unknown,
+            Self::ForegroundPointerPreparation(_) => Outcome::Unknown,
             Self::Remote { outcome, .. } => *outcome,
             Self::CancelledBeforeDispatch => Outcome::Cancelled,
             Self::TimeoutBeforeDispatch => Outcome::Timeout,

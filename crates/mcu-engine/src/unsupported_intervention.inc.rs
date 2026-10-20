@@ -26,4 +26,6 @@ impl InterventionMonitor {
     pub(super) fn validate(&self, _expected: &InterventionStatus) -> Result<(), EngineError> {
         Err(EngineError::UnsupportedPlatform)
     }
+
+    pub(super) fn expect_pointer(&self, _pid: i32, _x: f64, _y: f64) {}
 }

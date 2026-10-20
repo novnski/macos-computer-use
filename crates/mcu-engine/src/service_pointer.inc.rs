@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+
 impl LocalEngine {
     fn observed_click(
         &self,
@@ -12,13 +14,46 @@ impl LocalEngine {
         let _focus = self
             .focus_guard
             .begin(control.session_id(), &stored.app);
+        let foreground_delivery = matches!(options.delivery, KeyDelivery::ForegroundLease);
+        let previous_pointer = foreground_delivery
+            .then(native::hardware_pointer_location)
+            .transpose()?;
+        let lease = RefCell::new(None);
         let result = native::click(
             &stored,
             &options,
-            || self.consume_observation(&stored, &options.observation_id, control),
-            || self.pointer_checkpoint(control, &stored.app, &stored.intervention),
+            previous_pointer,
+            |point| {
+                self.interventions
+                    .expect_pointer(stored.app.pid, point.x, point.y)
+            },
+            || {
+                if foreground_delivery {
+                    *lease.borrow_mut() = Some(foreground::ForegroundLease::begin(
+                        self.foreground_policy.clone(),
+                        self.focus_guard.clone(),
+                        &stored.app,
+                        Duration::from_millis(options.duration_ms),
+                        "foreground pointer lease",
+                    )?);
+                }
+                self.consume_observation(&stored, &options.observation_id, control)
+            },
+            || {
+                let active_lease = lease.borrow();
+                self.pointer_checkpoint(
+                    control,
+                    &stored.app,
+                    &stored.intervention,
+                    active_lease.as_ref(),
+                )
+            },
         )?;
-        Ok(self.action_successor(&stored, result))
+        let mut result = self.action_successor(&stored, result);
+        if let Some(lease) = lease.into_inner() {
+            result.foreground_lease = Some(lease.finish());
+        }
+        Ok(result)
     }
 
     fn observed_move_pointer(
@@ -34,13 +69,46 @@ impl LocalEngine {
         let _focus = self
             .focus_guard
             .begin(control.session_id(), &stored.app);
+        let foreground_delivery = matches!(options.delivery, KeyDelivery::ForegroundLease);
+        let previous_pointer = foreground_delivery
+            .then(native::hardware_pointer_location)
+            .transpose()?;
+        let lease = RefCell::new(None);
         let result = native::move_pointer(
             &stored,
             &options,
-            || self.consume_observation(&stored, &options.observation_id, control),
-            || self.pointer_checkpoint(control, &stored.app, &stored.intervention),
+            previous_pointer,
+            |point| {
+                self.interventions
+                    .expect_pointer(stored.app.pid, point.x, point.y)
+            },
+            || {
+                if foreground_delivery {
+                    *lease.borrow_mut() = Some(foreground::ForegroundLease::begin(
+                        self.foreground_policy.clone(),
+                        self.focus_guard.clone(),
+                        &stored.app,
+                        Duration::from_millis(options.duration_ms),
+                        "foreground pointer lease",
+                    )?);
+                }
+                self.consume_observation(&stored, &options.observation_id, control)
+            },
+            || {
+                let active_lease = lease.borrow();
+                self.pointer_checkpoint(
+                    control,
+                    &stored.app,
+                    &stored.intervention,
+                    active_lease.as_ref(),
+                )
+            },
         )?;
-        Ok(self.action_successor(&stored, result))
+        let mut result = self.action_successor(&stored, result);
+        if let Some(lease) = lease.into_inner() {
+            result.foreground_lease = Some(lease.finish());
+        }
+        Ok(result)
     }
 
     fn pointer_checkpoint(
@@ -48,10 +116,20 @@ impl LocalEngine {
         control: &RequestControl,
         app: &RunningApplication,
         intervention: &InterventionStatus,
+        lease: Option<&foreground::ForegroundLease>,
     ) -> Result<(), EngineError> {
         control.check_after_dispatch()?;
-        self.require_operator(control, app)
-            .map_err(|error| EngineError::PhysicalInputInterrupted(error.code().to_string()))?;
+        if let Some(lease) = lease {
+            self.require_operator(control, app).map_err(|error| {
+                EngineError::ForegroundLeaseInterrupted(error.code().to_string())
+            })?;
+            lease.checkpoint().map_err(|error| {
+                EngineError::ForegroundLeaseInterrupted(error.code().to_string())
+            })?;
+        } else {
+            self.require_operator(control, app)
+                .map_err(|error| EngineError::PhysicalInputInterrupted(error.code().to_string()))?;
+        }
         self.interventions.validate(intervention)
     }
 }

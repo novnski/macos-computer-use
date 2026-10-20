@@ -157,7 +157,7 @@ impl MigrationServer {
     /// Post one observed background click without moving the hardware pointer.
     #[tool(
         name = "mcu_rust_click",
-        description = "Click the finite center of one revalidated observed element with window-routed per-process events. Supports left/right/middle, count 1-3, a hold up to 10000 ms, and diagnostic auto/pid/skylight/skylight_primer routes. Never activates the app or moves the hardware pointer. Migration probe only."
+        description = "Click the finite center of one revalidated observed element. Omit foreground for window-routed per-process input that never activates or moves the hardware pointer. foreground=lease authorizes a session event with the real cursor, then restores cursor and prior app/window/Space. Supports left/right/middle, count 1-3 and a hold up to 10000 ms. Diagnostic pointer_route must stay auto with foreground. Migration probe only."
     )]
     async fn rust_click(
         &self,
@@ -172,6 +172,10 @@ impl MigrationServer {
                 count: params.count.unwrap_or(1),
                 duration_ms: params.duration_ms.unwrap_or(0),
                 pointer_route: params.pointer_route.map(Into::into).unwrap_or_default(),
+                delivery: match params.foreground {
+                    Some(RustForegroundRoute::Lease) => KeyDelivery::ForegroundLease,
+                    None => KeyDelivery::Background,
+                },
             },
             cancellation,
         )
@@ -181,7 +185,7 @@ impl MigrationServer {
     /// Post one observed background pointer move without moving the hardware pointer.
     #[tool(
         name = "mcu_rust_move",
-        description = "Move to the finite center of one revalidated observed element with one window-routed per-process mouseMoved event. Supports diagnostic auto/pid/skylight/skylight_primer routes; never activates the app or moves the hardware pointer. Migration probe only."
+        description = "Move to the finite center of one revalidated observed element. Omit foreground for one window-routed per-process mouseMoved event that leaves focus/cursor unchanged. foreground=lease authorizes the real cursor and a session event for up to 10000 ms, then restores cursor and prior app/window/Space. Diagnostic pointer_route must stay auto with foreground. Migration probe only."
     )]
     async fn rust_move_pointer(
         &self,
@@ -192,7 +196,12 @@ impl MigrationServer {
             MovePointerOptions {
                 observation_id: params.observation_id,
                 element_id: params.element_id,
+                duration_ms: params.duration_ms.unwrap_or(0),
                 pointer_route: params.pointer_route.map(Into::into).unwrap_or_default(),
+                delivery: match params.foreground {
+                    Some(RustForegroundRoute::Lease) => KeyDelivery::ForegroundLease,
+                    None => KeyDelivery::Background,
+                },
             },
             cancellation,
         )

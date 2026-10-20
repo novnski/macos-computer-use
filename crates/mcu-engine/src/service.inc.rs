@@ -408,6 +408,7 @@ impl EngineService for LocalEngine {
                 | EngineError::PointerOutsideWindow
                 | EngineError::WindowRoutingUnavailable
                 | EngineError::SkyLightUnavailable
+                | EngineError::PointerPositionUnavailable
                 | EngineError::InterventionMonitorUnavailable
                 | EngineError::UserInteractionActive(_)
                 | EngineError::UserInterventionRequiresObservation
@@ -427,6 +428,8 @@ impl EngineService for LocalEngine {
                 EngineError::InputInterrupted
                 | EngineError::AppTerminatedDuringInput
                 | EngineError::PhysicalInputInterrupted(_)
+                | EngineError::PointerWarpFailed(_)
+                | EngineError::ForegroundPointerPreparation(_)
                 | EngineError::ForegroundChanged
                 | EngineError::ForegroundLeaseInterrupted(_),
             ) => span.finish(

@@ -94,3 +94,59 @@ the [migration tracker](../RUST-MIGRATION-TASKS.md).
 
 `RM-041A` is complete. Foreground session delivery and exact cursor/app/window/Space restoration
 remain `RM-041B`.
+
+## Foreground pointer failure contract (written before RM-041B implementation)
+
+1. Merely requesting foreground delivery must not move the pointer or activate the target until
+   operator state, the foreground policy, target identity/window, event construction and
+   observation consumption all succeed. Default `never` leaves the observation reusable.
+2. The real cursor position is captured before target activation. Cursor ownership is created only
+   after the app lease starts, so unwind order is always held button-up, cursor restore, then prior
+   app/key-window/Space restore.
+3. Foreground input uses the session event tap and the real cursor; PID/SkyLight route overrides are
+   invalid with `foreground: "lease"`. Background behavior and route provenance remain unchanged.
+4. A cursor warp or reassociation failure after movement owns an uncertain outcome and still tries
+   to restore the captured point. The result never claims restore from a requested coordinate; it
+   compares a fresh system cursor read within a one-point tolerance.
+5. Click holds and pointer-move dwell periods retain the same 10 ms cancellation, deadline,
+   operator, policy, front-process, intervention and target-liveness checkpoints as key leases.
+6. Cancellation, Pause/Stop, policy changes, user input, target exit, transport loss and graceful
+   host shutdown cannot leave a button held, cursor displaced, target frontmost or the wrong user
+   key window/Space active. Every post-dispatch failure is non-replayable and consumes authority.
+7. A dedicated two-window user stand-in stays on its secondary full-screen window. The pointer
+   target starts on another Space; normal and abnormal cases must restore that exact user window
+   and the exact pre-action cursor, not merely any app window or a nearby foreground process.
+
+## Foreground pointer lease checkpoint
+
+- `mcu_rust_click` and `mcu_rust_move` now accept only explicit `foreground: "lease"` for session
+  pointer delivery. Any PID/SkyLight override with foreground is invalid before policy/authority;
+  the background routes and provenance from RM-041A are unchanged. Default `never` refuses before
+  activation or observation consumption, and the same observation succeeds after the app changes
+  policy to `always`;
+- foreground preparation validates the exact AX element/window and all-Space CG window while still
+  backgrounded. Inside the authorized lease it activates all target windows, marks/raises the
+  retained AX window, optionally refreshes its on-screen CG mapping, then finalizes session events.
+  The real cursor is captured before activation and warped only after authority consumption;
+- cursor ownership is nested inside the app/window lease. Button-up runs first, a checked 150 ms
+  post-input dwell lets apps that read `NSEvent.mouseLocation` handle release at the target point,
+  then cursor RAII restores and verifies the prior point within one screen point before the foreground
+  lease restores the previous process, exact key window and full-screen Space;
+- controlled cursor warps can surface as WindowServer mouse-moves with source PID zero. The
+  intervention monitor keeps a four-entry, one-second list of exact expected coordinates and
+  ignores only mouse-moves within one screen point of those points; any other user movement still changes
+  generation and interrupts. Move/click holds retain 10 ms cancellation, operator, policy,
+  foreground, intervention and liveness checkpoints;
+- `rust-pointer-foreground`: PASS in the final three-suite pointer gate. Policy refusal and invalid
+  route sent nothing; normal click/move reached the active target with the real cursor and restored
+  it; cancellation, Pause, external-process input and target exit released held input and restored
+  cursor plus the user's secondary full-screen window. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T03-05-05-845Z/summary.json`;
+- the red artifact predated the schema/runtime and failed before policy with the target off-Space:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T01-37-56-839Z/summary.json`;
+- the exact final binary and stabilized fixtures passed all 26 Rust VM suites from a cold guest.
+  Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T03-23-06-595Z/summary.json`.
+
+`RM-041B` and parent `RM-041` are complete. Scroll/wheel and drag-path routing proceed under
+`RM-042`.

@@ -298,6 +298,8 @@ pub struct ClickOptions {
     pub duration_ms: u64,
     #[serde(default)]
     pub pointer_route: PointerRouteRequest,
+    #[serde(default)]
+    pub delivery: KeyDelivery,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -305,8 +307,11 @@ pub struct ClickOptions {
 pub struct MovePointerOptions {
     pub observation_id: String,
     pub element_id: String,
+    pub duration_ms: u64,
     #[serde(default)]
     pub pointer_route: PointerRouteRequest,
+    #[serde(default)]
+    pub delivery: KeyDelivery,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -315,6 +320,7 @@ pub enum PointerRoute {
     Pid,
     Skylight,
     SkylightPrimer,
+    ForegroundSession,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -344,6 +350,10 @@ pub struct PointerRouteResult {
     pub point: PointerPoint,
     pub hardware_pointer_moved: bool,
     pub synthetic_focus: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_pointer: Option<PointerPoint>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pointer_restored: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub button_released: Option<bool>,
 }

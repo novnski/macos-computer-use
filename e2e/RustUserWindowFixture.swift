@@ -2,6 +2,12 @@
 // make the secondary window key/full-screen, then reports active/key/full-screen state.
 import AppKit
 
+func hardwarePointer() -> [String: Double] {
+    let point = NSEvent.mouseLocation
+    let top = NSScreen.screens.map(\.frame.maxY).max() ?? 0
+    return ["x": Double(point.x), "y": Double(top - point.y)]
+}
+
 final class Fixture: NSObject, NSApplicationDelegate {
     let statePath = CommandLine.arguments.dropFirst().first ?? ""
     var primary: NSWindow!
@@ -45,6 +51,7 @@ final class Fixture: NSObject, NSApplicationDelegate {
             "active": NSApp.isActive,
             "keyWindow": NSApp.keyWindow?.title ?? "",
             "secondaryFullScreen": secondary.styleMask.contains(.fullScreen),
+            "hardwarePointer": hardwarePointer(),
         ]
         if let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]) {
             try? data.write(to: URL(fileURLWithPath: statePath), options: .atomic)

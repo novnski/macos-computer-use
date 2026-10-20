@@ -209,6 +209,13 @@ try {
     "foreground lease host readiness",
   );
   await client.connect(transport);
+  assert.ok(userFront.pid > 0 && userFront.bundleId.length > 0);
+  execFileSync("open", ["-b", userFront.bundleId]);
+  await eventually(
+    async () => frontmostApp(),
+    (front) => front.pid === userFront.pid,
+    "stable user foreground before key lease",
+  );
   const observed = await client.callTool(
     {
       name: "mcu_rust_observe",
@@ -435,6 +442,7 @@ try {
     "terminated lease reached fixture",
   );
   fixture.kill();
+  await fixture.exited;
   const terminated = await terminatedHold;
   terminatedRefusal = resultText(terminated);
   assert.equal(terminated.isError, true, terminatedRefusal);

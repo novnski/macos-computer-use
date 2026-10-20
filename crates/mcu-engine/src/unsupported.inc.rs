@@ -84,6 +84,8 @@ mod native {
     pub fn click(
         _state: &StoredObservation,
         _options: &ClickOptions,
+        _previous_pointer: Option<HardwarePointerPosition>,
+        _expect_pointer: impl Fn(HardwarePointerPosition),
         _consume: impl FnOnce() -> Result<(), EngineError>,
         _checkpoint: impl FnMut() -> Result<(), EngineError>,
     ) -> Result<ActionResult, EngineError> {
@@ -93,9 +95,20 @@ mod native {
     pub fn move_pointer(
         _state: &StoredObservation,
         _options: &MovePointerOptions,
+        _previous_pointer: Option<HardwarePointerPosition>,
+        _expect_pointer: impl Fn(HardwarePointerPosition),
         _consume: impl FnOnce() -> Result<(), EngineError>,
         _checkpoint: impl FnMut() -> Result<(), EngineError>,
     ) -> Result<ActionResult, EngineError> {
+        Err(EngineError::UnsupportedPlatform)
+    }
+
+    pub(super) struct HardwarePointerPosition {
+        pub x: f64,
+        pub y: f64,
+    }
+
+    pub(super) fn hardware_pointer_location() -> Result<HardwarePointerPosition, EngineError> {
         Err(EngineError::UnsupportedPlatform)
     }
 

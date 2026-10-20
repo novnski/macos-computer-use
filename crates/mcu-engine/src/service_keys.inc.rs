@@ -87,6 +87,7 @@ impl LocalEngine {
                 self.focus_guard.clone(),
                 &stored.app,
                 Duration::from_millis(duration_ms),
+                "foreground key lease",
             )?),
         };
         let result = native::press_key(

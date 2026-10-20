@@ -46,8 +46,27 @@
         pid: i32,
         expected: ElementFrame,
     ) -> Result<(CGWindowID, CGRect), EngineError> {
-        let list = create_window_list(
+        core_graphics_window_with_options(
+            pid,
+            expected,
             kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
+        )
+    }
+
+    fn core_graphics_window_any_space(
+        pid: i32,
+        expected: ElementFrame,
+    ) -> Result<(CGWindowID, CGRect), EngineError> {
+        core_graphics_window_with_options(pid, expected, kCGWindowListExcludeDesktopElements)
+    }
+
+    fn core_graphics_window_with_options(
+        pid: i32,
+        expected: ElementFrame,
+        options: u32,
+    ) -> Result<(CGWindowID, CGRect), EngineError> {
+        let list = create_window_list(
+            options,
             kCGNullWindowID,
         )
         .ok_or(EngineError::WindowNotFound)?;
