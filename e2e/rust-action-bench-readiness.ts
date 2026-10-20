@@ -73,7 +73,8 @@ export async function readyActionObservation<State extends FixtureState>(
       after.mode === scenario &&
       before.generation === after.generation &&
       before.visibleGeneration === after.visibleGeneration &&
-      before.events.length === after.events.length &&
+      before.events.length === 0 &&
+      after.events.length === 0 &&
       typeof observationId === "string" &&
       observationId.length > 0 &&
       observedLabel === `Generation: ${after.visibleGeneration}`,

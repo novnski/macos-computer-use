@@ -27,7 +27,7 @@ final class KeyTarget: NSView {
 final class SlowStack: NSStackView {
     weak var owner: Fixture?
     override func accessibilityChildren() -> [Any]? {
-        if let owner, owner.generation > 0 {
+        if let owner, owner.successorArmed {
             owner.successorReads += 1
             let now = ProcessInfo.processInfo.systemUptime
             if owner.lastReadAt == 0 || now - owner.lastReadAt > 0.5 {
@@ -62,6 +62,7 @@ final class Fixture: NSObject, NSApplicationDelegate {
     var hungDurationMs = 0
     var lastReadAt = 0.0
     var commandSerial = 0
+    var successorArmed = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         window = NSWindow(contentRect: NSRect(x: 110, y: 140, width: 360, height: 220),
@@ -88,6 +89,7 @@ final class Fixture: NSObject, NSApplicationDelegate {
 
     func delivered() {
         generation += 1
+        successorArmed = true
         successorReads = 0
         readPasses = 0
         hungReads = 0
@@ -115,6 +117,14 @@ final class Fixture: NSObject, NSApplicationDelegate {
             try? FileManager.default.removeItem(atPath: commandPath)
             let value = command.trimmingCharacters(in: .whitespacesAndNewlines)
             if ["immediate", "unchanged", "delayed", "hung-first", "hung-later"].contains(value) {
+                successorArmed = false
+                events.removeAll(keepingCapacity: true)
+                successorReads = 0
+                readPasses = 0
+                hungReads = 0
+                hungCompleted = 0
+                hungDurationMs = 0
+                lastReadAt = 0
                 mode = value
                 commandSerial += 1
             }
