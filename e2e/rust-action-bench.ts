@@ -8,10 +8,8 @@ import {
   execFileSync,
   spawn,
 } from "node:child_process";
-import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
-import { arch, hostname } from "node:os";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -21,6 +19,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { preparePerfRun } from "./rust-action-bench-setup.js";
 import {
   actionPerfScenarios,
   actionPerfVersion,
@@ -72,40 +71,9 @@ const fixtureBinary = resolve(
   "Contents/MacOS/rust-action-perf-fixture",
 );
 const bundleId = "dev.novnski.macos-computer-use.fixture.rust-action-perf";
-const command = (file: string, argv: string[], cwd = checkout) =>
-  execFileSync(file, argv, { cwd, encoding: "utf8" }).trim();
-const sha256 = async (path: string) => {
-  const data = await readFile(path);
-  return {
-    sha256: createHash("sha256").update(data).digest("hex"),
-    bytes: data.length,
-  };
-};
-const bootId = createHash("sha256")
-  .update(command("sysctl", ["-n", "kern.boottime"]))
-  .digest("hex")
-  .slice(0, 16);
-const metadata: PerfResult["metadata"] = {
-  role,
-  git: {
-    commit: command("git", ["rev-parse", "HEAD"]),
-    branch: command("git", ["rev-parse", "--abbrev-ref", "HEAD"]),
-    dirty:
-      command("git", ["status", "--porcelain", "--untracked-files=no"]).length >
-      0,
-  },
-  build: {
-    "mcu-server": await sha256(resolve(checkout, "dist/mcu-server")),
-    "mcu-app": await sha256(resolve(checkout, "dist/mcu-app")),
-  },
-  vm: {
-    id: `${hostname()}:${bootId}`,
-    hostname: hostname(),
-    arch: arch(),
-    os: command("sw_vers", ["-productVersion"]),
-    build: command("sw_vers", ["-buildVersion"]),
-  },
-};
+const buildLog = resolve(privateDir, "build.log");
+const { metadata, buildError } = await preparePerfRun(checkout, artifact, role);
+const buildExitCode = metadata.build.exitCode;
 const result: PerfResult = {
   version: actionPerfVersion,
   suite: "rust-action-perf",
@@ -123,6 +91,7 @@ function report() {
     `Commit: \`${metadata.git.commit}\` (${metadata.role}, ${metadata.git.branch}${metadata.git.dirty ? ", dirty" : ""})`,
     `VM: ${metadata.vm.id}, macOS ${metadata.vm.os} (${metadata.vm.build}), ${metadata.vm.arch}`,
     `Created: ${result.createdAt}`,
+    `Build: ${metadata.build.command} (exit ${metadata.build.exitCode}, ${metadata.build.wallMs} ms; ${metadata.build.log})`,
     "",
     "One warmup and twenty measured actions per scenario. Timings are milliseconds; p50/p95 use nearest rank.",
     "A passing run proves sample integrity. Compare it with a fresh main run using rust-action-perf-gate.ts for speed budgets.",
@@ -165,9 +134,6 @@ async function persist() {
   );
   await writeFile(resolve(artifact, "report.md"), report());
 }
-await mkdir(privateDir, { recursive: true, mode: 0o700 });
-await chmod(privateDir, 0o700);
-await mkdir(resolve(fixtureDirectory, "Contents/MacOS"), { recursive: true });
 await persist();
 
 type FixtureState = {
@@ -181,6 +147,8 @@ type FixtureState = {
   successorReads: number;
   readPasses: number;
   hungReads: number;
+  hungCompleted: number;
+  hungDurationMs: number;
 };
 type Observation = {
   observationId: string;
@@ -189,6 +157,8 @@ type Observation = {
 type Action = {
   dispatched?: boolean;
   requiresObservation?: boolean;
+  observationId?: string;
+  postReadError?: string | null;
   elapsedMs?: number;
   elements?: Observation["elements"];
   effect?: { kind?: string; settled?: boolean; settleMs?: number };
@@ -202,6 +172,11 @@ let stderr = "";
 let failure: unknown;
 const userFront = frontmostApp();
 try {
+  if (buildExitCode !== 0)
+    throw new Error(
+      `selected checkout build failed: ${buildError ?? `exit ${buildExitCode}`}; see ${buildLog}`,
+    );
+  await mkdir(resolve(fixtureDirectory, "Contents/MacOS"), { recursive: true });
   execFileSync(
     "xcrun",
     [
@@ -310,6 +285,9 @@ try {
       settleMs: null,
       effectKind: null,
       effectSettled: null,
+      requiresObservation: null,
+      hasAuthority: false,
+      postReadError: null,
       outcome: "failed",
       fixture: {
         mode: scenario,
@@ -321,6 +299,8 @@ try {
         successorReads: null,
         readPasses: null,
         hungReads: null,
+        hungCompleted: null,
+        hungDurationMs: null,
       },
     };
     try {
@@ -357,7 +337,14 @@ try {
           : null;
       row.effectKind = action.effect?.kind ?? null;
       row.effectSettled = action.effect?.settled ?? null;
-      const after = await eventually(
+      row.requiresObservation = action.requiresObservation ?? null;
+      row.hasAuthority =
+        action.requiresObservation === false &&
+        typeof action.observationId === "string" &&
+        action.observationId.length > 0 &&
+        Array.isArray(action.elements);
+      row.postReadError = action.postReadError ?? null;
+      let after = await eventually(
         readState,
         (state) =>
           state.generation >= before.generation + 1 &&
@@ -365,6 +352,15 @@ try {
         "fixture physical delivery",
         2_000,
       );
+      if (scenario === "hung-first" || scenario === "hung-later")
+        after = await eventually(
+          readState,
+          (state) =>
+            state.generation === before.generation + 1 &&
+            state.hungCompleted === 1,
+          "fixture slow AX read recovery",
+          5_000,
+        );
       row.fixture.generationAfter = after.generation;
       row.fixture.visibleGeneration = after.visibleGeneration;
       row.fixture.delivery = after.events.slice(before.events.length);
@@ -375,16 +371,21 @@ try {
       row.fixture.successorReads = after.successorReads;
       row.fixture.readPasses = after.readPasses;
       row.fixture.hungReads = after.hungReads;
+      row.fixture.hungCompleted = after.hungCompleted;
+      row.fixture.hungDurationMs = after.hungDurationMs;
       assert.equal(action.dispatched, true);
-      assert.equal(action.requiresObservation, false);
       assert.equal(
         row.fixture.exactlyOnce,
         true,
         "one native key down/up and one generation",
       );
       if (scenario === "immediate" || scenario === "delayed") {
+        assert.equal(action.requiresObservation, false);
+        assert.equal(row.hasAuthority, true);
+        assert.equal(row.postReadError, null);
         assert.equal(row.effectKind, "changed");
         assert.equal(row.effectSettled, true);
+        assert.ok(Number.isFinite(row.settleMs));
         assert.equal(after.visibleGeneration, after.generation);
         const visible = action.elements?.find(
           (item) => item.identifier === "rust.action-perf.generation",
@@ -393,14 +394,29 @@ try {
           visible?.text ?? visible?.value,
           `Generation: ${after.generation}`,
         );
-      } else {
+      } else if (scenario === "unchanged") {
+        assert.equal(action.requiresObservation, true);
+        assert.equal(row.hasAuthority, false);
+        assert.equal(action.observationId, undefined);
+        assert.equal(action.elements, undefined);
+        assert.equal(row.postReadError, null);
         assert.equal(row.effectKind, "unchanged");
         assert.equal(row.effectSettled, false);
-        if (scenario.startsWith("hung-"))
-          assert.ok(
-            after.hungReads >= 1,
-            "slow successor getter was exercised",
-          );
+        assert.ok(Number.isFinite(row.settleMs));
+      } else {
+        assert.equal(action.requiresObservation, true);
+        assert.equal(row.hasAuthority, false);
+        assert.equal(action.observationId, undefined);
+        assert.equal(action.elements, undefined);
+        assert.equal(action.effect, undefined);
+        assert.ok(row.postReadError, "unhealthy successor error code");
+        assert.equal(row.settleMs, null);
+        assert.equal(after.hungReads, 1);
+        assert.equal(after.hungCompleted, 1);
+        assert.ok(
+          after.hungDurationMs >= 1_700,
+          "AX stall exceeded strict deadline",
+        );
         if (scenario === "hung-later")
           assert.ok(
             after.readPasses >= 2,
@@ -425,6 +441,8 @@ try {
         row.fixture.successorReads = after.successorReads;
         row.fixture.readPasses = after.readPasses;
         row.fixture.hungReads = after.hungReads;
+        row.fixture.hungCompleted = after.hungCompleted;
+        row.fixture.hungDurationMs = after.hungDurationMs;
       }
     }
     return row;
@@ -443,6 +461,9 @@ try {
             settleMs: null,
             effectKind: null,
             effectSettled: null,
+            requiresObservation: null,
+            hasAuthority: false,
+            postReadError: null,
             outcome: "failed" as const,
             fixture: {
               mode: scenario,
@@ -454,6 +475,8 @@ try {
               successorReads: null,
               readPasses: null,
               hungReads: null,
+              hungCompleted: null,
+              hungDurationMs: null,
             },
             error: "not run after an uncertain action result",
           }
@@ -490,7 +513,8 @@ if (!failure && result.samples.some((row) => !row.ok))
   failure = new Error("one or more samples failed");
 if (!failure && result.samples.length !== result.scenarios.length * 21)
   failure = new Error("missing benchmark samples");
-result.outcome = failure ? "failed" : "passed";
+result.outcome =
+  buildExitCode !== 0 ? "blocked" : failure ? "failed" : "passed";
 result.failure = failure ? String(failure) : undefined;
 await persist();
 console.log(

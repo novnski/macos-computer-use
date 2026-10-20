@@ -22,9 +22,8 @@ final class KeyTarget: NSView {
     }
 }
 
-// Delays only the successor read selected by the scenario. The initial observation happens
-// before generation increments, so it never pays this delay. Accessibility may request children
-// more than once during one traversal; the state records the actual number of delayed reads.
+// Delays only the successor read selected by the scenario. Each stall exceeds the strict action
+// deadline; its completion is recorded so the next sample can wait for fixture recovery.
 final class SlowStack: NSStackView {
     weak var owner: Fixture?
     override func accessibilityChildren() -> [Any]? {
@@ -38,7 +37,10 @@ final class SlowStack: NSStackView {
             if (owner.mode == "hung-first" && owner.readPasses == 1 && owner.hungReads == 0) ||
                (owner.mode == "hung-later" && owner.readPasses == 2 && owner.hungReads == 0) {
                 owner.hungReads += 1
-                usleep(750_000)
+                let began = ProcessInfo.processInfo.systemUptime
+                usleep(1_800_000)
+                owner.hungDurationMs = Int((ProcessInfo.processInfo.systemUptime - began) * 1_000)
+                owner.hungCompleted += 1
             }
         }
         return super.accessibilityChildren()
@@ -56,6 +58,8 @@ final class Fixture: NSObject, NSApplicationDelegate {
     var successorReads = 0
     var readPasses = 0
     var hungReads = 0
+    var hungCompleted = 0
+    var hungDurationMs = 0
     var lastReadAt = 0.0
     var commandSerial = 0
 
@@ -87,6 +91,8 @@ final class Fixture: NSObject, NSApplicationDelegate {
         successorReads = 0
         readPasses = 0
         hungReads = 0
+        hungCompleted = 0
+        hungDurationMs = 0
         lastReadAt = 0
         let next = generation
         switch mode {
@@ -118,7 +124,8 @@ final class Fixture: NSObject, NSApplicationDelegate {
             "commandSerial": commandSerial, "generation": generation,
             "visibleGeneration": visibleGeneration, "events": events,
             "successorReads": successorReads, "readPasses": readPasses,
-            "hungReads": hungReads,
+            "hungReads": hungReads, "hungCompleted": hungCompleted,
+            "hungDurationMs": hungDurationMs,
         ]
         if let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]) {
             try? data.write(to: URL(fileURLWithPath: statePath + ".tmp"))

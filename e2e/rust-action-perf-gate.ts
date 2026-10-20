@@ -1,9 +1,10 @@
 // VM action timing gate. Usage:
-//   bun e2e/rust-action-perf-gate.ts --baseline <fresh-main/result.json> --candidate <fresh-branch/result.json>
+//   bun e2e/rust-action-perf-gate.ts --baseline <fresh-main/result.json> --candidate <fresh-branch/result.json> \
+//     --expected-baseline-commit <sha> --expected-candidate-commit <sha> [--require-dist-change]
 // Both runs must be complete, from the same VM, and no more than four hours old.
 import { readFile, writeFile } from "node:fs/promises";
 
-export const actionPerfVersion = 1;
+export const actionPerfVersion = 2;
 export const actionPerfScenarios = [
   "immediate",
   "unchanged",
@@ -22,6 +23,9 @@ export type PerfSample = {
   settleMs: number | null;
   effectKind: string | null;
   effectSettled: boolean | null;
+  requiresObservation: boolean | null;
+  hasAuthority: boolean;
+  postReadError: string | null;
   outcome: "passed" | "failed" | "blocked";
   fixture: {
     mode: string;
@@ -33,6 +37,8 @@ export type PerfSample = {
     successorReads: number | null;
     readPasses: number | null;
     hungReads: number | null;
+    hungCompleted: number | null;
+    hungDurationMs: number | null;
   };
   error?: string;
 };
@@ -44,7 +50,14 @@ export type PerfResult = {
   metadata: {
     role: "main" | "candidate";
     git: { commit: string; branch: string; dirty: boolean };
-    build: Record<string, { sha256: string; bytes: number }>;
+    build: {
+      command: "bun run build";
+      sourceCommit: string;
+      exitCode: number;
+      wallMs: number;
+      log: "private/build.log";
+      products: Record<string, { sha256: string; bytes: number }>;
+    };
     vm: {
       id: string;
       hostname: string;
@@ -117,6 +130,17 @@ function complete(result: PerfResult): string[] {
   )
     errors.push("unsupported result version or suite");
   if (result.outcome !== "passed") errors.push(`run outcome ${result.outcome}`);
+  if (result.metadata?.build?.exitCode !== 0)
+    errors.push("selected checkout build did not pass");
+  if (result.metadata?.build?.sourceCommit !== result.metadata?.git?.commit)
+    errors.push("build source commit differs from recorded commit");
+  for (const product of ["mcu-app", "mcu-server"])
+    if (
+      !/^[0-9a-f]{64}$/.test(
+        result.metadata?.build?.products?.[product]?.sha256 ?? "",
+      )
+    )
+      errors.push(`missing ${product} build hash`);
   if (JSON.stringify(result.scenarios) !== JSON.stringify(actionPerfScenarios))
     errors.push("scenario list must include every required mode in order");
   for (const scenario of result.scenarios) {
@@ -129,6 +153,8 @@ function complete(result: PerfResult): string[] {
       errors.push(
         `${scenario}: expected one warmup and 20 measured samples, got ${rows.length}`,
       );
+    if (rows.some((row) => row.warmup !== (row.iteration === 0)))
+      errors.push(`${scenario}: warmup must be iteration zero`);
     const iterations = rows.map((row) => row.iteration).sort((a, b) => a - b);
     if (
       JSON.stringify(iterations) !==
@@ -146,10 +172,75 @@ function complete(result: PerfResult): string[] {
       );
     if (rows.some((row) => !numeric(row.wallMs)))
       errors.push(`${scenario}: missing wall timing`);
+    const measured = rows.filter((row) => !row.warmup);
+    if (scenario === "hung-first" || scenario === "hung-later") {
+      if (rows.some((row) => row.settleMs !== null))
+        errors.push(`${scenario}: unhealthy sample reported settle timing`);
+      if (
+        rows.some(
+          (row) =>
+            row.hasAuthority ||
+            row.requiresObservation !== true ||
+            !row.postReadError ||
+            row.effectKind !== null ||
+            row.effectSettled !== null,
+        )
+      )
+        errors.push(
+          `${scenario}: unhealthy response authority contract failed`,
+        );
+      if (
+        rows.some(
+          (row) =>
+            row.fixture.hungCompleted !== 1 ||
+            (row.fixture.hungDurationMs ?? 0) < 1_700 ||
+            (scenario === "hung-later" && (row.fixture.readPasses ?? 0) < 2),
+        )
+      )
+        errors.push(`${scenario}: slow successor read was not verified`);
+    } else {
+      if (rows.some((row) => !numeric(row.settleMs)))
+        errors.push(`${scenario}: missing settle timing`);
+      const settle = stats(measured.map((row) => row.settleMs));
+      if (settle?.n !== 20)
+        errors.push(`${scenario}: settle statistics require 20 samples`);
+      if (
+        scenario === "unchanged" &&
+        rows.some(
+          (row) =>
+            row.hasAuthority ||
+            row.requiresObservation !== true ||
+            row.postReadError !== null ||
+            row.effectKind !== "unchanged" ||
+            row.effectSettled !== false,
+        )
+      )
+        errors.push(
+          `${scenario}: unchanged response authority contract failed`,
+        );
+      if (
+        scenario !== "unchanged" &&
+        rows.some(
+          (row) =>
+            !row.hasAuthority ||
+            row.requiresObservation !== false ||
+            row.postReadError !== null ||
+            row.effectKind !== "changed" ||
+            row.effectSettled !== true,
+        )
+      )
+        errors.push(`${scenario}: changed response authority contract failed`);
+    }
   }
   return errors;
 }
-function compare(candidate: PerfResult, baseline: PerfResult) {
+function compare(
+  candidate: PerfResult,
+  baseline: PerfResult,
+  expectedBaselineCommit: string,
+  expectedCandidateCommit: string,
+  requireDistChange: boolean,
+) {
   const failures: string[] = [];
   const blocked: string[] = [];
   blocked.push(...complete(baseline).map((e) => `baseline: ${e}`));
@@ -157,7 +248,11 @@ function compare(candidate: PerfResult, baseline: PerfResult) {
   if (baseline.metadata.role !== "main")
     blocked.push("baseline role must be main");
   if (candidate.metadata.role !== "candidate")
-    failures.push("candidate role must be candidate");
+    blocked.push("candidate role must be candidate");
+  if (baseline.metadata.git.commit !== expectedBaselineCommit)
+    blocked.push("baseline commit does not match expected main commit");
+  if (candidate.metadata.git.commit !== expectedCandidateCommit)
+    blocked.push("candidate commit does not match expected candidate commit");
   const ageMs = 4 * 60 * 60 * 1000;
   const now = Date.now();
   for (const [label, result] of [
@@ -181,6 +276,17 @@ function compare(candidate: PerfResult, baseline: PerfResult) {
     blocked.push("baseline and candidate commits are identical");
   if (baseline.metadata.git.dirty || candidate.metadata.git.dirty)
     blocked.push("both benchmark commits must be clean");
+  if (
+    requireDistChange &&
+    ["mcu-app", "mcu-server"].every(
+      (product) =>
+        baseline.metadata.build.products?.[product]?.sha256 ===
+        candidate.metadata.build.products?.[product]?.sha256,
+    )
+  )
+    blocked.push(
+      "candidate and main have identical mcu-app and mcu-server builds",
+    );
   if (
     JSON.stringify(baseline.scenarios) !== JSON.stringify(candidate.scenarios)
   )
@@ -216,15 +322,14 @@ function compare(candidate: PerfResult, baseline: PerfResult) {
       failures.push(
         `${scenario}: settled wall regression (p50 +${rounded(current.wallMs.p50 - previous.wallMs.p50)}, p95 +${rounded(current.wallMs.p95 - previous.wallMs.p95)})`,
       );
-    if (
-      !current.dispatchMs ||
-      !previous.dispatchMs ||
-      current.dispatchMs.n !== 20 ||
-      previous.dispatchMs.n !== 20
-    ) {
-      blocked.push(
-        `${scenario}: dispatch timing unavailable for all measured samples`,
+    if (!current.dispatchMs || current.dispatchMs.n !== 20) {
+      failures.push(
+        `${scenario}: candidate dispatch timing requires 20 samples`,
       );
+      continue;
+    }
+    if (!previous.dispatchMs || previous.dispatchMs.n !== 20) {
+      blocked.push(`${scenario}: baseline dispatch timing requires 20 samples`);
       continue;
     }
     if (
@@ -236,7 +341,7 @@ function compare(candidate: PerfResult, baseline: PerfResult) {
       );
   }
   return {
-    outcome: blocked.length ? "blocked" : failures.length ? "failed" : "passed",
+    outcome: failures.length ? "failed" : blocked.length ? "blocked" : "passed",
     failures,
     blocked,
   } as const;
@@ -247,14 +352,20 @@ if (import.meta.main) {
   const flag = (name: string) => args[args.indexOf(`--${name}`) + 1];
   const baselinePath = flag("baseline");
   const candidatePath = flag("candidate");
+  const expectedBaselineCommit = flag("expected-baseline-commit");
+  const expectedCandidateCommit = flag("expected-candidate-commit");
   if (
     !baselinePath ||
     !candidatePath ||
     baselinePath.startsWith("--") ||
-    candidatePath.startsWith("--")
+    candidatePath.startsWith("--") ||
+    !expectedBaselineCommit ||
+    !expectedCandidateCommit ||
+    !/^[0-9a-f]{40,64}$/i.test(expectedBaselineCommit) ||
+    !/^[0-9a-f]{40,64}$/i.test(expectedCandidateCommit)
   )
     throw new Error(
-      "usage: bun e2e/rust-action-perf-gate.ts --baseline MAIN/result.json --candidate CANDIDATE/result.json [--out gate.json]",
+      "usage: bun e2e/rust-action-perf-gate.ts --baseline MAIN/result.json --candidate CANDIDATE/result.json --expected-baseline-commit SHA --expected-candidate-commit SHA [--require-dist-change] [--out gate.json]",
     );
   const baseline = JSON.parse(
     await readFile(baselinePath, "utf8"),
@@ -262,7 +373,13 @@ if (import.meta.main) {
   const candidate = JSON.parse(
     await readFile(candidatePath, "utf8"),
   ) as PerfResult;
-  const verdict = compare(candidate, baseline);
+  const verdict = compare(
+    candidate,
+    baseline,
+    expectedBaselineCommit,
+    expectedCandidateCommit,
+    args.includes("--require-dist-change"),
+  );
   const output = {
     version: actionPerfVersion,
     suite: "rust-action-perf-gate",
@@ -271,6 +388,9 @@ if (import.meta.main) {
     candidate: candidatePath,
     baselineCommit: baseline.metadata.git.commit,
     candidateCommit: candidate.metadata.git.commit,
+    expectedBaselineCommit,
+    expectedCandidateCommit,
+    requireDistChange: args.includes("--require-dist-change"),
   };
   const out = flag("out");
   if (out && !out.startsWith("--"))
