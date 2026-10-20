@@ -285,9 +285,12 @@
                 | "AXRadioButton"
                 | "AXSlider"
                 | "AXProgressIndicator"
+                | "AXTextArea"
                 | "AXTextField"
                 | "AXSearchField"
                 | "AXSeparator"
+                | "AXLayoutArea"
+                | "AXScrollBar"
         )
     }
 
