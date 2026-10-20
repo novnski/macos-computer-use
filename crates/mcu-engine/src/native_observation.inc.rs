@@ -56,7 +56,7 @@
         let strikes = traversal.budget.timed_out();
         let role = traversal
             .budget
-            .read(element, || element.role())
+            .read_structural(element, false, || element.role())
             .map(|value| value.to_string());
         if role.is_none() {
             if traversal.budget.timed_out() > strikes {
@@ -72,7 +72,7 @@
         // A secure element is a leaf for observation. Never ask it for AXValue or descendants: a
         // custom accessibility implementation must not get another opportunity to expose a secret.
         let children = (!secure)
-            .then(|| traversal.budget.read(element, || element.children()))
+            .then(|| traversal.budget.read_structural(element, true, || element.children()))
             .flatten();
         let child_count = children
             .as_ref()

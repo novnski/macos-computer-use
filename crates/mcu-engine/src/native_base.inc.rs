@@ -6,7 +6,8 @@
 
     use accessibility::{AXAttribute, AXUIElement, AXUIElementAttributes};
     use accessibility_sys::{
-        kAXErrorCannotComplete, AXIsProcessTrusted, AXUIElementCopyElementAtPosition,
+        kAXErrorAttributeUnsupported, kAXErrorCannotComplete, kAXErrorNoValue,
+        AXIsProcessTrusted, AXUIElementCopyElementAtPosition,
         AXUIElementRef, AXValueCreate, AXValueGetType, AXValueGetValue, AXValueRef,
         kAXMenuBarAttribute, kAXMenuBarItemRole, kAXMenuItemCmdCharAttribute,
         kAXMenuItemCmdModifiersAttribute, kAXMenuItemCmdVirtualKeyAttribute, kAXMenuItemRole,
@@ -335,6 +336,27 @@
         ttl: Duration,
         control: Option<&RequestControl>,
     ) -> Result<Observation, EngineError> {
+        observe_with_deadline(options, observation_id, ttl, control, None)
+            .map(|(observation, _)| observation)
+    }
+
+    pub fn observe_successor(
+        options: &ObserveOptions,
+        observation_id: String,
+        ttl: Duration,
+        control: Option<&RequestControl>,
+        deadline: Instant,
+    ) -> Result<(Observation, bool), EngineError> {
+        observe_with_deadline(options, observation_id, ttl, control, Some(deadline))
+    }
+
+    fn observe_with_deadline(
+        options: &ObserveOptions,
+        observation_id: String,
+        ttl: Duration,
+        control: Option<&RequestControl>,
+        successor_deadline: Option<Instant>,
+    ) -> Result<(Observation, bool), EngineError> {
         if !permissions().accessibility {
             return Err(EngineError::AccessibilityNotAllowed);
         }
@@ -345,8 +367,12 @@
         let mut truncated = false;
         let mut selected = None;
         let mut cancelled = None;
-        let deadline = Instant::now() + OBSERVATION_BUDGET;
-        let mut budget = NativeAxReadBudget::new(deadline);
+        let deadline = successor_deadline.unwrap_or_else(|| Instant::now() + OBSERVATION_BUDGET);
+        let mut budget = if successor_deadline.is_some() {
+            NativeAxReadBudget::successor(deadline)
+        } else {
+            NativeAxReadBudget::new(deadline)
+        };
         let web_accessibility = options
             .request_web_accessibility
             .then(|| enable_chromium_accessibility(&app, &root, &mut budget))
@@ -381,6 +407,7 @@
         let timed_out_reads = budget.timed_out();
         let stopped = budget.stopped();
         let truncated_by_time = Instant::now() >= deadline;
+        let structurally_complete = budget.structurally_complete();
         if elements.is_empty() && timed_out_reads > 0 {
             return Err(EngineError::AppUnresponsive(timed_out_reads));
         }
@@ -390,7 +417,7 @@
         } else {
             (Vec::new(), None)
         };
-        Ok(Observation {
+        let observation = Observation {
             observation_id,
             observed_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
             expires_in_ms: u64::try_from(ttl.as_millis()).unwrap_or(u64::MAX),
@@ -410,7 +437,8 @@
             }),
             truncated_by_time,
             web_accessibility,
-        })
+        };
+        Ok((observation, structurally_complete))
     }
 
     fn observation_roots_budgeted(
@@ -418,16 +446,16 @@
         budget: &mut NativeAxReadBudget,
     ) -> Vec<AXUIElement> {
         let windows = budget
-            .read(root, || root.windows())
+            .read_structural(root, true, || root.windows())
             .map(|windows| windows.iter().map(|window| window.clone()).collect::<Vec<_>>())
             .unwrap_or_default();
         if !windows.is_empty() {
             return windows;
         }
-        if let Some(window) = budget.read(root, || root.focused_window()) {
+        if let Some(window) = budget.read_structural(root, true, || root.focused_window()) {
             return vec![window];
         }
-        if let Some(window) = budget.read(root, || root.main_window()) {
+        if let Some(window) = budget.read_structural(root, true, || root.main_window()) {
             return vec![window];
         }
         vec![root.clone()]

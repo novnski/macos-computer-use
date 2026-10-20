@@ -142,51 +142,72 @@ impl LocalEngine {
         let ttl = { self.observation_store().ttl };
         let intervention_read = self.interventions.begin(app.pid);
         let started = Instant::now();
-        let deadline = started + settle_cap;
-        let mut selected = None;
+        // This is the one deadline for the whole paired read, including immediate successors.
+        // A zero settle cap changes polling only; it never restores the native 15 s budget.
+        let deadline = started + Duration::from_millis(1_300);
         let mut post_read_error = None;
+        let mut settled = false;
         let mut reads = 0_u8;
-        loop {
+        let selected = loop {
             self.successor_checkpoint(control, app, intervention, lease)?;
             reads = reads.saturating_add(1);
-            match native::observe(
+            match native::observe_successor(
                 &next_options,
                 Uuid::new_v4().to_string(),
                 ttl,
                 Some(control),
+                deadline,
             ) {
-                Ok(observation) => {
+                Ok((observation, structurally_complete)) => {
                     self.successor_checkpoint(control, app, intervention, lease)?;
+                    if !structurally_complete || observation.truncated_by_time || observation.app_unresponsive.is_some() {
+                        post_read_error = Some(if observation.truncated_by_time || observation.app_unresponsive.is_some() {
+                            "successor_read_timeout".to_string()
+                        } else {
+                            "successor_read_incomplete".to_string()
+                        });
+                        break None;
+                    }
                     let changed = before
                         .is_some_and(|before| successor_settle_changed(before, &observation.elements));
-                    selected = Some(observation);
-                    if changed || settle_cap.is_zero() || Instant::now() >= deadline {
-                        break;
+                    settled = settle_cap.is_zero() || changed;
+                    if settled || Instant::now() >= deadline {
+                        break Some(observation);
                     }
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    // Preserve the last complete unchanged read when there is too little time
+                    // for another useful AX traversal. Waiting still checks interruption.
+                    let read_headroom = Duration::from_millis(250);
+                    let quiet = if reads == 1 {
+                        Duration::from_millis(650)
+                    } else {
+                        Duration::from_millis(75)
+                    };
+                    if remaining <= quiet + read_headroom {
+                        self.successor_quiet_wait(
+                            remaining,
+                            control,
+                            app,
+                            intervention,
+                            lease,
+                        )?;
+                        break Some(observation);
+                    }
+                    self.successor_quiet_wait(
+                        quiet,
+                        control,
+                        app,
+                        intervention,
+                        lease,
+                    )?;
                 }
                 Err(error) => {
                     self.successor_checkpoint(control, app, intervention, lease)?;
                     post_read_error = Some(error.code().to_string());
-                    break;
+                    break None;
                 }
             }
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                break;
-            }
-            let quiet = if reads == 1 {
-                Duration::from_millis(650)
-            } else {
-                Duration::from_millis(75)
-            };
-            self.successor_quiet_wait(
-                quiet.min(remaining),
-                control,
-                app,
-                intervention,
-                lease,
-            )?;
-        }
+        };
         if let Some(mut observation) = selected {
             observation.intervention = self.interventions.finish(intervention_read, true);
             if observation.intervention.requires_requery {
@@ -197,12 +218,22 @@ impl LocalEngine {
             self.successor_checkpoint(control, app, &observation.intervention, lease)?;
             let settle_ms = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
             if let Some(before) = before {
-                let settle_changed = successor_settle_changed(before, &observation.elements);
-                let changed = classify_effect(before, &observation.elements, settle_ms, false);
-                result.effect = Some(ActionEffect {
-                    settled: settle_cap.is_zero() || settle_changed,
-                    ..changed
+                result.effect = Some(if settled {
+                    classify_effect(before, &observation.elements, settle_ms, true)
+                } else {
+                    ActionEffect {
+                        kind: ActionEffectKind::Unchanged,
+                        changed_elements: 0,
+                        settle_ms,
+                        settled: false,
+                    }
                 });
+            }
+            // An unchanged adaptive read at cap is diagnostic only. It grants no new action.
+            if !settled {
+                result.requires_observation = true;
+                self.successor_checkpoint(control, app, &observation.intervention, lease)?;
+                return Ok(result);
             }
             result.requires_observation = false;
             result.observation_id = Some(observation.observation_id.clone());
@@ -222,11 +253,18 @@ impl LocalEngine {
                 return Err(error);
             }
         } else {
-            let _ = self.interventions.finish(intervention_read, false);
+            let final_intervention = self.interventions.finish(intervention_read, false);
+            if final_intervention.requires_requery {
+                return Err(EngineError::SuccessorInterrupted(
+                    "user_intervention_requires_observation".to_string(),
+                ));
+            }
             // The action already returned success. A failed paired read cannot turn it into a
             // replayable error or claim that its effect is known.
+            result.requires_observation = true;
+            result.effect = None;
             result.post_read_error = post_read_error;
-            self.successor_checkpoint(control, app, intervention, lease)?;
+            self.successor_checkpoint(control, app, &final_intervention, lease)?;
         }
         Ok(result)
     }

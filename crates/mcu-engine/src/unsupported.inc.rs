@@ -70,6 +70,16 @@ mod native {
         Err(EngineError::UnsupportedPlatform)
     }
 
+    pub fn observe_successor(
+        _options: &ObserveOptions,
+        _observation_id: String,
+        _ttl: Duration,
+        _control: Option<&super::RequestControl>,
+        _deadline: std::time::Instant,
+    ) -> Result<(Observation, bool), EngineError> {
+        Err(EngineError::UnsupportedPlatform)
+    }
+
     pub fn capture(_options: &CaptureOptions) -> Result<ScreenCapture, EngineError> {
         Err(EngineError::UnsupportedPlatform)
     }

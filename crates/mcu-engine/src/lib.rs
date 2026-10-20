@@ -592,6 +592,7 @@ include!("store_effect.inc.rs");
 include!("service_trait.inc.rs");
 include!("service_state.inc.rs");
 include!("service.inc.rs");
+include!("service_telemetry.inc.rs");
 include!("service_metadata.inc.rs");
 include!("service_observation.inc.rs");
 include!("service_distractions.inc.rs");

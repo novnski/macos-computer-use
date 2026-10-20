@@ -3,9 +3,11 @@
 
     struct NativeAxReadBudget {
         deadline: Instant,
+        strict: bool,
         per_read: Duration,
         timeouts: u8,
         allowance_used: bool,
+        structural_incomplete: bool,
         touched: Vec<AXUIElement>,
     }
 
@@ -13,11 +15,19 @@
         fn new(deadline: Instant) -> Self {
             Self {
                 deadline,
+                strict: false,
                 per_read: AX_READ_TIMEOUT,
                 timeouts: 0,
                 allowance_used: false,
+                structural_incomplete: false,
                 touched: Vec::new(),
             }
+        }
+
+        fn successor(deadline: Instant) -> Self {
+            let mut budget = Self::new(deadline);
+            budget.strict = true;
+            budget
         }
 
         fn exhausted(&self) -> bool {
@@ -32,11 +42,40 @@
             self.timeouts >= AX_READ_STRIKES
         }
 
+        fn structurally_complete(&self) -> bool {
+            !self.structural_incomplete && self.timeouts == 0 && Instant::now() < self.deadline
+        }
+
         fn read<T>(
             &mut self,
             element: &AXUIElement,
-            mut operation: impl FnMut() -> Result<T, accessibility::Error>,
+            operation: impl FnMut() -> Result<T, accessibility::Error>,
         ) -> Option<T> {
+            self.read_result(element, operation)?.ok()
+        }
+
+        fn read_structural<T>(
+            &mut self,
+            element: &AXUIElement,
+            allow_absent: bool,
+            operation: impl FnMut() -> Result<T, accessibility::Error>,
+        ) -> Option<T> {
+            let result = self.read_result(element, operation);
+            if result.as_ref().is_none_or(|result| {
+                result.as_ref().err().is_some_and(|error| {
+                    !allow_absent || !is_absent_ax_attribute(error)
+                })
+            }) {
+                self.structural_incomplete = true;
+            }
+            result?.ok()
+        }
+
+        fn read_result<T>(
+            &mut self,
+            element: &AXUIElement,
+            mut operation: impl FnMut() -> Result<T, accessibility::Error>,
+        ) -> Option<Result<T, accessibility::Error>> {
             if self.exhausted() {
                 return None;
             }
@@ -46,11 +85,17 @@
                 self.touched.push(element.clone());
             }
             let mut limit = self.read_limit(self.per_read);
-            let _ = element.set_messaging_timeout(limit.as_secs_f32());
+            if self.strict && limit.is_zero() {
+                return None;
+            }
+            if element.set_messaging_timeout(limit.as_secs_f32()).is_err() && self.strict {
+                self.structural_incomplete = true;
+                return None;
+            }
             let started = Instant::now();
             let mut result = operation();
             let mut elapsed = started.elapsed();
-            if is_real_ax_timeout(&result, elapsed, limit) && !self.allowance_used {
+            if !self.strict && is_real_ax_timeout(&result, elapsed, limit) && !self.allowance_used {
                 self.allowance_used = true;
                 limit = self.read_limit(AX_SLOW_ALLOWANCE);
                 let _ = element.set_messaging_timeout(limit.as_secs_f32());
@@ -64,16 +109,21 @@
             if is_real_ax_timeout(&result, elapsed, limit) {
                 self.timeouts = self.timeouts.saturating_add(1);
             }
-            result.ok()
+            Some(result)
         }
 
         fn read_limit(&self, requested: Duration) -> Duration {
-            requested.min(
-                self.deadline
-                    .saturating_duration_since(Instant::now())
-                    .max(Duration::from_millis(250)),
-            )
+            let remaining = self.deadline.saturating_duration_since(Instant::now());
+            requested.min(if self.strict {
+                remaining
+            } else {
+                remaining.max(Duration::from_millis(250))
+            })
         }
+    }
+
+    fn is_absent_ax_attribute(error: &accessibility::Error) -> bool {
+        matches!(error, accessibility::Error::Ax(code) if *code == kAXErrorNoValue || *code == kAXErrorAttributeUnsupported)
     }
 
     impl Drop for NativeAxReadBudget {

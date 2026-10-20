@@ -198,7 +198,7 @@ impl EngineService for LocalEngine {
         let operation = engine_operation(&request);
         let mut span = self
             .telemetry
-            .span(SafeLabel::from_static(operation), trace);
+            .span(SafeLabel::from_static(operation), trace.clone());
         let result = if let Err(error) = control.check_before_dispatch() {
             Err(error)
         } else {
@@ -353,6 +353,7 @@ impl EngineService for LocalEngine {
                 | EngineResponse::SelectText(result)
                 | EngineResponse::InsertText(result),
             ) => {
+                record_successor_telemetry(&self.telemetry, &trace, result);
                 span.count(
                     "successorElements",
                     result
