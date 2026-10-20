@@ -11,6 +11,7 @@ import {
 import { resolve } from "node:path";
 
 const root = resolve(import.meta.dir, "..");
+const buildStarted = performance.now();
 const digest = createHash("sha256");
 for (const file of (await readdir(resolve(root, "native")))
   .filter((name) => name.endsWith(".swift"))
@@ -309,6 +310,39 @@ for (const binary of ["mcu-server", "mcu-gateway", "mcu-app"]) {
   );
   await chmod(resolve(root, "dist", binary), 0o755);
 }
+const gitHead = Bun.spawnSync(["git", "rev-parse", "HEAD"], {
+  cwd: root,
+  stdout: "pipe",
+  stderr: "pipe",
+});
+const gitStatus = Bun.spawnSync(
+  ["git", "status", "--porcelain", "--untracked-files=normal"],
+  { cwd: root, stdout: "pipe", stderr: "pipe" },
+);
+if (gitHead.exitCode !== 0 || gitStatus.exitCode !== 0)
+  throw new Error("Failed to record Rust build source provenance.");
+const rustProducts: Record<string, { sha256: string; bytes: number }> = {};
+for (const binary of ["mcu-server", "mcu-app"]) {
+  const bytes = await readFile(resolve(root, "dist", binary));
+  rustProducts[binary] = {
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+    bytes: bytes.length,
+  };
+}
+await Bun.write(
+  resolve(root, "dist/rust-build-manifest.json"),
+  `${JSON.stringify(
+    {
+      version: 1,
+      sourceCommit: gitHead.stdout.toString().trim(),
+      sourceDirty: gitStatus.stdout.toString().trim().length > 0,
+      wallMs: Math.round((performance.now() - buildStarted) * 10) / 10,
+      products: rustProducts,
+    },
+    null,
+    2,
+  )}\n`,
+);
 const extension = await Bun.build({
   entrypoints: [
     resolve(root, "extension/background.ts"),
