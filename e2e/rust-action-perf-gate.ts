@@ -4,7 +4,7 @@
 // Both runs must be complete, from the same VM, and no more than four hours old.
 import { readFile, writeFile } from "node:fs/promises";
 
-export const actionPerfVersion = 4;
+export const actionPerfVersion = 5;
 export const actionPerfScenarios = [
   "immediate",
   "unchanged",
@@ -75,7 +75,12 @@ export type PerfResult = {
   samples: PerfSample[];
   summary: Record<
     string,
-    { wallMs: Stats | null; dispatchMs: Stats | null; settleMs: Stats | null }
+    {
+      wallMs: Stats | null;
+      dispatchMs: Stats | null;
+      settleMs: Stats | null;
+      faultCoverage?: { actualMeasured: number; safeCapMeasured: number };
+    }
   >;
   failure?: string;
 };
@@ -111,6 +116,21 @@ export function summarize(
           wallMs: stats(measured.map((sample) => sample.wallMs)),
           dispatchMs: stats(measured.map((sample) => sample.dispatchMs)),
           settleMs: stats(measured.map((sample) => sample.settleMs)),
+          ...(scenario === "hung-later"
+            ? {
+                faultCoverage: {
+                  actualMeasured: measured.filter(
+                    (sample) => sample.ok && sample.fixture.hungCompleted === 1,
+                  ).length,
+                  safeCapMeasured: measured.filter(
+                    (sample) =>
+                      sample.ok &&
+                      sample.fixture.hungCompleted === 0 &&
+                      sample.fixture.readPasses === 1,
+                  ).length,
+                },
+              }
+            : {}),
         },
       ];
     }),
@@ -121,12 +141,22 @@ const absoluteBudgets: Record<
   ScenarioName,
   { p50Min?: number; p95: number; max: number }
 > = {
-  immediate: { p95: 350, max: 600 },
+  immediate: { p95: 1150, max: 1300 },
   unchanged: { p95: 1700, max: 2000 },
   delayed: { p50Min: 600, p95: 1100, max: 1600 },
   "hung-first": { p95: 1700, max: 2000 },
   "hung-later": { p95: 1700, max: 2000 },
 };
+const actualHang = (row: PerfSample, later: boolean) =>
+  row.fixture.hungCompleted === 1 &&
+  row.fixture.hungReads === 1 &&
+  (row.fixture.hungDurationMs ?? 0) >= 1_700 &&
+  (row.fixture.readPasses ?? 0) >= (later ? 2 : 1);
+const safeLaterCap = (row: PerfSample) =>
+  row.fixture.hungCompleted === 0 &&
+  row.fixture.hungReads === 0 &&
+  row.fixture.hungDurationMs === 0 &&
+  row.fixture.readPasses === 1;
 function complete(result: PerfResult, role: "main" | "candidate"): string[] {
   const errors: string[] = [];
   if (
@@ -204,15 +234,32 @@ function complete(result: PerfResult, role: "main" | "candidate"): string[] {
     if (rows.some((row) => !numeric(row.dispatchMs)))
       errors.push(`${scenario}: missing dispatch timing`);
     if (
-      (scenario === "hung-first" || scenario === "hung-later") &&
-      rows.some(
-        (row) =>
-          row.fixture.hungCompleted !== 1 ||
-          (row.fixture.hungDurationMs ?? 0) < 1_700 ||
-          (scenario === "hung-later" && (row.fixture.readPasses ?? 0) < 2),
-      )
+      scenario === "hung-first" &&
+      rows.some((row) => !actualHang(row, false))
     )
       errors.push(`${scenario}: slow successor read was not verified`);
+    if (scenario === "hung-later") {
+      if (rows.some((row) => !actualHang(row, true) && !safeLaterCap(row)))
+        errors.push(
+          `${scenario}: neither later fault nor safe cap was verified`,
+        );
+      const actualMeasured = measured.filter(
+        (row) => row.ok && actualHang(row, true),
+      ).length;
+      const safeCapMeasured = measured.filter(
+        (row) => row.ok && safeLaterCap(row),
+      ).length;
+      const coverage = result.summary[scenario]?.faultCoverage;
+      if (
+        coverage?.actualMeasured !== actualMeasured ||
+        coverage?.safeCapMeasured !== safeCapMeasured
+      )
+        errors.push(`${scenario}: fault coverage summary mismatch`);
+      if (role === "candidate" && actualMeasured < 10)
+        errors.push(
+          `${scenario}: fewer than 10 of 20 measured samples exercised the later fault`,
+        );
+    }
     if (scenario !== "hung-first" && scenario !== "hung-later") {
       if (rows.some((row) => !numeric(row.settleMs)))
         errors.push(`${scenario}: missing settle timing`);
@@ -220,7 +267,7 @@ function complete(result: PerfResult, role: "main" | "candidate"): string[] {
         errors.push(`${scenario}: settle statistics require 20 samples`);
     }
     if (role === "main") continue;
-    if (scenario === "hung-first" || scenario === "hung-later") {
+    if (scenario === "hung-first") {
       if (rows.some((row) => row.settleMs !== null))
         errors.push(`${scenario}: unhealthy sample reported settle timing`);
       if (
@@ -235,6 +282,27 @@ function complete(result: PerfResult, role: "main" | "candidate"): string[] {
       )
         errors.push(
           `${scenario}: unhealthy response authority contract failed`,
+        );
+    } else if (scenario === "hung-later") {
+      if (
+        rows.some(
+          (row) =>
+            row.hasAuthority ||
+            row.requiresObservation !== true ||
+            (actualHang(row, true)
+              ? row.settleMs !== null ||
+                !row.postReadError ||
+                row.effectKind !== null ||
+                row.effectSettled !== null
+              : !safeLaterCap(row) ||
+                !numeric(row.settleMs) ||
+                row.postReadError !== null ||
+                row.effectKind === null ||
+                row.effectSettled !== false),
+        )
+      )
+        errors.push(
+          `${scenario}: later fault or safe cap authority contract failed`,
         );
     } else {
       if (

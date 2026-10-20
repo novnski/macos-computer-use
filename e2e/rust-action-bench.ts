@@ -23,6 +23,7 @@ import {
   readyActionObservation,
   setFixtureMode,
 } from "./rust-action-bench-readiness.js";
+import { actionPerfReport } from "./rust-action-bench-report.js";
 import { preparePerfRun } from "./rust-action-bench-setup.js";
 import {
   actionPerfScenarios,
@@ -90,55 +91,13 @@ const result: PerfResult = {
   samples: [],
   summary: {},
 };
-function report() {
-  const lines = [
-    `# Rust action performance (${result.outcome})`,
-    "",
-    `Commit: \`${metadata.git.commit}\` (${metadata.role}, ${metadata.git.branch}${metadata.git.dirty ? ", dirty" : ""})`,
-    `VM: ${metadata.vm.id}, macOS ${metadata.vm.os} (${metadata.vm.build}), ${metadata.vm.arch}`,
-    `Created: ${result.createdAt}`,
-    `Build provenance: ${metadata.build.manifestPath} (version ${metadata.build.manifestVersion}, verified ${metadata.build.verified}, host build ${metadata.build.wallMs} ms)`,
-    "",
-    "One warmup and twenty measured actions per scenario. Timings are milliseconds; p50/p95 use nearest rank.",
-    "A passing run proves sample integrity. Compare it with a fresh main run using rust-action-perf-gate.ts for speed budgets.",
-    "",
-    "| Scenario | Valid measured | Wall p50/p95/max | Dispatch p50/p95/max | Settle p50/p95/max |",
-    "| --- | ---: | --- | --- | --- |",
-  ];
-  const format = (value: { p50: number; p95: number; max: number } | null) =>
-    value ? `${value.p50}/${value.p95}/${value.max}` : "unavailable";
-  for (const scenario of result.scenarios) {
-    const rows = result.samples.filter(
-      (row) => row.scenario === scenario && !row.warmup,
-    );
-    const summary = result.summary[scenario];
-    lines.push(
-      `| ${scenario} | ${rows.filter((row) => row.ok).length}/20 | ${format(summary?.wallMs ?? null)} | ${format(summary?.dispatchMs ?? null)} | ${format(summary?.settleMs ?? null)} |`,
-    );
-  }
-  if (result.failure) lines.push("", `Failure: ${result.failure}`);
-  const failed = result.samples.filter((row) => !row.ok);
-  if (failed.length) {
-    lines.push("", "## Failed samples", "");
-    for (const row of failed)
-      lines.push(
-        `- ${row.scenario} #${row.iteration}${row.warmup ? " (warmup)" : ""}: ${row.error ?? "missing result"}`,
-      );
-  }
-  lines.push(
-    "",
-    "Full timings, outcomes, fixture generations and delivery are in result.json.",
-    "",
-  );
-  return lines.join("\n");
-}
 async function persist() {
   result.summary = summarize(result.samples, result.scenarios);
   await writeFile(
     resolve(artifact, "result.json"),
     `${JSON.stringify(result, null, 2)}\n`,
   );
-  await writeFile(resolve(artifact, "report.md"), report());
+  await writeFile(resolve(artifact, "report.md"), actionPerfReport(result));
 }
 await persist();
 
@@ -354,7 +313,11 @@ try {
         "fixture physical delivery",
         2_000,
       );
-      if (scenario === "hung-first" || scenario === "hung-later")
+      if (
+        scenario === "hung-first" ||
+        (scenario === "hung-later" &&
+          (action.effect === undefined || row.postReadError !== null))
+      )
         after = await eventually(
           readState,
           (state) =>
@@ -362,6 +325,16 @@ try {
             state.hungCompleted === 1,
           "fixture slow AX read recovery",
           5_000,
+        );
+      else if (scenario === "hung-later")
+        after = await eventually(
+          readState,
+          (state) =>
+            state.generation === before.generation + 1 &&
+            state.readPasses >= 1 &&
+            (state.hungCompleted === 1 || state.hungReads === 0),
+          "fixture first-read cap or later fault",
+          2_000,
         );
       row.fixture.generationAfter = after.generation;
       row.fixture.visibleGeneration = after.visibleGeneration;
@@ -428,25 +401,45 @@ try {
         }
       } else {
         assert.equal(after.visibleGeneration, before.visibleGeneration);
-        assert.equal(after.hungReads, 1);
-        assert.equal(after.hungCompleted, 1);
-        assert.ok(
-          after.hungDurationMs >= 1_700,
-          "AX stall exceeded strict deadline",
-        );
-        if (scenario === "hung-later")
+        const actualFault = after.hungCompleted === 1;
+        if (scenario === "hung-first" || actualFault) {
+          assert.equal(after.hungReads, 1);
+          assert.equal(after.hungCompleted, 1);
+          assert.ok(after.readPasses >= 1);
+          assert.ok(
+            after.hungDurationMs >= 1_700,
+            "AX stall exceeded strict deadline",
+          );
+        }
+        if (scenario === "hung-later" && actualFault)
           assert.ok(
             after.readPasses >= 2,
             "second successor read was exercised",
           );
+        if (scenario === "hung-later" && !actualFault) {
+          assert.equal(after.readPasses, 1);
+          assert.equal(after.hungReads, 0);
+          assert.equal(after.hungDurationMs, 0);
+        }
         if (role === "candidate") {
           assert.equal(action.requiresObservation, true);
           assert.equal(row.hasAuthority, false);
           assert.equal(action.observationId, undefined);
           assert.equal(action.elements, undefined);
-          assert.equal(action.effect, undefined);
-          assert.ok(row.postReadError, "unhealthy successor error code");
-          assert.equal(row.settleMs, null);
+          if (scenario === "hung-first" || actualFault) {
+            assert.equal(action.effect, undefined);
+            assert.ok(row.postReadError, "unhealthy successor error code");
+            assert.equal(row.settleMs, null);
+          } else {
+            assert.ok(
+              action.effect,
+              "first-read cap returned effect diagnostic",
+            );
+            assert.notEqual(row.effectKind, null);
+            assert.equal(row.effectSettled, false);
+            assert.equal(row.postReadError, null);
+            assert.ok(validTiming(row.settleMs));
+          }
         }
       }
       row.ok = true;
@@ -539,6 +532,14 @@ if (!failure && result.samples.some((row) => !row.ok))
   failure = new Error("one or more samples failed");
 if (!failure && result.samples.length !== result.scenarios.length * 21)
   failure = new Error("missing benchmark samples");
+if (
+  !failure &&
+  role === "candidate" &&
+  (result.summary["hung-later"]?.faultCoverage?.actualMeasured ?? 0) < 10
+)
+  failure = new Error(
+    "fewer than 10 measured hung-later samples exercised the fault",
+  );
 result.outcome = !metadata.build.verified
   ? "blocked"
   : failure
