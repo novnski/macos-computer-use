@@ -1,10 +1,18 @@
 // VM action timing gate. Usage:
 //   bun e2e/rust-action-perf-gate.ts --baseline <fresh-main/result.json> --candidate <fresh-branch/result.json> \
-//     --expected-baseline-commit <sha> --expected-candidate-commit <sha> [--require-dist-change]
+//     --expected-baseline-commit <sha> --expected-candidate-commit <sha> [--require-dist-change] [--contract-transition]
 // Both runs must be complete, from the same VM, and no more than four hours old.
 import { readFile, writeFile } from "node:fs/promises";
+import {
+  numeric,
+  rounded,
+  stats,
+  summarize,
+} from "./rust-action-perf-stats.js";
 
-export const actionPerfVersion = 5;
+export { stats, summarize } from "./rust-action-perf-stats.js";
+
+export const actionPerfVersion = 6;
 export const actionPerfScenarios = [
   "immediate",
   "unchanged",
@@ -79,63 +87,17 @@ export type PerfResult = {
       wallMs: Stats | null;
       dispatchMs: Stats | null;
       settleMs: Stats | null;
-      faultCoverage?: { actualMeasured: number; safeCapMeasured: number };
+      faultCoverage?: {
+        actualMeasured: number;
+        safeCapMeasured: number;
+        earlyAuthorityMeasured: number;
+        otherMeasured: number;
+      };
     }
   >;
   failure?: string;
 };
 export type Stats = { n: number; p50: number; p95: number; max: number };
-const numeric = (value: number | null): value is number =>
-  typeof value === "number" && Number.isFinite(value) && value >= 0;
-const rounded = (n: number) => Math.round(n * 10) / 10;
-export function stats(values: (number | null)[]): Stats | null {
-  const valid = values.filter(numeric).sort((a, b) => a - b);
-  if (valid.length === 0) return null;
-  const first = valid[0];
-  if (first === undefined) return null;
-  return {
-    n: valid.length,
-    p50: rounded(valid[Math.ceil(0.5 * valid.length) - 1] ?? first),
-    p95: rounded(valid[Math.ceil(0.95 * valid.length) - 1] ?? first),
-    max: rounded(valid.at(-1) ?? first),
-  };
-}
-
-export function summarize(
-  samples: PerfSample[],
-  scenarios: readonly ScenarioName[],
-) {
-  return Object.fromEntries(
-    scenarios.map((scenario) => {
-      const measured = samples.filter(
-        (sample) => sample.scenario === scenario && !sample.warmup,
-      );
-      return [
-        scenario,
-        {
-          wallMs: stats(measured.map((sample) => sample.wallMs)),
-          dispatchMs: stats(measured.map((sample) => sample.dispatchMs)),
-          settleMs: stats(measured.map((sample) => sample.settleMs)),
-          ...(scenario === "hung-later"
-            ? {
-                faultCoverage: {
-                  actualMeasured: measured.filter(
-                    (sample) => sample.ok && sample.fixture.hungCompleted === 1,
-                  ).length,
-                  safeCapMeasured: measured.filter(
-                    (sample) =>
-                      sample.ok &&
-                      sample.fixture.hungCompleted === 0 &&
-                      sample.fixture.readPasses === 1,
-                  ).length,
-                },
-              }
-            : {}),
-        },
-      ];
-    }),
-  ) as PerfResult["summary"];
-}
 
 const absoluteBudgets: Record<
   ScenarioName,
@@ -234,11 +196,12 @@ function complete(result: PerfResult, role: "main" | "candidate"): string[] {
     if (rows.some((row) => !numeric(row.dispatchMs)))
       errors.push(`${scenario}: missing dispatch timing`);
     if (
+      role === "candidate" &&
       scenario === "hung-first" &&
       rows.some((row) => !actualHang(row, false))
     )
       errors.push(`${scenario}: slow successor read was not verified`);
-    if (scenario === "hung-later") {
+    if (role === "candidate" && scenario === "hung-later") {
       if (rows.some((row) => !actualHang(row, true) && !safeLaterCap(row)))
         errors.push(
           `${scenario}: neither later fault nor safe cap was verified`,
@@ -252,7 +215,9 @@ function complete(result: PerfResult, role: "main" | "candidate"): string[] {
       const coverage = result.summary[scenario]?.faultCoverage;
       if (
         coverage?.actualMeasured !== actualMeasured ||
-        coverage?.safeCapMeasured !== safeCapMeasured
+        coverage?.safeCapMeasured !== safeCapMeasured ||
+        coverage.earlyAuthorityMeasured !== 0 ||
+        coverage.otherMeasured !== 0
       )
         errors.push(`${scenario}: fault coverage summary mismatch`);
       if (role === "candidate" && actualMeasured < 10)
@@ -260,7 +225,11 @@ function complete(result: PerfResult, role: "main" | "candidate"): string[] {
           `${scenario}: fewer than 10 of 20 measured samples exercised the later fault`,
         );
     }
-    if (scenario !== "hung-first" && scenario !== "hung-later") {
+    if (
+      scenario === "immediate" ||
+      scenario === "delayed" ||
+      (role === "candidate" && scenario === "unchanged")
+    ) {
       if (rows.some((row) => !numeric(row.settleMs)))
         errors.push(`${scenario}: missing settle timing`);
       if (stats(measured.map((row) => row.settleMs))?.n !== 20)
@@ -341,6 +310,7 @@ function compare(
   expectedBaselineCommit: string,
   expectedCandidateCommit: string,
   requireDistChange: boolean,
+  contractTransition: boolean,
 ) {
   const failures: string[] = [];
   const blocked: string[] = [];
@@ -422,17 +392,19 @@ function compare(
         `${scenario}: candidate dispatch timing requires 20 samples`,
       );
     if (!relativeAllowed) continue;
-    if (previous?.wallMs?.n !== 20) {
-      blocked.push(`${scenario}: baseline wall statistics unavailable`);
-      continue;
+    if (!contractTransition) {
+      if (previous?.wallMs?.n !== 20) {
+        blocked.push(`${scenario}: baseline wall statistics unavailable`);
+        continue;
+      }
+      if (
+        current.wallMs.p50 > previous.wallMs.p50 + 30 ||
+        current.wallMs.p95 > previous.wallMs.p95 + 75
+      )
+        failures.push(
+          `${scenario}: settled wall regression (p50 +${rounded(current.wallMs.p50 - previous.wallMs.p50)}, p95 +${rounded(current.wallMs.p95 - previous.wallMs.p95)})`,
+        );
     }
-    if (
-      current.wallMs.p50 > previous.wallMs.p50 + 30 ||
-      current.wallMs.p95 > previous.wallMs.p95 + 75
-    )
-      failures.push(
-        `${scenario}: settled wall regression (p50 +${rounded(current.wallMs.p50 - previous.wallMs.p50)}, p95 +${rounded(current.wallMs.p95 - previous.wallMs.p95)})`,
-      );
     if (current.dispatchMs?.n !== 20) continue;
     if (previous.dispatchMs?.n !== 20) {
       blocked.push(`${scenario}: baseline dispatch timing requires 20 samples`);
@@ -446,6 +418,7 @@ function compare(
         `${scenario}: dispatch regression (p50 +${rounded(current.dispatchMs.p50 - previous.dispatchMs.p50)}, p95 +${rounded(current.dispatchMs.p95 - previous.dispatchMs.p95)})`,
       );
     if (
+      !contractTransition &&
       current.settleMs?.n === 20 &&
       previous.settleMs?.n === 20 &&
       (current.settleMs.p50 > previous.settleMs.p50 + 30 ||
@@ -480,7 +453,7 @@ if (import.meta.main) {
     !/^[0-9a-f]{40,64}$/i.test(expectedCandidateCommit)
   )
     throw new Error(
-      "usage: bun e2e/rust-action-perf-gate.ts --baseline MAIN/result.json --candidate CANDIDATE/result.json --expected-baseline-commit SHA --expected-candidate-commit SHA [--require-dist-change] [--out gate.json]",
+      "usage: bun e2e/rust-action-perf-gate.ts --baseline MAIN/result.json --candidate CANDIDATE/result.json --expected-baseline-commit SHA --expected-candidate-commit SHA [--require-dist-change] [--contract-transition] [--out gate.json]",
     );
   const baseline = JSON.parse(
     await readFile(baselinePath, "utf8"),
@@ -488,12 +461,16 @@ if (import.meta.main) {
   const candidate = JSON.parse(
     await readFile(candidatePath, "utf8"),
   ) as PerfResult;
+  const contractTransition = args.includes("--contract-transition");
+  const requireDistChange =
+    args.includes("--require-dist-change") || contractTransition;
   const verdict = compare(
     candidate,
     baseline,
     expectedBaselineCommit,
     expectedCandidateCommit,
-    args.includes("--require-dist-change"),
+    requireDistChange,
+    contractTransition,
   );
   const output = {
     version: actionPerfVersion,
@@ -505,7 +482,11 @@ if (import.meta.main) {
     candidateCommit: candidate.metadata.git.commit,
     expectedBaselineCommit,
     expectedCandidateCommit,
-    requireDistChange: args.includes("--require-dist-change"),
+    requireDistChange,
+    comparisonMode: contractTransition
+      ? "contract-transition"
+      : "same-contract",
+    skippedRelativeMetrics: contractTransition ? ["wallMs", "settleMs"] : [],
   };
   const out = flag("out");
   if (out && !out.startsWith("--"))

@@ -314,6 +314,19 @@ try {
         2_000,
       );
       if (
+        role === "main" &&
+        (scenario === "hung-first" || scenario === "hung-later")
+      ) {
+        if (after.hungReads > 0 && after.hungCompleted === 0)
+          after = await eventually(
+            readState,
+            (state) =>
+              state.generation === before.generation + 1 &&
+              state.hungCompleted === 1,
+            "legacy fixture AX stall recovery",
+            5_000,
+          );
+      } else if (
         scenario === "hung-first" ||
         (scenario === "hung-later" &&
           (action.effect === undefined || row.postReadError !== null))
@@ -381,12 +394,12 @@ try {
           `Generation: ${after.generation}`,
         );
       } else if (scenario === "unchanged") {
-        assert.equal(after.visibleGeneration, before.visibleGeneration);
-        assert.ok(
-          validTiming(row.settleMs),
-          "settle timing is finite and nonnegative",
-        );
         if (role === "candidate") {
+          assert.equal(after.visibleGeneration, before.visibleGeneration);
+          assert.ok(
+            validTiming(row.settleMs),
+            "settle timing is finite and nonnegative",
+          );
           assert.equal(action.requiresObservation, true);
           assert.equal(row.hasAuthority, false);
           assert.equal(action.observationId, undefined);
@@ -400,28 +413,28 @@ try {
           assert.equal(row.effectSettled, false);
         }
       } else {
-        assert.equal(after.visibleGeneration, before.visibleGeneration);
-        const actualFault = after.hungCompleted === 1;
-        if (scenario === "hung-first" || actualFault) {
-          assert.equal(after.hungReads, 1);
-          assert.equal(after.hungCompleted, 1);
-          assert.ok(after.readPasses >= 1);
-          assert.ok(
-            after.hungDurationMs >= 1_700,
-            "AX stall exceeded strict deadline",
-          );
-        }
-        if (scenario === "hung-later" && actualFault)
-          assert.ok(
-            after.readPasses >= 2,
-            "second successor read was exercised",
-          );
-        if (scenario === "hung-later" && !actualFault) {
-          assert.equal(after.readPasses, 1);
-          assert.equal(after.hungReads, 0);
-          assert.equal(after.hungDurationMs, 0);
-        }
         if (role === "candidate") {
+          assert.equal(after.visibleGeneration, before.visibleGeneration);
+          const actualFault = after.hungCompleted === 1;
+          if (scenario === "hung-first" || actualFault) {
+            assert.equal(after.hungReads, 1);
+            assert.equal(after.hungCompleted, 1);
+            assert.ok(after.readPasses >= 1);
+            assert.ok(
+              after.hungDurationMs >= 1_700,
+              "AX stall exceeded strict deadline",
+            );
+          }
+          if (scenario === "hung-later" && actualFault)
+            assert.ok(
+              after.readPasses >= 2,
+              "second successor read was exercised",
+            );
+          if (scenario === "hung-later" && !actualFault) {
+            assert.equal(after.readPasses, 1);
+            assert.equal(after.hungReads, 0);
+            assert.equal(after.hungDurationMs, 0);
+          }
           assert.equal(action.requiresObservation, true);
           assert.equal(row.hasAuthority, false);
           assert.equal(action.observationId, undefined);

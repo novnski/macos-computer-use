@@ -31,7 +31,7 @@ export function actionPerfReport(result: PerfResult): string {
   const later = result.summary["hung-later"]?.faultCoverage;
   lines.push(
     "",
-    `Hung-later fault coverage: ${later?.actualMeasured ?? 0}/20 actual stalls; ${later?.safeCapMeasured ?? 0}/20 safe caps (at least 10 actual stalls required).`,
+    `Hung-later read coverage: ${later?.actualMeasured ?? 0}/20 actual stalls; ${later?.safeCapMeasured ?? 0}/20 safe caps; ${later?.earlyAuthorityMeasured ?? 0}/20 early authority; ${later?.otherMeasured ?? 0}/20 other. ${metadata.role === "candidate" ? "At least 10 actual stalls required." : "Legacy baseline is observational."}`,
   );
   if (result.failure) lines.push("", `Failure: ${result.failure}`);
   const failed = result.samples.filter((row) => !row.ok);
