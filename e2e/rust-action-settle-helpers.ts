@@ -1,0 +1,153 @@
+// Shared shapes and condition polling for the RM-039B native-fixture suite.
+import { execFileSync } from "node:child_process";
+import { mkdir, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { signForTests } from "./sign.js";
+
+export type KeyEvent = { kind: string; keyCode: number };
+export type PointerEvent = { kind: string; type?: string; sourcePid?: number };
+export type KeyState = {
+  pid: number;
+  active: boolean;
+  focus: string;
+  events: KeyEvent[];
+  pendingGeneration: number;
+  settledGeneration: number;
+};
+export type PointerState = {
+  pid: number;
+  active: boolean;
+  events: PointerEvent[];
+  pendingGeneration: number;
+  settledGeneration: number;
+};
+export type Element = {
+  id: string;
+  identifier?: string;
+  text?: string;
+  title?: string;
+  value?: string;
+  description?: string;
+};
+export type Observation = {
+  observationId: string;
+  intervention: {
+    available: boolean;
+    generation: string;
+    lastSource: string;
+    requiresRequery: boolean;
+  };
+  elements: Element[];
+};
+export type ActionResult = {
+  dispatched: boolean;
+  requiresObservation: boolean;
+  observationId?: string;
+  elements?: Element[];
+  effect?: { kind: string; settled?: boolean; settleMs?: number };
+};
+export type ToolResponse = {
+  isError?: boolean;
+  content: { type: string; text?: string }[];
+};
+export type TraceEvent = {
+  event: string;
+  traceId?: string;
+  spanId?: string;
+  fields?: {
+    operation?: string;
+    outcome?: string;
+    errorCode?: string;
+    durationMs?: number;
+  };
+};
+
+export const processEnv = () =>
+  Object.fromEntries(
+    Object.entries(process.env).filter(
+      (entry): entry is [string, string] => entry[1] !== undefined,
+    ),
+  );
+export const resultText = (result: ToolResponse) =>
+  result.content.find((item) => item.type === "text")?.text ?? "";
+export const statusText = (
+  elements: Element[] | undefined,
+  identifier: string,
+) => {
+  const element = elements?.find((item) => item.identifier === identifier);
+  return (
+    element?.text ?? element?.value ?? element?.title ?? element?.description
+  );
+};
+export async function eventually<T>(
+  read: () => Promise<T>,
+  test: (value: T) => boolean,
+  label: string,
+  timeoutMs = 8_000,
+): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  let value = await read();
+  while (Date.now() < deadline) {
+    if (test(value)) return value;
+    await Bun.sleep(20);
+    value = await read();
+  }
+  throw new Error(`${label}: ${JSON.stringify(value)}`);
+}
+export const keyDelivery = (events: KeyEvent[]) =>
+  events.filter((event) => event.keyCode === 53).map((event) => event.kind);
+
+export async function prepareSettlementBinaries(paths: {
+  root: string;
+  keyDirectory: string;
+  keyBundle: string;
+  pointerDirectory: string;
+  pointerBundle: string;
+  injector: string;
+}): Promise<void> {
+  for (const [directory, source, executable, bundleId, name] of [
+    [
+      paths.keyDirectory,
+      "e2e/RustKeyFixture.swift",
+      "key-fixture",
+      paths.keyBundle,
+      "Rust Key Settle Fixture",
+    ],
+    [
+      paths.pointerDirectory,
+      "e2e/RustPointerFixture.swift",
+      "pointer-fixture",
+      paths.pointerBundle,
+      "Rust Pointer Settle Fixture",
+    ],
+  ]) {
+    await mkdir(resolve(directory, "Contents/MacOS"), { recursive: true });
+    execFileSync(
+      "xcrun",
+      [
+        "swiftc",
+        "-swift-version",
+        "5",
+        "-framework",
+        "AppKit",
+        source,
+        "-o",
+        resolve(directory, `Contents/MacOS/${executable}`),
+      ],
+      { cwd: paths.root, stdio: "inherit" },
+    );
+    await writeFile(
+      resolve(directory, "Contents/Info.plist"),
+      `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${bundleId}</string><key>CFBundleName</key><string>${name}</string><key>CFBundleExecutable</key><string>${executable}</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
+    );
+    signForTests(directory);
+  }
+  execFileSync(
+    "xcrun",
+    ["swiftc", "e2e/ExternalInput.swift", "-o", paths.injector],
+    {
+      cwd: paths.root,
+      stdio: "inherit",
+    },
+  );
+}

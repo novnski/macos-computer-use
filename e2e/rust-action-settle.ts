@@ -18,8 +18,21 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import {
+  type ActionResult,
+  eventually,
+  type KeyState,
+  keyDelivery,
+  type Observation,
+  type PointerState,
+  prepareSettlementBinaries,
+  processEnv,
+  resultText,
+  statusText,
+  type ToolResponse,
+  type TraceEvent,
+} from "./rust-action-settle-helpers.js";
 import { rustObservation } from "./rust-observation-result.js";
-import { signForTests } from "./sign.js";
 
 const root = resolve(import.meta.dir, "..");
 const artifact = resolve(root, `artifacts/rust-action-settle-${Date.now()}`);
@@ -27,6 +40,7 @@ const privateDirectory = resolve(artifact, "private");
 const socketPath = resolve(privateDirectory, "engine.sock");
 const readyPath = resolve(privateDirectory, "ready");
 const stopPath = resolve(privateDirectory, "stop");
+const appTracePath = resolve(privateDirectory, "app-trace.jsonl");
 const keyStatePath = resolve(privateDirectory, "key-state.json");
 const pointerStatePath = resolve(privateDirectory, "pointer-state.json");
 const keyBundle = "dev.novnski.macos-computer-use.fixture.action-settle-key";
@@ -36,126 +50,20 @@ const keyDirectory = resolve(artifact, "Rust Key Settle Fixture.app");
 const pointerDirectory = resolve(artifact, "Rust Pointer Settle Fixture.app");
 const injector = resolve(artifact, "external-input");
 
-type KeyEvent = { kind: string; keyCode: number };
-type PointerEvent = { kind: string; type?: string; sourcePid?: number };
-type KeyState = {
-  pid: number;
-  active: boolean;
-  focus: string;
-  events: KeyEvent[];
-  pendingGeneration: number;
-  settledGeneration: number;
-};
-type PointerState = {
-  pid: number;
-  active: boolean;
-  events: PointerEvent[];
-  pendingGeneration: number;
-  settledGeneration: number;
-};
-type Element = {
-  id: string;
-  identifier?: string;
-  text?: string;
-  title?: string;
-  value?: string;
-  description?: string;
-};
-type Observation = {
-  observationId: string;
-  intervention: { available: boolean; requiresRequery: boolean };
-  elements: Element[];
-};
-type ActionResult = {
-  dispatched: boolean;
-  requiresObservation: boolean;
-  observationId?: string;
-  elements?: Element[];
-  effect?: { kind: string; settled?: boolean; settleMs?: number };
-};
-type ToolResponse = {
-  isError?: boolean;
-  content: { type: string; text?: string }[];
-};
-
-const processEnv = () =>
-  Object.fromEntries(
-    Object.entries(process.env).filter(
-      (entry): entry is [string, string] => entry[1] !== undefined,
-    ),
-  );
 const readKey = async (): Promise<KeyState> =>
   JSON.parse(await readFile(keyStatePath, "utf8"));
 const readPointer = async (): Promise<PointerState> =>
   JSON.parse(await readFile(pointerStatePath, "utf8"));
-const resultText = (result: ToolResponse) =>
-  result.content.find((item) => item.type === "text")?.text ?? "";
-const statusText = (elements: Element[] | undefined, identifier: string) => {
-  const element = elements?.find((item) => item.identifier === identifier);
-  return (
-    element?.text ?? element?.value ?? element?.title ?? element?.description
-  );
-};
-async function eventually<T>(
-  read: () => Promise<T>,
-  test: (value: T) => boolean,
-  label: string,
-  timeoutMs = 8_000,
-): Promise<T> {
-  const deadline = Date.now() + timeoutMs;
-  let value = await read();
-  while (Date.now() < deadline) {
-    if (test(value)) return value;
-    await Bun.sleep(20);
-    value = await read();
-  }
-  throw new Error(`${label}: ${JSON.stringify(value)}`);
-}
-const keyDelivery = (events: KeyEvent[]) =>
-  events.filter((event) => event.keyCode === 53).map((event) => event.kind);
 
 await mkdir(privateDirectory, { recursive: true, mode: 0o700 });
 await chmod(privateDirectory, 0o700);
-for (const [directory, source, executable, bundleId, name] of [
-  [
-    keyDirectory,
-    "e2e/RustKeyFixture.swift",
-    "key-fixture",
-    keyBundle,
-    "Rust Key Settle Fixture",
-  ],
-  [
-    pointerDirectory,
-    "e2e/RustPointerFixture.swift",
-    "pointer-fixture",
-    pointerBundle,
-    "Rust Pointer Settle Fixture",
-  ],
-]) {
-  await mkdir(resolve(directory, "Contents/MacOS"), { recursive: true });
-  execFileSync(
-    "xcrun",
-    [
-      "swiftc",
-      "-swift-version",
-      "5",
-      "-framework",
-      "AppKit",
-      source,
-      "-o",
-      resolve(directory, `Contents/MacOS/${executable}`),
-    ],
-    { cwd: root, stdio: "inherit" },
-  );
-  await writeFile(
-    resolve(directory, "Contents/Info.plist"),
-    `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${bundleId}</string><key>CFBundleName</key><string>${name}</string><key>CFBundleExecutable</key><string>${executable}</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
-  );
-  signForTests(directory);
-}
-execFileSync("xcrun", ["swiftc", "e2e/ExternalInput.swift", "-o", injector], {
-  cwd: root,
-  stdio: "inherit",
+await prepareSettlementBinaries({
+  root,
+  keyDirectory,
+  keyBundle,
+  pointerDirectory,
+  pointerBundle,
+  injector,
 });
 
 const userFront = frontmostApp();
@@ -196,6 +104,7 @@ try {
       MACOS_COMPUTER_USE_ENGINE_SOCKET: socketPath,
       MACOS_COMPUTER_USE_READY_FILE: readyPath,
       MACOS_COMPUTER_USE_STOP_FILE: stopPath,
+      MACOS_COMPUTER_USE_TRACE_FILE: appTracePath,
       MACOS_COMPUTER_USE_LOG_STDERR: "0",
     },
     stdio: ["pipe", "pipe", "pipe"],
@@ -403,9 +312,23 @@ try {
   assert.equal(interventionResponse.isError, true, interventionText);
   assert.match(
     interventionText,
-    /user_interaction_active|physical_input_interrupted/,
+    /^rust_press_key_failed: successor_interrupted:/,
   );
+  assert.match(interventionText, /user_interaction_active/);
   assert.match(interventionText, /do not replay/);
+  const externalObserved = await eventually(
+    () => observe(keyBundle),
+    (observation) =>
+      observation.intervention.lastSource === "external_process" &&
+      observation.intervention.generation !==
+        interventionObservation.intervention.generation,
+    "external-process generation after successor interruption",
+  );
+  assert.equal(externalObserved.intervention.lastSource, "external_process");
+  assert.notEqual(
+    externalObserved.intervention.generation,
+    interventionObservation.intervention.generation,
+  );
   await eventually(
     readKey,
     (state) => state.settledGeneration === 3,
@@ -442,6 +365,12 @@ try {
     scenario: "key_intervention_during_settlement",
     interventionText,
     interventionReplay,
+    interventionGeneration: {
+      before: interventionObservation.intervention.generation,
+      after: externalObserved.intervention.generation,
+      lastSource: externalObserved.intervention.lastSource,
+      requiresRequery: externalObserved.intervention.requiresRequery,
+    },
     pending: [
       interventionPending.pendingGeneration,
       interventionPending.settledGeneration,
@@ -501,11 +430,26 @@ try {
   );
   assert.equal(pointerReplay.isError, true, resultText(pointerReplay));
   assert.match(resultText(pointerReplay), /stale_observation/);
+  const pointerAfterReplay = await readPointer();
+  assert.equal(pointerAfterReplay.pendingGeneration, 1);
+  assert.equal(pointerAfterReplay.settledGeneration, 1);
+  const pointerAfterReplayDelivery = pointerAfterReplay.events.filter(
+    (event) => event.kind === "window_event" && event.sourcePid === host?.pid,
+  );
+  assert.deepEqual(
+    pointerAfterReplayDelivery.map((event) => event.type),
+    ["left_down", "left_up"],
+    "stale pointer token sent no second physical event",
+  );
   scenarios.push({
     scenario: "pointer_click_delayed_success",
     effect: pointerResult.effect,
     pointerReplay: resultText(pointerReplay),
-    delivery: ownPointerEvents.map((event) => event.type),
+    delivery: pointerAfterReplayDelivery.map((event) => event.type),
+    generationsAfterReplay: [
+      pointerAfterReplay.pendingGeneration,
+      pointerAfterReplay.settledGeneration,
+    ],
   });
 
   assert.equal((await readKey()).active, false);
@@ -542,6 +486,69 @@ if (failure === undefined && existsSync(socketPath)) {
   failure = new Error("engine host left its socket behind");
 }
 
+let appTraceEvents = 0;
+let cancellationTrace:
+  | {
+      requestOrdinal: number;
+      traceId: string;
+      spanId: string;
+      outcome: string | undefined;
+      errorCode: string | undefined;
+      durationMs: number | undefined;
+    }
+  | undefined;
+try {
+  // Engine telemetry flushes when the host exits. The suite makes exactly eight key requests:
+  // success, stale replay, *cancelled successor*, stale replay, recovery, intervention, stale
+  // replay, recovery. Pair the third start/end by IDs to prove its app-side terminal outcome.
+  const traceText = await readFile(appTracePath, "utf8").catch(() => "");
+  const trace = traceText
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as TraceEvent);
+  appTraceEvents = trace.length;
+  if (failure === undefined) {
+    const keyStarts = trace.filter(
+      (event) =>
+        event.event === "span_start" &&
+        event.fields?.operation === "engine.press_key",
+    );
+    assert.equal(keyStarts.length, 8, "one engine span per key request");
+    const cancelledStart = keyStarts[2];
+    assert.ok(cancelledStart?.traceId && cancelledStart.spanId);
+    const cancelledEnds = trace.filter(
+      (event) =>
+        event.event === "span_end" &&
+        event.fields?.operation === "engine.press_key" &&
+        event.traceId === cancelledStart.traceId &&
+        event.spanId === cancelledStart.spanId,
+    );
+    assert.equal(
+      cancelledEnds.length,
+      1,
+      "cancelled request has one engine terminal event",
+    );
+    const cancelledEnd = cancelledEnds[0];
+    cancellationTrace = {
+      requestOrdinal: 3,
+      traceId: cancelledStart.traceId,
+      spanId: cancelledStart.spanId,
+      outcome: cancelledEnd?.fields?.outcome,
+      errorCode: cancelledEnd?.fields?.errorCode,
+      durationMs: cancelledEnd?.fields?.durationMs,
+    };
+    assert.equal(cancellationTrace.outcome, "unknown");
+    assert.equal(
+      cancellationTrace.errorCode,
+      "dispatched_action_outcome_unknown",
+      "the app classified cancellation after delivery without reporting success",
+    );
+  }
+} catch (error) {
+  if (failure === undefined) failure = error;
+}
+
 await writeFile(
   resolve(artifact, "result.json"),
   `${JSON.stringify(
@@ -549,6 +556,9 @@ await writeFile(
       outcome: failure === undefined ? "passed" : "failed",
       failure: failure === undefined ? undefined : String(failure),
       scenarios,
+      cancellationTrace,
+      appTraceEvents,
+      appTraceFile: "private/app-trace.jsonl",
       keyState: existsSync(keyStatePath) ? await readKey() : undefined,
       pointerState: existsSync(pointerStatePath)
         ? await readPointer()
