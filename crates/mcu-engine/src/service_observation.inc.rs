@@ -134,12 +134,18 @@ impl LocalEngine {
             intervention,
             lease,
         } = read;
-        let next_options = ObserveOptions::bounded(
+        let mut next_options = ObserveOptions::bounded(
             AppTarget::Pid { pid: app.pid },
             limit,
             max_depth,
-        )
-        .passive_only();
+        );
+        if before.is_some() {
+            // An observation-backed action already requested renderer accessibility. Keep its
+            // bounded successor read passive if it outlives the caller.
+            next_options = next_options.passive_only();
+        }
+        // Observation-free app-menu shortcuts may be the first Chrome interaction; retain the
+        // established one-time, idempotent renderer accessibility publication for that path.
         let ttl = { self.observation_store().ttl };
         let intervention_read = self.interventions.begin(app.pid);
         let started = Instant::now();
