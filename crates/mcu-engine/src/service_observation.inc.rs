@@ -223,6 +223,7 @@ impl LocalEngine {
         };
         if let Some(mut observation) = selected {
             observation.intervention = self.interventions.finish(intervention_read, true);
+            self.successor_checkpoint(control, app, intervention, lease)?;
             if observation.intervention.requires_requery {
                 return Err(EngineError::SuccessorInterrupted(
                     "user_intervention_requires_observation".to_string(),
@@ -267,7 +268,10 @@ impl LocalEngine {
                 return Err(error);
             }
         } else {
-            let final_intervention = self.interventions.finish(intervention_read, false);
+            // A failed AX read with no external input still has a valid monitor generation.
+            // Acknowledging that generation does not authorize the incomplete observation.
+            let final_intervention = self.interventions.finish(intervention_read, true);
+            self.successor_checkpoint(control, app, intervention, lease)?;
             if final_intervention.requires_requery {
                 return Err(EngineError::SuccessorInterrupted(
                     "user_intervention_requires_observation".to_string(),
@@ -278,6 +282,7 @@ impl LocalEngine {
             result.requires_observation = true;
             result.effect = None;
             result.post_read_error = post_read_error;
+            result.intervention = Some(final_intervention.clone());
             self.successor_checkpoint(control, app, &final_intervention, lease)?;
         }
         Ok(result)
