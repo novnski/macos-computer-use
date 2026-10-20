@@ -26,6 +26,7 @@ import {
   type KeyState,
   keyDelivery,
   type Observation,
+  observeWhenAvailable,
   type PointerState,
   prepareSettlementBinaries,
   processEnv,
@@ -140,7 +141,7 @@ try {
       },
       { timeout: 30_000 },
     );
-    assert.equal(response.isError, false, resultText(response));
+    if (response.isError) throw new Error(resultText(response));
     return rustObservation<Observation>(response);
   };
   const key = (observationId: string, signal?: AbortSignal, name = "escape") =>
@@ -196,7 +197,11 @@ try {
   };
 
   // The first physical successor must contain the 600 ms native AX change.
-  const initial = await observe(keyBundle);
+  const initial = await observeWhenAvailable(
+    () => observe(keyBundle),
+    () => true,
+    "key fixture bundle discovery",
+  );
   assert.equal(
     statusText(initial.elements, "rust.key.settlement"),
     "Settled: 0",
@@ -401,7 +406,7 @@ try {
     (front) => front.pid === userFront.pid,
     "stable user foreground before pointer click",
   );
-  const pointerObservation = await eventually(
+  const pointerObservation = await observeWhenAvailable(
     () => observe(pointerBundle),
     (observation) =>
       observation.intervention.available &&

@@ -108,6 +108,31 @@ export async function eventually<T>(
   }
   throw new Error(`${label}: ${JSON.stringify(value)}`);
 }
+
+/** Retry only the Launch Services discovery race for a newly launched fixture. */
+export async function observeWhenAvailable(
+  observe: () => Promise<Observation>,
+  ready: (observation: Observation) => boolean,
+  label: string,
+  timeoutMs = 8_000,
+): Promise<Observation> {
+  const deadline = Date.now() + timeoutMs;
+  let last = "not observed";
+  while (Date.now() < deadline) {
+    try {
+      const observation = await observe();
+      if (ready(observation)) return observation;
+      last = JSON.stringify(observation.intervention);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!/^rust_observe_failed: application_not_found:/.test(message))
+        throw error;
+      last = message;
+    }
+    await Bun.sleep(20);
+  }
+  throw new Error(`${label}: ${last}`);
+}
 export const keyDelivery = (events: KeyEvent[]) =>
   events.filter((event) => event.keyCode === 53).map((event) => event.kind);
 
