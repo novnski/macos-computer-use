@@ -29,6 +29,7 @@ import {
   RustCdp as Cdp,
   readHardwarePointer as hardwarePointer,
 } from "./rust-cdp.js";
+import { rustChromiumPointerPage } from "./rust-chromium-page.js";
 
 const root = resolve(import.meta.dir, "..");
 const artifact = resolve(root, `artifacts/rust-chromium-pointer-${Date.now()}`);
@@ -48,19 +49,8 @@ await writeFile(
   `${JSON.stringify({ mode: "never", idleSeconds: 30 })}\n`,
   { mode: 0o600 },
 );
-const page = `<!doctype html><meta charset="utf-8"><title>Rust Chromium Pointer</title>
-<style>body{font:18px system-ui;margin:24px}#scroller{width:360px;height:180px;overflow:auto;border:2px solid #666}#content{width:1400px;height:3200px;background:linear-gradient(#def,#fed)}#drag{width:360px;height:180px;border:2px dashed #639;margin-top:16px;user-select:none}</style>
-<h2>Rust Chromium pointer fixture</h2><div id="scroller" role="region" tabindex="0" aria-label="Rust probe scroller"><div id="content">scroll content</div></div><div id="drag" role="button" tabindex="0" aria-label="Rust drag target">drag target</div>
-<script>
-const log=[]; const scroller=document.getElementById('scroller'); const drag=document.getElementById('drag');
-const rec=e=>{log.push({type:e.type,deltaX:e.deltaX||0,deltaY:e.deltaY||0,x:e.clientX,y:e.clientY,button:e.button,buttons:e.buttons,focus:document.hasFocus(),trusted:e.isTrusted});if(log.length>300)log.shift()};
-for(const type of ['wheel','pointerdown','pointermove','pointerup','mousedown','mousemove','mouseup'])addEventListener(type,rec,true);
-window.__state=()=>({x:scroller.scrollLeft,y:scroller.scrollTop,log:log.slice(),focus:document.hasFocus(),vis:document.visibilityState,dragRect:drag.getBoundingClientRect().toJSON()});
-window.__place=(x,y)=>{log.length=0;scroller.scrollLeft=x;scroller.scrollTop=y;return true};
-window.__clear=()=>{log.length=0;return true};
-</script>`;
 const pagePath = resolve(artifact, "fixture.html");
-await writeFile(pagePath, page);
+await writeFile(pagePath, rustChromiumPointerPage);
 const pageUrl = pathToFileURL(pagePath).href;
 
 type Point = { x: number; y: number };
@@ -73,6 +63,11 @@ type Observation = {
     description?: string;
     frame?: { x: number; y: number; width: number; height: number };
   }[];
+  webAccessibility?: {
+    manualAccessibility: string;
+    enhancedUserInterface?: string;
+    requestedOnce: boolean;
+  };
 };
 type ScrollResult = {
   pointerRoute?: {
@@ -184,7 +179,6 @@ try {
       "--no-default-browser-check",
       "--use-mock-keychain",
       "--password-store=basic",
-      "--force-renderer-accessibility",
       "--remote-debugging-port=0",
       "--no-startup-window",
     ],
@@ -289,7 +283,7 @@ try {
   );
   await client.connect(transport);
 
-  const observe = async (): Promise<Observation> => {
+  const observeRaw = async (): Promise<Observation> => {
     const response = await client.callTool(
       {
         name: "mcu_rust_observe",
@@ -300,6 +294,29 @@ try {
     const text = resultText(response);
     assert.equal(response.isError, false, text);
     return JSON.parse(text) as Observation;
+  };
+  const observe = async () => {
+    const observation = await eventually(
+      async () => {
+        await Bun.sleep(250);
+        return observeRaw();
+      },
+      (observation) =>
+        observation.elements.some((element) =>
+          [element.title, element.description].includes("Rust probe scroller"),
+        ) &&
+        observation.elements.some((element) =>
+          [element.title, element.description].includes("Rust drag target"),
+        ),
+      "Chrome renderer Accessibility tree",
+    );
+    assert.equal(observation.webAccessibility?.requestedOnce, true);
+    assert.ok(
+      observation.webAccessibility?.manualAccessibility === "accepted" ||
+        observation.webAccessibility?.enhancedUserInterface !== undefined,
+      JSON.stringify(observation.webAccessibility),
+    );
+    return observation;
   };
   const scroller = (observation: Observation) => {
     const matches = observation.elements.filter((element) =>
@@ -363,7 +380,14 @@ try {
       ) <= 1,
     );
     assertUserFocusKept(userFront, `background Chrome scroll ${direction}`);
-    records.push({ direction, result, state, settled, pointerAfter });
+    records.push({
+      direction,
+      result,
+      state,
+      settled,
+      pointerAfter,
+      webAccessibility: observation.webAccessibility,
+    });
   }
 
   const dragTarget = (observation: Observation) => {

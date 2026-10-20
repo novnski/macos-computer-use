@@ -472,6 +472,17 @@ pub struct Observation {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub app_unresponsive: Option<AppUnresponsiveStatus>,
     pub truncated_by_time: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub web_accessibility: Option<WebAccessibilityStatus>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebAccessibilityStatus {
+    pub manual_accessibility: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enhanced_user_interface: Option<String>,
+    pub requested_once: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -646,6 +657,7 @@ mod native {
     include!("native_capture.inc.rs");
     include!("native_policy.inc.rs");
     include!("native_read_budget.inc.rs");
+    include!("native_chromium_accessibility.inc.rs");
     include!("native_observation.inc.rs");
 }
 

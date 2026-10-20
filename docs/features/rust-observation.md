@@ -1,7 +1,7 @@
 # Rust observation parity
 
-Status: RM-024A identity/graph/settable and RM-024B1 adaptive read-budget checkpoints complete on
-2026-10-20. Renderer accessibility is RM-024B2; blocker and compact production formatting are RM-024C.
+Status: RM-024A identity/graph/settable and RM-024B adaptive read-budget/renderer checkpoints complete
+on 2026-10-20. Blocker and compact production formatting are RM-024C.
 
 ## Stable native identity
 
@@ -71,3 +71,30 @@ Evidence:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T08-56-42-621Z/summary.json`;
 - exact isolated retries: pass:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T09-04-32-705Z/summary.json`.
+
+## Chromium renderer accessibility
+
+For detected Chromium-family bundles only, the Rust engine requests renderer accessibility once per
+process through the same adaptive budget. It tries `AXManualAccessibility=true` first. When rejected,
+it requests `AXEnhancedUserInterface=true`; Chrome may report not-implemented even though that request
+publishes its `AXWebArea` roughly two seconds later. A process status cache prevents repeated observe
+calls from resetting publication and reports `{manualAccessibility, enhancedUserInterface,
+requestedOnce}`. Other app families receive neither attribute.
+
+The focused Chrome-for-Testing fixture removed `--force-renderer-accessibility`. Its red run repeatedly
+returned only Chrome UI for 15 seconds. With the Rust request, ordinary repeated observations discover
+the labeled DOM scroller/drag target, then all trusted native wheel/foreground-drag cases pass. The
+status recorded `manualAccessibility: refused`, `enhancedUserInterface: requested`,
+`requestedOnce: true`.
+
+Evidence:
+
+- flag-free red:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T09-10-23-077Z/summary.json`;
+- final focused renderer plus hardened foreground drag:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T09-32-15-953Z/summary.json`;
+- exact 31-suite matrix: renderer and 29 other suites passed; one background-drag geometric receipt
+  assertion coalesced a corner under load:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T09-35-29-258Z/summary.json`;
+- exact isolated drag retry: pass:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T09-43-31-949Z/summary.json`.

@@ -1,4 +1,4 @@
-    use std::collections::HashSet;
+    use std::collections::{HashMap, HashSet};
     use std::ffi::c_void;
     use std::path::Path;
     use std::sync::{Mutex, OnceLock};
@@ -66,7 +66,7 @@
         ScreenCapture, ScrollAxisResult, ScrollDeliveryRoute, ScrollDirection,
         ScrollEffectDirection, ScrollFallbackReason, ScrollOptions, ScrollResult,
         SelectTextOptions, StoredObservation, TextRange, TextSelection, VALIDATION_BUDGET,
-        WheelInversionResult, WheelInversionSource,
+        WebAccessibilityStatus, WheelInversionResult, WheelInversionSource,
     };
 
     const PROTECTED_BUNDLES: &[(&str, &str)] = &[
@@ -345,6 +345,7 @@
         let mut cancelled = None;
         let deadline = Instant::now() + OBSERVATION_BUDGET;
         let mut budget = NativeAxReadBudget::new(deadline);
+        let web_accessibility = enable_chromium_accessibility(&app, &root, &mut budget);
         let roots = observation_roots_budgeted(&root, &mut budget);
         let mut seen = HashSet::new();
         {
@@ -392,6 +393,7 @@
                 stopped,
             }),
             truncated_by_time,
+            web_accessibility,
         })
     }
 

@@ -120,7 +120,7 @@
         post_pointer_event(&down, prepared.app.pid, prepared.plan.selected);
         dispatched_pointer_checkpoint(prepared.app.pid, &mut checkpoint)?;
         if foreground {
-            hold_pointer(prepared.app.pid, 30, &mut checkpoint)?;
+            hold_pointer(prepared.app.pid, 75, &mut checkpoint)?;
         }
         for (point, dragged, up) in dragged {
             if let Some(cursor) = cursor.as_mut() {
