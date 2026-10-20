@@ -3,6 +3,7 @@
 import AppKit
 
 let statePath = CommandLine.arguments.dropFirst().first ?? ""
+let settlementFixture = CommandLine.arguments.contains("--settlement-fixture")
 var events: [[String: Any]] = []
 var clearGeneration = 0
 
@@ -50,10 +51,14 @@ final class RecordingWindow: NSWindow {
 }
 
 final class PointerTarget: NSView {
+    var onLeftUp: (() -> Void)?
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseMoved(with event: NSEvent) { record("view_moved") }
     override func mouseDown(with event: NSEvent) { record("view_left_down") }
-    override func mouseUp(with event: NSEvent) { record("view_left_up") }
+    override func mouseUp(with event: NSEvent) {
+        record("view_left_up")
+        onLeftUp?()
+    }
     override func rightMouseDown(with event: NSEvent) { record("view_right_down") }
     override func rightMouseUp(with event: NSEvent) { record("view_right_up") }
     override func otherMouseDown(with event: NSEvent) { record("view_middle_down") }
@@ -70,6 +75,9 @@ final class PointerTarget: NSView {
 
 final class Fixture: NSObject, NSApplicationDelegate {
     let target = PointerTarget(frame: NSRect(x: 0, y: 0, width: 260, height: 160))
+    let settlementStatus = NSTextField(labelWithString: "Settled: 0")
+    var pendingGeneration = 0
+    var settledGeneration = 0
     var window: RecordingWindow!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -80,15 +88,28 @@ final class Fixture: NSObject, NSApplicationDelegate {
         target.translatesAutoresizingMaskIntoConstraints = false
         target.widthAnchor.constraint(equalToConstant: 260).isActive = true
         target.heightAnchor.constraint(equalToConstant: 160).isActive = true
-        let stack = NSStackView(views: [target])
+        settlementStatus.setAccessibilityIdentifier("rust.pointer.settlement")
+        if settlementFixture { target.onLeftUp = { [weak self] in self?.scheduleSettlement() } }
+        let stack = NSStackView(views: settlementFixture ? [target, settlementStatus] : [target])
         stack.orientation = .vertical
-        stack.edgeInsets = NSEdgeInsets(top: 60, left: 80, bottom: 60, right: 80)
+        stack.edgeInsets = NSEdgeInsets(top: settlementFixture ? 50 : 60,
+                                        left: 80, bottom: settlementFixture ? 50 : 60, right: 80)
         window.contentView = stack
         window.acceptsMouseMovedEvents = true
         window.makeKeyAndOrderFront(nil)
         let timer = Timer(timeInterval: 0.02, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(timer, forMode: .common)
         tick()
+    }
+
+    func scheduleSettlement() {
+        pendingGeneration += 1
+        let generation = pendingGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(600)) { [weak self] in
+            guard let self else { return }
+            self.settledGeneration = generation
+            self.settlementStatus.stringValue = "Settled: \(generation)"
+        }
     }
 
     func tick() {
@@ -102,6 +123,7 @@ final class Fixture: NSObject, NSApplicationDelegate {
         let state: [String: Any] = [
             "pid": Int(getpid()), "active": NSApp.isActive, "events": events,
             "hardwarePointer": hardwarePointer(), "clearGeneration": clearGeneration,
+            "pendingGeneration": pendingGeneration, "settledGeneration": settledGeneration,
         ]
         if let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]) {
             try? data.write(to: URL(fileURLWithPath: statePath + ".tmp"))

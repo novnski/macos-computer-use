@@ -3,6 +3,7 @@
 import AppKit
 
 let statePath = CommandLine.arguments.dropFirst().first ?? ""
+let settlementFixture = CommandLine.arguments.contains("--settlement-fixture")
 var events: [[String: Any]] = []
 var localEvents: [[String: Any]] = []
 func record(_ kind: String, _ event: NSEvent) {
@@ -12,13 +13,17 @@ func record(_ kind: String, _ event: NSEvent) {
 }
 
 final class KeyTarget: NSView {
+    var onEscapeUp: (() -> Void)?
     override var acceptsFirstResponder: Bool { true }
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .group }
     override func accessibilityLabel() -> String? { "Key target" }
     override func accessibilityIdentifier() -> String { "rust.key.target" }
     override func keyDown(with event: NSEvent) { record("key_down", event) }
-    override func keyUp(with event: NSEvent) { record("key_up", event) }
+    override func keyUp(with event: NSEvent) {
+        record("key_up", event)
+        if event.keyCode == 53 { onEscapeUp?() }
+    }
     override func draw(_ dirtyRect: NSRect) {
         NSColor.systemTeal.withAlphaComponent(0.25).setFill()
         bounds.fill()
@@ -28,6 +33,9 @@ final class KeyTarget: NSView {
 final class Fixture: NSObject, NSApplicationDelegate {
     let target = KeyTarget(frame: NSRect(x: 0, y: 0, width: 260, height: 100))
     let secure = NSSecureTextField(string: "fixture-secret")
+    let settlementStatus = NSTextField(labelWithString: "Settled: 0")
+    var pendingGeneration = 0
+    var settledGeneration = 0
     var window: NSWindow!
     var menuInvocations = 0
     var activatingMenuInvocations = 0
@@ -52,7 +60,9 @@ final class Fixture: NSObject, NSApplicationDelegate {
         secure.setAccessibilityIdentifier("rust.key.secure")
         secure.setAccessibilityLabel("Secure key target")
         secure.widthAnchor.constraint(equalToConstant: 260).isActive = true
-        let stack = NSStackView(views: [target, secure])
+        settlementStatus.setAccessibilityIdentifier("rust.key.settlement")
+        if settlementFixture { target.onEscapeUp = { [weak self] in self?.scheduleSettlement() } }
+        let stack = NSStackView(views: settlementFixture ? [target, secure, settlementStatus] : [target, secure])
         stack.orientation = .vertical
         stack.spacing = 16
         stack.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
@@ -115,6 +125,16 @@ final class Fixture: NSObject, NSApplicationDelegate {
         sequenceMenuInvocations += 1
     }
 
+    func scheduleSettlement() {
+        pendingGeneration += 1
+        let generation = pendingGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(600)) { [weak self] in
+            guard let self else { return }
+            self.settledGeneration = generation
+            self.settlementStatus.stringValue = "Settled: \(generation)"
+        }
+    }
+
     func activateWindowServer() {
         typealias ProcessFor = @convention(c) (pid_t, UnsafeMutablePointer<ProcessSerialNumber>) -> OSStatus
         typealias SetFront = @convention(c) (UnsafeMutablePointer<ProcessSerialNumber>, UInt32, UInt32) -> Int32
@@ -143,6 +163,8 @@ final class Fixture: NSObject, NSApplicationDelegate {
         let state: [String: Any] = ["pid": Int(getpid()), "active": NSApp.isActive,
                                     "focus": focus, "events": events,
                                     "localEvents": localEvents,
+                                    "pendingGeneration": pendingGeneration,
+                                    "settledGeneration": settledGeneration,
                                     "menuInvocations": menuInvocations,
                                     "activatingMenuInvocations": activatingMenuInvocations,
                                     "sequenceMenuInvocations": sequenceMenuInvocations,
