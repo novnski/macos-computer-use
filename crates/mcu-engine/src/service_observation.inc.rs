@@ -151,6 +151,8 @@ impl LocalEngine {
         let mut post_read_error = None;
         let mut settled = false;
         let mut reads = 0_u8;
+        let mut last_complete: Option<Observation> = None;
+        let mut candidate_active = false;
         let selected = loop {
             self.successor_checkpoint(control, app, intervention, lease)?;
             reads = reads.saturating_add(1);
@@ -182,17 +184,31 @@ impl LocalEngine {
                         );
                         break None;
                     }
-                    let changed = before
+                    let net_changed = before
                         .is_some_and(|before| successor_settle_changed(before, &observation.elements));
-                    settled = settle_cap.is_zero() || changed;
-                    if settled || Instant::now() >= deadline {
+                    if settle_cap.is_zero() {
+                        settled = true;
                         break Some(observation);
                     }
+                    // A single changed read may be unrelated pending UI work. The next complete
+                    // read must be quiet relative to that candidate and still changed from the
+                    // pre-action observation before it can grant successor authority.
+                    if candidate_active
+                        && net_changed
+                        && last_complete.as_ref().is_some_and(|candidate| {
+                            !successor_settle_changed(&candidate.elements, &observation.elements)
+                        })
+                    {
+                        settled = true;
+                        break Some(observation);
+                    }
+                    candidate_active = net_changed;
+                    last_complete = Some(observation);
                     let remaining = deadline.saturating_duration_since(Instant::now());
-                    // Preserve the last complete unchanged read when there is too little time
-                    // for another useful AX traversal. Waiting still checks interruption.
+                    // Preserve the last complete read when there is too little time for another
+                    // useful AX traversal. Waiting still checks interruption.
                     let read_headroom = Duration::from_millis(250);
-                    let quiet = if reads == 1 {
+                    let quiet = if reads == 1 && !net_changed {
                         Duration::from_millis(650)
                     } else {
                         Duration::from_millis(75)
@@ -205,7 +221,7 @@ impl LocalEngine {
                             intervention,
                             lease,
                         )?;
-                        break Some(observation);
+                        break last_complete;
                     }
                     self.successor_quiet_wait(
                         quiet,
@@ -233,18 +249,14 @@ impl LocalEngine {
             self.successor_checkpoint(control, app, &observation.intervention, lease)?;
             let settle_ms = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
             if let Some(before) = before {
-                result.effect = Some(if settled {
-                    classify_effect(before, &observation.elements, settle_ms, true)
-                } else {
-                    ActionEffect {
-                        kind: ActionEffectKind::Unchanged,
-                        changed_elements: 0,
-                        settle_ms,
-                        settled: false,
-                    }
-                });
+                result.effect = Some(classify_effect(
+                    before,
+                    &observation.elements,
+                    settle_ms,
+                    settled,
+                ));
             }
-            // An unchanged adaptive read at cap is diagnostic only. It grants no new action.
+            // An unconfirmed adaptive read at cap is diagnostic only. It grants no new action.
             if !settled {
                 result.requires_observation = true;
                 result.intervention = Some(observation.intervention.clone());
