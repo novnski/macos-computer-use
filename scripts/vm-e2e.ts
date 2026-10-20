@@ -75,6 +75,7 @@ const allSuites: Record<string, string> = {
   "rust-drag-routing": "bun e2e/rust-drag-routing.ts",
   "rust-drag-foreground": "bun e2e/rust-drag-foreground.ts",
   "rust-drag-slider": "bun e2e/rust-drag-slider.ts",
+  "rust-chromium-pointer": "bun e2e/rust-chromium-pointer.ts",
   "rust-scroll-routing": "bun e2e/rust-scroll-routing.ts",
   "rust-pointer-cleanup": "bun e2e/rust-pointer-cleanup.ts",
   "rust-pointer-foreground": "bun e2e/rust-pointer-foreground.ts",

@@ -22,17 +22,14 @@ SSD-backed Tart test VMs.
 
 ## Current resume point
 
-`RM-042C` is `in_progress`: close the Chromium wheel/drag gate on the completed AppKit-native
-transport. Inventory the existing Chromium fixture and pointer-route matrix, then write Rust MCP
-cases for background PID/SkyLight wheel delivery and policy-gated foreground drag with DOM event/
-scroll readback. Unsupported background Chromium drag must be refused rather than reported as
-dispatched; route choice, focus/cursor restoration, cancellation and no-replay behavior remain
-auditable in the result artifact.
+`RM-042C2` is `in_progress`: close the Chromium drag gate. Background drag in Chromium lacks a real
+hardware button state and must refuse before observation consumption rather than report a path the
+page ignored. The same observation must then succeed with `foreground: "lease"`, deliver trusted DOM
+down/move/up along the requested path at the real cursor, and restore focus/cursor/app/key-window.
+Cancellation after down must produce one up, consume authority and never replay.
 
-Latest completed checkpoint: `RM-042B`, exact focused/full/retry gate
-`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T07-21-43-560Z/summary.json`,
-`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T07-24-14-981Z/summary.json`, and
-`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T07-31-14-548Z/summary.json`.
+Latest completed checkpoint: `RM-042C1`, focused Chromium wheel integration
+`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T07-38-30-313Z/summary.json`.
 
 ## Tasks
 
@@ -46,7 +43,8 @@ Latest completed checkpoint: `RM-042B`, exact focused/full/retry gate
 | RM-040 | pending | RM-040A, RM-040B, RM-040C, RM-040D | Complete background/foreground keyboard, chords, holds and typed-text routes. | Gate: all native-actions and Chromium keyboard cases pass. |
 | RM-040D | pending | RM-039, RM-040B | Add typed-text routing, substitutions policy, line semantics and readback without logging text. | Gate: native-actions and Chromium text cases pass with privacy scans. |
 | RM-042 | pending | RM-042A, RM-042B, RM-042C | Complete wheel scrolling and drag paths on the shared pointer transport. | Gate: native-actions, topology and Chromium pointer cases pass. |
-| RM-042C | in_progress | RM-042A, RM-042B | Prove Chromium wheel route/effect behavior and policy-gated foreground drag DOM delivery without false background success. | Gate: focused Chromium Rust fixture plus native/Chromium pointer suites pass. |
+| RM-042C | pending | RM-042C1, RM-042C2 | Prove Chromium wheel route/effect behavior and policy-gated foreground drag DOM delivery without false background success. | Gate: focused Chromium Rust fixture plus native/Chromium pointer suites pass. |
+| RM-042C2 | in_progress | RM-042B, RM-042C1 | Refuse unsupported background Chromium drag and prove policy-gated foreground drag DOM delivery/restoration. | Gate: refusal reuses authority; foreground path/cancellation and restoration pass. |
 | RM-043 | pending | RM-039, RM-040, RM-042 | Port batch, waits and workflows with per-step authority, cancellation, deadlines and repeatable artifacts. | Gate: batch, waits and workflows suites pass on Rust. |
 | RM-044 | pending | RM-024, RM-037 | Port broader AX/system operations: menus, structured actions, system UI, app lifecycle, topology and blocker reads. | Gate: matching native fixture suites pass with production schemas. |
 | RM-045 | pending | RM-025, RM-044 | Port OCR, marks, visual targeting and perception-budget behavior. | Gate: OCR/marks suites pass without focus or privacy regressions. |
@@ -69,7 +67,8 @@ Latest completed checkpoint: `RM-042B`, exact focused/full/retry gate
 
 ## Next task order
 
-With `RM-042B` complete, pointer work proceeds through `RM-042C` → `RM-042`. Typed text remains
+With `RM-042C1` complete, pointer work proceeds through `RM-042C2` → `RM-042C` → `RM-042`.
+Typed text remains
 gated on settled reads through `RM-039` → `RM-040D`. After physical input is safe, advance native parity (`RM-024`, `RM-025`,
 `RM-043`–`RM-045`), then JavaScript/browser (`RM-050`–`RM-053`), production app/CLI
 (`RM-060`–`RM-063`), cutover/retirement (`RM-080`–`RM-083`), and benchmark cleanup

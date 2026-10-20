@@ -79,4 +79,5 @@ All timestamp-only paths above are under
 | RM-042B2 | complete | RM-042B1 | Policy-gated session drag with per-sample real-cursor fidelity and exact cursor/app/key-window/Space restoration. | `rust-drag-foreground` `2026-10-20T06-59-36-233Z`; 29-suite matrix/retry `07-02-33-723Z`, `07-09-43-321Z`. |
 | RM-042B3 | complete | RM-042B2 | One retained/revalidated AX-slider endpoint repair only when mouse drag value remained unchanged. | `rust-drag-slider` `2026-10-20T07-21-43-560Z`; 30-suite matrix/retry `07-24-14-981Z`, `07-31-14-548Z`. |
 | RM-042B | complete | RM-042B1, RM-042B2, RM-042B3 | Background/foreground multi-point drag with observed-window authority, guaranteed up cleanup and ignored-slider effect repair. | Three drag suites; gates above. |
+| RM-042C1 | complete | RM-042A | Automatic SkyLight Chromium wheel delivery with four-way trusted DOM delta and scroll-position readback. | `rust-chromium-pointer` `2026-10-20T07-38-30-313Z`. |
 | RM-070 | complete | RM-001 | Metadata-only JSONL telemetry and trace/span context. | `22c0c91`; Rust-suite telemetry assertions. |
