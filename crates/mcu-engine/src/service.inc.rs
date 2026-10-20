@@ -407,10 +407,7 @@ impl EngineService for LocalEngine {
                 Outcome::Refused,
                 Some(SafeLabel::from_static("native_action_refused")),
             ),
-            Err(
-                EngineError::AccessibilityActionOutcomeUnknown(_)
-                | EngineError::SuccessorInterrupted(_),
-            ) => span.finish(
+            Err(EngineError::AccessibilityActionOutcomeUnknown(_)) => span.finish(
                 Outcome::Unknown,
                 Some(SafeLabel::from_static("native_action_outcome_unknown")),
             ),
@@ -434,11 +431,14 @@ impl EngineService for LocalEngine {
                 Outcome::Timeout,
                 Some(SafeLabel::from_static("engine_request_timeout")),
             ),
-            Err(EngineError::CancelledAfterDispatch | EngineError::TimeoutAfterDispatch) => span
-                .finish(
-                    Outcome::Unknown,
-                    Some(SafeLabel::from_static("physical_input_outcome_unknown")),
-                ),
+            Err(
+                EngineError::SuccessorInterrupted(_)
+                | EngineError::CancelledAfterDispatch
+                | EngineError::TimeoutAfterDispatch,
+            ) => span.finish(
+                Outcome::Unknown,
+                Some(SafeLabel::from_static("dispatched_action_outcome_unknown")),
+            ),
             Err(EngineError::EventCreation) => span.finish(
                 Outcome::Error,
                 Some(SafeLabel::from_static("native_event_creation_failed")),
