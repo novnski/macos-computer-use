@@ -7,9 +7,11 @@
     use accessibility::{AXAttribute, AXUIElement, AXUIElementAttributes};
     use accessibility_sys::{
         AXIsProcessTrusted, AXValueCreate, AXValueGetType, AXValueGetValue, AXValueRef,
-        kAXPositionAttribute, kAXSecureTextFieldSubrole, kAXSelectedTextAttribute,
-        kAXSelectedTextRangeAttribute, kAXSizeAttribute, kAXValueTypeCFRange, kAXValueTypeCGPoint,
-        kAXValueTypeCGSize,
+        kAXMenuBarAttribute, kAXMenuBarItemRole, kAXMenuItemCmdCharAttribute,
+        kAXMenuItemCmdModifiersAttribute, kAXMenuItemCmdVirtualKeyAttribute, kAXMenuItemRole,
+        kAXMenuRole, kAXPositionAttribute, kAXSecureTextFieldSubrole, kAXSelectedTextAttribute,
+        kAXSelectedTextRangeAttribute, kAXSizeAttribute, kAXValueTypeCFRange,
+        kAXValueTypeCGPoint, kAXValueTypeCGSize,
     };
     use core_foundation::{
         array::CFArray,
@@ -41,7 +43,7 @@
     use super::{
         AX_READ_TIMEOUT, ActionResult, ActivationPolicy, AppTarget, ApplicationSnapshot,
         CaptureOptions, ElementFrame, EngineError, EngineSnapshot, InsertTextOptions,
-        InterventionStatus, KeyDelivery,
+        InterventionStatus, KeyDelivery, KeyRoute, KeyRouteResult,
         OBSERVATION_BUDGET, Observation, ObserveOptions, ObservedAction, ObservedElement,
         Permissions, PlatformCapabilities, RunningApplication, ScreenCapture, SelectTextOptions,
         RequestControl, StoredObservation, TextRange, TextSelection, VALIDATION_BUDGET,

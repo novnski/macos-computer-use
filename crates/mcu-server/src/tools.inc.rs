@@ -127,15 +127,16 @@ impl MigrationServer {
         }
     }
 
-    /// Dispatch one background key or modifier chord to the still-focused safe control.
+    /// Dispatch one observed physical key/chord, or press one matching app-menu shortcut.
     #[tool(
         name = "mcu_rust_press_key",
-        description = "Post one validated key or modifier chord from a fresh Rust observation, optionally held for up to 10000 ms. The observed focused control must still be focused and non-secure. Omit foreground for background delivery; foreground=lease explicitly authorizes, activates and restores through app-owned policy. Migration probe only."
+        description = "With observation_id, post one validated key or modifier chord to the still-focused non-secure control, optionally held for up to 10000 ms; foreground=lease explicitly authorizes, activates and restores through app-owned policy. With app instead, press only a matching enabled menu shortcut through Accessibility without key events; duration_ms and foreground are invalid. Pass exactly one authority field. Migration probe only."
     )]
     async fn rust_press_key(
         &self,
         Parameters(RustPressKeyParams {
             observation_id,
+            app,
             key,
             duration_ms,
             foreground,
@@ -144,6 +145,7 @@ impl MigrationServer {
     ) -> CallToolResult {
         self.press_key_tool(
             observation_id,
+            app,
             key,
             duration_ms,
             foreground,

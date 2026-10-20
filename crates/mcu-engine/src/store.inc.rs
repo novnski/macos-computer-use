@@ -184,6 +184,24 @@ pub enum EngineError {
     NoFocusedElement,
     #[error("unsupported_key: {0}; nothing was sent")]
     UnsupportedKey(String),
+    #[error(
+        "menu_bar_unavailable: the app exposes no readable menu bar; nothing was sent; use observation_id for a focused key"
+    )]
+    MenuBarUnavailable,
+    #[error(
+        "menu_shortcut_not_found: no app menu command matches {0}; nothing was sent; observe the app and pass observation_id if this is a focused key"
+    )]
+    MenuShortcutNotFound(String),
+    #[error("menu_item_disabled: {0} is disabled; nothing was sent")]
+    MenuItemDisabled(String),
+    #[error(
+        "menu_search_incomplete: the bounded menu read ended before every command was checked; nothing was sent; retry or observe the app and pass observation_id"
+    )]
+    MenuSearchIncomplete,
+    #[error(
+        "menu_changed: the matched menu command changed before dispatch; nothing was sent; retry from fresh state"
+    )]
+    MenuChanged,
     #[error("event_creation_failed: could not construct the keyboard event; nothing was sent")]
     EventCreation,
     #[error(
@@ -279,6 +297,11 @@ impl EngineError {
             Self::AmbiguousText => "ambiguous_text",
             Self::NoFocusedElement => "no_focused_element",
             Self::UnsupportedKey(_) => "unsupported_key",
+            Self::MenuBarUnavailable => "menu_bar_unavailable",
+            Self::MenuShortcutNotFound(_) => "menu_shortcut_not_found",
+            Self::MenuItemDisabled(_) => "menu_item_disabled",
+            Self::MenuSearchIncomplete => "menu_search_incomplete",
+            Self::MenuChanged => "menu_changed",
             Self::EventCreation => "event_creation_failed",
             Self::InputInterrupted => "user_interaction_active",
             Self::AppTerminatedDuringInput => "app_terminated",
@@ -322,6 +345,11 @@ impl EngineError {
             | Self::AmbiguousText
             | Self::NoFocusedElement
             | Self::UnsupportedKey(_)
+            | Self::MenuBarUnavailable
+            | Self::MenuShortcutNotFound(_)
+            | Self::MenuItemDisabled(_)
+            | Self::MenuSearchIncomplete
+            | Self::MenuChanged
             | Self::InterventionMonitorUnavailable
             | Self::UserInteractionActive(_)
             | Self::UserInterventionRequiresObservation => Outcome::Refused,

@@ -145,13 +145,15 @@ struct RustPressParams {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 struct RustPressKeyParams {
-    /// One-use UUID returned by mcu_rust_observe or a successful Rust action.
-    observation_id: String,
-    /// One background-safe key, optionally prefixed by modifier names joined with `+`.
+    /// One-use UUID returned by mcu_rust_observe or a successful Rust action. Exactly one of this or app is required.
+    observation_id: Option<String>,
+    /// Exact app name, bundle identifier, or decimal pid for an app-menu shortcut. Exactly one of this or observation_id is required.
+    app: Option<String>,
+    /// One key/chord; app-menu shortcuts may also use a space-separated multi-stroke chord.
     key: String,
-    /// Optional hold duration from 0 through 10000 ms.
+    /// Optional hold duration from 0 through 10000 ms; valid only with observation_id.
     duration_ms: Option<u64>,
-    /// Explicit foreground route. Omit for background; `lease` is the only accepted value.
+    /// Explicit foreground route with observation_id. Omit for background; `lease` is the only accepted value.
     foreground: Option<RustForegroundRoute>,
 }
 

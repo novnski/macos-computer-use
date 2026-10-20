@@ -4,6 +4,7 @@ import AppKit
 
 let statePath = CommandLine.arguments.dropFirst().first ?? ""
 var events: [[String: Any]] = []
+var localEvents: [[String: Any]] = []
 func record(_ kind: String, _ event: NSEvent) {
     events.append(["kind": kind, "keyCode": Int(event.keyCode),
                    "characters": event.characters ?? "", "active": NSApp.isActive,
@@ -28,8 +29,19 @@ final class Fixture: NSObject, NSApplicationDelegate {
     let target = KeyTarget(frame: NSRect(x: 0, y: 0, width: 260, height: 100))
     let secure = NSSecureTextField(string: "fixture-secret")
     var window: NSWindow!
+    var menuInvocations = 0
+    var activatingMenuInvocations = 0
+    var sequenceMenuInvocations = 0
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { event in
+            if event.keyCode == 11 {
+                localEvents.append(["kind": event.type == .keyDown ? "key_down" : "key_up",
+                                    "keyCode": Int(event.keyCode), "active": NSApp.isActive,
+                                    "flags": event.modifierFlags.rawValue])
+            }
+            return event
+        }
         window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 340, height: 220),
                           styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = "Rust Key Fixture"
@@ -47,9 +59,71 @@ final class Fixture: NSObject, NSApplicationDelegate {
         window.contentView = stack
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(target)
+        installMenus()
         let timer = Timer(timeInterval: 0.02, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(timer, forMode: .common)
         tick()
+    }
+
+    func installMenus() {
+        let bar = NSMenu(title: "Main")
+        let appItem = NSMenuItem(title: "Rust Key Fixture", action: nil, keyEquivalent: "")
+        let appMenu = NSMenu(title: "Rust Key Fixture")
+        appItem.submenu = appMenu
+        bar.addItem(appItem)
+
+        let actionsItem = NSMenuItem(title: "Actions", action: nil, keyEquivalent: "")
+        let actions = NSMenu(title: "Actions")
+        actions.autoenablesItems = false
+        actionsItem.submenu = actions
+        bar.addItem(actionsItem)
+
+        let record = NSMenuItem(title: "Record Menu Shortcut", action: #selector(recordMenu), keyEquivalent: "m")
+        record.keyEquivalentModifierMask = [.command, .shift]
+        record.target = self
+        actions.addItem(record)
+
+        let activate = NSMenuItem(title: "Activate Via Menu", action: #selector(activateFromMenu), keyEquivalent: "a")
+        activate.keyEquivalentModifierMask = [.command, .shift]
+        activate.target = self
+        actions.addItem(activate)
+
+        let disabled = NSMenuItem(title: "Disabled Menu Shortcut", action: #selector(recordMenu), keyEquivalent: "d")
+        disabled.keyEquivalentModifierMask = [.command, .shift]
+        disabled.target = self
+        disabled.isEnabled = false
+        actions.addItem(disabled)
+
+        let sequence = NSMenuItem(title: "Sequence Command [⌘K ⌘T]", action: #selector(recordSequenceMenu), keyEquivalent: "")
+        sequence.target = self
+        actions.addItem(sequence)
+        NSApp.mainMenu = bar
+    }
+
+    @objc func recordMenu() {
+        menuInvocations += 1
+    }
+
+    @objc func activateFromMenu() {
+        activatingMenuInvocations += 1
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        activateWindowServer()
+    }
+
+    @objc func recordSequenceMenu() {
+        sequenceMenuInvocations += 1
+    }
+
+    func activateWindowServer() {
+        typealias ProcessFor = @convention(c) (pid_t, UnsafeMutablePointer<ProcessSerialNumber>) -> OSStatus
+        typealias SetFront = @convention(c) (UnsafeMutablePointer<ProcessSerialNumber>, UInt32, UInt32) -> Int32
+        guard let handle = dlopen(nil, RTLD_LAZY),
+              let lookup = dlsym(handle, "GetProcessForPID"),
+              let front = dlsym(handle, "_SLPSSetFrontProcessWithOptions") else { return }
+        var serial = ProcessSerialNumber()
+        guard unsafeBitCast(lookup, to: ProcessFor.self)(getpid(), &serial) == noErr else { return }
+        _ = unsafeBitCast(front, to: SetFront.self)(&serial, 0, 0x200)
     }
 
     func tick() {
@@ -68,6 +142,10 @@ final class Fixture: NSObject, NSApplicationDelegate {
             : responder === secure || editorOwner === secure ? "secure" : "other"
         let state: [String: Any] = ["pid": Int(getpid()), "active": NSApp.isActive,
                                     "focus": focus, "events": events,
+                                    "localEvents": localEvents,
+                                    "menuInvocations": menuInvocations,
+                                    "activatingMenuInvocations": activatingMenuInvocations,
+                                    "sequenceMenuInvocations": sequenceMenuInvocations,
                                     "secureUnchanged": secure.stringValue == "fixture-secret"]
         if let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]) {
             try? data.write(to: URL(fileURLWithPath: statePath + ".tmp"))

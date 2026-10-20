@@ -1,7 +1,8 @@
 impl MigrationServer {
     async fn press_key_tool(
         &self,
-        observation_id: String,
+        observation_id: Option<String>,
+        app: Option<String>,
         key: String,
         duration_ms: Option<u64>,
         foreground: Option<RustForegroundRoute>,
@@ -16,6 +17,7 @@ impl MigrationServer {
             .cancellable_engine_call(
                 EngineRequest::PressKey(PressKeyOptions {
                     observation_id,
+                    target: app.map(app_target),
                     key,
                     duration_ms: duration_ms.unwrap_or(0),
                     delivery: match foreground {

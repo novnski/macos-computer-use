@@ -22,14 +22,14 @@ SSD-backed Tart test VMs.
 
 ## Current resume point
 
-`RM-040C` is `in_progress`: route explicit foreground key presses through the completed foreground
-policy and lease lifecycle, then add menu-equivalent key handling without weakening the existing
-background route. The first step is to inventory the production shortcut/menu contract and the
-current Rust key schema, write the foreground/menu failure cases, and add native-fixture E2E cases
-that prove the route restores focus after success and every abnormal exit.
+`RM-041` is `in_progress`: implement click/move pointer routing with explicit per-process versus
+session delivery, window-server provenance and guaranteed button release. The first step is to
+inventory the production `PointerRoute`/SkyLight contract and native-action fixtures, write the
+route-selection and abnormal-exit failure cases, then add a native-fixture E2E that distinguishes
+background per-process effects from foreground pointer movement without touching the host.
 
-Latest completed checkpoint: `RM-038`, full 22-suite matrix
-`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T23-26-03-748Z/summary.json`.
+Latest completed checkpoint: `RM-040C`, full 23-suite matrix
+`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T00-09-57-114Z/summary.json`.
 
 ## Tasks
 
@@ -41,9 +41,8 @@ Latest completed checkpoint: `RM-038`, full 22-suite matrix
 | RM-025 | pending | RM-023, RM-035 | Replace proof capture with production capture parity: ScreenCaptureKit, first-capture confirmation, protected/privacy exclusions, multi-display scale/rotation and video/session paths. | Gate: capture/privacy, OCR, display and recording E2Es pass on Rust. |
 | RM-039 | pending | RM-024, RM-036 | Add settled successor reads, stable effects and observation refresh rules without making uncertain actions replayable. | Gate: native-actions effect/settle cases pass with bounded latency. |
 | RM-040 | pending | RM-040A, RM-040B, RM-040C, RM-040D | Complete background/foreground keyboard, chords, holds and typed-text routes. | Gate: all native-actions and Chromium keyboard cases pass. |
-| RM-040C | in_progress | RM-038, RM-040B | Add menu-equivalent and foreground session key routes under foreground policy and leases. | Gate: shortcut/menu/lease cases pass without stealing lasting focus. |
 | RM-040D | pending | RM-039, RM-040B | Add typed-text routing, substitutions policy, line semantics and readback without logging text. | Gate: native-actions and Chromium text cases pass with privacy scans. |
-| RM-041 | pending | RM-036, RM-038 | Implement click, move and pointer routing, including PID/SkyLight provenance and guaranteed button release. | Gate: pointer route/native-actions E2Es plus focus evidence pass. |
+| RM-041 | in_progress | RM-036, RM-038 | Implement click, move and pointer routing, including PID/SkyLight provenance and guaranteed button release. | Gate: pointer route/native-actions E2Es plus focus evidence pass. |
 | RM-042 | pending | RM-041 | Implement wheel scrolling and drag paths with direction calibration, route selection, cancellation and held-button cleanup. | Gate: native-actions, topology and Chromium pointer cases pass. |
 | RM-043 | pending | RM-039, RM-040, RM-042 | Port batch, waits and workflows with per-step authority, cancellation, deadlines and repeatable artifacts. | Gate: batch, waits and workflows suites pass on Rust. |
 | RM-044 | pending | RM-024, RM-037 | Port broader AX/system operations: menus, structured actions, system UI, app lifecycle, topology and blocker reads. | Gate: matching native fixture suites pass with production schemas. |
@@ -67,9 +66,8 @@ Latest completed checkpoint: `RM-038`, full 22-suite matrix
 
 ## Next task order
 
-The completed `RM-038` focus/foreground split unlocks `RM-040C` and `RM-041`; foreground/menu key
-routing proceeds first. Typed text remains gated on settled reads through `RM-039` → `RM-040D`;
-pointer work continues `RM-041` → `RM-042`. After physical input is safe, advance native parity (`RM-024`, `RM-025`,
+With `RM-040C` complete, pointer work proceeds through `RM-041` → `RM-042`. Typed text remains
+gated on settled reads through `RM-039` → `RM-040D`. After physical input is safe, advance native parity (`RM-024`, `RM-025`,
 `RM-043`–`RM-045`), then JavaScript/browser (`RM-050`–`RM-053`), production app/CLI
 (`RM-060`–`RM-063`), cutover/retirement (`RM-080`–`RM-083`), and benchmark cleanup
 (`RM-084`, `RM-085`). Observability tasks `RM-071` and `RM-072` travel with those phases rather

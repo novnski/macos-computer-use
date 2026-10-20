@@ -268,13 +268,7 @@ impl EngineService for LocalEngine {
                 )
                 .map(EngineResponse::Press),
             EngineRequest::PressKey(options) => self
-                .observed_press_key(
-                    &options.observation_id,
-                    &options.key,
-                    options.duration_ms,
-                    options.delivery,
-                    &control,
-                )
+                .press_key_request(options, &control)
                 .map(EngineResponse::PressKey),
             EngineRequest::AxAction(options) => self
                 .observed_action(
@@ -394,6 +388,11 @@ impl EngineService for LocalEngine {
                 | EngineError::AmbiguousText
                 | EngineError::NoFocusedElement
                 | EngineError::UnsupportedKey(_)
+                | EngineError::MenuBarUnavailable
+                | EngineError::MenuShortcutNotFound(_)
+                | EngineError::MenuItemDisabled(_)
+                | EngineError::MenuSearchIncomplete
+                | EngineError::MenuChanged
                 | EngineError::InterventionMonitorUnavailable
                 | EngineError::UserInteractionActive(_)
                 | EngineError::UserInterventionRequiresObservation

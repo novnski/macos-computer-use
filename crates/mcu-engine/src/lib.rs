@@ -240,7 +240,10 @@ pub struct PressOptions {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PressKeyOptions {
-    pub observation_id: String,
+    #[serde(default)]
+    pub observation_id: Option<String>,
+    #[serde(default)]
+    pub target: Option<AppTarget>,
     pub key: String,
     pub duration_ms: u64,
     #[serde(default)]
@@ -253,6 +256,24 @@ pub enum KeyDelivery {
     #[default]
     Background,
     ForegroundLease,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyRoute {
+    BackgroundEvent,
+    ForegroundSession,
+    Menu,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyRouteResult {
+    pub route: KeyRoute,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub menu_path: Option<Vec<String>>,
+    pub target_was_background: bool,
+    pub frontmost_changed: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -435,6 +456,8 @@ pub struct ActionResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub foreground_lease: Option<ForegroundLeaseResult>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub key_route: Option<KeyRouteResult>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub effect: Option<ActionEffect>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub post_read_error: Option<String>,
@@ -490,6 +513,7 @@ mod intervention {
 mod native {
     include!("native_base.inc.rs");
     include!("native_keys.inc.rs");
+    include!("native_menus.inc.rs");
     include!("native_actions.inc.rs");
     include!("native_capture.inc.rs");
     include!("native_policy.inc.rs");

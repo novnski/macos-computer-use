@@ -26,22 +26,39 @@ impl LocalEngine {
     fn action_successor(
         &self,
         stored: &StoredObservation,
+        result: ActionResult,
+    ) -> ActionResult {
+        self.action_successor_for(
+            &stored.app,
+            stored.options.limit,
+            stored.options.max_depth,
+            Some(&stored.elements),
+            result,
+        )
+    }
+
+    fn action_successor_for(
+        &self,
+        app: &RunningApplication,
+        limit: usize,
+        max_depth: usize,
+        before: Option<&[ObservedElement]>,
         mut result: ActionResult,
     ) -> ActionResult {
         let next_options = ObserveOptions::bounded(
-            AppTarget::Pid {
-                pid: stored.app.pid,
-            },
-            stored.options.limit,
-            stored.options.max_depth,
+            AppTarget::Pid { pid: app.pid },
+            limit,
+            max_depth,
         );
         let next_observation_id = Uuid::new_v4().to_string();
         let ttl = { self.observation_store().ttl };
-        let intervention_read = self.interventions.begin(stored.app.pid);
+        let intervention_read = self.interventions.begin(app.pid);
         match native::observe(&next_options, next_observation_id, ttl, None) {
             Ok(mut observation) => {
                 observation.intervention = self.interventions.finish(intervention_read, true);
-                result.effect = Some(classify_effect(&stored.elements, &observation.elements));
+                if let Some(before) = before {
+                    result.effect = Some(classify_effect(before, &observation.elements));
+                }
                 result.requires_observation = false;
                 result.observation_id = Some(observation.observation_id.clone());
                 result.expires_in_ms = Some(observation.expires_in_ms);

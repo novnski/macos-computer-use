@@ -4,8 +4,8 @@ mod native {
 
     use super::{
         ActionResult, ApplicationSnapshot, CaptureOptions, EngineError, EngineSnapshot,
-        InsertTextOptions, Observation, ObserveOptions, ObservedAction, Permissions, ScreenCapture,
-        SelectTextOptions, StoredObservation,
+        InsertTextOptions, KeyDelivery, Observation, ObserveOptions, ObservedAction, Permissions,
+        ScreenCapture, SelectTextOptions, StoredObservation,
     };
 
     pub(super) fn resolve_target(
@@ -56,8 +56,26 @@ mod native {
         _state: &StoredObservation,
         _key: &str,
         _duration_ms: u64,
+        _delivery: KeyDelivery,
         _consume: impl FnOnce() -> Result<(), EngineError>,
         _checkpoint: impl FnMut() -> Result<(), EngineError>,
+    ) -> Result<ActionResult, EngineError> {
+        Err(EngineError::UnsupportedPlatform)
+    }
+
+    pub(super) struct PreparedMenuKey;
+
+    pub(super) fn prepare_menu_key(
+        _app: &super::RunningApplication,
+        _key: &str,
+        _checkpoint: impl FnMut() -> Result<(), EngineError>,
+    ) -> Result<PreparedMenuKey, EngineError> {
+        Err(EngineError::UnsupportedPlatform)
+    }
+
+    pub(super) fn press_prepared_menu_key(
+        _prepared: PreparedMenuKey,
+        _before_dispatch: impl FnOnce() -> Result<(), EngineError>,
     ) -> Result<ActionResult, EngineError> {
         Err(EngineError::UnsupportedPlatform)
     }

@@ -268,3 +268,5 @@ Rust server can replace the production mutation catalog.
   mechanical source split to keep every authored file below 20 KB, the rebuilt final layout passed
   `rust-foundation` and `rust-key` again:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T19-22-28-118Z/summary.json`.
+
+Next: [input routing](phase-2-input-routing.md).

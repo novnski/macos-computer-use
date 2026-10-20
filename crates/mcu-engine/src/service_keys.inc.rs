@@ -1,4 +1,69 @@
 impl LocalEngine {
+    fn press_key_request(
+        &self,
+        options: PressKeyOptions,
+        control: &RequestControl,
+    ) -> Result<ActionResult, EngineError> {
+        match (options.observation_id.as_deref(), options.target.as_ref()) {
+            (Some(observation_id), None) => self.observed_press_key(
+                observation_id,
+                &options.key,
+                options.duration_ms,
+                options.delivery,
+                control,
+            ),
+            (None, Some(target)) => {
+                if options.duration_ms != 0 {
+                    return Err(EngineError::InvalidInput(
+                        "duration_ms applies only with observation_id".to_string(),
+                    ));
+                }
+                if matches!(options.delivery, KeyDelivery::ForegroundLease) {
+                    return Err(EngineError::InvalidInput(
+                        "foreground applies only with observation_id".to_string(),
+                    ));
+                }
+                self.app_menu_press_key(target, &options.key, control)
+            }
+            _ => Err(EngineError::InvalidInput(
+                "pass exactly one of observation_id or app".to_string(),
+            )),
+        }
+    }
+
+    fn app_menu_press_key(
+        &self,
+        target: &AppTarget,
+        key: &str,
+        control: &RequestControl,
+    ) -> Result<ActionResult, EngineError> {
+        self.operator
+            .require_allowed(control.session_id(), None)?;
+        let app = native::resolve_target(target)?;
+        self.require_operator(control, &app)?;
+        let intervention_read = self.interventions.begin(app.pid);
+        let prepared = match native::prepare_menu_key(&app, key, || {
+            control.check_before_dispatch()?;
+            self.require_operator(control, &app)
+        }) {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                let _ = self.interventions.finish(intervention_read, false);
+                return Err(error);
+            }
+        };
+        let intervention = self.interventions.finish(intervention_read, true);
+        let _focus = self.focus_guard.begin(control.session_id(), &app);
+        let mut result = native::press_prepared_menu_key(prepared, || {
+            control.check_before_dispatch()?;
+            self.require_operator(control, &app)?;
+            self.interventions.validate(&intervention)
+        })?;
+        control.check_after_dispatch()?;
+        result.intervention = Some(intervention);
+        Ok(self.action_successor_for(&app, 80, 10, None, result))
+    }
+
     fn observed_press_key(
         &self,
         observation_id: &str,
