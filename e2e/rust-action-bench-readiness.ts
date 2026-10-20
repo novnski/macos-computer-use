@@ -1,5 +1,6 @@
 // Excludes stale AX publication from timed action samples. Each accepted observation token is
 // paired with a fixture state read before and after it; the action timer starts only afterward.
+import { rename, writeFile } from "node:fs/promises";
 import { eventually } from "./rust-action-settle-helpers.js";
 
 type FixtureState = {
@@ -18,6 +19,27 @@ type Observation = {
     description?: string;
   }[];
 };
+
+export async function setFixtureMode<
+  State extends { mode: string; commandSerial: number },
+>(
+  readState: () => Promise<State>,
+  statePath: string,
+  mode: string,
+): Promise<State> {
+  const before = await readState();
+  const commandPath = `${statePath}.cmd`;
+  const pendingPath = `${commandPath}.pending`;
+  await writeFile(pendingPath, `${mode}\n`);
+  await rename(pendingPath, commandPath);
+  return eventually(
+    readState,
+    (state) =>
+      state.mode === mode && state.commandSerial > before.commandSerial,
+    `fixture mode ${mode}`,
+    8_000,
+  );
+}
 
 export async function readyActionObservation<State extends FixtureState>(
   observe: () => Promise<Observation>,

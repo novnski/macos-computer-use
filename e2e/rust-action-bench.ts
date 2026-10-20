@@ -19,7 +19,10 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
-import { readyActionObservation } from "./rust-action-bench-readiness.js";
+import {
+  readyActionObservation,
+  setFixtureMode,
+} from "./rust-action-bench-readiness.js";
 import { preparePerfRun } from "./rust-action-bench-setup.js";
 import {
   actionPerfScenarios,
@@ -264,17 +267,6 @@ try {
     if (response.isError) throw new Error(resultText(response));
     return rustObservation<Observation>(response);
   };
-  const setMode = async (mode: ScenarioName) => {
-    const before = await readState();
-    await writeFile(`${statePath}.cmd`, `${mode}\n`);
-    return eventually(
-      readState,
-      (state) =>
-        state.mode === mode && state.commandSerial === before.commandSerial + 1,
-      `fixture mode ${mode}`,
-      3_000,
-    );
-  };
   const sample = async (
     scenario: ScenarioName,
     iteration: number,
@@ -309,7 +301,7 @@ try {
       },
     };
     try {
-      await setMode(scenario);
+      await setFixtureMode(readState, statePath, scenario);
       const ready = await readyActionObservation(
         observe,
         readState,
