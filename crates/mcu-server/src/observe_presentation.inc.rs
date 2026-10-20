@@ -35,6 +35,8 @@ struct PresentedObservation {
     native_blockers: Vec<mcu_engine::Blocker>,
     #[serde(skip_serializing_if = "Option::is_none")]
     blocker_scan: Option<mcu_engine::BlockerScanStatus>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    distractions: Vec<mcu_engine::Distraction>,
     #[serde(skip_serializing_if = "Option::is_none")]
     app_unresponsive: Option<mcu_engine::AppUnresponsiveStatus>,
     #[serde(skip_serializing_if = "is_false")]
@@ -97,6 +99,7 @@ impl From<mcu_engine::Observation> for PresentedObservation {
             blockers: None,
             native_blockers,
             blocker_scan: value.blocker_scan,
+            distractions: value.distractions,
             app_unresponsive: value.app_unresponsive,
             truncated_by_time: value.truncated_by_time,
             web_accessibility: value.web_accessibility,
@@ -280,6 +283,9 @@ fn observation_text(
     if let Some(blockers) = &observation.blockers {
         lines.extend(blocker_lines(observation, blockers));
     }
+    if !observation.distractions.is_empty() {
+        lines.extend(distraction_lines(&observation.distractions));
+    }
     match filter {
         RustObserveFilter::All => {
             lines.extend(
@@ -347,6 +353,38 @@ fn observation_text(
         ));
     }
     lines.join("\n")
+}
+
+fn distraction_lines(distractions: &[mcu_engine::Distraction]) -> Vec<String> {
+    let mut lines = vec![format!(
+        "possible distractions ({}; not blocking):",
+        distractions.len()
+    )];
+    for item in distractions {
+        let title = if item.title.is_empty() {
+            String::new()
+        } else {
+            format!(" {}", quoted(&item.title))
+        };
+        lines.push(format!(
+            "- {}{} ({} pid={}, window={}) appearedAfterLastAction={}{} overlapsTarget={} note={}",
+            item.kind,
+            title,
+            item.owner_name,
+            item.owner_pid,
+            item.window_id
+                .map_or_else(|| "?".to_string(), |value| value.to_string()),
+            item.appeared_after_last_action,
+            if item.flagged_earlier == Some(true) {
+                " flaggedEarlier=true"
+            } else {
+                ""
+            },
+            item.overlaps_target,
+            quoted(&item.note)
+        ));
+    }
+    lines
 }
 
 fn compact_element(element: &PresentedElement) -> serde_json::Value {

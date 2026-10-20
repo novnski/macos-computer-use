@@ -1,10 +1,10 @@
 #[cfg(not(target_os = "macos"))]
 mod native {
-    use std::time::Duration;
+    use std::{collections::HashSet, time::Duration};
 
     use super::{
         ActionResult, ApplicationSnapshot, BlockerSnapshot, CaptureOptions, ClickOptions,
-        DragOptions, EngineError, EngineSnapshot, InsertTextOptions, KeyDelivery,
+        Distraction, DragOptions, EngineError, EngineSnapshot, InsertTextOptions, KeyDelivery,
         MovePointerOptions, Observation, ObserveOptions, ObservedAction, Permissions,
         RequestControl, RunningApplication, ScreenCapture, ScrollOptions, SelectTextOptions,
         StoredObservation,
@@ -31,6 +31,18 @@ mod native {
         _control: Option<&RequestControl>,
     ) -> Result<BlockerSnapshot, EngineError> {
         Err(EngineError::UnsupportedPlatform)
+    }
+
+    pub(super) fn on_screen_window_ids() -> HashSet<u32> {
+        HashSet::new()
+    }
+
+    pub(super) fn foreign_window_distractions(
+        _target_pid: i32,
+        _baseline: &HashSet<u32>,
+        _flagged: &HashSet<u32>,
+    ) -> (Vec<Distraction>, Vec<u32>) {
+        (Vec::new(), Vec::new())
     }
 
     pub fn snapshot() -> Result<EngineSnapshot, EngineError> {

@@ -22,16 +22,15 @@ SSD-backed Tart test VMs.
 
 ## Current resume point
 
-`RM-024C2C` is `in_progress`: add action/first-observation window baselines, persistent flags and
-bounded foreign/in-app system-lookalike distraction context. Distractions never set `blocked`,
-never refuse input and never repeat protected/system blockers. Text and button reads remain bounded,
-secure/input values are excluded, and known Apple system surfaces are not labeled lookalikes.
+`RM-024C2C2` is `in_progress`: classify in-app windows and web overlays whose existing bounded
+observation text claims a macOS/system identity. Detection must skip normal sheets, Apple-owned apps,
+secure/input values and whole-page web containers; it never adds blocker authority or extra AX reads.
 
-Latest completed checkpoint: `RM-024C2B2B2` and parent blocker tasks, focused catalog/standalone/
-foreground gate `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T14-55-03-255Z/summary.json`,
-exact-source standalone blocker gate `2026-10-20T15-13-14-759Z`,
-exact 32-suite matrix `2026-10-20T14-58-12-805Z` (30 pass; known key-window startup and drag-corner
-fixture misses), and isolated two-suite retry `2026-10-20T15-07-38-535Z`.
+Latest completed checkpoint: `RM-024C2C1`, exact-source foreign-window baseline/persistence gate
+`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T16-05-34-131Z/summary.json`; 29/33 suites passed
+before stale guest Chromium stalled the cumulative run `2026-10-20T15-35-01-898Z/exits.txt`, then
+cold Chromium passed `2026-10-20T15-54-46-065Z` and the three unexecuted tail suites passed
+`2026-10-20T15-57-37-971Z`.
 
 Latest completed checkpoint: `RM-024B`, exact focused/full/retry gate
 `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T09-32-15-953Z/summary.json`,
@@ -46,7 +45,8 @@ Latest completed checkpoint: `RM-024B`, exact focused/full/retry gate
 | RM-014 | pending | RM-060, RM-061, RM-063 | Replace the production Swift menu-bar/settings/setup shell with GPUI and the embedded Rust engine. | Gate: signed production identity launches and all interface/setup E2Es pass. |
 | RM-024 | pending | RM-024A, RM-024B, RM-024C1, RM-024C2 | Reach production observation parity: parent links, settable state, adaptive timeout strikes/retries, blockers, compact formatting and stable cross-action element IDs. | Gate: production `macos_observe` contract and token budgets pass on Rust. |
 | RM-024C2 | pending | RM-024C2A, RM-024C2B, RM-024C2C | Add bounded blocker/distraction context without leaking secure or unrelated data. | Gate: blocker/distraction fixtures pass on Rust and distinguish protected system prompts from ordinary modal UI. |
-| RM-024C2C | in_progress | RM-024C2B | Add action/first-observation window baselines and bounded foreign/in-app system-lookalike distractions. | Gate: distraction fixtures prove non-blocking behavior, persistence and privacy bounds. |
+| RM-024C2C | pending | RM-024C2C1, RM-024C2C2 | Add action/first-observation window baselines and bounded foreign/in-app system-lookalike distractions. | Gate: distraction fixtures prove non-blocking behavior, persistence and privacy bounds. |
+| RM-024C2C2 | in_progress | RM-024C2C1 | Add bounded in-app window and web-overlay system-lookalike detection from the target's existing tree. | Gate: lookalike fixtures match bounded patterns, skip sheets/fields and remain non-blocking. |
 | RM-025 | pending | RM-023, RM-035 | Replace proof capture with production capture parity: ScreenCaptureKit, first-capture confirmation, protected/privacy exclusions, multi-display scale/rotation and video/session paths. | Gate: capture/privacy, OCR, display and recording E2Es pass on Rust. |
 | RM-039 | pending | RM-024, RM-036 | Add settled successor reads, stable effects and observation refresh rules without making uncertain actions replayable. | Gate: native-actions effect/settle cases pass with bounded latency. |
 | RM-040 | pending | RM-040A, RM-040B, RM-040C, RM-040D | Complete background/foreground keyboard, chords, holds and typed-text routes. | Gate: all native-actions and Chromium keyboard cases pass. |
@@ -74,7 +74,7 @@ Latest completed checkpoint: `RM-024B`, exact focused/full/retry gate
 ## Next task order
 
 With `RM-024B` complete, advance observation parity through `RM-024C1` → `RM-024C2A` →
-`RM-024C2C` → `RM-024C2` → `RM-024`,
+`RM-024C2C1` → `RM-024C2C2` → `RM-024C2C` → `RM-024C2` → `RM-024`,
 then settled reads/capture through `RM-039` →
 `RM-040D` and `RM-025`, then native workflows (`RM-043`–`RM-045`), JavaScript/browser
 (`RM-050`–`RM-053`), production app/CLI

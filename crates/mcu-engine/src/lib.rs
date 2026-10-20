@@ -33,6 +33,8 @@ mod windows;
 pub use windows::{ObservedWindow, WindowBounds};
 mod observation;
 pub use observation::{AppUnresponsiveStatus, Observation, ObserveOptions, WebAccessibilityStatus};
+mod distractions;
+pub use distractions::Distraction;
 
 const DEFAULT_OBSERVATION_TTL: Duration = Duration::from_secs(60);
 const MAX_ACTIVE_OBSERVATIONS: usize = 64;
@@ -585,9 +587,11 @@ pub enum ActionEffectKind {
 // sharing this crate's typed boundary. They are include fragments, not separate public APIs.
 include!("store.inc.rs");
 include!("service_trait.inc.rs");
+include!("service_state.inc.rs");
 include!("service.inc.rs");
 include!("service_metadata.inc.rs");
 include!("service_observation.inc.rs");
+include!("service_distractions.inc.rs");
 include!("service_blockers.inc.rs");
 include!("service_keys.inc.rs");
 include!("service_pointer.inc.rs");
@@ -617,6 +621,7 @@ mod native {
     include!("native_capture.inc.rs");
     include!("native_policy.inc.rs");
     include!("native_blockers.inc.rs");
+    include!("native_distractions.inc.rs");
     include!("native_settings_blockers.inc.rs");
     include!("native_read_budget.inc.rs");
     include!("native_chromium_accessibility.inc.rs");

@@ -58,8 +58,8 @@
     use super::{
         AX_READ_TIMEOUT, ActionResult, ActivationPolicy, AppTarget, AppUnresponsiveStatus,
         ApplicationSnapshot, Blocker, BlockerScanStatus, BlockerSnapshot,
-        CaptureOptions, ClickOptions, DragDeliveryRoute, DragOptions, DragResult, ElementFrame,
-        EngineError, EngineSnapshot, InsertTextOptions,
+        CaptureOptions, ClickOptions, Distraction, DragDeliveryRoute, DragOptions, DragResult,
+        ElementFrame, EngineError, EngineSnapshot, InsertTextOptions,
         InterventionStatus, KeyDelivery, KeyRoute, KeyRouteResult, MovePointerOptions,
         OBSERVATION_BUDGET, Observation, ObserveOptions, ObservedAction, ObservedElement,
         ObservedWindow,
@@ -399,6 +399,7 @@
             windows,
             native_blockers,
             blocker_scan,
+            distractions: Vec::new(),
             elements,
             truncated,
             elapsed_ms: started.elapsed().as_secs_f64() * 1_000.0,

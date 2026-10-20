@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AppTarget, Blocker, BlockerScanStatus, InterventionStatus, ObservedElement, ObservedWindow,
-    RunningApplication,
+    AppTarget, Blocker, BlockerScanStatus, Distraction, InterventionStatus, ObservedElement,
+    ObservedWindow, RunningApplication,
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -51,6 +51,8 @@ pub struct Observation {
     pub native_blockers: Vec<Blocker>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blocker_scan: Option<BlockerScanStatus>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub distractions: Vec<Distraction>,
     pub truncated: bool,
     pub elapsed_ms: f64,
     pub content_policy: String,

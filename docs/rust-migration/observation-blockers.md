@@ -188,3 +188,38 @@ Evidence:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T14-58-12-805Z/summary.json`;
 - isolated key-window and drag retries: pass:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T15-07-38-535Z/summary.json`.
+
+## Foreign-window baselines and persistence
+
+RM-024C2C1 adds a bounded per-engine `DistractionTracker`, keyed by MCP session and target pid. The
+first observation records the current on-screen window IDs as its baseline. Immediately before any
+observed action is consumed for dispatch, the tracker replaces that baseline from
+`CGWindowListCreate`; this action-side bookkeeping copies IDs only and reads no window descriptions.
+`turn_ended` removes the session's baselines and flags, and both maps have hard caps.
+
+On an explicit observation, only IDs absent from the baseline or previously flagged are described.
+At most six metadata rows are accepted: foreign owner, normal/floating layer, visible geometry at
+least 60×30 points, not protected, Settings, worker-owned or a known macOS system surface. The entry
+contains CoreGraphics title/geometry, owner identity, overlap and provenance, but empty `text` and
+`buttons`; no foreign AX tree is read. Distractions are separate from blockers and never refuse
+input. Once flagged, a window remains listed while it is on screen even after a later action makes
+it part of the baseline (`flaggedEarlier:true`, `appearedAfterLastAction:false`).
+
+The focused E2E takes a first observation, dispatches a real AX action, creates a new foreign popup,
+verifies metadata-only distraction output and privacy, dispatches a second action, and verifies
+persistence. Both fixtures remain inactive and the target records two actions.
+
+Evidence:
+
+- red missing distraction list after successful actions/popup:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T15-21-23-764Z/summary.json`;
+- exact-source action-baseline/persistence/privacy gate: pass:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T16-05-34-131Z/summary.json`;
+- cumulative 33-suite run: 29 suites passed before a stale guest Chromium process stalled; the
+  candidate runner was stopped and the artifact is explicitly incomplete:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T15-35-01-898Z/exits.txt`;
+- cold isolated Chromium retry: pass:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T15-54-46-065Z/summary.json`;
+- all three suites not reached by the interrupted matrix (`rust-scroll-routing`,
+  `rust-pointer-cleanup`, `rust-pointer-foreground`): pass:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T15-57-37-971Z/summary.json`.

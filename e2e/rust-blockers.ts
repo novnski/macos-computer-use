@@ -230,6 +230,7 @@ try {
     (protectedFixtureState.windowIds?.length ?? 0) > 0,
     JSON.stringify(protectedFixtureState),
   );
+
   const foreignFixtureState = await onScreenWindowState(readForeignState);
   assert.ok(
     (foreignFixtureState.windowIds?.length ?? 0) > 0,

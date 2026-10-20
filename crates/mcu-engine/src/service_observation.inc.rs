@@ -91,6 +91,11 @@ impl LocalEngine {
         self.require_operator(control, &stored.app)?;
         self.interventions.validate(&stored.intervention)?;
         if self.observation_store().consume(observation_id) {
+            self.distractions.note_action(
+                control.session_id(),
+                stored.app.pid,
+                native::on_screen_window_ids(),
+            );
             Ok(())
         } else {
             Err(EngineError::StaleObservation)
@@ -119,6 +124,7 @@ impl LocalEngine {
         match native::observe(&options, observation_id, ttl, Some(control)) {
             Ok(mut observation) => {
                 observation.intervention = self.interventions.finish(intervention_read, true);
+                self.attach_distractions(control.session_id(), &mut observation);
                 self.observation_store().insert(
                     observation.observation_id.clone(),
                     &observation,

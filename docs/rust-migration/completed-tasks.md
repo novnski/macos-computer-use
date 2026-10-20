@@ -96,4 +96,5 @@ All timestamp-only paths above are under
 | RM-024C2B2B | complete | RM-024C2B2B1, RM-024C2B2B2 | System Settings/file-panel policy and standalone blocker report tool. | B1/B2 gates above. |
 | RM-024C2B2 | complete | RM-024C2B2A, RM-024C2B2B | Bounded foreign modal, System Settings and standalone blocker contracts. | B2A/B2B gates above. |
 | RM-024C2B | complete | RM-024C2B1, RM-024C2B2 | Protected, Settings and ordinary foreign blocker context plus a standalone read-only report. | Full blocker gates above. |
+| RM-024C2C1 | complete | RM-024C2B | Per-session first/action window-id baselines with metadata-only new foreign-window context and persistent flagged state. | `rust-distractions` `2026-10-20T16-05-34-131Z`; split matrix evidence `15-35-01-898Z`, `15-54-46-065Z`, `15-57-37-971Z`. |
 | RM-070 | complete | RM-001 | Metadata-only JSONL telemetry and trace/span context. | `22c0c91`; Rust-suite telemetry assertions. |

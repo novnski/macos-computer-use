@@ -8,6 +8,7 @@ if statePath.isEmpty { exit(2) }
 
 final class Delegate: NSObject, NSApplicationDelegate {
     var window: NSWindow!
+    var popup: NSWindow?
 
     func writeState() {
         let rows = (CGWindowListCopyWindowInfo(
@@ -20,6 +21,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
             "pid": Int(getpid()),
             "active": NSApp.isActive,
             "windowIds": rows.compactMap { $0[kCGWindowNumber as String] as? Int },
+            "popupVisible": popup?.isVisible ?? false,
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: state) else { return }
         try? data.write(to: URL(fileURLWithPath: statePath), options: .atomic)
@@ -52,11 +54,36 @@ final class Delegate: NSObject, NSApplicationDelegate {
         dismiss.frame = NSRect(x: 24, y: 100, width: 120, height: 32)
         window.contentView?.addSubview(dismiss)
         window.orderFrontRegardless()
+        let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in self?.poll() }
+        RunLoop.main.add(timer, forMode: .common)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self.writeState() }
     }
 
     func applicationDidBecomeActive(_ notification: Notification) { writeState() }
     func applicationDidResignActive(_ notification: Notification) { writeState() }
+
+    func poll() {
+        let commandPath = statePath + ".cmd"
+        guard let command = try? String(contentsOfFile: commandPath, encoding: .utf8),
+              command.trimmingCharacters(in: .whitespacesAndNewlines) == "popup" else {
+            writeState(); return
+        }
+        try? FileManager.default.removeItem(atPath: commandPath)
+        if popup == nil {
+            let panel = NSWindow(
+                contentRect: NSRect(
+                    x: window.frame.minX + 40, y: window.frame.minY + 40,
+                    width: 320, height: 180
+                ),
+                styleMask: [.titled], backing: .buffered, defer: false
+            )
+            panel.title = "New foreign popup"
+            panel.contentView = NSTextField(labelWithString: "foreign-popup-private-content")
+            panel.orderFrontRegardless()
+            popup = panel
+        }
+        writeState()
+    }
 }
 
 let app = NSApplication.shared

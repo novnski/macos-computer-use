@@ -4,6 +4,8 @@ export type FixtureState = {
   sheetVisible: boolean;
   windowIds?: number[];
   windowNames?: string[];
+  actionCount?: number;
+  popupVisible?: boolean;
 };
 
 export type Element = {
@@ -51,6 +53,24 @@ export type Observation = {
     settingsFilePanelsSkipped?: number;
     blockers: number;
   };
+  distractions?: Distraction[];
+};
+
+export type Distraction = {
+  kind: string;
+  ownerName: string;
+  ownerBundleId: string;
+  ownerPid: number;
+  windowId?: number;
+  title: string;
+  text: string;
+  buttons: string[];
+  bounds: { x: number; y: number; width: number; height: number };
+  systemLookalike: boolean;
+  appearedAfterLastAction: boolean;
+  flaggedEarlier?: boolean;
+  overlapsTarget: boolean;
+  note: string;
 };
 
 export type BlockerReport = {

@@ -15,10 +15,11 @@ export const processEnv = () =>
 
 export async function onScreenWindowState(
   read: () => Promise<FixtureState>,
+  minimum = 1,
 ): Promise<FixtureState> {
   const deadline = Date.now() + 3_000;
   let state = await read();
-  while ((state.windowIds?.length ?? 0) === 0 && Date.now() < deadline) {
+  while ((state.windowIds?.length ?? 0) < minimum && Date.now() < deadline) {
     await Bun.sleep(25);
     state = await read();
   }
