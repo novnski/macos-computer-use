@@ -625,6 +625,7 @@ mod native {
     include!("native_scroll.inc.rs");
     include!("native_scroll_effect.inc.rs");
     include!("native_drag.inc.rs");
+    include!("native_drag_effect.inc.rs");
     include!("native_actions.inc.rs");
     include!("native_capture.inc.rs");
     include!("native_policy.inc.rs");

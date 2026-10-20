@@ -67,6 +67,7 @@
                 )
             })
             .transpose()?;
+        let slider_before = prepare_drag_slider(prepared.app.pid, path[0]);
         consume()?;
         if foreground {
             refresh_foreground_target(&mut prepared)
@@ -132,6 +133,13 @@
         }
         release.release();
         dispatched_pointer_checkpoint(prepared.app.pid, &mut checkpoint)?;
+        let effect = complete_drag_slider(
+            prepared.app.pid,
+            path[0],
+            *path.last().expect("validated drag path has an endpoint"),
+            slider_before,
+            &mut checkpoint,
+        )?;
         if foreground {
             hold_pointer(prepared.app.pid, 150, &mut checkpoint)?;
         }
@@ -158,6 +166,12 @@
             dispatched_points: steps.len(),
             points_per_segment,
             button_released: true,
+            route: effect.route,
+            mouse_events_ignored: effect.mouse_events_ignored,
+            fallback_applied: effect.fallback_applied,
+            fallback_error: effect.fallback_error,
+            before_value: effect.before_value,
+            after_value: effect.after_value,
         });
         Ok(result)
     }

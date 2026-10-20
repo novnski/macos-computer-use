@@ -1,7 +1,7 @@
 # Rust drag input
 
-Status: RM-042B1 background transport and RM-042B2 foreground ownership complete on 2026-10-20;
-ignored-slider effect repair is RM-042B3. Canonical ordering lives in the
+Status: RM-042B complete on 2026-10-20: background transport, foreground ownership and ignored-slider
+effect repair. Canonical ordering lives in the
 [Rust migration tracker](../RUST-MIGRATION-TASKS.md).
 
 ## Authority and schema
@@ -52,6 +52,21 @@ dwell.
 Policy refusal and a foreground PID/SkyLight override send nothing and preserve authority. Normal,
 cancellation and Pause cases all restore the user's exact secondary full-screen window and cursor.
 
+## Ignored-slider effect repair
+
+Before consuming authority, the engine hit-tests the start point and climbs at most four AX parents
+for a slider. It retains exact identity, frame, value, min/max, orientation and settable state. After
+the one drag and matching up, a bounded 30 ms read loop waits 90 ms of quiet after movement or 150 ms
+for unchanged value (300 ms maximum).
+
+If mouse events changed the value, `route: "mouse_events"` is verified and no fallback runs. An
+unchanged value may use one AX set only when a fresh start-point hit finds the identical slider and it
+is still settable. The endpoint fraction uses horizontal x or inverted vertical y, then maps through
+the original min/max. A second bounded read must reach that exact target. Unverified AX errors return
+an unknown post-dispatch outcome and are never retried; changed/unsettable sliders remain on the mouse
+route with zero fallback mutations. Cancellation occurs before effect repair and likewise produces
+zero sets.
+
 ## Native-fixture evidence
 
 `RustDragFixture.swift` exposes one observed drag pad and records target/source PID, window fields,
@@ -84,4 +99,13 @@ Evidence:
   `rust-key-window-lease` hit unrelated cumulative activation/start-state flakes:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T07-02-33-723Z/summary.json`;
 - exact isolated retry of those two suites: pass:
-  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T07-09-43-321Z/summary.json`.
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T07-09-43-321Z/summary.json`;
+- B3 red (normal mouse drag worked; effect metadata absent):
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T07-15-11-225Z/summary.json`;
+- B3 focused green: normal, ignored one-set repair, unsettable/replaced zero-set, cancellation zero-set:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T07-21-43-560Z/summary.json`;
+- exact 30-suite matrix: all drag/pointer/scroll and 26 other suites passed; the same two cumulative
+  focus/key-window fixtures flaked:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T07-24-14-981Z/summary.json`;
+- exact isolated retry of those two suites: pass:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T07-31-14-548Z/summary.json`.

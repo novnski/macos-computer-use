@@ -6,12 +6,14 @@
 
     use accessibility::{AXAttribute, AXUIElement, AXUIElementAttributes};
     use accessibility_sys::{
-        AXIsProcessTrusted, AXValueCreate, AXValueGetType, AXValueGetValue, AXValueRef,
+        AXIsProcessTrusted, AXUIElementCopyElementAtPosition, AXUIElementRef, AXValueCreate,
+        AXValueGetType, AXValueGetValue, AXValueRef,
         kAXMenuBarAttribute, kAXMenuBarItemRole, kAXMenuItemCmdCharAttribute,
         kAXMenuItemCmdModifiersAttribute, kAXMenuItemCmdVirtualKeyAttribute, kAXMenuItemRole,
-        kAXHorizontalScrollBarAttribute, kAXMenuRole, kAXPositionAttribute, kAXScrollAreaRole,
-        kAXSecureTextFieldSubrole, kAXSelectedTextAttribute, kAXSelectedTextRangeAttribute,
-        kAXSizeAttribute, kAXValueTypeCFRange, kAXValueTypeCGPoint, kAXValueTypeCGSize,
+        kAXHorizontalScrollBarAttribute, kAXMaxValueAttribute, kAXMenuRole, kAXMinValueAttribute,
+        kAXOrientationAttribute, kAXPositionAttribute, kAXScrollAreaRole, kAXSecureTextFieldSubrole,
+        kAXSelectedTextAttribute, kAXSelectedTextRangeAttribute, kAXSizeAttribute,
+        kAXValueTypeCFRange, kAXValueTypeCGPoint, kAXValueTypeCGSize, kAXVerticalOrientationValue,
         kAXVerticalScrollBarAttribute,
     };
     use core_foundation::{
@@ -54,8 +56,8 @@
 
     use super::{
         AX_READ_TIMEOUT, ActionResult, ActivationPolicy, AppTarget, ApplicationSnapshot,
-        CaptureOptions, ClickOptions, DragOptions, DragResult, ElementFrame, EngineError,
-        EngineSnapshot, InsertTextOptions,
+        CaptureOptions, ClickOptions, DragDeliveryRoute, DragOptions, DragResult, ElementFrame,
+        EngineError, EngineSnapshot, InsertTextOptions,
         InterventionStatus, KeyDelivery, KeyRoute, KeyRouteResult, MovePointerOptions,
         OBSERVATION_BUDGET, Observation, ObserveOptions, ObservedAction, ObservedElement,
         Permissions, PlatformCapabilities, PointerAppKind, PointerButton, PointerPoint,

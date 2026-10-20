@@ -77,4 +77,6 @@ All timestamp-only paths above are under
 | RM-042A | complete | RM-042A1, RM-042A2 | Calibrated background/foreground wheel delivery with effect classification, bounded settlement and no-replay scrollbar fallback. | A2 gates above; earlier 27/27 matrix `2026-10-20T05-31-34-835Z`. |
 | RM-042B1 | complete | RM-042A | Observed-window background drag paths with deterministic interpolation and last-delivered-point button-up cleanup. | `rust-drag-routing` `2026-10-20T06-29-17-028Z`; 28-suite matrix `06-22-25-560Z`. |
 | RM-042B2 | complete | RM-042B1 | Policy-gated session drag with per-sample real-cursor fidelity and exact cursor/app/key-window/Space restoration. | `rust-drag-foreground` `2026-10-20T06-59-36-233Z`; 29-suite matrix/retry `07-02-33-723Z`, `07-09-43-321Z`. |
+| RM-042B3 | complete | RM-042B2 | One retained/revalidated AX-slider endpoint repair only when mouse drag value remained unchanged. | `rust-drag-slider` `2026-10-20T07-21-43-560Z`; 30-suite matrix/retry `07-24-14-981Z`, `07-31-14-548Z`. |
+| RM-042B | complete | RM-042B1, RM-042B2, RM-042B3 | Background/foreground multi-point drag with observed-window authority, guaranteed up cleanup and ignored-slider effect repair. | Three drag suites; gates above. |
 | RM-070 | complete | RM-001 | Metadata-only JSONL telemetry and trace/span context. | `22c0c91`; Rust-suite telemetry assertions. |
