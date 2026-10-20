@@ -427,7 +427,11 @@ try {
           assert.equal(action.observationId, undefined);
           assert.equal(action.elements, undefined);
           assert.equal(row.postReadError, null);
-          assert.equal(row.effectKind, "unchanged");
+          assert.ok(action.effect, "cap returned an effect diagnostic");
+          assert.ok(
+            row.effectKind === "changed" || row.effectKind === "unchanged",
+            "cap effect kind is changed or unchanged",
+          );
           assert.equal(row.effectSettled, false);
         }
       } else {

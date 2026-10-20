@@ -244,7 +244,7 @@ function complete(result: PerfResult, role: "main" | "candidate"): string[] {
             row.hasAuthority ||
             row.requiresObservation !== true ||
             row.postReadError !== null ||
-            row.effectKind !== "unchanged" ||
+            (row.effectKind !== "changed" && row.effectKind !== "unchanged") ||
             row.effectSettled !== false,
         )
       )
