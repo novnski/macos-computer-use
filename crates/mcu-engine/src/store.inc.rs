@@ -6,7 +6,6 @@ struct StoredObservation {
     intervention: InterventionStatus,
     elements: Vec<ObservedElement>,
 }
-
 struct ObservationStore {
     ttl: Duration,
     active: HashMap<String, StoredObservation>,
@@ -421,23 +420,5 @@ impl EngineError {
             Self::CancelledAfterDispatch | Self::TimeoutAfterDispatch => Outcome::Unknown,
             _ => Outcome::Error,
         }
-    }
-}
-
-fn classify_effect(before: &[ObservedElement], after: &[ObservedElement]) -> ActionEffect {
-    let shared = before.len().min(after.len());
-    let changed = before[..shared]
-        .iter()
-        .zip(&after[..shared])
-        .filter(|(left, right)| left != right)
-        .count()
-        + before.len().abs_diff(after.len());
-    ActionEffect {
-        kind: if changed == 0 {
-            ActionEffectKind::Unchanged
-        } else {
-            ActionEffectKind::Changed
-        },
-        changed_elements: changed,
     }
 }

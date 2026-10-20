@@ -75,7 +75,12 @@ type PressResult = {
   observationId?: string;
   expiresInMs?: number;
   elements?: Observation["elements"];
-  effect?: { kind: "changed" | "unchanged"; changedElements: number };
+  effect?: {
+    kind: "changed" | "unchanged";
+    changedElements: number;
+    settleMs?: number;
+    settled?: boolean;
+  };
 };
 
 const readState = async (): Promise<FixtureState> =>
@@ -109,6 +114,8 @@ let result: PressResult | undefined;
 let chainedResult: PressResult | undefined;
 let openPanelResult: PressResult | undefined;
 let closePanelResult: PressResult | undefined;
+let delayedPanelResult: PressResult | undefined;
+let delayedPanelElapsedMs = 0;
 let replayText = "";
 let expiredText = "";
 let invalidText = "";
@@ -331,6 +338,45 @@ try {
   );
   await mark("concurrent_press_guarded");
 
+  const beforeDelayedPanel = await observe();
+  const openPanel = beforeDelayedPanel.elements.find(
+    (element) => element.identifier === "batch.open-panel",
+  );
+  assert.ok(openPanel, "main-window observation contains delayed Open panel");
+  const delayedStarted = Date.now();
+  const delayed = await press(
+    beforeDelayedPanel.observationId,
+    openPanel?.id ?? "",
+  );
+  delayedPanelElapsedMs = Date.now() - delayedStarted;
+  const delayedText =
+    delayed.content.find((item) => item.type === "text")?.text ?? "";
+  assert.equal(delayed.isError, false, delayedText);
+  delayedPanelResult = JSON.parse(delayedText) as PressResult;
+  assert.equal(delayedPanelResult.effect?.kind, "changed");
+  assert.equal(delayedPanelResult.effect?.settled, true);
+  assert.ok((delayedPanelResult.effect?.settleMs ?? 0) >= 500);
+  assert.ok(delayedPanelElapsedMs >= 500 && delayedPanelElapsedMs < 2_000);
+  const delayedClose = delayedPanelResult.elements?.find(
+    (element) => element.identifier === "batch.close-panel",
+  );
+  assert.ok(delayedClose, "settled successor includes delayed panel control");
+  const delayedClosed = await press(
+    delayedPanelResult.observationId ?? "",
+    delayedClose?.id ?? "",
+  );
+  assert.equal(
+    delayedClosed.isError,
+    false,
+    delayedClosed.content.find((item) => item.type === "text")?.text ?? "",
+  );
+  await eventually(
+    readState,
+    (state) => !state.panelOpen,
+    "delayed fixture panel closed",
+  );
+  await mark("delayed_panel_successor_completed");
+
   // A paired read covers every app window, so a control opened in another panel is immediately
   // usable through the returned successor observation.
   const beforePanel = await observe();
@@ -415,8 +461,8 @@ assert.equal(
   pressSpans.filter(
     (event) => (event.fields as Record<string, unknown>)?.outcome === "success",
   ).length,
-  5,
-  "trace records the serial chain, concurrent winner and multi-window chain",
+  7,
+  "trace records the serial chain, concurrent winner and immediate/delayed multi-window chains",
 );
 assert.ok(
   pressSpans.filter(
@@ -432,6 +478,8 @@ const evidence = {
   chainedResult,
   openPanelResult,
   closePanelResult,
+  delayedPanelResult,
+  delayedPanelElapsedMs,
   invalidText,
   replayText,
   expiredText,

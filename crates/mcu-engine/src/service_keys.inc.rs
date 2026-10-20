@@ -61,7 +61,14 @@ impl LocalEngine {
         })?;
         control.check_after_dispatch()?;
         result.intervention = Some(intervention);
-        Ok(self.action_successor_for(&app, 80, 10, None, result))
+        Ok(self.action_successor_for(
+            &app,
+            80,
+            10,
+            None,
+            Duration::ZERO,
+            result,
+        ))
     }
 
     fn observed_press_key(

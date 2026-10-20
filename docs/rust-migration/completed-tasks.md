@@ -103,4 +103,5 @@ All timestamp-only paths above are under
 | RM-024C2C | complete | RM-024C2C1, RM-024C2C2 | Foreign-window baselines/persistence and bounded target-owned system-lookalikes. | C1/C2 gates above. |
 | RM-024C2 | complete | RM-024C2A, RM-024C2B, RM-024C2C | Explicit bounded blocker/distraction context with protected-system, privacy and non-blocking guarantees. | All C2 gates above. |
 | RM-024 | complete | RM-024A, RM-024B, RM-024C1, RM-024C2 | Production observation parity for stable identity/parents/settable state, adaptive reads, compact typed presentation, blockers and distractions. | 35-suite final matrix/retry `17-02-02-743Z`, `17-12-30-191Z`; component gates above. |
+| RM-039A | complete | RM-024, RM-036 | Stable-ID effect diffs and adaptive AXPress successor settlement with a usable delayed-result authority. | `rust-press` `2026-10-20T18-15-11-743Z`; 35-suite matrix/retry `18-17-33-234Z`, `18-27-14-062Z`. |
 | RM-070 | complete | RM-001 | Metadata-only JSONL telemetry and trace/span context. | `22c0c91`; Rust-suite telemetry assertions. |

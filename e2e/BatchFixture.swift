@@ -202,6 +202,9 @@ final class BatchFixture: NSObject, NSApplicationDelegate {
                 styleMask: [.titled, .closable], backing: .buffered, defer: false)
             other.title = "Batch Panel"
             other.isReleasedWhenClosed = false
+            let content = NSStackView(views: [self.button("Close panel", "batch.close-panel", #selector(self.closePanel))])
+            content.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
+            other.contentView = content
             other.orderFront(nil)
             self.panel = other
             self.record("panel_opened")

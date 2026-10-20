@@ -574,9 +574,11 @@ pub struct ForegroundLeaseResult {
 pub struct ActionEffect {
     pub kind: ActionEffectKind,
     pub changed_elements: usize,
+    pub settle_ms: u64,
+    pub settled: bool,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ActionEffectKind {
     Changed,
@@ -586,6 +588,7 @@ pub enum ActionEffectKind {
 // Cohesive implementation fragments stay below the repository's authored-file token ceiling while
 // sharing this crate's typed boundary. They are include fragments, not separate public APIs.
 include!("store.inc.rs");
+include!("store_effect.inc.rs");
 include!("service_trait.inc.rs");
 include!("service_state.inc.rs");
 include!("service.inc.rs");

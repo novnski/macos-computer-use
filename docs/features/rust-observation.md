@@ -1,7 +1,7 @@
 # Rust observation parity
 
-Status: RM-024A identity/graph/settable and RM-024B adaptive read-budget/renderer checkpoints complete
-on 2026-10-20. Blocker and compact production formatting are RM-024C.
+Status: RM-024 production observation parity and RM-039A AXPress successor settlement complete on
+2026-10-20.
 
 ## Stable native identity
 
@@ -149,3 +149,33 @@ Evidence:
 The explicit target-owned, protected, foreign, Settings and standalone blocker contracts—and the
 remaining distraction work—live in
 [Rust blocker context](../rust-migration/observation-blockers.md).
+
+## Adaptive action successors
+
+RM-039A makes a successful `AXPress` return the first meaningful settled observation rather than a
+potentially stale immediate snapshot. The engine reads immediately. If stable element IDs show a
+removal, a meaningful change to an existing element, or a newly actionable element, it returns
+without a fixed delay. An unchanged first read gets a 650 ms quiet window followed by 75 ms polls,
+bounded by 1.3 seconds. Newly exposed title-bar close/minimize/zoom/full-screen controls alone do not
+declare settlement, because macOS can publish those before the action's actual content.
+
+Effect counts are set diffs keyed by stable element ID, not traversal-position comparisons. Results
+now include `settleMs` and `settled`; only the final selected successor enters the observation store.
+A later failed poll retains the last usable successor and reports `postReadError`. A failed first
+read preserves the already-dispatched success with no successor authority, so the action never
+becomes replayable. Other AX mutations and direct key/menu successors retain their zero-wait read;
+controlled physical-input settlement is RM-039B.
+
+The final VM artifact observed immediate changes in 35–58 ms. A fixture panel intentionally opened
+600 ms after `AXPress`; the action selected a changed successor at 729 ms (842 ms call wall time),
+returned its stable `Close panel` ID and used that authority to close the panel. Evidence:
+
+- red immediate-only successor, before settlement:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T17-19-20-542Z/summary.json`;
+- focused delayed-successor gate: pass:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T18-15-11-743Z/summary.json`;
+- exact 35-suite matrix: 34 passed; only the known cumulative key-window fixture missed its initial
+  secondary-window activation before product use:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T18-17-33-234Z/summary.json`;
+- isolated key-window retry: pass:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T18-27-14-062Z/summary.json`.

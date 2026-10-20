@@ -120,7 +120,11 @@ impl LocalEngine {
         let result = native::perform_action(&stored, element_id, action, || {
             self.consume_observation(&stored, observation_id, control)
         })?;
-        Ok(self.action_successor(&stored, result))
+        Ok(if matches!(action, ObservedAction::Press) {
+            self.settled_action_successor(&stored, result)
+        } else {
+            self.action_successor(&stored, result)
+        })
     }
 
     fn observed_set_value(
