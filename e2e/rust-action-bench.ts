@@ -163,6 +163,8 @@ type Action = {
   elements?: Observation["elements"];
   effect?: { kind?: string; settled?: boolean; settleMs?: number };
 };
+const validTiming = (value: number | null) =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0;
 const readState = async (): Promise<FixtureState> =>
   JSON.parse(await readFile(statePath, "utf8"));
 let fixture: BackgroundApp | undefined;
@@ -374,6 +376,14 @@ try {
       row.fixture.hungCompleted = after.hungCompleted;
       row.fixture.hungDurationMs = after.hungDurationMs;
       assert.equal(action.dispatched, true);
+      assert.ok(
+        validTiming(row.wallMs),
+        "MCP wall timing is finite and nonnegative",
+      );
+      assert.ok(
+        validTiming(row.dispatchMs),
+        "dispatch timing is finite and nonnegative",
+      );
       assert.equal(
         row.fixture.exactlyOnce,
         true,
@@ -385,7 +395,10 @@ try {
         assert.equal(row.postReadError, null);
         assert.equal(row.effectKind, "changed");
         assert.equal(row.effectSettled, true);
-        assert.ok(Number.isFinite(row.settleMs));
+        assert.ok(
+          validTiming(row.settleMs),
+          "settle timing is finite and nonnegative",
+        );
         assert.equal(after.visibleGeneration, after.generation);
         const visible = action.elements?.find(
           (item) => item.identifier === "rust.action-perf.generation",
@@ -395,22 +408,22 @@ try {
           `Generation: ${after.generation}`,
         );
       } else if (scenario === "unchanged") {
-        assert.equal(action.requiresObservation, true);
-        assert.equal(row.hasAuthority, false);
-        assert.equal(action.observationId, undefined);
-        assert.equal(action.elements, undefined);
-        assert.equal(row.postReadError, null);
-        assert.equal(row.effectKind, "unchanged");
-        assert.equal(row.effectSettled, false);
-        assert.ok(Number.isFinite(row.settleMs));
+        assert.equal(after.visibleGeneration, before.visibleGeneration);
+        assert.ok(
+          validTiming(row.settleMs),
+          "settle timing is finite and nonnegative",
+        );
+        if (role === "candidate") {
+          assert.equal(action.requiresObservation, true);
+          assert.equal(row.hasAuthority, false);
+          assert.equal(action.observationId, undefined);
+          assert.equal(action.elements, undefined);
+          assert.equal(row.postReadError, null);
+          assert.equal(row.effectKind, "unchanged");
+          assert.equal(row.effectSettled, false);
+        }
       } else {
-        assert.equal(action.requiresObservation, true);
-        assert.equal(row.hasAuthority, false);
-        assert.equal(action.observationId, undefined);
-        assert.equal(action.elements, undefined);
-        assert.equal(action.effect, undefined);
-        assert.ok(row.postReadError, "unhealthy successor error code");
-        assert.equal(row.settleMs, null);
+        assert.equal(after.visibleGeneration, before.visibleGeneration);
         assert.equal(after.hungReads, 1);
         assert.equal(after.hungCompleted, 1);
         assert.ok(
@@ -422,6 +435,15 @@ try {
             after.readPasses >= 2,
             "second successor read was exercised",
           );
+        if (role === "candidate") {
+          assert.equal(action.requiresObservation, true);
+          assert.equal(row.hasAuthority, false);
+          assert.equal(action.observationId, undefined);
+          assert.equal(action.elements, undefined);
+          assert.equal(action.effect, undefined);
+          assert.ok(row.postReadError, "unhealthy successor error code");
+          assert.equal(row.settleMs, null);
+        }
       }
       row.ok = true;
       row.outcome = "passed";

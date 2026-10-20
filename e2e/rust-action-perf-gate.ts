@@ -122,7 +122,7 @@ const absoluteBudgets: Record<
   "hung-first": { p95: 1700, max: 2000 },
   "hung-later": { p95: 1700, max: 2000 },
 };
-function complete(result: PerfResult): string[] {
+function complete(result: PerfResult, role: "main" | "candidate"): string[] {
   const errors: string[] = [];
   if (
     result.version !== actionPerfVersion ||
@@ -173,6 +173,25 @@ function complete(result: PerfResult): string[] {
     if (rows.some((row) => !numeric(row.wallMs)))
       errors.push(`${scenario}: missing wall timing`);
     const measured = rows.filter((row) => !row.warmup);
+    if (rows.some((row) => !numeric(row.dispatchMs)))
+      errors.push(`${scenario}: missing dispatch timing`);
+    if (
+      (scenario === "hung-first" || scenario === "hung-later") &&
+      rows.some(
+        (row) =>
+          row.fixture.hungCompleted !== 1 ||
+          (row.fixture.hungDurationMs ?? 0) < 1_700 ||
+          (scenario === "hung-later" && (row.fixture.readPasses ?? 0) < 2),
+      )
+    )
+      errors.push(`${scenario}: slow successor read was not verified`);
+    if (scenario !== "hung-first" && scenario !== "hung-later") {
+      if (rows.some((row) => !numeric(row.settleMs)))
+        errors.push(`${scenario}: missing settle timing`);
+      if (stats(measured.map((row) => row.settleMs))?.n !== 20)
+        errors.push(`${scenario}: settle statistics require 20 samples`);
+    }
+    if (role === "main") continue;
     if (scenario === "hung-first" || scenario === "hung-later") {
       if (rows.some((row) => row.settleMs !== null))
         errors.push(`${scenario}: unhealthy sample reported settle timing`);
@@ -189,21 +208,7 @@ function complete(result: PerfResult): string[] {
         errors.push(
           `${scenario}: unhealthy response authority contract failed`,
         );
-      if (
-        rows.some(
-          (row) =>
-            row.fixture.hungCompleted !== 1 ||
-            (row.fixture.hungDurationMs ?? 0) < 1_700 ||
-            (scenario === "hung-later" && (row.fixture.readPasses ?? 0) < 2),
-        )
-      )
-        errors.push(`${scenario}: slow successor read was not verified`);
     } else {
-      if (rows.some((row) => !numeric(row.settleMs)))
-        errors.push(`${scenario}: missing settle timing`);
-      const settle = stats(measured.map((row) => row.settleMs));
-      if (settle?.n !== 20)
-        errors.push(`${scenario}: settle statistics require 20 samples`);
       if (
         scenario === "unchanged" &&
         rows.some(
@@ -243,8 +248,10 @@ function compare(
 ) {
   const failures: string[] = [];
   const blocked: string[] = [];
-  blocked.push(...complete(baseline).map((e) => `baseline: ${e}`));
-  failures.push(...complete(candidate).map((e) => `candidate: ${e}`));
+  const baselineErrors = complete(baseline, "main");
+  const candidateErrors = complete(candidate, "candidate");
+  blocked.push(...baselineErrors.map((e) => `baseline: ${e}`));
+  failures.push(...candidateErrors.map((e) => `candidate: ${e}`));
   if (baseline.metadata.role !== "main")
     blocked.push("baseline role must be main");
   if (candidate.metadata.role !== "candidate")
@@ -291,8 +298,11 @@ function compare(
     JSON.stringify(baseline.scenarios) !== JSON.stringify(candidate.scenarios)
   )
     blocked.push("baseline and candidate scenario sets differ");
+  const relativeAllowed = blocked.length === 0 && candidateErrors.length === 0;
   const candidateSummary = summarize(candidate.samples, candidate.scenarios);
-  const baselineSummary = summarize(baseline.samples, baseline.scenarios);
+  const baselineSummary = relativeAllowed
+    ? summarize(baseline.samples, baseline.scenarios)
+    : {};
   for (const scenario of candidate.scenarios) {
     const current = candidateSummary[scenario];
     const previous = baselineSummary[scenario];
@@ -311,7 +321,12 @@ function compare(
       failures.push(
         `${scenario}: absolute wall budget (p50 ${current.wallMs.p50}, p95 ${current.wallMs.p95}, max ${current.wallMs.max})`,
       );
-    if (!previous?.wallMs || previous.wallMs.n !== 20) {
+    if (current.dispatchMs?.n !== 20)
+      failures.push(
+        `${scenario}: candidate dispatch timing requires 20 samples`,
+      );
+    if (!relativeAllowed) continue;
+    if (previous?.wallMs?.n !== 20) {
       blocked.push(`${scenario}: baseline wall statistics unavailable`);
       continue;
     }
@@ -322,13 +337,8 @@ function compare(
       failures.push(
         `${scenario}: settled wall regression (p50 +${rounded(current.wallMs.p50 - previous.wallMs.p50)}, p95 +${rounded(current.wallMs.p95 - previous.wallMs.p95)})`,
       );
-    if (!current.dispatchMs || current.dispatchMs.n !== 20) {
-      failures.push(
-        `${scenario}: candidate dispatch timing requires 20 samples`,
-      );
-      continue;
-    }
-    if (!previous.dispatchMs || previous.dispatchMs.n !== 20) {
+    if (current.dispatchMs?.n !== 20) continue;
+    if (previous.dispatchMs?.n !== 20) {
       blocked.push(`${scenario}: baseline dispatch timing requires 20 samples`);
       continue;
     }
@@ -338,6 +348,15 @@ function compare(
     )
       failures.push(
         `${scenario}: dispatch regression (p50 +${rounded(current.dispatchMs.p50 - previous.dispatchMs.p50)}, p95 +${rounded(current.dispatchMs.p95 - previous.dispatchMs.p95)})`,
+      );
+    if (
+      current.settleMs?.n === 20 &&
+      previous.settleMs?.n === 20 &&
+      (current.settleMs.p50 > previous.settleMs.p50 + 30 ||
+        current.settleMs.p95 > previous.settleMs.p95 + 75)
+    )
+      failures.push(
+        `${scenario}: settle regression (p50 +${rounded(current.settleMs.p50 - previous.settleMs.p50)}, p95 +${rounded(current.settleMs.p95 - previous.settleMs.p95)})`,
       );
   }
   return {
