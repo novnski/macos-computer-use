@@ -230,6 +230,7 @@ pub struct ObserveOptions {
     pub target: AppTarget,
     pub limit: usize,
     pub max_depth: usize,
+    pub include_blockers: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -454,7 +455,13 @@ impl ObserveOptions {
             target,
             limit: limit.clamp(1, 2_000),
             max_depth: max_depth.clamp(1, 32),
+            include_blockers: false,
         }
+    }
+
+    pub fn with_blockers(mut self, include_blockers: bool) -> Self {
+        self.include_blockers = include_blockers;
+        self
     }
 }
 
@@ -558,6 +565,8 @@ pub struct ObservedElement {
     /// Scalar AXValue. Secure fields are always `[REDACTED]` without reading AXValue.
     pub value: Option<String>,
     pub secure: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub modal: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub settable: Option<bool>,
     pub actions: Vec<String>,

@@ -135,6 +135,9 @@ struct RustObserveParams {
     /// Present every row or only actionable controls and structural anchors.
     #[serde(default)]
     filter: RustObserveFilter,
+    /// Add the target app's bounded, passive modal-blocker report.
+    #[serde(default, rename = "includeBlockers")]
+    include_blockers: bool,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -395,6 +398,7 @@ struct MigrationStatus {
 
 // The migration catalog and runtime are split into cohesive fragments to stay reviewable.
 include!("observe_presentation.inc.rs");
+include!("observe_blockers.inc.rs");
 include!("tools.inc.rs");
 include!("scroll_router.inc.rs");
 include!("drag_router.inc.rs");

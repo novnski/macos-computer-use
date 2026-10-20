@@ -30,6 +30,8 @@ struct PresentedObservation {
     elapsed_ms: f64,
     content_policy: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    blockers: Option<Vec<PresentedBlocker>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     app_unresponsive: Option<mcu_engine::AppUnresponsiveStatus>,
     #[serde(skip_serializing_if = "is_false")]
     truncated_by_time: bool,
@@ -48,6 +50,8 @@ struct PresentedElement {
     actions: Vec<String>,
     depth: usize,
     secure: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    modal: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     parent: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -85,6 +89,7 @@ impl From<mcu_engine::Observation> for PresentedObservation {
             intervention: value.intervention,
             elapsed_ms: value.elapsed_ms,
             content_policy: value.content_policy,
+            blockers: None,
             app_unresponsive: value.app_unresponsive,
             truncated_by_time: value.truncated_by_time,
             web_accessibility: value.web_accessibility,
@@ -103,6 +108,7 @@ impl From<mcu_engine::ObservedElement> for PresentedElement {
             actions: value.actions,
             depth: value.depth,
             secure: value.secure,
+            modal: value.modal,
             parent: value.parent_id,
             bounds: value.frame,
             enabled: value.enabled,
@@ -264,6 +270,9 @@ fn observation_text(
             if window.on_screen { "" } else { " offscreen" }
         ));
     }
+    if let Some(blockers) = &observation.blockers {
+        lines.extend(blocker_lines(observation, blockers));
+    }
     match filter {
         RustObserveFilter::All => {
             lines.extend(
@@ -396,8 +405,12 @@ fn present_observation(
     observation: mcu_engine::Observation,
     format: RustObserveFormat,
     filter: RustObserveFilter,
+    include_blockers: bool,
 ) -> CallToolResult {
-    let observation = PresentedObservation::from(observation);
+    let mut observation = PresentedObservation::from(observation);
+    if include_blockers {
+        observation.blockers = Some(app_blockers(&observation));
+    }
     let filtered = filtered_observation(&observation, filter);
     let structured = serde_json::json!({ "ok": true, "data": filtered });
     let text = match format {

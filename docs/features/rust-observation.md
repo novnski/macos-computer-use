@@ -143,3 +143,39 @@ Evidence:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T10-50-19-098Z/summary.json`;
 - isolated key-window retry: pass:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T10-58-24-703Z/summary.json`.
+
+## Target-owned blocking UI
+
+RM-024C2A adds `includeBlockers: true` to the Rust observe schema. The option is explicit all the
+way into `ObserveOptions`: ordinary observations make no `AXModal` read and expose neither modal
+metadata nor a blocker field. An opted-in read adds one bounded `AXModal` attribute read only for
+window/sheet roles, then classifies the already-read tree in the Rust MCP presentation layer.
+
+The report matches the production names and policy for target-owned UI:
+
+- `AXSheet` is `app_sheet`, window-scoped, blocking and ordinary/dismissible;
+- an `AXWindow` with `AXModal=true` is classified as alert, panel, dialog or titled modal window;
+- static text only supplies a 600-character message; secure fields stay `[REDACTED]` in the tree and
+  are represented only by `hasSecureField: true` in blocker context;
+- up to 12 button titles and their existing stable `elementId`s are included, so no second AX walk
+  or synthetic target registration is needed;
+- window ids are matched only to the app's AX-owned CoreGraphics windows, and attached sheets carry
+  their parent window id when the bounded tree exposes that relation;
+- default text contains the same blocker summary as structured content, while the default
+  `includeBlockers: false` path remains byte- and read-compatible with RM-024C1.
+
+The native fixture presents an inactive `NSAlert` sheet containing static text, two buttons and a
+secure field. It verifies camelCase schema publication, explicit omission, alert classification,
+button-id reachability, secret absence from both forms and unchanged foreground.
+
+Evidence:
+
+- red missing blocker report:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T11-10-26-714Z/summary.json`;
+- strict explicit-read sheet contract: pass:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T11-26-01-692Z/summary.json`;
+- expanded 32-suite matrix: 31/32 pass; `rust-read-budget` alone missed an out-of-band fixture
+  command before its first product call:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T11-27-57-197Z/summary.json`;
+- isolated read-budget retry, including slow/hung/SIGSTOP cases: pass:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T11-36-03-707Z/summary.json`.

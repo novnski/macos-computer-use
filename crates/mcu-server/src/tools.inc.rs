@@ -37,6 +37,7 @@ impl MigrationServer {
             max_depth,
             format,
             filter,
+            include_blockers,
         }): Parameters<RustObserveParams>,
         cancellation: CancellationToken,
     ) -> CallToolResult {
@@ -47,11 +48,14 @@ impl MigrationServer {
         let target = app_target(app);
         let result = self
             .cancellable_engine_typed(
-                EngineRequest::Observe(ObserveOptions::bounded(
-                    target,
-                    limit.unwrap_or(100),
-                    max_depth.unwrap_or(12),
-                )),
+                EngineRequest::Observe(
+                    ObserveOptions::bounded(
+                        target,
+                        limit.unwrap_or(100),
+                        max_depth.unwrap_or(12),
+                    )
+                    .with_blockers(include_blockers),
+                ),
                 trace.child(),
                 cancellation,
                 |response| match response {
@@ -64,7 +68,7 @@ impl MigrationServer {
         match result {
             Ok(observation) => {
                 span.finish(Outcome::Success, None);
-                present_observation(observation, format, filter)
+                present_observation(observation, format, filter, include_blockers)
             }
             Err(error) => {
                 span.finish(

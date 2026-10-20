@@ -89,6 +89,19 @@
         let text = (role.as_deref() == Some("AXStaticText"))
             .then(|| value.clone())
             .flatten();
+        let modal = (traversal.options.include_blockers
+            && role
+                .as_deref()
+                .is_some_and(|role| matches!(role, "AXWindow" | "AXSheet")))
+            .then(|| {
+                let attribute = AXAttribute::<CFType>::new(&CFString::new("AXModal"));
+                traversal
+                    .budget
+                    .read(element, || element.attribute(&attribute))
+                    .and_then(|value| value.downcast::<CFBoolean>())
+                    .map(bool::from)
+            })
+            .flatten();
         let settable = (!secure
             && role
                 .as_deref()
@@ -160,6 +173,7 @@
             text,
             value,
             secure,
+            modal,
             settable,
             actions,
             selected_text_range,
