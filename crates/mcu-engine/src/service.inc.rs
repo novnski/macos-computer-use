@@ -234,6 +234,8 @@ impl EngineService for LocalEngine {
             EngineRequest::Capture(_) => "engine.capture",
             EngineRequest::Press(_) => "engine.press",
             EngineRequest::PressKey(_) => "engine.press_key",
+            EngineRequest::Click(_) => "engine.click",
+            EngineRequest::MovePointer(_) => "engine.move_pointer",
             EngineRequest::AxAction(_) => "engine.ax_action",
             EngineRequest::SetValue(_) => "engine.set_value",
             EngineRequest::SelectText(_) => "engine.select_text",
@@ -270,6 +272,12 @@ impl EngineService for LocalEngine {
             EngineRequest::PressKey(options) => self
                 .press_key_request(options, &control)
                 .map(EngineResponse::PressKey),
+            EngineRequest::Click(options) => self
+                .observed_click(options, &control)
+                .map(EngineResponse::Click),
+            EngineRequest::MovePointer(options) => self
+                .observed_move_pointer(options, &control)
+                .map(EngineResponse::MovePointer),
             EngineRequest::AxAction(options) => self
                 .observed_action(
                     &options.observation_id,
@@ -351,6 +359,8 @@ impl EngineService for LocalEngine {
             Ok(
                 EngineResponse::Press(result)
                 | EngineResponse::PressKey(result)
+                | EngineResponse::Click(result)
+                | EngineResponse::MovePointer(result)
                 | EngineResponse::AxAction(result)
                 | EngineResponse::SetValue(result)
                 | EngineResponse::SelectText(result)
@@ -393,6 +403,11 @@ impl EngineService for LocalEngine {
                 | EngineError::MenuItemDisabled(_)
                 | EngineError::MenuSearchIncomplete
                 | EngineError::MenuChanged
+                | EngineError::PointerFrameUnavailable
+                | EngineError::PointerWindowUnavailable
+                | EngineError::PointerOutsideWindow
+                | EngineError::WindowRoutingUnavailable
+                | EngineError::SkyLightUnavailable
                 | EngineError::InterventionMonitorUnavailable
                 | EngineError::UserInteractionActive(_)
                 | EngineError::UserInterventionRequiresObservation
@@ -411,6 +426,7 @@ impl EngineService for LocalEngine {
             Err(
                 EngineError::InputInterrupted
                 | EngineError::AppTerminatedDuringInput
+                | EngineError::PhysicalInputInterrupted(_)
                 | EngineError::ForegroundChanged
                 | EngineError::ForegroundLeaseInterrupted(_),
             ) => span.finish(

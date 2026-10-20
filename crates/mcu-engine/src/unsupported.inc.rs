@@ -3,9 +3,10 @@ mod native {
     use std::time::Duration;
 
     use super::{
-        ActionResult, ApplicationSnapshot, CaptureOptions, EngineError, EngineSnapshot,
-        InsertTextOptions, KeyDelivery, Observation, ObserveOptions, ObservedAction, Permissions,
-        ScreenCapture, SelectTextOptions, StoredObservation,
+        ActionResult, ApplicationSnapshot, CaptureOptions, ClickOptions, EngineError,
+        EngineSnapshot, InsertTextOptions, KeyDelivery, MovePointerOptions, Observation,
+        ObserveOptions, ObservedAction, Permissions, ScreenCapture, SelectTextOptions,
+        StoredObservation,
     };
 
     pub(super) fn resolve_target(
@@ -76,6 +77,24 @@ mod native {
     pub(super) fn press_prepared_menu_key(
         _prepared: PreparedMenuKey,
         _before_dispatch: impl FnOnce() -> Result<(), EngineError>,
+    ) -> Result<ActionResult, EngineError> {
+        Err(EngineError::UnsupportedPlatform)
+    }
+
+    pub fn click(
+        _state: &StoredObservation,
+        _options: &ClickOptions,
+        _consume: impl FnOnce() -> Result<(), EngineError>,
+        _checkpoint: impl FnMut() -> Result<(), EngineError>,
+    ) -> Result<ActionResult, EngineError> {
+        Err(EngineError::UnsupportedPlatform)
+    }
+
+    pub fn move_pointer(
+        _state: &StoredObservation,
+        _options: &MovePointerOptions,
+        _consume: impl FnOnce() -> Result<(), EngineError>,
+        _checkpoint: impl FnMut() -> Result<(), EngineError>,
     ) -> Result<ActionResult, EngineError> {
         Err(EngineError::UnsupportedPlatform)
     }

@@ -154,6 +154,51 @@ impl MigrationServer {
         .await
     }
 
+    /// Post one observed background click without moving the hardware pointer.
+    #[tool(
+        name = "mcu_rust_click",
+        description = "Click the finite center of one revalidated observed element with window-routed per-process events. Supports left/right/middle, count 1-3, a hold up to 10000 ms, and diagnostic auto/pid/skylight/skylight_primer routes. Never activates the app or moves the hardware pointer. Migration probe only."
+    )]
+    async fn rust_click(
+        &self,
+        Parameters(params): Parameters<RustClickParams>,
+        cancellation: CancellationToken,
+    ) -> CallToolResult {
+        self.click_tool(
+            ClickOptions {
+                observation_id: params.observation_id,
+                element_id: params.element_id,
+                button: params.button.map(Into::into).unwrap_or(PointerButton::Left),
+                count: params.count.unwrap_or(1),
+                duration_ms: params.duration_ms.unwrap_or(0),
+                pointer_route: params.pointer_route.map(Into::into).unwrap_or_default(),
+            },
+            cancellation,
+        )
+        .await
+    }
+
+    /// Post one observed background pointer move without moving the hardware pointer.
+    #[tool(
+        name = "mcu_rust_move",
+        description = "Move to the finite center of one revalidated observed element with one window-routed per-process mouseMoved event. Supports diagnostic auto/pid/skylight/skylight_primer routes; never activates the app or moves the hardware pointer. Migration probe only."
+    )]
+    async fn rust_move_pointer(
+        &self,
+        Parameters(params): Parameters<RustMovePointerParams>,
+        cancellation: CancellationToken,
+    ) -> CallToolResult {
+        self.move_pointer_tool(
+            MovePointerOptions {
+                observation_id: params.observation_id,
+                element_id: params.element_id,
+                pointer_route: params.pointer_route.map(Into::into).unwrap_or_default(),
+            },
+            cancellation,
+        )
+        .await
+    }
+
     /// Dispatch one allowlisted value adjustment from a fresh Rust observation.
     #[tool(
         name = "mcu_rust_ax_action",
@@ -420,52 +465,7 @@ impl MigrationServer {
         Parameters(RustScreenshotParams { app }): Parameters<RustScreenshotParams>,
         cancellation: CancellationToken,
     ) -> CallToolResult {
-        let trace = TraceContext::root().with_benchmark_env();
-        let span = self
-            .telemetry
-            .span(SafeLabel::from_static("mcp.rust_screenshot"), trace.clone());
-        let result = self
-            .cancellable_engine_typed(
-                EngineRequest::Capture(CaptureOptions {
-                    target: app_target(app),
-                }),
-                trace.child(),
-                cancellation,
-                |response| match response {
-                    EngineResponse::Capture(value) => Some(value),
-                    _ => None,
-                },
-                "capture",
-            )
-            .await;
-        match result {
-            Ok(capture) => {
-                let metadata = serde_json::json!({
-                    "app": capture.app,
-                    "windowId": capture.window_id,
-                    "frame": capture.frame,
-                    "pixelWidth": capture.pixel_width,
-                    "pixelHeight": capture.pixel_height,
-                    "pngBytes": capture.png.len(),
-                    "elapsedMs": capture.elapsed_ms,
-                });
-                let png = STANDARD.encode(capture.png);
-                span.finish(Outcome::Success, None);
-                CallToolResult::success(vec![
-                    ContentBlock::text(metadata.to_string()),
-                    ContentBlock::image(png, "image/png"),
-                ])
-            }
-            Err(error) => {
-                span.finish(
-                    error_outcome(&error),
-                    Some(SafeLabel::from_static("rust_screenshot_failed")),
-                );
-                CallToolResult::error(vec![ContentBlock::text(format!(
-                    "rust_screenshot_failed: {error}"
-                ))])
-            }
-        }
+        self.screenshot_tool(app, cancellation).await
     }
 }
 fn app_target(app: String) -> AppTarget {

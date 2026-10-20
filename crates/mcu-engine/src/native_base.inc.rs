@@ -15,7 +15,7 @@
     };
     use core_foundation::{
         array::CFArray,
-        base::{CFHash, CFHashCode, CFRange, CFType, TCFType},
+        base::{CFHash, CFHashCode, CFRetain, CFRange, CFType, TCFType},
         boolean::CFBoolean,
         dictionary::CFDictionary,
         number::CFNumber,
@@ -26,7 +26,10 @@
     use core_foundation_sys::preferences::CFPreferencesCopyAppValue;
     use core_graphics::access::ScreenCaptureAccess;
     use core_graphics::{
-        event::{CGEvent, CGEventFlags, CGEventTapLocation, CGEventType},
+        display::CGDisplay,
+        event::{
+            CGEvent, CGEventFlags, CGEventTapLocation, CGEventType, CGMouseButton, EventField,
+        },
         event_source::{CGEventSource, CGEventSourceStateID},
         geometry::{CGPoint, CGRect, CGSize},
         window::{
@@ -37,16 +40,22 @@
             kCGWindowOwnerPID,
         },
     };
-    use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace};
-    use objc2_foundation::NSProcessInfo;
+    use foreign_types::ForeignType;
+    use objc2_app_kit::{
+        NSApplicationActivationPolicy, NSEvent, NSEventModifierFlags, NSEventType,
+        NSRunningApplication, NSWorkspace,
+    };
+    use objc2_foundation::{NSPoint, NSProcessInfo};
 
     use super::{
         AX_READ_TIMEOUT, ActionResult, ActivationPolicy, AppTarget, ApplicationSnapshot,
-        CaptureOptions, ElementFrame, EngineError, EngineSnapshot, InsertTextOptions,
-        InterventionStatus, KeyDelivery, KeyRoute, KeyRouteResult,
+        CaptureOptions, ClickOptions, ElementFrame, EngineError, EngineSnapshot, InsertTextOptions,
+        InterventionStatus, KeyDelivery, KeyRoute, KeyRouteResult, MovePointerOptions,
         OBSERVATION_BUDGET, Observation, ObserveOptions, ObservedAction, ObservedElement,
-        Permissions, PlatformCapabilities, RunningApplication, ScreenCapture, SelectTextOptions,
-        RequestControl, StoredObservation, TextRange, TextSelection, VALIDATION_BUDGET,
+        Permissions, PlatformCapabilities, PointerAppKind, PointerButton, PointerPoint,
+        PointerRoute, PointerRouteRequest, PointerRouteResult, RequestControl, RunningApplication,
+        ScreenCapture, SelectTextOptions, StoredObservation, TextRange, TextSelection,
+        VALIDATION_BUDGET,
     };
 
     const PROTECTED_BUNDLES: &[(&str, &str)] = &[

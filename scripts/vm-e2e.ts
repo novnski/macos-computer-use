@@ -71,6 +71,8 @@ const allSuites: Record<string, string> = {
   "rust-foreground-lease": "bun e2e/rust-foreground-lease.ts",
   "rust-key-window-lease": "bun e2e/rust-key-window-lease.ts",
   "rust-key-routing": "bun e2e/rust-key-routing.ts",
+  "rust-pointer-routing": "bun e2e/rust-pointer-routing.ts",
+  "rust-pointer-cleanup": "bun e2e/rust-pointer-cleanup.ts",
   surfaces: "bun run e2e:surfaces",
   transfers: "bun run e2e:transfers",
   browser: "bun run e2e:browser",

@@ -125,6 +125,8 @@ pub enum EngineRequest {
     Capture(CaptureOptions),
     Press(PressOptions),
     PressKey(PressKeyOptions),
+    Click(ClickOptions),
+    MovePointer(MovePointerOptions),
     AxAction(AxActionOptions),
     SetValue(SetValueOptions),
     SelectText(SelectTextOptions),
@@ -152,6 +154,8 @@ pub enum EngineResponse {
     Capture(ScreenCapture),
     Press(ActionResult),
     PressKey(ActionResult),
+    Click(ActionResult),
+    MovePointer(ActionResult),
     AxAction(ActionResult),
     SetValue(ActionResult),
     SelectText(ActionResult),
@@ -264,6 +268,84 @@ pub enum KeyRoute {
     BackgroundEvent,
     ForegroundSession,
     Menu,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PointerRouteRequest {
+    #[default]
+    Auto,
+    Pid,
+    Skylight,
+    SkylightPrimer,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PointerButton {
+    Left,
+    Right,
+    Middle,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClickOptions {
+    pub observation_id: String,
+    pub element_id: String,
+    pub button: PointerButton,
+    pub count: u8,
+    pub duration_ms: u64,
+    #[serde(default)]
+    pub pointer_route: PointerRouteRequest,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MovePointerOptions {
+    pub observation_id: String,
+    pub element_id: String,
+    #[serde(default)]
+    pub pointer_route: PointerRouteRequest,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PointerRoute {
+    Pid,
+    Skylight,
+    SkylightPrimer,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PointerAppKind {
+    Appkit,
+    Chromium,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PointerPoint {
+    pub x: f64,
+    pub y: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PointerRouteResult {
+    pub route: PointerRoute,
+    pub app_kind: PointerAppKind,
+    pub requested_route: PointerRouteRequest,
+    pub skylight_available: bool,
+    pub skylight_aliases_core_graphics: bool,
+    pub primer_sent: bool,
+    pub window_id: u32,
+    pub point: PointerPoint,
+    pub hardware_pointer_moved: bool,
+    pub synthetic_focus: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub button_released: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -458,6 +540,8 @@ pub struct ActionResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key_route: Option<KeyRouteResult>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub pointer_route: Option<PointerRouteResult>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub effect: Option<ActionEffect>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub post_read_error: Option<String>,
@@ -498,6 +582,7 @@ include!("service_trait.inc.rs");
 include!("service.inc.rs");
 include!("service_observation.inc.rs");
 include!("service_keys.inc.rs");
+include!("service_pointer.inc.rs");
 
 #[cfg(target_os = "macos")]
 mod intervention {
@@ -514,6 +599,8 @@ mod native {
     include!("native_base.inc.rs");
     include!("native_keys.inc.rs");
     include!("native_menus.inc.rs");
+    include!("native_pointer.inc.rs");
+    include!("native_pointer_routes.inc.rs");
     include!("native_actions.inc.rs");
     include!("native_capture.inc.rs");
     include!("native_policy.inc.rs");

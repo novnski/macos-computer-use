@@ -22,10 +22,12 @@ base64 = "0.22.1"
 core-graphics = { version = "0.25.0", features = ["elcapitan"] }
 core-foundation = "0.10.0"
 core-foundation-sys = "0.8.7"
+foreign-types = "0.5.0"
 futures = "0.3.31"
 gpui = { version = "0.2.2", default-features = false, features = ["font-kit", "runtime_shaders"] }
 libc = "0.2.191"
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSRunningApplication", "NSWorkspace", "libc"] }
+objc2 = "0.6.3"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSEvent", "NSGraphicsContext", "NSRunningApplication", "NSWorkspace", "libc"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSEnumerator", "NSProcessInfo", "NSString"] }
 png = "0.18.0"
 rmcp = { version = "3.5.1", features = ["client", "elicitation", "schemars", "server", "transport-io"] }

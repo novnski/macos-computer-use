@@ -202,16 +202,30 @@ pub enum EngineError {
         "menu_changed: the matched menu command changed before dispatch; nothing was sent; retry from fresh state"
     )]
     MenuChanged,
+    #[error("pointer_frame_unavailable: the observed element has no finite non-empty frame; nothing was sent")]
+    PointerFrameUnavailable,
+    #[error("pointer_window_unavailable: the observed element has no current app window; nothing was sent")]
+    PointerWindowUnavailable,
+    #[error("outside_app_window: the observed element center is outside its current app window; nothing was sent")]
+    PointerOutsideWindow,
+    #[error("window_routing_unavailable: CGEventSetWindowLocation is unavailable; nothing was sent")]
+    WindowRoutingUnavailable,
+    #[error("skylight_unavailable: SLEventPostToPid is unavailable; nothing was sent; use pointer_route pid")]
+    SkyLightUnavailable,
     #[error("event_creation_failed: could not construct the keyboard event; nothing was sent")]
     EventCreation,
     #[error(
-        "user_interaction_active: external input interrupted a dispatched key action; held input was released; observe again before deciding what to do and do not replay"
+        "user_interaction_active: external input interrupted a dispatched physical-input action; held input was released; observe again before deciding what to do and do not replay"
     )]
     InputInterrupted,
     #[error(
-        "app_terminated: the target app quit during dispatched key input; held input was released where possible; observe a restarted app before deciding what to do and do not replay"
+        "app_terminated: the target app quit during dispatched physical input; held input was released where possible; observe a restarted app before deciding what to do and do not replay"
     )]
     AppTerminatedDuringInput,
+    #[error(
+        "physical_input_interrupted: dispatched physical input stopped ({0}); held input was released; observe again before deciding what to do and do not replay"
+    )]
+    PhysicalInputInterrupted(String),
     #[error(
         "accessibility_action_outcome_unknown: the observed action was dispatched but macOS returned {0}; do not replay it, observe again"
     )]
@@ -302,9 +316,15 @@ impl EngineError {
             Self::MenuItemDisabled(_) => "menu_item_disabled",
             Self::MenuSearchIncomplete => "menu_search_incomplete",
             Self::MenuChanged => "menu_changed",
+            Self::PointerFrameUnavailable => "pointer_frame_unavailable",
+            Self::PointerWindowUnavailable => "pointer_window_unavailable",
+            Self::PointerOutsideWindow => "outside_app_window",
+            Self::WindowRoutingUnavailable => "window_routing_unavailable",
+            Self::SkyLightUnavailable => "skylight_unavailable",
             Self::EventCreation => "event_creation_failed",
             Self::InputInterrupted => "user_interaction_active",
             Self::AppTerminatedDuringInput => "app_terminated",
+            Self::PhysicalInputInterrupted(_) => "physical_input_interrupted",
             Self::AccessibilityActionOutcomeUnknown(_) => "accessibility_action_outcome_unknown",
             Self::InterventionMonitorUnavailable => "intervention_monitor_unavailable",
             Self::UserInteractionActive(_) => "user_interaction_active",
@@ -350,6 +370,11 @@ impl EngineError {
             | Self::MenuItemDisabled(_)
             | Self::MenuSearchIncomplete
             | Self::MenuChanged
+            | Self::PointerFrameUnavailable
+            | Self::PointerWindowUnavailable
+            | Self::PointerOutsideWindow
+            | Self::WindowRoutingUnavailable
+            | Self::SkyLightUnavailable
             | Self::InterventionMonitorUnavailable
             | Self::UserInteractionActive(_)
             | Self::UserInterventionRequiresObservation => Outcome::Refused,
@@ -360,7 +385,8 @@ impl EngineError {
             Self::ForegroundLeaseInterrupted(_) => Outcome::Unknown,
             Self::AccessibilityActionOutcomeUnknown(_)
             | Self::InputInterrupted
-            | Self::AppTerminatedDuringInput => Outcome::Unknown,
+            | Self::AppTerminatedDuringInput
+            | Self::PhysicalInputInterrupted(_) => Outcome::Unknown,
             Self::Remote { outcome, .. } => *outcome,
             Self::CancelledBeforeDispatch => Outcome::Cancelled,
             Self::TimeoutBeforeDispatch => Outcome::Timeout,

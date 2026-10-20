@@ -2,9 +2,10 @@ use std::{path::PathBuf, process::ExitCode, sync::Arc, time::Duration};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use mcu_engine::{
-    AppTarget, AxActionOptions, CaptureOptions, DEFAULT_ENGINE_FRAME_BYTES, EngineError,
-    EngineRequest, EngineResponse, EngineService, EngineSocketClient, InsertTextOptions,
-    KeyDelivery, LocalEngine, ObserveOptions, ObservedAction, PressKeyOptions, PressOptions,
+    AppTarget, AxActionOptions, CaptureOptions, ClickOptions, DEFAULT_ENGINE_FRAME_BYTES,
+    EngineError, EngineRequest, EngineResponse, EngineService, EngineSocketClient,
+    InsertTextOptions, KeyDelivery, LocalEngine, MovePointerOptions, ObserveOptions,
+    ObservedAction, PointerButton, PointerRouteRequest, PressKeyOptions, PressOptions,
     RequestControl, SelectTextOptions, SetValueOptions, TextSelection,
 };
 use mcu_protocol::{Outcome, TraceContext};
@@ -165,6 +166,70 @@ enum RustForegroundRoute {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
+enum RustPointerRoute {
+    Auto,
+    Pid,
+    Skylight,
+    SkylightPrimer,
+}
+
+impl From<RustPointerRoute> for PointerRouteRequest {
+    fn from(value: RustPointerRoute) -> Self {
+        match value {
+            RustPointerRoute::Auto => Self::Auto,
+            RustPointerRoute::Pid => Self::Pid,
+            RustPointerRoute::Skylight => Self::Skylight,
+            RustPointerRoute::SkylightPrimer => Self::SkylightPrimer,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum RustPointerButton {
+    Left,
+    Right,
+    Middle,
+}
+
+impl From<RustPointerButton> for PointerButton {
+    fn from(value: RustPointerButton) -> Self {
+        match value {
+            RustPointerButton::Left => Self::Left,
+            RustPointerButton::Right => Self::Right,
+            RustPointerButton::Middle => Self::Middle,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct RustClickParams {
+    /// One-use UUID returned by mcu_rust_observe or a successful Rust action.
+    observation_id: String,
+    /// Element id from the same observation; this checkpoint clicks its finite center.
+    element_id: String,
+    /// Left, right or middle button. Defaults to left.
+    button: Option<RustPointerButton>,
+    /// Click count from 1 through 3. Defaults to 1.
+    count: Option<u8>,
+    /// Hold duration from 0 through 10000 ms.
+    duration_ms: Option<u64>,
+    /// Diagnostic per-process route. Defaults to auto.
+    pointer_route: Option<RustPointerRoute>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct RustMovePointerParams {
+    /// One-use UUID returned by mcu_rust_observe or a successful Rust action.
+    observation_id: String,
+    /// Element id from the same observation; this checkpoint moves to its finite center.
+    element_id: String,
+    /// Diagnostic per-process route. Defaults to auto.
+    pointer_route: Option<RustPointerRoute>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
 enum RustAxAction {
     Increment,
     Decrement,
@@ -261,6 +326,8 @@ struct MigrationStatus {
 
 // The migration catalog and runtime are split into cohesive fragments to stay reviewable.
 include!("tools.inc.rs");
+include!("read_tools.inc.rs");
 include!("operator_tools.inc.rs");
 include!("key_tools.inc.rs");
+include!("pointer_tools.inc.rs");
 include!("runtime.inc.rs");

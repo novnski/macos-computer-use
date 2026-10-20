@@ -51,10 +51,10 @@ final class Fixture: NSObject, NSApplicationDelegate {
         }
     }
 
-    func activateSelf(_ step: Int) {
+    func activateSelf(_ attempt: Int) {
         guard !NSApp.isActive else { return }
         secondary.makeKeyAndOrderFront(nil)
-        switch step {
+        switch attempt % 3 {
         case 0:
             NSApp.activate(ignoringOtherApps: true)
         case 1:
@@ -63,10 +63,10 @@ final class Fixture: NSObject, NSApplicationDelegate {
             NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration)
         case 2:
             activateWindowServer()
-        default: return
+        default: break
         }
         let timer = Timer(timeInterval: 0.6, repeats: false) { [weak self] _ in
-            self?.activateSelf(step + 1)
+            self?.activateSelf(attempt + 1)
         }
         RunLoop.main.add(timer, forMode: .common)
     }

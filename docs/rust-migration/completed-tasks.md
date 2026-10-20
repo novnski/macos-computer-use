@@ -69,4 +69,5 @@ All timestamp-only paths above are under
 | RM-040B1 | complete | RM-040A | Modifier chords and held-key release on intervention/target exit. | `0c38a2e`; key matrices above. |
 | RM-040B2 | complete | RM-015, RM-040B1 | Cancellation/deadline propagation and held-input release across transport failure. | `ba45205`, `6ad6815`, `14f4b9d`. |
 | RM-040C | complete | RM-038, RM-040B | Bounded app-menu equivalents plus expanded background and foreground-session physical key routes. | `rust-key-routing`; full matrix `2026-10-20T00-09-57-114Z`. |
+| RM-041A | complete | RM-036 | Observed background click/move with PID/SkyLight/primer provenance, window-local routing and abnormal button release. | `rust-pointer-routing`, `rust-pointer-cleanup`; full matrix `2026-10-20T01-26-35-168Z`. |
 | RM-070 | complete | RM-001 | Metadata-only JSONL telemetry and trace/span context. | `22c0c91`; Rust-suite telemetry assertions. |
