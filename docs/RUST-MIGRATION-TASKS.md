@@ -22,16 +22,15 @@ SSD-backed Tart test VMs.
 
 ## Current resume point
 
-`RM-024C2C2B` is `in_progress`: classify the smallest bounded button-bearing container beneath an
-`AXWebArea` when its existing observation text claims a macOS/system identity. Whole pages, fields,
-secure values and outer matched ancestors must be excluded; no new AX read or blocker authority is
-allowed.
+`RM-039` is `in_progress`: add settled successor reads, stable effects and refresh rules on top of
+the completed production observation contract. An action result must never make an uncertain action
+replayable; post-dispatch read failure stays a successful/unknown action outcome with explicit
+re-observation guidance.
 
-Latest completed checkpoint: `RM-024C2C2A`, focused target/Apple-control gate
-`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T16-18-08-735Z/summary.json`; exact expanded
-34-suite matrix `2026-10-20T16-20-40-005Z` (31 pass; three unrelated drag/scroll fixture cases),
-two drag retries `2026-10-20T16-30-08-753Z`, and clean isolated scroll retry
-`2026-10-20T16-41-18-368Z` after removing one stuck Tart boot process.
+Latest completed checkpoint: `RM-024` via `RM-024C2C2B`, focused smallest-web-overlay gate
+`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T16-58-57-877Z/summary.json`, exact expanded
+35-suite matrix `2026-10-20T17-02-02-743Z` (32 pass; known cumulative key-window/drag/pointer
+fixture misses), and isolated three-suite retry `2026-10-20T17-12-30-191Z`.
 
 Latest completed checkpoint: `RM-024B`, exact focused/full/retry gate
 `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T09-32-15-953Z/summary.json`,
@@ -44,13 +43,8 @@ Latest completed checkpoint: `RM-024B`, exact focused/full/retry gate
 |---|---|---|---|---|
 | RM-012 | pending | RM-080, RM-063 | Make the Rust gateway the production installer/CLI default, prove direct-client compatibility, then delete the TypeScript gateway. | Gate: production gateway/distribution E2E with no `gateway.js` child. |
 | RM-014 | pending | RM-060, RM-061, RM-063 | Replace the production Swift menu-bar/settings/setup shell with GPUI and the embedded Rust engine. | Gate: signed production identity launches and all interface/setup E2Es pass. |
-| RM-024 | pending | RM-024A, RM-024B, RM-024C1, RM-024C2 | Reach production observation parity: parent links, settable state, adaptive timeout strikes/retries, blockers, compact formatting and stable cross-action element IDs. | Gate: production `macos_observe` contract and token budgets pass on Rust. |
-| RM-024C2 | pending | RM-024C2A, RM-024C2B, RM-024C2C | Add bounded blocker/distraction context without leaking secure or unrelated data. | Gate: blocker/distraction fixtures pass on Rust and distinguish protected system prompts from ordinary modal UI. |
-| RM-024C2C | pending | RM-024C2C1, RM-024C2C2 | Add action/first-observation window baselines and bounded foreign/in-app system-lookalike distractions. | Gate: distraction fixtures prove non-blocking behavior, persistence and privacy bounds. |
-| RM-024C2C2 | pending | RM-024C2C2A, RM-024C2C2B | Add bounded in-app window and web-overlay system-lookalike detection from the target's existing tree. | Gate: lookalike fixtures match bounded patterns, skip sheets/fields and remain non-blocking. |
-| RM-024C2C2B | in_progress | RM-024C2C2A | Add smallest button-bearing system-lookalike overlays beneath AXWebArea. | Gate: nested overlay fixture flags only the smallest container and never the page or fields. |
 | RM-025 | pending | RM-023, RM-035 | Replace proof capture with production capture parity: ScreenCaptureKit, first-capture confirmation, protected/privacy exclusions, multi-display scale/rotation and video/session paths. | Gate: capture/privacy, OCR, display and recording E2Es pass on Rust. |
-| RM-039 | pending | RM-024, RM-036 | Add settled successor reads, stable effects and observation refresh rules without making uncertain actions replayable. | Gate: native-actions effect/settle cases pass with bounded latency. |
+| RM-039 | in_progress | RM-024, RM-036 | Add settled successor reads, stable effects and observation refresh rules without making uncertain actions replayable. | Gate: native-actions effect/settle cases pass with bounded latency. |
 | RM-040 | pending | RM-040A, RM-040B, RM-040C, RM-040D | Complete background/foreground keyboard, chords, holds and typed-text routes. | Gate: all native-actions and Chromium keyboard cases pass. |
 | RM-040D | pending | RM-039, RM-040B | Add typed-text routing, substitutions policy, line semantics and readback without logging text. | Gate: native-actions and Chromium text cases pass with privacy scans. |
 | RM-043 | pending | RM-039, RM-040, RM-042 | Port batch, waits and workflows with per-step authority, cancellation, deadlines and repeatable artifacts. | Gate: batch, waits and workflows suites pass on Rust. |
@@ -75,10 +69,7 @@ Latest completed checkpoint: `RM-024B`, exact focused/full/retry gate
 
 ## Next task order
 
-With `RM-024B` complete, advance observation parity through `RM-024C1` → `RM-024C2A` →
-`RM-024C2C2A` → `RM-024C2C2B` → `RM-024C2C2` → `RM-024C2C` → `RM-024C2` →
-`RM-024`,
-then settled reads/capture through `RM-039` →
+With `RM-024` complete, advance settled reads/capture through `RM-039` →
 `RM-040D` and `RM-025`, then native workflows (`RM-043`–`RM-045`), JavaScript/browser
 (`RM-050`–`RM-053`), production app/CLI
 (`RM-060`–`RM-063`), cutover/retirement (`RM-080`–`RM-083`), and benchmark cleanup

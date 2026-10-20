@@ -63,6 +63,7 @@ export type Distraction = {
   ownerBundleId: string;
   ownerPid: number;
   windowId?: number;
+  elementId?: string;
   title: string;
   text: string;
   buttons: string[];

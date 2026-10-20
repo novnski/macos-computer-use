@@ -252,3 +252,33 @@ Evidence:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T16-30-08-753Z/summary.json`;
 - clean isolated scroll retry after terminating one validated orphaned Tart boot process: pass:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T16-41-18-368Z/summary.json`.
+
+## AXWebArea overlay lookalikes
+
+RM-024C2C2B performs one bottom-up aggregation over the existing observation graph beneath each
+`AXWebArea`; it makes no new AX call. Traversal is capped at 3,000 descendants. Each row contributes
+at most 600 characters and eight button IDs; secure and input roles contribute neither their own
+value nor descendants. Candidate roles are bounded layout/container roles with positive geometry,
+at least one button, a word-bounded system claim and area below 70% of the web page.
+
+All matching container ancestors are removed, leaving only the smallest qualifying overlay. The
+result is `in_content_overlay` with the container `elementId`, its valid button element IDs, bounded
+text/geometry and `systemLookalike:true`; the whole `AXWebArea` never appears. It remains distraction
+context only and cannot block or authorize an action beyond the IDs already present in the same
+observation.
+
+The AppKit fixture exposes an explicit AXWebArea with nested outer/inner groups. Both aggregate the
+same “macOS System Security Alert” label and `Install Update` button, while an input contains a
+sentinel value. Acceptance requires exactly the inner AXGroup, one valid button ID, no page/outer
+entry, no sentinel in the distraction payload and unchanged foreground.
+
+Evidence:
+
+- red readable AXWebArea with zero overlay entries:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T16-47-45-363Z/summary.json`;
+- focused smallest-container/ID/privacy gate: pass:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T16-58-57-877Z/summary.json`;
+- expanded 35-suite matrix: 32/35 pass; known cumulative key-window/drag/pointer fixtures missed:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T17-02-02-743Z/summary.json`;
+- isolated key-window, drag and pointer retries: pass:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T17-12-30-191Z/summary.json`.

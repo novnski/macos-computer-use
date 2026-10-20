@@ -54,6 +54,7 @@ const allSuites: Record<string, string> = {
   "rust-blockers": "bun e2e/rust-blockers.ts",
   "rust-distractions": "bun e2e/rust-distractions.ts",
   "rust-lookalikes": "bun e2e/rust-lookalikes.ts",
+  "rust-web-lookalikes": "bun e2e/rust-web-lookalikes.ts",
   "rust-press": "bun e2e/rust-press.ts",
   "rust-values": "bun e2e/rust-values.ts",
   "rust-actions": "bun e2e/rust-actions.ts",

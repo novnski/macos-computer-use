@@ -11,6 +11,7 @@ impl LocalEngine {
             observation,
             &baseline,
         ));
+        found.extend(distractions::in_content_overlay_lookalikes(observation));
         self.distractions.flag(session_id, ids);
         observation.distractions = found;
     }
