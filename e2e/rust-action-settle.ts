@@ -21,6 +21,7 @@ import {
 import {
   type ActionResult,
   assertPointerReplayQuiet,
+  describeSuccessorRows,
   eventually,
   type KeyState,
   keyDelivery,
@@ -90,6 +91,7 @@ let host: ChildProcessWithoutNullStreams | undefined;
 let hostStderr = "";
 let serverStderr = "";
 const scenarios: Record<string, unknown>[] = [];
+let firstKeySuccessorRows: ReturnType<typeof describeSuccessorRows> | undefined;
 let failure: unknown;
 try {
   keyFixture = await launchInBackground(
@@ -200,6 +202,11 @@ try {
     "Settled: 0",
   );
   const successfulKey = requireSuccess(await key(initial.observationId));
+  firstKeySuccessorRows = describeSuccessorRows(
+    initial.elements,
+    successfulKey.elements ?? [],
+    successfulKey.effect,
+  );
   requireSettled(successfulKey, "rust.key.settlement", 1);
   const keySuccessState = await eventually(
     readKey,
@@ -556,6 +563,7 @@ await writeFile(
       outcome: failure === undefined ? "passed" : "failed",
       failure: failure === undefined ? undefined : String(failure),
       scenarios,
+      firstKeySuccessorRows,
       cancellationTrace,
       appTraceEvents,
       appTraceFile: "private/app-trace.jsonl",

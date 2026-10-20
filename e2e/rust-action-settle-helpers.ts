@@ -24,11 +24,24 @@ export type PointerState = {
 };
 export type Element = {
   id: string;
+  depth?: number;
+  parentId?: string;
+  role?: string;
+  subrole?: string;
   identifier?: string;
   text?: string;
   title?: string;
   value?: string;
   description?: string;
+  secure?: boolean;
+  modal?: boolean;
+  settable?: boolean;
+  actions?: string[];
+  selectedTextRange?: { location: number; length: number };
+  enabled?: boolean;
+  focused?: boolean;
+  childCount?: number;
+  frame?: { x: number; y: number; width: number; height: number };
 };
 export type Observation = {
   observationId: string;
@@ -97,6 +110,78 @@ export async function eventually<T>(
 }
 export const keyDelivery = (events: KeyEvent[]) =>
   events.filter((event) => event.keyCode === 53).map((event) => event.kind);
+
+const successorFields = [
+  "id",
+  "depth",
+  "parentId",
+  "role",
+  "subrole",
+  "title",
+  "text",
+  "value",
+  "secure",
+  "modal",
+  "settable",
+  "actions",
+  "selectedTextRange",
+  "description",
+  "identifier",
+  "enabled",
+  "focused",
+  "childCount",
+  "frame",
+] as const;
+const secureTextFields = new Set(["title", "text", "value", "description"]);
+const safeSuccessorRow = (element: Element) =>
+  Object.fromEntries(
+    successorFields.flatMap((field) => {
+      const value = element[field];
+      if (value === undefined) return [];
+      return [
+        [
+          field,
+          element.secure && secureTextFields.has(field) ? "[REDACTED]" : value,
+        ],
+      ];
+    }),
+  );
+
+/** Preserve only native-fixture AX rows; redact all secure-field text while naming changed fields. */
+export function describeSuccessorRows(
+  before: Element[],
+  successor: Element[],
+  effect?: ActionResult["effect"],
+) {
+  const beforeById = new Map(before.map((element) => [element.id, element]));
+  const afterById = new Map(successor.map((element) => [element.id, element]));
+  const changedRows = [
+    ...new Set([...beforeById.keys(), ...afterById.keys()]),
+  ].flatMap((id) => {
+    const left = beforeById.get(id);
+    const right = afterById.get(id);
+    const changedFields = successorFields.filter(
+      (field) =>
+        JSON.stringify(left?.[field]) !== JSON.stringify(right?.[field]),
+    );
+    return changedFields.length === 0
+      ? []
+      : [
+          {
+            id,
+            changedFields,
+            before: left ? safeSuccessorRow(left) : null,
+            successor: right ? safeSuccessorRow(right) : null,
+          },
+        ];
+  });
+  return {
+    effect,
+    beforeRows: before.map(safeSuccessorRow),
+    successorRows: successor.map(safeSuccessorRow),
+    changedRows,
+  };
+}
 
 export async function assertPointerReplayQuiet(
   read: () => Promise<PointerState>,
