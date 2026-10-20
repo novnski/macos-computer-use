@@ -79,7 +79,11 @@ type Observation = { observationId: string };
 type KeyResult = {
   action: string;
   dispatched: boolean;
+  requiresObservation?: boolean;
   observationId?: string;
+  elements?: unknown[];
+  effect?: { kind: string; settled: boolean; settleMs: number };
+  postReadError?: string;
   keyRoute?: {
     route: "menu" | "background_event" | "foreground_session";
     menuPath?: string[];
@@ -92,6 +96,19 @@ type KeyResult = {
     activated: boolean;
     restored: boolean;
   };
+};
+const assertNoAuthority = (result: KeyResult, label: string) => {
+  assert.equal(result.dispatched, true, `${label}: dispatched`);
+  assert.equal(
+    result.requiresObservation,
+    true,
+    `${label}: fresh observe required`,
+  );
+  assert.equal(result.observationId, undefined, `${label}: no successor ID`);
+  assert.equal(result.elements, undefined, `${label}: no successor rows`);
+  assert.equal(result.effect?.kind, "unchanged", `${label}: unchanged effect`);
+  assert.equal(result.effect?.settled, false, `${label}: unsettled cap`);
+  assert.equal(result.postReadError, undefined, `${label}: healthy read`);
 };
 type OperatorStatus = {
   paused?: boolean;
@@ -351,7 +368,7 @@ try {
   assert.equal(background.isError, false, backgroundText);
   const backgroundResult = JSON.parse(backgroundText) as KeyResult;
   assert.equal(backgroundResult.keyRoute?.route, "background_event");
-  assert.ok(backgroundResult.observationId);
+  assertNoAuthority(backgroundResult, "background shortcut");
   const backgroundState = await eventually(
     readState,
     (state) => state.localEvents.length === 2,
@@ -372,8 +389,9 @@ try {
   assert.ok((backgroundState.localEvents[0]?.flags ?? 0) & 0x0002_0000);
   assert.equal(backgroundState.menuInvocations, 1);
 
+  const bothObservation = await observe();
   const both = await call({
-    observation_id: backgroundResult.observationId,
+    observation_id: bothObservation.observationId,
     app: bundleId,
     key: "cmd+shift+m",
   });
@@ -411,6 +429,7 @@ try {
   assert.equal(foreground.isError, false, foregroundText);
   const foregroundResult = JSON.parse(foregroundText) as KeyResult;
   assert.equal(foregroundResult.keyRoute?.route, "foreground_session");
+  assertNoAuthority(foregroundResult, "foreground shortcut");
   assert.equal(foregroundResult.foregroundLease?.targetPid, fixture.pid);
   assert.equal(foregroundResult.foregroundLease?.previousPid, userFront.pid);
   assert.equal(foregroundResult.foregroundLease?.restored, true);

@@ -30,6 +30,7 @@ import {
   type PointerState,
   prepareSettlementBinaries,
   processEnv,
+  requireUnchangedNoAuthority,
   resultText,
   statusText,
   type ToolResponse,
@@ -274,7 +275,7 @@ try {
   );
   const cancelReplay = await expectStaleKey(cancelObservation.observationId);
   const afterCancel = await observe(keyBundle);
-  const cancelRecovery = requireSuccess(
+  const cancelRecovery = requireUnchangedNoAuthority(
     await key(afterCancel.observationId, undefined, "down"),
   );
   const cancelRecoveryState = await eventually(
@@ -363,7 +364,7 @@ try {
       !observation.intervention.requiresRequery,
     "fresh observation after external intervention",
   );
-  const interventionRecovery = requireSuccess(
+  const interventionRecovery = requireUnchangedNoAuthority(
     await key(afterIntervention.observationId, undefined, "down"),
   );
   const interventionRecoveryState = await eventually(

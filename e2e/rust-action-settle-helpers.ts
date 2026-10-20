@@ -59,6 +59,7 @@ export type ActionResult = {
   observationId?: string;
   elements?: Element[];
   effect?: { kind: string; settled?: boolean; settleMs?: number };
+  postReadError?: string;
 };
 export type ToolResponse = {
   isError?: boolean;
@@ -84,6 +85,21 @@ export const processEnv = () =>
   );
 export const resultText = (result: ToolResponse) =>
   result.content.find((item) => item.type === "text")?.text ?? "";
+export function requireUnchangedNoAuthority(
+  response: ToolResponse,
+): ActionResult {
+  const text = resultText(response);
+  assert.equal(response.isError, false, text);
+  const result = JSON.parse(text) as ActionResult;
+  assert.equal(result.dispatched, true);
+  assert.equal(result.requiresObservation, true);
+  assert.equal(result.observationId, undefined);
+  assert.equal(result.elements, undefined);
+  assert.equal(result.effect?.kind, "unchanged");
+  assert.equal(result.effect?.settled, false);
+  assert.equal(result.postReadError, undefined);
+  return result;
+}
 export const statusText = (
   elements: Element[] | undefined,
   identifier: string,

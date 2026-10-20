@@ -95,6 +95,21 @@ type KeyResult = {
   observationId?: string;
   intervention?: Intervention;
   elements?: Element[];
+  effect?: { kind: string; settled: boolean; settleMs: number };
+  postReadError?: string;
+};
+const assertNoAuthority = (result: KeyResult, label: string) => {
+  assert.equal(result.dispatched, true, `${label}: dispatched`);
+  assert.equal(
+    result.requiresObservation,
+    true,
+    `${label}: fresh observe required`,
+  );
+  assert.equal(result.observationId, undefined, `${label}: no successor ID`);
+  assert.equal(result.elements, undefined, `${label}: no successor rows`);
+  assert.equal(result.effect?.kind, "unchanged", `${label}: unchanged effect`);
+  assert.equal(result.effect?.settled, false, `${label}: unsettled cap`);
+  assert.equal(result.postReadError, undefined, `${label}: healthy read`);
 };
 
 const readState = async (): Promise<FixtureState> =>
@@ -214,8 +229,7 @@ try {
   assert.equal(first.isError, false, firstText);
   firstResult = JSON.parse(firstText) as KeyResult;
   assert.equal(firstResult.action, "CGEventKeyPress");
-  assert.equal(firstResult.dispatched, true);
-  assert.equal(firstResult.requiresObservation, false);
+  assertNoAuthority(firstResult, "Escape");
   assert.equal(firstResult.intervention?.requiresRequery, false);
   assert.equal(
     firstResult.intervention?.generation,
@@ -242,11 +256,13 @@ try {
   await Bun.sleep(100);
   assert.equal((await readState()).events.length, 2, "replay sent no event");
 
-  const second = await press(firstResult.observationId ?? "", "down");
+  const secondObservation = await observe();
+  const second = await press(secondObservation.observationId, "down");
   const secondText =
     second.content.find((item) => item.type === "text")?.text ?? "";
   assert.equal(second.isError, false, secondText);
   secondResult = JSON.parse(secondText) as KeyResult;
+  assertNoAuthority(secondResult, "Down");
   assert.equal(secondResult.intervention?.requiresRequery, false);
   const secondState = await eventually(
     (state) => state.events.length === 4,
@@ -260,15 +276,13 @@ try {
     ],
   );
 
-  const chord = await press(
-    secondResult.observationId ?? "",
-    "shift+down",
-    120,
-  );
+  const chordObservation = await observe();
+  const chord = await press(chordObservation.observationId, "shift+down", 120);
   const chordText =
     chord.content.find((item) => item.type === "text")?.text ?? "";
   assert.equal(chord.isError, false, chordText);
   chordResult = JSON.parse(chordText) as KeyResult;
+  assertNoAuthority(chordResult, "Shift+Down");
   const chordState = await eventually(
     (state) => state.events.length === 6,
     "Shift+Down chord delivery",
@@ -282,11 +296,13 @@ try {
   );
   assert.ok((chordState.events[4]?.flags ?? 0) & 0x0002_0000);
   assert.ok((chordState.events[5]?.flags ?? 0) & 0x0002_0000);
-  const releaseProof = await press(chordResult.observationId ?? "", "escape");
+  const releaseObservation = await observe();
+  const releaseProof = await press(releaseObservation.observationId, "escape");
   const releaseProofText =
     releaseProof.content.find((item) => item.type === "text")?.text ?? "";
   assert.equal(releaseProof.isError, false, releaseProofText);
   chordReleaseResult = JSON.parse(releaseProofText) as KeyResult;
+  assertNoAuthority(chordReleaseResult, "post-chord Escape");
   const releaseProofState = await eventually(
     (state) => state.events.length === 8,
     "unmodified key after chord release",
@@ -302,11 +318,8 @@ try {
   );
 
   const heldStarted = Date.now();
-  const held = press(
-    chordReleaseResult.observationId ?? "",
-    "shift+space",
-    5_000,
-  );
+  const holdObservation = await observe();
+  const held = press(holdObservation.observationId, "shift+space", 5_000);
   await eventually(
     (state) =>
       state.events
@@ -340,13 +353,18 @@ try {
     ],
   );
   const interruptedReplay = await press(
-    chordReleaseResult.observationId ?? "",
+    holdObservation.observationId,
     "escape",
   );
   const interruptedReplayText =
     interruptedReplay.content.find((item) => item.type === "text")?.text ?? "";
   assert.equal(interruptedReplay.isError, true, interruptedReplayText);
   assert.match(interruptedReplayText, /stale_observation/);
+  assert.equal(
+    (await readState()).events.length,
+    releasedState.events.length,
+    "interrupted replay sent no event",
+  );
 
   await Bun.sleep(900);
   const recoveryObservation = await observe();
@@ -356,6 +374,7 @@ try {
     recovered.content.find((item) => item.type === "text")?.text ?? "";
   assert.equal(recovered.isError, false, recoveryText);
   recoveryResult = JSON.parse(recoveryText) as KeyResult;
+  assertNoAuthority(recoveryResult, "post-intervention Escape");
   const eventsBeforeSecure = (
     await eventually(
       (state) =>
