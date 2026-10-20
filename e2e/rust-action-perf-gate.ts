@@ -1,0 +1,280 @@
+// VM action timing gate. Usage:
+//   bun e2e/rust-action-perf-gate.ts --baseline <fresh-main/result.json> --candidate <fresh-branch/result.json>
+// Both runs must be complete, from the same VM, and no more than four hours old.
+import { readFile, writeFile } from "node:fs/promises";
+
+export const actionPerfVersion = 1;
+export const actionPerfScenarios = [
+  "immediate",
+  "unchanged",
+  "delayed",
+  "hung-first",
+  "hung-later",
+] as const;
+export type ScenarioName = (typeof actionPerfScenarios)[number];
+export type PerfSample = {
+  scenario: ScenarioName;
+  iteration: number;
+  warmup: boolean;
+  ok: boolean;
+  wallMs: number | null;
+  dispatchMs: number | null;
+  settleMs: number | null;
+  effectKind: string | null;
+  effectSettled: boolean | null;
+  outcome: "passed" | "failed" | "blocked";
+  fixture: {
+    mode: string;
+    generationBefore: number | null;
+    generationAfter: number | null;
+    visibleGeneration: number | null;
+    delivery: string[];
+    exactlyOnce: boolean;
+    successorReads: number | null;
+    readPasses: number | null;
+    hungReads: number | null;
+  };
+  error?: string;
+};
+export type PerfResult = {
+  version: number;
+  suite: "rust-action-perf";
+  outcome: "passed" | "failed" | "blocked";
+  createdAt: string;
+  metadata: {
+    role: "main" | "candidate";
+    git: { commit: string; branch: string; dirty: boolean };
+    build: Record<string, { sha256: string; bytes: number }>;
+    vm: {
+      id: string;
+      hostname: string;
+      os: string;
+      build: string;
+      arch: string;
+    };
+  };
+  scenarios: ScenarioName[];
+  samples: PerfSample[];
+  summary: Record<
+    string,
+    { wallMs: Stats | null; dispatchMs: Stats | null; settleMs: Stats | null }
+  >;
+  failure?: string;
+};
+export type Stats = { n: number; p50: number; p95: number; max: number };
+const numeric = (value: number | null): value is number =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0;
+const rounded = (n: number) => Math.round(n * 10) / 10;
+export function stats(values: (number | null)[]): Stats | null {
+  const valid = values.filter(numeric).sort((a, b) => a - b);
+  if (valid.length === 0) return null;
+  const first = valid[0];
+  if (first === undefined) return null;
+  return {
+    n: valid.length,
+    p50: rounded(valid[Math.ceil(0.5 * valid.length) - 1] ?? first),
+    p95: rounded(valid[Math.ceil(0.95 * valid.length) - 1] ?? first),
+    max: rounded(valid.at(-1) ?? first),
+  };
+}
+
+export function summarize(
+  samples: PerfSample[],
+  scenarios: readonly ScenarioName[],
+) {
+  return Object.fromEntries(
+    scenarios.map((scenario) => {
+      const measured = samples.filter(
+        (sample) => sample.scenario === scenario && !sample.warmup,
+      );
+      return [
+        scenario,
+        {
+          wallMs: stats(measured.map((sample) => sample.wallMs)),
+          dispatchMs: stats(measured.map((sample) => sample.dispatchMs)),
+          settleMs: stats(measured.map((sample) => sample.settleMs)),
+        },
+      ];
+    }),
+  ) as PerfResult["summary"];
+}
+
+const absoluteBudgets: Record<
+  ScenarioName,
+  { p50Min?: number; p95: number; max: number }
+> = {
+  immediate: { p95: 350, max: 600 },
+  unchanged: { p95: 1700, max: 2000 },
+  delayed: { p50Min: 600, p95: 1100, max: 1600 },
+  "hung-first": { p95: 1700, max: 2000 },
+  "hung-later": { p95: 1700, max: 2000 },
+};
+function complete(result: PerfResult): string[] {
+  const errors: string[] = [];
+  if (
+    result.version !== actionPerfVersion ||
+    result.suite !== "rust-action-perf"
+  )
+    errors.push("unsupported result version or suite");
+  if (result.outcome !== "passed") errors.push(`run outcome ${result.outcome}`);
+  if (JSON.stringify(result.scenarios) !== JSON.stringify(actionPerfScenarios))
+    errors.push("scenario list must include every required mode in order");
+  for (const scenario of result.scenarios) {
+    if (!actionPerfScenarios.includes(scenario))
+      errors.push(`unknown scenario ${scenario}`);
+    const rows = result.samples.filter(
+      (sample) => sample.scenario === scenario,
+    );
+    if (rows.length !== 21 || rows.filter((row) => row.warmup).length !== 1)
+      errors.push(
+        `${scenario}: expected one warmup and 20 measured samples, got ${rows.length}`,
+      );
+    const iterations = rows.map((row) => row.iteration).sort((a, b) => a - b);
+    if (
+      JSON.stringify(iterations) !==
+      JSON.stringify(Array.from({ length: 21 }, (_, i) => i))
+    )
+      errors.push(`${scenario}: missing or duplicate iteration`);
+    if (
+      rows.some(
+        (row) =>
+          !row.ok || row.outcome !== "passed" || !row.fixture.exactlyOnce,
+      )
+    )
+      errors.push(
+        `${scenario}: failed sample or missing physical delivery proof`,
+      );
+    if (rows.some((row) => !numeric(row.wallMs)))
+      errors.push(`${scenario}: missing wall timing`);
+  }
+  return errors;
+}
+function compare(candidate: PerfResult, baseline: PerfResult) {
+  const failures: string[] = [];
+  const blocked: string[] = [];
+  blocked.push(...complete(baseline).map((e) => `baseline: ${e}`));
+  failures.push(...complete(candidate).map((e) => `candidate: ${e}`));
+  if (baseline.metadata.role !== "main")
+    blocked.push("baseline role must be main");
+  if (candidate.metadata.role !== "candidate")
+    failures.push("candidate role must be candidate");
+  const ageMs = 4 * 60 * 60 * 1000;
+  const now = Date.now();
+  for (const [label, result] of [
+    ["baseline", baseline],
+    ["candidate", candidate],
+  ] as const) {
+    const when = Date.parse(result.createdAt);
+    if (!Number.isFinite(when) || when > now + 60_000 || now - when > ageMs)
+      blocked.push(`${label} must be fresh (within four hours)`);
+  }
+  if (
+    baseline.metadata.vm.id !== candidate.metadata.vm.id ||
+    baseline.metadata.vm.os !== candidate.metadata.vm.os ||
+    baseline.metadata.vm.build !== candidate.metadata.vm.build ||
+    baseline.metadata.vm.arch !== candidate.metadata.vm.arch
+  )
+    blocked.push(
+      "baseline and candidate must come from the same VM and OS build",
+    );
+  if (baseline.metadata.git.commit === candidate.metadata.git.commit)
+    blocked.push("baseline and candidate commits are identical");
+  if (baseline.metadata.git.dirty || candidate.metadata.git.dirty)
+    blocked.push("both benchmark commits must be clean");
+  if (
+    JSON.stringify(baseline.scenarios) !== JSON.stringify(candidate.scenarios)
+  )
+    blocked.push("baseline and candidate scenario sets differ");
+  const candidateSummary = summarize(candidate.samples, candidate.scenarios);
+  const baselineSummary = summarize(baseline.samples, baseline.scenarios);
+  for (const scenario of candidate.scenarios) {
+    const current = candidateSummary[scenario];
+    const previous = baselineSummary[scenario];
+    const budget = absoluteBudgets[scenario];
+    if (!current?.wallMs || !budget) {
+      failures.push(`${scenario}: no candidate wall stats or budget`);
+      continue;
+    }
+    if (current.wallMs.n !== 20)
+      failures.push(`${scenario}: wall statistics require 20 samples`);
+    if (
+      current.wallMs.p95 > budget.p95 ||
+      current.wallMs.max > budget.max ||
+      (budget.p50Min !== undefined && current.wallMs.p50 < budget.p50Min)
+    )
+      failures.push(
+        `${scenario}: absolute wall budget (p50 ${current.wallMs.p50}, p95 ${current.wallMs.p95}, max ${current.wallMs.max})`,
+      );
+    if (!previous?.wallMs || previous.wallMs.n !== 20) {
+      blocked.push(`${scenario}: baseline wall statistics unavailable`);
+      continue;
+    }
+    if (
+      current.wallMs.p50 > previous.wallMs.p50 + 30 ||
+      current.wallMs.p95 > previous.wallMs.p95 + 75
+    )
+      failures.push(
+        `${scenario}: settled wall regression (p50 +${rounded(current.wallMs.p50 - previous.wallMs.p50)}, p95 +${rounded(current.wallMs.p95 - previous.wallMs.p95)})`,
+      );
+    if (
+      !current.dispatchMs ||
+      !previous.dispatchMs ||
+      current.dispatchMs.n !== 20 ||
+      previous.dispatchMs.n !== 20
+    ) {
+      blocked.push(
+        `${scenario}: dispatch timing unavailable for all measured samples`,
+      );
+      continue;
+    }
+    if (
+      current.dispatchMs.p50 > previous.dispatchMs.p50 + 10 ||
+      current.dispatchMs.p95 > previous.dispatchMs.p95 + 25
+    )
+      failures.push(
+        `${scenario}: dispatch regression (p50 +${rounded(current.dispatchMs.p50 - previous.dispatchMs.p50)}, p95 +${rounded(current.dispatchMs.p95 - previous.dispatchMs.p95)})`,
+      );
+  }
+  return {
+    outcome: blocked.length ? "blocked" : failures.length ? "failed" : "passed",
+    failures,
+    blocked,
+  } as const;
+}
+
+if (import.meta.main) {
+  const args = process.argv.slice(2);
+  const flag = (name: string) => args[args.indexOf(`--${name}`) + 1];
+  const baselinePath = flag("baseline");
+  const candidatePath = flag("candidate");
+  if (
+    !baselinePath ||
+    !candidatePath ||
+    baselinePath.startsWith("--") ||
+    candidatePath.startsWith("--")
+  )
+    throw new Error(
+      "usage: bun e2e/rust-action-perf-gate.ts --baseline MAIN/result.json --candidate CANDIDATE/result.json [--out gate.json]",
+    );
+  const baseline = JSON.parse(
+    await readFile(baselinePath, "utf8"),
+  ) as PerfResult;
+  const candidate = JSON.parse(
+    await readFile(candidatePath, "utf8"),
+  ) as PerfResult;
+  const verdict = compare(candidate, baseline);
+  const output = {
+    version: actionPerfVersion,
+    suite: "rust-action-perf-gate",
+    ...verdict,
+    baseline: baselinePath,
+    candidate: candidatePath,
+    baselineCommit: baseline.metadata.git.commit,
+    candidateCommit: candidate.metadata.git.commit,
+  };
+  const out = flag("out");
+  if (out && !out.startsWith("--"))
+    await writeFile(out, `${JSON.stringify(output, null, 2)}\n`);
+  console.log(JSON.stringify(output));
+  if (verdict.outcome !== "passed") process.exitCode = 1;
+}
