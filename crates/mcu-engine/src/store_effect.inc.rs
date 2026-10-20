@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 fn classify_effect(
     before: &[ObservedElement],
     after: &[ObservedElement],
@@ -30,12 +32,43 @@ fn classify_effect(
 }
 
 fn successor_settle_changed(before: &[ObservedElement], after: &[ObservedElement]) -> bool {
+    // AppKit can publish and revise title-bar controls after an unrelated action. Exclude each
+    // known control and its descendants from both sides of the settlement predicate, including
+    // rows that disappeared or changed their metadata. The full effect diff remains untouched.
+    let mut excluded = HashSet::new();
+    let mut pending = Vec::new();
+    let mut descendants: HashMap<&str, Vec<&str>> = HashMap::new();
+    for element in before.iter().chain(after) {
+        let id = element.id.as_str();
+        if element.subrole.as_deref().is_some_and(|subrole| {
+            matches!(
+                subrole,
+                "AXCloseButton" | "AXMinimizeButton" | "AXZoomButton" | "AXFullScreenButton"
+            )
+        }) && excluded.insert(id) {
+            pending.push(id);
+        }
+        if let Some(parent) = element.parent_id.as_deref() {
+            descendants.entry(parent).or_default().push(id);
+        }
+    }
+    while let Some(parent) = pending.pop() {
+        if let Some(children) = descendants.get(parent) {
+            for &child in children {
+                if excluded.insert(child) {
+                    pending.push(child);
+                }
+            }
+        }
+    }
     let before = before
         .iter()
+        .filter(|element| !excluded.contains(element.id.as_str()))
         .map(|element| (element.id.as_str(), element))
         .collect::<HashMap<_, _>>();
     let after = after
         .iter()
+        .filter(|element| !excluded.contains(element.id.as_str()))
         .map(|element| (element.id.as_str(), element))
         .collect::<HashMap<_, _>>();
     before.keys().any(|id| !after.contains_key(id))
@@ -45,14 +78,7 @@ fn successor_settle_changed(before: &[ObservedElement], after: &[ObservedElement
                 .is_none_or(|other| !settle_element_equal(element, other))
         })
         || after.iter().any(|(id, element)| {
-            !before.contains_key(id)
-                && !element.actions.is_empty()
-                && !element.subrole.as_deref().is_some_and(|subrole| {
-                    matches!(
-                        subrole,
-                        "AXCloseButton" | "AXMinimizeButton" | "AXZoomButton" | "AXFullScreenButton"
-                    )
-                })
+            !before.contains_key(id) && !element.actions.is_empty()
         })
 }
 
