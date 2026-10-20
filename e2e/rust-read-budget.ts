@@ -14,6 +14,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { rustObservation } from "./rust-observation-result.js";
 import { signForTests } from "./sign.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -116,7 +117,7 @@ try {
   const text =
     response.content.find((item) => item.type === "text")?.text ?? "";
   assert.equal(response.isError, false, text);
-  observation = JSON.parse(text) as Observation;
+  observation = rustObservation<Observation>(response);
   assert.equal(observation.app.pid, fixture.pid);
   assert.equal(observation.app.active, false);
   const cycles = observation.elements.filter(
@@ -142,7 +143,7 @@ try {
   const slowText =
     slowResponse.content.find((item) => item.type === "text")?.text ?? "";
   assert.equal(slowResponse.isError, false, slowText);
-  const slow = JSON.parse(slowText) as Observation;
+  const slow = rustObservation<Observation>(slowResponse);
   assert.ok(
     slow.elements.some(
       (element) => element.identifier === "rust.read-budget.slow",
@@ -160,7 +161,7 @@ try {
   const partialText =
     partialResponse.content.find((item) => item.type === "text")?.text ?? "";
   assert.equal(partialResponse.isError, false, partialText);
-  const partial = JSON.parse(partialText) as Observation;
+  const partial = rustObservation<Observation>(partialResponse);
   assert.deepEqual(partial.appUnresponsive, {
     timedOutReads: 3,
     stopped: true,

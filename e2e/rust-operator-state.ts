@@ -17,6 +17,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { rustObservation } from "./rust-observation-result.js";
 import { signForTests } from "./sign.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -236,7 +237,9 @@ try {
   const allowedObservationReply = await observe(clientA);
   const allowedObservationText = resultText(allowedObservationReply);
   assert.equal(allowedObservationReply.isError, false, allowedObservationText);
-  const allowedObservation = JSON.parse(allowedObservationText) as Observation;
+  const allowedObservation = rustObservation<Observation>(
+    allowedObservationReply,
+  );
 
   await command({ action: "pause" });
   const pausedA = await status(clientA, targetKey);
@@ -311,7 +314,7 @@ try {
   const cObservationReply = await observe(clientC);
   const cObservationText = resultText(cObservationReply);
   assert.equal(cObservationReply.isError, false, cObservationText);
-  const cObservation = JSON.parse(cObservationText) as Observation;
+  const cObservation = rustObservation<Observation>(cObservationReply);
   const cPressed = await press(clientC, cObservation);
   const cPressedText = resultText(cPressed);
   assert.equal(cPressed.isError, false, cPressedText);

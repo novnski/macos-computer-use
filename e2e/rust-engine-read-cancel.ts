@@ -17,6 +17,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { rustObservation } from "./rust-observation-result.js";
 import { signForTests } from "./sign.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -207,7 +208,7 @@ try {
   const freshText =
     fresh.content.find((item) => item.type === "text")?.text ?? "";
   assert.equal(fresh.isError, false, freshText);
-  freshElements = (JSON.parse(freshText) as { elements: unknown[] }).elements
+  freshElements = rustObservation<{ elements: unknown[] }>(fresh).elements
     .length;
   assert.ok(freshElements > 0);
 
@@ -237,7 +238,7 @@ try {
   const recoveredText =
     recovered.content.find((item) => item.type === "text")?.text ?? "";
   assert.equal(recovered.isError, false, recoveredText);
-  recoveredElements = (JSON.parse(recoveredText) as { elements: unknown[] })
+  recoveredElements = rustObservation<{ elements: unknown[] }>(recovered)
     .elements.length;
   assert.ok(recoveredElements > 0);
   assertUserFocusKept(userFront, "safe read cancellation");

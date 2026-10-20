@@ -16,6 +16,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { rustObservation } from "./rust-observation-result.js";
 import { signForTests } from "./sign.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -192,7 +193,7 @@ try {
   const observedText =
     observed.content.find((item) => item.type === "text")?.text ?? "";
   assert.equal(observed.isError, false, observedText);
-  const observation = JSON.parse(observedText) as Observation;
+  const observation = rustObservation<Observation>(observed);
   const activate = observation.elements.find(
     (element) => element.title === "Activate Later",
   );
@@ -278,7 +279,7 @@ try {
   const causalText =
     causalRead.content.find((item) => item.type === "text")?.text ?? "";
   assert.equal(causalRead.isError, false, causalText);
-  const causalObservation = JSON.parse(causalText) as Observation;
+  const causalObservation = rustObservation<Observation>(causalRead);
   const countButton = causalObservation.elements.find(
     (element) => element.title === "Count",
   );

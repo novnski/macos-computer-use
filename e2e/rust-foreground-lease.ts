@@ -17,6 +17,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { rustObservation } from "./rust-observation-result.js";
 import { signForTests } from "./sign.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -129,7 +130,7 @@ const observe = async (client: Client): Promise<Observation> => {
   );
   const text = result.content.find((item) => item.type === "text")?.text ?? "";
   assert.equal(result.isError, false, text);
-  return JSON.parse(text) as Observation;
+  return rustObservation<Observation>(result);
 };
 const hold = (client: Client, observation: Observation, signal?: AbortSignal) =>
   client.callTool(
@@ -226,7 +227,7 @@ try {
   const observedText =
     observed.content.find((item) => item.type === "text")?.text ?? "";
   assert.equal(observed.isError, false, observedText);
-  const observation = JSON.parse(observedText) as Observation;
+  const observation = rustObservation<Observation>(observed);
 
   const denied = await client.callTool(
     {

@@ -30,6 +30,7 @@ import {
   readHardwarePointer as hardwarePointer,
 } from "./rust-cdp.js";
 import { rustChromiumPointerPage } from "./rust-chromium-page.js";
+import { rustObservation } from "./rust-observation-result.js";
 
 const root = resolve(import.meta.dir, "..");
 const artifact = resolve(root, `artifacts/rust-chromium-pointer-${Date.now()}`);
@@ -293,7 +294,7 @@ try {
     );
     const text = resultText(response);
     assert.equal(response.isError, false, text);
-    return JSON.parse(text) as Observation;
+    return rustObservation<Observation>(response);
   };
   const observe = async () => {
     const observation = await eventually(

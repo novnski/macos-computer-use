@@ -241,7 +241,13 @@ impl Drop for FocusGuard {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take()
         {
-            let _ = thread.join();
+            // The polling thread upgrades a Weak reference for each tick. If every external
+            // engine owner disappears during that tick, dropping its temporary Arc destroys the
+            // guard on this thread. A thread cannot join itself; it is already on the terminal
+            // path and dropping the handle safely detaches it.
+            if thread.thread().id() != std::thread::current().id() {
+                let _ = thread.join();
+            }
         }
     }
 }
@@ -368,6 +374,12 @@ impl FocusGuard {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if restored && let Some(target) = state.targets.get_mut(&target_pid) {
+            // The restore itself proves the target left the foreground. Record that transition
+            // here rather than requiring another polling tick to witness it: a target that
+            // immediately activates again must still be handled and counted toward loop bounds.
+            target.front_seen = false;
+        }
         push_event(
             &mut state,
             FocusGuardEvent {

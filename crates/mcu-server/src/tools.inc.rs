@@ -35,6 +35,8 @@ impl MigrationServer {
             app,
             limit,
             max_depth,
+            format,
+            filter,
         }): Parameters<RustObserveParams>,
         cancellation: CancellationToken,
     ) -> CallToolResult {
@@ -62,9 +64,7 @@ impl MigrationServer {
         match result {
             Ok(observation) => {
                 span.finish(Outcome::Success, None);
-                CallToolResult::success(vec![ContentBlock::text(
-                    serde_json::to_string(&observation).expect("Rust observation is serializable"),
-                )])
+                present_observation(observation, format, filter)
             }
             Err(error) => {
                 span.finish(

@@ -19,6 +19,7 @@ repository = "https://github.com/novnski/macos-computer-use"
 accessibility = "0.2.0"
 accessibility-sys = "0.2.0"
 base64 = "0.22.1"
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 core-graphics = { version = "0.25.0", features = ["elcapitan"] }
 core-foundation = "0.10.0"
 core-foundation-sys = "0.8.7"

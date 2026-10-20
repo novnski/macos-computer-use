@@ -8,6 +8,7 @@ import { resolve } from "node:path";
 import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { rustObservation } from "./rust-observation-result.js";
 
 const run = promisify(execFile);
 const root = resolve(import.meta.dir, "..");
@@ -133,10 +134,10 @@ const remoteObserve = await client.callTool(
 const remoteObserveText =
   remoteObserve.content.find((item) => item.type === "text")?.text ?? "";
 assert.equal(remoteObserve.isError, false, remoteObserveText);
-const remoteObservation = JSON.parse(remoteObserveText) as {
+const remoteObservation = rustObservation<{
   app: { pid: number };
   elements: unknown[];
-};
+}>(remoteObserve);
 assert.equal(remoteObservation.app.pid, targetPid);
 assert.ok(remoteObservation.elements.length > 0);
 await client.close();

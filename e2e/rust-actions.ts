@@ -14,6 +14,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { rustObservation } from "./rust-observation-result.js";
 import { signForTests } from "./sign.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -141,7 +142,7 @@ try {
   const observeText =
     observe.content.find((item) => item.type === "text")?.text ?? "";
   assert.equal(observe.isError, false, observeText);
-  observation = JSON.parse(observeText) as Observation;
+  observation = rustObservation<Observation>(observe);
   const initial = slider(observation.elements);
   assert.equal(initial?.role, "AXSlider");
   assert.equal(initial?.description, "Output volume");

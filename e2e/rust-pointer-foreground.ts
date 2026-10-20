@@ -15,6 +15,15 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { rustObservation } from "./rust-observation-result.js";
+import type {
+  Observation,
+  OperatorStatus,
+  Point,
+  PointerResult,
+  TargetState,
+  UserState,
+} from "./rust-pointer-foreground-types.js";
 import { signForTests } from "./sign.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -73,56 +82,6 @@ await writeFile(
 signForTests(userDirectory);
 signForTests(targetDirectory);
 
-type Point = { x: number; y: number };
-type UserState = {
-  pid: number;
-  active: boolean;
-  keyWindow: string;
-  secondaryFullScreen: boolean;
-  hardwarePointer: Point;
-};
-type PointerEvent = {
-  kind: string;
-  type?: string;
-  sourcePid?: number;
-  active?: boolean;
-  hardwarePointer?: Point;
-};
-type TargetState = {
-  pid: number;
-  active: boolean;
-  events: PointerEvent[];
-  clearGeneration: number;
-  hardwarePointer: Point;
-};
-type Observation = {
-  observationId: string;
-  elements: {
-    id: string;
-    identifier?: string;
-    frame?: { x: number; y: number; width: number; height: number };
-  }[];
-};
-type PointerResult = {
-  pointerRoute?: {
-    route: string;
-    hardwarePointerMoved: boolean;
-    syntheticFocus: boolean;
-    previousPointer?: Point;
-    pointerRestored?: boolean;
-  };
-  foregroundLease?: {
-    targetPid: number;
-    previousPid?: number;
-    restored: boolean;
-    previousWindowCaptured: boolean;
-    keyWindowRestored?: boolean;
-  };
-};
-type OperatorStatus = {
-  paused: boolean;
-  foregroundPolicy?: { mode?: string };
-};
 const processEnv = () =>
   Object.fromEntries(
     Object.entries(process.env).filter(
@@ -247,7 +206,7 @@ try {
     );
     const text = resultText(result);
     assert.equal(result.isError, false, text);
-    return JSON.parse(text) as Observation;
+    return rustObservation<Observation>(result);
   };
   const target = (observation: Observation) => {
     const element = observation.elements.find(

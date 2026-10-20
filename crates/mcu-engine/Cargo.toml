@@ -6,6 +6,7 @@ rust-version.workspace = true
 repository.workspace = true
 
 [dependencies]
+chrono.workspace = true
 mcu-protocol = { path = "../mcu-protocol" }
 mcu-telemetry = { path = "../mcu-telemetry" }
 serde.workspace = true

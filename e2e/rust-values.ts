@@ -14,6 +14,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { rustObservation } from "./rust-observation-result.js";
 import { signForTests } from "./sign.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -136,12 +137,12 @@ try {
   const text =
     response.content.find((item) => item.type === "text")?.text ?? "";
   assert.equal(response.isError, false, text);
-  assert.ok(text.length > 0, "observation returns JSON text");
+  assert.ok(text.length > 0, "observation returns compact text");
   assert.ok(
     !text.includes("hunter2"),
     "serialized observation contains no secure value",
   );
-  observation = JSON.parse(text) as Observation;
+  observation = rustObservation<Observation>(response);
   assert.equal(observation.contentPolicy, "scalar_values_secure_redacted");
   assert.equal(observation.app.pid, fixture.pid);
   assert.equal(observation.app.bundleId, bundleId);
@@ -174,7 +175,7 @@ try {
   assert.equal(secret?.settable, undefined);
   assert.equal(secret?.value, "[REDACTED]");
   assert.equal(secret?.childCount, 0);
-  assert.equal(secret?.selectedTextRange, null);
+  assert.equal(secret?.selectedTextRange, undefined);
 
   const state = await readState();
   assert.equal(state.prefilled, "Keep this text");

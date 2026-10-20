@@ -19,6 +19,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { rustObservation } from "./rust-observation-result.js";
 import { signForTests } from "./sign.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -160,7 +161,7 @@ const observe = async (client: Client): Promise<Observation> => {
   );
   const text = response.content.find((item) => item.type === "text")?.text;
   assert.equal(response.isError, false, text ?? "observe returned no text");
-  return JSON.parse(text ?? "") as Observation;
+  return rustObservation<Observation>(response);
 };
 const press = (client: Client, observation: Observation) => {
   const button = observation.elements.find(

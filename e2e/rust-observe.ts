@@ -56,6 +56,7 @@ let fixture: BackgroundApp | undefined;
 const client = new Client({ name: "rust-observe-e2e", version: "1" });
 let observation: Record<string, unknown> | undefined;
 let repeatedObservation: Record<string, unknown> | undefined;
+let interactiveObservation: Record<string, unknown> | undefined;
 let captureMetadata: Record<string, unknown> | undefined;
 let recognized: string[] = [];
 let stderr = "";
@@ -101,7 +102,19 @@ try {
   );
   const text = result.content.find((item) => item.type === "text")?.text ?? "";
   assert.equal(result.isError, false, text);
-  observation = JSON.parse(text) as Record<string, unknown>;
+  assert.ok(
+    text.startsWith(
+      `Protocol Fixture (${bundleId}, pid ${fixture.pid}) observationId=`,
+    ),
+    `default output is the compact production text form: ${text.slice(0, 240)}`,
+  );
+  assert.doesNotThrow(() => JSON.stringify(result.structuredContent));
+  const structured = result.structuredContent as
+    | { ok?: boolean; data?: Record<string, unknown> }
+    | undefined;
+  assert.equal(structured?.ok, true);
+  assert.ok(structured?.data, "structuredContent keeps the typed observation");
+  observation = structured.data;
   await writeFile(
     resolve(artifact, "observation.json"),
     `${JSON.stringify(observation, null, 2)}\n`,
@@ -112,19 +125,24 @@ try {
     bundleId: string;
   };
   const elements = observation.elements as {
-    id: string;
+    elementId: string;
     depth: number;
-    parentId?: string;
-    role?: string;
+    parent?: string;
+    role: string;
     title?: string;
-    text?: string;
+    value?: string;
     childCount: number;
-    frame?: { x: number; y: number; width: number; height: number };
+    bounds?: { x: number; y: number; width: number; height: number };
   }[];
   assert.equal(app.pid, fixture.pid);
   assert.equal(app.name, "Protocol Fixture");
   assert.equal(app.bundleId, bundleId);
   assert.equal(observation.contentPolicy, "scalar_values_secure_redacted");
+  assert.equal(observation.expiresInSeconds, 60);
+  assert.ok(
+    !Number.isNaN(Date.parse(String(observation.observedAt))),
+    `observedAt is an ISO timestamp: ${String(observation.observedAt)}`,
+  );
   assert.equal(elements.length, 80, "the configured node bound is enforced");
   assert.equal(
     observation.truncated,
@@ -137,7 +155,7 @@ try {
   );
   const window = elements.find((element) => element.role === "AXWindow");
   assert.ok(
-    window?.frame && window.frame.width >= 500 && window.frame.height >= 400,
+    window?.bounds && window.bounds.width >= 500 && window.bounds.height >= 400,
     `the window has a validated AX frame: ${JSON.stringify(window)}`,
   );
   assert.ok(
@@ -146,26 +164,33 @@ try {
   );
   assert.ok(
     elements.some((element) =>
-      element.text?.startsWith("Row 0001 protocol fixture"),
+      element.value?.startsWith("Row 0001 protocol fixture"),
     ),
     "real fixture labels are read through Accessibility",
   );
   const firstLabel = elements.find((element) =>
-    element.text?.startsWith("Row 0001 protocol fixture"),
+    element.value?.startsWith("Row 0001 protocol fixture"),
   );
   assert.ok(
-    firstLabel?.frame &&
-      firstLabel.frame.width > 0 &&
-      firstLabel.frame.height > 0,
+    firstLabel?.bounds &&
+      firstLabel.bounds.width > 0 &&
+      firstLabel.bounds.height > 0,
     `static text has a validated AX frame: ${JSON.stringify(firstLabel)}`,
   );
-  const byId = new Map(elements.map((element) => [element.id, element]));
+  assert.ok(
+    elements.every(
+      (element) =>
+        !("id" in element) && !("parentId" in element) && !("frame" in element),
+    ),
+    "structured elements use production elementId/parent/bounds names",
+  );
+  const byId = new Map(elements.map((element) => [element.elementId, element]));
   for (const element of elements) {
     if (element.depth === 0) {
-      assert.equal(element.parentId, undefined);
+      assert.equal(element.parent, undefined);
       continue;
     }
-    const parent = byId.get(element.parentId ?? "");
+    const parent = byId.get(element.parent ?? "");
     assert.ok(parent, `parent precedes child: ${JSON.stringify(element)}`);
     assert.equal(parent.depth, element.depth - 1);
     assert.ok(elements.indexOf(parent) < elements.indexOf(element));
@@ -173,26 +198,121 @@ try {
   const repeated = await client.callTool(
     {
       name: "mcu_rust_observe",
-      arguments: { app: bundleId, limit: 80, max_depth: 8 },
+      arguments: {
+        app: bundleId,
+        limit: 80,
+        max_depth: 8,
+        format: "json",
+      },
     },
     { timeout: 30_000 },
   );
   const repeatedText =
     repeated.content.find((item) => item.type === "text")?.text ?? "";
   assert.equal(repeated.isError, false, repeatedText);
-  repeatedObservation = JSON.parse(repeatedText) as Record<string, unknown>;
+  const repeatedOutput = JSON.parse(repeatedText) as {
+    ok: boolean;
+    data: Record<string, unknown>;
+  };
+  assert.equal(repeatedOutput.ok, true);
+  repeatedObservation = repeatedOutput.data;
+  const repeatedStructured = repeated.structuredContent as {
+    ok: boolean;
+    data: Record<string, unknown>;
+  };
+  assert.equal(repeatedStructured.ok, true);
+  assert.equal(
+    repeatedStructured.data.observationId,
+    repeatedObservation.observationId,
+  );
+  assert.ok(
+    (
+      repeatedStructured.data.elements as {
+        depth?: number;
+        secure?: boolean;
+      }[]
+    ).every(
+      (element) =>
+        typeof element.depth === "number" &&
+        typeof element.secure === "boolean",
+    ),
+    "structuredContent keeps full typed element fields",
+  );
   const repeatedElements = repeatedObservation.elements as typeof elements;
   assert.equal(
     repeatedElements.find((element) => element.title === "Protocol fixture")
-      ?.id,
-    window?.id,
+      ?.elementId,
+    window?.elementId,
   );
   assert.equal(
     repeatedElements.find((element) =>
-      element.text?.startsWith("Row 0001 protocol fixture"),
-    )?.id,
-    firstLabel?.id,
+      element.value?.startsWith("Row 0001 protocol fixture"),
+    )?.elementId,
+    firstLabel?.elementId,
   );
+  const compactElements = repeatedOutput.data.elements as Record<
+    string,
+    unknown
+  >[];
+  assert.ok(
+    compactElements.every(
+      (element) =>
+        !("depth" in element) &&
+        element.secure !== false &&
+        element.enabled !== true,
+    ),
+    "explicit JSON omits default-valued presentation fields",
+  );
+
+  const interactive = await client.callTool(
+    {
+      name: "mcu_rust_observe",
+      arguments: {
+        app: bundleId,
+        limit: 80,
+        max_depth: 8,
+        filter: "interactive",
+      },
+    },
+    { timeout: 30_000 },
+  );
+  const interactiveText =
+    interactive.content.find((item) => item.type === "text")?.text ?? "";
+  assert.equal(interactive.isError, false, interactiveText);
+  assert.match(interactiveText, /interactive elements \(1 of 80\):/);
+  assert.ok(interactiveText.includes("AXWindow"));
+  assert.ok(!interactiveText.includes("AXStaticText"));
+  const interactiveOutput = interactive.structuredContent as {
+    ok: boolean;
+    data: Record<string, unknown>;
+  };
+  assert.equal(interactiveOutput.ok, true);
+  interactiveObservation = interactiveOutput.data;
+  const interactiveElements = interactiveObservation.elements as {
+    elementId: string;
+    role: string;
+  }[];
+  assert.deepEqual(
+    interactiveElements.map((element) => element.role),
+    ["AXWindow"],
+    "interactive filtering is presentation-only and keeps the window anchor",
+  );
+  assert.ok(
+    Buffer.byteLength(interactiveText) <
+      Buffer.byteLength(JSON.stringify(interactiveOutput)),
+    "compact text is smaller than the full typed result",
+  );
+  const windows = interactiveObservation.windows as {
+    windowId: number;
+    title: string;
+    bounds: { X: number; Y: number; Width: number; Height: number };
+    onScreen: boolean;
+  }[];
+  assert.ok(windows.length >= 1, "the observation includes real app windows");
+  assert.ok(windows[0].windowId > 0);
+  assert.equal(windows[0].title, "Protocol fixture");
+  assert.ok(windows[0].bounds.Width >= 500);
+  assert.equal(typeof windows[0].onScreen, "boolean");
   const capture = await client.callTool(
     { name: "mcu_rust_screenshot", arguments: { app: bundleId } },
     { timeout: 30_000 },
@@ -266,6 +386,7 @@ await writeFile(
       fixturePid: fixture?.pid,
       observation,
       repeatedObservation,
+      interactiveObservation,
       captureMetadata,
       capturePath,
       recognized,

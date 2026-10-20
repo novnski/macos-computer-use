@@ -43,8 +43,8 @@
             CGWindowID, create_description_from_array, create_image, create_window_list,
             kCGNullWindowID, kCGWindowBounds, kCGWindowImageBestResolution,
             kCGWindowImageBoundsIgnoreFraming, kCGWindowLayer, kCGWindowListExcludeDesktopElements,
-            kCGWindowListOptionIncludingWindow, kCGWindowListOptionOnScreenOnly, kCGWindowNumber,
-            kCGWindowOwnerPID,
+            kCGWindowIsOnscreen, kCGWindowListOptionIncludingWindow,
+            kCGWindowListOptionOnScreenOnly, kCGWindowName, kCGWindowNumber, kCGWindowOwnerPID,
         },
     };
     use foreign_types::ForeignType;
@@ -61,12 +61,13 @@
         EngineError, EngineSnapshot, InsertTextOptions,
         InterventionStatus, KeyDelivery, KeyRoute, KeyRouteResult, MovePointerOptions,
         OBSERVATION_BUDGET, Observation, ObserveOptions, ObservedAction, ObservedElement,
+        ObservedWindow,
         Permissions, PlatformCapabilities, PointerAppKind, PointerButton, PointerPoint,
         PointerRoute, PointerRouteRequest, PointerRouteResult, RequestControl, RunningApplication,
         ScreenCapture, ScrollAxisResult, ScrollDeliveryRoute, ScrollDirection,
         ScrollEffectDirection, ScrollFallbackReason, ScrollOptions, ScrollResult,
         SelectTextOptions, StoredObservation, TextRange, TextSelection, VALIDATION_BUDGET,
-        WebAccessibilityStatus, WheelInversionResult, WheelInversionSource,
+        WebAccessibilityStatus, WheelInversionResult, WheelInversionSource, WindowBounds,
     };
 
     const PROTECTED_BUNDLES: &[(&str, &str)] = &[
@@ -379,11 +380,14 @@
         if elements.is_empty() && timed_out_reads > 0 {
             return Err(EngineError::AppUnresponsive(timed_out_reads));
         }
+        let windows = observed_windows(app.pid, &elements);
         Ok(Observation {
             observation_id,
+            observed_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
             expires_in_ms: u64::try_from(ttl.as_millis()).unwrap_or(u64::MAX),
             app,
             intervention: InterventionStatus::unavailable(0),
+            windows,
             elements,
             truncated,
             elapsed_ms: started.elapsed().as_secs_f64() * 1_000.0,

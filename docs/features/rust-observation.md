@@ -98,3 +98,48 @@ Evidence:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T09-35-29-258Z/summary.json`;
 - exact isolated drag retry: pass:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T09-43-31-949Z/summary.json`.
+
+## Production presentation contract
+
+RM-024C1 keeps the engine's retained observation/target graph private and presents the production
+MCP contract at the server boundary:
+
+- `mcu_rust_observe` returns compact text by default. `format: "json"` returns a compact JSON
+  envelope, while `structuredContent` always carries `{ok:true,data}` with the full typed fields.
+- `filter: "interactive"` retains controls, focused rows and structural window/menu anchors. The
+  native observation still retains every target, so a visible id authorizes the same one-use action.
+- wire rows use `elementId`, `parent` and `bounds`; explicit JSON omits default-valued fields while
+  structured content retains depth, secure state and native diagnostics. Long text is JSON-quoted
+  and capped at 500 visible characters only in the model-facing text form.
+- observations include an ISO timestamp, whole-second and precise millisecond lifetimes, and real
+  CoreGraphics window ids/titles/bounds only after a one-to-one match to AX windows owned by the
+  exact pid. Headless displays can expose different AX/CG origins, so the join uses ownership,
+  dimensions and title rather than assuming the two APIs share an origin.
+
+The failure contract reuses the pre-implementation cases in
+[`perception-budget.md`](perception-budget.md): compact ids remain valid, filtering cannot discard
+native authority, values cannot break line framing, structured clients keep the full contract,
+status/truncation stays visible, and secure values remain redacted. The Rust fixture additionally
+fails if default output is JSON, structured content is absent, legacy `id`/`parentId`/`frame` names
+escape, JSON retains default fields, filtering loses the window anchor, or window metadata is not a
+real positive CoreGraphics id.
+
+The exact matrix also exposed two pre-existing focus-monitor races while repeatedly constructing and
+destroying app-owned engines. The polling thread no longer joins itself when it temporarily owns the
+last `Arc`, and a successful restore records the target as no longer frontmost immediately, so a
+rapid reactivation is observed and counted even before the next poll. Existing cancellation and
+focus-guard E2Es cover both paths without sleeps.
+
+Evidence:
+
+- red raw-JSON/default-output contract:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T09-52-50-255Z/summary.json`;
+- focused production output/filter/window contract: pass:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T10-06-36-618Z/summary.json`;
+- focused cancellation/focus transition race gate: pass:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T10-48-06-997Z/summary.json`;
+- exact 31-suite matrix: every candidate/touched suite passed; 30/31 overall, with only the known
+  key-window fixture missing its secondary-window activation before it called the product:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T10-50-19-098Z/summary.json`;
+- isolated key-window retry: pass:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T10-58-24-703Z/summary.json`.

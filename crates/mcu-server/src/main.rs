@@ -129,6 +129,12 @@ struct RustObserveParams {
     limit: Option<usize>,
     /// Maximum tree depth (1–32).
     max_depth: Option<usize>,
+    /// Model-facing result form. Defaults to compact text; JSON remains compact.
+    #[serde(default)]
+    format: RustObserveFormat,
+    /// Present every row or only actionable controls and structural anchors.
+    #[serde(default)]
+    filter: RustObserveFilter,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -388,6 +394,7 @@ struct MigrationStatus {
 }
 
 // The migration catalog and runtime are split into cohesive fragments to stay reviewable.
+include!("observe_presentation.inc.rs");
 include!("tools.inc.rs");
 include!("scroll_router.inc.rs");
 include!("drag_router.inc.rs");

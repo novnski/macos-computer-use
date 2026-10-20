@@ -17,6 +17,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { rustObservation } from "./rust-observation-result.js";
 import { signForTests } from "./sign.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -200,7 +201,7 @@ try {
     );
     const text = resultText(response);
     assert.equal(response.isError, false, text);
-    return JSON.parse(text) as Observation;
+    return rustObservation<Observation>(response);
   };
   const pad = (observation: Observation) => {
     const element = observation.elements.find(

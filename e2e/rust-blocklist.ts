@@ -14,6 +14,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { rustObservation } from "./rust-observation-result.js";
 import { signForTests } from "./sign.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -138,7 +139,7 @@ try {
   const allowedText =
     last.content.find((item) => item.type === "text")?.text ?? "";
   assert.equal(last.isError, false, allowedText);
-  allowedObservation = JSON.parse(allowedText) as Observation;
+  allowedObservation = rustObservation<Observation>(last);
   assert.equal(allowedObservation.app.pid, fixture.pid);
   assert.equal(allowedObservation.app.active, false);
   assert.ok(allowedObservation.elements.length > 0);
@@ -173,7 +174,7 @@ try {
   const finalText =
     final.content.find((item) => item.type === "text")?.text ?? "";
   assert.equal(final.isError, false, finalText);
-  finalObservation = JSON.parse(finalText) as Observation;
+  finalObservation = rustObservation<Observation>(final);
   assert.equal(finalObservation.app.pid, fixture.pid);
   assert.equal((await readState()).active, false);
   assertUserFocusKept(userFront, "Rust explicit app blocklist");

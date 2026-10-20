@@ -60,6 +60,91 @@
         core_graphics_window_with_options(pid, expected, kCGWindowListExcludeDesktopElements)
     }
 
+    fn observed_windows(pid: i32, elements: &[ObservedElement]) -> Vec<ObservedWindow> {
+        let mut accessibility_windows = elements
+            .iter()
+            .filter(|element| element.role.as_deref() == Some("AXWindow"))
+            .filter_map(|element| {
+                element.frame.map(|frame| {
+                    (
+                        frame,
+                        element.title.as_deref().unwrap_or_default().to_string(),
+                    )
+                })
+            })
+            .collect::<Vec<_>>();
+        if accessibility_windows.is_empty() {
+            return Vec::new();
+        }
+        let Some(list) = create_window_list(kCGWindowListExcludeDesktopElements, kCGNullWindowID)
+        else {
+            return Vec::new();
+        };
+        let Some(descriptions) = create_description_from_array(list) else {
+            return Vec::new();
+        };
+        // SAFETY: these are immortal CoreGraphics key constants. The get-rule wrappers retain
+        // them while this bounded, passive window-list read is in progress.
+        let owner_key = unsafe { CFString::wrap_under_get_rule(kCGWindowOwnerPID) };
+        let layer_key = unsafe { CFString::wrap_under_get_rule(kCGWindowLayer) };
+        let number_key = unsafe { CFString::wrap_under_get_rule(kCGWindowNumber) };
+        let bounds_key = unsafe { CFString::wrap_under_get_rule(kCGWindowBounds) };
+        let title_key = unsafe { CFString::wrap_under_get_rule(kCGWindowName) };
+        let on_screen_key = unsafe { CFString::wrap_under_get_rule(kCGWindowIsOnscreen) };
+        let mut windows = Vec::new();
+        for description in descriptions.iter() {
+            if dictionary_number(&description, &owner_key) != Some(i64::from(pid))
+                || dictionary_number(&description, &layer_key) != Some(0)
+            {
+                continue;
+            }
+            let Some(window_id) = dictionary_number(&description, &number_key)
+                .and_then(|value| u32::try_from(value).ok())
+            else {
+                continue;
+            };
+            let Some(bounds) = description
+                .find(&bounds_key)
+                .and_then(|value| value.downcast::<CFDictionary>())
+                .and_then(|value| CGRect::from_dict_representation(&value))
+            else {
+                continue;
+            };
+            let core_graphics_title = dictionary_string(&description, &title_key)
+                .filter(|value| !value.is_empty());
+            // AX and CoreGraphics can expose different vertical origins in a headless display.
+            // Ownership is already exact by pid; dimensions, title when readable and one-to-one
+            // removal bind the CG row to a window the app actually exposes through Accessibility.
+            let Some(index) = accessibility_windows
+                .iter()
+                .position(|(frame, accessibility_title)| {
+                    (frame.width - bounds.size.width).abs() < 2.0
+                        && (frame.height - bounds.size.height).abs() < 2.0
+                        && core_graphics_title.as_ref().is_none_or(|title| {
+                            accessibility_title.is_empty() || accessibility_title == title
+                        })
+                })
+            else {
+                continue;
+            };
+            let (_, accessibility_title) = accessibility_windows.remove(index);
+            let title = core_graphics_title.unwrap_or(accessibility_title);
+            windows.push(ObservedWindow {
+                window_id,
+                title,
+                bounds: WindowBounds {
+                    x: bounds.origin.x,
+                    y: bounds.origin.y,
+                    width: bounds.size.width,
+                    height: bounds.size.height,
+                },
+                on_screen: dictionary_bool(&description, &on_screen_key).unwrap_or(false),
+                match_strategy: "frame".to_string(),
+            });
+        }
+        windows
+    }
+
     fn core_graphics_window_with_options(
         pid: i32,
         expected: ElementFrame,
@@ -118,6 +203,26 @@
         key: &CFString,
     ) -> Option<i64> {
         dictionary.find(key)?.downcast::<CFNumber>()?.to_i64()
+    }
+
+    fn dictionary_string(
+        dictionary: &CFDictionary<CFString, CFType>,
+        key: &CFString,
+    ) -> Option<String> {
+        dictionary
+            .find(key)?
+            .downcast::<CFString>()
+            .map(|value| value.to_string())
+    }
+
+    fn dictionary_bool(
+        dictionary: &CFDictionary<CFString, CFType>,
+        key: &CFString,
+    ) -> Option<bool> {
+        dictionary
+            .find(key)?
+            .downcast::<CFBoolean>()
+            .map(bool::from)
     }
 
     fn encode_png(image: &core_graphics::image::CGImage) -> Result<Vec<u8>, EngineError> {

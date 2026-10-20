@@ -14,6 +14,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { rustObservation } from "./rust-observation-result.js";
 import { signForTests } from "./sign.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -144,7 +145,7 @@ try {
   const observedText =
     observed.content.find((item) => item.type === "text")?.text ?? "";
   assert.equal(observed.isError, false, observedText);
-  observation = JSON.parse(observedText) as Observation;
+  observation = rustObservation<Observation>(observed);
   assert.equal(secureField(observation.elements)?.secure, true);
 
   const select = (

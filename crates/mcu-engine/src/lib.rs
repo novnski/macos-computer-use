@@ -462,10 +462,12 @@ impl ObserveOptions {
 #[serde(rename_all = "camelCase")]
 pub struct Observation {
     pub observation_id: String,
+    pub observed_at: String,
     pub expires_in_ms: u64,
     pub app: RunningApplication,
     pub intervention: InterventionStatus,
     pub elements: Vec<ObservedElement>,
+    pub windows: Vec<ObservedWindow>,
     pub truncated: bool,
     pub elapsed_ms: f64,
     pub content_policy: String,
@@ -474,6 +476,29 @@ pub struct Observation {
     pub truncated_by_time: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub web_accessibility: Option<WebAccessibilityStatus>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ObservedWindow {
+    pub window_id: u32,
+    pub title: String,
+    pub bounds: WindowBounds,
+    pub on_screen: bool,
+    #[serde(rename = "match")]
+    pub match_strategy: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WindowBounds {
+    #[serde(rename = "X")]
+    pub x: f64,
+    #[serde(rename = "Y")]
+    pub y: f64,
+    #[serde(rename = "Width")]
+    pub width: f64,
+    #[serde(rename = "Height")]
+    pub height: f64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
