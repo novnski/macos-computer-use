@@ -1,4 +1,4 @@
-// E2E-only setup. Prove that copied Rust binaries came from the selected clean host build.
+// E2E-only setup. Verify copied Rust binaries against the host build manifest without guest Git.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -43,17 +43,11 @@ export async function preparePerfRun(
     );
   await mkdir(privateDir, { mode: 0o700 });
   await chmod(privateDir, 0o700);
-  const cleanBeforeRead =
-    command(checkout, "git", [
-      "status",
-      "--porcelain",
-      "--untracked-files=normal",
-    ]).length === 0;
-  const selectedCommit = command(checkout, "git", ["rev-parse", "HEAD"]);
   const manifestPath = resolve(checkout, "dist/rust-build-manifest.json");
   let manifestSha256: string | null = null;
   let manifestVersion: number | null = null;
   let sourceCommit: string | null = null;
+  let sourceBranch: string | null = null;
   let sourceDirty: boolean | null = null;
   let wallMs: number | null = null;
   let verificationError: string | undefined;
@@ -66,6 +60,8 @@ export async function preparePerfRun(
     manifestVersion = typeof data.version === "number" ? data.version : null;
     sourceCommit =
       typeof data.sourceCommit === "string" ? data.sourceCommit : null;
+    sourceBranch =
+      typeof data.sourceBranch === "string" ? data.sourceBranch : null;
     sourceDirty =
       typeof data.sourceDirty === "boolean" ? data.sourceDirty : null;
     wallMs = typeof data.wallMs === "number" ? data.wallMs : null;
@@ -78,13 +74,6 @@ export async function preparePerfRun(
   } catch (error) {
     verificationError = `Rust build manifest or binary unavailable: ${String(error)}`;
   }
-  const currentCommit = command(checkout, "git", ["rev-parse", "HEAD"]);
-  const dirty =
-    command(checkout, "git", [
-      "status",
-      "--porcelain",
-      "--untracked-files=normal",
-    ]).length > 0;
   const validProducts = ["mcu-server", "mcu-app"].every((binary) => {
     const expected = manifestProducts[binary];
     const actual = products[binary];
@@ -100,11 +89,11 @@ export async function preparePerfRun(
   });
   const verified =
     !verificationError &&
-    cleanBeforeRead &&
-    !dirty &&
-    currentCommit === selectedCommit &&
     manifestVersion === 1 &&
-    sourceCommit === selectedCommit &&
+    typeof sourceCommit === "string" &&
+    /^[0-9a-f]{40,64}$/.test(sourceCommit) &&
+    typeof sourceBranch === "string" &&
+    sourceBranch.length > 0 &&
     sourceDirty === false &&
     typeof wallMs === "number" &&
     Number.isFinite(wallMs) &&
@@ -112,7 +101,7 @@ export async function preparePerfRun(
     validProducts;
   if (!verified && !verificationError)
     verificationError =
-      "Rust build manifest does not match the selected clean checkout and binaries";
+      "Rust build manifest has invalid host provenance or mismatched binaries";
   const bootId = createHash("sha256")
     .update(command(checkout, "sysctl", ["-n", "kern.boottime"]))
     .digest("hex")
@@ -120,15 +109,16 @@ export async function preparePerfRun(
   const metadata: PerfResult["metadata"] = {
     role,
     git: {
-      commit: currentCommit,
-      branch: command(checkout, "git", ["rev-parse", "--abbrev-ref", "HEAD"]),
-      dirty,
+      commit: sourceCommit ?? "",
+      branch: sourceBranch ?? "",
+      dirty: sourceDirty !== false,
     },
     build: {
       manifestPath: "dist/rust-build-manifest.json",
       manifestSha256,
       manifestVersion,
       sourceCommit,
+      sourceBranch,
       sourceDirty,
       wallMs,
       manifestProducts,

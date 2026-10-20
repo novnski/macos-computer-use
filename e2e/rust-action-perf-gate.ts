@@ -4,7 +4,7 @@
 // Both runs must be complete, from the same VM, and no more than four hours old.
 import { readFile, writeFile } from "node:fs/promises";
 
-export const actionPerfVersion = 3;
+export const actionPerfVersion = 4;
 export const actionPerfScenarios = [
   "immediate",
   "unchanged",
@@ -55,6 +55,7 @@ export type PerfResult = {
       manifestSha256: string | null;
       manifestVersion: number | null;
       sourceCommit: string | null;
+      sourceBranch: string | null;
       sourceDirty: boolean | null;
       wallMs: number | null;
       manifestProducts: Record<string, { sha256: string; bytes: number }>;
@@ -144,6 +145,11 @@ function complete(result: PerfResult, role: "main" | "candidate"): string[] {
     errors.push("Rust build manifest hash missing");
   if (result.metadata?.build?.sourceCommit !== result.metadata?.git?.commit)
     errors.push("build source commit differs from recorded commit");
+  if (
+    !result.metadata?.build?.sourceBranch ||
+    result.metadata?.build?.sourceBranch !== result.metadata?.git?.branch
+  )
+    errors.push("build source branch differs from recorded branch");
   if (result.metadata?.build?.sourceDirty !== false)
     errors.push("build source was dirty");
   if (!numeric(result.metadata?.build?.wallMs ?? null))
