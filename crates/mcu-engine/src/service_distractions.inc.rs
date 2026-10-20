@@ -5,8 +5,12 @@ impl LocalEngine {
             .distractions
             .baseline(session_id, observation.app.pid, &current);
         let flagged = self.distractions.flagged(session_id);
-        let (found, ids) =
+        let (mut found, ids) =
             native::foreign_window_distractions(observation.app.pid, &baseline, &flagged);
+        found.extend(distractions::in_app_window_lookalikes(
+            observation,
+            &baseline,
+        ));
         self.distractions.flag(session_id, ids);
         observation.distractions = found;
     }

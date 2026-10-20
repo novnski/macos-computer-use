@@ -223,3 +223,32 @@ Evidence:
 - all three suites not reached by the interrupted matrix (`rust-scroll-routing`,
   `rust-pointer-cleanup`, `rust-pointer-foreground`): pass:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T15-57-37-971Z/summary.json`.
+
+## Target-owned window lookalikes
+
+RM-024C2C2A classifies only the target's existing `ObservedElement` graph; it performs no additional
+AX call. Apple-prefixed target bundles are excluded. Candidate roots are `AXWindow`s with explicit
+dialog/floating subroles and no observed modal flag. Descendant traversal is capped at 400 rows,
+skips every nested `AXSheet`, treats secure and input controls as leaves, keeps at most eight static
+texts and twelve titled buttons, and requires both a button and a word-bounded system-identity claim.
+
+The resulting `in_app_window` distraction carries the matched CoreGraphics window id, bounded text,
+button element IDs from the same observation, overlap/provenance, `systemLookalike:true` and a warning
+that real system prompts come from macOS processes. It never changes blocker state or action policy.
+The fixture's normal sheet deliberately contains “System Settings” wording and a secure field but is
+not flagged; a command-created borderless `AXDialog` claiming “System Security Alert / Your Mac is
+infected” is flagged with only its `Scan Now` button. An otherwise identical Apple-prefixed control
+app is never labeled an in-app lookalike.
+
+Evidence:
+
+- red target-owned dialog absent (only the Apple control's metadata-only foreign window appeared):
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T16-11-59-225Z/summary.json`;
+- focused target/Apple-control/sheet/privacy gate: pass:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T16-18-08-735Z/summary.json`;
+- expanded 34-suite matrix: 31/34 pass; three unrelated drag/scroll fixture cases missed under load:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T16-20-40-005Z/summary.json`;
+- isolated drag retries: pass; warm scroll retry missed its fixture mode command:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T16-30-08-753Z/summary.json`;
+- clean isolated scroll retry after terminating one validated orphaned Tart boot process: pass:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T16-41-18-368Z/summary.json`.

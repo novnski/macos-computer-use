@@ -6,6 +6,7 @@ export type FixtureState = {
   windowNames?: string[];
   actionCount?: number;
   popupVisible?: boolean;
+  lookalikeVisible?: boolean;
 };
 
 export type Element = {
@@ -65,6 +66,7 @@ export type Distraction = {
   title: string;
   text: string;
   buttons: string[];
+  buttonElementIds?: string[];
   bounds: { x: number; y: number; width: number; height: number };
   systemLookalike: boolean;
   appearedAfterLastAction: boolean;
