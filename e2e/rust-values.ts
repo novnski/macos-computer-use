@@ -68,6 +68,7 @@ type Element = {
   text?: string;
   value?: string;
   secure: boolean;
+  settable?: boolean;
   childCount: number;
   selectedTextRange?: { location: number; length: number } | null;
 };
@@ -151,6 +152,7 @@ try {
   );
   assert.equal(prefilled?.role, "AXTextField");
   assert.equal(prefilled?.secure, false);
+  assert.equal(prefilled?.settable, true);
   assert.equal(prefilled?.value, "Keep this text");
   const selected = prefilled?.selectedTextRange;
   assert.ok(
@@ -169,6 +171,7 @@ try {
   assert.equal(secret?.role, "AXTextField");
   assert.equal(secret?.subrole, "AXSecureTextField");
   assert.equal(secret?.secure, true);
+  assert.equal(secret?.settable, undefined);
   assert.equal(secret?.value, "[REDACTED]");
   assert.equal(secret?.childCount, 0);
   assert.equal(secret?.selectedTextRange, null);

@@ -55,6 +55,7 @@ const userFront = frontmostApp();
 let fixture: BackgroundApp | undefined;
 const client = new Client({ name: "rust-observe-e2e", version: "1" });
 let observation: Record<string, unknown> | undefined;
+let repeatedObservation: Record<string, unknown> | undefined;
 let captureMetadata: Record<string, unknown> | undefined;
 let recognized: string[] = [];
 let stderr = "";
@@ -111,6 +112,9 @@ try {
     bundleId: string;
   };
   const elements = observation.elements as {
+    id: string;
+    depth: number;
+    parentId?: string;
     role?: string;
     title?: string;
     text?: string;
@@ -154,6 +158,40 @@ try {
       firstLabel.frame.width > 0 &&
       firstLabel.frame.height > 0,
     `static text has a validated AX frame: ${JSON.stringify(firstLabel)}`,
+  );
+  const byId = new Map(elements.map((element) => [element.id, element]));
+  for (const element of elements) {
+    if (element.depth === 0) {
+      assert.equal(element.parentId, undefined);
+      continue;
+    }
+    const parent = byId.get(element.parentId ?? "");
+    assert.ok(parent, `parent precedes child: ${JSON.stringify(element)}`);
+    assert.equal(parent.depth, element.depth - 1);
+    assert.ok(elements.indexOf(parent) < elements.indexOf(element));
+  }
+  const repeated = await client.callTool(
+    {
+      name: "mcu_rust_observe",
+      arguments: { app: bundleId, limit: 80, max_depth: 8 },
+    },
+    { timeout: 30_000 },
+  );
+  const repeatedText =
+    repeated.content.find((item) => item.type === "text")?.text ?? "";
+  assert.equal(repeated.isError, false, repeatedText);
+  repeatedObservation = JSON.parse(repeatedText) as Record<string, unknown>;
+  const repeatedElements = repeatedObservation.elements as typeof elements;
+  assert.equal(
+    repeatedElements.find((element) => element.title === "Protocol fixture")
+      ?.id,
+    window?.id,
+  );
+  assert.equal(
+    repeatedElements.find((element) =>
+      element.text?.startsWith("Row 0001 protocol fixture"),
+    )?.id,
+    firstLabel?.id,
   );
   const capture = await client.callTool(
     { name: "mcu_rust_screenshot", arguments: { app: bundleId } },
@@ -227,6 +265,7 @@ await writeFile(
       outcome: "passed",
       fixturePid: fixture?.pid,
       observation,
+      repeatedObservation,
       captureMetadata,
       capturePath,
       recognized,

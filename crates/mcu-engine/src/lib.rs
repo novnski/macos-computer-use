@@ -499,7 +499,11 @@ impl InterventionStatus {
 #[serde(rename_all = "camelCase")]
 pub struct ObservedElement {
     pub id: String,
+    #[serde(skip)]
+    pub identity_hash: u64,
     pub depth: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
     pub role: Option<String>,
     pub subrole: Option<String>,
     pub title: Option<String>,
@@ -508,6 +512,8 @@ pub struct ObservedElement {
     /// Scalar AXValue. Secure fields are always `[REDACTED]` without reading AXValue.
     pub value: Option<String>,
     pub secure: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub settable: Option<bool>,
     pub actions: Vec<String>,
     pub selected_text_range: Option<TextRange>,
     pub description: Option<String>,

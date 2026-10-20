@@ -1,4 +1,20 @@
+    const MAX_STABLE_ELEMENT_IDS: usize = 50_000;
+    static STABLE_ELEMENT_IDS: OnceLock<Mutex<StableElementIds>> = OnceLock::new();
+
+    #[derive(Default)]
+    struct StableElementIds {
+        next: u64,
+        entries: Vec<(i32, StableAxElement, String)>,
+    }
+
+    struct StableAxElement(AXUIElement);
+
+    // SAFETY: AXUIElementRef is an immutable retained Core Foundation reference. macOS AX calls
+    // are thread-safe; access to these retained references is serialized by STABLE_ELEMENT_IDS.
+    unsafe impl Send for StableAxElement {}
+
     struct Traversal<'a> {
+        pid: i32,
         options: &'a ObserveOptions,
         rows: &'a mut Vec<ObservedElement>,
         truncated: &'a mut bool,
@@ -10,7 +26,12 @@
         cancelled: &'a mut Option<EngineError>,
     }
 
-    fn visit(element: &AXUIElement, depth: usize, traversal: &mut Traversal<'_>) {
+    fn visit(
+        element: &AXUIElement,
+        depth: usize,
+        parent_id: Option<&str>,
+        traversal: &mut Traversal<'_>,
+    ) {
         if let Some(control) = traversal.control
             && let Err(error) = control.check_before_dispatch()
         {
@@ -51,6 +72,12 @@
         let text = (role.as_deref() == Some("AXStaticText"))
             .then(|| value.clone())
             .flatten();
+        let settable = (!secure
+            && role
+                .as_deref()
+                .is_some_and(may_have_settable_value))
+        .then(|| element.is_settable(&AXAttribute::value()).ok())
+        .flatten();
         let actions = role
             .as_deref()
             .filter(|role| may_have_actions(role))
@@ -66,19 +93,22 @@
         let selected_text_range = (!secure && role.as_deref().is_some_and(may_have_text_selection))
             .then(|| ax_range(element, kAXSelectedTextRangeAttribute))
             .flatten();
-        let id = format!("r{}", traversal.rows.len() + 1);
+        let id = stable_element_id(traversal.pid, element);
         if traversal.wanted == Some(id.as_str()) {
             *traversal.selected = Some(element.clone());
         }
         traversal.rows.push(ObservedElement {
-            id,
+            id: id.clone(),
+            identity_hash: identity as u64,
             depth,
+            parent_id: parent_id.map(str::to_string),
             role,
             subrole,
             title: element.title().ok().map(|value| value.to_string()),
             text,
             value,
             secure,
+            settable,
             actions,
             selected_text_range,
             description: element.description().ok().map(|value| value.to_string()),
@@ -99,7 +129,7 @@
         }
         if let Some(children) = children {
             for child in children.iter() {
-                visit(&child, depth + 1, traversal);
+                visit(&child, depth + 1, Some(&id), traversal);
                 if traversal.cancelled.is_some() {
                     break;
                 }
@@ -112,6 +142,28 @@
                 }
             }
         }
+    }
+
+    fn stable_element_id(pid: i32, element: &AXUIElement) -> String {
+        let mut registry = STABLE_ELEMENT_IDS
+            .get_or_init(|| Mutex::new(StableElementIds::default()))
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((_, _, id)) = registry.entries.iter().find(|(entry_pid, entry, _)| {
+            *entry_pid == pid
+                && unsafe { CFEqual(entry.0.as_CFTypeRef(), element.as_CFTypeRef()) != 0 }
+        }) {
+            return id.clone();
+        }
+        if registry.entries.len() >= MAX_STABLE_ELEMENT_IDS {
+            registry.entries.clear();
+        }
+        registry.next = registry.next.wrapping_add(1).max(1);
+        let id = format!("r{}", registry.next);
+        registry
+            .entries
+            .push((pid, StableAxElement(element.clone()), id.clone()));
+        id
     }
 
     fn scalar_value(value: CFType) -> Option<String> {
@@ -152,6 +204,19 @@
         matches!(
             role,
             "AXComboBox" | "AXSearchField" | "AXTextArea" | "AXTextField"
+        )
+    }
+
+    fn may_have_settable_value(role: &str) -> bool {
+        matches!(
+            role,
+            "AXCheckBox"
+                | "AXComboBox"
+                | "AXPopUpButton"
+                | "AXRadioButton"
+                | "AXSlider"
+                | "AXTextArea"
+                | "AXTextField"
         )
     }
 

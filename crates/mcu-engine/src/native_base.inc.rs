@@ -348,6 +348,7 @@
         let mut seen = HashSet::new();
         {
             let mut traversal = Traversal {
+                pid: app.pid,
                 options,
                 rows: &mut elements,
                 truncated: &mut truncated,
@@ -359,7 +360,7 @@
                 cancelled: &mut cancelled,
             };
             for entry in observation_roots(&root) {
-                visit(&entry, 0, &mut traversal);
+                visit(&entry, 0, None, &mut traversal);
                 if traversal.rows.len() >= options.limit {
                     *traversal.truncated = true;
                     break;

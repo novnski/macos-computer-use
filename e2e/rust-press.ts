@@ -240,6 +240,11 @@ try {
     (element) => element.identifier === "batch.increment",
   );
   assert.ok(successorIncrement, "successor contains Increment");
+  assert.equal(
+    successorIncrement.id,
+    increment?.id,
+    "the same native element keeps its id in the successor",
+  );
   await mark("pressing_from_successor");
   const chained = await press(
     result.observationId ?? "",
@@ -344,6 +349,13 @@ try {
         element.role === "AXWindow" && element.title === "Batch Panel",
     ),
     "successor includes the newly opened panel window",
+  );
+  assert.equal(
+    openPanelResult.elements?.find(
+      (element) => element.identifier === "batch.open-now",
+    )?.id,
+    openNow?.id,
+    "opening another window does not renumber the retained main-window control",
   );
   const closePanel = openPanelResult.elements?.find(
     (element) => element.identifier === "batch.close-panel",

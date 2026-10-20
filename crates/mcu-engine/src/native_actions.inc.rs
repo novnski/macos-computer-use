@@ -275,6 +275,7 @@
         let mut cancelled = None;
         {
             let mut traversal = Traversal {
+                pid: app.pid,
                 options: &state.options,
                 rows: &mut elements,
                 truncated: &mut validation_truncated,
@@ -286,7 +287,7 @@
                 cancelled: &mut cancelled,
             };
             for entry in observation_roots(&root) {
-                visit(&entry, 0, &mut traversal);
+                visit(&entry, 0, None, &mut traversal);
                 if traversal.selected.is_some() || traversal.rows.len() >= state.options.limit {
                     break;
                 }
@@ -305,6 +306,7 @@
             || current.title != expected.title
             || current.description != expected.description
             || current.secure != expected.secure
+            || current.settable != expected.settable
             || current.value != expected.value
             || current.selected_text_range != expected.selected_text_range
             || !same_frame(current.frame, expected.frame)
