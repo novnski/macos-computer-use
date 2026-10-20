@@ -1,3 +1,11 @@
+struct SuccessorRead<'a> {
+    before: Option<&'a [ObservedElement]>,
+    settle_cap: Duration,
+    control: &'a RequestControl,
+    intervention: &'a InterventionStatus,
+    lease: Option<&'a foreground::ForegroundLease>,
+}
+
 impl LocalEngine {
     fn require_operator(
         &self,
@@ -27,14 +35,21 @@ impl LocalEngine {
         &self,
         stored: &StoredObservation,
         result: ActionResult,
-    ) -> ActionResult {
+        control: &RequestControl,
+        lease: Option<&foreground::ForegroundLease>,
+    ) -> Result<ActionResult, EngineError> {
         self.action_successor_for(
             &stored.app,
             stored.options.limit,
             stored.options.max_depth,
-            Some(&stored.elements),
-            Duration::ZERO,
             result,
+            SuccessorRead {
+                before: Some(&stored.elements),
+                settle_cap: Duration::ZERO,
+                control,
+                intervention: &stored.intervention,
+                lease,
+            },
         )
     }
 
@@ -42,15 +57,66 @@ impl LocalEngine {
         &self,
         stored: &StoredObservation,
         result: ActionResult,
-    ) -> ActionResult {
+        control: &RequestControl,
+        lease: Option<&foreground::ForegroundLease>,
+    ) -> Result<ActionResult, EngineError> {
         self.action_successor_for(
             &stored.app,
             stored.options.limit,
             stored.options.max_depth,
-            Some(&stored.elements),
-            Duration::from_millis(1_300),
             result,
+            SuccessorRead {
+                before: Some(&stored.elements),
+                settle_cap: Duration::from_millis(1_300),
+                control,
+                intervention: &stored.intervention,
+                lease,
+            },
         )
+    }
+
+    fn successor_checkpoint(
+        &self,
+        control: &RequestControl,
+        app: &RunningApplication,
+        intervention: &InterventionStatus,
+        lease: Option<&foreground::ForegroundLease>,
+    ) -> Result<(), EngineError> {
+        control.check_after_dispatch()?;
+        self.require_operator(control, app).map_err(|error| {
+            if lease.is_some() {
+                EngineError::ForegroundLeaseInterrupted(error.code().to_string())
+            } else {
+                EngineError::SuccessorInterrupted(error.code().to_string())
+            }
+        })?;
+        if let Some(lease) = lease {
+            lease.checkpoint().map_err(|error| {
+                EngineError::ForegroundLeaseInterrupted(error.code().to_string())
+            })?;
+        }
+        self.interventions
+            .validate(intervention)
+            .map_err(|error| EngineError::SuccessorInterrupted(error.code().to_string()))
+    }
+
+    fn successor_quiet_wait(
+        &self,
+        duration: Duration,
+        control: &RequestControl,
+        app: &RunningApplication,
+        intervention: &InterventionStatus,
+        lease: Option<&foreground::ForegroundLease>,
+    ) -> Result<(), EngineError> {
+        let until = Instant::now() + duration;
+        loop {
+            self.successor_checkpoint(control, app, intervention, lease)?;
+            let remaining = until.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Ok(());
+            }
+            std::thread::sleep(remaining.min(Duration::from_millis(25)));
+        }
     }
 
     fn action_successor_for(
@@ -58,10 +124,16 @@ impl LocalEngine {
         app: &RunningApplication,
         limit: usize,
         max_depth: usize,
-        before: Option<&[ObservedElement]>,
-        settle_cap: Duration,
         mut result: ActionResult,
-    ) -> ActionResult {
+        read: SuccessorRead<'_>,
+    ) -> Result<ActionResult, EngineError> {
+        let SuccessorRead {
+            before,
+            settle_cap,
+            control,
+            intervention,
+            lease,
+        } = read;
         let next_options = ObserveOptions::bounded(
             AppTarget::Pid { pid: app.pid },
             limit,
@@ -75,14 +147,16 @@ impl LocalEngine {
         let mut post_read_error = None;
         let mut reads = 0_u8;
         loop {
+            self.successor_checkpoint(control, app, intervention, lease)?;
             reads = reads.saturating_add(1);
             match native::observe(
                 &next_options,
                 Uuid::new_v4().to_string(),
                 ttl,
-                None,
+                Some(control),
             ) {
                 Ok(observation) => {
+                    self.successor_checkpoint(control, app, intervention, lease)?;
                     let changed = before
                         .is_some_and(|before| successor_settle_changed(before, &observation.elements));
                     selected = Some(observation);
@@ -91,6 +165,7 @@ impl LocalEngine {
                     }
                 }
                 Err(error) => {
+                    self.successor_checkpoint(control, app, intervention, lease)?;
                     post_read_error = Some(error.code().to_string());
                     break;
                 }
@@ -104,10 +179,22 @@ impl LocalEngine {
             } else {
                 Duration::from_millis(75)
             };
-            std::thread::sleep(quiet.min(remaining));
+            self.successor_quiet_wait(
+                quiet.min(remaining),
+                control,
+                app,
+                intervention,
+                lease,
+            )?;
         }
         if let Some(mut observation) = selected {
             observation.intervention = self.interventions.finish(intervention_read, true);
+            if observation.intervention.requires_requery {
+                return Err(EngineError::SuccessorInterrupted(
+                    "user_intervention_requires_observation".to_string(),
+                ));
+            }
+            self.successor_checkpoint(control, app, &observation.intervention, lease)?;
             let settle_ms = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
             if let Some(before) = before {
                 let settle_changed = successor_settle_changed(before, &observation.elements);
@@ -124,18 +211,24 @@ impl LocalEngine {
             result.truncated = Some(observation.truncated);
             result.intervention = Some(observation.intervention.clone());
             result.post_read_error = post_read_error;
+            self.successor_checkpoint(control, app, &observation.intervention, lease)?;
             self.observation_store().insert(
                 observation.observation_id.clone(),
                 &observation,
                 next_options,
             );
+            if let Err(error) = self.successor_checkpoint(control, app, &observation.intervention, lease) {
+                self.observation_store().retire(&observation.observation_id);
+                return Err(error);
+            }
         } else {
             let _ = self.interventions.finish(intervention_read, false);
             // The action already returned success. A failed paired read cannot turn it into a
             // replayable error or claim that its effect is known.
             result.post_read_error = post_read_error;
+            self.successor_checkpoint(control, app, intervention, lease)?;
         }
-        result
+        Ok(result)
     }
 
     fn consume_observation(

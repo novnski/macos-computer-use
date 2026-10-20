@@ -246,6 +246,10 @@ pub enum EngineError {
     )]
     AccessibilityActionOutcomeUnknown(String),
     #[error(
+        "successor_interrupted: follow-up observation after dispatch was interrupted ({0}); observe again before deciding what to do and do not replay"
+    )]
+    SuccessorInterrupted(String),
+    #[error(
         "intervention_monitor_unavailable: the app input monitor is unavailable; nothing was sent; restore Accessibility access and observe again"
     )]
     InterventionMonitorUnavailable,
@@ -347,6 +351,7 @@ impl EngineError {
             Self::AppTerminatedDuringInput => "app_terminated",
             Self::PhysicalInputInterrupted(_) => "physical_input_interrupted",
             Self::AccessibilityActionOutcomeUnknown(_) => "accessibility_action_outcome_unknown",
+            Self::SuccessorInterrupted(_) => "successor_interrupted",
             Self::InterventionMonitorUnavailable => "intervention_monitor_unavailable",
             Self::UserInteractionActive(_) => "user_interaction_active",
             Self::UserInterventionRequiresObservation => {
@@ -409,6 +414,7 @@ impl EngineError {
             Self::ForegroundChanged => Outcome::Unknown,
             Self::ForegroundLeaseInterrupted(_) => Outcome::Unknown,
             Self::AccessibilityActionOutcomeUnknown(_)
+            | Self::SuccessorInterrupted(_)
             | Self::InputInterrupted
             | Self::AppTerminatedDuringInput
             | Self::PhysicalInputInterrupted(_)

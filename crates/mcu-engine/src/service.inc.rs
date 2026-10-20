@@ -120,11 +120,11 @@ impl LocalEngine {
         let result = native::perform_action(&stored, element_id, action, || {
             self.consume_observation(&stored, observation_id, control)
         })?;
-        Ok(if matches!(action, ObservedAction::Press) {
-            self.settled_action_successor(&stored, result)
+        if matches!(action, ObservedAction::Press) {
+            self.settled_action_successor(&stored, result, control, None)
         } else {
-            self.action_successor(&stored, result)
-        })
+            self.action_successor(&stored, result, control, None)
+        }
     }
 
     fn observed_set_value(
@@ -145,7 +145,7 @@ impl LocalEngine {
         let result = native::set_value(&stored, element_id, text, || {
             self.consume_observation(&stored, observation_id, control)
         })?;
-        Ok(self.action_successor(&stored, result))
+        self.action_successor(&stored, result, control, None)
     }
 
     fn observed_select_text(
@@ -164,7 +164,7 @@ impl LocalEngine {
         let result = native::select_text(&stored, options, || {
             self.consume_observation(&stored, &options.observation_id, control)
         })?;
-        Ok(self.action_successor(&stored, result))
+        self.action_successor(&stored, result, control, None)
     }
 
     fn observed_insert_text(
@@ -183,7 +183,7 @@ impl LocalEngine {
         let result = native::insert_text(&stored, options, || {
             self.consume_observation(&stored, &options.observation_id, control)
         })?;
-        Ok(self.action_successor(&stored, result))
+        self.action_successor(&stored, result, control, None)
     }
 
 }
@@ -407,7 +407,10 @@ impl EngineService for LocalEngine {
                 Outcome::Refused,
                 Some(SafeLabel::from_static("native_action_refused")),
             ),
-            Err(EngineError::AccessibilityActionOutcomeUnknown(_)) => span.finish(
+            Err(
+                EngineError::AccessibilityActionOutcomeUnknown(_)
+                | EngineError::SuccessorInterrupted(_),
+            ) => span.finish(
                 Outcome::Unknown,
                 Some(SafeLabel::from_static("native_action_outcome_unknown")),
             ),

@@ -60,15 +60,20 @@ impl LocalEngine {
             self.interventions.validate(&intervention)
         })?;
         control.check_after_dispatch()?;
-        result.intervention = Some(intervention);
-        Ok(self.action_successor_for(
+        result.intervention = Some(intervention.clone());
+        self.action_successor_for(
             &app,
             80,
             10,
-            None,
-            Duration::ZERO,
             result,
-        ))
+            SuccessorRead {
+                before: None,
+                settle_cap: Duration::ZERO,
+                control,
+                intervention: &intervention,
+                lease: None,
+            },
+        )
     }
 
     fn observed_press_key(
@@ -117,7 +122,7 @@ impl LocalEngine {
                 self.interventions.validate(&stored.intervention)
             },
         )?;
-        let mut result = self.action_successor(&stored, result);
+        let mut result = self.settled_action_successor(&stored, result, control, lease.as_ref())?;
         if let Some(lease) = lease {
             result.foreground_lease = Some(lease.finish());
         }

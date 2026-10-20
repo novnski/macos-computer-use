@@ -49,7 +49,10 @@ impl LocalEngine {
                 )
             },
         )?;
-        let mut result = self.action_successor(&stored, result);
+        let mut result = {
+            let active_lease = lease.borrow();
+            self.settled_action_successor(&stored, result, control, active_lease.as_ref())?
+        };
         if let Some(lease) = lease.into_inner() {
             result.foreground_lease = Some(lease.finish());
         }
@@ -104,7 +107,10 @@ impl LocalEngine {
                 )
             },
         )?;
-        let mut result = self.action_successor(&stored, result);
+        let mut result = {
+            let active_lease = lease.borrow();
+            self.action_successor(&stored, result, control, active_lease.as_ref())?
+        };
         if let Some(lease) = lease.into_inner() {
             result.foreground_lease = Some(lease.finish());
         }
@@ -159,7 +165,10 @@ impl LocalEngine {
                 )
             },
         )?;
-        let mut result = self.action_successor(&stored, result);
+        let mut result = {
+            let active_lease = lease.borrow();
+            self.settled_action_successor(&stored, result, control, active_lease.as_ref())?
+        };
         if let Some(lease) = lease.into_inner() {
             result.foreground_lease = Some(lease.finish());
         }
@@ -214,7 +223,10 @@ impl LocalEngine {
                 )
             },
         )?;
-        let mut result = self.action_successor(&stored, result);
+        let mut result = {
+            let active_lease = lease.borrow();
+            self.settled_action_successor(&stored, result, control, active_lease.as_ref())?
+        };
         if let Some(lease) = lease.into_inner() {
             result.foreground_lease = Some(lease.finish());
         }
