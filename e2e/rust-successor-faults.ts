@@ -47,6 +47,9 @@ type FixtureState = {
   pressCount: number;
   rootReads: number;
   childReads: number;
+  completedPasses: number;
+  firstPassAtMs: number;
+  rootFaultAtMs: number;
   generation: number;
 };
 type Element = {
@@ -56,6 +59,7 @@ type Element = {
   text?: string;
 };
 type Observation = {
+  app: { pid: number; active: boolean };
   observationId: string;
   elements: Element[];
   truncated: boolean;
@@ -124,11 +128,10 @@ const transport = new StdioClientTransport({
 let serverStderr = "";
 let hostStderr = "";
 let host: ChildProcessWithoutNullStreams | undefined;
-let fixture: BackgroundApp | undefined;
+const fixtures = new Map<Mode, BackgroundApp>();
 let failure: unknown;
 const regressions: string[] = [];
 const scenarios: Record<string, unknown>[] = [];
-const postReadCodes: string[] = [];
 const check = (label: string, assertion: () => void) => {
   try {
     assertion();
@@ -136,8 +139,44 @@ const check = (label: string, assertion: () => void) => {
     regressions.push(label);
   }
 };
+const stopFixture = async (mode: Mode, fixture: BackgroundApp) => {
+  fixture.kill();
+  await Promise.race([
+    fixture.exited,
+    new Promise((resolveWait) => setTimeout(resolveWait, 5_000)),
+  ]);
+  try {
+    process.kill(fixture.pid, 0);
+    process.kill(fixture.pid, "SIGKILL");
+  } catch {
+    /* exited */
+  }
+  await eventually(
+    async () => {
+      try {
+        process.kill(fixture.pid, 0);
+        return false;
+      } catch {
+        return true;
+      }
+    },
+    Boolean,
+    `${mode} fixture exit`,
+    5_000,
+  );
+};
 
 try {
+  // The engine host snapshots Launch Services state at startup; launch every fixture first.
+  for (const mode of modes) {
+    const launched = await launchInBackground(
+      fixtureDirectory,
+      [statePath(mode), mode],
+      async () =>
+        existsSync(statePath(mode)) ? (await readState(mode)).pid : undefined,
+    );
+    fixtures.set(mode, launched);
+  }
   host = spawn(resolve(root, "dist/mcu-app"), ["--engine-host"], {
     cwd: root,
     env: {
@@ -170,11 +209,11 @@ try {
     "stable user foreground",
   );
 
-  const observe = async (limit = 80): Promise<Observation> => {
+  const observe = async (pid: number, limit = 80): Promise<Observation> => {
     const response = await client.callTool(
       {
         name: "mcu_rust_observe",
-        arguments: { app: bundleId, limit, max_depth: 10 },
+        arguments: { app: String(pid), limit, max_depth: 10 },
       },
       { timeout: 30_000 },
     );
@@ -191,13 +230,9 @@ try {
     );
 
   for (const mode of modes) {
+    const fixture = fixtures.get(mode);
+    assert.ok(fixture, `${mode} fixture started before host`);
     try {
-      fixture = await launchInBackground(
-        fixtureDirectory,
-        [statePath(mode), mode],
-        async () =>
-          existsSync(statePath(mode)) ? (await readState(mode)).pid : undefined,
-      );
       assert.equal(
         (await readState(mode)).mode,
         mode,
@@ -205,7 +240,8 @@ try {
       );
       assert.equal((await readState(mode)).pressCount, 0);
       if (mode === "first_fail") {
-        const ordinaryCap = await observe(2);
+        const ordinaryCap = await observe(fixture.pid, 2);
+        assert.equal(ordinaryCap.app.pid, fixture.pid);
         assert.equal(
           ordinaryCap.truncated,
           true,
@@ -217,7 +253,9 @@ try {
           "ordinary limit is not a failed AX read",
         );
       }
-      const initial = await observe();
+      const initial = await observe(fixture.pid);
+      assert.equal(initial.app.pid, fixture.pid);
+      assert.equal(initial.app.active, false);
       assert.equal(initial.appUnresponsive, undefined);
       assert.equal(initial.truncated, false);
       const target = initial.elements.find(
@@ -239,10 +277,16 @@ try {
         check(`${mode}: root read fault reached`, () =>
           assert.ok(delivered.rootReads >= 1),
         );
-      if (mode === "later_fail")
-        check(`${mode}: second root read fault reached`, () =>
-          assert.ok(delivered.rootReads >= 2),
+      if (mode === "later_fail") {
+        check(`${mode}: complete first traversal before fault`, () =>
+          assert.ok(delivered.completedPasses >= 1),
         );
+        check(`${mode}: later root fault after 650 ms quiet`, () => {
+          assert.ok(delivered.rootReads >= 2);
+          assert.ok(delivered.rootFaultAtMs > delivered.firstPassAtMs);
+          assert.ok(delivered.rootFaultAtMs - delivered.firstPassAtMs >= 550);
+        });
+      }
       if (mode === "partial")
         check(`${mode}: trailing child fault reached`, () =>
           assert.ok(delivered.childReads >= 1),
@@ -277,12 +321,10 @@ try {
           5_000,
         );
       } else {
-        if (action.postReadError) postReadCodes.push(action.postReadError);
-        check(`${mode}: stable post-read error`, () =>
-          assert.match(
-            action.postReadError ?? "",
-            /^(app_unresponsive|accessibility_read)$/,
-          ),
+        const expectedCode =
+          mode === "partial" ? "successor_read_timeout" : "app_unresponsive";
+        check(`${mode}: exact post-read error ${expectedCode}`, () =>
+          assert.equal(action.postReadError, expectedCode),
         );
         check(`${mode}: no effect`, () =>
           assert.equal(action.effect, undefined),
@@ -304,7 +346,8 @@ try {
         `${mode} clear acknowledgement`,
         15_000,
       );
-      const fresh = await observe();
+      const fresh = await observe(fixture.pid);
+      assert.equal(fresh.app.pid, fixture.pid);
       const recoveryTarget = fresh.elements.find(
         (element) => element.identifier === "rust.successor.press",
       );
@@ -349,6 +392,11 @@ try {
         wallMs,
         rootReads: delivered.rootReads,
         childReads: delivered.childReads,
+        completedPasses: delivered.completedPasses,
+        laterQuietMs:
+          mode === "later_fail"
+            ? Math.round(delivered.rootFaultAtMs - delivered.firstPassAtMs)
+            : undefined,
         staleReplay: true,
         recovery: shape(recovery),
         recoveryWallMs,
@@ -356,40 +404,10 @@ try {
       });
       assertUserFocusKept(userFront, `${mode} paired-read fault`);
     } finally {
-      fixture?.kill();
-      await Promise.race([
-        fixture?.exited ?? Promise.resolve(),
-        new Promise((resolveWait) => setTimeout(resolveWait, 5_000)),
-      ]);
-      if (fixture) {
-        const fixturePid = fixture.pid;
-        try {
-          process.kill(fixturePid, 0);
-          process.kill(fixturePid, "SIGKILL");
-        } catch {
-          /* exited */
-        }
-        await eventually(
-          async () => {
-            try {
-              process.kill(fixturePid, 0);
-              return false;
-            } catch {
-              return true;
-            }
-          },
-          Boolean,
-          `${mode} fixture exit`,
-          5_000,
-        );
-      }
-      fixture = undefined;
+      await stopFixture(mode, fixture);
+      fixtures.delete(mode);
     }
   }
-  check("degraded errors use one stable code", () => {
-    assert.equal(postReadCodes.length, 3);
-    assert.equal(new Set(postReadCodes).size, 1);
-  });
   assert.equal(hostStderr, "", "engine host stderr quiet");
   assert.equal(serverStderr, "", "MCP server stderr quiet");
 } catch (error) {
@@ -404,6 +422,10 @@ try {
       "engine host exit",
       5_000,
     ).catch(() => host?.kill("SIGTERM"));
+  }
+  for (const [mode, fixture] of fixtures) {
+    await stopFixture(mode, fixture).catch(() => {});
+    fixtures.delete(mode);
   }
   if (userFront.bundleId) execFileSync("open", ["-b", userFront.bundleId]);
 }
@@ -425,10 +447,12 @@ try {
   );
   traceSpans = starts.length;
   check("one press trace per request", () =>
-    assert.equal(starts.length, scenarios.length * 3),
+    assert.equal(starts.length, modes.length * 3),
   );
-  for (const start of starts) {
-    check("press trace ID and span ID", () => {
+  for (const [index, start] of starts.entries()) {
+    const mode = modes[Math.floor(index / 3)];
+    const phase = ["initial", "stale replay", "recovery"][index % 3];
+    check(`${mode ?? "extra"}: ${phase} trace terminal`, () => {
       assert.ok(start.traceId && start.spanId);
       const endings = trace.filter(
         (event) =>
@@ -438,8 +462,15 @@ try {
           event.spanId === start.spanId,
       );
       assert.equal(endings.length, 1);
-      assert.ok(endings[0]?.fields?.outcome);
-      assert.ok(typeof endings[0]?.fields?.durationMs === "number");
+      const terminal = endings[0]?.fields;
+      assert.equal(terminal?.outcome, index % 3 === 1 ? "refused" : "success");
+      assert.equal(
+        terminal?.errorCode,
+        index % 3 === 1 ? "stale_observation" : undefined,
+      );
+      assert.ok(
+        typeof terminal?.durationMs === "number" && terminal.durationMs >= 0,
+      );
     });
   }
 } catch (error) {

@@ -10,6 +10,9 @@ final class Fixture: NSObject, NSApplicationDelegate {
     var pressCount = 0
     var rootReads = 0
     var childReads = 0
+    var completedPasses = 0
+    var firstPassAtMs = 0.0
+    var rootFaultAtMs = 0.0
     var generation = 0
     var status = NSTextField(labelWithString: "Generation: 0")
     var window: FaultWindow!
@@ -65,7 +68,9 @@ final class Fixture: NSObject, NSApplicationDelegate {
     func rootRole() -> NSAccessibility.Role? {
         lock.lock()
         if pressCount > 0 { rootReads += 1 }
-        let shouldHang = pressCount > 0 && (mode == "first_fail" || (mode == "later_fail" && rootReads >= 2))
+        let shouldHang = pressCount > 0 && (mode == "first_fail" ||
+                         (mode == "later_fail" && completedPasses >= 1 && rootReads >= 2))
+        if shouldHang && rootFaultAtMs == 0 { rootFaultAtMs = ProcessInfo.processInfo.systemUptime * 1000 }
         lock.unlock()
         writeState()
         if shouldHang { Thread.sleep(forTimeInterval: 4.0) }
@@ -74,7 +79,13 @@ final class Fixture: NSObject, NSApplicationDelegate {
 
     func childRole() -> NSAccessibility.Role? {
         lock.lock()
-        if pressCount > 0 { childReads += 1 }
+        if pressCount > 0 {
+            childReads += 1
+            if mode == "later_fail" {
+                completedPasses += 1
+                if firstPassAtMs == 0 { firstPassAtMs = ProcessInfo.processInfo.systemUptime * 1000 }
+            }
+        }
         let shouldHang = pressCount > 0 && mode == "partial"
         lock.unlock()
         writeState()
@@ -102,6 +113,8 @@ final class Fixture: NSObject, NSApplicationDelegate {
         let value: [String: Any] = ["pid": Int(getpid()), "active": NSApp.isActive,
                                     "mode": mode, "pressCount": pressCount,
                                     "rootReads": rootReads, "childReads": childReads,
+                                    "completedPasses": completedPasses,
+                                    "firstPassAtMs": firstPassAtMs, "rootFaultAtMs": rootFaultAtMs,
                                     "generation": generation]
         lock.unlock()
         if let data = try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]) {
