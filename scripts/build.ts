@@ -315,11 +315,20 @@ const gitHead = Bun.spawnSync(["git", "rev-parse", "HEAD"], {
   stdout: "pipe",
   stderr: "pipe",
 });
+const gitBranch = Bun.spawnSync(["git", "rev-parse", "--abbrev-ref", "HEAD"], {
+  cwd: root,
+  stdout: "pipe",
+  stderr: "pipe",
+});
 const gitStatus = Bun.spawnSync(
   ["git", "status", "--porcelain", "--untracked-files=normal"],
   { cwd: root, stdout: "pipe", stderr: "pipe" },
 );
-if (gitHead.exitCode !== 0 || gitStatus.exitCode !== 0)
+if (
+  gitHead.exitCode !== 0 ||
+  gitBranch.exitCode !== 0 ||
+  gitStatus.exitCode !== 0
+)
   throw new Error("Failed to record Rust build source provenance.");
 const rustProducts: Record<string, { sha256: string; bytes: number }> = {};
 for (const binary of ["mcu-server", "mcu-app"]) {
@@ -335,6 +344,7 @@ await Bun.write(
     {
       version: 1,
       sourceCommit: gitHead.stdout.toString().trim(),
+      sourceBranch: gitBranch.stdout.toString().trim(),
       sourceDirty: gitStatus.stdout.toString().trim().length > 0,
       wallMs: Math.round((performance.now() - buildStarted) * 10) / 10,
       products: rustProducts,
