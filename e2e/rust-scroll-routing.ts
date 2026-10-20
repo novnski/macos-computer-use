@@ -77,6 +77,11 @@ type PointerEvent = {
   continuous?: boolean;
   active?: boolean;
   hardwarePointer?: Point;
+  axis?: "vertical" | "horizontal";
+  value?: number;
+  mode?: string;
+  x?: number;
+  y?: number;
 };
 type FixtureState = {
   pid: number;
@@ -84,6 +89,9 @@ type FixtureState = {
   events: PointerEvent[];
   hardwarePointer: Point;
   clearGeneration: number;
+  mode: string;
+  scrollX: number;
+  scrollY: number;
 };
 type Observation = {
   observationId: string;
@@ -115,6 +123,17 @@ type ScrollResult = {
     amount: number;
     deltaX: number;
     deltaY: number;
+    route?: "wheel_event" | "scroll_bar";
+    effectDirection?: "requested" | "opposite" | "none" | "unverified";
+    wheel?: "ignored" | "opposite";
+    fallbackApplied?: boolean;
+    axis?: {
+      available: boolean;
+      settable: boolean;
+      beforeValue?: number;
+      afterValue?: number;
+      range?: number;
+    };
     wheelInversion: {
       inverted: boolean;
       source: "override" | "measured" | "preference";
@@ -241,6 +260,14 @@ try {
       "clear scroll events",
     );
   };
+  const fixtureMode = async (mode: string) => {
+    await writeFile(`${statePath}.cmd`, `mode ${mode}\n`);
+    await eventually(
+      readState,
+      (state) => state.mode === mode,
+      `fixture mode ${mode}`,
+    );
+  };
   const wheelEvents = (state: FixtureState) =>
     state.events.filter(
       (event) => event.kind === "window_event" && event.type === "scroll",
@@ -311,6 +338,11 @@ try {
       source: "measured",
       naturalScrolling: true,
     });
+    assert.equal(result.scroll?.route, "wheel_event");
+    assert.equal(result.scroll?.effectDirection, "requested");
+    assert.equal(result.scroll?.fallbackApplied, false);
+    assert.equal(result.scroll?.axis?.available, true);
+    assert.equal(result.scroll?.axis?.settable, true);
     const state = await eventually(
       readState,
       (candidate) => wheelEvents(candidate).length === 1,
@@ -345,6 +377,67 @@ try {
     assert.ok(distance(state.hardwarePointer, pointerBefore) <= 1);
     assertUserFocusKept(userFront, `background Rust ${direction} scroll`);
     records.push({ direction, result, event });
+  }
+
+  for (const mode of ["ignored", "opposite"] as const) {
+    await clear();
+    await fixtureMode(mode);
+    const before = await readState();
+    const observation = await observe();
+    const element = target(observation);
+    const response = await scroll(observation, element.id, "down", 100);
+    const text = resultText(response);
+    assert.equal(response.isError, false, text);
+    const result = JSON.parse(text) as ScrollResult;
+    assert.equal(result.scroll?.route, "scroll_bar");
+    assert.equal(result.scroll?.wheel, mode);
+    assert.equal(result.scroll?.effectDirection, "requested");
+    assert.equal(result.scroll?.fallbackApplied, true);
+    assert.equal(result.scroll?.axis?.available, true);
+    assert.equal(result.scroll?.axis?.settable, true);
+    assert.ok(
+      (result.scroll?.axis?.afterValue ?? 0) >
+        (result.scroll?.axis?.beforeValue ?? 1),
+    );
+    const state = await eventually(
+      readState,
+      (candidate) => candidate.events.some((event) => event.kind === "bar_set"),
+      `${mode} wheel scrollbar repair`,
+    );
+    assert.equal(
+      state.events.filter((event) => event.kind === "bar_set").length,
+      1,
+    );
+    assert.ok(
+      state.scrollY > before.scrollY,
+      JSON.stringify({ before, state }),
+    );
+    records.push({ mode, before, result, state });
+  }
+
+  for (const mode of ["missing", "unsettable"] as const) {
+    await clear();
+    await fixtureMode(mode);
+    const observation = await observe();
+    const element = target(observation);
+    const response = await scroll(observation, element.id, "down", 100);
+    const text = resultText(response);
+    assert.equal(response.isError, false, text);
+    const result = JSON.parse(text) as ScrollResult;
+    assert.equal(result.scroll?.route, "wheel_event");
+    assert.equal(
+      result.scroll?.effectDirection,
+      mode === "missing" ? "unverified" : "none",
+    );
+    assert.equal(result.scroll?.fallbackApplied, false);
+    assert.equal(result.scroll?.axis?.available, mode === "unsettable");
+    assert.equal(result.scroll?.axis?.settable, false);
+    const state = await readState();
+    assert.equal(
+      state.events.filter((event) => event.kind === "bar_set").length,
+      0,
+    );
+    records.push({ mode, result, state });
   }
 
   const invalidObservation = await observe();
@@ -411,6 +504,7 @@ try {
   records.push({ deniedText, foregroundResult, foregroundState });
 
   await clear();
+  await fixtureMode("delayed");
   const cancelObservation = await observe();
   const cancelTarget = target(cancelObservation);
   const controller = new AbortController();
@@ -445,8 +539,17 @@ try {
     (front) => front.pid === userFront.pid,
     "cancelled scroll restored front process",
   );
+  const delayedState = await eventually(
+    readState,
+    (state) => state.events.some((event) => event.kind === "content_scroll"),
+    "delayed target movement completed after cancellation",
+  );
+  assert.equal(
+    delayedState.events.filter((event) => event.kind === "bar_set").length,
+    0,
+  );
   assertUserFocusKept(userFront, "cancelled foreground Rust scroll");
-  records.push({ cancellationError, cancelledState });
+  records.push({ cancellationError, cancelledState, delayedState });
 
   await client.callTool(
     { name: "mcu_rust_turn_ended", arguments: {} },

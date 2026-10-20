@@ -81,6 +81,7 @@
                 )
             })
             .transpose()?;
+        let effect_before = prepare_scroll_effect(&prepared.element, options.direction);
         consume()?;
         if foreground {
             refresh_foreground_target(&mut prepared)
@@ -116,6 +117,13 @@
             prepared.plan.selected,
         );
         dispatched_pointer_checkpoint(prepared.app.pid, &mut checkpoint)?;
+        let effect = complete_scroll_effect(
+            &prepared,
+            options.direction,
+            options.amount,
+            effect_before,
+            &mut checkpoint,
+        )?;
         if foreground {
             // Keep the app/cursor lease long enough to receive the session event and expose a
             // cancellation checkpoint. An abort restores both leases; the wheel is never replayed.
@@ -149,6 +157,12 @@
                 source: session.source,
                 natural_scrolling: session.natural_scrolling,
             },
+            route: effect.route,
+            effect_direction: effect.direction,
+            wheel: effect.wheel,
+            fallback_applied: effect.fallback_applied,
+            fallback_error: effect.fallback_error,
+            axis: effect.axis,
         });
         Ok(result)
     }

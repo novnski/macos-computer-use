@@ -22,6 +22,7 @@
 
     struct PreparedPointerTarget {
         app: RunningApplication,
+        element: AXUIElement,
         window: AXUIElement,
         element_id: String,
         point: CGPoint,
@@ -397,6 +398,7 @@
             && super::focus::frontmost_pid() != Some(target.app.pid);
         Ok(PreparedPointerTarget {
             app: target.app,
+            element: target.element,
             window,
             element_id: element_id.to_string(),
             point,

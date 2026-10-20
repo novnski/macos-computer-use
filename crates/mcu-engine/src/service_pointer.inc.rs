@@ -143,7 +143,7 @@ impl LocalEngine {
                         self.foreground_policy.clone(),
                         self.focus_guard.clone(),
                         &stored.app,
-                        Duration::from_millis(300),
+                        Duration::from_millis(1_500),
                         "foreground scroll lease",
                     )?);
                 }

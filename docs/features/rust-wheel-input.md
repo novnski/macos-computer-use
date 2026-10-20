@@ -1,6 +1,6 @@
 # Rust wheel input
 
-Status: RM-042A1 complete on 2026-10-20; effect settlement and scrollbar repair remain RM-042A2.
+Status: RM-042A complete on 2026-10-20 (transport RM-042A1 plus effect/repair RM-042A2).
 The canonical task order is in [the Rust migration tracker](../RUST-MIGRATION-TASKS.md), and the
 legacy behavior/research baseline remains in [Chromium input](chromium-input.md#scroll-direction-under-natural-scrolling-hotfix-after-4acd59c).
 
@@ -31,14 +31,25 @@ The result adds:
       "inverted": false,
       "source": "measured",
       "naturalScrolling": true
+    },
+    "route": "wheel_event",
+    "effectDirection": "requested",
+    "fallbackApplied": false,
+    "axis": {
+      "available": true,
+      "settable": true,
+      "beforeValue": 0.45,
+      "afterValue": 0.69,
+      "range": 540
     }
   },
   "pointerRoute": { "route": "pid", "windowId": 123 }
 }
 ```
 
-This reports the calibrated event sent. It does not yet claim that target content moved in the
-requested direction; RM-042A2 owns settled effect readback and the Accessibility scrollbar repair.
+The result distinguishes the calibrated event from observed content movement. `effectDirection` is
+`requested`, `opposite`, `none` or `unverified`; the latter means the enclosing scroll area exposes
+no readable scrollbar value for the requested axis.
 
 ## Session direction calibration
 
@@ -73,6 +84,26 @@ local wrapper leaves the existing `elcapitan` feature set and pointer behavior i
 - cleanup restores cursor/app state asynchronously even when the MCP client aborts immediately;
 - a post-dispatch failure consumes authority, never replays the wheel and requires a fresh observe.
 
+## Effect settlement and scrollbar repair
+
+Before consuming authority, RM-042A2 retains the target's enclosing `AXScrollArea`, requested-axis
+scrollbar identity, normalized value, settable state and `AXContentSize` range. After the one wheel:
+
+1. readback checks operator/intervention/liveness/cancellation every 30 ms;
+2. a changed value must stay quiet for 90 ms; an unchanged value settles after 300 ms; the first
+   pass is capped at 500 ms;
+3. value movement is classified against the requested direction;
+4. `requested` returns the wheel route directly; `unverified` never claims movement or falls back;
+5. `none` or `opposite` may use one scrollbar fallback only when the retained bar is still present,
+   identical and settable; an opposite smoothed tail receives one additional bounded settle;
+6. the fallback target is computed from the original value and requested pixels/range, clamped to
+   0…1, never from a wrong-way intermediate position; and
+7. the AX set is followed by the same checked settlement. A failed or uncertain set is reported and
+   never retried.
+
+`route: "scroll_bar"`, `wheel: "ignored"|"opposite"` and `fallbackApplied: true` identify the repair.
+Missing and unsettable bars retain `route: "wheel_event"` and perform no AX mutation.
+
 ## Native-fixture evidence
 
 The dedicated `RustScrollFixture.swift` keeps wheel responder behavior isolated from the mouse-event
@@ -91,10 +122,20 @@ after receipt with no second event.
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T04-46-25-235Z/summary.json`;
 - exact corrected 27-suite Rust matrix from a clean VM boot:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T05-03-46-176Z/summary.json`.
-
-## Pending RM-042A2 behavior
-
-The next checkpoint adds a two-axis mid-range scroll area plus deterministic ignored/opposite modes,
-reads requested-axis movement after settlement, and repairs ignored or opposite delivery through a
-revalidated settable AX scrollbar computed from the original position. It must not send a second
-wheel after an uncertain first dispatch.
+- RM-042A2 red (transport reached the real scroll area; effect metadata absent):
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T05-15-59-388Z/summary.json`;
+- RM-042A2 focused green: normal four-way movement, ignored/opposite one-set repair,
+  missing/unsettable no mutation, and cancelled delayed settlement with zero fallback sets:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T05-25-12-598Z/summary.json`;
+- RM-042A2 27/27 matrix before the final AX-set error tightening:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T05-31-34-835Z/summary.json`;
+- final exact focused A2 gate:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T05-42-32-419Z/summary.json`;
+- final exact clean-boot matrix: A2 and 25 other suites passed; `rust-pointer-foreground` failed
+  only because a guaranteed cleanup `left_up` arrived after the fixture's clear generation and
+  repopulated its event list:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T05-44-54-757Z/summary.json`;
+- exact isolated retry of that unrelated pointer suite: pass:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T05-51-34-272Z/summary.json`;
+- final size-safe type split, exact rebuild and catalog+A2 focused pass:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T05-58-47-773Z/summary.json`.

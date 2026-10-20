@@ -316,27 +316,7 @@ pub struct MovePointerOptions {
     pub delivery: KeyDelivery,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ScrollDirection {
-    Up,
-    Down,
-    Left,
-    Right,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ScrollOptions {
-    pub observation_id: String,
-    pub element_id: String,
-    pub direction: ScrollDirection,
-    pub amount: u32,
-    #[serde(default)]
-    pub pointer_route: PointerRouteRequest,
-    #[serde(default)]
-    pub delivery: KeyDelivery,
-}
+include!("scroll_types.inc.rs");
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -380,32 +360,6 @@ pub struct PointerRouteResult {
     pub pointer_restored: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub button_released: Option<bool>,
-}
-
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WheelInversionSource {
-    Override,
-    Measured,
-    Preference,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WheelInversionResult {
-    pub inverted: bool,
-    pub source: WheelInversionSource,
-    pub natural_scrolling: bool,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ScrollResult {
-    pub direction: ScrollDirection,
-    pub amount: u32,
-    pub delta_x: i32,
-    pub delta_y: i32,
-    pub wheel_inversion: WheelInversionResult,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -664,6 +618,7 @@ mod native {
     include!("native_pointer.inc.rs");
     include!("native_pointer_routes.inc.rs");
     include!("native_scroll.inc.rs");
+    include!("native_scroll_effect.inc.rs");
     include!("native_actions.inc.rs");
     include!("native_capture.inc.rs");
     include!("native_policy.inc.rs");

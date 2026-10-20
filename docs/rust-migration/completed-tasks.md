@@ -73,4 +73,6 @@ All timestamp-only paths above are under
 | RM-041B | complete | RM-038, RM-041A | Policy-gated foreground session click/move with exact cursor, app, key-window and Space restoration. | `rust-pointer-foreground`; full matrix `2026-10-20T03-23-06-595Z`. |
 | RM-041 | complete | RM-041A, RM-041B | Background and foreground click/move routing with PID/SkyLight provenance and guaranteed held-button cleanup. | Three pointer suites; 26-suite matrix `2026-10-20T03-23-06-595Z`. |
 | RM-042A1 | complete | RM-041 | Calibrated four-way wheel transport with exact background routing, foreground cursor/app restoration and cancellation without replay. | `rust-scroll-routing`; 27-suite matrix `2026-10-20T05-03-46-176Z`. |
+| RM-042A2 | complete | RM-042A1 | Settled requested-axis wheel effects and one revalidated AX-scrollbar repair for ignored/opposite delivery. | Post-split `rust-scroll-routing` `2026-10-20T05-58-47-773Z`; full matrix plus unrelated retry `05-44-54-757Z`, `05-51-34-272Z`. |
+| RM-042A | complete | RM-042A1, RM-042A2 | Calibrated background/foreground wheel delivery with effect classification, bounded settlement and no-replay scrollbar fallback. | A2 gates above; earlier 27/27 matrix `2026-10-20T05-31-34-835Z`. |
 | RM-070 | complete | RM-001 | Metadata-only JSONL telemetry and trace/span context. | `22c0c91`; Rust-suite telemetry assertions. |

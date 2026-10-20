@@ -22,16 +22,17 @@ SSD-backed Tart test VMs.
 
 ## Current resume point
 
-`RM-042A2` is `in_progress`: add effect-direction settlement and the Accessibility scrollbar repair
-to the completed calibrated wheel transport. First extend the dedicated scroll fixture with a
-mid-range two-axis scroll area and a deterministic ignored/opposite-wheel mode. Write the red cases
-before implementation: requested movement, opposite movement, ignored delivery, unsettable or
-missing scrollbars, cancellation during settlement, and no fallback after an uncertain target
-dispatch. The fallback must revalidate the same observed scroll area and compute from its original
-position; it may never turn a wrong-way/ignored wheel into a second wheel replay.
+`RM-042B` is `in_progress`: add observed multi-point drag paths on the completed pointer transport.
+First write the failure matrix against the native fixture: 2–20 finite points, every point inside
+the retained observed window, background and foreground ownership, deterministic interpolation,
+target exit, cancellation/Pause/external input during the held path, and exactly one matching
+button-up on every post-down exit. Invalid paths and unavailable window authority must consume
+nothing; once down is posted, an uncertain outcome is never replayable.
 
-Latest completed checkpoint: `RM-042A1`, full 27-suite matrix
-`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T05-03-46-176Z/summary.json`.
+Latest completed checkpoint: `RM-042A`, exact post-split focused/full/retry gate
+`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T05-58-47-773Z/summary.json`,
+`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T05-44-54-757Z/summary.json`, and
+`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T05-51-34-272Z/summary.json`.
 
 ## Tasks
 
@@ -45,9 +46,7 @@ Latest completed checkpoint: `RM-042A1`, full 27-suite matrix
 | RM-040 | pending | RM-040A, RM-040B, RM-040C, RM-040D | Complete background/foreground keyboard, chords, holds and typed-text routes. | Gate: all native-actions and Chromium keyboard cases pass. |
 | RM-040D | pending | RM-039, RM-040B | Add typed-text routing, substitutions policy, line semantics and readback without logging text. | Gate: native-actions and Chromium text cases pass with privacy scans. |
 | RM-042 | pending | RM-042A, RM-042B | Complete wheel scrolling and drag paths on the shared pointer transport. | Gate: native-actions, topology and Chromium pointer cases pass. |
-| RM-042A | pending | RM-042A1, RM-042A2 | Complete observed wheel scrolling with delivery plus direction/effect verification and fallback. | Gate: native and Chromium scroll cases pass on Rust. |
-| RM-042A2 | in_progress | RM-042A1, RM-039 | Verify requested-axis movement and repair ignored/opposite wheels through a revalidated settable AX scrollbar without replay. | Gate: native fixture proves wheel, wrong-way and ignored-event outcomes from mid-scroll state. |
-| RM-042B | pending | RM-042A | Implement observed multi-point drag paths with bounded interpolation, window authority and release-on-every-exit cleanup. | Gate: native fixture proves path fidelity, cancellation/exit cleanup and background/foreground ownership. |
+| RM-042B | in_progress | RM-042A | Implement observed multi-point drag paths with bounded interpolation, window authority and release-on-every-exit cleanup. | Gate: native fixture proves path fidelity, cancellation/exit cleanup and background/foreground ownership. |
 | RM-043 | pending | RM-039, RM-040, RM-042 | Port batch, waits and workflows with per-step authority, cancellation, deadlines and repeatable artifacts. | Gate: batch, waits and workflows suites pass on Rust. |
 | RM-044 | pending | RM-024, RM-037 | Port broader AX/system operations: menus, structured actions, system UI, app lifecycle, topology and blocker reads. | Gate: matching native fixture suites pass with production schemas. |
 | RM-045 | pending | RM-025, RM-044 | Port OCR, marks, visual targeting and perception-budget behavior. | Gate: OCR/marks suites pass without focus or privacy regressions. |
@@ -70,8 +69,7 @@ Latest completed checkpoint: `RM-042A1`, full 27-suite matrix
 
 ## Next task order
 
-With `RM-042A1` complete, pointer work proceeds through `RM-042A2` → `RM-042A` → `RM-042B` →
-`RM-042`. Typed text remains
+With `RM-042A` complete, pointer work proceeds through `RM-042B` → `RM-042`. Typed text remains
 gated on settled reads through `RM-039` → `RM-040D`. After physical input is safe, advance native parity (`RM-024`, `RM-025`,
 `RM-043`–`RM-045`), then JavaScript/browser (`RM-050`–`RM-053`), production app/CLI
 (`RM-060`–`RM-063`), cutover/retirement (`RM-080`–`RM-083`), and benchmark cleanup

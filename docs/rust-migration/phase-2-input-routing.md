@@ -216,5 +216,37 @@ remain `RM-041B`.
   corrected binary then passed all 27 Rust VM suites from a clean guest boot. Evidence:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T05-03-46-176Z/summary.json`.
 
-`RM-042A1` is complete. Effect verification/repair proceeds in `RM-042A2`; multi-point drag remains
-`RM-042B`.
+`RM-042A1` completed calibrated transport; the following checkpoint adds effect verification and
+repair before multi-point drag under `RM-042B`.
+
+## Wheel effect and repair checkpoint
+
+- the dedicated native fixture is now a real two-axis `NSScrollView` starting mid-range. Its AX
+  scrollbar proxies expose deterministic normal, ignored, opposite, missing, unsettable and delayed
+  modes without changing system settings;
+- the engine retains the enclosing scroll area and requested-axis scrollbar before authority is
+  consumed. Post-wheel readback checks control state every 30 ms, waits 90 ms of quiet after movement
+  or 300 ms for confirmed no movement, and reports `requested|opposite|none|unverified` plus normalized
+  before/after values and content range;
+- ignored/opposite delivery may perform one AXValue set only after revalidating the same area and bar.
+  It computes from the original position, not the wrong-way intermediate point; missing/unsettable or
+  changed bars perform no fallback. Every settle and the set boundary are cancellation/intervention/
+  liveness checkpoints, and no wheel is replayed;
+- the red suite reached the native view then failed on absent effect metadata:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T05-15-59-388Z/summary.json`;
+- focused A2 passed all normal/repair/refusal/cancellation rows in 20 s:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T05-25-12-598Z/summary.json`;
+- the final exact focused A2 suite passed after the AX-set error contract was tightened:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T05-42-32-419Z/summary.json`. In the exact
+  clean-boot matrix, A2 and 25 other suites passed; `rust-pointer-foreground` alone hit its known
+  fixture-clear race when cleanup `left_up` arrived after `clearGeneration`:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T05-44-54-757Z/summary.json`. Its exact isolated
+  retry passed:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T05-51-34-272Z/summary.json`. The preceding A2
+  binary also recorded a single 27/27 matrix before the error-only tightening:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T05-31-34-835Z/summary.json`. After the staged
+  size gate split public scroll schemas into their own include, the exact rebuilt catalog+A2 focused
+  gate also passed:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T05-58-47-773Z/summary.json`.
+
+`RM-042A2` and parent `RM-042A` are complete. Multi-point drag proceeds under `RM-042B`.

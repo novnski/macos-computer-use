@@ -9,13 +9,14 @@
         AXIsProcessTrusted, AXValueCreate, AXValueGetType, AXValueGetValue, AXValueRef,
         kAXMenuBarAttribute, kAXMenuBarItemRole, kAXMenuItemCmdCharAttribute,
         kAXMenuItemCmdModifiersAttribute, kAXMenuItemCmdVirtualKeyAttribute, kAXMenuItemRole,
-        kAXMenuRole, kAXPositionAttribute, kAXSecureTextFieldSubrole, kAXSelectedTextAttribute,
-        kAXSelectedTextRangeAttribute, kAXSizeAttribute, kAXValueTypeCFRange,
-        kAXValueTypeCGPoint, kAXValueTypeCGSize,
+        kAXHorizontalScrollBarAttribute, kAXMenuRole, kAXPositionAttribute, kAXScrollAreaRole,
+        kAXSecureTextFieldSubrole, kAXSelectedTextAttribute, kAXSelectedTextRangeAttribute,
+        kAXSizeAttribute, kAXValueTypeCFRange, kAXValueTypeCGPoint, kAXValueTypeCGSize,
+        kAXVerticalScrollBarAttribute,
     };
     use core_foundation::{
         array::CFArray,
-        base::{CFHash, CFHashCode, CFRetain, CFRange, CFType, TCFType},
+        base::{CFEqual, CFHash, CFHashCode, CFRetain, CFRange, CFType, TCFType},
         boolean::CFBoolean,
         dictionary::CFDictionary,
         number::CFNumber,
@@ -58,9 +59,10 @@
         OBSERVATION_BUDGET, Observation, ObserveOptions, ObservedAction, ObservedElement,
         Permissions, PlatformCapabilities, PointerAppKind, PointerButton, PointerPoint,
         PointerRoute, PointerRouteRequest, PointerRouteResult, RequestControl, RunningApplication,
-        ScreenCapture, ScrollDirection, ScrollOptions, ScrollResult, SelectTextOptions,
-        StoredObservation, TextRange, TextSelection, VALIDATION_BUDGET, WheelInversionResult,
-        WheelInversionSource,
+        ScreenCapture, ScrollAxisResult, ScrollDeliveryRoute, ScrollDirection,
+        ScrollEffectDirection, ScrollFallbackReason, ScrollOptions, ScrollResult,
+        SelectTextOptions, StoredObservation, TextRange, TextSelection, VALIDATION_BUDGET,
+        WheelInversionResult, WheelInversionSource,
     };
 
     const PROTECTED_BUNDLES: &[(&str, &str)] = &[
