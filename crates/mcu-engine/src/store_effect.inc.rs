@@ -32,13 +32,39 @@ fn classify_effect(
 }
 
 fn successor_settle_changed(before: &[ObservedElement], after: &[ObservedElement]) -> bool {
-    // AppKit can publish and revise title-bar controls after an unrelated action. Exclude each
-    // known control and its descendants from both sides of the settlement predicate, including
-    // rows that disappeared or changed their metadata. The full effect diff remains untouched.
+    // Determine the title-bar subtree separately in each snapshot. A stable element reparented
+    // into content must not inherit its old title-bar exclusion.
+    let before_excluded = titlebar_subtree_ids(before);
+    let after_excluded = titlebar_subtree_ids(after);
+    let before = before
+        .iter()
+        .filter(|element| !before_excluded.contains(element.id.as_str()))
+        .map(|element| (element.id.as_str(), element))
+        .collect::<HashMap<_, _>>();
+    let after = after
+        .iter()
+        .filter(|element| !after_excluded.contains(element.id.as_str()))
+        .map(|element| (element.id.as_str(), element))
+        .collect::<HashMap<_, _>>();
+    before.keys().any(|id| !after.contains_key(id))
+        || before.iter().any(|(id, element)| {
+            after
+                .get(*id)
+                .is_none_or(|other| !settle_element_equal(element, other))
+        })
+        || after.iter().any(|(id, element)| {
+            !before.contains_key(id)
+                && (before_excluded.contains(*id) || !element.actions.is_empty())
+        })
+}
+
+fn titlebar_subtree_ids(elements: &[ObservedElement]) -> HashSet<&str> {
+    // AppKit can publish and revise title-bar controls after an unrelated action. The full effect
+    // diff is unchanged; only the settlement predicate excludes these roots and descendants.
     let mut excluded = HashSet::new();
     let mut pending = Vec::new();
     let mut descendants: HashMap<&str, Vec<&str>> = HashMap::new();
-    for element in before.iter().chain(after) {
+    for element in elements {
         let id = element.id.as_str();
         if element.subrole.as_deref().is_some_and(|subrole| {
             matches!(
@@ -61,25 +87,7 @@ fn successor_settle_changed(before: &[ObservedElement], after: &[ObservedElement
             }
         }
     }
-    let before = before
-        .iter()
-        .filter(|element| !excluded.contains(element.id.as_str()))
-        .map(|element| (element.id.as_str(), element))
-        .collect::<HashMap<_, _>>();
-    let after = after
-        .iter()
-        .filter(|element| !excluded.contains(element.id.as_str()))
-        .map(|element| (element.id.as_str(), element))
-        .collect::<HashMap<_, _>>();
-    before.keys().any(|id| !after.contains_key(id))
-        || before.iter().any(|(id, element)| {
-            after
-                .get(*id)
-                .is_none_or(|other| !settle_element_equal(element, other))
-        })
-        || after.iter().any(|(id, element)| {
-            !before.contains_key(id) && !element.actions.is_empty()
-        })
+    excluded
 }
 
 fn settle_element_equal(left: &ObservedElement, right: &ObservedElement) -> bool {
