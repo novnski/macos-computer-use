@@ -150,3 +150,71 @@ remain `RM-041B`.
 
 `RM-041B` and parent `RM-041` are complete. Scroll/wheel and drag-path routing proceed under
 `RM-042`.
+
+## Wheel-transport failure contract (written before RM-042A1 implementation)
+
+1. A wheel needs one fresh observation and one observed element with a finite frame in a current
+   app window. Raw coordinates, stale element geometry and a center outside the observed window
+   refuse before authority is consumed.
+2. Direction is a closed `up|down|left|right` enum and amount is 1–3,000 pixels. Invalid direction,
+   amount, delivery or route sends no probe or target event and leaves authority reusable.
+3. A fixed sign is unsafe: physical sessions may invert and smooth posted wheels while lab VMs do
+   not. The engine measures the sign delivered to its own PID through a listen-only event tap,
+   caches it per fresh natural-scroll preference, reports `measured|preference|override`, and drains
+   a possible smoothed tail before dispatching the target event.
+4. Background delivery uses the observed center, exact CoreGraphics window-local envelope and
+   existing PID/SkyLight selection without activating the app or moving the real cursor. AppKit may
+   clear the two window-under-pointer fields before readback; receipt by the retained target view,
+   source/target PID, center point and engine-selected window form the durable route proof.
+5. Foreground delivery accepts only `foreground: "lease"` plus `pointer_route: auto`, uses the
+   session event with the real cursor, and reuses the nested cursor/app/key-window/Space cleanup.
+   Policy refusal occurs before observation consumption or input.
+6. After the target wheel is posted, every 10 ms checkpoint covers cancellation, deadline,
+   Pause/Stop, policy/front-process changes, intervention and target liveness. Abnormal exit restores
+   cursor/app state and never replays the already-posted wheel; its observation stays consumed.
+7. Direction/effect settlement and the AX-scrollbar repair for ignored or opposite wheel delivery
+   remain RM-042A2. RM-042A1 reports the calibrated event sent, not unobserved content movement.
+
+## Wheel transport and calibration checkpoint
+
+- Feature contract: [Rust wheel input](../features/rust-wheel-input.md).
+- `mcu_rust_scroll` takes a one-use observation, observed element, four-way direction and optional
+  1–3,000 pixel amount. It revalidates the retained element/window and uses the completed pointer
+  plan, window-local routing envelope, synthetic background focus, operator/intervention guards and
+  successor observation contract. Result metadata includes requested direction/amount, actual X/Y
+  delta, calibration source and complete pointer-route provenance;
+- calibration posts a −40 px HID wheel to the engine host's own PID and reads the delivered point
+  delta from a PID-local listen-only CoreGraphics tap. The VM proves the important mismatch case:
+  the global natural-scroll preference reads on but the delivered sign is not inverted. A 750 ms
+  drain protects a physical session's smoothed tail, an unavailable probe reports and caches the
+  preference fallback, and `MACOS_COMPUTER_USE_WHEEL_INVERTED=0|1` remains an explicit diagnostic
+  override;
+- background wheels leave the target inactive and hardware cursor/user foreground unchanged.
+  Foreground wheels use the existing app/cursor lease, checked 150 ms post-dispatch dwell and exact
+  restoration. Cancellation after the native fixture receives its one wheel restores asynchronously,
+  emits no second wheel and returns no false success;
+- the pre-implementation artifact failed specifically with `tool not found`:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T03-38-19-932Z/summary.json`;
+- `rust-scroll-routing`: PASS in 19 s with no calibration override. It proved one exact AppKit event
+  for up/down/left/right, `source: measured`, invalid amounts without authority consumption,
+  foreground-policy refusal, normal foreground restoration and post-dispatch cancellation without
+  replay. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T03-56-10-434Z/summary.json`.
+- enabling the `core-graphics` crate's broad `highsierra` feature only to expose its scroll
+  constructor suppressed pre-existing PID mouse delivery in the VM: the initial 27-suite matrix
+  failed all three pointer suites while wheel delivery still passed. A clean guest and restored
+  pointer fixture reproduced it. RM-042A1 therefore retains the existing `elcapitan` feature set
+  and isolates the public `CGEventCreateScrollWheelEvent2` Create-Rule ABI in the scroll module;
+  both focused pointer and wheel suites then passed. Failed evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T04-08-10-825Z/summary.json`; focused corrected
+  pointer:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T04-27-29-787Z/summary.json`; focused corrected
+  wheel:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T04-28-55-155Z/summary.json`;
+- the final size-safe composed router passed catalog plus wheel in one focused run:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T04-46-25-235Z/summary.json`. The exact
+  corrected binary then passed all 27 Rust VM suites from a clean guest boot. Evidence:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T05-03-46-176Z/summary.json`.
+
+`RM-042A1` is complete. Effect verification/repair proceeds in `RM-042A2`; multi-point drag remains
+`RM-042B`.

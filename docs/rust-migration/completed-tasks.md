@@ -72,4 +72,5 @@ All timestamp-only paths above are under
 | RM-041A | complete | RM-036 | Observed background click/move with PID/SkyLight/primer provenance, window-local routing and abnormal button release. | `rust-pointer-routing`, `rust-pointer-cleanup`; full matrix `2026-10-20T01-26-35-168Z`. |
 | RM-041B | complete | RM-038, RM-041A | Policy-gated foreground session click/move with exact cursor, app, key-window and Space restoration. | `rust-pointer-foreground`; full matrix `2026-10-20T03-23-06-595Z`. |
 | RM-041 | complete | RM-041A, RM-041B | Background and foreground click/move routing with PID/SkyLight provenance and guaranteed held-button cleanup. | Three pointer suites; 26-suite matrix `2026-10-20T03-23-06-595Z`. |
+| RM-042A1 | complete | RM-041 | Calibrated four-way wheel transport with exact background routing, foreground cursor/app restoration and cancellation without replay. | `rust-scroll-routing`; 27-suite matrix `2026-10-20T05-03-46-176Z`. |
 | RM-070 | complete | RM-001 | Metadata-only JSONL telemetry and trace/span context. | `22c0c91`; Rust-suite telemetry assertions. |

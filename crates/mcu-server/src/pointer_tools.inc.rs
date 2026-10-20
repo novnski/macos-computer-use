@@ -78,4 +78,41 @@ impl MigrationServer {
             }
         }
     }
+
+    async fn scroll_tool(
+        &self,
+        options: ScrollOptions,
+        cancellation: CancellationToken,
+    ) -> CallToolResult {
+        let trace = TraceContext::root().with_benchmark_env();
+        let span = self
+            .telemetry
+            .span(SafeLabel::from_static("mcp.rust_scroll"), trace.clone());
+        let result = self
+            .cancellable_engine_call(EngineRequest::Scroll(options), trace.child(), cancellation)
+            .await
+            .and_then(|response| match response {
+                EngineResponse::Scroll(result) => Ok(result),
+                _ => Err(EngineError::Transport(
+                    "scroll request returned a mismatched response".to_string(),
+                )),
+            });
+        match result {
+            Ok(result) => {
+                span.finish(Outcome::Success, None);
+                CallToolResult::success(vec![ContentBlock::text(
+                    serde_json::to_string(&result).expect("Rust scroll result is serializable"),
+                )])
+            }
+            Err(error) => {
+                span.finish(
+                    error_outcome(&error),
+                    Some(SafeLabel::from_static("rust_scroll_failed")),
+                );
+                CallToolResult::error(vec![ContentBlock::text(format!(
+                    "rust_scroll_failed: {error}"
+                ))])
+            }
+        }
+    }
 }

@@ -23,12 +23,16 @@
         url::CFURL,
     };
     use core_foundation_sys::bundle::CFBundleCopyInfoDictionaryForURL;
-    use core_foundation_sys::preferences::CFPreferencesCopyAppValue;
+    use core_foundation_sys::preferences::{
+        CFPreferencesCopyAppValue, CFPreferencesGetAppBooleanValue,
+        kCFPreferencesAnyApplication,
+    };
     use core_graphics::access::ScreenCaptureAccess;
     use core_graphics::{
         display::CGDisplay,
         event::{
             CGEvent, CGEventFlags, CGEventTapLocation, CGEventType, CGMouseButton, EventField,
+            ScrollEventUnit,
         },
         event_source::{CGEventSource, CGEventSourceStateID},
         geometry::{CGPoint, CGRect, CGSize},
@@ -54,8 +58,9 @@
         OBSERVATION_BUDGET, Observation, ObserveOptions, ObservedAction, ObservedElement,
         Permissions, PlatformCapabilities, PointerAppKind, PointerButton, PointerPoint,
         PointerRoute, PointerRouteRequest, PointerRouteResult, RequestControl, RunningApplication,
-        ScreenCapture, SelectTextOptions, StoredObservation, TextRange, TextSelection,
-        VALIDATION_BUDGET,
+        ScreenCapture, ScrollDirection, ScrollOptions, ScrollResult, SelectTextOptions,
+        StoredObservation, TextRange, TextSelection, VALIDATION_BUDGET, WheelInversionResult,
+        WheelInversionSource,
     };
 
     const PROTECTED_BUNDLES: &[(&str, &str)] = &[

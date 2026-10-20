@@ -56,6 +56,7 @@ try {
       "mcu_rust_press",
       "mcu_rust_press_key",
       "mcu_rust_screenshot",
+      "mcu_rust_scroll",
       "mcu_rust_select_text",
       "mcu_rust_set_value",
       "mcu_rust_turn_ended",

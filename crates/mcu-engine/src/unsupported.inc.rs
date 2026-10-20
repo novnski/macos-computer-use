@@ -5,8 +5,8 @@ mod native {
     use super::{
         ActionResult, ApplicationSnapshot, CaptureOptions, ClickOptions, EngineError,
         EngineSnapshot, InsertTextOptions, KeyDelivery, MovePointerOptions, Observation,
-        ObserveOptions, ObservedAction, Permissions, ScreenCapture, SelectTextOptions,
-        StoredObservation,
+        ObserveOptions, ObservedAction, Permissions, ScreenCapture, ScrollOptions,
+        SelectTextOptions, StoredObservation,
     };
 
     pub(super) fn resolve_target(
@@ -95,6 +95,17 @@ mod native {
     pub fn move_pointer(
         _state: &StoredObservation,
         _options: &MovePointerOptions,
+        _previous_pointer: Option<HardwarePointerPosition>,
+        _expect_pointer: impl Fn(HardwarePointerPosition),
+        _consume: impl FnOnce() -> Result<(), EngineError>,
+        _checkpoint: impl FnMut() -> Result<(), EngineError>,
+    ) -> Result<ActionResult, EngineError> {
+        Err(EngineError::UnsupportedPlatform)
+    }
+
+    pub fn scroll(
+        _state: &StoredObservation,
+        _options: &ScrollOptions,
         _previous_pointer: Option<HardwarePointerPosition>,
         _expect_pointer: impl Fn(HardwarePointerPosition),
         _consume: impl FnOnce() -> Result<(), EngineError>,

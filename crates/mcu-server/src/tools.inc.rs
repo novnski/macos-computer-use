@@ -1,4 +1,4 @@
-#[tool_router(server_handler)]
+#[tool_router(router = main_tool_router)]
 impl MigrationServer {
     /// Foundation-only MCP conformance probe. This tool is not part of the production catalog.
     #[tool(

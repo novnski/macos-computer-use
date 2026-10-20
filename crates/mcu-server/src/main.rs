@@ -6,15 +6,16 @@ use mcu_engine::{
     EngineError, EngineRequest, EngineResponse, EngineService, EngineSocketClient,
     InsertTextOptions, KeyDelivery, LocalEngine, MovePointerOptions, ObserveOptions,
     ObservedAction, PointerButton, PointerRouteRequest, PressKeyOptions, PressOptions,
-    RequestControl, SelectTextOptions, SetValueOptions, TextSelection,
+    RequestControl, ScrollDirection, ScrollOptions, SelectTextOptions, SetValueOptions,
+    TextSelection,
 };
 use mcu_protocol::{Outcome, TraceContext};
 use mcu_telemetry::{Level, SafeLabel, Telemetry, TelemetryConfig};
 use rmcp::{
-    ServiceExt,
+    ServerHandler, ServiceExt,
     handler::server::wrapper::Parameters,
     model::{CallToolResult, ContentBlock},
-    schemars, tool, tool_router,
+    schemars, tool, tool_handler, tool_router,
     transport::stdio,
 };
 use serde::{Deserialize, Serialize};
@@ -236,6 +237,42 @@ struct RustMovePointerParams {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
+enum RustScrollDirection {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+impl From<RustScrollDirection> for ScrollDirection {
+    fn from(value: RustScrollDirection) -> Self {
+        match value {
+            RustScrollDirection::Up => Self::Up,
+            RustScrollDirection::Down => Self::Down,
+            RustScrollDirection::Left => Self::Left,
+            RustScrollDirection::Right => Self::Right,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct RustScrollParams {
+    /// One-use UUID returned by mcu_rust_observe or a successful Rust action.
+    observation_id: String,
+    /// Element id from the same observation; the wheel is routed through its finite center.
+    element_id: String,
+    /// Requested content direction: up, down, left or right.
+    direction: RustScrollDirection,
+    /// Pixel-wheel magnitude from 1 through 3000. Defaults to 300.
+    amount: Option<u32>,
+    /// Diagnostic per-process route. Defaults to auto.
+    pointer_route: Option<RustPointerRoute>,
+    /// Explicit foreground session route. Omit for background; `lease` is the only value.
+    foreground: Option<RustForegroundRoute>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
 enum RustAxAction {
     Increment,
     Decrement,
@@ -332,8 +369,18 @@ struct MigrationStatus {
 
 // The migration catalog and runtime are split into cohesive fragments to stay reviewable.
 include!("tools.inc.rs");
+include!("scroll_router.inc.rs");
 include!("read_tools.inc.rs");
 include!("operator_tools.inc.rs");
 include!("key_tools.inc.rs");
 include!("pointer_tools.inc.rs");
 include!("runtime.inc.rs");
+
+impl MigrationServer {
+    fn tool_router() -> rmcp::handler::server::router::tool::ToolRouter<Self> {
+        Self::main_tool_router() + Self::scroll_tool_router()
+    }
+}
+
+#[tool_handler]
+impl ServerHandler for MigrationServer {}
