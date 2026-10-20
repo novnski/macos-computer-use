@@ -100,6 +100,12 @@ try {
     [keyStatePath, "--settlement-fixture"],
     async () => (existsSync(keyStatePath) ? (await readKey()).pid : undefined),
   );
+  pointerFixture = await launchInBackground(
+    pointerDirectory,
+    [pointerStatePath, "--settlement-fixture"],
+    async () =>
+      existsSync(pointerStatePath) ? (await readPointer()).pid : undefined,
+  );
   host = spawn(resolve(root, "dist/mcu-app"), ["--engine-host"], {
     cwd: root,
     env: {
@@ -125,7 +131,7 @@ try {
     "engine host readiness",
   );
   await client.connect(transport);
-  assert.ok(host.pid && keyFixture.pid);
+  assert.ok(host.pid && keyFixture.pid && pointerFixture.pid);
   execFileSync("open", ["-b", userFront.bundleId]);
   await eventually(
     async () => frontmostApp(),
@@ -393,13 +399,6 @@ try {
   });
 
   // The same delayed-successor contract must be active on a real PID-routed pointer click.
-  pointerFixture = await launchInBackground(
-    pointerDirectory,
-    [pointerStatePath, "--settlement-fixture"],
-    async () =>
-      existsSync(pointerStatePath) ? (await readPointer()).pid : undefined,
-  );
-  assert.ok(pointerFixture.pid);
   execFileSync("open", ["-b", userFront.bundleId]);
   await eventually(
     async () => frontmostApp(),
