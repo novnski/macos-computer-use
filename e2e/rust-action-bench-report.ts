@@ -28,6 +28,18 @@ export function actionPerfReport(result: PerfResult): string {
       `| ${scenario} | ${rows.filter((row) => row.ok).length}/20 | ${format(summary?.wallMs ?? null)} | ${format(summary?.dispatchMs ?? null)} | ${format(summary?.settleMs ?? null)} |`,
     );
   }
+  if (metadata.role === "main") {
+    const returned = result.samples.filter(
+      (row) =>
+        !row.warmup &&
+        row.ok &&
+        (row.scenario === "immediate" || row.scenario === "delayed"),
+    );
+    lines.push(
+      "",
+      `Legacy returned generation: ${returned.filter((row) => row.fixture.returnedMatchesGeneration === true).length} matched; ${returned.filter((row) => row.fixture.returnedMatchesGeneration === false).length} stale; ${returned.filter((row) => row.fixture.returnedMatchesGeneration === null).length} unavailable (measured immediate/delayed).`,
+    );
+  }
   const later = result.summary["hung-later"]?.faultCoverage;
   lines.push(
     "",

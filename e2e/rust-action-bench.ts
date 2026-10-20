@@ -21,6 +21,7 @@ import {
 } from "./focus-guard.js";
 import {
   readyActionObservation,
+  returnedGeneration,
   setFixtureMode,
 } from "./rust-action-bench-readiness.js";
 import { actionPerfReport } from "./rust-action-bench-report.js";
@@ -250,6 +251,8 @@ try {
         generationBefore: null,
         generationAfter: null,
         visibleGeneration: null,
+        returnedGenerationLabel: null,
+        returnedMatchesGeneration: null,
         delivery: [],
         exactlyOnce: false,
         successorReads: null,
@@ -313,10 +316,7 @@ try {
         "fixture physical delivery",
         2_000,
       );
-      if (
-        role === "main" &&
-        (scenario === "hung-first" || scenario === "hung-later")
-      ) {
+      if (role === "main") {
         if (after.hungReads > 0 && after.hungCompleted === 0)
           after = await eventually(
             readState,
@@ -351,6 +351,9 @@ try {
         );
       row.fixture.generationAfter = after.generation;
       row.fixture.visibleGeneration = after.visibleGeneration;
+      const returned = returnedGeneration(action.elements, after.generation);
+      row.fixture.returnedGenerationLabel = returned.label;
+      row.fixture.returnedMatchesGeneration = returned.matches;
       row.fixture.delivery = after.events.slice(before.events.length);
       row.fixture.exactlyOnce =
         after.generation === before.generation + 1 &&
@@ -376,23 +379,19 @@ try {
         "one native key down/up and one generation",
       );
       if (scenario === "immediate" || scenario === "delayed") {
-        assert.equal(action.requiresObservation, false);
-        assert.equal(row.hasAuthority, true);
-        assert.equal(row.postReadError, null);
-        assert.equal(row.effectKind, "changed");
-        assert.equal(row.effectSettled, true);
-        assert.ok(
-          validTiming(row.settleMs),
-          "settle timing is finite and nonnegative",
-        );
-        assert.equal(after.visibleGeneration, after.generation);
-        const visible = action.elements?.find(
-          (item) => item.identifier === "rust.action-perf.generation",
-        );
-        assert.equal(
-          visible?.text ?? visible?.value,
-          `Generation: ${after.generation}`,
-        );
+        if (role === "candidate") {
+          assert.equal(action.requiresObservation, false);
+          assert.equal(row.hasAuthority, true);
+          assert.equal(row.postReadError, null);
+          assert.equal(row.effectKind, "changed");
+          assert.equal(row.effectSettled, true);
+          assert.ok(
+            validTiming(row.settleMs),
+            "settle timing is finite and nonnegative",
+          );
+          assert.equal(after.visibleGeneration, after.generation);
+          assert.equal(row.fixture.returnedMatchesGeneration, true);
+        }
       } else if (scenario === "unchanged") {
         if (role === "candidate") {
           assert.equal(after.visibleGeneration, before.visibleGeneration);
@@ -502,6 +501,8 @@ try {
               generationBefore: null,
               generationAfter: null,
               visibleGeneration: null,
+              returnedGenerationLabel: null,
+              returnedMatchesGeneration: null,
               delivery: [],
               exactlyOnce: false,
               successorReads: null,

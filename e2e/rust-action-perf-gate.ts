@@ -12,7 +12,7 @@ import {
 
 export { stats, summarize } from "./rust-action-perf-stats.js";
 
-export const actionPerfVersion = 6;
+export const actionPerfVersion = 7;
 export const actionPerfScenarios = [
   "immediate",
   "unchanged",
@@ -40,6 +40,8 @@ export type PerfSample = {
     generationBefore: number | null;
     generationAfter: number | null;
     visibleGeneration: number | null;
+    returnedGenerationLabel: string | null;
+    returnedMatchesGeneration: boolean | null;
     delivery: string[];
     exactlyOnce: boolean;
     successorReads: number | null;
@@ -226,9 +228,10 @@ function complete(result: PerfResult, role: "main" | "candidate"): string[] {
         );
     }
     if (
-      scenario === "immediate" ||
-      scenario === "delayed" ||
-      (role === "candidate" && scenario === "unchanged")
+      role === "candidate" &&
+      (scenario === "immediate" ||
+        scenario === "delayed" ||
+        scenario === "unchanged")
     ) {
       if (rows.some((row) => !numeric(row.settleMs)))
         errors.push(`${scenario}: missing settle timing`);
@@ -236,6 +239,13 @@ function complete(result: PerfResult, role: "main" | "candidate"): string[] {
         errors.push(`${scenario}: settle statistics require 20 samples`);
     }
     if (role === "main") continue;
+    if (
+      (scenario === "immediate" || scenario === "delayed") &&
+      rows.some((row) => row.fixture.returnedMatchesGeneration !== true)
+    )
+      errors.push(
+        `${scenario}: returned successor generation did not match fixture`,
+      );
     if (scenario === "hung-first") {
       if (rows.some((row) => row.settleMs !== null))
         errors.push(`${scenario}: unhealthy sample reported settle timing`);

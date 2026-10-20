@@ -20,6 +20,20 @@ type Observation = {
   }[];
 };
 
+export function returnedGeneration(
+  elements: Observation["elements"] | undefined,
+  generation: number,
+): { label: string | null; matches: boolean | null } {
+  const status = elements?.find(
+    (element) => element.identifier === "rust.action-perf.generation",
+  );
+  const label = status?.text ?? status?.value ?? null;
+  return {
+    label,
+    matches: label === null ? null : label === `Generation: ${generation}`,
+  };
+}
+
 export async function setFixtureMode<
   State extends { mode: string; commandSerial: number },
 >(
