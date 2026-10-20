@@ -4,7 +4,7 @@
 // Both runs must be complete, from the same VM, and no more than four hours old.
 import { readFile, writeFile } from "node:fs/promises";
 
-export const actionPerfVersion = 2;
+export const actionPerfVersion = 3;
 export const actionPerfScenarios = [
   "immediate",
   "unchanged",
@@ -51,12 +51,16 @@ export type PerfResult = {
     role: "main" | "candidate";
     git: { commit: string; branch: string; dirty: boolean };
     build: {
-      command: "bun run build";
-      sourceCommit: string;
-      exitCode: number;
-      wallMs: number;
-      log: "private/build.log";
+      manifestPath: "dist/rust-build-manifest.json";
+      manifestSha256: string | null;
+      manifestVersion: number | null;
+      sourceCommit: string | null;
+      sourceDirty: boolean | null;
+      wallMs: number | null;
+      manifestProducts: Record<string, { sha256: string; bytes: number }>;
       products: Record<string, { sha256: string; bytes: number }>;
+      verified: boolean;
+      verificationError?: string;
     };
     vm: {
       id: string;
@@ -130,17 +134,35 @@ function complete(result: PerfResult, role: "main" | "candidate"): string[] {
   )
     errors.push("unsupported result version or suite");
   if (result.outcome !== "passed") errors.push(`run outcome ${result.outcome}`);
-  if (result.metadata?.build?.exitCode !== 0)
-    errors.push("selected checkout build did not pass");
+  if (result.metadata?.build?.verified !== true)
+    errors.push("selected checkout build manifest was not verified");
+  if (result.metadata?.build?.manifestPath !== "dist/rust-build-manifest.json")
+    errors.push("unexpected Rust build manifest path");
+  if (result.metadata?.build?.manifestVersion !== 1)
+    errors.push("unsupported Rust build manifest version");
+  if (!/^[0-9a-f]{64}$/.test(result.metadata?.build?.manifestSha256 ?? ""))
+    errors.push("Rust build manifest hash missing");
   if (result.metadata?.build?.sourceCommit !== result.metadata?.git?.commit)
     errors.push("build source commit differs from recorded commit");
+  if (result.metadata?.build?.sourceDirty !== false)
+    errors.push("build source was dirty");
+  if (!numeric(result.metadata?.build?.wallMs ?? null))
+    errors.push("host build duration is missing");
   for (const product of ["mcu-app", "mcu-server"])
     if (
       !/^[0-9a-f]{64}$/.test(
         result.metadata?.build?.products?.[product]?.sha256 ?? "",
-      )
+      ) ||
+      !Number.isSafeInteger(
+        result.metadata?.build?.products?.[product]?.bytes,
+      ) ||
+      (result.metadata?.build?.products?.[product]?.bytes ?? 0) <= 0 ||
+      result.metadata?.build?.products?.[product]?.bytes !==
+        result.metadata?.build?.manifestProducts?.[product]?.bytes ||
+      result.metadata?.build?.products?.[product]?.sha256 !==
+        result.metadata?.build?.manifestProducts?.[product]?.sha256
     )
-      errors.push(`missing ${product} build hash`);
+      errors.push(`${product} does not match Rust build manifest`);
   if (JSON.stringify(result.scenarios) !== JSON.stringify(actionPerfScenarios))
     errors.push("scenario list must include every required mode in order");
   for (const scenario of result.scenarios) {

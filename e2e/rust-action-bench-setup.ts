@@ -1,8 +1,8 @@
-// E2E-only setup. Build the selected clean checkout before recording its commit and binary hashes.
-import { execFileSync, spawnSync } from "node:child_process";
+// E2E-only setup. Prove that copied Rust binaries came from the selected clean host build.
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, openSync } from "node:fs";
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { chmod, mkdir, readFile } from "node:fs/promises";
 import { arch, hostname } from "node:os";
 import { resolve } from "node:path";
 import type { PerfResult } from "./rust-action-perf-gate.js";
@@ -16,12 +16,20 @@ const sha256 = async (path: string) => {
     bytes: data.length,
   };
 };
+type Product = { sha256: string; bytes: number };
+function product(value: unknown): Product | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const data = value as Record<string, unknown>;
+  if (typeof data.sha256 !== "string" || typeof data.bytes !== "number")
+    return undefined;
+  return { sha256: data.sha256, bytes: data.bytes };
+}
 
 export async function preparePerfRun(
   checkout: string,
   artifact: string,
   role: "main" | "candidate",
-): Promise<{ metadata: PerfResult["metadata"]; buildError?: string }> {
+): Promise<{ metadata: PerfResult["metadata"]; provenanceError?: string }> {
   const privateDir = resolve(artifact, "private");
   // A reused --out path must not carry a prior result, fixture or socket.
   await mkdir(artifact, { recursive: true });
@@ -35,52 +43,76 @@ export async function preparePerfRun(
     );
   await mkdir(privateDir, { mode: 0o700 });
   await chmod(privateDir, 0o700);
-  const cleanBeforeBuild =
+  const cleanBeforeRead =
     command(checkout, "git", [
       "status",
       "--porcelain",
       "--untracked-files=normal",
     ]).length === 0;
-  const sourceCommit = command(checkout, "git", ["rev-parse", "HEAD"]);
-  const buildLog = resolve(privateDir, "build.log");
-  const buildStarted = performance.now();
-  let buildExitCode = -1;
-  let buildError: string | undefined;
-  if (cleanBeforeBuild) {
-    const logFd = openSync(buildLog, "w", 0o600);
-    try {
-      const build = spawnSync("bun", ["run", "build"], {
-        cwd: checkout,
-        stdio: ["ignore", logFd, logFd],
-      });
-      buildExitCode = build.status ?? -1;
-      buildError = build.error?.message;
-    } finally {
-      closeSync(logFd);
-    }
-  } else {
-    buildError = "selected checkout was dirty before build";
-    await writeFile(buildLog, `${buildError}\n`, { mode: 0o600 });
-  }
-  const buildWallMs = Math.round((performance.now() - buildStarted) * 10) / 10;
-  if (command(checkout, "git", ["rev-parse", "HEAD"]) !== sourceCommit) {
-    buildExitCode = -1;
-    buildError = "selected checkout HEAD moved during build";
-    await writeFile(buildLog, `\n${buildError}\n`, { flag: "a" });
-  }
+  const selectedCommit = command(checkout, "git", ["rev-parse", "HEAD"]);
+  const manifestPath = resolve(checkout, "dist/rust-build-manifest.json");
+  let manifestSha256: string | null = null;
+  let manifestVersion: number | null = null;
+  let sourceCommit: string | null = null;
+  let sourceDirty: boolean | null = null;
+  let wallMs: number | null = null;
+  let verificationError: string | undefined;
+  const manifestProducts: Record<string, Product> = {};
   const products: PerfResult["metadata"]["build"]["products"] = {};
-  if (buildExitCode === 0) {
-    try {
-      products["mcu-server"] = await sha256(
-        resolve(checkout, "dist/mcu-server"),
-      );
-      products["mcu-app"] = await sha256(resolve(checkout, "dist/mcu-app"));
-    } catch (error) {
-      buildExitCode = -1;
-      buildError = `build product missing: ${String(error)}`;
-      await writeFile(buildLog, `\n${buildError}\n`, { flag: "a" });
+  try {
+    const raw = await readFile(manifestPath);
+    manifestSha256 = createHash("sha256").update(raw).digest("hex");
+    const data = JSON.parse(raw.toString("utf8")) as Record<string, unknown>;
+    manifestVersion = typeof data.version === "number" ? data.version : null;
+    sourceCommit =
+      typeof data.sourceCommit === "string" ? data.sourceCommit : null;
+    sourceDirty =
+      typeof data.sourceDirty === "boolean" ? data.sourceDirty : null;
+    wallMs = typeof data.wallMs === "number" ? data.wallMs : null;
+    const listed = data.products as Record<string, unknown> | undefined;
+    for (const binary of ["mcu-server", "mcu-app"]) {
+      const expected = product(listed?.[binary]);
+      if (expected) manifestProducts[binary] = expected;
+      products[binary] = await sha256(resolve(checkout, "dist", binary));
     }
+  } catch (error) {
+    verificationError = `Rust build manifest or binary unavailable: ${String(error)}`;
   }
+  const currentCommit = command(checkout, "git", ["rev-parse", "HEAD"]);
+  const dirty =
+    command(checkout, "git", [
+      "status",
+      "--porcelain",
+      "--untracked-files=normal",
+    ]).length > 0;
+  const validProducts = ["mcu-server", "mcu-app"].every((binary) => {
+    const expected = manifestProducts[binary];
+    const actual = products[binary];
+    return (
+      expected &&
+      actual &&
+      /^[0-9a-f]{64}$/.test(expected.sha256) &&
+      Number.isSafeInteger(expected.bytes) &&
+      expected.bytes > 0 &&
+      expected.sha256 === actual.sha256 &&
+      expected.bytes === actual.bytes
+    );
+  });
+  const verified =
+    !verificationError &&
+    cleanBeforeRead &&
+    !dirty &&
+    currentCommit === selectedCommit &&
+    manifestVersion === 1 &&
+    sourceCommit === selectedCommit &&
+    sourceDirty === false &&
+    typeof wallMs === "number" &&
+    Number.isFinite(wallMs) &&
+    wallMs >= 0 &&
+    validProducts;
+  if (!verified && !verificationError)
+    verificationError =
+      "Rust build manifest does not match the selected clean checkout and binaries";
   const bootId = createHash("sha256")
     .update(command(checkout, "sysctl", ["-n", "kern.boottime"]))
     .digest("hex")
@@ -88,22 +120,21 @@ export async function preparePerfRun(
   const metadata: PerfResult["metadata"] = {
     role,
     git: {
-      commit: command(checkout, "git", ["rev-parse", "HEAD"]),
+      commit: currentCommit,
       branch: command(checkout, "git", ["rev-parse", "--abbrev-ref", "HEAD"]),
-      dirty:
-        command(checkout, "git", [
-          "status",
-          "--porcelain",
-          "--untracked-files=normal",
-        ]).length > 0,
+      dirty,
     },
     build: {
-      command: "bun run build",
+      manifestPath: "dist/rust-build-manifest.json",
+      manifestSha256,
+      manifestVersion,
       sourceCommit,
-      exitCode: buildExitCode,
-      wallMs: buildWallMs,
-      log: "private/build.log",
-      products: buildExitCode === 0 ? products : {},
+      sourceDirty,
+      wallMs,
+      manifestProducts,
+      products,
+      verified,
+      verificationError,
     },
     vm: {
       id: `${hostname()}:${bootId}`,
@@ -113,5 +144,5 @@ export async function preparePerfRun(
       build: command(checkout, "sw_vers", ["-buildVersion"]),
     },
   };
-  return { metadata, buildError };
+  return { metadata, provenanceError: verificationError };
 }

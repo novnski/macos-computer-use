@@ -71,9 +71,11 @@ const fixtureBinary = resolve(
   "Contents/MacOS/rust-action-perf-fixture",
 );
 const bundleId = "dev.novnski.macos-computer-use.fixture.rust-action-perf";
-const buildLog = resolve(privateDir, "build.log");
-const { metadata, buildError } = await preparePerfRun(checkout, artifact, role);
-const buildExitCode = metadata.build.exitCode;
+const { metadata, provenanceError } = await preparePerfRun(
+  checkout,
+  artifact,
+  role,
+);
 const result: PerfResult = {
   version: actionPerfVersion,
   suite: "rust-action-perf",
@@ -91,7 +93,7 @@ function report() {
     `Commit: \`${metadata.git.commit}\` (${metadata.role}, ${metadata.git.branch}${metadata.git.dirty ? ", dirty" : ""})`,
     `VM: ${metadata.vm.id}, macOS ${metadata.vm.os} (${metadata.vm.build}), ${metadata.vm.arch}`,
     `Created: ${result.createdAt}`,
-    `Build: ${metadata.build.command} (exit ${metadata.build.exitCode}, ${metadata.build.wallMs} ms; ${metadata.build.log})`,
+    `Build provenance: ${metadata.build.manifestPath} (version ${metadata.build.manifestVersion}, verified ${metadata.build.verified}, host build ${metadata.build.wallMs} ms)`,
     "",
     "One warmup and twenty measured actions per scenario. Timings are milliseconds; p50/p95 use nearest rank.",
     "A passing run proves sample integrity. Compare it with a fresh main run using rust-action-perf-gate.ts for speed budgets.",
@@ -174,9 +176,9 @@ let stderr = "";
 let failure: unknown;
 const userFront = frontmostApp();
 try {
-  if (buildExitCode !== 0)
+  if (!metadata.build.verified)
     throw new Error(
-      `selected checkout build failed: ${buildError ?? `exit ${buildExitCode}`}; see ${buildLog}`,
+      `selected checkout Rust build manifest invalid: ${provenanceError ?? "unknown mismatch"}`,
     );
   await mkdir(resolve(fixtureDirectory, "Contents/MacOS"), { recursive: true });
   execFileSync(
@@ -535,8 +537,11 @@ if (!failure && result.samples.some((row) => !row.ok))
   failure = new Error("one or more samples failed");
 if (!failure && result.samples.length !== result.scenarios.length * 21)
   failure = new Error("missing benchmark samples");
-result.outcome =
-  buildExitCode !== 0 ? "blocked" : failure ? "failed" : "passed";
+result.outcome = !metadata.build.verified
+  ? "blocked"
+  : failure
+    ? "failed"
+    : "passed";
 result.failure = failure ? String(failure) : undefined;
 await persist();
 console.log(
