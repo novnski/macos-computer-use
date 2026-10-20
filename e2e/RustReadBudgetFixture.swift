@@ -4,12 +4,41 @@
 import AppKit
 import Foundation
 
+var readMode = "normal"
+
 final class CycleView: NSView {
+    override var intrinsicContentSize: NSSize { NSSize(width: 300, height: 24) }
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .group }
     override func accessibilityLabel() -> String? { "Cycle node" }
     override func accessibilityIdentifier() -> String { "rust.read-budget.cycle" }
     override func accessibilityChildren() -> [Any]? { [self] }
+}
+
+final class SlowOnceView: NSView {
+    override var intrinsicContentSize: NSSize { NSSize(width: 300, height: 24) }
+    var delayed = false
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? {
+        if readMode == "slow", !delayed { delayed = true; Thread.sleep(forTimeInterval: 1.25) }
+        return .group
+    }
+    override func accessibilityLabel() -> String? { "Slow once node" }
+    override func accessibilityIdentifier() -> String { "rust.read-budget.slow" }
+}
+
+final class HungView: NSView {
+    let name: String
+    init(_ name: String) { self.name = name; super.init(frame: .zero) }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+    override var intrinsicContentSize: NSSize { NSSize(width: 300, height: 24) }
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? {
+        if readMode == "partial" { Thread.sleep(forTimeInterval: 4) }
+        return .group
+    }
+    override func accessibilityLabel() -> String? { "Hung node \(name)" }
+    override func accessibilityIdentifier() -> String { "rust.read-budget.hung.\(name)" }
 }
 
 final class Fixture: NSObject, NSApplicationDelegate {
@@ -26,7 +55,14 @@ final class Fixture: NSObject, NSApplicationDelegate {
         )
         window.title = "Rust Read Budget Fixture"
         window.isReleasedWhenClosed = false
-        window.contentView = CycleView(frame: NSRect(x: 20, y: 20, width: 300, height: 100))
+        let stack = NSStackView(views: [
+            CycleView(frame: NSRect(x: 0, y: 0, width: 300, height: 30)),
+            SlowOnceView(frame: NSRect(x: 0, y: 0, width: 300, height: 30)),
+            HungView("one"), HungView("two"), HungView("three"),
+        ])
+        stack.orientation = .vertical
+        stack.frame = NSRect(x: 20, y: 20, width: 300, height: 140)
+        window.contentView = stack
         window.makeKeyAndOrderFront(nil)
         writeState()
         let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in self?.writeState() }
@@ -35,7 +71,12 @@ final class Fixture: NSObject, NSApplicationDelegate {
 
     func writeState() {
         guard !statePath.isEmpty else { return }
-        let value: [String: Any] = ["pid": Int(getpid()), "active": NSApp.isActive]
+        if let command = try? String(contentsOfFile: statePath + ".cmd", encoding: .utf8) {
+            try? FileManager.default.removeItem(atPath: statePath + ".cmd")
+            let value = command.trimmingCharacters(in: .whitespacesAndNewlines)
+            if ["normal", "slow", "partial"].contains(value) { readMode = value }
+        }
+        let value: [String: Any] = ["pid": Int(getpid()), "active": NSApp.isActive, "mode": readMode]
         if let data = try? JSONSerialization.data(withJSONObject: value) {
             try? data.write(to: URL(fileURLWithPath: statePath), options: .atomic)
         }

@@ -168,6 +168,8 @@ pub enum EngineError {
     ActionPreparation(String),
     #[error("invalid_input: {0}; nothing was sent")]
     InvalidInput(String),
+    #[error("app_unresponsive: the app timed out on {0} Accessibility reads and returned no usable elements; nothing was sent; wait and observe again")]
+    AppUnresponsive(u8),
     #[error("invalid_drag_path: {0}; nothing was sent")]
     InvalidDragPath(String),
     #[error("secure_field: secure text controls cannot be modified; nothing was sent")]
@@ -319,6 +321,7 @@ impl EngineError {
             Self::ActionUnsupported(_) => "unsupported_action",
             Self::ActionPreparation(_) => "action_preparation_failed",
             Self::InvalidInput(_) => "invalid_input",
+            Self::AppUnresponsive(_) => "app_unresponsive",
             Self::InvalidDragPath(_) => "invalid_drag_path",
             Self::SecureField => "secure_field",
             Self::ValueTargetUnsupported => "unsupported_value_target",
@@ -378,6 +381,7 @@ impl EngineError {
             | Self::ActionUnsupported(_)
             | Self::ActionPreparation(_)
             | Self::InvalidInput(_)
+            | Self::AppUnresponsive(_)
             | Self::InvalidDragPath(_)
             | Self::SecureField
             | Self::ValueTargetUnsupported

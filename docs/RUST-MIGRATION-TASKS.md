@@ -22,17 +22,16 @@ SSD-backed Tart test VMs.
 
 ## Current resume point
 
-`RM-024B` is `in_progress`: add production-style adaptive AX read budgets and renderer accessibility.
-Each element read must stay inside the absolute traversal deadline; the first real timeout gets one
-bounded 3 s allowance, three timed-out reads stop further IPC, instant Chromium cannot-complete does
-not count as a strike, and partial results report timed-out reads/stopped state. An app that yields no
-usable rows must return `app_unresponsive`. Rust must enable Chrome/Electron renderer accessibility
-without a test-only launch flag and retain cancellation/privacy bounds.
+`RM-024B2` is `in_progress`: enable Chromium/Electron renderer accessibility once per process without
+test launch flags. Rust must request `AXManualAccessibility`, fall back only for detected Chromium to
+`AXEnhancedUserInterface`, avoid resetting the flag on every observation, and report bounded status.
+The focused Chrome fixture must remove `--force-renderer-accessibility`, discover its DOM AX tree
+after the bounded publication delay, and preserve adaptive timeout/cancellation/privacy behavior.
 
-Latest completed checkpoint: `RM-024A`, exact focused/full/retry gate
-`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T08-29-00-554Z/summary.json`,
-`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T08-31-56-436Z/summary.json`, and
-`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T08-39-26-933Z/summary.json`.
+Latest completed checkpoint: `RM-024B1`, exact focused/full/retry gate
+`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T09-06-45-626Z/summary.json`,
+`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T08-56-42-621Z/summary.json`, and
+`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T09-04-32-705Z/summary.json`.
 
 ## Tasks
 
@@ -41,7 +40,8 @@ Latest completed checkpoint: `RM-024A`, exact focused/full/retry gate
 | RM-012 | pending | RM-080, RM-063 | Make the Rust gateway the production installer/CLI default, prove direct-client compatibility, then delete the TypeScript gateway. | Gate: production gateway/distribution E2E with no `gateway.js` child. |
 | RM-014 | pending | RM-060, RM-061, RM-063 | Replace the production Swift menu-bar/settings/setup shell with GPUI and the embedded Rust engine. | Gate: signed production identity launches and all interface/setup E2Es pass. |
 | RM-024 | pending | RM-024A, RM-024B, RM-024C | Reach production observation parity: parent links, settable state, adaptive timeout strikes/retries, blockers, compact formatting and stable cross-action element IDs. | Gate: production `macos_observe` contract and token budgets pass on Rust. |
-| RM-024B | in_progress | RM-024A | Add adaptive AX read retry/strike budgets, partial-tree unresponsive diagnostics and renderer-accessibility activation. | Gate: Rust read-budget fixtures prove slow/hung/Chromium behavior within deadlines. |
+| RM-024B | pending | RM-024B1, RM-024B2 | Add adaptive AX read retry/strike budgets, partial-tree unresponsive diagnostics and renderer-accessibility activation. | Gate: Rust read-budget fixtures prove slow/hung/Chromium behavior within deadlines. |
+| RM-024B2 | in_progress | RM-024B1 | Enable Chromium/Electron renderer accessibility once per process without test launch flags. | Gate: Rust Chromium observation discovers the page AX tree from a normal launch. |
 | RM-024C | pending | RM-024A, RM-024B, RM-037 | Add blocker/distraction context and production compact/filter/schema formatting without leaking secure or unrelated data. | Gate: production observe contract/token budgets and blocker fixtures pass on Rust. |
 | RM-025 | pending | RM-023, RM-035 | Replace proof capture with production capture parity: ScreenCaptureKit, first-capture confirmation, protected/privacy exclusions, multi-display scale/rotation and video/session paths. | Gate: capture/privacy, OCR, display and recording E2Es pass on Rust. |
 | RM-039 | pending | RM-024, RM-036 | Add settled successor reads, stable effects and observation refresh rules without making uncertain actions replayable. | Gate: native-actions effect/settle cases pass with bounded latency. |
@@ -69,7 +69,8 @@ Latest completed checkpoint: `RM-024A`, exact focused/full/retry gate
 
 ## Next task order
 
-With `RM-024A` complete, advance observation parity through `RM-024B` → `RM-024C` → `RM-024`,
+With `RM-024B1` complete, advance observation parity through `RM-024B2` → `RM-024B` → `RM-024C`
+→ `RM-024`,
 then settled reads/capture through `RM-039` →
 `RM-040D` and `RM-025`, then native workflows (`RM-043`–`RM-045`), JavaScript/browser
 (`RM-050`–`RM-053`), production app/CLI

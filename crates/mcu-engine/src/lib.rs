@@ -469,6 +469,16 @@ pub struct Observation {
     pub truncated: bool,
     pub elapsed_ms: f64,
     pub content_policy: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app_unresponsive: Option<AppUnresponsiveStatus>,
+    pub truncated_by_time: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppUnresponsiveStatus {
+    pub timed_out_reads: u8,
+    pub stopped: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -635,6 +645,7 @@ mod native {
     include!("native_actions.inc.rs");
     include!("native_capture.inc.rs");
     include!("native_policy.inc.rs");
+    include!("native_read_budget.inc.rs");
     include!("native_observation.inc.rs");
 }
 

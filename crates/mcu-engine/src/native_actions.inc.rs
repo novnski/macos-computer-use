@@ -271,11 +271,13 @@
         let mut validation_truncated = false;
         let mut selected = None;
         let deadline = Instant::now() + VALIDATION_BUDGET;
+        let mut budget = NativeAxReadBudget::new(deadline);
         let mut seen = HashSet::new();
         let mut cancelled = None;
         {
             let mut traversal = Traversal {
                 pid: app.pid,
+                budget: &mut budget,
                 options: &state.options,
                 rows: &mut elements,
                 truncated: &mut validation_truncated,

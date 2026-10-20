@@ -15,6 +15,7 @@
 
     struct Traversal<'a> {
         pid: i32,
+        budget: &'a mut NativeAxReadBudget,
         options: &'a ObserveOptions,
         rows: &'a mut Vec<ObservedElement>,
         truncated: &'a mut bool,
@@ -48,18 +49,31 @@
         if !traversal.seen.insert(identity) {
             return;
         }
-        let remaining = traversal.deadline.saturating_duration_since(now);
-        let per_read = AX_READ_TIMEOUT.min(remaining).as_secs_f32().max(0.01);
-        if element.set_messaging_timeout(per_read).is_err() {
+        if traversal.budget.exhausted() {
             *traversal.truncated = true;
             return;
         }
-        let role = element.role().ok().map(|value| value.to_string());
-        let subrole = element.subrole().ok().map(|value| value.to_string());
+        let strikes = traversal.budget.timed_out();
+        let role = traversal
+            .budget
+            .read(element, || element.role())
+            .map(|value| value.to_string());
+        if role.is_none() {
+            if traversal.budget.timed_out() > strikes {
+                *traversal.truncated = true;
+            }
+            return;
+        }
+        let subrole = traversal
+            .budget
+            .read(element, || element.subrole())
+            .map(|value| value.to_string());
         let secure = subrole.as_deref() == Some(kAXSecureTextFieldSubrole);
         // A secure element is a leaf for observation. Never ask it for AXValue or descendants: a
         // custom accessibility implementation must not get another opportunity to expose a secret.
-        let children = (!secure).then(|| element.children().ok()).flatten();
+        let children = (!secure)
+            .then(|| traversal.budget.read(element, || element.children()))
+            .flatten();
         let child_count = children
             .as_ref()
             .and_then(|value| usize::try_from(value.len()).ok())
@@ -67,7 +81,10 @@
         let value = if secure {
             Some("[REDACTED]".to_string())
         } else {
-            element.value().ok().and_then(scalar_value)
+            traversal
+                .budget
+                .read(element, || element.value())
+                .and_then(scalar_value)
         };
         let text = (role.as_deref() == Some("AXStaticText"))
             .then(|| value.clone())
@@ -76,12 +93,16 @@
             && role
                 .as_deref()
                 .is_some_and(may_have_settable_value))
-        .then(|| element.is_settable(&AXAttribute::value()).ok())
+        .then(|| {
+            traversal
+                .budget
+                .read(element, || element.is_settable(&AXAttribute::value()))
+        })
         .flatten();
         let actions = role
             .as_deref()
             .filter(|role| may_have_actions(role))
-            .and_then(|_| element.action_names().ok())
+            .and_then(|_| traversal.budget.read(element, || element.action_names()))
             .map(|actions| {
                 actions
                     .iter()
@@ -91,8 +112,39 @@
             })
             .unwrap_or_default();
         let selected_text_range = (!secure && role.as_deref().is_some_and(may_have_text_selection))
-            .then(|| ax_range(element, kAXSelectedTextRangeAttribute))
+            .then(|| {
+                ax_range_budgeted(
+                    element,
+                    kAXSelectedTextRangeAttribute,
+                    traversal.budget,
+                )
+            })
             .flatten();
+        let title = traversal
+            .budget
+            .read(element, || element.title())
+            .map(|value| value.to_string());
+        let description = traversal
+            .budget
+            .read(element, || element.description())
+            .map(|value| value.to_string());
+        let identifier = traversal
+            .budget
+            .read(element, || element.identifier())
+            .map(|value| value.to_string());
+        let enabled = traversal
+            .budget
+            .read(element, || element.enabled())
+            .map(bool::from);
+        let focused = traversal
+            .budget
+            .read(element, || element.focused())
+            .map(bool::from);
+        let element_frame = frame_budgeted(element, traversal.budget);
+        if traversal.budget.timed_out() > strikes {
+            *traversal.truncated = true;
+            return;
+        }
         let id = stable_element_id(traversal.pid, element);
         if traversal.wanted == Some(id.as_str()) {
             *traversal.selected = Some(element.clone());
@@ -104,19 +156,19 @@
             parent_id: parent_id.map(str::to_string),
             role,
             subrole,
-            title: element.title().ok().map(|value| value.to_string()),
+            title,
             text,
             value,
             secure,
             settable,
             actions,
             selected_text_range,
-            description: element.description().ok().map(|value| value.to_string()),
-            identifier: element.identifier().ok().map(|value| value.to_string()),
-            enabled: element.enabled().ok().map(bool::from),
-            focused: element.focused().ok().map(bool::from),
+            description,
+            identifier,
+            enabled,
+            focused,
             child_count,
-            frame: frame(element),
+            frame: element_frame,
         });
         if traversal.wanted.is_some() && traversal.selected.is_some() {
             return;
@@ -240,6 +292,101 @@
         })
     }
 
+    fn frame_budgeted(
+        element: &AXUIElement,
+        budget: &mut NativeAxReadBudget,
+    ) -> Option<ElementFrame> {
+        let position = ax_point_budgeted(element, kAXPositionAttribute, budget)?;
+        let size = ax_size_budgeted(element, kAXSizeAttribute, budget)?;
+        if !position.x.is_finite()
+            || !position.y.is_finite()
+            || !size.width.is_finite()
+            || !size.height.is_finite()
+            || size.width < 0.0
+            || size.height < 0.0
+        {
+            return None;
+        }
+        Some(ElementFrame {
+            x: position.x,
+            y: position.y,
+            width: size.width,
+            height: size.height,
+        })
+    }
+
+    fn ax_point_budgeted(
+        element: &AXUIElement,
+        name: &'static str,
+        budget: &mut NativeAxReadBudget,
+    ) -> Option<CGPoint> {
+        let attribute: AXAttribute<CFType> = AXAttribute::new(&CFString::from_static_string(name));
+        let value = budget.read(element, || element.attribute(&attribute))?;
+        let reference = value.as_CFTypeRef().cast_mut().cast() as AXValueRef;
+        if unsafe { AXValueGetType(reference) } != kAXValueTypeCGPoint {
+            return None;
+        }
+        let mut point = CGPoint::new(0.0, 0.0);
+        unsafe {
+            AXValueGetValue(
+                reference,
+                kAXValueTypeCGPoint,
+                (&raw mut point).cast::<c_void>(),
+            )
+        }
+        .then_some(point)
+    }
+
+    fn ax_size_budgeted(
+        element: &AXUIElement,
+        name: &'static str,
+        budget: &mut NativeAxReadBudget,
+    ) -> Option<CGSize> {
+        let attribute: AXAttribute<CFType> = AXAttribute::new(&CFString::from_static_string(name));
+        let value = budget.read(element, || element.attribute(&attribute))?;
+        let reference = value.as_CFTypeRef().cast_mut().cast() as AXValueRef;
+        if unsafe { AXValueGetType(reference) } != kAXValueTypeCGSize {
+            return None;
+        }
+        let mut size = CGSize::new(0.0, 0.0);
+        unsafe {
+            AXValueGetValue(
+                reference,
+                kAXValueTypeCGSize,
+                (&raw mut size).cast::<c_void>(),
+            )
+        }
+        .then_some(size)
+    }
+
+    fn ax_range_budgeted(
+        element: &AXUIElement,
+        name: &'static str,
+        budget: &mut NativeAxReadBudget,
+    ) -> Option<TextRange> {
+        let attribute: AXAttribute<CFType> = AXAttribute::new(&CFString::from_static_string(name));
+        let value = budget.read(element, || element.attribute(&attribute))?;
+        let reference = value.as_CFTypeRef().cast_mut().cast() as AXValueRef;
+        if unsafe { AXValueGetType(reference) } != kAXValueTypeCFRange {
+            return None;
+        }
+        let mut range = CFRange::init(0, 0);
+        let decoded = unsafe {
+            AXValueGetValue(
+                reference,
+                kAXValueTypeCFRange,
+                (&raw mut range).cast::<c_void>(),
+            )
+        };
+        if !decoded {
+            return None;
+        }
+        Some(TextRange {
+            location: usize::try_from(range.location).ok()?,
+            length: usize::try_from(range.length).ok()?,
+        })
+    }
+
     fn ax_point(element: &AXUIElement, name: &'static str) -> Option<CGPoint> {
         let attribute: AXAttribute<CFType> = AXAttribute::new(&CFString::from_static_string(name));
         let value = element.attribute(&attribute).ok()?;
@@ -280,28 +427,6 @@
             )
         }
         .then_some(size)
-    }
-
-    fn ax_range(element: &AXUIElement, name: &'static str) -> Option<TextRange> {
-        let attribute: AXAttribute<CFType> = AXAttribute::new(&CFString::from_static_string(name));
-        let value = element.attribute(&attribute).ok()?;
-        let reference = value.as_CFTypeRef().cast_mut().cast() as AXValueRef;
-        // SAFETY: `value` is retained through this function and the decoded type is checked first.
-        if unsafe { AXValueGetType(reference) } != kAXValueTypeCFRange {
-            return None;
-        }
-        let mut range = CFRange::init(0, 0);
-        // SAFETY: the AX value type was checked as CFRange and `range` is writable storage.
-        let decoded = unsafe {
-            AXValueGetValue(
-                reference,
-                kAXValueTypeCFRange,
-                (&raw mut range).cast::<c_void>(),
-            )
-        };
-        let location = usize::try_from(range.location).ok()?;
-        let length = usize::try_from(range.length).ok()?;
-        decoded.then_some(TextRange { location, length })
     }
 
     fn application(app: &NSRunningApplication) -> Option<RunningApplication> {

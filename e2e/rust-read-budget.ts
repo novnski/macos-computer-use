@@ -50,12 +50,13 @@ await writeFile(
 );
 signForTests(fixtureDirectory);
 
-type FixtureState = { pid: number; active: boolean };
+type FixtureState = { pid: number; active: boolean; mode: string };
 type Observation = {
   app: { pid: number; active: boolean };
   elements: { id: string; description?: string; identifier?: string }[];
   truncated: boolean;
   elapsedMs: number;
+  appUnresponsive?: { timedOutReads: number; stopped: boolean };
 };
 const readState = async (): Promise<FixtureState> =>
   JSON.parse(await readFile(fixtureState, "utf8"));
@@ -65,6 +66,7 @@ const client = new Client({ name: "rust-read-budget-e2e", version: "1" });
 let fixture: BackgroundApp | undefined;
 let observation!: Observation;
 let stderr = "";
+const scenarios: Record<string, unknown> = {};
 try {
   fixture = await launchInBackground(
     fixtureDirectory,
@@ -94,13 +96,23 @@ try {
     stderr += String(chunk);
   });
   await client.connect(transport);
-  const response = await client.callTool(
-    {
-      name: "mcu_rust_observe",
-      arguments: { app: bundleId, limit: 50, max_depth: 32 },
-    },
-    { timeout: 30_000 },
-  );
+  const observe = () =>
+    client.callTool(
+      {
+        name: "mcu_rust_observe",
+        arguments: { app: bundleId, limit: 50, max_depth: 32 },
+      },
+      { timeout: 30_000 },
+    );
+  const mode = async (value: string) => {
+    await writeFile(`${fixtureState}.cmd`, `${value}\n`);
+    const deadline = Date.now() + 3_000;
+    while ((await readState()).mode !== value) {
+      if (Date.now() >= deadline) throw new Error(`mode ${value} not applied`);
+      await Bun.sleep(25);
+    }
+  };
+  const response = await observe();
   const text =
     response.content.find((item) => item.type === "text")?.text ?? "";
   assert.equal(response.isError, false, text);
@@ -124,6 +136,65 @@ try {
     observation.elapsedMs < 3_000,
     `bounded walk took ${observation.elapsedMs} ms`,
   );
+  await mode("slow");
+  const slowStarted = Date.now();
+  const slowResponse = await observe();
+  const slowText =
+    slowResponse.content.find((item) => item.type === "text")?.text ?? "";
+  assert.equal(slowResponse.isError, false, slowText);
+  const slow = JSON.parse(slowText) as Observation;
+  assert.ok(
+    slow.elements.some(
+      (element) => element.identifier === "rust.read-budget.slow",
+    ),
+    JSON.stringify(slow),
+  );
+  assert.equal(slow.appUnresponsive, undefined);
+  const slowWallMs = Date.now() - slowStarted;
+  assert.ok(slowWallMs < 5_000);
+  scenarios.slow = { wallMs: slowWallMs, observation: slow };
+
+  await mode("partial");
+  const partialStarted = Date.now();
+  const partialResponse = await observe();
+  const partialText =
+    partialResponse.content.find((item) => item.type === "text")?.text ?? "";
+  assert.equal(partialResponse.isError, false, partialText);
+  const partial = JSON.parse(partialText) as Observation;
+  assert.deepEqual(partial.appUnresponsive, {
+    timedOutReads: 3,
+    stopped: true,
+  });
+  assert.equal(partial.truncated, true);
+  assert.ok(
+    partial.elements.some(
+      (element) => element.identifier === "rust.read-budget.cycle",
+    ),
+  );
+  assert.equal(
+    partial.elements.some((element) =>
+      element.identifier?.startsWith("rust.read-budget.hung"),
+    ),
+    false,
+  );
+  const partialWallMs = Date.now() - partialStarted;
+  assert.ok(partialWallMs < 9_000);
+  scenarios.partial = { wallMs: partialWallMs, observation: partial };
+
+  process.kill(fixture.pid, "SIGSTOP");
+  const stoppedStarted = Date.now();
+  try {
+    const stopped = await observe();
+    const stoppedText =
+      stopped.content.find((item) => item.type === "text")?.text ?? "";
+    assert.equal(stopped.isError, true, stoppedText);
+    assert.match(stoppedText, /app_unresponsive/);
+    const stoppedWallMs = Date.now() - stoppedStarted;
+    assert.ok(stoppedWallMs < 18_000);
+    scenarios.stopped = { wallMs: stoppedWallMs, error: stoppedText };
+  } finally {
+    process.kill(fixture.pid, "SIGCONT");
+  }
   assertUserFocusKept(userFront, "Rust cyclic Accessibility observation");
 } finally {
   await client.close().catch(() => {});
@@ -156,6 +227,7 @@ await writeFile(
       outcome: "passed",
       fixturePid: fixture?.pid,
       observation,
+      scenarios,
       fixture: await readState(),
       traceEvents: trace.length,
     },

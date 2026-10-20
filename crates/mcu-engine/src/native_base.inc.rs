@@ -6,8 +6,8 @@
 
     use accessibility::{AXAttribute, AXUIElement, AXUIElementAttributes};
     use accessibility_sys::{
-        AXIsProcessTrusted, AXUIElementCopyElementAtPosition, AXUIElementRef, AXValueCreate,
-        AXValueGetType, AXValueGetValue, AXValueRef,
+        kAXErrorCannotComplete, AXIsProcessTrusted, AXUIElementCopyElementAtPosition,
+        AXUIElementRef, AXValueCreate, AXValueGetType, AXValueGetValue, AXValueRef,
         kAXMenuBarAttribute, kAXMenuBarItemRole, kAXMenuItemCmdCharAttribute,
         kAXMenuItemCmdModifiersAttribute, kAXMenuItemCmdVirtualKeyAttribute, kAXMenuItemRole,
         kAXHorizontalScrollBarAttribute, kAXMaxValueAttribute, kAXMenuRole, kAXMinValueAttribute,
@@ -55,7 +55,8 @@
     use objc2_foundation::{NSPoint, NSProcessInfo};
 
     use super::{
-        AX_READ_TIMEOUT, ActionResult, ActivationPolicy, AppTarget, ApplicationSnapshot,
+        AX_READ_TIMEOUT, ActionResult, ActivationPolicy, AppTarget, AppUnresponsiveStatus,
+        ApplicationSnapshot,
         CaptureOptions, ClickOptions, DragDeliveryRoute, DragOptions, DragResult, ElementFrame,
         EngineError, EngineSnapshot, InsertTextOptions,
         InterventionStatus, KeyDelivery, KeyRoute, KeyRouteResult, MovePointerOptions,
@@ -338,17 +339,18 @@
         let started = Instant::now();
         let app = resolve_target(&options.target)?;
         let root = AXUIElement::application(app.pid);
-        root.set_messaging_timeout(2.5)
-            .map_err(|error| EngineError::AccessibilityRead(error.to_string()))?;
         let mut elements = Vec::with_capacity(options.limit.min(256));
         let mut truncated = false;
         let mut selected = None;
         let mut cancelled = None;
         let deadline = Instant::now() + OBSERVATION_BUDGET;
+        let mut budget = NativeAxReadBudget::new(deadline);
+        let roots = observation_roots_budgeted(&root, &mut budget);
         let mut seen = HashSet::new();
         {
             let mut traversal = Traversal {
                 pid: app.pid,
+                budget: &mut budget,
                 options,
                 rows: &mut elements,
                 truncated: &mut truncated,
@@ -359,7 +361,7 @@
                 control,
                 cancelled: &mut cancelled,
             };
-            for entry in observation_roots(&root) {
+            for entry in roots {
                 visit(&entry, 0, None, &mut traversal);
                 if traversal.rows.len() >= options.limit {
                     *traversal.truncated = true;
@@ -370,6 +372,12 @@
         if let Some(error) = cancelled {
             return Err(error);
         }
+        let timed_out_reads = budget.timed_out();
+        let stopped = budget.stopped();
+        let truncated_by_time = Instant::now() >= deadline;
+        if elements.is_empty() && timed_out_reads > 0 {
+            return Err(EngineError::AppUnresponsive(timed_out_reads));
+        }
         Ok(Observation {
             observation_id,
             expires_in_ms: u64::try_from(ttl.as_millis()).unwrap_or(u64::MAX),
@@ -379,5 +387,30 @@
             truncated,
             elapsed_ms: started.elapsed().as_secs_f64() * 1_000.0,
             content_policy: "scalar_values_secure_redacted".to_string(),
+            app_unresponsive: (timed_out_reads > 0).then_some(AppUnresponsiveStatus {
+                timed_out_reads,
+                stopped,
+            }),
+            truncated_by_time,
         })
+    }
+
+    fn observation_roots_budgeted(
+        root: &AXUIElement,
+        budget: &mut NativeAxReadBudget,
+    ) -> Vec<AXUIElement> {
+        let windows = budget
+            .read(root, || root.windows())
+            .map(|windows| windows.iter().map(|window| window.clone()).collect::<Vec<_>>())
+            .unwrap_or_default();
+        if !windows.is_empty() {
+            return windows;
+        }
+        if let Some(window) = budget.read(root, || root.focused_window()) {
+            return vec![window];
+        }
+        if let Some(window) = budget.read(root, || root.main_window()) {
+            return vec![window];
+        }
+        vec![root.clone()]
     }

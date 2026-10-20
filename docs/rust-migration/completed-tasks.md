@@ -84,4 +84,5 @@ All timestamp-only paths above are under
 | RM-042C | complete | RM-042C1, RM-042C2 | Chromium SkyLight wheel integration and honest foreground-only drag behavior with DOM readback. | Focused Chromium gate plus parent regression `2026-10-20T08-07-20-676Z`. |
 | RM-042 | complete | RM-042A, RM-042B, RM-042C | Calibrated wheel and multi-point drag across AppKit and Chromium with route/effect evidence and no-replay cleanup. | 31 Rust suites plus native-actions/topology/chromium-input parent gate. |
 | RM-024A | complete | RM-021 | Exact stable AX element IDs across fresh/successor reads, explicit parent graph links and bounded AXValue settable state. | `rust-observe`, `rust-values`, `rust-press` `2026-10-20T08-29-00-554Z`; matrix/retry `08-31-56-436Z`, `08-39-26-933Z`. |
+| RM-024B1 | complete | RM-024A | Absolute-deadline AX read budget with one slow allowance, three measured timeout strikes and partial/empty unresponsive outcomes. | `rust-read-budget` `2026-10-20T09-06-45-626Z`; matrix/retry `08-56-42-621Z`, `09-04-32-705Z`. |
 | RM-070 | complete | RM-001 | Metadata-only JSONL telemetry and trace/span context. | `22c0c91`; Rust-suite telemetry assertions. |
