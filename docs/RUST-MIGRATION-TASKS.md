@@ -22,14 +22,14 @@ SSD-backed Tart test VMs.
 
 ## Current resume point
 
-`RM-039B` is `in_progress`: thread request control through successor settlement, then extend bounded
-settling to physical key/pointer action successors without weakening cancellation, intervention or
-no-replay behavior. `RM-039C` follows with refresh/post-read failure semantics and performance gates.
+`RM-039C` is `in_progress`: finalize first/later/partial successor-read failure semantics, make the
+settlement cap a hard AX-read boundary, and establish Rust action latency gates for immediate,
+unchanged, delayed and unresponsive paths. Consumed actions remain non-replayable throughout.
 
-Latest completed checkpoint: `RM-039A`, focused delayed-successor gate
-`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T18-15-11-743Z/summary.json`, exact 35-suite
-matrix `2026-10-20T18-17-33-234Z` (34 pass; known cumulative key-window fixture startup miss), and
-isolated key-window retry `2026-10-20T18-27-14-062Z` (pass).
+Latest completed checkpoint: `RM-039B`, focused physical-successor gate
+`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T19-29-03-943Z/summary.json`, exact 36-suite
+matrix `2026-10-20T19-35-26-661Z` (30 pass; six cumulative fixture-state misses after an interrupted
+legacy-catalog run), and clean-boot exact six-suite retry `2026-10-20T19-47-19-748Z` (6/6 pass).
 
 ## Tasks
 
@@ -39,8 +39,7 @@ isolated key-window retry `2026-10-20T18-27-14-062Z` (pass).
 | RM-014 | pending | RM-060, RM-061, RM-063 | Replace the production Swift menu-bar/settings/setup shell with GPUI and the embedded Rust engine. | Gate: signed production identity launches and all interface/setup E2Es pass. |
 | RM-025 | pending | RM-023, RM-035 | Replace proof capture with production capture parity: ScreenCaptureKit, first-capture confirmation, protected/privacy exclusions, multi-display scale/rotation and video/session paths. | Gate: capture/privacy, OCR, display and recording E2Es pass on Rust. |
 | RM-039 | pending | RM-039A, RM-039B, RM-039C | Add settled successor reads, stable effects and observation refresh rules without making uncertain actions replayable. | Gate: native-actions effect/settle cases pass with bounded latency. |
-| RM-039B | in_progress | RM-039A | Thread cancellation/intervention control through settled key/pointer successors. | Gate: cancellation/intervention during settle returns no replayable authority and releases input. |
-| RM-039C | pending | RM-039B | Finalize refresh/post-read failure semantics and action performance budgets. | Gate: uncertain outcomes stay non-replayable and the VM speed gate passes. |
+| RM-039C | in_progress | RM-039B | Finalize refresh/post-read failure semantics and action performance budgets. | Gate: uncertain outcomes stay non-replayable and the VM speed gate passes. |
 | RM-040 | pending | RM-040A, RM-040B, RM-040C, RM-040D | Complete background/foreground keyboard, chords, holds and typed-text routes. | Gate: all native-actions and Chromium keyboard cases pass. |
 | RM-040D | pending | RM-039, RM-040B | Add typed-text routing, substitutions policy, line semantics and readback without logging text. | Gate: native-actions and Chromium text cases pass with privacy scans. |
 | RM-043 | pending | RM-039, RM-040, RM-042 | Port batch, waits and workflows with per-step authority, cancellation, deadlines and repeatable artifacts. | Gate: batch, waits and workflows suites pass on Rust. |
@@ -65,8 +64,8 @@ isolated key-window retry `2026-10-20T18-27-14-062Z` (pass).
 
 ## Next task order
 
-With `RM-024` complete, advance settled reads/capture through `RM-039A` → `RM-039B` →
-`RM-039C` → `RM-039` →
+With `RM-024`, `RM-039A` and `RM-039B` complete, advance settled reads/capture through `RM-039C` →
+`RM-039` →
 `RM-040D` and `RM-025`, then native workflows (`RM-043`–`RM-045`), JavaScript/browser
 (`RM-050`–`RM-053`), production app/CLI
 (`RM-060`–`RM-063`), cutover/retirement (`RM-080`–`RM-083`), and benchmark cleanup

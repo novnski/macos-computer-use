@@ -1,7 +1,7 @@
 # Rust observation parity
 
-Status: RM-024 production observation parity and RM-039A AXPress successor settlement complete on
-2026-10-20.
+Status: RM-024 production observation parity and RM-039A/RM-039B adaptive action successors complete
+on 2026-10-20.
 
 ## Stable native identity
 
@@ -179,3 +179,45 @@ returned its stable `Close panel` ID and used that authority to close the panel.
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T18-17-33-234Z/summary.json`;
 - isolated key-window retry: pass:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T18-27-14-062Z/summary.json`.
+
+## Controlled physical-action successors
+
+RM-039B threads the request, intervention baseline and optional foreground lease through successor
+reads. It checkpoints cancellation/deadline, operator state, lease state and intervention generation
+before and after every AX read, at most every 25 ms during quiet waits, immediately before storing
+new authority and once after insertion. A final intervention status requiring requery cannot grant
+authority; a last-moment failure retires the inserted ID. All post-dispatch failures remain unknown,
+consume the original observation and explicitly say to observe again without replaying the action.
+
+Observed key, click, scroll and drag actions use the 1.3-second adaptive successor. Pointer movement,
+app-menu keys and non-press AX mutations retain immediate successors. Native key/button release
+finishes before settlement begins. Foreground leases stay checked during settlement and their RAII
+cleanup restores user state on an error. Telemetry uses the route-neutral
+`dispatched_action_outcome_unknown` label for cancellation, timeout or interruption in this shared
+post-dispatch phase.
+
+The settle predicate ignores parent `childCount` churn so a late title-bar child cannot bypass the
+existing title-bar-control exclusion. Full effect classification still includes child counts and
+every other stable-ID field. The focused fixture preserves a secure-redacted stable-ID row diff in
+its artifact for future diagnosis.
+
+VM proof delivered one delayed key down/up and returned `Settled: 1` after 748 ms; a delayed pointer
+click returned after 690 ms with exactly one engine-sourced down/up. Cancellation during the quiet
+window terminated the engine span as unknown in 87 ms with no successor authority. External input
+returned `successor_interrupted`, recorded `lastSource: external_process`, refused replay, and
+recovered only through a fresh observation. The pointer replay stayed event-quiet for 250 ms.
+
+Evidence:
+
+- focused physical successor/cancellation/intervention/no-replay gate: pass:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T19-29-03-943Z/summary.json`;
+- exact 36-suite Rust matrix: 30 passed; the six misses were cumulative fixture-state classes after
+  an interrupted legacy-catalog run (CG-window publication, foreign test-app focus, key-window
+  activation and drag-corner coalescing):
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T19-35-26-661Z/summary.json`;
+- clean-boot exact retry of all six failures: 6/6 pass:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T19-47-19-748Z/summary.json`.
+
+Unchanged physical actions can currently consume the full 1.3-second cap, and a single AX read may
+outlive that cap under an unresponsive target. RM-039C owns the hard read deadline, partial/failure
+authority decision and repeatable Rust action p50/p95 gate.
