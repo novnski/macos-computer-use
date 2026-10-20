@@ -22,17 +22,16 @@ SSD-backed Tart test VMs.
 
 ## Current resume point
 
-`RM-042B` is `in_progress`: add observed multi-point drag paths on the completed pointer transport.
-First write the failure matrix against the native fixture: 2–20 finite points, every point inside
-the retained observed window, background and foreground ownership, deterministic interpolation,
-target exit, cancellation/Pause/external input during the held path, and exactly one matching
-button-up on every post-down exit. Invalid paths and unavailable window authority must consume
-nothing; once down is posted, an uncertain outcome is never replayable.
+`RM-042B2` is `in_progress`: add policy-gated foreground drag ownership to the completed background
+path transport. The E2E must keep the user's secondary full-screen window and exact cursor as the
+baseline, prove every interpolated session event is handled at the matching hardware cursor point,
+and restore cursor/app/key-window/Space after success, cancellation, Pause, external input and target
+exit. Invalid foreground route combinations and policy refusal must send nothing and preserve
+authority; every post-down exit still owns exactly one up at the last delivered point.
 
-Latest completed checkpoint: `RM-042A`, exact post-split focused/full/retry gate
-`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T05-58-47-773Z/summary.json`,
-`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T05-44-54-757Z/summary.json`, and
-`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T05-51-34-272Z/summary.json`.
+Latest completed checkpoint: `RM-042B1`, exact focused and 28-suite matrix
+`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T06-29-17-028Z/summary.json` and
+`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T06-22-25-560Z/summary.json`.
 
 ## Tasks
 
@@ -46,7 +45,9 @@ Latest completed checkpoint: `RM-042A`, exact post-split focused/full/retry gate
 | RM-040 | pending | RM-040A, RM-040B, RM-040C, RM-040D | Complete background/foreground keyboard, chords, holds and typed-text routes. | Gate: all native-actions and Chromium keyboard cases pass. |
 | RM-040D | pending | RM-039, RM-040B | Add typed-text routing, substitutions policy, line semantics and readback without logging text. | Gate: native-actions and Chromium text cases pass with privacy scans. |
 | RM-042 | pending | RM-042A, RM-042B | Complete wheel scrolling and drag paths on the shared pointer transport. | Gate: native-actions, topology and Chromium pointer cases pass. |
-| RM-042B | in_progress | RM-042A | Implement observed multi-point drag paths with bounded interpolation, window authority and release-on-every-exit cleanup. | Gate: native fixture proves path fidelity, cancellation/exit cleanup and background/foreground ownership. |
+| RM-042B | pending | RM-042B1, RM-042B2, RM-042B3 | Complete observed multi-point drag paths with bounded interpolation, window authority, release cleanup and slider effect repair. | Gate: native fixture proves path fidelity, cancellation/exit cleanup, background/foreground ownership and ignored-slider fallback. |
+| RM-042B2 | in_progress | RM-042B1 | Add policy-gated foreground drag cursor/app ownership with exact cursor, key-window and Space restoration. | Gate: native fixture proves foreground path plus abnormal restoration. |
+| RM-042B3 | pending | RM-042B2 | Detect an ignored drag on a retained settable AX slider and set its final value once from the path endpoint without replay. | Gate: native fixture proves mouse route, ignored fallback and no-fallback refusal/cancellation. |
 | RM-043 | pending | RM-039, RM-040, RM-042 | Port batch, waits and workflows with per-step authority, cancellation, deadlines and repeatable artifacts. | Gate: batch, waits and workflows suites pass on Rust. |
 | RM-044 | pending | RM-024, RM-037 | Port broader AX/system operations: menus, structured actions, system UI, app lifecycle, topology and blocker reads. | Gate: matching native fixture suites pass with production schemas. |
 | RM-045 | pending | RM-025, RM-044 | Port OCR, marks, visual targeting and perception-budget behavior. | Gate: OCR/marks suites pass without focus or privacy regressions. |
@@ -69,7 +70,8 @@ Latest completed checkpoint: `RM-042A`, exact post-split focused/full/retry gate
 
 ## Next task order
 
-With `RM-042A` complete, pointer work proceeds through `RM-042B` → `RM-042`. Typed text remains
+With `RM-042B1` complete, pointer work proceeds through `RM-042B2` → `RM-042B3` → `RM-042B` →
+`RM-042`. Typed text remains
 gated on settled reads through `RM-039` → `RM-040D`. After physical input is safe, advance native parity (`RM-024`, `RM-025`,
 `RM-043`–`RM-045`), then JavaScript/browser (`RM-050`–`RM-053`), production app/CLI
 (`RM-060`–`RM-063`), cutover/retirement (`RM-080`–`RM-083`), and benchmark cleanup

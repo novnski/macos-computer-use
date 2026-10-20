@@ -115,4 +115,41 @@ impl MigrationServer {
             }
         }
     }
+
+    async fn drag_tool(
+        &self,
+        options: DragOptions,
+        cancellation: CancellationToken,
+    ) -> CallToolResult {
+        let trace = TraceContext::root().with_benchmark_env();
+        let span = self
+            .telemetry
+            .span(SafeLabel::from_static("mcp.rust_drag"), trace.clone());
+        let result = self
+            .cancellable_engine_call(EngineRequest::Drag(options), trace.child(), cancellation)
+            .await
+            .and_then(|response| match response {
+                EngineResponse::Drag(result) => Ok(result),
+                _ => Err(EngineError::Transport(
+                    "drag request returned a mismatched response".to_string(),
+                )),
+            });
+        match result {
+            Ok(result) => {
+                span.finish(Outcome::Success, None);
+                CallToolResult::success(vec![ContentBlock::text(
+                    serde_json::to_string(&result).expect("Rust drag result is serializable"),
+                )])
+            }
+            Err(error) => {
+                span.finish(
+                    error_outcome(&error),
+                    Some(SafeLabel::from_static("rust_drag_failed")),
+                );
+                CallToolResult::error(vec![ContentBlock::text(format!(
+                    "rust_drag_failed: {error}"
+                ))])
+            }
+        }
+    }
 }

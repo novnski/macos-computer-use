@@ -249,4 +249,5 @@ repair before multi-point drag under `RM-042B`.
   gate also passed:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T05-58-47-773Z/summary.json`.
 
-`RM-042A2` and parent `RM-042A` are complete. Multi-point drag proceeds under `RM-042B`.
+`RM-042A2` and parent `RM-042A` are complete. Multi-point drag proceeds under `RM-042B`; its
+background contract and evidence live in [Rust drag input](../features/rust-drag-input.md).

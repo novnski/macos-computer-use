@@ -166,6 +166,28 @@ impl LocalEngine {
         Ok(result)
     }
 
+    fn observed_drag(
+        &self,
+        options: DragOptions,
+        control: &RequestControl,
+    ) -> Result<ActionResult, EngineError> {
+        let stored = {
+            let mut observations = self.observation_store();
+            observations.get(&options.observation_id)
+        }?;
+        self.require_operator(control, &stored.app)?;
+        let _focus = self
+            .focus_guard
+            .begin(control.session_id(), &stored.app);
+        let result = native::drag(
+            &stored,
+            &options,
+            || self.consume_observation(&stored, &options.observation_id, control),
+            || self.pointer_checkpoint(control, &stored.app, &stored.intervention, None),
+        )?;
+        Ok(self.action_successor(&stored, result))
+    }
+
     fn pointer_checkpoint(
         &self,
         control: &RequestControl,

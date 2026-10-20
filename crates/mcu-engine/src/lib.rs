@@ -128,6 +128,7 @@ pub enum EngineRequest {
     Click(ClickOptions),
     MovePointer(MovePointerOptions),
     Scroll(ScrollOptions),
+    Drag(DragOptions),
     AxAction(AxActionOptions),
     SetValue(SetValueOptions),
     SelectText(SelectTextOptions),
@@ -158,6 +159,7 @@ pub enum EngineResponse {
     Click(ActionResult),
     MovePointer(ActionResult),
     Scroll(ActionResult),
+    Drag(ActionResult),
     AxAction(ActionResult),
     SetValue(ActionResult),
     SelectText(ActionResult),
@@ -317,6 +319,7 @@ pub struct MovePointerOptions {
 }
 
 include!("scroll_types.inc.rs");
+include!("drag_types.inc.rs");
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -558,6 +561,8 @@ pub struct ActionResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scroll: Option<ScrollResult>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub drag: Option<DragResult>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub effect: Option<ActionEffect>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub post_read_error: Option<String>,
@@ -619,6 +624,7 @@ mod native {
     include!("native_pointer_routes.inc.rs");
     include!("native_scroll.inc.rs");
     include!("native_scroll_effect.inc.rs");
+    include!("native_drag.inc.rs");
     include!("native_actions.inc.rs");
     include!("native_capture.inc.rs");
     include!("native_policy.inc.rs");

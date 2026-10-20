@@ -144,6 +144,11 @@
                 self.released = true;
             }
         }
+
+        fn replace(&mut self, event: CGEvent) {
+            self.event = Some(event);
+            self.released = false;
+        }
     }
 
     impl Drop for PointerRelease {
@@ -379,11 +384,15 @@
         if !point.x.is_finite() || !point.y.is_finite() {
             return Err(EngineError::PointerFrameUnavailable);
         }
-        let window = target
-            .element
-            .window()
-            .or_else(|_| target.element.top_level_ui_element())
-            .map_err(|_| EngineError::PointerWindowUnavailable)?;
+        let window = if target.observed.role.as_deref() == Some("AXWindow") {
+            target.element.clone()
+        } else {
+            target
+                .element
+                .window()
+                .or_else(|_| target.element.top_level_ui_element())
+                .map_err(|_| EngineError::PointerWindowUnavailable)?
+        };
         let window_frame = frame(&window).ok_or(EngineError::PointerWindowUnavailable)?;
         let (window_id, window_bounds) =
             core_graphics_window_any_space(target.app.pid, window_frame)?;

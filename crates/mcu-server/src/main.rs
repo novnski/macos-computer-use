@@ -3,7 +3,7 @@ use std::{path::PathBuf, process::ExitCode, sync::Arc, time::Duration};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use mcu_engine::{
     AppTarget, AxActionOptions, CaptureOptions, ClickOptions, DEFAULT_ENGINE_FRAME_BYTES,
-    EngineError, EngineRequest, EngineResponse, EngineService, EngineSocketClient,
+    DragOptions, EngineError, EngineRequest, EngineResponse, EngineService, EngineSocketClient,
     InsertTextOptions, KeyDelivery, LocalEngine, MovePointerOptions, ObserveOptions,
     ObservedAction, PointerButton, PointerRouteRequest, PressKeyOptions, PressOptions,
     RequestControl, ScrollDirection, ScrollOptions, SelectTextOptions, SetValueOptions,
@@ -272,6 +272,24 @@ struct RustScrollParams {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct RustDragPoint {
+    /// Global display x coordinate from the same observed app state.
+    x: f64,
+    /// Global display y coordinate from the same observed app state.
+    y: f64,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct RustDragParams {
+    /// One-use UUID returned by mcu_rust_observe or a successful Rust action.
+    observation_id: String,
+    /// Two through twenty screen points; all must remain inside one revalidated observed window.
+    points: Vec<RustDragPoint>,
+    /// Diagnostic per-process route. Defaults to auto.
+    pointer_route: Option<RustPointerRoute>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 enum RustAxAction {
     Increment,
@@ -370,6 +388,7 @@ struct MigrationStatus {
 // The migration catalog and runtime are split into cohesive fragments to stay reviewable.
 include!("tools.inc.rs");
 include!("scroll_router.inc.rs");
+include!("drag_router.inc.rs");
 include!("read_tools.inc.rs");
 include!("operator_tools.inc.rs");
 include!("key_tools.inc.rs");
@@ -378,7 +397,7 @@ include!("runtime.inc.rs");
 
 impl MigrationServer {
     fn tool_router() -> rmcp::handler::server::router::tool::ToolRouter<Self> {
-        Self::main_tool_router() + Self::scroll_tool_router()
+        Self::main_tool_router() + Self::scroll_tool_router() + Self::drag_tool_router()
     }
 }
 

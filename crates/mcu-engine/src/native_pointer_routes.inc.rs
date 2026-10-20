@@ -116,6 +116,9 @@
                 CGEventType::LeftMouseDown
                     | CGEventType::RightMouseDown
                     | CGEventType::OtherMouseDown
+                    | CGEventType::LeftMouseDragged
+                    | CGEventType::RightMouseDragged
+                    | CGEventType::OtherMouseDragged
             ) {
                 1.0
             } else {
@@ -136,6 +139,9 @@
                 CGEventType::LeftMouseDown
                     | CGEventType::RightMouseDown
                     | CGEventType::OtherMouseDown
+                    | CGEventType::LeftMouseDragged
+                    | CGEventType::RightMouseDragged
+                    | CGEventType::OtherMouseDragged
             ) {
                 1.0
             } else {

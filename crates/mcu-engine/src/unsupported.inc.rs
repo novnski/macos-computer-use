@@ -3,7 +3,7 @@ mod native {
     use std::time::Duration;
 
     use super::{
-        ActionResult, ApplicationSnapshot, CaptureOptions, ClickOptions, EngineError,
+        ActionResult, ApplicationSnapshot, CaptureOptions, ClickOptions, DragOptions, EngineError,
         EngineSnapshot, InsertTextOptions, KeyDelivery, MovePointerOptions, Observation,
         ObserveOptions, ObservedAction, Permissions, ScreenCapture, ScrollOptions,
         SelectTextOptions, StoredObservation,
@@ -108,6 +108,15 @@ mod native {
         _options: &ScrollOptions,
         _previous_pointer: Option<HardwarePointerPosition>,
         _expect_pointer: impl Fn(HardwarePointerPosition),
+        _consume: impl FnOnce() -> Result<(), EngineError>,
+        _checkpoint: impl FnMut() -> Result<(), EngineError>,
+    ) -> Result<ActionResult, EngineError> {
+        Err(EngineError::UnsupportedPlatform)
+    }
+
+    pub fn drag(
+        _state: &StoredObservation,
+        _options: &DragOptions,
         _consume: impl FnOnce() -> Result<(), EngineError>,
         _checkpoint: impl FnMut() -> Result<(), EngineError>,
     ) -> Result<ActionResult, EngineError> {

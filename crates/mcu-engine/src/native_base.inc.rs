@@ -54,7 +54,8 @@
 
     use super::{
         AX_READ_TIMEOUT, ActionResult, ActivationPolicy, AppTarget, ApplicationSnapshot,
-        CaptureOptions, ClickOptions, ElementFrame, EngineError, EngineSnapshot, InsertTextOptions,
+        CaptureOptions, ClickOptions, DragOptions, DragResult, ElementFrame, EngineError,
+        EngineSnapshot, InsertTextOptions,
         InterventionStatus, KeyDelivery, KeyRoute, KeyRouteResult, MovePointerOptions,
         OBSERVATION_BUDGET, Observation, ObserveOptions, ObservedAction, ObservedElement,
         Permissions, PlatformCapabilities, PointerAppKind, PointerButton, PointerPoint,

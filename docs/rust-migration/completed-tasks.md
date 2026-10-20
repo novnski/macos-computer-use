@@ -75,4 +75,5 @@ All timestamp-only paths above are under
 | RM-042A1 | complete | RM-041 | Calibrated four-way wheel transport with exact background routing, foreground cursor/app restoration and cancellation without replay. | `rust-scroll-routing`; 27-suite matrix `2026-10-20T05-03-46-176Z`. |
 | RM-042A2 | complete | RM-042A1 | Settled requested-axis wheel effects and one revalidated AX-scrollbar repair for ignored/opposite delivery. | Post-split `rust-scroll-routing` `2026-10-20T05-58-47-773Z`; full matrix plus unrelated retry `05-44-54-757Z`, `05-51-34-272Z`. |
 | RM-042A | complete | RM-042A1, RM-042A2 | Calibrated background/foreground wheel delivery with effect classification, bounded settlement and no-replay scrollbar fallback. | A2 gates above; earlier 27/27 matrix `2026-10-20T05-31-34-835Z`. |
+| RM-042B1 | complete | RM-042A | Observed-window background drag paths with deterministic interpolation and last-delivered-point button-up cleanup. | `rust-drag-routing` `2026-10-20T06-29-17-028Z`; 28-suite matrix `06-22-25-560Z`. |
 | RM-070 | complete | RM-001 | Metadata-only JSONL telemetry and trace/span context. | `22c0c91`; Rust-suite telemetry assertions. |

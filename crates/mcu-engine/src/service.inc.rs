@@ -237,6 +237,7 @@ impl EngineService for LocalEngine {
             EngineRequest::Click(_) => "engine.click",
             EngineRequest::MovePointer(_) => "engine.move_pointer",
             EngineRequest::Scroll(_) => "engine.scroll",
+            EngineRequest::Drag(_) => "engine.drag",
             EngineRequest::AxAction(_) => "engine.ax_action",
             EngineRequest::SetValue(_) => "engine.set_value",
             EngineRequest::SelectText(_) => "engine.select_text",
@@ -282,6 +283,9 @@ impl EngineService for LocalEngine {
             EngineRequest::Scroll(options) => self
                 .observed_scroll(options, &control)
                 .map(EngineResponse::Scroll),
+            EngineRequest::Drag(options) => self
+                .observed_drag(options, &control)
+                .map(EngineResponse::Drag),
             EngineRequest::AxAction(options) => self
                 .observed_action(
                     &options.observation_id,
@@ -366,6 +370,7 @@ impl EngineService for LocalEngine {
                 | EngineResponse::Click(result)
                 | EngineResponse::MovePointer(result)
                 | EngineResponse::Scroll(result)
+                | EngineResponse::Drag(result)
                 | EngineResponse::AxAction(result)
                 | EngineResponse::SetValue(result)
                 | EngineResponse::SelectText(result)
