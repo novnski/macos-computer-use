@@ -90,7 +90,7 @@ final class Fixture: NSObject, NSApplicationDelegate {
         lock.unlock()
         writeState()
         if shouldHang { Thread.sleep(forTimeInterval: 4.0) }
-        return .group
+        return .staticText
     }
 
     func tick() {
@@ -142,7 +142,7 @@ final class PressTarget: NSView {
 final class FaultChild: NSView {
     weak var fixture: Fixture?
     override func isAccessibilityElement() -> Bool { true }
-    override func accessibilityRole() -> NSAccessibility.Role? { fixture?.childRole() ?? .group }
+    override func accessibilityRole() -> NSAccessibility.Role? { fixture?.childRole() ?? .staticText }
     override func accessibilityLabel() -> String? { "Trailing required row" }
     override func accessibilityIdentifier() -> String { "rust.successor.trailing" }
 }

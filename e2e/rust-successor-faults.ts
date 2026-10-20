@@ -466,7 +466,7 @@ try {
       assert.equal(terminal?.outcome, index % 3 === 1 ? "refused" : "success");
       assert.equal(
         terminal?.errorCode,
-        index % 3 === 1 ? "stale_observation" : undefined,
+        index % 3 === 1 ? "native_action_refused" : undefined,
       );
       assert.ok(
         typeof terminal?.durationMs === "number" && terminal.durationMs >= 0,
