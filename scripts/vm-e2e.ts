@@ -68,6 +68,10 @@ const allSuites: Record<string, string> = {
   "rust-key": "bun e2e/rust-key.ts",
   "rust-action-settle": "bun e2e/rust-action-settle.ts",
   "rust-successor-faults": "bun e2e/rust-successor-faults.ts",
+  "rust-action-perf-main":
+    "rm -rf artifacts/rust-action-perf-main && bun e2e/rust-action-bench.ts --role main --out artifacts/rust-action-perf-main",
+  "rust-action-perf":
+    "rm -rf artifacts/rust-action-perf-candidate && bun e2e/rust-action-bench.ts --role candidate --out artifacts/rust-action-perf-candidate",
   "rust-engine-ipc": "bun e2e/rust-engine-ipc.ts",
   "rust-engine-deadline": "bun e2e/rust-engine-deadline.ts",
   "rust-engine-read-cancel": "bun e2e/rust-engine-read-cancel.ts",
