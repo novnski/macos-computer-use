@@ -20,6 +20,7 @@ import {
 } from "./focus-guard.js";
 import {
   type ActionResult,
+  assertPointerReplayQuiet,
   eventually,
   type KeyState,
   keyDelivery,
@@ -430,16 +431,14 @@ try {
   );
   assert.equal(pointerReplay.isError, true, resultText(pointerReplay));
   assert.match(resultText(pointerReplay), /stale_observation/);
-  const pointerAfterReplay = await readPointer();
-  assert.equal(pointerAfterReplay.pendingGeneration, 1);
-  assert.equal(pointerAfterReplay.settledGeneration, 1);
+  const pointerQuietWindowMs = 250;
+  const pointerAfterReplay = await assertPointerReplayQuiet(
+    readPointer,
+    host?.pid ?? -1,
+    pointerQuietWindowMs,
+  );
   const pointerAfterReplayDelivery = pointerAfterReplay.events.filter(
     (event) => event.kind === "window_event" && event.sourcePid === host?.pid,
-  );
-  assert.deepEqual(
-    pointerAfterReplayDelivery.map((event) => event.type),
-    ["left_down", "left_up"],
-    "stale pointer token sent no second physical event",
   );
   scenarios.push({
     scenario: "pointer_click_delayed_success",
@@ -450,6 +449,7 @@ try {
       pointerAfterReplay.pendingGeneration,
       pointerAfterReplay.settledGeneration,
     ],
+    replayQuietWindowMs: pointerQuietWindowMs,
   });
 
   assert.equal((await readKey()).active, false);

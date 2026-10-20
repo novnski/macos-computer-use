@@ -1,4 +1,5 @@
 // Shared shapes and condition polling for the RM-039B native-fixture suite.
+import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -96,6 +97,43 @@ export async function eventually<T>(
 }
 export const keyDelivery = (events: KeyEvent[]) =>
   events.filter((event) => event.keyCode === 53).map((event) => event.kind);
+
+export async function assertPointerReplayQuiet(
+  read: () => Promise<PointerState>,
+  sourcePid: number,
+  quietMs = 250,
+): Promise<PointerState> {
+  assert.ok(sourcePid > 0);
+  let state = await read();
+  const deadline = performance.now() + quietMs;
+  for (;;) {
+    assert.equal(
+      state.pendingGeneration,
+      1,
+      "stale replay scheduled no successor",
+    );
+    assert.equal(
+      state.settledGeneration,
+      1,
+      "stale replay changed no successor",
+    );
+    const ownDelivery = state.events
+      .filter(
+        (event) =>
+          event.kind === "window_event" && event.sourcePid === sourcePid,
+      )
+      .map((event) => event.type);
+    assert.deepEqual(
+      ownDelivery,
+      ["left_down", "left_up"],
+      "stale replay sent no second physical event",
+    );
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) return state;
+    await Bun.sleep(Math.min(20, remaining));
+    state = await read();
+  }
+}
 
 export async function prepareSettlementBinaries(paths: {
   root: string;
