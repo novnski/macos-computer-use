@@ -67,6 +67,7 @@ const allSuites: Record<string, string> = {
   "rust-intervention": "bun e2e/rust-intervention.ts",
   "rust-key": "bun e2e/rust-key.ts",
   "rust-action-settle": "bun e2e/rust-action-settle.ts",
+  "rust-successor-faults": "bun e2e/rust-successor-faults.ts",
   "rust-engine-ipc": "bun e2e/rust-engine-ipc.ts",
   "rust-engine-deadline": "bun e2e/rust-engine-deadline.ts",
   "rust-engine-read-cancel": "bun e2e/rust-engine-read-cancel.ts",
