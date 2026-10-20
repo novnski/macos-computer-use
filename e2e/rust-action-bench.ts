@@ -19,6 +19,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { readyActionObservation } from "./rust-action-bench-readiness.js";
 import { preparePerfRun } from "./rust-action-bench-setup.js";
 import {
   actionPerfScenarios,
@@ -309,8 +310,13 @@ try {
     };
     try {
       await setMode(scenario);
-      const observation = await observe();
-      const before = await readState();
+      const ready = await readyActionObservation(
+        observe,
+        readState,
+        scenario,
+        iteration,
+      );
+      const before = ready.state;
       beforeState = before;
       row.fixture.generationBefore = before.generation;
       const start = performance.now();
@@ -320,7 +326,7 @@ try {
           {
             name: "mcu_rust_press_key",
             arguments: {
-              observation_id: observation.observationId,
+              observation_id: ready.observationId,
               key: "escape",
             },
           },
