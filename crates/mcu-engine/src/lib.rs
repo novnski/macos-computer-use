@@ -647,6 +647,7 @@ pub enum ActionEffectKind {
 include!("store.inc.rs");
 include!("service_trait.inc.rs");
 include!("service.inc.rs");
+include!("service_metadata.inc.rs");
 include!("service_observation.inc.rs");
 include!("service_keys.inc.rs");
 include!("service_pointer.inc.rs");

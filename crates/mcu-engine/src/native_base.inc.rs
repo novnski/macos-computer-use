@@ -383,7 +383,7 @@
         }
         let windows = observed_windows(app.pid, &elements);
         let (native_blockers, blocker_scan) = if options.include_blockers {
-            protected_blockers(Some(&app))
+            external_blockers(Some(&app))
         } else {
             (Vec::new(), None)
         };

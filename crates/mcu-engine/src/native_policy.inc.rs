@@ -63,6 +63,37 @@
         app.pid == i32::try_from(std::process::id()).unwrap_or(-1)
     }
 
+    fn is_settings_app(app: &RunningApplication) -> bool {
+        let Some(bundle) = app.bundle_id.as_deref() else {
+            return false;
+        };
+        bundle == "com.apple.systempreferences"
+            || std::env::var("MACOS_COMPUTER_USE_EXTRA_SETTINGS_BUNDLE_IDS")
+                .ok()
+                .is_some_and(|value| {
+                    value
+                        .split(',')
+                        .map(str::trim)
+                        .any(|candidate| !candidate.is_empty() && candidate == bundle)
+                })
+    }
+
+    fn is_system_ui_surface(app: &RunningApplication) -> bool {
+        matches!(
+            app.bundle_id.as_deref(),
+            Some(
+                "com.apple.controlcenter"
+                    | "com.apple.systemuiserver"
+                    | "com.apple.notificationcenterui"
+                    | "com.apple.dock"
+                    | "com.apple.WindowManager"
+                    | "com.apple.Spotlight"
+                    | "com.apple.MenuBarAgent"
+                    | "com.apple.TextInputMenuAgent"
+            )
+        )
+    }
+
     fn protected_kind(app: &RunningApplication) -> Option<String> {
         if let Some(bundle) = app.bundle_id.as_deref() {
             if let Some((_, kind)) = PROTECTED_BUNDLES.iter().find(|(id, _)| *id == bundle) {

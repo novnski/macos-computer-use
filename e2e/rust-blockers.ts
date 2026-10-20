@@ -33,8 +33,17 @@ const protectedBinary = resolve(
 const protectedState = resolve(privateDirectory, "protected.json");
 const protectedBundle =
   "dev.novnski.macos-computer-use.fixture.rust-protected-blocker";
+const foreignDirectory = resolve(artifact, "Foreign Modal Fixture.app");
+const foreignBinary = resolve(
+  foreignDirectory,
+  "Contents/MacOS/foreign-modal-fixture",
+);
+const foreignState = resolve(privateDirectory, "foreign.json");
+const foreignBundle =
+  "dev.novnski.macos-computer-use.fixture.rust-foreign-modal";
 await mkdir(resolve(fixtureDirectory, "Contents/MacOS"), { recursive: true });
 await mkdir(resolve(protectedDirectory, "Contents/MacOS"), { recursive: true });
+await mkdir(resolve(foreignDirectory, "Contents/MacOS"), { recursive: true });
 await mkdir(privateDirectory, { recursive: true, mode: 0o700 });
 await chmod(privateDirectory, 0o700);
 execFileSync(
@@ -48,6 +57,20 @@ execFileSync(
     "e2e/RustBlockersFixture.swift",
     "-o",
     fixtureBinary,
+  ],
+  { cwd: root, stdio: "inherit" },
+);
+execFileSync(
+  "xcrun",
+  [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "-framework",
+    "AppKit",
+    "e2e/RustForeignModalFixture.swift",
+    "-o",
+    foreignBinary,
   ],
   { cwd: root, stdio: "inherit" },
 );
@@ -75,6 +98,11 @@ await writeFile(
   `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${protectedBundle}</string><key>CFBundleName</key><string>Protected Blocker Fixture</string><key>CFBundleExecutable</key><string>protected-blocker-fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
 );
 signForTests(protectedDirectory);
+await writeFile(
+  resolve(foreignDirectory, "Contents/Info.plist"),
+  `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${foreignBundle}</string><key>CFBundleName</key><string>Foreign Modal Fixture</string><key>CFBundleExecutable</key><string>foreign-modal-fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
+);
+signForTests(foreignDirectory);
 
 type FixtureState = {
   pid: number;
@@ -118,6 +146,9 @@ type Observation = {
     windowRows: number;
     eligibleRows: number;
     protectedProcesses: number;
+    foreignProcesses: number;
+    foreignModalBlockers: number;
+    timedOutReads: number;
     blockers: number;
   };
 };
@@ -132,12 +163,16 @@ const readState = async (): Promise<FixtureState> =>
   JSON.parse(await readFile(fixtureState, "utf8"));
 const readProtectedState = async (): Promise<FixtureState> =>
   JSON.parse(await readFile(protectedState, "utf8"));
-async function protectedWindowState(): Promise<FixtureState> {
+const readForeignState = async (): Promise<FixtureState> =>
+  JSON.parse(await readFile(foreignState, "utf8"));
+async function onScreenWindowState(
+  read: () => Promise<FixtureState>,
+): Promise<FixtureState> {
   const deadline = Date.now() + 3_000;
-  let state = await readProtectedState();
+  let state = await read();
   while ((state.windowIds?.length ?? 0) === 0 && Date.now() < deadline) {
     await Bun.sleep(25);
-    state = await readProtectedState();
+    state = await read();
   }
   return state;
 }
@@ -153,6 +188,7 @@ const dataOf = (result: { structuredContent?: unknown }) => {
 const userFront = frontmostApp();
 let fixture: BackgroundApp | undefined;
 let protectedFixture: BackgroundApp | undefined;
+let foreignFixture: BackgroundApp | undefined;
 let stderr = "";
 const client = new Client({ name: "rust-blockers-e2e", version: "1" });
 let defaultObservation: Observation | undefined;
@@ -171,6 +207,14 @@ try {
       existsSync(protectedState)
         ? (JSON.parse(await readFile(protectedState, "utf8")) as FixtureState)
             .pid
+        : undefined,
+  );
+  foreignFixture = await launchInBackground(
+    foreignDirectory,
+    [foreignState],
+    async () =>
+      existsSync(foreignState)
+        ? (JSON.parse(await readFile(foreignState, "utf8")) as FixtureState).pid
         : undefined,
   );
   const transport = new StdioClientTransport({
@@ -198,10 +242,15 @@ try {
   const observeSchema = JSON.stringify(observeTool?.inputSchema ?? {});
   assert.ok(observeSchema.includes("includeBlockers"));
   assert.ok(!observeSchema.includes("include_blockers"));
-  const protectedFixtureState = await protectedWindowState();
+  const protectedFixtureState = await onScreenWindowState(readProtectedState);
   assert.ok(
     (protectedFixtureState.windowIds?.length ?? 0) > 0,
     JSON.stringify(protectedFixtureState),
+  );
+  const foreignFixtureState = await onScreenWindowState(readForeignState);
+  assert.ok(
+    (foreignFixtureState.windowIds?.length ?? 0) > 0,
+    JSON.stringify(foreignFixtureState),
   );
   const protectedRead = await client.callTool(
     {
@@ -301,9 +350,36 @@ try {
   assert.equal(protectedBlocker.readable, false);
   assert.deepEqual(protectedBlocker.buttons, []);
   assert.deepEqual(protectedBlocker.buttonElementIds ?? [], []);
+  const foreignBlocker = blockerObservation.blockers?.find(
+    (candidate) => candidate.ownerBundleId === foreignBundle,
+  );
+  assert.ok(foreignBlocker, JSON.stringify(blockerObservation.blockers));
+  assert.equal(foreignBlocker.kind, "other_process_modal");
+  assert.equal(foreignBlocker.scope, "visual");
+  assert.equal(foreignBlocker.ownerPid, foreignFixture.pid);
+  assert.equal(foreignBlocker.protected, false);
+  assert.equal(foreignBlocker.agentMayDismiss, true);
+  assert.equal(foreignBlocker.blocksTarget, false);
+  assert.equal(foreignBlocker.reason, "occludes_target_window");
+  assert.ok(foreignBlocker.message.includes("Foreign modal message"));
+  assert.deepEqual(foreignBlocker.buttons, ["Dismiss"]);
+  assert.ok(!foreignBlocker.message.includes("foreign-modal-secret-2841"));
+  assert.equal(foreignBlocker.readable, true);
+  assert.ok(
+    !blockerObservation.blockers?.some(
+      (candidate) =>
+        candidate.ownerBundleId === "com.apple.notificationcenterui",
+    ),
+  );
+  assert.equal(blockerObservation.blockerScan?.foreignModalBlockers, 1);
+  assert.equal(blockerObservation.blockerScan?.timedOutReads, 0);
   assert.equal((await readState()).active, false);
   assert.equal(
     (JSON.parse(await readFile(protectedState, "utf8")) as FixtureState).active,
+    false,
+  );
+  assert.equal(
+    (JSON.parse(await readFile(foreignState, "utf8")) as FixtureState).active,
     false,
   );
   assertUserFocusKept(userFront, "Rust blocker observation");
@@ -311,8 +387,13 @@ try {
   await client.close().catch(() => {});
   fixture?.kill();
   protectedFixture?.kill();
+  foreignFixture?.kill();
   await Promise.race([
     fixture?.exited ?? Promise.resolve(),
+    new Promise((resolveWait) => setTimeout(resolveWait, 5_000)),
+  ]);
+  await Promise.race([
+    foreignFixture?.exited ?? Promise.resolve(),
     new Promise((resolveWait) => setTimeout(resolveWait, 5_000)),
   ]);
   await Promise.race([
@@ -331,6 +412,9 @@ await writeFile(
       fixtureState: existsSync(fixtureState) ? await readState() : undefined,
       protectedState: existsSync(protectedState)
         ? JSON.parse(await readFile(protectedState, "utf8"))
+        : undefined,
+      foreignState: existsSync(foreignState)
+        ? JSON.parse(await readFile(foreignState, "utf8"))
         : undefined,
     },
     null,

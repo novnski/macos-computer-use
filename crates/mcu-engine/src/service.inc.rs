@@ -226,26 +226,7 @@ impl EngineService for LocalEngine {
         trace: TraceContext,
         control: RequestControl,
     ) -> Result<EngineResponse, EngineError> {
-        let operation = match request {
-            EngineRequest::Snapshot => "engine.snapshot",
-            EngineRequest::Permissions => "engine.permissions",
-            EngineRequest::Applications => "engine.applications",
-            EngineRequest::Observe(_) => "engine.observe",
-            EngineRequest::Capture(_) => "engine.capture",
-            EngineRequest::Press(_) => "engine.press",
-            EngineRequest::PressKey(_) => "engine.press_key",
-            EngineRequest::Click(_) => "engine.click",
-            EngineRequest::MovePointer(_) => "engine.move_pointer",
-            EngineRequest::Scroll(_) => "engine.scroll",
-            EngineRequest::Drag(_) => "engine.drag",
-            EngineRequest::AxAction(_) => "engine.ax_action",
-            EngineRequest::SetValue(_) => "engine.set_value",
-            EngineRequest::SelectText(_) => "engine.select_text",
-            EngineRequest::InsertText(_) => "engine.insert_text",
-            EngineRequest::OperatorStatus { .. } => "engine.operator_status",
-            EngineRequest::TurnEnded { .. } => "engine.turn_ended",
-            EngineRequest::AuthorizeForeground { .. } => "engine.authorize_foreground",
-        };
+        let operation = engine_operation(&request);
         let mut span = self
             .telemetry
             .span(SafeLabel::from_static(operation), trace);
@@ -358,6 +339,9 @@ impl EngineService for LocalEngine {
                     span.count("blockerWindowRows", scan.window_rows as u64);
                     span.count("blockerEligibleRows", scan.eligible_rows as u64);
                     span.count("protectedProcesses", scan.protected_processes as u64);
+                    span.count("foreignProcesses", scan.foreign_processes as u64);
+                    span.count("foreignModalBlockers", scan.foreign_modal_blockers as u64);
+                    span.count("blockerTimedOutReads", u64::from(scan.timed_out_reads));
                     span.count("blockers", scan.blockers as u64);
                 }
                 span.finish(Outcome::Success, None);

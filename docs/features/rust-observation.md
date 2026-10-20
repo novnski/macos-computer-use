@@ -219,3 +219,39 @@ Evidence:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T12-11-46-186Z/summary.json`;
 - exact isolated retries (`rust-press`, `rust-engine-deadline`, `rust-scroll-routing`): pass:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T12-21-19-543Z/summary.json`.
+
+## Ordinary foreign modal context
+
+RM-024C2B2A uses the protected-window snapshot's ordering and geometry to identify foreign windows
+that are in front of and intersect the target. It examines at most four ordinary foreign PIDs under
+one one-second `NativeAxReadBudget`. A row is reported only when a matching AX window explicitly has
+`AXModal=true`, `AXDialog` or `AXSystemDialog`; it is visual context, never target authority:
+`kind:"other_process_modal"`, `scope:"visual"`, `blocksTarget:false` and
+`reason:"occludes_target_window"`.
+
+The foreign summary walks at most 200 nodes to depth 14. It reads static text (40 rows, 300
+characters each, 600-character joined message) and at most eight button titles. Secure controls are
+leaves represented only by `hasSecureField:true`; text fields, text areas, search fields and combo
+boxes are never read. It registers no foreign element IDs and performs no action, AX write, focus,
+raise or capture. Scan diagnostics add inspected foreign PID, emitted modal and timeout-strike counts.
+
+The first otherwise-green fixture exposed an unrelated full-screen Notification Center background
+notice being treated as a foreign modal, including its text. Known macOS system surfaces (Control
+Center, Notification Center, Dock, WindowManager, Spotlight and menu/input agents) are now excluded
+from ordinary foreign AX reads; protected prompt agents and System Settings keep dedicated paths.
+The final fixture requires exactly one intended foreign modal, zero timeout strikes, one bounded
+message/button, no secure value, no Notification Center row and unchanged foreground.
+
+Evidence:
+
+- red B1-only report (foreign modal absent):
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T12-36-10-368Z/summary.json`;
+- final focused foreign-modal/privacy gate: pass:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T13-15-46-770Z/summary.json`;
+- exact 32-suite matrix: 29/32 pass; three unrelated short-deadline/event-coalescing/fixture-clear
+  cases failed under load:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T12-52-13-072Z/summary.json`;
+- warm isolated retry: drag and pointer pass, 500 ms engine deadline still missed on the warm VM:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T13-02-23-305Z/summary.json`;
+- cold isolated engine-deadline retry: pass:
+  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T13-07-41-356Z/summary.json`.

@@ -9,9 +9,9 @@ struct ScreenWindow {
     order: usize,
 }
 
-/// Protected system-process windows from one front-to-back CoreGraphics snapshot. This path never
-/// reads Accessibility from the protected pid, captures pixels, raises, focuses or mutates a window.
-fn protected_blockers(
+/// External blockers from one front-to-back CoreGraphics snapshot. Protected processes are never
+/// AX-read. At most four overlapping ordinary pids share one short, passive AX read budget.
+fn external_blockers(
     target: Option<&RunningApplication>,
 ) -> (Vec<Blocker>, Option<BlockerScanStatus>) {
     let windows = blocker_screen_windows();
@@ -33,7 +33,7 @@ fn protected_blockers(
         })
         .collect::<Vec<_>>();
     let mut protected_pids = HashSet::new();
-    let blockers = eligible
+    let mut blockers = eligible
         .iter()
         .filter_map(|window| {
             let mut owner =
@@ -77,13 +77,224 @@ fn protected_blockers(
             })
         })
         .collect::<Vec<_>>();
+    let mut foreign_pids = HashSet::new();
+    let mut foreign_modal_blockers = 0;
+    let mut budget = NativeAxReadBudget::new(Instant::now() + Duration::from_secs(1));
+    if target.is_some() {
+        for window in &eligible {
+            if budget.exhausted() || foreign_modal_blockers >= 6 {
+                break;
+            }
+            if target.is_some_and(|app| app.pid == window.pid)
+                || !target_windows.iter().any(|candidate| {
+                    candidate.order > window.order
+                        && intersects(candidate.bounds, window.bounds)
+                })
+            {
+                continue;
+            }
+            let Some(owner) = NSRunningApplication::runningApplicationWithProcessIdentifier(
+                window.pid,
+            )
+            .as_deref()
+            .and_then(application) else {
+                continue;
+            };
+            if protected_kind(&owner).is_some()
+                || is_settings_app(&owner)
+                || is_system_ui_surface(&owner)
+                || is_worker(&owner)
+            {
+                continue;
+            }
+            if !foreign_pids.contains(&owner.pid) && foreign_pids.len() >= 4 {
+                continue;
+            }
+            foreign_pids.insert(owner.pid);
+            if let Some(blocker) = foreign_modal_blocker(window, &owner, &mut budget) {
+                blockers.push(blocker);
+                foreign_modal_blockers += 1;
+            }
+        }
+    }
     let scan = BlockerScanStatus {
         window_rows: windows.len(),
         eligible_rows: eligible.len(),
         protected_processes: protected_pids.len(),
+        foreign_processes: foreign_pids.len(),
+        foreign_modal_blockers,
+        timed_out_reads: budget.timed_out(),
         blockers: blockers.len(),
     };
     (blockers, Some(scan))
+}
+
+fn foreign_modal_blocker(
+    window: &ScreenWindow,
+    owner: &RunningApplication,
+    budget: &mut NativeAxReadBudget,
+) -> Option<Blocker> {
+    let root = AXUIElement::application(owner.pid);
+    let candidates = budget
+        .read(&root, || root.windows())?
+        .iter()
+        .map(|element| element.clone())
+        .collect::<Vec<_>>();
+    for element in candidates {
+        if budget.exhausted() {
+            return None;
+        }
+        let role = budget
+            .read(&element, || element.role())
+            .map(|value| value.to_string())?;
+        let subrole = budget
+            .read(&element, || element.subrole())
+            .map(|value| value.to_string());
+        let title = budget
+            .read(&element, || element.title())
+            .map(|value| value.to_string())
+            .unwrap_or_default();
+        let frame = frame_budgeted(&element, budget)?;
+        if (frame.width - window.bounds.width).abs() >= 2.0
+            || (frame.height - window.bounds.height).abs() >= 2.0
+            || (!title.is_empty() && !window.title.is_empty() && title != window.title)
+        {
+            continue;
+        }
+        let attribute = AXAttribute::<CFType>::new(&CFString::new("AXModal"));
+        let modal = budget
+            .read(&element, || element.attribute(&attribute))
+            .and_then(|value| value.downcast::<CFBoolean>())
+            .is_some_and(bool::from);
+        if !modal
+            && !subrole
+                .as_deref()
+                .is_some_and(|value| matches!(value, "AXDialog" | "AXSystemDialog"))
+        {
+            continue;
+        }
+        let summary = foreign_summary(&element, budget);
+        return Some(Blocker {
+            kind: "other_process_modal".to_string(),
+            scope: "visual".to_string(),
+            owner_bundle_id: owner.bundle_id.clone().unwrap_or_default(),
+            owner_pid: owner.pid,
+            owner_name: owner.name.clone(),
+            window_id: Some(window.id),
+            parent_window_id: None,
+            title: title.chars().take(200).collect(),
+            message: summary.message(&title),
+            buttons: summary.buttons,
+            button_element_ids: Vec::new(),
+            blocks_target: false,
+            agent_may_dismiss: true,
+            protected: false,
+            reason: "occludes_target_window".to_string(),
+            style: None,
+            bounds: Some(window.bounds),
+            has_secure_field: summary.secure,
+            role: Some(role),
+            subrole,
+            layer: Some(window.layer),
+            readable: true,
+            text_truncated: summary.truncated,
+        });
+    }
+    None
+}
+
+#[derive(Default)]
+struct ForeignSummary {
+    texts: Vec<String>,
+    buttons: Vec<String>,
+    secure: bool,
+    truncated: bool,
+    nodes: usize,
+}
+
+impl ForeignSummary {
+    fn message(&self, title: &str) -> String {
+        self.texts
+            .iter()
+            .filter(|text| text.as_str() != title)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+            .chars()
+            .take(600)
+            .collect()
+    }
+}
+
+fn foreign_summary(element: &AXUIElement, budget: &mut NativeAxReadBudget) -> ForeignSummary {
+    let mut summary = ForeignSummary::default();
+    scan_foreign(element, 0, budget, &mut summary);
+    summary
+}
+
+fn scan_foreign(
+    element: &AXUIElement,
+    depth: usize,
+    budget: &mut NativeAxReadBudget,
+    summary: &mut ForeignSummary,
+) {
+    if budget.exhausted() || depth > 14 || summary.nodes >= 200 {
+        summary.truncated = true;
+        return;
+    }
+    summary.nodes += 1;
+    let role = budget
+        .read(element, || element.role())
+        .map(|value| value.to_string())
+        .unwrap_or_default();
+    let secure = budget
+        .read(element, || element.subrole())
+        .map(|value| value.to_string())
+        .as_deref()
+        == Some(kAXSecureTextFieldSubrole);
+    if secure {
+        summary.secure = true;
+        return;
+    }
+    if matches!(role.as_str(), "AXButton" | "AXPopUpButton" | "AXMenuButton") {
+        if summary.buttons.len() < 8
+            && let Some(title) = budget
+                .read(element, || element.title())
+                .map(|value| value.to_string())
+                .filter(|value| !value.is_empty())
+        {
+            summary.buttons.push(title.chars().take(80).collect());
+        }
+        return;
+    }
+    if matches!(
+        role.as_str(),
+        "AXTextField" | "AXTextArea" | "AXSearchField" | "AXComboBox"
+    ) {
+        return;
+    }
+    if role == "AXStaticText" {
+        if summary.texts.len() < 40
+            && let Some(text) = budget
+                .read(element, || element.value())
+                .and_then(scalar_value)
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+        {
+            summary.texts.push(text.chars().take(300).collect());
+        }
+        return;
+    }
+    let Some(children) = budget.read(element, || element.children()) else {
+        return;
+    };
+    for child in children.iter() {
+        scan_foreign(&child, depth + 1, budget, summary);
+        if budget.exhausted() {
+            summary.truncated = true;
+            break;
+        }
+    }
 }
 
 fn blocker_relation(

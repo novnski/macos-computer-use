@@ -42,5 +42,8 @@ pub struct BlockerScanStatus {
     pub window_rows: usize,
     pub eligible_rows: usize,
     pub protected_processes: usize,
+    pub foreign_processes: usize,
+    pub foreign_modal_blockers: usize,
+    pub timed_out_reads: u8,
     pub blockers: usize,
 }
