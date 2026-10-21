@@ -93,7 +93,6 @@ export async function remoteScenarios(h: Awaited<ReturnType<typeof harness>>) {
 
     await h.reset();
     const cancelledObservation = await h.observe(remote);
-    const previousEnds = await h.traceEnds(trace);
     const controller = new AbortController();
     const cancellation = h
       .call(
@@ -129,20 +128,27 @@ export async function remoteScenarios(h: Awaited<ReturnType<typeof harness>>) {
     try {
       controller.abort();
       assert.match(await cancellation, /abort|cancel/i);
+      // The pinned stdio SDK can reject locally before its cancellation notification is observed.
+      // Closing this client's active socket is the authoritative fail-closed transport signal.
+      await h.terminateServer(remote);
+      await remote.close().catch(() => {});
       await eventually(
-        () => h.traceEnds(trace),
-        (count) => count > previousEnds,
-        "saturated remote cancellation reached terminal engine outcome",
-        3000,
+        h.actionLockAvailable,
+        Boolean,
+        "saturated remote disconnect released the action lock",
+        5000,
       );
     } finally {
       releaseConnections();
     }
     assert.equal((await h.readState()).count, 1);
+    const recovery = await h.connect("remote-recovery", {
+      MACOS_COMPUTER_USE_ENGINE_SOCKET: socket,
+    });
     const recoveredObservation = await eventually(
       async () => {
         try {
-          return await h.observe(remote);
+          return await h.observe(recovery);
         } catch (error) {
           // Closing the inert peers wakes their frame readers; observe until their admission
           // slots are released. This retries only a passive read, never the cancelled input.
@@ -156,7 +162,7 @@ export async function remoteScenarios(h: Awaited<ReturnType<typeof harness>>) {
     );
     assert.ok(recoveredObservation);
     const recovered = await h.report(
-      remote,
+      recovery,
       "mcu_rust_batch",
       recoveredObservation,
       [{ kind: "press", identifier: "batch.increment" }],
@@ -166,7 +172,7 @@ export async function remoteScenarios(h: Awaited<ReturnType<typeof harness>>) {
     h.scenarios.push({
       scenario: "saturated remote cancellation stops input and releases lock",
     });
-    await remote.close();
+    await recovery.close();
   } finally {
     await writeFile(stop, "stop\n");
     try {

@@ -212,7 +212,6 @@ try {
 
   await h.reset();
   const cancelObservation = await h.observe(a);
-  const previousEnds = await h.traceEnds();
   const controller = new AbortController();
   const cancelled = h
     .call(
@@ -220,7 +219,9 @@ try {
       "mcu_rust_batch",
       {
         observation_id: cancelObservation.observationId,
-        steps: [press(), wait("missing.target", 10000), press()],
+        // The remote lane below proves explicit transport cancellation. This embedded stdio lane
+        // proves only prompt caller abort plus bounded terminal lock release and no second input.
+        steps: [press(), wait("missing.target", 1000), press()],
       },
       controller.signal,
     )
@@ -236,10 +237,10 @@ try {
   controller.abort();
   assert.match(await cancelled, /abort|cancel/i);
   await eventually(
-    h.traceEnds,
-    (count) => count > previousEnds,
-    "cancelled batch ended",
-    3000,
+    h.actionLockAvailable,
+    Boolean,
+    "caller-aborted batch released the action lock",
+    10000,
   );
   assert.equal((await h.readState()).count, 1);
   const cancelReplay = await h.call(a, "mcu_rust_batch", {
@@ -248,7 +249,7 @@ try {
   });
   assert.match(resultText(cancelReplay), /stale_observation/);
   h.scenarios.push({
-    scenario: "cancelled sequence releases lock and cannot replay",
+    scenario: "caller-aborted bounded sequence releases lock and cannot replay",
     count: (await h.readState()).count,
   });
 

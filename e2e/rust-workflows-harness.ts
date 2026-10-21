@@ -80,6 +80,7 @@ export async function harness() {
     existsSync(statePath) ? (await readState()).pid : undefined,
   );
   const clients: Client[] = [];
+  const transports = new Map<Client, StdioClientTransport>();
   const tracePaths: string[] = [];
   const scenarios: Record<string, unknown>[] = [];
   let stderr = "";
@@ -110,8 +111,34 @@ export async function harness() {
     transport.stderr?.on("data", (chunk) => {
       stderr += String(chunk);
     });
+    transports.set(client, transport);
     await client.connect(transport);
     return client;
+  }
+  async function terminateServer(client: Client) {
+    const pid = transports.get(client)?.pid;
+    assert.ok(pid, "workflow MCP server pid is available");
+    const command = execFileSync("ps", ["-p", String(pid), "-o", "command="], {
+      encoding: "utf8",
+    });
+    assert.match(
+      command,
+      /dist\/mcu-server/,
+      "refusing to terminate unrelated process",
+    );
+    process.kill(pid, "SIGTERM");
+    await eventually(
+      async () => {
+        try {
+          process.kill(pid, 0);
+          return false;
+        } catch {
+          return true;
+        }
+      },
+      Boolean,
+      "workflow MCP server stopped",
+    );
   }
   async function call(
     client: Client,
@@ -186,6 +213,28 @@ export async function harness() {
         );
       }).length;
   }
+  async function actionLockAvailable() {
+    try {
+      return (
+        execFileSync(
+          "/usr/bin/python3",
+          [
+            "-c",
+            [
+              "import fcntl, os",
+              "p=f'/private/tmp/macos-computer-use-rust-action-{os.getuid()}.lock'",
+              "f=open(p,'a+b')",
+              "fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)",
+              "print('available')",
+            ].join(";"),
+          ],
+          { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+        ).trim() === "available"
+      );
+    } catch {
+      return false;
+    }
+  }
   async function close(error?: unknown) {
     let outcome = error;
     try {
@@ -215,7 +264,9 @@ export async function harness() {
     readState,
     reset,
     command,
+    terminateServer,
     traceEnds,
+    actionLockAvailable,
     scenarios,
     close,
     fixture,
