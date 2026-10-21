@@ -34,7 +34,9 @@ does not replace live identity, focus, window, secure-field or text readback che
 For detected Chromium with explicit background keys while the target is not frontmost, D2
 prepares a PID-local synthetic key-focus on/off pair before consuming the observation. It posts
 focus-on only after post-consume target validation, keeps focus-off under RAII ownership across
-every key and readback, and settles for 40 ms with an operator/intervention checkpoint.
+every key and readback, and settles for 40 ms with an operator/intervention checkpoint. A second
+bounded passive check then proves the same focused target, window, value and selection before the
+first text or selection write; failure releases focus-off and leaves the consumed outcome unknown.
 The result records `keyRoute.syntheticFocus` and any frontmost drift; this envelope never
 activates the OS app, changes the foreground lease, uses the clipboard, or authorizes replay after
 an uncertain result. AppKit and foreground-lease key delivery do not use it.

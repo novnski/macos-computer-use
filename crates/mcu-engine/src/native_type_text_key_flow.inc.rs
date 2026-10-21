@@ -54,6 +54,26 @@
         } else {
             None
         };
+        let target = if synthetic_focus.is_some() {
+            // Focus-on is itself a dispatched event. It may change Chrome's control, window,
+            // value or selection, so no text/selection write may use the earlier AX target.
+            // A failed bounded read leaves focus-off owned by the RAII guard and returns an
+            // unknown consumed outcome without posting a text key.
+            type_post_consume_target(
+                state,
+                TypePostconsumeExpectation {
+                    element_id: &focused_id,
+                    before: before.as_deref(),
+                    range: old_range,
+                    focus_policy,
+                    window: Some(&window),
+                    foreground: false,
+                },
+                &mut checkpoint,
+            )?
+        } else {
+            target
+        };
         let result_context = TypeKeyResultContext {
             state, options, focused_id: &focused_id, route, previous_units, started, front_before,
             synthetic_focus: synthetic_focus.is_some(),
