@@ -12,14 +12,20 @@ export type MenuProbeState = {
   menuProbeStarted: boolean;
   menuProbeCompleted: boolean;
   menuProbeReplacedAncestor: boolean;
+  menuChildCountReads: number;
+  menuFullChildrenReads: number;
+  menuChildRangeReads: { index: number; maxCount: number }[];
+  menuShortcutReads: number;
 };
 
 export async function stageMenuFixture(root: string, directory: string) {
   const source = resolve(directory, "AXActionsMenuFixture.swift");
   const parts = await Promise.all(
-    ["AXActionsFixture.swift", "AXActionsMenuProbes.swift"].map((name) =>
-      readFile(resolve(root, "e2e", name), "utf8"),
-    ),
+    [
+      "AXActionsFixture.swift",
+      "AXActionsMenuProbes.swift",
+      "AXActionsMenuResources.swift",
+    ].map((name) => readFile(resolve(root, "e2e", name), "utf8")),
   );
   await writeFile(source, `${parts.join("\n")}\n`);
   return source;
@@ -73,6 +79,76 @@ export async function runMenuProbes(context: ProbeContext) {
       `menu probe armed: ${mode}`,
     );
   };
+
+  await probe("wide-children");
+  const bounded = await call({
+    action: "list",
+    menu: "Resource Probes",
+    limit: 2,
+  });
+  assert.equal(bounded.isError, false, resultText(bounded));
+  const boundedListing = JSON.parse(resultText(bounded));
+  assert.equal(boundedListing.items.length, 2);
+  assert.equal(boundedListing.truncated, true);
+  const bounds = await readState();
+  assert.ok(
+    bounds.menuChildCountReads > 0,
+    "real AX child count callback was used",
+  );
+  assert.ok(
+    bounds.menuChildRangeReads.length > 0,
+    "real AX child range callback was used",
+  );
+  assert.ok(
+    bounds.menuChildRangeReads.every(
+      (range) => range.index === 0 && range.maxCount <= 3001,
+    ),
+  );
+  assert.equal(
+    bounds.menuFullChildrenReads,
+    0,
+    "never request the entire child array",
+  );
+  records.push({ resourceBounds: bounds, boundedListing });
+
+  await probe("changing-children");
+  await refuse(
+    { action: "list", menu: "Resource Probes", limit: 2 },
+    /menu_search_incomplete/,
+  );
+  records.push({ changedChildCount: await readState() });
+
+  for (const mode of [
+    "oversized-shortcut",
+    "multiple-shortcut",
+    "control-shortcut",
+    "unicode-shortcut",
+  ]) {
+    await probe(mode);
+    const result = await call({ action: "list", menu: "Resource Probes" });
+    assert.equal(result.isError, false, resultText(result));
+    const listing = JSON.parse(resultText(result));
+    const state = await readState();
+    assert.ok(
+      state.menuShortcutReads > 0,
+      "real AX shortcut callback was read",
+    );
+    const resource = listing.items.find(
+      (item: { title: string }) => item.title === "Resource Command",
+    );
+    assert.ok(resource);
+    assert.equal(
+      resource.shortcut,
+      mode === "unicode-shortcut" ? "cmd+😀" : null,
+    );
+    assert.ok(
+      Buffer.byteLength(resultText(result)) < 4096,
+      "row limits also bound shortcut payloads",
+    );
+    assert.ok(!resultText(result).includes("shortcut-private-8361"));
+    records.push({ mode, shortcutState: state, listing });
+  }
+  await probe("normal");
 
   // A real native AX callback stalls; preserve timing and native fault evidence together.
   for (const [action, mode] of [

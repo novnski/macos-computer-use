@@ -75,6 +75,16 @@ bound stops enumeration between reads inside the caller's wall. A failed or time
 AX read returns `menu_search_incomplete`. Titles over 300 scalars are omitted with truncation rather than offered
 as a path that could invoke a different item. Required role and child reads fail closed.
 
+Child enumeration asks AX for its count and copies at most 3001 references with
+`AXUIElementCopyAttributeValues`, preserving the overflow sentinel without fetching the full
+`AXChildren` array. The count is checked again after the range read; a changed count, short range
+or non-element entry refuses with `menu_search_incomplete`. This bounds the client's requested
+array payload; an application may still implement its count/range callbacks inefficiently, which
+remains behind the existing caller deadline. Shortcut characters are checked as native CFStrings
+before conversion: an empty value or one Unicode scalar is accepted, including a surrogate pair.
+Oversized/multiple-scalar values and unsupported control characters omit `shortcut` instead of
+expanding the response. Named navigation metadata and bounded title-encoded chords remain supported.
+
 ## Repeatable VM verification
 
 Failure cases for the follow-up (written before implementation): a disabled ancestor must block an
@@ -101,12 +111,27 @@ periods, telemetry content exclusion, and restoration after a command activates 
 real MCP process proves protected-process refusal for both operations. The existing fixture retains
 its default menu.
 
+Resource probes expose a logical 100,000-child native menu and record AX count/range/full-array
+callbacks. The suite requires bounded range requests, no full-array fetch, and count-change refusal.
+Real shortcut callbacks supply oversized, multiple-scalar and control values plus a valid supplementary
+Unicode character; the result must stay below the fixture's byte bound and omit malformed metadata.
+These callbacks and their state exist only in the opt-in menu fixture.
+
 Artifacts are `artifacts/rust-menus-<stamp>/menu-list.json`, `result.json`, and `private/fixture.json`.
 The result records arguments, menu/action responses, refusal strings, elapsed times, fixture AX fault
 and invocation state, a cancellation terminal trace, host exit, socket cleanup and the original VM
 foreground app. VM exchange `summary.json` and the
 suite log remain the run verdict. This branch has not run that VM gate; no host UI or E2E runs
 are part of the static verification.
+
+Compilation and setup live inside the suite's error boundary. Catchable failures, including cleanup
+failures, publish `result.json` by temporary-file rename with `failurePhase`, all cleanup errors and
+known fixture/host state. Compiler stdout/stderr are retained separately when present. Cleanup keeps
+attempting remaining resources after one step fails, bounds waits and reaps its owned host/fixture.
+Three subprocess probes exercise an actual compiler error, an early setup failure and a cleanup
+exception before any UI is launched; their failed result files and logs are retained under the suite
+artifact directory. A hard kill or unwritable artifact directory may leave only partial evidence and
+must never be treated as a pass.
 
 ## RM-044 work still open
 
