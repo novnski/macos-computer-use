@@ -55,7 +55,7 @@
         NSApplicationActivationOptions, NSApplicationActivationPolicy, NSEvent,
         NSEventModifierFlags, NSEventType, NSRunningApplication, NSWorkspace,
     };
-    use objc2_foundation::{NSPoint, NSProcessInfo};
+    use objc2_foundation::{NSPoint, NSProcessInfo, NSString};
 
     use super::{
         AX_READ_TIMEOUT, ActionResult, ActivationPolicy, AppTarget, AppUnresponsiveStatus,

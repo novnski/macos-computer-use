@@ -27,37 +27,62 @@
     fn resolve_target_candidate(
         target: &AppTarget,
     ) -> Result<RunningApplication, EngineError> {
-        let workspace = NSWorkspace::sharedWorkspace();
-        if matches!(target, AppTarget::Frontmost) {
-            return workspace
+        match target {
+            AppTarget::Frontmost => NSWorkspace::sharedWorkspace()
                 .frontmostApplication()
                 .as_deref()
                 .and_then(application)
-                .ok_or(EngineError::ApplicationNotFound);
-        }
-        let mut matches = workspace
-            .runningApplications()
-            .iter()
-            .filter_map(|candidate| {
-                let app = application(&candidate)?;
-                let matched = match target {
-                    AppTarget::Pid { pid } => app.pid == *pid,
-                    AppTarget::Query { query } => {
-                        app.name.eq_ignore_ascii_case(query)
-                            || app
-                                .bundle_id
-                                .as_deref()
-                                .is_some_and(|bundle| bundle.eq_ignore_ascii_case(query))
+                .ok_or(EngineError::ApplicationNotFound),
+            AppTarget::Pid { pid } => {
+                NSRunningApplication::runningApplicationWithProcessIdentifier(*pid)
+                    .as_deref()
+                    .and_then(application)
+                    .filter(|app| app.pid == *pid)
+                    .or_else(|| {
+                        // The direct lookup can briefly be nil while Workspace still has a
+                        // live entry. It is a fallback only; a fresh direct result wins.
+                        NSWorkspace::sharedWorkspace()
+                            .runningApplications()
+                            .iter()
+                            .filter_map(|candidate| application(&candidate))
+                            .find(|app| app.pid == *pid)
+                    })
+                    .ok_or(EngineError::ApplicationNotFound)
+            }
+            AppTarget::Query { query } => {
+                let mut matches = Vec::new();
+                let mut seen_pids = HashSet::new();
+                let mut include = |candidate: &NSRunningApplication| {
+                    let Some(app) = application(candidate) else {
+                        return;
+                    };
+                    let matched = app.name.eq_ignore_ascii_case(query)
+                        || app
+                            .bundle_id
+                            .as_deref()
+                            .is_some_and(|bundle| bundle.eq_ignore_ascii_case(query));
+                    if matched && seen_pids.insert(app.pid) {
+                        matches.push(app);
                     }
-                    AppTarget::Frontmost => false,
                 };
-                matched.then_some(app)
-            })
-            .collect::<Vec<_>>();
-        match matches.len() {
-            0 => Err(EngineError::ApplicationNotFound),
-            1 => Ok(matches.remove(0)),
-            count => Err(EngineError::ApplicationAmbiguous(count)),
+                // NSWorkspace's long-lived list can miss a newly relaunched process. The
+                // exact bundle lookup supplies fresh candidates; the workspace list still
+                // covers app-name queries and case-insensitive matching.
+                let bundle = NSString::from_str(query);
+                for candidate in
+                    NSRunningApplication::runningApplicationsWithBundleIdentifier(&bundle).iter()
+                {
+                    include(&candidate);
+                }
+                for candidate in NSWorkspace::sharedWorkspace().runningApplications().iter() {
+                    include(&candidate);
+                }
+                match matches.len() {
+                    0 => Err(EngineError::ApplicationNotFound),
+                    1 => Ok(matches.remove(0)),
+                    count => Err(EngineError::ApplicationAmbiguous(count)),
+                }
+            }
         }
     }
 
