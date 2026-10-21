@@ -1,0 +1,215 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import {
+  assertUserFocusKept,
+  frontmostApp,
+  launchInBackground,
+} from "./focus-guard.js";
+import {
+  eventually,
+  type Observation,
+  processEnv,
+  resultText,
+  type ToolResponse,
+} from "./rust-action-settle-helpers.js";
+import { rustObservation } from "./rust-observation-result.js";
+import { signForTests } from "./sign.js";
+
+export type State = {
+  pid: number;
+  count: number;
+  name: string;
+  panelOpen: boolean;
+  events: { name: string; at: number }[];
+};
+export type Report = {
+  runId: string;
+  status: string;
+  stoppedAt: number | null;
+  observationId: string | null;
+  requiresObservation: boolean;
+  elapsedMs: number;
+  steps: {
+    index: number;
+    status: string;
+    dispatched: boolean | null;
+    errorCode?: string;
+  }[];
+};
+
+export async function harness() {
+  assert.equal(process.env.MACOS_COMPUTER_USE_E2E_VM, "1", "VM-only suite");
+  const root = resolve(import.meta.dir, "..");
+  const artifact = resolve(root, `artifacts/rust-workflows-${Date.now()}`);
+  const privateDir = resolve(artifact, "private");
+  const fixtureDir = resolve(artifact, "Rust Workflows Fixture.app");
+  const binary = resolve(fixtureDir, "Contents/MacOS/workflows-fixture");
+  const statePath = resolve(privateDir, "fixture.json");
+  const bundleId = "dev.novnski.macos-computer-use.fixture.rust-workflows";
+  await mkdir(resolve(fixtureDir, "Contents/MacOS"), { recursive: true });
+  await mkdir(privateDir, { recursive: true, mode: 0o700 });
+  await chmod(privateDir, 0o700);
+  execFileSync(
+    "xcrun",
+    [
+      "swiftc",
+      "-swift-version",
+      "5",
+      "-framework",
+      "AppKit",
+      "e2e/BatchFixture.swift",
+      "-o",
+      binary,
+    ],
+    { cwd: root, stdio: "inherit" },
+  );
+  await writeFile(
+    resolve(fixtureDir, "Contents/Info.plist"),
+    `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${bundleId}</string><key>CFBundleName</key><string>Rust Workflows Fixture</string><key>CFBundleExecutable</key><string>workflows-fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
+  );
+  signForTests(fixtureDir);
+  const userFront = frontmostApp();
+  const readState = async (): Promise<State> =>
+    JSON.parse(await readFile(statePath, "utf8"));
+  const fixture = await launchInBackground(fixtureDir, [statePath], async () =>
+    existsSync(statePath) ? (await readState()).pid : undefined,
+  );
+  const clients: Client[] = [];
+  const tracePaths: string[] = [];
+  const scenarios: Record<string, unknown>[] = [];
+  let stderr = "";
+  async function connect(label: string) {
+    const trace = resolve(privateDir, `${label}.jsonl`);
+    tracePaths.push(trace);
+    const tmp = resolve(privateDir, `${label}-tmp`);
+    await mkdir(tmp);
+    const client = new Client({
+      name: `rust-workflows-${label}`,
+      version: "1",
+    });
+    clients.push(client);
+    const transport = new StdioClientTransport({
+      command: resolve(root, "dist/mcu-server"),
+      env: {
+        ...processEnv(),
+        TMPDIR: tmp,
+        MACOS_COMPUTER_USE_MIGRATION_PROBE: "1",
+        MACOS_COMPUTER_USE_TRACE_FILE: trace,
+        MACOS_COMPUTER_USE_LOG_STDERR: "0",
+        MACOS_COMPUTER_USE_RUN_ID: "rust-workflows-e2e",
+        MACOS_COMPUTER_USE_SUITE: "rust-workflows",
+      },
+      stderr: "pipe",
+    });
+    transport.stderr?.on("data", (chunk) => {
+      stderr += String(chunk);
+    });
+    await client.connect(transport);
+    return client;
+  }
+  async function call(
+    client: Client,
+    name: string,
+    args: Record<string, unknown>,
+    signal?: AbortSignal,
+  ) {
+    return (await client.callTool(
+      { name, arguments: args },
+      { timeout: 70_000, signal },
+    )) as ToolResponse & { structuredContent?: unknown };
+  }
+  async function observe(client: Client): Promise<Observation> {
+    return rustObservation<Observation>(
+      await call(client, "mcu_rust_observe", {
+        app: String(fixture.pid),
+        limit: 300,
+        max_depth: 24,
+      }),
+    );
+  }
+  const json = <T>(response: ToolResponse): T => {
+    assert.equal(response.isError, false, resultText(response));
+    return JSON.parse(resultText(response)) as T;
+  };
+  async function report(
+    client: Client,
+    name: string,
+    observation: Observation,
+    steps: Record<string, unknown>[],
+    extra: Record<string, unknown> = {},
+  ) {
+    const result = json<Report>(
+      await call(client, name, {
+        observation_id: observation.observationId,
+        steps,
+        name: "fixture-reviewed-workflow",
+        ...extra,
+      }),
+    );
+    scenarios.push({ scenario: name, ...result });
+    return result;
+  }
+  async function reset() {
+    const previous = (await readState()).events.length;
+    await writeFile(`${statePath}.cmd.${Date.now()}`, "reset\n");
+    await eventually(
+      readState,
+      (state) =>
+        state.events.length > previous && state.events.at(-1)?.name === "reset",
+      "fixture reset",
+    );
+  }
+  async function traceEnds() {
+    const path = tracePaths[0];
+    assert.ok(path);
+    return (await readFile(path, "utf8").catch(() => ""))
+      .split("\n")
+      .filter((line) => {
+        if (!line) return false;
+        const event = JSON.parse(line) as {
+          event: string;
+          fields?: { operation?: string };
+        };
+        return (
+          event.event === "span_end" &&
+          event.fields?.operation === "engine.batch"
+        );
+      }).length;
+  }
+  async function close(error?: unknown) {
+    let outcome = error;
+    try {
+      assertUserFocusKept(userFront, "Rust workflow suite");
+    } catch (focusError) {
+      outcome ??= focusError;
+    }
+    for (const client of clients) await client.close().catch(() => {});
+    const state = await readState();
+    fixture.kill();
+    await writeFile(
+      resolve(artifact, "report.json"),
+      `${JSON.stringify({ version: 1, suite: "rust-workflows", passed: outcome === undefined, error: outcome ? String(outcome) : undefined, revision: execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim(), scenarios, fixture: state, traces: tracePaths }, null, 2)}\n`,
+    );
+    await writeFile(resolve(privateDir, "stderr.log"), stderr);
+    if (outcome !== error) throw outcome;
+  }
+  return {
+    artifact,
+    connect,
+    call,
+    observe,
+    report,
+    json,
+    readState,
+    reset,
+    traceEnds,
+    scenarios,
+    close,
+    fixture,
+  };
+}

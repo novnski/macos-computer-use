@@ -1,0 +1,151 @@
+const MAX_WAIT_MS: u64 = 30_000;
+
+fn validate_wait(condition: &WaitCondition, timeout_ms: u64) -> Result<(), EngineError> {
+    let identifier = match condition {
+        WaitCondition::ElementExists { identifier }
+        | WaitCondition::ElementAbsent { identifier }
+        | WaitCondition::ElementValue { identifier, .. } => identifier,
+    };
+    if identifier.is_empty() || identifier.len() > 256 || !(1..=MAX_WAIT_MS).contains(&timeout_ms) {
+        return Err(EngineError::InvalidStep(
+            "wait requires an identifier (1-256 bytes) and timeout_ms (1-30000)".to_string(),
+        ));
+    }
+    if matches!(condition, WaitCondition::ElementValue { equals, .. } if equals.len() > 4096) {
+        return Err(EngineError::InvalidStep(
+            "wait value exceeds 4096 bytes".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn wait_matches(condition: &WaitCondition, elements: &[ObservedElement]) -> bool {
+    let identifier = match condition {
+        WaitCondition::ElementExists { identifier }
+        | WaitCondition::ElementAbsent { identifier }
+        | WaitCondition::ElementValue { identifier, .. } => identifier,
+    };
+    let mut matching = elements
+        .iter()
+        .filter(|row| row.identifier.as_ref() == Some(identifier));
+    let first = matching.next();
+    let unique = matching.next().is_none();
+    match condition {
+        WaitCondition::ElementExists { .. } => unique && first.is_some(),
+        WaitCondition::ElementAbsent { .. } => first.is_none(),
+        WaitCondition::ElementValue { equals, .. } => {
+            unique && first.is_some_and(|row| !row.secure && row.value.as_ref() == Some(equals))
+        }
+    }
+}
+
+impl LocalEngine {
+    fn wait_for_condition(
+        &self,
+        options: WaitOptions,
+        control: &RequestControl,
+    ) -> Result<WaitResult, EngineError> {
+        validate_wait(&options.condition, options.timeout_ms)?;
+        control.check_before_dispatch()?;
+        self.operator.require_allowed(control.session_id(), None)?;
+        let app = native::resolve_target(&options.target)?;
+        self.require_operator(control, &app)?;
+        let intervention = self
+            .interventions
+            .finish(self.interventions.begin(app.pid), true);
+        self.wait_with_app(
+            &options.condition,
+            options.timeout_ms,
+            &app,
+            &intervention,
+            control,
+        )
+        .map_err(|error| control.check_before_dispatch().err().unwrap_or(error))
+    }
+
+    fn wait_with_app(
+        &self,
+        condition: &WaitCondition,
+        timeout_ms: u64,
+        app: &RunningApplication,
+        intervention: &InterventionStatus,
+        control: &RequestControl,
+    ) -> Result<WaitResult, EngineError> {
+        let started = Instant::now();
+        let own_deadline = started + Duration::from_millis(timeout_ms);
+        let deadline = control
+            .deadline
+            .map_or(own_deadline, |value| value.min(own_deadline));
+        let options =
+            ObserveOptions::bounded(AppTarget::Pid { pid: app.pid }, 2_000, 32).passive_only();
+        let ttl = self.observation_store().ttl;
+        let prior = Arc::new(Vec::new());
+        let wait = SuccessorWait {
+            control,
+            app,
+            intervention,
+            lease: None,
+        };
+        let mut checks = 0;
+        let mut reason = "timeout";
+        loop {
+            self.successor_checkpoint(control, app, intervention, None)?;
+            if Instant::now() >= deadline {
+                break;
+            }
+            // Reuse the capped passive AX worker. A late reply cannot insert authority or input.
+            let read_deadline = deadline.min(Instant::now() + Duration::from_millis(1_300));
+            match self.bounded_successor_read(&options, ttl, read_deadline, &prior, &wait)? {
+                PassiveSuccessorRead::Completed(result) => {
+                    let (mut observation, complete) = (*result)?;
+                    checks += 1;
+                    if complete
+                        && !observation.truncated
+                        && !observation.truncated_by_time
+                        && observation.app_unresponsive.is_none()
+                        && wait_matches(condition, &observation.elements)
+                    {
+                        self.successor_checkpoint(control, app, intervention, None)?;
+                        observation.intervention = intervention.clone();
+                        self.observation_store().insert(
+                            observation.observation_id.clone(),
+                            &observation,
+                            options,
+                        );
+                        if let Err(error) =
+                            self.successor_checkpoint(control, app, intervention, None)
+                        {
+                            self.observation_store().retire(&observation.observation_id);
+                            return Err(error);
+                        }
+                        return Ok(WaitResult {
+                            met: true,
+                            reason: "met".to_string(),
+                            checks,
+                            elapsed_ms: started.elapsed().as_millis() as u64,
+                            observation_id: Some(observation.observation_id),
+                            elements: Some(observation.elements),
+                        });
+                    }
+                }
+                PassiveSuccessorRead::Unavailable => {
+                    reason = "read_unavailable";
+                    break;
+                }
+                PassiveSuccessorRead::Deadline => {}
+            }
+            let quiet = deadline
+                .saturating_duration_since(Instant::now())
+                .min(Duration::from_millis(50));
+            self.successor_quiet_wait(quiet, control, app, intervention, None)?;
+        }
+        Ok(WaitResult {
+            met: false,
+            reason: reason.to_string(),
+            checks,
+            elapsed_ms: started.elapsed().as_millis() as u64,
+            observation_id: None,
+            elements: None,
+        })
+    }
+}

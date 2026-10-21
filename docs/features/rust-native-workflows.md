@@ -1,0 +1,113 @@
+# Rust native batches, waits and inline workflows
+
+The migration-probe catalog exposes `mcu_rust_batch`, `mcu_rust_wait` and
+`mcu_rust_workflow`. This is a bounded native AX execution subset. It does not
+replace the TypeScript [batch](batch.md), [wait](waits.md) or compiled
+[workflow](workflows.md) contracts.
+
+## Supported contract
+
+`mcu_rust_batch` and `mcu_rust_workflow` accept the same object:
+
+```json
+{
+  "observation_id": "a fresh one-use observation UUID",
+  "name": "reviewed native flow",
+  "timeout_ms": 10000,
+  "steps": [
+    {"kind": "press", "identifier": "batch.increment"},
+    {"kind": "set_value", "identifier": "batch.name", "text": "Example"},
+    {"kind": "wait", "condition": {"kind": "element_value", "identifier": "batch.name", "equals": "Example"}, "timeout_ms": 1000}
+  ]
+}
+```
+
+The optional name is a report label (at most 80 UTF-8 bytes), not a path. There
+must be 1–32 steps; the whole run has a 1–60000 ms budget (default 30000),
+including native validation, paired observations, waits and cleanup. Each action
+uses an exact AX identifier (1–256 bytes) that must match one current element.
+Deadlines are cooperative for synchronous native dispatch: if a call outlives
+its budget, delivery is uncertain and the run never retries that call.
+`ax_action` additionally accepts `action: "press" | "increment" | "decrement"`.
+`set_value` is limited to 16384 UTF-8 bytes and retains the single-action secure
+field, settable text and target-revalidation checks.
+
+All syntactic step validation runs before the initial observation is consumed.
+At run start that public authority is retired and replaced by a private one-use
+authority. Each action consumes its current authority immediately before native
+dispatch. The next step can use only the complete successor issued by that
+action; it resolves its identifier against the successor, never an old row ID.
+A successful wait likewise consumes the preceding authority and grants only its
+fresh matching observation. A stopped run retires all its internal authority.
+
+Every Rust native mutation, including single tools, uses one nonblocking OS file
+lock per UID at `/private/tmp/macos-computer-use-rust-action-<uid>.lock`. The lock
+is held across the entire sequence and its waits. Independent embedded engines
+and the app-owned engine coordinate even with different `TMPDIR` environments.
+A concurrent mutation returns `action_busy` without consuming its authority.
+The lock is a regular, owner-only file, opened without following a symlink; it
+is never unlinked on release. This lock coordinates Rust engines; it does not
+claim to coordinate the separate Swift worker or external automation.
+
+## Waits
+
+`mcu_rust_wait` accepts `app`, `condition` and optional `timeout_ms` (default
+5000; range 1–30000). Conditions are `element_exists`, `element_absent` and
+`element_value`, each with an exact `identifier`; value equality also requires
+`equals` (at most 4096 UTF-8 bytes). Existence and value equality require a
+unique match. Secure values never satisfy equality. Absence requires a complete
+tree read; a truncated or unresponsive read cannot prove a condition.
+
+The target is resolved once to a PID. Reads are passive and capped at 1300 ms
+each, sharing the bounded AX worker pool with paired action reads. Polling waits
+50 ms between reads and checks cancellation, the request deadline, operator
+Stop/Pause and the original intervention generation at least every 25 ms while
+awaiting a read. Detached late AX replies cannot insert authority or send input.
+These automatic reads never acknowledge intervening external input.
+
+The result has `met`, `reason` (`met`, `timeout` or `read_unavailable`), `checks`,
+`elapsedMs` and matching `observationId`/`elements`, or null authority on timeout.
+A standalone wait sends no input and does not acquire the action lock.
+
+## Handoff and replay
+
+Sequences return `runId`, optional name, `status`, attempted `steps`, `stoppedAt`,
+`elapsedMs` and final authority only on completion. Each attempted step reports
+its index, status, delivery (`dispatched`), action effect or wait check count,
+and an error code when available. `dispatched: null` means delivery is unknown.
+No later step is attempted after the first stop; later steps are absent from
+the report rather than presented as attempted.
+
+Statuses are `completed`, `diverged`, `uncertain`, `interrupted`, `cancelled`
+and `timed_out`. Missing or ambiguous targets and unmet waits diverge. A native
+call with unknown delivery, a lost/incomplete paired observation, or an action
+that provides no fresh successor stops as uncertain. A successful no-op press
+can therefore stop the run: it does not grant invented successor authority.
+An operator or external-input stop terminates the run; a stop discovered after
+native dispatch remains uncertain. Cancellation is cooperative and queued work
+checks it before dispatch. No action or whole run is retried automatically.
+Observe again before deciding what follows an incomplete run.
+
+The workflow tool executes the reviewed steps supplied inline and returns this
+handoff report. Recording, demonstration capture, persistent workflow storage,
+parameters/templates, semantic self-healing, JavaScript/file execution, browser
+steps, pointer/key routes, foreground leases, captures and arbitrary expectations
+are unsupported. Unknown step kinds or fields are rejected before dispatch.
+
+## Repeatable verification
+
+Run only in the test VM through the shared lock:
+
+```sh
+"$HOME/Library/Application Support/macos-computer-use/e2e-lock.sh" bun scripts/vm-e2e.ts run mcu-macos-27 rust-workflows
+```
+
+The suite refuses to run without `MACOS_COMPUTER_USE_E2E_VM=1`. It drives the
+native BatchFixture through two independent Rust MCP server processes with
+different temp directories. It checks a chained value/press/wait sequence,
+panel workflow, consumed starting authority, first divergence, wait and run
+deadlines, process-shared exclusion, cancellation and delayed unknown delivery.
+It writes `artifacts/rust-workflows-<stamp>/report.json`, the fixture's independent
+delivery state, per-server traces and stderr. A pass line names that artifact.
+Static checks do not certify these runtime cases; the central VM lane supplies
+the runtime verdict.

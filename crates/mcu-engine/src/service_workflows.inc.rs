@@ -1,0 +1,229 @@
+fn validate_sequence(options: &SequenceOptions) -> Result<(), EngineError> {
+    if options.steps.is_empty()
+        || options.steps.len() > 32
+        || !(1..=60_000).contains(&options.timeout_ms)
+        || options.name.as_ref().is_some_and(|name| name.len() > 80)
+    {
+        return Err(EngineError::InvalidStep(
+            "sequence requires 1-32 steps, timeout_ms (1-60000), and name up to 80 bytes"
+                .to_string(),
+        ));
+    }
+    for step in &options.steps {
+        match step {
+            SequenceStep::Wait {
+                condition,
+                timeout_ms,
+            } => validate_wait(condition, *timeout_ms)?,
+            SequenceStep::Press { identifier }
+            | SequenceStep::AxAction { identifier, .. }
+            | SequenceStep::SetValue { identifier, .. }
+                if identifier.is_empty() || identifier.len() > 256 =>
+            {
+                return Err(EngineError::InvalidStep(
+                    "action identifier must be 1-256 bytes".to_string(),
+                ));
+            }
+            SequenceStep::SetValue { text, .. } if text.len() > 16_384 => {
+                return Err(EngineError::InvalidStep(
+                    "set_value text exceeds 16384 bytes".to_string(),
+                ));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn sequence_element(stored: &StoredObservation, identifier: &str) -> Result<String, EngineError> {
+    let mut rows = stored
+        .elements
+        .iter()
+        .filter(|row| row.identifier.as_deref() == Some(identifier));
+    let Some(row) = rows.next() else {
+        return Err(EngineError::ElementNotObserved);
+    };
+    if rows.next().is_some() {
+        return Err(EngineError::InvalidStep(
+            "action identifier is ambiguous".to_string(),
+        ));
+    }
+    Ok(row.id.clone())
+}
+
+impl LocalEngine {
+    fn run_sequence(
+        &self,
+        options: SequenceOptions,
+        control: &RequestControl,
+    ) -> Result<SequenceResult, EngineError> {
+        validate_sequence(&options)?;
+        let started = Instant::now();
+        let mut bounded = control.clone();
+        let own_deadline = started + Duration::from_millis(options.timeout_ms);
+        bounded.deadline = Some(
+            control
+                .deadline
+                .map_or(own_deadline, |value| value.min(own_deadline)),
+        );
+        bounded.check_before_dispatch()?;
+        let stored = self.observation_store().get(&options.observation_id)?;
+        self.require_operator(&bounded, &stored.app)?;
+        self.interventions.validate(&stored.intervention)?;
+        let mut authority = self
+            .observation_store()
+            .begin_sequence(&options.observation_id)?;
+        let mut report = SequenceResult {
+            run_id: Uuid::new_v4().to_string(),
+            name: options.name,
+            status: SequenceStatus::Completed,
+            steps: Vec::new(),
+            stopped_at: None,
+            observation_id: None,
+            elements: None,
+            requires_observation: true,
+            elapsed_ms: 0,
+        };
+        for (index, step) in options.steps.into_iter().enumerate() {
+            let result = self.sequence_step(&authority, step, &bounded);
+            // No internal authority survives a stopped run, including pre-dispatch refusals.
+            self.observation_store().retire(&authority);
+            let mut row = SequenceStepResult {
+                index,
+                status: "completed".to_string(),
+                action: None,
+                dispatched: Some(false),
+                effect: None,
+                error_code: None,
+                message: None,
+                wait_checks: None,
+            };
+            match result {
+                Ok(SequenceStepOutcome::Action(action)) => {
+                    row.action = Some(action.action);
+                    row.dispatched = Some(action.dispatched);
+                    row.effect = action.effect;
+                    match (
+                        action.requires_observation,
+                        action.observation_id,
+                        action.post_read_error,
+                    ) {
+                        (false, Some(id), None) => {
+                            authority = id;
+                            report.elements = action.elements;
+                        }
+                        (_, id, error) => {
+                            row.status = "uncertain".to_string();
+                            row.error_code = error;
+                            report.status = SequenceStatus::Uncertain;
+                            if let Some(id) = id {
+                                self.observation_store().retire(&id);
+                            }
+                        }
+                    }
+                }
+                Ok(SequenceStepOutcome::Wait(wait)) => {
+                    row.wait_checks = Some(wait.checks);
+                    if let Some(id) = wait.observation_id.filter(|_| wait.met) {
+                        authority = id;
+                        report.elements = wait.elements;
+                    } else {
+                        row.status = "diverged".to_string();
+                        row.error_code = Some(wait.reason);
+                        report.status = SequenceStatus::Diverged;
+                    }
+                }
+                Err(error) => {
+                    if error.outcome() == Outcome::Unknown {
+                        row.dispatched = None;
+                    }
+                    report.status = match error {
+                        EngineError::CancelledBeforeDispatch => SequenceStatus::Cancelled,
+                        EngineError::TimeoutBeforeDispatch => SequenceStatus::TimedOut,
+                        _ if error.outcome() == Outcome::Unknown => SequenceStatus::Uncertain,
+                        EngineError::OperatorPaused
+                        | EngineError::AppStoppedByUser
+                        | EngineError::UserInterventionRequiresObservation
+                        | EngineError::UserInteractionActive(_) => SequenceStatus::Interrupted,
+                        _ => SequenceStatus::Diverged,
+                    };
+                    row.status = "stopped".to_string();
+                    row.error_code = Some(error.code().to_string());
+                    // Native error strings can include user values; the bounded report keeps codes.
+                }
+            }
+            let stopped = !matches!(report.status, SequenceStatus::Completed);
+            report.steps.push(row);
+            if stopped {
+                self.observation_store().retire(&authority);
+                report.stopped_at = Some(index);
+                report.elements = None;
+                break;
+            }
+        }
+        if matches!(report.status, SequenceStatus::Completed) {
+            report.observation_id = Some(authority);
+            report.requires_observation = false;
+        }
+        report.elapsed_ms = started.elapsed().as_millis() as u64;
+        Ok(report)
+    }
+
+    fn sequence_step(
+        &self,
+        authority: &str,
+        step: SequenceStep,
+        control: &RequestControl,
+    ) -> Result<SequenceStepOutcome, EngineError> {
+        control.check_before_dispatch()?;
+        let stored = self.observation_store().get(authority)?;
+        self.require_operator(control, &stored.app)?;
+        self.interventions.validate(&stored.intervention)?;
+        match step {
+            SequenceStep::Press { identifier } => self
+                .observed_action(
+                    authority,
+                    &sequence_element(&stored, &identifier)?,
+                    ObservedAction::Press,
+                    control,
+                )
+                .map(|action| SequenceStepOutcome::Action(Box::new(action))),
+            SequenceStep::AxAction { identifier, action } => self
+                .observed_action(
+                    authority,
+                    &sequence_element(&stored, &identifier)?,
+                    action,
+                    control,
+                )
+                .map(|action| SequenceStepOutcome::Action(Box::new(action))),
+            SequenceStep::SetValue { identifier, text } => self
+                .observed_set_value(
+                    authority,
+                    &sequence_element(&stored, &identifier)?,
+                    &text,
+                    control,
+                )
+                .map(|action| SequenceStepOutcome::Action(Box::new(action))),
+            SequenceStep::Wait {
+                condition,
+                timeout_ms,
+            } => {
+                self.consume_observation(&stored, authority, control)?;
+                self.wait_with_app(
+                    &condition,
+                    timeout_ms,
+                    &stored.app,
+                    &stored.intervention,
+                    control,
+                )
+                .map_err(|error| control.check_before_dispatch().err().unwrap_or(error))
+                .map(SequenceStepOutcome::Wait)
+            }
+        }
+    }
+}
+
+enum SequenceStepOutcome {
+    Action(Box<ActionResult>),
+    Wait(WaitResult),
+}

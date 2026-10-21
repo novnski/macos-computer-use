@@ -17,8 +17,30 @@ fn engine_operation(request: &EngineRequest) -> &'static str {
         EngineRequest::SelectText(_) => "engine.select_text",
         EngineRequest::InsertText(_) => "engine.insert_text",
         EngineRequest::TypeText(_) => "engine.type_text",
+        EngineRequest::Wait(_) => "engine.wait",
+        EngineRequest::Batch(_) => "engine.batch",
+        EngineRequest::Workflow(_) => "engine.workflow",
         EngineRequest::OperatorStatus { .. } => "engine.operator_status",
         EngineRequest::TurnEnded { .. } => "engine.turn_ended",
         EngineRequest::AuthorizeForeground { .. } => "engine.authorize_foreground",
     }
+}
+
+fn is_native_mutation(request: &EngineRequest) -> bool {
+    matches!(
+        request,
+        EngineRequest::Press(_)
+            | EngineRequest::PressKey(_)
+            | EngineRequest::Click(_)
+            | EngineRequest::MovePointer(_)
+            | EngineRequest::Scroll(_)
+            | EngineRequest::Drag(_)
+            | EngineRequest::AxAction(_)
+            | EngineRequest::SetValue(_)
+            | EngineRequest::SelectText(_)
+            | EngineRequest::InsertText(_)
+            | EngineRequest::TypeText(_)
+            | EngineRequest::Batch(_)
+            | EngineRequest::Workflow(_)
+    )
 }

@@ -73,6 +73,17 @@ impl ObservationStore {
         }
     }
 
+    /// A batch consumes its public authority once and keeps a private, one-use authority for
+    /// the first step. Later steps use the successor returned by the preceding native action.
+    fn begin_sequence(&mut self, id: &str) -> Result<String, EngineError> {
+        let stored = self.get(id)?;
+        self.retire(id);
+        let private_id = Uuid::new_v4().to_string();
+        self.active_order.push_back(private_id.clone());
+        self.active.insert(private_id.clone(), stored);
+        Ok(private_id)
+    }
+
     fn prune(&mut self) {
         let now = Instant::now();
         let expired = self

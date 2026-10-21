@@ -1,6 +1,9 @@
 impl EngineError {
     pub fn code(&self) -> &str {
         match self {
+            Self::ActionBusy => "action_busy",
+            Self::ActionLockUnavailable(_) => "action_lock_unavailable",
+            Self::InvalidStep(_) => "invalid_step",
             Self::UnsupportedPlatform => "unsupported_platform",
             Self::ApplicationDiscovery(_) => "application_discovery_failed",
             Self::ApplicationNotFound => "application_not_found",
@@ -87,6 +90,7 @@ impl EngineError {
 
     pub fn outcome(&self) -> Outcome {
         match self {
+            Self::ActionBusy | Self::ActionLockUnavailable(_) | Self::InvalidStep(_) => Outcome::Refused,
             Self::ProtectedTarget(_)
             | Self::CaptureExcluded(_)
             | Self::ScreenRecordingConsentRequired

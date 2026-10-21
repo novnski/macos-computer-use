@@ -1,5 +1,9 @@
 # Compiled workflows: record, review, replay
 
+The Rust migration probe currently executes reviewed native steps supplied
+inline; see [Rust native workflows](rust-native-workflows.md). Recording,
+compilation, storage and self-healing below describe the TypeScript contract.
+
 Recommendation 13 of the [competitive report](../competitive/README.md): record a successful
 run or a human demonstration, compile it into a readable `cua` workflow file, and replay it
 without a model, with fresh target resolution, waits and expectation checks, handing back to

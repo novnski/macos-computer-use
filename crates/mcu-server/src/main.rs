@@ -475,6 +475,7 @@ include!("operator_tools.inc.rs");
 include!("key_tools.inc.rs");
 include!("type_text_router.inc.rs");
 include!("pointer_tools.inc.rs");
+include!("workflow_router.inc.rs");
 include!("runtime.inc.rs");
 
 impl MigrationServer {
@@ -484,6 +485,7 @@ impl MigrationServer {
             + Self::drag_tool_router()
             + Self::type_text_tool_router()
             + Self::blocker_tool_router()
+            + Self::workflow_tool_router()
     }
 }
 

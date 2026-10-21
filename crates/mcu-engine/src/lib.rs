@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
+mod action_lock;
 mod transport;
 pub use transport::{DEFAULT_ENGINE_FRAME_BYTES, EngineSocketClient, EngineSocketHost};
 mod operator;
@@ -126,63 +127,7 @@ impl RequestControl {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", tag = "method")]
-pub enum EngineRequest {
-    Snapshot,
-    Permissions,
-    Applications,
-    Observe(ObserveOptions),
-    Blockers(BlockerOptions),
-    Capture(CaptureOptions),
-    Press(PressOptions),
-    PressKey(PressKeyOptions),
-    Click(ClickOptions),
-    MovePointer(MovePointerOptions),
-    Scroll(ScrollOptions),
-    Drag(DragOptions),
-    AxAction(AxActionOptions),
-    SetValue(SetValueOptions),
-    SelectText(SelectTextOptions),
-    InsertText(InsertTextOptions),
-    TypeText(TypeTextOptions),
-    OperatorStatus {
-        session_id: String,
-        target_key: Option<String>,
-    },
-    TurnEnded {
-        session_id: String,
-    },
-    AuthorizeForeground {
-        session_id: String,
-        operation: String,
-    },
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", tag = "method", content = "data")]
-pub enum EngineResponse {
-    Snapshot(EngineSnapshot),
-    Permissions(Permissions),
-    Applications(ApplicationSnapshot),
-    Observe(Observation),
-    Blockers(BlockerSnapshot),
-    Capture(ScreenCapture),
-    Press(ActionResult),
-    PressKey(ActionResult),
-    Click(ActionResult),
-    MovePointer(ActionResult),
-    Scroll(ActionResult),
-    Drag(ActionResult),
-    AxAction(ActionResult),
-    SetValue(ActionResult),
-    SelectText(ActionResult),
-    InsertText(ActionResult),
-    TypeText(ActionResult),
-    OperatorStatus(OperatorStatus),
-    TurnEnded(OperatorStatus),
-    ForegroundAuthorization(ForegroundPolicyStatus),
-}
+include!("service_protocol.inc.rs");
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -610,9 +555,11 @@ pub enum ActionEffectKind {
 // Cohesive implementation fragments stay below the repository's authored-file token ceiling while
 // sharing this crate's typed boundary. They are include fragments, not separate public APIs.
 include!("store.inc.rs");
+include!("workflow_types.inc.rs");
 include!("engine_error.inc.rs");
 include!("store_effect.inc.rs");
 include!("service_trait.inc.rs");
+include!("service_public.inc.rs");
 include!("service_state.inc.rs");
 include!("service.inc.rs");
 include!("service_type_text.inc.rs");
@@ -624,6 +571,8 @@ include!("service_distractions.inc.rs");
 include!("service_blockers.inc.rs");
 include!("service_keys.inc.rs");
 include!("service_pointer.inc.rs");
+include!("service_waits.inc.rs");
+include!("service_workflows.inc.rs");
 
 #[cfg(target_os = "macos")]
 mod intervention {

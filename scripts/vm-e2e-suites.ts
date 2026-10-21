@@ -37,6 +37,7 @@ export const allSuites: Record<string, string> = {
   "rust-lookalikes": "bun e2e/rust-lookalikes.ts",
   "rust-web-lookalikes": "bun e2e/rust-web-lookalikes.ts",
   "rust-press": "bun e2e/rust-press.ts",
+  "rust-workflows": "bun e2e/rust-workflows.ts",
   "rust-values": "bun e2e/rust-values.ts",
   "rust-actions": "bun e2e/rust-actions.ts",
   "rust-set-value": "bun e2e/rust-set-value.ts",

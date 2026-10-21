@@ -11,99 +11,114 @@ impl EngineService for LocalEngine {
         let mut span = self
             .telemetry
             .span(SafeLabel::from_static(operation), trace.clone());
-        let result = if let Err(error) = control.check_before_dispatch() {
-            Err(error)
-        } else {
+        let result = control.check_before_dispatch().and_then(|()| {
+            let _action_lock = if is_native_mutation(&request) {
+                Some(action_lock::ActionLock::acquire()?)
+            } else {
+                None
+            };
             match request {
-            EngineRequest::Snapshot => native::snapshot().map(EngineResponse::Snapshot),
-            EngineRequest::Permissions => Ok(EngineResponse::Permissions(native::permissions())),
-            EngineRequest::Applications => native::applications().map(EngineResponse::Applications),
-            EngineRequest::Observe(options) => self
-                .guarded_observe(options, &control)
-                .map(EngineResponse::Observe),
-            EngineRequest::Blockers(options) => self
-                .guarded_blockers(options, &control)
-                .map(EngineResponse::Blockers),
-            EngineRequest::Capture(options) => {
-                self.guarded_capture(options, &control)
-                    .map(EngineResponse::Capture)
+                EngineRequest::Snapshot => native::snapshot().map(EngineResponse::Snapshot),
+                EngineRequest::Permissions => {
+                    Ok(EngineResponse::Permissions(native::permissions()))
+                }
+                EngineRequest::Applications => {
+                    native::applications().map(EngineResponse::Applications)
+                }
+                EngineRequest::Observe(options) => self
+                    .guarded_observe(options, &control)
+                    .map(EngineResponse::Observe),
+                EngineRequest::Blockers(options) => self
+                    .guarded_blockers(options, &control)
+                    .map(EngineResponse::Blockers),
+                EngineRequest::Capture(options) => self
+                    .guarded_capture(options, &control)
+                    .map(EngineResponse::Capture),
+                EngineRequest::Press(options) => self
+                    .observed_action(
+                        &options.observation_id,
+                        &options.element_id,
+                        ObservedAction::Press,
+                        &control,
+                    )
+                    .map(EngineResponse::Press),
+                EngineRequest::PressKey(options) => self
+                    .press_key_request(options, &control)
+                    .map(EngineResponse::PressKey),
+                EngineRequest::Click(options) => self
+                    .observed_click(options, &control)
+                    .map(EngineResponse::Click),
+                EngineRequest::MovePointer(options) => self
+                    .observed_move_pointer(options, &control)
+                    .map(EngineResponse::MovePointer),
+                EngineRequest::Scroll(options) => self
+                    .observed_scroll(options, &control)
+                    .map(EngineResponse::Scroll),
+                EngineRequest::Drag(options) => self
+                    .observed_drag(options, &control)
+                    .map(EngineResponse::Drag),
+                EngineRequest::AxAction(options) => self
+                    .observed_action(
+                        &options.observation_id,
+                        &options.element_id,
+                        options.action,
+                        &control,
+                    )
+                    .map(EngineResponse::AxAction),
+                EngineRequest::SetValue(options) => self
+                    .observed_set_value(
+                        &options.observation_id,
+                        &options.element_id,
+                        &options.text,
+                        &control,
+                    )
+                    .map(EngineResponse::SetValue),
+                EngineRequest::SelectText(options) => self
+                    .observed_select_text(&options, &control)
+                    .map(EngineResponse::SelectText),
+                EngineRequest::InsertText(options) => self
+                    .observed_insert_text(&options, &control)
+                    .map(EngineResponse::InsertText),
+                EngineRequest::TypeText(options) => self
+                    .observed_type_text(&options, &control)
+                    .map(EngineResponse::TypeText),
+                EngineRequest::Wait(options) => self
+                    .wait_for_condition(options, &control)
+                    .map(EngineResponse::Wait),
+                EngineRequest::Batch(options) => self
+                    .run_sequence(options, &control)
+                    .map(EngineResponse::Batch),
+                EngineRequest::Workflow(options) => self
+                    .run_sequence(options, &control)
+                    .map(EngineResponse::Workflow),
+                EngineRequest::OperatorStatus {
+                    session_id,
+                    target_key,
+                } => {
+                    let mut status = self.operator.status(&session_id, target_key.as_deref());
+                    status.focus_guard = Some(self.focus_guard.status(&session_id));
+                    status.foreground_policy = Some(self.foreground_policy.status());
+                    Ok(EngineResponse::OperatorStatus(status))
+                }
+                EngineRequest::TurnEnded { session_id } => {
+                    self.focus_guard.release_session(&session_id);
+                    self.distractions.forget(&session_id);
+                    let mut status = self.operator.turn_ended(&session_id);
+                    status.focus_guard = Some(self.focus_guard.status(&session_id));
+                    status.foreground_policy = Some(self.foreground_policy.status());
+                    Ok(EngineResponse::TurnEnded(status))
+                }
+                EngineRequest::AuthorizeForeground {
+                    session_id,
+                    operation,
+                } => {
+                    self.operator.require_allowed(&session_id, None)?;
+                    self.foreground_policy
+                        .authorize(&operation)
+                        .map(EngineResponse::ForegroundAuthorization)
+                }
             }
-            EngineRequest::Press(options) => self
-                .observed_action(
-                    &options.observation_id,
-                    &options.element_id,
-                    ObservedAction::Press,
-                    &control,
-                )
-                .map(EngineResponse::Press),
-            EngineRequest::PressKey(options) => self
-                .press_key_request(options, &control)
-                .map(EngineResponse::PressKey),
-            EngineRequest::Click(options) => self
-                .observed_click(options, &control)
-                .map(EngineResponse::Click),
-            EngineRequest::MovePointer(options) => self
-                .observed_move_pointer(options, &control)
-                .map(EngineResponse::MovePointer),
-            EngineRequest::Scroll(options) => self
-                .observed_scroll(options, &control)
-                .map(EngineResponse::Scroll),
-            EngineRequest::Drag(options) => self
-                .observed_drag(options, &control)
-                .map(EngineResponse::Drag),
-            EngineRequest::AxAction(options) => self
-                .observed_action(
-                    &options.observation_id,
-                    &options.element_id,
-                    options.action,
-                    &control,
-                )
-                .map(EngineResponse::AxAction),
-            EngineRequest::SetValue(options) => self
-                .observed_set_value(
-                    &options.observation_id,
-                    &options.element_id,
-                    &options.text,
-                    &control,
-                )
-                .map(EngineResponse::SetValue),
-            EngineRequest::SelectText(options) => self
-                .observed_select_text(&options, &control)
-                .map(EngineResponse::SelectText),
-            EngineRequest::InsertText(options) => self
-                .observed_insert_text(&options, &control)
-                .map(EngineResponse::InsertText),
-            EngineRequest::TypeText(options) => self
-                .observed_type_text(&options, &control)
-                .map(EngineResponse::TypeText),
-            EngineRequest::OperatorStatus {
-                session_id,
-                target_key,
-            } => {
-                let mut status = self.operator.status(&session_id, target_key.as_deref());
-                status.focus_guard = Some(self.focus_guard.status(&session_id));
-                status.foreground_policy = Some(self.foreground_policy.status());
-                Ok(EngineResponse::OperatorStatus(status))
-            }
-            EngineRequest::TurnEnded { session_id } => {
-                self.focus_guard.release_session(&session_id);
-                self.distractions.forget(&session_id);
-                let mut status = self.operator.turn_ended(&session_id);
-                status.focus_guard = Some(self.focus_guard.status(&session_id));
-                status.foreground_policy = Some(self.foreground_policy.status());
-                Ok(EngineResponse::TurnEnded(status))
-            }
-            EngineRequest::AuthorizeForeground {
-                session_id,
-                operation,
-            } => {
-                self.operator.require_allowed(&session_id, None)?;
-                self.foreground_policy
-                    .authorize(&operation)
-                    .map(EngineResponse::ForegroundAuthorization)
-            }
-            }
-        };
+        });
         match &result {
             Ok(EngineResponse::Snapshot(snapshot)) => {
                 span.count("applications", snapshot.applications.running.len() as u64);
@@ -148,6 +163,30 @@ impl EngineService for LocalEngine {
                 span.count("blockers", blockers as u64);
                 span.finish(Outcome::Success, None);
             }
+            Ok(EngineResponse::Wait(result)) => {
+                span.count("checks", u64::from(result.checks));
+                span.finish(
+                    if result.met {
+                        Outcome::Success
+                    } else {
+                        Outcome::Timeout
+                    },
+                    None,
+                );
+            }
+            Ok(EngineResponse::Batch(result) | EngineResponse::Workflow(result)) => {
+                span.count("steps", result.steps.len() as u64);
+                span.finish(
+                    match result.status {
+                        SequenceStatus::Completed => Outcome::Success,
+                        SequenceStatus::Uncertain => Outcome::Unknown,
+                        SequenceStatus::Cancelled => Outcome::Cancelled,
+                        SequenceStatus::TimedOut => Outcome::Timeout,
+                        SequenceStatus::Diverged | SequenceStatus::Interrupted => Outcome::Refused,
+                    },
+                    None,
+                );
+            }
             Ok(EngineResponse::Capture(capture)) => {
                 span.count("pngBytes", capture.png.len() as u64);
                 span.count(
@@ -177,7 +216,11 @@ impl EngineService for LocalEngine {
                         .as_ref()
                         .map_or(0, |elements| elements.len()) as u64,
                 );
-                if result.typing.as_ref().is_some_and(|typing| !typing.verified) {
+                if result
+                    .typing
+                    .as_ref()
+                    .is_some_and(|typing| !typing.verified)
+                {
                     span.finish(
                         Outcome::Unknown,
                         Some(SafeLabel::from_static("text_readback_unconfirmed")),
@@ -195,7 +238,10 @@ impl EngineService for LocalEngine {
                 Some(SafeLabel::from_static("user_blocked_refused")),
             ),
             Err(
-                EngineError::StaleObservation
+                EngineError::ActionBusy
+                | EngineError::ActionLockUnavailable(_)
+                | EngineError::InvalidStep(_)
+                | EngineError::StaleObservation
                 | EngineError::ElementNotObserved
                 | EngineError::ElementChanged
                 | EngineError::ElementIdentityUnavailable
@@ -252,9 +298,9 @@ impl EngineService for LocalEngine {
                 | EngineError::ForegroundChanged
                 | EngineError::ForegroundLeaseInterrupted(_),
             ) => span.finish(
-                    Outcome::Unknown,
-                    Some(SafeLabel::from_static("physical_input_outcome_unknown")),
-                ),
+                Outcome::Unknown,
+                Some(SafeLabel::from_static("physical_input_outcome_unknown")),
+            ),
             Err(EngineError::CancelledBeforeDispatch) => span.finish(
                 Outcome::Cancelled,
                 Some(SafeLabel::from_static("engine_request_cancelled")),

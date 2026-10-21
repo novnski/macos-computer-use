@@ -1,5 +1,11 @@
 #[derive(Debug, Error)]
 pub enum EngineError {
+    #[error("action_busy: another native action is running; nothing was sent")]
+    ActionBusy,
+    #[error("action_lock_unavailable: native action coordination failed ({0}); nothing was sent")]
+    ActionLockUnavailable(String),
+    #[error("invalid_step: {0}; nothing was sent")]
+    InvalidStep(String),
     #[error("native engine is available only on macOS")]
     UnsupportedPlatform,
     #[error("native application discovery failed: {0}")]
@@ -66,7 +72,9 @@ pub enum EngineError {
     ActionPreparation(String),
     #[error("invalid_input: {0}; nothing was sent")]
     InvalidInput(String),
-    #[error("app_unresponsive: the app timed out on {0} Accessibility reads and returned no usable elements; nothing was sent; wait and observe again")]
+    #[error(
+        "app_unresponsive: the app timed out on {0} Accessibility reads and returned no usable elements; nothing was sent; wait and observe again"
+    )]
     AppUnresponsive(u8),
     #[error("invalid_drag_path: {0}; nothing was sent")]
     InvalidDragPath(String),
@@ -78,15 +86,25 @@ pub enum EngineError {
     ValueTargetUnsupported,
     #[error("would_replace_content: the focused text value is not empty; nothing was sent")]
     WouldReplaceContent,
-    #[error("replace_unsupported: the focused text cannot be read and selected safely; nothing was sent")]
+    #[error(
+        "replace_unsupported: the focused text cannot be read and selected safely; nothing was sent"
+    )]
     ReplaceUnsupported,
-    #[error("text_route_unavailable: the requested text route cannot edit this focused element; nothing was sent")]
+    #[error(
+        "text_route_unavailable: the requested text route cannot edit this focused element; nothing was sent"
+    )]
     TextRouteUnavailable,
-    #[error("text_keys_require_foreground: detected Chromium cannot apply background key text; nothing was sent; retry with foreground lease or auto/value")]
+    #[error(
+        "text_keys_require_foreground: detected Chromium cannot apply background key text; nothing was sent; retry with foreground lease or auto/value"
+    )]
     TextKeysRequireForeground,
-    #[error("unsupported_text_character: text contains a control character this route cannot insert; nothing was sent")]
+    #[error(
+        "unsupported_text_character: text contains a control character this route cannot insert; nothing was sent"
+    )]
     UnsupportedTextCharacter,
-    #[error("invalid_text_range: the focused selection is outside the text or splits a UTF-16 scalar; nothing was sent")]
+    #[error(
+        "invalid_text_range: the focused selection is outside the text or splits a UTF-16 scalar; nothing was sent"
+    )]
     InvalidTextRange,
     #[error("text_not_found: the exact text and supplied context were not found; nothing was sent")]
     TextNotFound,
@@ -94,7 +112,9 @@ pub enum EngineError {
         "ambiguous_text: the exact text and supplied context matched more than once; nothing was sent"
     )]
     AmbiguousText,
-    #[error("no_focused_element: the observation contains no focused content element; nothing was sent")]
+    #[error(
+        "no_focused_element: the observation contains no focused content element; nothing was sent"
+    )]
     NoFocusedElement,
     #[error("unsupported_key: {0}; nothing was sent")]
     UnsupportedKey(String),
@@ -116,19 +136,33 @@ pub enum EngineError {
         "menu_changed: the matched menu command changed before dispatch; nothing was sent; retry from fresh state"
     )]
     MenuChanged,
-    #[error("pointer_frame_unavailable: the observed element has no finite non-empty frame; nothing was sent")]
+    #[error(
+        "pointer_frame_unavailable: the observed element has no finite non-empty frame; nothing was sent"
+    )]
     PointerFrameUnavailable,
-    #[error("pointer_window_unavailable: the observed element has no current app window; nothing was sent")]
+    #[error(
+        "pointer_window_unavailable: the observed element has no current app window; nothing was sent"
+    )]
     PointerWindowUnavailable,
-    #[error("outside_app_window: the observed element center is outside its current app window; nothing was sent")]
+    #[error(
+        "outside_app_window: the observed element center is outside its current app window; nothing was sent"
+    )]
     PointerOutsideWindow,
-    #[error("pointer_requires_foreground: this app does not honor a background drag without real hardware cursor/button state; nothing was sent; retry with foreground lease if policy allows")]
+    #[error(
+        "pointer_requires_foreground: this app does not honor a background drag without real hardware cursor/button state; nothing was sent; retry with foreground lease if policy allows"
+    )]
     PointerRequiresForeground,
-    #[error("window_routing_unavailable: CGEventSetWindowLocation is unavailable; nothing was sent")]
+    #[error(
+        "window_routing_unavailable: CGEventSetWindowLocation is unavailable; nothing was sent"
+    )]
     WindowRoutingUnavailable,
-    #[error("skylight_unavailable: SLEventPostToPid is unavailable; nothing was sent; use pointer_route pid")]
+    #[error(
+        "skylight_unavailable: SLEventPostToPid is unavailable; nothing was sent; use pointer_route pid"
+    )]
     SkyLightUnavailable,
-    #[error("pointer_position_unavailable: the hardware cursor position could not be read; nothing was sent")]
+    #[error(
+        "pointer_position_unavailable: the hardware cursor position could not be read; nothing was sent"
+    )]
     PointerPositionUnavailable,
     #[error(
         "pointer_warp_failed: foreground cursor movement or restoration failed (CoreGraphics error {0}); observe cursor and app state before deciding what happened and do not replay"
@@ -194,7 +228,9 @@ pub enum EngineError {
     Transport(String),
     #[error("cancelled: the engine request was cancelled before dispatch; nothing was sent")]
     CancelledBeforeDispatch,
-    #[error("request_timeout: the engine request deadline expired before dispatch; nothing was sent")]
+    #[error(
+        "request_timeout: the engine request deadline expired before dispatch; nothing was sent"
+    )]
     TimeoutBeforeDispatch,
     #[error(
         "cancelled_after_dispatch: the engine request was cancelled after input dispatch; held input was released; observe before deciding what to do and do not replay"
