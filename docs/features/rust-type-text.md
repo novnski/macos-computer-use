@@ -117,6 +117,13 @@ error and post-read codes to a fixed list before returning them, and telemetry u
 labels. Submitted text, prior preference values, journal paths, and guard messages do not enter
 diagnostic fields.
 
+The post-read allowlist preserves the D1 readback codes and D2 key-progress reasons
+`secure_field`, `focus_unconfirmed`, `focus_not_moved`, `replace_selection_unconfirmed`, and
+`control_effect_unconfirmed`, along with `foreground_restore_unconfirmed`. It also preserves
+the shared successor-read diagnostics and fixed native permission, target, read-health, policy,
+and cancellation codes. Any unrecognized engine post-read string becomes the fixed
+`type_text_post_read_unconfirmed` code; no raw code or message is returned.
+
 ## Relaunch-safe target discovery
 
 The dispatch-exit case exposed stale AppKit discovery in a long-lived headless server. Rust now
