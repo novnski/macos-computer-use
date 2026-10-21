@@ -33,6 +33,15 @@ async function eventually(
   throw new Error(label);
 }
 
+async function markerSeenAt(path: string): Promise<number> {
+  const deadline = performance.now() + 8_000;
+  do {
+    if (existsSync(path)) return performance.now();
+    await Bun.sleep(20);
+  } while (performance.now() < deadline);
+  throw new Error("post-consume getter stall did not start");
+}
+
 export async function runPostconsumeScenarios(h: Context) {
   const { check, command, observe, type, refusal, readState, fixtureState } = h;
   await check("postconsume_value_race_refuses_dispatch", async () => {
@@ -70,19 +79,25 @@ export async function runPostconsumeScenarios(h: Context) {
     await command("post-consume-value-stall 4 7000");
     const before = await readState();
     const started = performance.now();
-    await refusal(
-      await type(observation.observationId, "NoWriteOnSlowRead", {
-        text_route: "accessibility",
-      }),
-      "type_text_outcome_unknown",
-    );
+    const marker = `${fixtureState}.post-consume-getter-stall-started`;
+    const responsePromise = type(
+      observation.observationId,
+      "NoWriteOnSlowRead",
+      { text_route: "accessibility" },
+    ).then((reply) => ({ reply, at: performance.now() }));
+    const [response, stallStartedAt] = await Promise.all([
+      responsePromise,
+      markerSeenAt(marker),
+    ]);
+    await refusal(response.reply, "type_text_outcome_unknown");
     requireTrue(
       performance.now() - started < 6_000,
       "post-consume validation waited for the 7s getter",
     );
+    // Polling adds at most about 20 ms; allow VM scheduling above the 1.3s engine deadline.
     requireTrue(
-      existsSync(`${fixtureState}.post-consume-getter-stall-started`),
-      "post-consume getter stall did not start",
+      response.at >= stallStartedAt && response.at - stallStartedAt <= 2_500,
+      "post-consume response exceeded the passive read deadline",
     );
     await refusal(
       await type(observation.observationId, "Replay"),
