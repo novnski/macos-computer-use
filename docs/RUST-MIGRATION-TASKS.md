@@ -72,6 +72,19 @@ post-helper-split `rust-capture` rerun passes in 20s at
 is claimed. Final still-capture implementation/E2E range is `f21a897` through `fa67c46`; both test
 VMs were stopped after the gate.
 
+Latest `RM-043` evidence on `mcu-macos-27b`: the exact-source canonical gate
+`2026-10-21T10-18-58-693Z/summary.json` passes `rust-workflows` (60s),
+`rust-pointer-cleanup` (10s) and `rust-pointer-foreground` (36s). The workflow lane keeps the
+MCP server alive while seven inert peers saturate engine admission, cancels the live request,
+proves the active socket and process-shared action lock are released, and separately proves
+disconnect cleanup. The wider 36-suite regression is intentionally split: integrated run
+`09-42-51-680Z` passed 22/23 suites and its sole pre-action D2 inactive-fixture failure passed
+cold in `09-51-44-404Z`; the remaining input/focus/pointer suites passed through
+`09-53-50-959Z`, `09-57-57-538Z`, `10-07-53-035Z`, `10-10-07-421Z` and the canonical gate
+above. The two post-cancellation action-lock handoff races were fixed and rerun in the canonical
+gate. No single
+clean 36/36 artifact is claimed. Final implementation/E2E range is `662af61` through `30f50c7`.
+
 ## Tasks
 
 | ID | Status | Depends on | Work and completion gate | Evidence / commit |
@@ -85,7 +98,7 @@ VMs were stopped after the gate.
 | RM-040D | complete | RM-040D1, RM-040D2, RM-040D3 | Add typed-text routing, substitutions policy, line semantics and readback without logging text. | D1-D3 integrated gate `2026-10-21T07-31-27-744Z`; final D3 HEAD `4b0d424`. |
 | RM-040D2 | complete | RM-040D1, RM-040C | Observed foreground/key delivery, one-line Return/Tab and multiline semantics, focus settlement and Chromium safe background value/foreground trusted-key routes. | [D2 contract/evidence](features/rust-type-text-d2.md); `5ea830e`; focused 23/23; touched regression plus final D1 pass; exact matrix 38/39 with pre-action fixture exception and isolated read-budget pass. |
 | RM-040D3 | complete | RM-040D2 | App-domain substitution suspension with independent crash owner, journal recovery, exact conditional restoration and substitution readback. | Focused 26/26 `2026-10-21T07-22-56-912Z`; integrated parent gate `07-31-27-744Z`; `0ac5ca7`–`4b0d424`. |
-| RM-043 | pending | RM-039, RM-040, RM-042 | Port batch, waits and workflows with per-step authority, cancellation, deadlines and repeatable artifacts. | Gate: batch, waits and workflows suites pass on Rust. |
+| RM-043 | complete | RM-039, RM-040, RM-042 | Port batch, waits and workflows with per-step authority, cancellation, deadlines and repeatable artifacts. | [Rust native workflows](features/rust-native-workflows.md); `662af61`–`30f50c7`; canonical VM gate `2026-10-21T10-18-58-693Z`; split 36-suite regression recorded above. |
 | RM-044 | pending | RM-024, RM-037 | Port broader AX/system operations: menus, structured actions, system UI, app lifecycle, topology and blocker reads. | Gate: matching native fixture suites pass with production schemas. |
 | RM-045 | pending | RM-025, RM-044 | Port OCR, marks, visual targeting and perception-budget behavior. | Gate: OCR/marks suites pass without focus or privacy regressions. |
 | RM-050 | pending | RM-080 | Build `mcu-js`: persistent bindings, redeclaration, promises, exception compatibility, bounded output and cancellation. | Gate: runtime/cancellation suites pass without Node or Bun. |

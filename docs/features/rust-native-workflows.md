@@ -150,9 +150,30 @@ Selector regressions prove that a limit-hidden duplicate and two fully observed
 matches send no input, and a final action that changes the native counter while
 growing beyond the row budget grants no successor authority. A reply-dropping
 socket proxy proves delivered input remains unknown to a client that lost its
-handoff; seven unfinished frames prove cancellation survives host saturation.
-An app-owned-engine case waits for native panel transitions
+handoff. Seven unfinished peers saturate engine admission while the MCP server stays alive;
+explicit cancellation must close the active request socket and release the process-shared action
+lock. A separate saturated server-disconnect case proves peer-EOF cleanup without presenting it
+as cancellation evidence. An app-owned-engine case waits for native panel transitions
 at 18 and 36 seconds, then presses once, exercising a run beyond the old remote cap.
 That lane also checks expired queued frames and cancellation before a later step.
 Static checks do not certify these runtime cases; the central VM lane supplies
 the runtime verdict.
+
+## Completion evidence
+
+The exact-source canonical gate is
+`~/Library/Caches/mcu-vm/mcu-macos-27b/out/2026-10-21T10-18-58-693Z/summary.json`.
+It passes `rust-workflows` in 60 seconds, `rust-pointer-cleanup` in 10 seconds and
+`rust-pointer-foreground` in 36 seconds. The final workflow result includes the saturated
+live-server cancellation and separate disconnect scenarios. The pointer suites also wait for the
+terminal OS action-lock handoff before asserting that consumed authority is stale.
+
+The broader 36-suite compatibility gate is split, not represented as a clean matrix. Integrated
+run `2026-10-21T09-42-51-680Z` passed 22 of 23 reached suites; its only failure was a pre-action
+D2 fixture with `active: false`, and cold isolated D2 passed in 45 seconds at
+`09-51-44-404Z`. The remaining focus, lease, key, drag and pointer suites passed across
+`09-53-50-959Z`, `09-57-57-538Z`, `10-07-53-035Z`, `10-10-07-421Z` and the canonical gate
+after the two post-cancellation lock-handoff assertions were corrected. The pushed baseline
+`e3de385` also
+passed the foreground-lease comparison at `10-04-54-071Z`, distinguishing the new explicit OS
+lock handoff from an input-cleanup regression. No UI or E2E suite ran on the host.

@@ -5,23 +5,8 @@ Completed rows move here only after implementation, host checks, VM evidence, do
 and push. Reopening work requires a new follow-up task or an explicit status change in the canonical
 tracker.
 
-## Completion evidence carried from the tracker
-
-- `RM-040B1`: full matrix
-  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T19-14-59-150Z/summary.json`; final split
-  `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-19T19-22-28-118Z/summary.json`.
-- `RM-015A`: focused `2026-10-19T19-37-29-578Z`; full matrix `2026-10-19T19-38-47-522Z`;
-  final focused `2026-10-19T19-45-49-346Z` under the VM output root.
-- `RM-015B`: headed `2026-10-19T19-55-28-153Z`; lifecycle set `2026-10-19T19-56-48-128Z`.
-- `RM-015C1`: focused `2026-10-19T20-06-20-409Z`; full matrix `2026-10-19T20-07-42-395Z`.
-- `RM-015C2A`: focused `2026-10-19T20-18-55-083Z`; full matrix `2026-10-19T20-20-09-440Z`.
-- `RM-015C2B`: full matrix `2026-10-19T20-55-21-841Z`; final split `2026-10-19T21-02-42-505Z`.
-- `RM-015C3`: connected mode `2026-10-19T21-09-41-580Z`; full matrix `2026-10-19T21-11-01-418Z`.
-- `RM-037A`: focused `2026-10-19T21-22-07-201Z`; full matrix `2026-10-19T21-23-23-812Z`.
-- `RM-037B`: focused `2026-10-19T21-35-15-771Z`; full matrix `2026-10-19T21-36-32-002Z`.
-
-All timestamp-only paths above are under
-`~/Library/Caches/mcu-vm/mcu-macos-27/out/<timestamp>/summary.json`.
+The detailed evidence paths carried from the tracker on 2026-10-19 are in the
+[2026-10-19 completion evidence](completed-task-evidence-2026-10-19.md) companion.
 
 ## Completed tasks
 
@@ -113,3 +98,4 @@ All timestamp-only paths above are under
 | RM-040D3 | complete | RM-040D2 | Crash-safe app-domain substitution suspension, independent ownership, durable recovery, exact conditional restoration and privacy-safe uncertainty reporting. | [D3 contract](../../e2e/rust-type-text-d3.md); `0ac5ca7`–`4b0d424`; focused 26/26 `2026-10-21T07-22-56-912Z`; integrated D1-D3 gate `07-31-27-744Z`. |
 | RM-040D | complete | RM-040D1, RM-040D2, RM-040D3 | Observation-pinned AppKit and Chromium typed-text routes, line/control/focus semantics, bounded exact readback and substitution restoration without diagnostic text leakage or replay after uncertainty. | D1/D2 ledger rows above; final D1-D3 VM artifact `2026-10-21T07-31-27-744Z`; final D3 HEAD `4b0d424`. |
 | RM-025A | complete | RM-023, RM-035 | Exact Rust ScreenCaptureKit still-window capture with privacy exclusions, secure masking, geometry/alpha/off-display validation and caller-safe cancellation recovery. | [Rust capture](../features/rust-capture.md); `f21a897`–`fa67c46`; five-suite VM pass `2026-10-21T09-01-11-923Z`; exact-source focused pass `09-06-06-109Z`. |
+| RM-043 | complete | RM-039, RM-040, RM-042 | Bounded Rust batch, waits and inline workflows with per-step authority, absolute deadlines, process-shared exclusion, cancellation/disconnect cleanup and no replay after uncertainty. | [Rust native workflows](../features/rust-native-workflows.md); `662af61`–`30f50c7`; exact-source canonical VM gate `2026-10-21T10-18-58-693Z`; supporting split 36-suite regression recorded in the task tracker. |
