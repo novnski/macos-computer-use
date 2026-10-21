@@ -22,6 +22,11 @@ var inputEvents = 0
 weak var fixture: Fixture?
 
 final class PromptWindow: NSWindow {
+    // Keep the AXTitle attribute adversarial without also drawing that string as a title-bar
+    // AXStaticText child. The product deliberately reads eligible static text, never AXTitle.
+    override func accessibilityTitle() -> String? {
+        "macOS Computer Use PRIVATE_WINDOW_TITLE_CANARY — test stand-in"
+    }
     override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
         if mode == "window-unsupported-children" && selector == #selector(accessibilityChildren) {
             windowFaults += 1
@@ -104,7 +109,7 @@ final class Fixture: NSObject, NSApplicationDelegate {
         let area = NSScreen.screens.first?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
         window = PromptWindow(contentRect: NSRect(x: area.minX + 70, y: area.minY + 60, width: 510, height: 220),
                               styleMask: [.titled], backing: .buffered, defer: false)
-        window.title = "macOS Computer Use PRIVATE_WINDOW_TITLE_CANARY — test stand-in"
+        window.title = "Capture confirmation test stand-in"
         window.isReleasedWhenClosed = false
         let content = PromptGroup(frame: NSRect(x: 0, y: 0, width: 510, height: 220))
         label.frame = NSRect(x: 20, y: 140, width: 470, height: 45)
