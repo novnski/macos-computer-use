@@ -11,6 +11,8 @@ pub struct TypeTextOptions {
     #[serde(default)]
     pub text_route: TextRoute,
     #[serde(default)]
+    pub disable_substitutions: bool,
+    #[serde(default)]
     /// Foreground lease activation/restoration are synchronous macOS calls. The 20-second
     /// action ceiling governs cooperative checkpoints and passive reads, not an AX call that
     /// macOS ignores after it starts; uncertain dispatched input is never replayed.
@@ -27,6 +29,7 @@ impl std::fmt::Debug for TypeTextOptions {
             .field("mode", &self.mode)
             .field("overwrite", &self.overwrite)
             .field("text_route", &self.text_route)
+            .field("disable_substitutions", &self.disable_substitutions)
             .field("delivery", &self.delivery)
             .field("expected_element_id", &self.expected_element_id)
             .finish()

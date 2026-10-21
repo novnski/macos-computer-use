@@ -134,7 +134,8 @@
                             _ => return Ok(finish(&progress, false, Some("focus_unconfirmed"))),
                         }
                     } else if let Some((value, range)) = expected {
-                        if type_verify_edit(&current.element, pid, &value, range, focus_policy)? {
+                        let readback = type_verify_edit_result(&current.element, pid, &value, range, focus_policy, current.value.as_deref())?;
+                        if readback.verified {
                             progress.confirmed_utf16_units += run.source_units;
                             current.value = Some(value);
                             current.range = Some(range);
@@ -142,7 +143,7 @@
                             // element; only its immediate identity/safety recheck remains.
                             needs_focus_recheck = matches!(route, TextDeliveryRoute::KeysFields) && !last;
                         } else {
-                            return Ok(finish(&progress, false, Some("text_readback_unconfirmed")));
+                            return Ok(finish(&progress, false, Some(if options.disable_substitutions && readback.changed { "substitutions_applied" } else { "text_readback_unconfirmed" })));
                         }
                     } else {
                         return Ok(finish(&progress, false, Some("text_readback_unconfirmed")));

@@ -286,7 +286,9 @@
             selection: TextRange,
             focus_policy: TypeFocusPolicy,
             deadline: Instant,
+            comparison: (Option<&str>, &std::sync::atomic::AtomicBool),
         ) -> bool {
+            let (prior, changed) = comparison;
             loop {
                 if Instant::now() >= deadline {
                     return false;
@@ -299,7 +301,12 @@
                     if Instant::now() >= deadline {
                         return false;
                     }
-                    if type_read_value(&self.0).as_deref() == Some(expected) {
+                    let actual = type_read_value(&self.0);
+                    if Instant::now() >= deadline {
+                        return false;
+                    }
+                    changed.store(actual.as_deref().is_some_and(|value| value != expected && prior.is_some_and(|prior| value != prior)), std::sync::atomic::Ordering::Release);
+                    if actual.as_deref() == Some(expected) {
                         if Instant::now() >= deadline {
                             return false;
                         }
@@ -324,6 +331,27 @@
         selection: TextRange,
         focus_policy: TypeFocusPolicy,
     ) -> Result<bool, EngineError> {
+        type_verify_edit_result(element, pid, expected, selection, focus_policy, None).map(|result| result.verified)
+    }
+
+    struct TypeEditVerification {
+        verified: bool,
+        changed: bool,
+    }
+
+    fn type_verify_edit_result(
+        element: &AXUIElement,
+        pid: i32,
+        expected: &str,
+        selection: TextRange,
+        focus_policy: TypeFocusPolicy,
+        prior: Option<&str>,
+    ) -> Result<TypeEditVerification, EngineError> {
+        let changed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let finish = |verified| TypeEditVerification {
+            verified,
+            changed: !verified && changed.load(std::sync::atomic::Ordering::Acquire),
+        };
         if process_terminated(pid) {
             return Err(EngineError::AppTerminatedDuringInput);
         }
@@ -332,26 +360,28 @@
             return if process_terminated(pid) {
                 Err(EngineError::AppTerminatedDuringInput)
             } else {
-                Ok(false)
+                Ok(finish(false))
             };
         };
         // This changes only the caller's AX messaging timeout, not the target app's text.
         let _ = element.set_messaging_timeout(0.25);
         let target = PassiveTypeElement(element.clone());
         let expected = expected.to_string();
+        let prior = prior.map(str::to_string);
+        let changed_readback = changed.clone();
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
         let spawned = std::thread::Builder::new()
             .name("mcu-type-readback-ax".to_string())
             .spawn(move || {
                 let _permit = permit;
-                let verified = target.verify(pid, &expected, selection, focus_policy, deadline);
+                let verified = target.verify(pid, &expected, selection, focus_policy, deadline, (prior.as_deref(), &changed_readback));
                 let _ = sender.send(verified);
             });
         if spawned.is_err() {
             return if process_terminated(pid) {
                 Err(EngineError::AppTerminatedDuringInput)
             } else {
-                Ok(false)
+                Ok(finish(false))
             };
         }
         loop {
@@ -360,21 +390,21 @@
             }
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
-                return Ok(false);
+                return Ok(finish(false));
             }
             match receiver.recv_timeout(remaining.min(Duration::from_millis(25))) {
                 Ok(verified) => {
                     if process_terminated(pid) {
                         return Err(EngineError::AppTerminatedDuringInput);
                     }
-                    return Ok(verified && Instant::now() < deadline);
+                    return Ok(finish(verified && Instant::now() < deadline));
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                     return if process_terminated(pid) {
                         Err(EngineError::AppTerminatedDuringInput)
                     } else {
-                        Ok(false)
+                        Ok(finish(false))
                     };
                 }
             }

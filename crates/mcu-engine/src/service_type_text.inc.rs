@@ -97,7 +97,21 @@ impl LocalEngine {
             )?),
         };
         bounded.check_before_dispatch()?;
-        let result = native::execute_type_text(
+        let (suspension, substitution_report) = if options.disable_substitutions {
+            let (owner, report) = substitutions::SubstitutionSuspension::begin(&stored.app, || {
+                bounded.check_before_dispatch()?;
+                self.require_operator(&bounded, &stored.app)?;
+                self.interventions.validate(&stored.intervention)?;
+                if let Some(lease) = lease.as_ref() {
+                    lease.checkpoint().map_err(|_| EngineError::ForegroundActivationFailed)?;
+                }
+                Ok(())
+            })?;
+            (owner, Some(report))
+        } else {
+            (None, None)
+        };
+        let executed = native::execute_type_text(
             &stored,
             options,
             prepared,
@@ -112,7 +126,24 @@ impl LocalEngine {
             },
             || self.consume_observation(&stored, &options.observation_id, &bounded),
             || self.successor_checkpoint(&bounded, &stored.app, &stored.intervention, lease.as_ref()),
-        )?;
+        );
+        // Finish on every ordinary exit, including an AX/foreground/intervention error. The
+        // separate owner covers abrupt engine or server death through pipe EOF and its journal.
+        let substitution_report = suspension.map_or(substitution_report, |owner| Some(owner.finish()));
+        let restoration_confirmed = substitution_report.as_ref().is_none_or(substitutions::SubstitutionReport::restoration_confirmed);
+        let mut result = match executed {
+            Ok(result) => result,
+            Err(error) => return Err(if restoration_confirmed { error } else { EngineError::SubstitutionRestoreUnconfirmed }),
+        };
+        result.substitutions = substitution_report;
+        if !restoration_confirmed {
+            if let Some(typing) = result.typing.as_mut() {
+                typing.verified = false;
+                typing.verification = TypingVerification::Unconfirmed;
+            }
+            result.post_read_error = Some("substitution_restore_unconfirmed".to_owned());
+            result.requires_observation = true;
+        }
         if let Some(lease) = lease {
             // Restore before returning anything resembling observation authority. A successor
             // captured while the target was frontmost would describe the wrong user state.

@@ -209,13 +209,15 @@
             _ => return Err(EngineError::TypeTextOutcomeUnknown),
         }
         // A timed-out AX set may arrive later. Poll only; never replay or switch route.
-        let verified = type_verify_edit(
+        let readback = type_verify_edit_result(
             &target.element,
             target.app.pid,
             &expected,
             expected_range,
             TypeFocusPolicy::AppFocusedElement,
+            Some(&before),
         )?;
+        let verified = readback.verified;
         let mut result = action_result(target.app, &focused_id, "TypeText", started);
         result.typing = Some(TypingResult {
             mode: options.mode,
@@ -234,7 +236,12 @@
         });
         if !verified {
             result.requires_observation = true;
-            result.post_read_error = Some(if write_ok {
+            // A positive, changed readback proves this did not insert the requested value.
+            // No actual/expected text leaves this process in the error or guard metadata.
+            let substituted = options.disable_substitutions && text_write_attempted && readback.changed;
+            result.post_read_error = Some(if substituted {
+                "substitutions_applied"
+            } else if write_ok {
                 "text_readback_unconfirmed"
             } else {
                 "text_write_outcome_unknown"

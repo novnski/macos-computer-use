@@ -31,6 +31,7 @@
             return Err(EngineError::ApplicationNotFound);
         }
         if matches!(options.delivery, KeyDelivery::ForegroundLease)
+            && !options.disable_substitutions
             && matches!(options.text_route, TextRoute::Accessibility | TextRoute::Value)
         {
             return Err(EngineError::InvalidInput(
@@ -95,6 +96,15 @@
         let has_field_delimiter = has_line || options.text.contains('\t');
         let one_line = matches!(role, Some("AXTextField" | "AXComboBox" | "AXSearchField" | "AXCell"));
         let text_area = role == Some("AXTextArea");
+        // The substitution-safe auto route prefers observed AX insertion even in front.
+        // Explicit keys and controls needing physical key semantics retain the D2 route.
+        if options.disable_substitutions
+            && matches!(options.text_route, TextRoute::Auto)
+            && matches!(role, Some("AXTextField" | "AXTextArea"))
+            && !has_field_delimiter
+        {
+            return Ok(None);
+        }
         let keys_requested = matches!(options.text_route, TextRoute::Keys)
             || (matches!(options.text_route, TextRoute::Auto)
                 && matches!(options.delivery, KeyDelivery::ForegroundLease));
