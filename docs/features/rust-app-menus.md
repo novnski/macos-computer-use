@@ -33,13 +33,23 @@ modifier-dependent alternate, command-id, separator-delimited string, or current
 List-only arguments on invoke, and `path` on list, are invalid input.
 
 The engine reads the path twice and compares the menu bar, submenus, every retained ancestor and
-final AX item identity before one `AXPress`. Every path item must still be enabled; an enabled child
-of a disabled submenu is not an invocable command.
+final AX item using public `CFEqual` semantics before one `AXPress`. Every path item must still
+be enabled; an enabled child of a disabled submenu is not an invocable command.
 Missing paths, disabled leaves, submenu endpoints, changed identities, incomplete sibling reads
 and exhausted lookup budgets refuse before dispatch. This reduces stale-target races; AX does
 not provide an atomic compare-and-press operation. An AXPress failure is
 `accessibility_action_outcome_unknown`, because the app may have received it. Observe again;
 never replay it automatically.
+
+This comparison detects a changed public AX identity, not every replacement of an app-side
+`NSMenuItem`. AppKit can preserve the AX representation when an equivalent wrapper reuses the
+same submenu and command. Such replacement without a distinct observable command generation is
+indistinguishable to this guard and is permitted when the exact path remains unique and enabled.
+Client-side CF pointer addresses are not remote object generations: separate local references can
+compare equal. `AXIdentifier` is optional and app-supplied, not a universal replacement counter.
+The SDK's `AXUIElement.h` explicitly supports `CFEqual` and documents distinct equal accessibility
+objects in `AXUIElementSetMessagingTimeout`; `NSAccessibilityProtocols.h` declares the identifier
+nullable. The product retains equality, path, duplicate, enablement and deadline checks together.
 
 A successful invoke returns the existing action envelope with `dispatched: true`,
 `action: "AXMenuItemPress"`, `keyRoute.route: "menu"`, and `keyRoute.menuPath`. Its successor
@@ -90,8 +100,9 @@ expanding the response. Named navigation metadata and bounded title-encoded chor
 Failure cases for the follow-up (written before implementation): a disabled ancestor must block an
 otherwise enabled leaf; an AX read stalled during listing or either invoke pass must return before
 the stall ends; cancellation during the second invoke pass must free the caller promptly; a late
-reply must never dispatch; replacing any ancestor must invalidate the prepared path; and menu
-tracking must never begin, even if it would have ended before the last fixture snapshot.
+reply must never dispatch; replacing the ancestor together with its submenu and leaf command must
+invalidate the prepared AX chain; and menu tracking must never begin, even if it would have ended
+before the last fixture snapshot.
 
 The integration gate should run:
 
@@ -105,11 +116,17 @@ It builds the native `AXActionsFixture.swift` with opt-in duplicate, checked, lo
 and activating commands, then drives the real MCP server and app-owned socket engine. Coverage
 includes bounded background listing, nested/chord invocation, one command per dispatch, exact
 title and duplicate refusals, disabled/submenu/protected refusals, disabled ancestors and enablement
-changes, ancestor replacement with the same leaf, real AX stalls in all three read phases,
-engine-confirmed cancellation during revalidation, no late dispatch, pause/stop, external input quiet
+changes, ancestor replacement with a new submenu and new leaf at the same path/action, real AX
+stalls in all three read phases, engine-confirmed cancellation during revalidation, no late
+dispatch, pause/stop, external input quiet
 periods, telemetry content exclusion, and restoration after a command activates the app. A second
 real MCP process proves protected-process refusal for both operations. The existing fixture retains
 its default menu.
+
+The replacement probe retains the retired tree until the mode resets so preparation can finish
+reading it; revalidation must distinguish the newly allocated command tree. Later disable/normal
+probes target the replacement's new `MenuProbeItem`. Replacing only an equivalent ancestor wrapper
+while reusing the same submenu/leaf is not evidence of a distinguishable public AX identity change.
 
 Resource probes expose a logical 100,000-child native menu and record AX count/range/full-array
 callbacks. The suite requires bounded range requests, no full-array fetch, and count-change refusal.

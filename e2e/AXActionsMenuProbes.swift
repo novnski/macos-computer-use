@@ -38,6 +38,9 @@ final class RustMenuProbes {
     var started = false
     var completed = false
     var ancestor: NSMenuItem?
+    // Keep the prepared generation readable until the probe ends; revalidation must compare
+    // against a distinct live AX command, rather than fail because its old tree was destroyed.
+    var retiredAncestor: NSMenuItem?
     var replacedAncestor = false
     var dispatchStarted = false
     var dispatchCompleted = false
@@ -53,11 +56,12 @@ final class RustMenuProbes {
         mode = requested
         reads = 0; started = false; completed = false; replacedAncestor = false
         dispatchStarted = false; dispatchCompleted = false
+        retiredAncestor = nil
         ancestor?.isEnabled = true
         RustMenuResources.shared.reset()
     }
 
-    func install(_ bar: NSMenu) {
+    private func makeGuardMenu() -> NSMenu {
         let guards = NSMenu(title: "Guard Probes")
         guards.autoenablesItems = false
         guards.delegate = Fixture.shared
@@ -74,8 +78,12 @@ final class RustMenuProbes {
         let probe = MenuProbeItem(title: "Stalled Command", action: #selector(Fixture.delegateCommand(_:)), keyEquivalent: "")
         probe.target = Fixture.shared
         guards.addItem(probe)
+        return guards
+    }
+
+    func install(_ bar: NSMenu) {
         let parent = NSMenuItem(title: "Guard Probes", action: nil, keyEquivalent: "")
-        parent.submenu = guards
+        parent.submenu = makeGuardMenu()
         bar.addItem(parent)
         ancestor = parent
         RustMenuResources.shared.install(bar)
@@ -87,11 +95,13 @@ final class RustMenuProbes {
         let threshold = mode == "stall-second" ? 2 : 1
         guard reads == threshold else { Fixture.shared.record(); return }
         if mode == "replace-ancestor", let bar = NSApp.mainMenu,
-           let old = ancestor, let submenu = old.submenu {
+           let old = ancestor, old.submenu != nil {
             let index = bar.index(of: old)
-            old.submenu = nil
             let replacement = NSMenuItem(title: old.title, action: nil, keyEquivalent: "")
-            replacement.submenu = submenu
+            // A wrapper around the same submenu/leaf can remain the same public AX element.
+            // Allocate a new command tree while the prepared generation is still retained.
+            replacement.submenu = makeGuardMenu()
+            retiredAncestor = old
             bar.removeItem(old)
             bar.insertItem(replacement, at: index)
             ancestor = replacement
