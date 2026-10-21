@@ -52,6 +52,10 @@ unsafe extern "C" {
 }
 #[link(name = "CoreVideo", kind = "framework")]
 unsafe extern "C" {
+    static kCVPixelBufferPixelFormatTypeKey: *const c_void;
+    static kCVPixelBufferWidthKey: *const c_void;
+    static kCVPixelBufferHeightKey: *const c_void;
+    static kCVPixelBufferIOSurfacePropertiesKey: *const c_void;
     fn CVPixelBufferCreate(
         allocator: *const c_void,
         width: usize,
@@ -71,6 +75,7 @@ pub(super) struct Writer {
     writer: Retained<AnyObject>,
     input: Retained<AnyObject>,
     adaptor: Retained<AnyObject>,
+    pixel_attributes: CFDictionary<CFString, core_foundation::base::CFType>,
     width: u32,
     height: u32,
     fps: u8,
@@ -134,14 +139,30 @@ impl Writer {
                 ));
             }
             let _: () = msg_send![&writer, addInput: &*input];
-            let adaptor: Retained<AnyObject> = msg_send![class!(AVAssetWriterInputPixelBufferAdaptor), assetWriterInputPixelBufferAdaptorWithAssetWriterInput: &*input, sourcePixelBufferAttributes: std::ptr::null::<AnyObject>()];
-            let fragment = MediaTime {
-                value: 1,
-                timescale: 1,
-                flags: 1,
-                epoch: 0,
-            };
-            let _: () = msg_send![&writer, setMovieFragmentInterval: fragment];
+            let pixel_keys = [
+                CFString::wrap_under_get_rule(kCVPixelBufferPixelFormatTypeKey.cast()),
+                CFString::wrap_under_get_rule(kCVPixelBufferWidthKey.cast()),
+                CFString::wrap_under_get_rule(kCVPixelBufferHeightKey.cast()),
+                CFString::wrap_under_get_rule(kCVPixelBufferIOSurfacePropertiesKey.cast()),
+            ];
+            let surface_properties: CFDictionary<CFString, core_foundation::base::CFType> =
+                CFDictionary::from_CFType_pairs(&[]);
+            let pixel_attributes = CFDictionary::from_CFType_pairs(&[
+                (
+                    pixel_keys[0].clone(),
+                    CFNumber::from(i64::from(u32::from_be_bytes(*b"BGRA"))).as_CFType(),
+                ),
+                (
+                    pixel_keys[1].clone(),
+                    CFNumber::from(i64::from(width)).as_CFType(),
+                ),
+                (
+                    pixel_keys[2].clone(),
+                    CFNumber::from(i64::from(height)).as_CFType(),
+                ),
+                (pixel_keys[3].clone(), surface_properties.as_CFType()),
+            ]);
+            let adaptor: Retained<AnyObject> = msg_send![class!(AVAssetWriterInputPixelBufferAdaptor), assetWriterInputPixelBufferAdaptorWithAssetWriterInput: &*input, sourcePixelBufferAttributes: pixel_attributes.as_concrete_TypeRef().cast::<AnyObject>()];
             let started: bool = msg_send![&writer, startWriting];
             if !started {
                 return Err(failure(
@@ -154,6 +175,7 @@ impl Writer {
                 writer,
                 input,
                 adaptor,
+                pixel_attributes,
                 width,
                 height,
                 fps,
@@ -219,7 +241,7 @@ impl Writer {
                 self.width as usize,
                 self.height as usize,
                 u32::from_be_bytes(*b"BGRA"),
-                std::ptr::null(),
+                self.pixel_attributes.as_concrete_TypeRef().cast(),
                 &mut buffer,
             ) != 0
                 || buffer.is_null()

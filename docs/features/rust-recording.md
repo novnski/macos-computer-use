@@ -32,6 +32,8 @@ resource link. States are `starting`, `recording`, `finishing`, `completed`, `ca
 At most one recording per MCP session and four per engine are active; the engine retains at most
 32 recent statuses (terminal statuses are pruned together at capacity). Completed files are
 retained for the user and are not deleted by disconnect or recovery.
+Known same-session and engine-capacity conflicts are refused before the initial ScreenCaptureKit
+call, then checked again while inserting the new entry so a racing start cannot bypass them.
 
 ## Failure and privacy contract
 
@@ -87,6 +89,10 @@ Review regression inventory (written before the fix):
    Privacy, window-binding and encoder errors are never converted into normal stops merely
    because a stop or deadline arrived concurrently; only typed cancellation/deadline errors
    caused by that interruption can finalize earlier validated frames normally.
+   BGRA buffers declare width, height, format and IOSurface compatibility to both CoreVideo and
+   the asset-writer adaptor. Output is a normal non-fragmented MP4: partial media is private and
+   never published, so fragment boundaries add failure modes without providing a recoverable
+   artifact.
 5. Recordings use constant frame timestamps `frameIndex/fps`. If capture or privacy scans cannot
    sustain the requested rate, encoded duration is shorter than wall time: no stale/unvalidated
    frame is repeated to fill missing slots. This is sampled video, not a real-time timing claim.

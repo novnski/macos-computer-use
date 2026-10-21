@@ -96,6 +96,7 @@ const sessions: Session[] = [];
 const checks: Record<string, unknown>[] = [];
 let fixture: BackgroundApp | undefined;
 let outcome = "failed";
+let serverStderr = "";
 const userFront = frontmostApp();
 const statePath = resolve(privateDirectory, "fixture.json");
 async function session() {
@@ -114,6 +115,10 @@ async function session() {
       MACOS_COMPUTER_USE_TRACE_FILE: resolve(privateDirectory, "trace.jsonl"),
       MACOS_COMPUTER_USE_LOG_STDERR: "0",
     },
+    stderr: "pipe",
+  });
+  transport.stderr?.on("data", (chunk) => {
+    serverStderr += String(chunk);
   });
   await client.connect(transport);
   const result = { client, transport };
@@ -500,5 +505,6 @@ try {
     resolve(artifact, "result.json"),
     `${JSON.stringify({ outcome, checks, recordings }, null, 2)}\n`,
   );
+  await writeFile(resolve(privateDirectory, "server-stderr.log"), serverStderr);
 }
 console.log(`rust recording passed: ${artifact}`);

@@ -12,6 +12,7 @@ import {
   type RecordingState,
   recording,
 } from "./rust-recording-wire";
+import { socketPath as privateSocketPath } from "./socket-dir.js";
 
 export async function recordingRaceEvidence(h: {
   root: string;
@@ -37,7 +38,7 @@ export async function recordingRaceEvidence(h: {
   const directory = resolve(h.directory, "recording-races");
   const recordings = resolve(directory, "recordings");
   await mkdir(recordings, { recursive: true, mode: 0o700 });
-  const socket = resolve(directory, "engine.sock");
+  const socket = privateSocketPath("recording.sock");
   const ready = resolve(directory, "ready");
   const stop = resolve(directory, "stop");
   const operator = resolve(directory, "operator.json");

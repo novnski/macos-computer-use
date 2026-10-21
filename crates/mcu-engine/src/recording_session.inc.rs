@@ -1,3 +1,37 @@
+fn recording_active(value: &Arc<Entry>) -> bool {
+    matches!(
+        value.status.lock().unwrap().state.as_str(),
+        "starting" | "recording" | "finishing"
+    )
+}
+
+fn require_recording_start_capacity(
+    entries: &HashMap<String, Arc<Entry>>,
+    owner: &str,
+) -> Result<(), EngineError> {
+    if entries
+        .values()
+        .any(|value| value.owner == owner && recording_active(value))
+    {
+        return Err(failure(
+            "recording_already_active",
+            "This session already has an active recording; inspect or stop it before starting another",
+        ));
+    }
+    if entries
+        .values()
+        .filter(|value| recording_active(value))
+        .count()
+        >= 4
+    {
+        return Err(failure(
+            "recording_capacity",
+            "Four recordings are already active",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn start(
     engine: &LocalEngine,
     options: RecordingOptions,
@@ -24,6 +58,12 @@ pub(crate) fn start(
             "invalid_recording_bounds",
             "fps must be 1–5, duration 1–300 seconds, bytes 65536–268435456",
         ));
+    }
+    // Reject a known session/capacity conflict before SCK dispatch. The same check repeats under
+    // the insertion lock after the initial capture because another caller can win that interval.
+    {
+        let entries = engine.recordings.entries.lock().unwrap();
+        require_recording_start_capacity(&entries, control.session_id())?;
     }
     let owner = Owner::new(options.owner_pid)?;
     // Initial authority and pixels are established synchronously before a background writer exists.
@@ -71,29 +111,9 @@ pub(crate) fn start(
     let output;
     {
         let mut entries = engine.recordings.entries.lock().unwrap();
-        let active = |value: &Arc<Entry>| {
-            matches!(
-                value.status.lock().unwrap().state.as_str(),
-                "starting" | "recording" | "finishing"
-            )
-        };
-        if entries
-            .values()
-            .any(|value| value.owner == entry.owner && active(value))
-        {
-            return Err(failure(
-                "recording_already_active",
-                "This session already has an active recording; inspect or stop it before starting another",
-            ));
-        }
-        if entries.values().filter(|value| active(value)).count() >= 4 {
-            return Err(failure(
-                "recording_capacity",
-                "Four recordings are already active",
-            ));
-        }
+        require_recording_start_capacity(&entries, &entry.owner)?;
         if entries.len() >= 32 {
-            entries.retain(|_, value| active(value));
+            entries.retain(|_, value| recording_active(value));
         }
         output = files::Output::new(&id)?;
         entries.insert(id.clone(), entry.clone());
