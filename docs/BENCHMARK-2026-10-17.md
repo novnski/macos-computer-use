@@ -56,12 +56,11 @@ transport and repaired the test/gate infrastructure uncovered by its full-matrix
   builds stage RM044 and owner-protocol examples; copied worktrees use build-manifest provenance;
   read-only fixtures cannot become foreground apps. `lease-video` has a known batch-only playable
   duration flake and passes its isolated rerun.
-- Prepared, clean side branches are pushed before local workspace cleanup and retained remotely for
-  later integration: `codex/rm044-fixture-dispatch-61`
-  `63eae7e`, `codex/rm044-menu-activation-fixture-61` `d0807f9`,
-  `codex/rm044-menu-operability-61` `6d454c3`, `codex/rm044-retained-handle-fix-61` `9ee0cc9`,
-  `codex/rm044-retained-policy61` `459b4f8`, and `codex/rm085-integration-prep-61` `529c1d0`.
-  Their focused static checks pass; their required central VM gates remain open.
+- At the user's final cleanup request, all prepared work was merged into main before branch removal:
+  RM044 delayed fixture dispatch `63eae7e`, activation receipts `d0807f9`, menu operability
+  `6d454c3`, retained lifecycle handles `9ee0cc9`, retained category policy `459b4f8`, and the
+  four-commit RM085 benchmark-iteration package through `529c1d0`. Full build/check/Rust lint/eval
+  typecheck pass after these merges. Their central VM suites remain open because the user paused.
 - All side sessions ended cleanly. The RM-052 prep found no new source defect; RM-053 still needs
   RM-071 correlation/file-size adaptation before replay. RM-060 and RM-062 reviews found no
   additional source issue.
@@ -97,9 +96,9 @@ transport and repaired the test/gate infrastructure uncovered by its full-matrix
    complete formal gate on the merged main. Do not accept focused evidence as the missing 95-suite
    ordinary matrix. Allow the known lease-video duration failure one isolated rerun; stop on any
    new signature.
-2. When the gate passes, resume migration integration in dependency order: finish the prepared
-   RM044 menu/lifecycle branches and their `rust-menus`/lifecycle/blocklist gates; then RM-052,
-   adapt/replay RM-053, and gate RM-085 separately.
+2. Validate the newly merged RM044 and RM085 work in the same resumed gate: `rust-menus`, lifecycle,
+   blocklist/category-policy and `benchmark-iteration`; then continue with RM-052, adapt/replay
+   RM-053, and finish the RM-080 production cutover.
 3. After each merge, bring the labs up, sync and run a smoke round. Run round 5 on all three suites
    when integration work no longer needs the two macOS slots, then compare with round 4.
 
