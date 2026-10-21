@@ -1,3 +1,6 @@
+// Fresh paired inputs are required; see docs/features/rust-capture-performance.md.
+export const explicitSuites = new Set(["rust-capture-perf"]);
+
 export const allSuites: Record<string, string> = {
   // The call benchmark for the speed gate (ops/gate.sh runs it for main and the candidate in turn;
   // it is not part of the suite matrix). Writes artifacts/bench-vm/result.json.
@@ -35,6 +38,7 @@ export const allSuites: Record<string, string> = {
   "rust-display-capture": "bun e2e/rust-display-capture.ts",
   "rust-recording": "bun e2e/rust-recording.ts",
   "rust-capture-confirmation": "bun e2e/rust-capture-confirmation.ts",
+  "rust-capture-perf": "bun e2e/rust-capture-perf.ts",
   "rust-blockers": "bun e2e/rust-blockers.ts",
   "rust-distractions": "bun e2e/rust-distractions.ts",
   "rust-lookalikes": "bun e2e/rust-lookalikes.ts",

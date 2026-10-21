@@ -17,7 +17,7 @@ import {
   tools,
   vm,
 } from "./vm-e2e-host.js";
-import { allSuites } from "./vm-e2e-suites.js";
+import { allSuites, explicitSuites } from "./vm-e2e-suites.js";
 
 /**
  * macOS 15+ asks once a month before an app may "bypass the system private window picker",
@@ -152,7 +152,9 @@ function configuredDisplay(): [number, number] {
 
 async function run(selected: string[]) {
   const [displayWidth, displayHeight] = configuredDisplay();
-  const names = selected.length ? selected : Object.keys(allSuites);
+  const names = selected.length
+    ? selected
+    : Object.keys(allSuites).filter((name) => !explicitSuites.has(name));
   for (const name of names)
     if (!allSuites[name]) throw new Error(`Unknown suite ${name}`);
   fresh(guest, guestRepo);
