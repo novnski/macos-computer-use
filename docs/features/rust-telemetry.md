@@ -35,6 +35,9 @@ The `rust-telemetry` VM E2E must cover these failures before this lane is promot
    the asynchronous writer's stderr lock or for space in its pipe.
 9. A known MCP tool returns `isError: true`: gateway proxy and daemon spans report `error`,
    preserving the response and the trace chain through the server and engine.
+10. A diagnostic input ends without a newline, including a valid JSON object or a scan-limit
+    cutoff: only newline-terminated records contribute counters, and `truncated` is true. A
+    trailing partial record must not manufacture clean-exit evidence or malformed-record counts.
 
 Only the orchestrator runs the suite in a lab VM. The receipt records the exact binary hashes,
 trace filenames, outcome counts, correlation checks and terminal records. Raw logs stay in the
@@ -94,6 +97,8 @@ this lane does not claim that command is delivered. It scans only caller-selecte
 64 files, 4 MiB per file, 64 MiB total and 16 KiB per record. It returns per-file numeric counts,
 readability/truncation flags and input-list indexes. The caller keeps the index-to-file mapping in
 its private manifest; exported summaries contain no paths, labels, arbitrary keys or raw events.
+Only newline-terminated records are committed. An unterminated scanned suffix sets `truncated`
+and contributes no counters, even when it contains valid JSON or ends exactly at the scan limit.
 Rotation can truncate an episode's history, and numeric maxima are per scanned file, not a sum
 across repeated terminal snapshots. Schema-1 `droppedBefore` markers are summed within a scanned
 file because that schema had no cumulative drop counter.

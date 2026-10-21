@@ -78,8 +78,15 @@ pub fn diagnostic_manifest(paths: &[PathBuf]) -> DiagnosticManifest {
                 file.take(limit).read_to_end(&mut bytes)?;
                 budget = budget.saturating_sub(bytes.len() as u64);
                 summary.bytes_scanned = bytes.len();
+                // Newline is the commit marker used by the writer and crash recovery. A valid
+                // JSON object at EOF (or the scan limit) can still be an uncommitted suffix.
+                let committed = bytes
+                    .iter()
+                    .rposition(|byte| *byte == b'\n')
+                    .map_or(0, |index| index + 1);
+                summary.truncated |= committed < bytes.len();
                 let mut legacy_drops = 0_u64;
-                for line in bytes
+                for line in bytes[..committed]
                     .split(|byte| *byte == b'\n')
                     .filter(|line| !line.is_empty())
                 {

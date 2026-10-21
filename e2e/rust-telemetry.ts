@@ -427,6 +427,27 @@ const oversized = resolve(directory, "oversized.jsonl");
 await writeFile(oversized, Buffer.alloc(4 * 1024 * 1024 + 1, "x"), {
   mode: 0o600,
 });
+// A final JSON object is uncommitted until its newline arrives. Neither a torn write nor
+// the scan budget landing exactly after `}` may manufacture a clean exit in diagnostics.
+const committedExit = JSON.stringify({
+  schemaVersion: 2,
+  event: "process_exit",
+  reason: "clean",
+});
+const tornDiagnostics = resolve(directory, "diagnostic-torn.jsonl");
+await writeFile(tornDiagnostics, `${committedExit}\n${committedExit}`, {
+  mode: 0o600,
+});
+const partialDiagnostics = resolve(directory, "diagnostic-partial.jsonl");
+await writeFile(partialDiagnostics, `${committedExit}\n{"schemaVersion":`, {
+  mode: 0o600,
+});
+const cutoffDiagnostics = resolve(directory, "diagnostic-cutoff.jsonl");
+await writeFile(
+  cutoffDiagnostics,
+  `${" ".repeat(4 * 1024 * 1024 - committedExit.length - 1)}\n${committedExit}\n`,
+  { mode: 0o600 },
+);
 const diagnosticPaths = [
   normalFile,
   `${normalFile}.terminal.jsonl`,
@@ -436,6 +457,9 @@ const diagnosticPaths = [
   legacy,
   oversized,
   fifoFile,
+  tornDiagnostics,
+  partialDiagnostics,
+  cutoffDiagnostics,
 ];
 const diagnostics = JSON.parse(
   (await run(binary, ["diagnostics", ...diagnosticPaths])).stdout,
@@ -451,6 +475,19 @@ assert.equal(diagnostics.files[5].maxDroppedEvents, 12);
 assert.equal(diagnostics.files[6].truncated, true);
 assert.equal(diagnostics.files[6].bytesScanned, 4 * 1024 * 1024);
 assert.equal(diagnostics.files[7].readable, false);
+for (const index of [8, 9]) {
+  assert.equal(diagnostics.files[index].readable, true);
+  assert.equal(diagnostics.files[index].truncated, true);
+  assert.equal(diagnostics.files[index].records, 1);
+  assert.equal(diagnostics.files[index].cleanExits, 1);
+  assert.equal(diagnostics.files[index].malformedRecords, 0);
+}
+assert.equal(diagnostics.files[10].readable, true);
+assert.equal(diagnostics.files[10].truncated, true);
+assert.equal(diagnostics.files[10].bytesScanned, 4 * 1024 * 1024);
+assert.equal(diagnostics.files[10].records, 0);
+assert.equal(diagnostics.files[10].cleanExits, 0);
+assert.equal(diagnostics.files[10].malformedRecords, 1);
 const boundedDiagnostics = JSON.parse(
   (await run(binary, ["diagnostics", ...Array<string>(67).fill(legacy)]))
     .stdout,
