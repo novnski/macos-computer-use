@@ -254,11 +254,13 @@ export async function runCoreScenarios(h: CoreHarness) {
   });
 
   await check("focus_and_secure_refusals", async () => {
-    for (const [focus, code] of [
-      ["none", "no_focused_element"],
-      ["canvas", "unsupported_value_target"],
-      ["checkbox", "unsupported_value_target"],
-      ["secure", "secure_field"],
+    for (const [focus, code, options] of [
+      ["none", "no_focused_element", {}],
+      // D2 auto-selects physical keys for a focused canvas. Keep this D1 refusal scoped to
+      // its explicit whole-value route instead of contradicting the newer auto contract.
+      ["canvas", "unsupported_value_target", { text_route: "value" }],
+      ["checkbox", "unsupported_value_target", {}],
+      ["secure", "secure_field", {}],
     ] as const) {
       await command(`focus ${focus}`);
       const state = await eventually(
@@ -269,7 +271,7 @@ export async function runCoreScenarios(h: CoreHarness) {
       requireTrue(!state.active, "fixture activated during focus check");
       const observation = await observe();
       await refusal(
-        await type(observation.observationId, rejectedSecret),
+        await type(observation.observationId, rejectedSecret, options),
         code,
       );
       requireTrue((await readState()).secureUnchanged, "secure field changed");
