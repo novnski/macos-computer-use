@@ -428,6 +428,9 @@ struct RustTypeTextParams {
     mode: Option<RustTypeTextMode>,
     /// Allow replacing non-empty prior text. Defaults to false.
     overwrite: Option<bool>,
+    /// Suspend only the target app's substitution preferences for this edit. Defaults to false.
+    /// The independent owner restores exact prior values; readback still decides verification.
+    disable_substitutions: Option<bool>,
     /// Auto, Accessibility insertion, physical keys, or whole-value route. Defaults to auto.
     text_route: Option<RustTextRoute>,
     /// Optional observed element id that must still be focused.

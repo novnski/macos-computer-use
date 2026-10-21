@@ -3,7 +3,7 @@ impl MigrationServer {
     /// Type into the observed focused editable control with a guarded route and exact readback.
     #[tool(
         name = "mcu_rust_type_text",
-        description = "Type non-empty text into the focused, revalidated observed editable target. Secure fields refuse; replace of non-empty text requires overwrite=true. Detected Chromium refuses background key text before dispatch (text_keys_require_foreground); text_route=auto uses whole-value delivery for printable background text and keys only with foreground=lease. Accessibility and value routes remain background-only. No route uses the clipboard. Only typing.verified=true confirms exact readback; otherwise observe again and never replay. Returns a successor observation only when safe."
+        description = "Type non-empty text into the focused, revalidated observed editable target. Secure fields refuse; replace of non-empty text requires overwrite=true. Set disable_substitutions=true to suspend only the target app's substitution preferences for this edit; an independent owner journals/restores exact prior values, and substitutions reports suspension/restoration status without typed text. Existing controls or sandboxed apps may still substitute; postReadError=substitutions_applied means readback differed. Detected Chromium refuses background key text before dispatch (text_keys_require_foreground); text_route=auto uses whole-value delivery for printable background text and keys only with foreground=lease. Accessibility and value routes remain background-only. No route uses the clipboard. Only typing.verified=true confirms exact text readback; an unverified edit or unconfirmed restoration requires observation and must never be replayed. Returns a successor observation only when safe."
     )]
     async fn rust_type_text(
         &self,
@@ -12,6 +12,7 @@ impl MigrationServer {
             text,
             mode,
             overwrite,
+            disable_substitutions,
             text_route,
             expected_element_id,
             foreground,
@@ -84,6 +85,7 @@ impl MigrationServer {
                     text,
                     mode: mode.unwrap_or(RustTypeTextMode::Insert).into(),
                     overwrite: overwrite.unwrap_or(false),
+                    disable_substitutions: disable_substitutions.unwrap_or(false),
                     text_route: text_route.unwrap_or(RustTextRoute::Auto).into(),
                     expected_element_id,
                     delivery: match foreground {
@@ -102,11 +104,23 @@ impl MigrationServer {
             .await;
         match result {
             Ok(mut result) => {
+                // Post-read errors can originate beyond this process over engine IPC.
+                // Keep only a static taxonomy: no remote string may echo submitted text.
+                result.post_read_error = result
+                    .post_read_error
+                    .as_deref()
+                    .map(type_text_safe_post_read_code)
+                    .map(str::to_string);
                 let verified = result.typing.as_ref().is_some_and(|typing| typing.verified);
-                if !verified {
+                let post_read_code = result.post_read_error.as_deref();
+                let restoration_unconfirmed = post_read_code == Some("substitution_restore_unconfirmed");
+                let substitutions_applied = post_read_code == Some("substitutions_applied");
+                let unknown_post_read = post_read_code == Some("type_text_post_read_unconfirmed");
+                if !verified || post_read_code.is_some() {
                     // A partial key sequence or an unanswered AX write cannot carry an
-                    // observation that authorizes another write, even if a remote engine
-                    // accidentally attached one. Progress counts remain diagnostic.
+                    // observation that authorizes another write. Any post-read diagnostic,
+                    // including substitution mismatch or unconfirmed preference restoration,
+                    // cannot safely publish a successor even if a remote engine attached one.
                     result.requires_observation = true;
                     result.observation_id = None;
                     result.expires_in_ms = None;
@@ -115,7 +129,17 @@ impl MigrationServer {
                 }
                 let structured =
                     serde_json::to_value(&result).expect("Rust type-text result is serializable");
-                if !verified {
+                if restoration_unconfirmed {
+                    span.finish(
+                        Outcome::Unknown,
+                        Some(SafeLabel::from_static("rust_type_text_substitution_restore_unconfirmed")),
+                    );
+                } else if substitutions_applied {
+                    span.finish(
+                        Outcome::Unknown,
+                        Some(SafeLabel::from_static("rust_type_text_substitutions_applied")),
+                    );
+                } else if !verified || unknown_post_read {
                     span.finish(
                         Outcome::Unknown,
                         Some(SafeLabel::from_static("rust_type_text_unverified")),
@@ -178,6 +202,26 @@ fn type_text_input_error(reason: &'static str) -> CallToolResult {
     response
 }
 
+// The engine's post-read string is diagnostic transport data, never a client
+// message or telemetry label. Preserve documented static codes only.
+fn type_text_safe_post_read_code(code: &str) -> &'static str {
+    match code {
+        "text_readback_unconfirmed" => "text_readback_unconfirmed",
+        "text_write_outcome_unknown" => "text_write_outcome_unknown",
+        "foreground_restore_unconfirmed" => "foreground_restore_unconfirmed",
+        "substitutions_applied" => "substitutions_applied",
+        "substitution_restore_unconfirmed" => "substitution_restore_unconfirmed",
+        "successor_read_deadline" => "successor_read_deadline",
+        "successor_read_unavailable" => "successor_read_unavailable",
+        "successor_read_timeout" => "successor_read_timeout",
+        "successor_read_incomplete" => "successor_read_incomplete",
+        "type_text_outcome_unknown" => "type_text_outcome_unknown",
+        "app_terminated" => "app_terminated",
+        "cancelled_after_dispatch" => "cancelled_after_dispatch",
+        _ => "type_text_post_read_unconfirmed",
+    }
+}
+
 // Never copy an engine-provided code or message into text output: a remote error
 // field is transport data and could otherwise echo submitted content.
 fn type_text_safe_error_code(code: &str) -> &'static str {
@@ -196,6 +240,11 @@ fn type_text_safe_error_code(code: &str) -> &'static str {
         "replace_unsupported" => "replace_unsupported",
         "text_route_unavailable" => "text_route_unavailable",
         "text_keys_require_foreground" => "text_keys_require_foreground",
+        "substitution_guard_failed" => "substitution_guard_failed",
+        "substitution_guard_timeout" => "substitution_guard_timeout",
+        "substitution_journal_failed" => "substitution_journal_failed",
+        "substitution_restore_unconfirmed" => "substitution_restore_unconfirmed",
+        "substitutions_applied" => "substitutions_applied",
         "unsupported_text_character" => "unsupported_text_character",
         "unsupported_key" => "unsupported_key",
         "event_creation_failed" => "event_creation_failed",

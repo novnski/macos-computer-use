@@ -1,5 +1,14 @@
 #[tokio::main]
 async fn main() -> ExitCode {
+    // The independent substitution owner is the same signed executable. It must start
+    // before MCP mode validation, telemetry or engine socket setup: the typing worker
+    // gives it only a private stdin/stdout pipe and a bounded JSON request.
+    let arguments: Vec<_> = std::env::args_os().skip(1).collect();
+    if arguments.len() == 1 && arguments[0] == std::ffi::OsStr::new("--substitution-guard") {
+        let code = mcu_engine::substitutions::run_guard_stdio();
+        return ExitCode::from(u8::try_from(code).unwrap_or(70));
+    }
+
     let migration_probe = std::env::var("MACOS_COMPUTER_USE_MIGRATION_PROBE").as_deref() == Ok("1");
     let connected =
         std::env::var("MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER").as_deref() == Ok("1");
@@ -22,6 +31,9 @@ async fn main() -> ExitCode {
         eprintln!("connected mcu-server requires MACOS_COMPUTER_USE_ENGINE_SOCKET");
         return ExitCode::from(78);
     }
+    // Recover abandoned journals at the next normal launch even if no new typed-text
+    // request arrives. The owner detects live guards and preserves their journals.
+    let _recovered = mcu_engine::substitutions::recover_abandoned();
 
     let telemetry = match TelemetryConfig::new("mcu-server").and_then(Telemetry::start) {
         Ok(value) => value,

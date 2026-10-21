@@ -89,6 +89,34 @@ The E2E keeps exact text, fixture state and trace under a mode-0700 private dire
 result contains scenario names, refusal counts and SHA-256 digests. It scans trace, stderr,
 substitution journals and the public artifact for submitted and rejected sentinel text.
 
+## RM-040D3 server contract (pending integrated VM gate)
+
+`mcu_rust_type_text` adds optional `disable_substitutions: boolean` (default `false`). The MCP
+server forwards it as the engine's `disableSubstitutions` IPC field. When true, the engine's
+independent substitution owner journals and temporarily suspends only the target app's preference
+domain. The owner restores exact prior key values after the edit or on worker death; a normal
+server launch recovers abandoned journals. The connected app-owned engine launches a sibling
+`mcu-substitution-guard` binary; the standalone server also accepts its private
+`--substitution-guard` child mode before MCP startup. The owner takes a bounded JSON request on
+a pipe; the guard protocol and journal carry no submitted text. There is no global-domain write.
+
+The optional `substitutions` result reports `suspension` (`app_domain`,
+`unavailable_no_bundle_id`, or `unavailable_sandboxed`), optional `domain`, `suspended` and
+`alreadyOff` key-name lists, and `restoration` (`restored`, `restore_failed`, or `unconfirmed`).
+`keys` records per-key `restored`, `preserved_user_change`, or `restore_failed`; `reason` is a
+bounded status label. These are status metadata, not evidence that an existing control obeyed
+the changed preferences. Only exact text readback sets `typing.verified=true`.
+
+If the field differs after protected typing, the result has `typing.verified=false` and
+`postReadError=substitutions_applied`. If restoration cannot be confirmed, it has
+`postReadError=substitution_restore_unconfirmed`. Both return no successor observation or effect;
+observe the app and preferences before deciding what happened, and never replay the edit. Guard
+startup/journal failures before dispatch use fixed codes `substitution_guard_failed`,
+`substitution_guard_timeout`, and `substitution_journal_failed`. The MCP server maps all engine
+error and post-read codes to a fixed list before returning them, and telemetry uses only fixed
+labels. Submitted text, prior preference values, journal paths, and guard messages do not enter
+diagnostic fields.
+
 ## Relaunch-safe target discovery
 
 The dispatch-exit case exposed stale AppKit discovery in a long-lived headless server. Rust now
