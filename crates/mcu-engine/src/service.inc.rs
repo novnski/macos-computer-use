@@ -396,6 +396,7 @@ impl EngineService for LocalEngine {
                 | EngineError::WouldReplaceContent
                 | EngineError::ReplaceUnsupported
                 | EngineError::TextRouteUnavailable
+                | EngineError::TextKeysRequireForeground
                 | EngineError::UnsupportedTextCharacter
                 | EngineError::InvalidTextRange
                 | EngineError::TextNotFound
