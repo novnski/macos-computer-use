@@ -69,6 +69,10 @@ From the integrated candidate checkout, after the central build:
 "$HOME/Library/Application Support/macos-computer-use/e2e-lock.sh" bun scripts/vm-e2e.ts run mcu-macos-27 rust-capture-confirmation rust-capture rust-foundation rust-protected-target rust-blocklist
 ```
 
+Exact optimized-product evidence passes confirmation in 7 seconds and still capture in 30 seconds
+at `~/Library/Caches/mcu-vm/mcu-macos-27b/out/2026-10-21T12-37-40-993Z/summary.json`.
+The integrated matrix at `12-08-03-854Z` independently passes confirmation in 9 seconds.
+
 `rust-capture-confirmation` and its native AppKit prompt stand-in both require the VM flag and
 the kernel hypervisor check. A signed native process named `screencaptureui` exercises the real
 protected executable fallback with a harmless fixture bundle ID and no special product test

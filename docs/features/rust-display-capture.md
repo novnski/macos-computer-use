@@ -70,6 +70,10 @@ Run only in the native-fixture VM through the shared lock:
 "$HOME/Library/Application Support/macos-computer-use/e2e-lock.sh" bun scripts/vm-e2e.ts run mcu-macos-27 rust-display-capture rust-capture rust-foundation rust-observe capture-privacy rust-protected-target rust-blocklist rust-engine-read-cancel rust-engine-deadline
 ```
 
+Exact optimized-product display evidence passes in 43 seconds at
+`~/Library/Caches/mcu-vm/mcu-macos-27b/out/2026-10-21T12-47-22-614Z/summary.json`.
+The integrated matrix at `12-08-03-854Z` passes the same suite in 39 seconds.
+
 `rust-display-capture` must save `result.json`, `display.png` and `pixels.json` under
 `artifacts/rust-display-capture-<stamp>/`. It checks real native green pixels, the entire
 padded secure fill, neutral menu-bar/uncovered pixels, omitted never-capture and protected
@@ -86,4 +90,4 @@ capture, and every expected pixel must fit without query clipping.
 
 Static checks do not prove native pixels, cancellation timing, system confirmation, physical
 multi-display/rotation or performance parity. The respective sibling/central lanes own those
-gates. No VM pass or RM-025B completion is claimed here.
+gates. The VM receipts above prove this single-display functional slice, not RM-025B completion.

@@ -26,8 +26,10 @@ SSD-backed Tart test VMs.
 ScreenCaptureKit still-window capture, secure-field redaction, app/privacy refusal and real-pixel
 evidence. The parent remains open for whole-display and video/session capture, first-confirmation
 handling, physical multi-display/rotation and a provenance-bound performance comparison.
-The five sibling source slices are combined in an isolated [integration preparation](features/rust-capture-integration.md)
-from `e3de385`; this is authored source with focused static checks, not central native evidence.
+The five sibling slices and their review fixes are integrated through `d585e98`. Functional
+display/recording/confirmation and alternating performance evidence pass; the strict physical
+multi-display/rotation lane is blocked by the stock Tart VM's single unrotated 2x display.
+See the [RM-025B integration checkpoint](features/rust-capture-integration.md).
 `RM-040D` is complete through `RM-040D3`. D1 owns observed AppKit insertion/replacement and bounded exact readback. D2 owns
 AppKit key/control/focus delivery, foreground leases and Chromium's safe background-key refusal
 with same-observation value reuse. D3 adds app-domain substitution suspension, an independent
@@ -74,6 +76,20 @@ post-helper-split `rust-capture` rerun passes in 20s at
 is claimed. Final still-capture implementation/E2E range is `f21a897` through `fa67c46`; both test
 VMs were stopped after the gate.
 
+Latest `RM-025B` evidence on `mcu-macos-27b`: integrated functional matrix
+`2026-10-21T12-08-03-854Z/summary.json` passes all eleven Rust/new/shared capture suites; only
+unchanged legacy `lease-video` fails its media-duration timing check. Exact pushed baseline
+`232a91e` reproduces that duration failure (and two foreground-busy checks) at
+`12-19-11-413Z`, so it is shared rather than an RM-025B regression. Exact optimized-product
+focused evidence passes confirmation + still capture at `12-37-40-993Z`, display capture at
+`12-47-22-614Z`, and hook-free recording at `11-41-33-458Z`. The provenance/negative contract
+and alternating live performance gate both pass at `12-43-03-122Z`: stable baseline spread 0.4%,
+candidate p50 144.1 ms versus baseline 147.3 ms, both round p50 gates and reply-size gates pass,
+and every measured image has native pixel proof. Physical lane `12-46-03-072Z` is honestly
+`blocked`: one 1920x1080 2x display, rotation 0, with no two-output/mixed-density/quarter-turn
+topology. RM-025B stays open for that native matrix, continuous/high-fps streaming, session
+activity integration and the explicitly unproven internal publication-order races.
+
 Latest `RM-043` evidence on `mcu-macos-27b`: the exact-source canonical gate
 `2026-10-21T10-18-58-693Z/summary.json` passes `rust-workflows` (60s),
 `rust-pointer-cleanup` (10s) and `rust-pointer-foreground` (36s). The workflow lane keeps the
@@ -95,7 +111,7 @@ clean 36/36 artifact is claimed. Final implementation/E2E range is `662af61` thr
 | RM-014 | pending | RM-060, RM-061, RM-063 | Replace the production Swift menu-bar/settings/setup shell with GPUI and the embedded Rust engine. | Gate: signed production identity launches and all interface/setup E2Es pass. |
 | RM-025 | in_progress | RM-025A, RM-025B | Replace proof capture with production capture parity: ScreenCaptureKit, first-capture confirmation, protected/privacy exclusions, multi-display scale/rotation and video/session paths. | `RM-025A` complete; `RM-025B` owns remaining display/video/session and performance gates. |
 | RM-025A | complete | RM-023, RM-035 | Exact still-window ScreenCaptureKit pixels with privacy exclusions, secure-region masking, geometry/alpha/off-display validation, cancellation caller recovery and no replay. | `f21a897`–`fa67c46`; five-suite VM pass `2026-10-21T09-01-11-923Z`; exact-source focused pass `09-06-06-109Z`. |
-| RM-025B | in_progress | RM-025A | Port whole-display and video/session capture, first-confirmation handling, physical multi-display scale/rotation and alternating performance evidence. | Five sibling slices [combined for central validation](features/rust-capture-integration.md); functional VM evidence, physical display topology and staged alternating performance remain open. Sampled 1–5 fps window recording does not establish continuous-stream or session activity parity. |
+| RM-025B | in_progress | RM-025A | Port whole-display and video/session capture, first-confirmation handling, physical multi-display scale/rotation and alternating performance evidence. | [Integrated checkpoint](features/rust-capture-integration.md) through `d585e98`; functional and alternating performance gates pass; physical multi-display/rotation is blocked on stock Tart. Sampled 1–5 fps recording does not establish continuous-stream or session activity parity. |
 | RM-040 | pending | RM-040A, RM-040B, RM-040C, RM-040D | Complete background/foreground keyboard, chords, holds and typed-text routes. | Gate: all native-actions and Chromium keyboard cases pass. |
 | RM-040D | complete | RM-040D1, RM-040D2, RM-040D3 | Add typed-text routing, substitutions policy, line semantics and readback without logging text. | D1-D3 integrated gate `2026-10-21T07-31-27-744Z`; final D3 HEAD `4b0d424`. |
 | RM-040D2 | complete | RM-040D1, RM-040C | Observed foreground/key delivery, one-line Return/Tab and multiline semantics, focus settlement and Chromium safe background value/foreground trusted-key routes. | [D2 contract/evidence](features/rust-type-text-d2.md); `5ea830e`; focused 23/23; touched regression plus final D1 pass; exact matrix 38/39 with pre-action fixture exception and isolated read-budget pass. |

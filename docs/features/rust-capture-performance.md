@@ -89,6 +89,23 @@ or a capable display topology and are excluded from the default suite matrix.
 Operator scripts should consume this command instead of parsing a
 TypeScript object from `vm-e2e.ts`. No installed ops script is changed by this feature.
 
+## Central evidence
+
+Exact same-boot evidence is
+`~/Library/Caches/mcu-vm/mcu-macos-27b/out/2026-10-21T12-43-03-122Z/summary.json`.
+`rust-capture-perf-contract` passes ten fail-closed provenance/claim/root scenarios in one second;
+`rust-capture-perf` passes in 113 seconds against pushed baseline `232a91e` and candidate
+`d585e98`. Baseline round p50 spread is 0.4%. Candidate pooled p50 is 144.1 ms versus baseline
+147.3 ms; candidate round p50s 150.9/141.5 ms satisfy both +5% gates against baseline
+147.3/146.7 ms. Text and non-image reply bytes do not grow. All 80 measured images have native
+pixel evidence and the truncated-PNG negative control is rejected.
+
+The prior fresh attempt at `12-28-22-927Z` was blocked by 30% baseline-round spread; a second
+fresh plan at `12-31-42-945Z` produced a stable but failing +12% candidate result. The admitted
+capture check was then reduced from two fresh probes to one without weakening the mandatory fresh
+post-SCK release gate, producing the passing result above. These superseded runs remain evidence,
+not inputs to the passing comparison.
+
 ## Evidence and limits
 
 The VM writes `artifacts/rust-capture-perf-<runId>/result.json`, `report.md`, native pixel

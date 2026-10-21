@@ -60,6 +60,13 @@ to manufacture a physical result. If runner preparation changes the intended mai
 the lab owner must align its configured Tart mode with the required primary mode first.
 No configuration, VM, lab, build, or UI action was performed while authoring this suite.
 
+Current strict preflight evidence is
+`~/Library/Caches/mcu-vm/mcu-macos-27b/out/2026-10-21T12-46-03-072Z/summary.json`.
+The suite exits 2 with `outcome: blocked` after independently observing one active unmirrored
+1920x1080 display at 2x and rotation 0. The saved plan refuses for
+`two_active_unmirrored_displays_required`, `native_quarter_turn_rotation_required` and
+`adjacent_mixed_density_displays_required`; it captures no pixels and claims no physical pass.
+
 ## Artifacts and scope
 
 `artifacts/rust-capture-displays-<stamp>/result.json` records the copied build manifest (including
@@ -82,4 +89,4 @@ composition, video/session capture, first confirmation and performance have sepa
 Static type/format/Swift checks establish source validity only. A successful run proves the
 observed native virtualized desktop configuration; it does not certify physical monitor
 hardware, unobserved rotations/scales, or unequal X/Y density when the inventory has equal
-axes. No native runtime pass or physical matrix result is claimed by this document.
+axes. The blocked preflight is native runtime evidence, not a successful physical matrix result.

@@ -131,6 +131,12 @@ Run from the integrated candidate, through the existing shared VM lock:
 "$HOME/Library/Application Support/macos-computer-use/e2e-lock.sh" bun scripts/vm-e2e.ts run mcu-macos-27 rust-recording rust-capture rust-observe rust-protected-target rust-blocklist lease-video capture-privacy
 ```
 
+Focused hook-free native evidence passes in 16 seconds at
+`~/Library/Caches/mcu-vm/mcu-macos-27b/out/2026-10-21T11-41-33-458Z/summary.json`.
+The integrated matrix at `12-08-03-854Z` also passes `rust-recording` in 15 seconds. Its only
+capture-set failure is unchanged legacy `lease-video`; pushed baseline `232a91e` reproduces that
+Swift timing failure at `12-19-11-413Z`.
+
 `rust-recording` verifies the hypervisor before compiling or launching any fixture. It records
 the included AppKit privacy fixture, decodes every H.264 frame with AVFoundation, probes the
 secure rectangle and real green fixture pixels, verifies no audio track, and saves first/last
