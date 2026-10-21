@@ -20,6 +20,8 @@ comparison, clean lab shutdown and key deletion/revocation still require the orc
    target tasks and zero to ten prior-pass canaries, sorted by `family/task`. Known
    runner/infrastructure rows cannot become canaries. Selection is
    reproducible; a small catalog may have fewer canaries. Smoke cannot establish plateau.
+   Imported plans also validate the ten-canary cap, disjoint target/canary sets,
+   their selected-task union and the manual-only command policy independently of the digest.
 3. Correlation needs both `family/task` and a nonempty request ID. Only an explicit
    terminal error supplies a cause. Recovered errors, a failed grader and model wording
    alone leave `needs_review`. Conflicting terminal layers also require review. The
@@ -34,6 +36,8 @@ comparison, clean lab shutdown and key deletion/revocation still require the orc
    of its consumed prefix; truncated or rewritten logs fail rather than silently skip.
    A rotated log needs a new path. UTF-8 byte offsets remain exact; invalid UTF-8 and
    non-regular inputs fail rather than acquire lossy source hashes.
+   Watcher reads decode only complete lines, so a multibyte character still being
+   appended in the final unterminated line waits for the next read.
    Problem/stall events latch attention. Nothing kills a process automatically.
 7. State updates hold a per-state directory lock and use an atomic rename. A lock left by
    an interrupted process is not stolen; inspect its `owner.json` and process before
@@ -42,6 +46,9 @@ comparison, clean lab shutdown and key deletion/revocation still require the orc
    published atomically without replacing an existing file; an interrupted publication
    may leave an unused `.tmp` file. Changed inputs need a new directory. Every state
    operation verifies the byte hash of its checkpointed analysis before resuming.
+   Checkpoint completion, status and retained attention must agree with that analysis
+   and the watcher event schema. State paths cannot replace an input or bundle file,
+   and output cannot reside inside the disposable state lock, including directory aliases.
 
 ## Create an immutable round plan
 
@@ -149,8 +156,12 @@ used as end-to-end iteration latency. All trace records must correlate to a plan
 a stalled pending task may have evidence before it has a completed report row. Unknown
 fields are discarded before analysis or issue artifacts are written. Normalized metadata
 must contain no credentials, tool arguments/results, transcript text or screenshot contents;
-original evidence remains at the referenced artifact path. Unstructured legacy error
-messages are reduced to an `unstructured_error` count in drafts.
+original evidence remains at the referenced artifact path. All legacy report error labels
+are reduced to an `unstructured_error` count in drafts; even an identifier-shaped label
+can contain a secret. Normalized trace codes supply the separate, caller-reviewed
+attribution vocabulary.
+Metadata is escaped as literal Markdown text, including image/link and raw-HTML syntax,
+so an expected-state string or artifact label cannot introduce active remote content.
 
 RM-084 keeps nested native span/tool errors nonterminal, including refusals and
 `native_exception` results. Only a correlated process panic/error supplies automatic
@@ -162,11 +173,14 @@ Without terminal normalized evidence, attribution stays `needs_review`; legacy
 `infrastructure` report outcomes still invalidate the affected score and trigger attention.
 Explicit RM-084 runner/infrastructure classifications also exclude a row from valid
 scores, canaries and paired populations; they do not independently supply a triage cause.
-Runner/infrastructure terminal errors and nonterminal `operation_stalled` events become
+Runner/infrastructure terminal errors, nonterminal `operation_stalled` events and
+`trace_ingestion` diagnostics become
 retained `traceAlerts` entries and recommend attention/inspection even for a pending task.
 Pending evidence does not create a completed task result. A nonterminal stall does not
 establish a cause or invalidate an otherwise completed score. Ingestion diagnostics alone
-do not become a product cause.
+do not become a product cause or invalidate a score, but prevent plateau and request
+inspection of lost or malformed telemetry. Terminal runner/infrastructure evidence
+excludes a completed row from valid scores and pairs even when its grader reported a pass.
 
 The watcher parser accepts the existing `ops/watch.sh` event lines: `EVENT progress:`,
 `EVENT problem:`, `EVENT runner exited:`, `EVENT stalled:`, and `EVENT heartbeat:`.
@@ -183,7 +197,9 @@ stable valid populations and no score improvement per suite above `minScoreGain`
 latency improvement above `minLatencyGain`. Thresholds are frozen in the plan and their
 hash must match across the window; rounds with runner/infrastructure alerts cannot
 establish plateau. Older analyses without the threshold hash remain readable but cannot
-establish plateau. The dashboard includes raw/valid denominators and descriptive Wilson
+establish plateau. Latency improvements compare each round with every earlier round
+in the window; a meaningful recovery after an intermediate slowdown cannot be hidden
+by the first round. The dashboard includes raw/valid denominators and descriptive Wilson
 95% intervals; selected
 tasks and repeated adaptive tuning do not support a statistical equivalence claim.
 
@@ -201,6 +217,8 @@ the failure contracts before implementation, including terminal/recovered attrib
 immutable plans/bundles, bad inputs, resumable watcher cursors, and full-round plateau.
 Plateau/budget scenarios live in `e2e/benchmark-iteration-stopping.ts` under the same
 suite and shared CLI harness; all scenarios contribute to the same repeatable artifact.
+Adversarial path, checkpoint, privacy, sparse-trace, imported-plan and latency-recovery
+scenarios live in `e2e/benchmark-iteration-audit.ts` and use that same VM-only harness.
 The offline controller's Markdown rendering is isolated in `eval/lib/iteration-render.ts`.
 
 ```sh

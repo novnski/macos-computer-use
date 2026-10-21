@@ -460,6 +460,41 @@ export function validatePlan(value: unknown): Plan {
       (value.tasks as string[]).every((key) => rebuilt.tasks.includes(key)),
     "invalid planned tasks or protocol",
   );
+  requireValue(
+    Array.isArray(value.targetTasks) &&
+      Array.isArray(value.canaryTasks) &&
+      value.canaryTasks.length <= 10 &&
+      [value.targetTasks, value.canaryTasks].every(
+        (selection) =>
+          unique(selection).length === selection.length &&
+          selection.every(
+            (key) =>
+              typeof key === "string" &&
+              (value.tasks as string[]).includes(key),
+          ),
+      ) &&
+      value.canaryTasks.every(
+        (key) => !(value.targetTasks as string[]).includes(key),
+      ) &&
+      (value.mode === "full"
+        ? value.canaryTasks.length === 0
+        : digest(unique([...value.targetTasks, ...value.canaryTasks])) ===
+          digest(unique(value.tasks as string[]))) &&
+      digest(rebuilt.commands) === digest(value.commands),
+    "invalid target/canary selection or command execution policy",
+  );
+  requireValue(
+    value.previous === undefined ||
+      (record(value.previous) &&
+        nonempty(value.previous.path) &&
+        typeof value.previous.sha256 === "string" &&
+        /^[a-f0-9]{64}$/.test(value.previous.sha256)),
+    "invalid previous report reference",
+  );
+  requireValue(
+    value.canaryTasks.length === 0 || value.previous !== undefined,
+    "canaries require a pinned previous report",
+  );
   if (value.mode === "full")
     requireValue(
       digest(value.tasks) === digest(rebuilt.tasks),

@@ -1,21 +1,23 @@
 // RM-085 offline controller. It never executes supplied commands or imports the live runner.
 
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream, existsSync } from "node:fs";
+import { createReadStream } from "node:fs";
 import {
   link,
   lstat,
   mkdir,
   readFile,
+  realpath,
   rename,
   rm,
   writeFile,
 } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { basename, dirname, resolve } from "node:path";
 import {
   type Analysis,
   analyze,
   dashboard,
+  digestWithout,
   hash,
   issueMarkdown,
   makePlan,
@@ -67,6 +69,7 @@ function path(name: string): string {
 }
 async function load(
   file: string,
+  completeLinesOnly = false,
 ): Promise<{ text: string; reference: Reference }> {
   const info = await lstat(file);
   if (!info.isFile() || info.isSymbolicLink())
@@ -79,7 +82,9 @@ async function load(
   const text = new TextDecoder("utf-8", {
     fatal: true,
     ignoreBOM: true,
-  }).decode(bytes);
+  }).decode(
+    completeLinesOnly ? bytes.subarray(0, bytes.lastIndexOf(10) + 1) : bytes,
+  );
   return { text, reference: { path: file, sha256: hash(bytes) } };
 }
 async function jsonInput(file: string) {
@@ -90,6 +95,48 @@ async function jsonInput(file: string) {
   };
 }
 const serialize = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
+const bundleNames = [
+  "analysis.json",
+  "dashboard.md",
+  "issues.json",
+  "issues.md",
+  "manifest.json",
+];
+async function prospectivePath(file: string): Promise<string> {
+  try {
+    return await realpath(file);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    return resolve(await prospectivePath(dirname(file)), basename(file));
+  }
+}
+async function guardStatePaths(
+  file: string,
+  inputs: string[],
+  output?: string,
+) {
+  const state = await prospectivePath(file);
+  const protectedPaths = await Promise.all(
+    [
+      ...inputs,
+      ...(output ? bundleNames.map((name) => resolve(output, name)) : []),
+    ].map(prospectivePath),
+  );
+  if (protectedPaths.includes(state))
+    throw new Error(
+      "state cannot replace an input or immutable bundle artifact",
+    );
+  if (output) {
+    const folder = await prospectivePath(output);
+    if (folder === state || folder.startsWith(`${state}/`))
+      throw new Error(
+        "analysis output cannot use the state file as a directory",
+      );
+    const lock = await prospectivePath(`${file}.lock`);
+    if (folder === lock || folder.startsWith(`${lock}/`))
+      throw new Error("analysis output cannot be inside the state lock");
+  }
+}
 async function immutable(file: string, text: string, allowIdentical = false) {
   await mkdir(dirname(file), { recursive: true });
   const temp = `${file}.${randomUUID()}.tmp`;
@@ -100,9 +147,15 @@ async function immutable(file: string, text: string, allowIdentical = false) {
       // final artifact that prevents identical-input resume.
       await link(temp, file);
     } catch (error) {
+      const existing =
+        (error as NodeJS.ErrnoException).code === "EEXIST"
+          ? await lstat(file)
+          : undefined;
       if (
         (error as NodeJS.ErrnoException).code !== "EEXIST" ||
         !allowIdentical ||
+        !existing?.isFile() ||
+        existing.isSymbolicLink() ||
         !(await readFile(file)).equals(Buffer.from(text))
       )
         throw new Error(`refusing to replace immutable artifact: ${file}`);
@@ -131,7 +184,15 @@ async function withState<T>(
       serialize({ pid: process.pid, planDigest: plan.digest }),
       { flag: "wx", mode: 0o600 },
     );
-    const state = existsSync(file)
+    const stateInfo = await lstat(file).catch(
+      (error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+        return undefined;
+      },
+    );
+    if (stateInfo && (!stateInfo.isFile() || stateInfo.isSymbolicLink()))
+      throw new Error("state must be a regular file");
+    const state = stateInfo
       ? ((await jsonInput(file)).value as State)
       : newState(plan);
     if (
@@ -153,25 +214,82 @@ async function withState<T>(
           cursor.bytes >= 0 &&
           typeof cursor.sha256 === "string" &&
           /^[a-f0-9]{64}$/.test(cursor.sha256),
-      )
+      ) ||
+      !state.events.every(
+        (event) =>
+          event &&
+          typeof event.id === "string" &&
+          /^[a-f0-9]{64}$/.test(event.id) &&
+          [
+            "progress",
+            "problem",
+            "runner_exited",
+            "stalled",
+            "heartbeat",
+          ].includes(event.kind) &&
+          typeof event.detail === "string" &&
+          event.detail.length <= 1000 &&
+          typeof event.source === "string" &&
+          Object.hasOwn(state.cursors, event.source) &&
+          Number.isSafeInteger(event.offset) &&
+          event.offset >= 0 &&
+          event.offset < state.cursors[event.source].bytes &&
+          event.shouldStop ===
+            (event.kind === "problem" || event.kind === "stalled"),
+      ) ||
+      new Set(state.events.map((event) => event.id)).size !==
+        state.events.length ||
+      (!state.attention && state.events.some((event) => event.shouldStop))
     )
       throw new Error(
         "state does not belong to this plan or has an invalid schema",
       );
-    if (state.analysis) {
+    if (state.analysis !== undefined) {
+      if (
+        !state.analysis ||
+        typeof state.analysis.path !== "string" ||
+        typeof state.analysis.sha256 !== "string" ||
+        !/^[a-f0-9]{64}$/.test(state.analysis.sha256)
+      )
+        throw new Error("invalid checkpoint analysis reference");
       const info = await lstat(state.analysis.path);
       if (!info.isFile() || info.isSymbolicLink())
         throw new Error("checkpoint analysis must be a regular file");
       // An analysis combines several bounded inputs and may be larger than one input.
       // Hash its bytes incrementally rather than imposing the per-input read limit.
       const saved = createHash("sha256");
-      for await (const chunk of createReadStream(state.analysis.path))
+      const chunks: Buffer[] = [];
+      for await (const chunk of createReadStream(state.analysis.path)) {
         saved.update(chunk);
+        chunks.push(Buffer.from(chunk));
+      }
       if (saved.digest("hex") !== state.analysis.sha256)
         throw new Error(
           "checkpoint analysis bytes changed; inspect before resuming",
         );
-    }
+      const checkpoint = JSON.parse(
+        Buffer.concat(chunks).toString("utf8"),
+      ) as Analysis;
+      if (
+        checkpoint.schemaVersion !== 1 ||
+        checkpoint.planDigest !== plan.digest ||
+        checkpoint.digest !== digestWithout(checkpoint) ||
+        !Array.isArray(checkpoint.completedTasks) ||
+        checkpoint.completedTasks.length !== state.completedTasks.length ||
+        !state.completedTasks.every((task) =>
+          checkpoint.completedTasks.includes(task),
+        ) ||
+        state.status !== (checkpoint.complete ? "complete" : "in_progress") ||
+        (!state.attention &&
+          [
+            "stop_for_infrastructure",
+            "review_regressions",
+            "stop_budget",
+          ].includes(checkpoint.stop.recommendation))
+      )
+        throw new Error("state disagrees with its checkpointed analysis");
+    } else if (state.completedTasks.length || state.status !== "planned")
+      throw new Error("state completion requires a checkpointed analysis");
     const result = await operation(state);
     const temp = `${file}.${randomUUID()}.tmp`;
     await writeFile(temp, serialize(state), { flag: "wx", mode: 0o600 });
@@ -240,6 +358,7 @@ try {
         }),
       );
     } else if (command === "status") {
+      await guardStatePaths(path("state"), [path("plan")]);
       const status = await withState(path("state"), plan, async (state) => ({
         ok: true,
         planDigest: plan.digest,
@@ -258,7 +377,8 @@ try {
       }));
       console.log(serialize(status));
     } else if (command === "events") {
-      const log = await load(path("log"));
+      await guardStatePaths(path("state"), [path("plan"), path("log")]);
+      const log = await load(path("log"), true);
       const result = await withState(path("state"), plan, async (state) => {
         const events = parseEvents(state, path("log"), log.text);
         return {
@@ -307,6 +427,17 @@ try {
         elapsedMs,
       );
       const folder = path("out");
+      await guardStatePaths(
+        path("state"),
+        [
+          path("plan"),
+          report.reference.path,
+          ...(traceFile ? [traceFile.reference.path] : []),
+          ...(prior ? [prior.reference.path] : []),
+          ...historyInputs.map((input) => input.reference.path),
+        ],
+        folder,
+      );
       await withState(path("state"), plan, async (state) => {
         if (
           state.completedTasks.some(

@@ -43,12 +43,9 @@ function triage(row: Row, catalog: CatalogTask[], traces: Trace[]): Triage {
         ? "terminal evidence conflicts across layers; inspect causal chain"
         : "no terminal correlated evidence; tool errors or a failed grader alone do not establish cause",
     observed: `${row.outcome} / ${row.status} / score ${row.score}; tool errors: ${
-      Object.entries(row.errors ?? {})
-        .map(
-          ([code, count]) =>
-            `${/^[a-zA-Z0-9_.:/@-]{1,384}$/.test(code) ? code : "unstructured_error"} x${count}`,
-        )
-        .join(", ") || "none recorded"
+      Object.keys(row.errors ?? {}).length
+        ? `unstructured_error x${Object.values(row.errors ?? {}).reduce((sum, count) => sum + count, 0)}`
+        : "none recorded"
     }`,
     expected:
       cause?.expected ||
@@ -132,19 +129,14 @@ export function analyze(
     .map((row) => triage(row, plan.catalog, traces))
     .sort((a, b) => a.task.localeCompare(b.task));
   const invalid = new Set(
-    triaged
+    traces
       .filter(
-        (row) =>
-          row.classification === "infrastructure" ||
-          row.classification === "runner" ||
-          row.evidence.some(
-            (trace) =>
-              trace.terminal &&
-              trace.status === "error" &&
-              (trace.layer === "infrastructure" || trace.layer === "runner"),
-          ),
+        (trace) =>
+          trace.terminal &&
+          trace.status === "error" &&
+          (trace.layer === "infrastructure" || trace.layer === "runner"),
       )
-      .map((row) => row.task),
+      .map(taskKey),
   );
   // Explicit RM-084/legacy invalid classifications affect populations, not causal triage.
   for (const row of report.results)
@@ -153,7 +145,9 @@ export function analyze(
     (trace) =>
       trace.status === "error" &&
       (trace.layer === "infrastructure" || trace.layer === "runner") &&
-      (trace.terminal || trace.code === "operation_stalled"),
+      (trace.terminal ||
+        trace.code === "operation_stalled" ||
+        trace.phase === "trace_ingestion"),
   );
   const scores = unique(plan.catalog.map((task) => task.family))
     .filter((family) => plan.tasks.some((key) => key.startsWith(`${family}/`)))
@@ -232,7 +226,7 @@ export function analyze(
   };
   const issues = new Map<string, Analysis["issues"][number]>();
   for (const row of triaged) {
-    const group = `${row.classification}/${row.phase}/${row.code}`;
+    const group = JSON.stringify([row.classification, row.phase, row.code]);
     const issue = issues.get(group) ?? {
       id: digest(group).slice(0, 12),
       status: "UNSENT" as const,
@@ -346,7 +340,7 @@ function stopping(
     return {
       recommendation: "stop_for_infrastructure",
       reasons: [
-        "Correlated runner/infrastructure terminal or stall evidence requires inspection. Observe the relevant live job and stop it explicitly if needed; pending or nonterminal evidence does not create a completed task result or invalidate its score.",
+        "Correlated runner/infrastructure terminal, stall or ingestion-loss evidence requires inspection. Observe the relevant live job and stop it explicitly if needed; pending or nonterminal evidence does not create a completed task result or invalidate its score.",
       ],
     };
   if (current.scores.some((score) => score.invalid > 0))
@@ -431,11 +425,16 @@ function stopping(
           );
         }),
     );
-    const latency = first.iterationLatencyMs as number;
-    const latencyFlat = window.every(
-      (round) =>
-        (latency - (round.iterationLatencyMs as number)) / latency <=
-        plan.plateau.minLatencyGain,
+    const latencyFlat = window.every((round, index) =>
+      window
+        .slice(0, index)
+        .every(
+          (earlier) =>
+            ((earlier.iterationLatencyMs as number) -
+              (round.iterationLatencyMs as number)) /
+              (earlier.iterationLatencyMs as number) <=
+            plan.plateau.minLatencyGain,
+        ),
     );
     if (scoreFlat && latencyFlat)
       return {

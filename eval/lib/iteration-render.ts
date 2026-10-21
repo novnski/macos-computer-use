@@ -2,7 +2,7 @@
 import { type Analysis, layers } from "./iteration-plan.js";
 
 const markdownText = (value: string) =>
-  value.replace(/[\r\n|]/g, " ").replace(/`/g, "'");
+  value.replace(/[\r\n|]/g, " ").replace(/[\\`*_{}[\]()#+.!<>-]/g, "\\$&");
 const percent = (value: number | null) =>
   value === null ? "unavailable" : `${(value * 100).toFixed(1)}%`;
 export function dashboard(result: Analysis): string {

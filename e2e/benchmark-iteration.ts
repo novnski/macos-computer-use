@@ -18,6 +18,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { Analysis, Plan, Request, State } from "../eval/lib/iteration.js";
+import { verifyAudit } from "./benchmark-iteration-audit.js";
 import { verifyStopping } from "./benchmark-iteration-stopping.js";
 
 if (process.env.MACOS_COMPUTER_USE_E2E_VM !== "1")
@@ -560,6 +561,8 @@ const history = await verifyStopping({
   json,
   checks,
 });
+
+await verifyAudit({ workspace, request, rows, run, read, json, checks });
 
 await run(
   [
