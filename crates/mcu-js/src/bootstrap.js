@@ -3,9 +3,12 @@
   const emit = globalThis.__mcuEmit;
   const bridge = globalThis.__mcuBridge;
   const now = globalThis.__mcuNow;
+  const settle = Promise.resolve.bind(Promise);
   delete globalThis.__mcuEmit;
   delete globalThis.__mcuBridge;
   delete globalThis.__mcuNow;
+  // GC callbacks have no cell lifetime and can otherwise acquire a later cell's authority.
+  delete globalThis.FinalizationRegistry;
   const prepare = hoistDeclarations;
   const timers = new Map();
   let nextTimer = 0;
@@ -43,7 +46,18 @@
   const background = value => { backgroundErrors++; write(`[background error] ${error(value)}`); };
   const call = (method, args) => {
     if (!active) throw new Error("background_work_refused: cell has ended");
-    return JSON.parse(bridge(method, JSON.stringify(args)));
+    let json;
+    try {
+      json = JSON.stringify(args, (_key, value) => {
+        if (["undefined", "function", "symbol", "bigint"].includes(typeof value) ||
+            (typeof value === "number" && !Number.isFinite(value)))
+          throw new TypeError("not JSON");
+        return value;
+      });
+    } catch {
+      throw new TypeError("invalid_input: binding arguments must be finite, acyclic JSON values");
+    }
+    return JSON.parse(bridge(method, json));
   };
   globalThis.cua = Object.freeze({
     call: async (method, args = {}) => call(method, args),
@@ -76,10 +90,10 @@
   globalThis.clearTimeout = globalThis.clearInterval = globalThis.clearImmediate = id => timers.delete(id);
   globalThis.queueMicrotask = callback => {
     if (typeof callback !== "function") throw new TypeError("microtask callback must be a function");
-    Promise.resolve().then(callback).catch(background);
+    settle().then(callback).catch(background);
   };
   return {
-    prepare, format, error,
+    prepare, format, error, settle,
     begin() { active = true; backgroundErrors = 0; },
     failures() { return backgroundErrors; },
     end() { active = false; timers.clear(); },
@@ -90,9 +104,7 @@
         if (timer.repeat) timer.at = current + Math.max(1, timer.ms);
         else timers.delete(id);
         try {
-          const value = timer.callback(...timer.args);
-          if (value && typeof value.then === "function")
-            value.catch(background);
+          settle(timer.callback(...timer.args)).catch(background);
         } catch (value) { background(value); }
       }
     },

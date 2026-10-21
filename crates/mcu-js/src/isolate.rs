@@ -1,10 +1,22 @@
 use crate::{JsBridge, JsCallContext, JsError, JsResult, TEXT_LIMIT};
-use rquickjs::{Context, Ctx, Exception, Function, Object, Persistent, Runtime, Value};
+use rquickjs::{
+    Context, Ctx, Exception, Function, Object, Persistent, Promise, Runtime, Value,
+    promise::{PromiseHookType, PromiseState},
+};
 use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 const MEMORY_LIMIT: usize = 64 * 1024 * 1024;
+
+#[derive(Default)]
+struct AsyncState {
+    promises: HashSet<Persistent<Value<'static>>>,
+    rejections: HashMap<Persistent<Value<'static>>, Persistent<Value<'static>>>,
+}
 
 #[derive(Default)]
 struct Output {
@@ -37,6 +49,8 @@ impl Output {
 }
 
 pub(super) struct Isolate {
+    // Persistent values must be freed before Context and Runtime; hooks capture only Weak.
+    asynchronous: Rc<RefCell<AsyncState>>,
     helpers: Persistent<Object<'static>>,
     context: Context,
     _runtime: Runtime,
@@ -147,7 +161,41 @@ impl Isolate {
                 Ok::<_, rquickjs::Error>(Persistent::save(&ctx, object))
             })
             .map_err(runtime_error)?;
+        let asynchronous = Rc::new(RefCell::new(AsyncState::default()));
+        let promises = Rc::downgrade(&asynchronous);
+        runtime.set_promise_hook(Some(Box::new(move |ctx, event, promise, _parent| {
+            if let Some(state) = promises.upgrade() {
+                let promise = Persistent::save(&ctx, promise);
+                match event {
+                    PromiseHookType::Init => {
+                        state.borrow_mut().promises.insert(promise);
+                    }
+                    PromiseHookType::Resolve => {
+                        state.borrow_mut().promises.remove(&promise);
+                    }
+                    _ => {}
+                }
+            }
+        })));
+        let rejections = Rc::downgrade(&asynchronous);
+        runtime.set_host_promise_rejection_tracker(Some(Box::new(
+            move |ctx, promise, reason, handled| {
+                if let Some(state) = rejections.upgrade() {
+                    let mut state = state.borrow_mut();
+                    let promise = Persistent::save(&ctx, promise);
+                    state.promises.remove(&promise);
+                    if handled {
+                        state.rejections.remove(&promise);
+                    } else {
+                        state
+                            .rejections
+                            .insert(promise, Persistent::save(&ctx, reason));
+                    }
+                }
+            },
+        )));
         Ok(Self {
+            asynchronous,
             helpers,
             context,
             _runtime: runtime,
@@ -167,39 +215,15 @@ impl Isolate {
                 let promise = ctx.eval_promise(source)?;
                 // QuickJS-NG's async-global evaluator wraps the completion value so that a
                 // final promise is not implicitly assimilated. This is the pinned engine ABI.
-                let completion = loop {
-                    if control.check().is_err() {
-                        return Err(rquickjs::Error::WouldBlock);
-                    }
-                    if let Some(result) = promise.result::<Value>() {
-                        break result?;
-                    }
-                    if !ctx.execute_pending_job() {
-                        helpers.get::<_, Function>("poll")?.call::<_, ()>(())?;
-                        std::thread::sleep(Duration::from_millis(1));
-                    }
-                };
+                let completion =
+                    settle_promise(&ctx, promise, &helpers, &control, &self.asynchronous)?;
                 let value = completion
                     .as_object()
                     .ok_or(rquickjs::Error::Unknown)?
                     .get::<_, Value>("value")?;
-                // Resolve a final promise as well as a top-level awaited expression.
-                let value = if let Some(promise) = value.as_promise() {
-                    loop {
-                        if control.check().is_err() {
-                            return Err(rquickjs::Error::WouldBlock);
-                        }
-                        if let Some(result) = promise.result::<Value>() {
-                            break result?;
-                        }
-                        if !ctx.execute_pending_job() {
-                            helpers.get::<_, Function>("poll")?.call::<_, ()>(())?;
-                            std::thread::sleep(Duration::from_millis(1));
-                        }
-                    }
-                } else {
-                    value
-                };
+                // Promise.resolve assimilates arbitrary thenables, including throwing proxies.
+                let promise: Promise = helpers.get::<_, Function>("settle")?.call((value,))?;
+                let value = settle_promise(&ctx, promise, &helpers, &control, &self.asynchronous)?;
                 if !value.is_undefined() {
                     let text: String = helpers.get::<_, Function>("format")?.call((value,))?;
                     self.output.lock().expect("cell output").write(text);
@@ -221,8 +245,30 @@ impl Isolate {
             });
             // A failed cell also drains its microtasks before returning. A nonterminating chain
             // is interrupted and resets the epoch; none can spill into a subsequent cell.
-            while ctx.execute_pending_job() {
-                control.check()?;
+            let mut unhandled = false;
+            loop {
+                while ctx.execute_pending_job() {
+                    control.check()?;
+                }
+                let rejections = std::mem::take(&mut self.asynchronous.borrow_mut().rejections);
+                if rejections.is_empty() {
+                    break;
+                }
+                unhandled = true;
+                for reason in rejections.into_values() {
+                    control.check()?;
+                    let reason = reason.restore(&ctx).map_err(runtime_error)?;
+                    let text: String = helpers
+                        .get::<_, Function>("error")
+                        .and_then(|function| function.call((reason,)))
+                        .map_err(runtime_error)?;
+                    self.output
+                        .lock()
+                        .expect("cell output")
+                        .write(format!("[background error] {text}"));
+                }
+                // Exception formatting can itself schedule work through a hostile proxy.
+                // Drain that work under this same cell before deciding its terminal outcome.
             }
             let failures: usize = helpers
                 .get::<_, Function>("failures")
@@ -233,8 +279,22 @@ impl Isolate {
                 .and_then(|function| function.call::<_, ()>(()))
                 .map_err(runtime_error)?;
             control.check()?;
+            let pending = self.asynchronous.borrow().promises.iter().any(|promise| {
+                promise
+                    .clone()
+                    .restore(&ctx)
+                    .ok()
+                    .and_then(Value::into_promise)
+                    .is_some_and(|promise| promise.state() == PromiseState::Pending)
+            });
+            if pending {
+                return Err(JsError::new(
+                    "background_work_refused",
+                    "cell left unresolved promises; runtime reset to prevent later-cell effects",
+                ));
+            }
             result.and_then(|()| {
-                if failures > 0 {
+                if failures > 0 || unhandled {
                     Err(JsError::new(
                         "javascript_exception",
                         "cell completed with background callback errors (see output)",
@@ -244,11 +304,38 @@ impl Isolate {
                 }
             })
         });
+        *self.asynchronous.borrow_mut() = AsyncState::default();
         *self.active.lock().expect("cell control") = None;
         JsResult {
             output: self.output.lock().expect("cell output").take(),
             error: result.err(),
             generation: control.generation,
+        }
+    }
+}
+
+fn settle_promise<'js>(
+    ctx: &Ctx<'js>,
+    promise: Promise<'js>,
+    helpers: &Object<'js>,
+    control: &JsCallContext,
+    asynchronous: &RefCell<AsyncState>,
+) -> rquickjs::Result<Value<'js>> {
+    loop {
+        if control.check().is_err() {
+            return Err(rquickjs::Error::WouldBlock);
+        }
+        if let Some(result) = promise.result::<Value>() {
+            // Reading via the embedding API is the cell's own rejection handler.
+            asynchronous
+                .borrow_mut()
+                .rejections
+                .remove(&Persistent::save(ctx, promise.as_value().clone()));
+            return result;
+        }
+        if !ctx.execute_pending_job() {
+            helpers.get::<_, Function>("poll")?.call::<_, ()>(())?;
+            std::thread::sleep(Duration::from_millis(1));
         }
     }
 }

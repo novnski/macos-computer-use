@@ -17,9 +17,13 @@ JavaScript parser; QuickJS performs syntax validation after rewriting.
 
 Cells return synchronous completion values and settled promises, including
 top-level await. QuickJS-NG's async global evaluator returns a `{value}` envelope;
-the pinned adapter unwraps that envelope and then settles a final promise.
+the pinned adapter unwraps that envelope and then uses `Promise.resolve` to settle
+the final value, including arbitrary thenables and throwing `then` getters/proxies.
 Thrown values, syntax errors, and rejected promises become prompt
-`javascript_exception` errors. Output from `console` and `nodeRepl.write` shares
+`javascript_exception` errors. Unhandled promise rejections are reported as
+background errors after draining the cell's jobs; attaching a handler in that same
+drain does not produce a false failure. Timer callbacks also assimilate thenables.
+Output from `console` and `nodeRepl.write` shares
 a 24 KiB UTF-8 byte limit and a truncation notice. Object inspection has bounded
 depth/property counts, handles cycles, and does not invoke property getters.
 Code is capped at 256 KiB, the heap at 64 MiB, and the native stack at 512 KiB.
@@ -32,11 +36,18 @@ immediately; a timeout or active cancellation advances the generation before its
 terminal reply. Cancelled queued cells never run and do not cancel their active
 predecessor. A failed generation is dropped, so fresh calls get a fresh context.
 There is no retry path. A client must observe before deciding to repeat an effect.
+Session destruction closes its queue, cancels its lifetime and joins its isolate
+thread, so an executing evaluator is never detached from its owner.
 
 Timers exist to settle the active cell. On success or error, the cell clears its
-remaining timers and drains its microtasks before replying; ended-cell bindings
-and output refuse `background_work_refused`. No callback runs after a terminal
-response. This checkpoint has no Node compatibility APIs (`require`, `process`,
+remaining timers and drains its microtasks before replying. A cell that still owns
+unresolved promises is refused with `background_work_refused` and resets its
+generation before replying. This checkpoint deliberately does not support saving
+a pending resolver for a later cell: its old continuation must not inherit that
+later cell's output or bridge authority. Settled promises and ordinary bindings
+remain persistent. No callback runs after a terminal response. This checkpoint has
+no `FinalizationRegistry` because garbage-collection callbacks have no cell lifetime;
+the engine also refuses blocking `Atomics.wait`. It has no Node compatibility APIs (`require`, `process`,
 `Buffer`, filesystem modules), image emission, or native/browser implementations.
 Those calls fail explicitly with `unsupported_api`; they cannot silently enter
 the legacy TypeScript controller. It is an execution environment, not a security
@@ -49,12 +60,17 @@ settle before returning, and never replay a request. A captured Tokio handle may
 drive RM-051's async browser transport from the isolate thread. Method policy and
 native/browser ownership stay in their owning crates; no browser implementation
 is embedded here. JSON bridge arguments and results each have a 1 MiB limit.
+Argument serialization refuses cycles, BigInt, non-finite numbers and values that
+JSON would otherwise silently omit; errors do not echo the method or arguments.
 
 `rust-js` is a VM-only real-MCP-process E2E suite. It covers persistent/repeated
 bindings, rewrite scopes, completion/promise/error behavior, timers and recovery,
 UTF-8 output limits, connection isolation, absent Node APIs, unsupported bindings,
 CPU timeout, reset/timeout/active-cancellation queue invalidation and queued-only
-cancellation. Acceptance records and trace paths are retained in
+cancellation. Review coverage adds final/timer thenables, throwing proxies,
+detached versus handled rejections, unresolved-continuation refusal, serialization
+and trace privacy, unsupported image data URLs, and heap/stack recovery.
+Acceptance records and trace paths are retained in
 `artifacts/rust-js-<stamp>/result.json`, including failed runs. Repeat with:
 
 ```sh

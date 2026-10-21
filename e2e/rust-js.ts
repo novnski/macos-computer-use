@@ -2,6 +2,8 @@
 // Failure inventory: lost/redeclared bindings, scope rewrites inside strings/functions, async
 // errors becoming timeouts, unbounded output, stale queued effects after reset/timeout/cancel,
 // failed-cell timers leaking to later cells, session sharing, and an accidental Node fallback.
+// Async review failures: final thenables are not settled, timer thenables need a nonexistent
+// .catch, rejected detached jobs report success, and saved pending continuations act in later cells.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -27,6 +29,8 @@ const trace = resolve(artifact, "trace.jsonl");
 const evidence: unknown[] = [];
 const connect = async (suffix: string) => {
   const client = new Client({ name: `rust-js-${suffix}`, version: "1" });
+  const tracePath =
+    suffix === "main" ? trace : resolve(artifact, `${suffix}-trace.jsonl`);
   const transport = new StdioClientTransport({
     command: binary,
     env: {
@@ -37,8 +41,7 @@ const connect = async (suffix: string) => {
       ),
       MACOS_COMPUTER_USE_MIGRATION_PROBE: "1",
       MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER: "0",
-      MACOS_COMPUTER_USE_TRACE_FILE:
-        suffix === "main" ? trace : resolve(artifact, `${suffix}-trace.jsonl`),
+      MACOS_COMPUTER_USE_TRACE_FILE: tracePath,
       MACOS_COMPUTER_USE_LOG_STDERR: "0",
     },
     stderr: "pipe",
@@ -48,7 +51,7 @@ const connect = async (suffix: string) => {
     stderr += String(chunk);
   });
   await client.connect(transport);
-  return { client, stderr: () => stderr };
+  return { client, transport, tracePath, stderr: () => stderr };
 };
 type ToolResult = Awaited<ReturnType<Client["callTool"]>>;
 const text = (result: ToolResult) =>
@@ -74,22 +77,29 @@ const ok = async (code: string, expected: RegExp) => {
   assert.notEqual(result.isError, true, text(result));
   assert.match(text(result), expected);
 };
-const starts = async () =>
-  (await readFile(trace, "utf8").catch(() => ""))
+const starts = async (tracePath = trace) =>
+  (await readFile(tracePath, "utf8").catch(() => ""))
     .split("\n")
     .filter(
       (line) => line.includes('"span_start"') && line.includes('"mcp.rust_js"'),
     ).length;
-const waitStarts = async (count: number) => {
+const waitStarts = async (count: number, tracePath = trace) => {
   const deadline = Date.now() + 5000;
-  while ((await starts()) < count) {
+  while ((await starts(tracePath)) < count) {
     assert.ok(Date.now() < deadline, `server accepted ${count} JS calls`);
     await Bun.sleep(10);
   }
 };
 try {
   const catalog = await client.listTools();
-  assert.ok(catalog.tools.some((tool) => tool.name === "mcu_rust_js"));
+  const javascript = catalog.tools.find((tool) => tool.name === "mcu_rust_js");
+  assert.ok(javascript);
+  assert.deepEqual(javascript.inputSchema.required, ["code"]);
+  assert.deepEqual(
+    Object.keys(javascript.inputSchema.properties ?? {}).sort(),
+    ["code", "timeout_ms"],
+  );
+  assert.equal(javascript.inputSchema.additionalProperties, false);
   assert.ok(catalog.tools.some((tool) => tool.name === "mcu_rust_js_reset"));
   await ok("const number = 2; let bag = { n: 3 }; number + bag.n", /^5$/);
   await ok("let number = 7; const bag = { n: 4 }; number + bag.n", /^11$/);
@@ -115,6 +125,19 @@ try {
   await ok("const awaited = await Promise.resolve(19); awaited", /^19$/);
   await ok("awaited + 1", /^20$/);
   await ok("Promise.resolve(31)", /^31$/);
+  await ok("({ then(resolve) { resolve(41) } })", /^41$/);
+  for (const code of [
+    "({ get then() { throw new Error('then-getter-marker') } })",
+    "new Proxy({}, { get() { throw new Error('proxy-marker') } })",
+    "new Proxy({}, { ownKeys() { throw new Error('proxy-marker') } })",
+  ]) {
+    const result = await run(code);
+    assert.equal(result.isError, true);
+    assert.match(
+      text(result),
+      /javascript_exception:.*(?:then-getter|proxy)-marker/,
+    );
+  }
   await ok(
     "queueMicrotask(() => nodeRepl.write('microtask-finished'))",
     /microtask-finished/,
@@ -129,6 +152,31 @@ try {
   assert.equal(callbackError.isError, true);
   assert.match(text(callbackError), /background error.*timer-marker/);
   assert.match(text(callbackError), /cell-finished/);
+  await ok(
+    "var timerThenable = false; setTimeout(() => ({ then(resolve) { timerThenable = true; resolve() } }), 0); await new Promise(r => setTimeout(r, 15)); timerThenable",
+    /^true$/,
+  );
+  for (const code of [
+    "Promise.reject(new Error('detached-marker')); 'cell-finished'",
+    "Promise.resolve().then(() => { throw new Error('detached-marker') }); 'cell-finished'",
+    "setTimeout(() => ({ then(_resolve, reject) { reject(new Error('detached-marker')) } }), 0); await new Promise(r => setTimeout(r, 15)); 'cell-finished'",
+  ]) {
+    const result = await run(code);
+    assert.equal(result.isError, true);
+    assert.match(text(result), /background error.*detached-marker/);
+    assert.match(text(result), /cell-finished/);
+  }
+  await ok(
+    "var caughtLater = Promise.reject(new Error('handled-marker')); queueMicrotask(() => caughtLater.catch(() => {})); 'handled'",
+    /^handled$/,
+  );
+  const pending = await run(
+    "var lateResolver; new Promise(r => lateResolver = r).then(() => nodeRepl.write('forbidden-late-output')); 'pending-cell'",
+  );
+  assert.equal(pending.isError, true);
+  assert.match(text(pending), /background_work_refused/);
+  assert.doesNotMatch(text(pending), /forbidden-late-output/);
+  await ok("typeof lateResolver", /^undefined$/);
   await ok(
     "console.log('log', 1); console.table([{ a: 2 }]); nodeRepl.write({ nested: { ok: true } })",
     /nested:.*ok: true/,
@@ -167,17 +215,85 @@ try {
     "[typeof process, typeof require, typeof Bun, typeof Buffer].join(',')",
     /^undefined,undefined,undefined,undefined$/,
   );
+  await ok("typeof FinalizationRegistry", /^undefined$/);
+  const blocking = await run(
+    "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0)",
+    100,
+  );
+  assert.equal(blocking.isError, true);
+  assert.match(text(blocking), /javascript_exception/);
+  assert.doesNotMatch(text(blocking), /timed out/);
+  const image = await run(
+    "await nodeRepl.emitImage('data:image/png;base64,private-image-marker')",
+  );
+  assert.equal(image.isError, true);
+  assert.match(text(image), /unsupported_api/);
+  assert.doesNotMatch(text(image), /private-image-marker/);
+  assert.ok(image.content.every((item) => item.type === "text"));
+  await ok(
+    "var cyclic = { number: NaN, big: 3n }; cyclic.self = cyclic; nodeRepl.write(cyclic)",
+    /number: NaN, big: 3, self: \[Circular\]/,
+  );
+  for (const code of [
+    "await cua.call('private-method-marker', { value: NaN })",
+    "await cua.call('private-method-marker', { value: Infinity })",
+    "await cua.call('private-method-marker', { value: 3n })",
+    "await cua.call('private-method-marker', cyclic)",
+  ]) {
+    const result = await run(code);
+    assert.equal(result.isError, true);
+    assert.match(text(result), /invalid_input/);
+    assert.doesNotMatch(text(result), /private-method-marker/);
+  }
+  for (const code of [
+    "new ArrayBuffer(80 * 1024 * 1024)",
+    "function recurse() { return recurse() }; recurse()",
+  ]) {
+    const result = await run(code);
+    assert.equal(result.isError, true);
+    assert.match(text(result), /javascript_exception|runtime_failure/);
+    await ok("'limit-recovered'", /^limit-recovered$/);
+  }
+  await ok(
+    "var connectionMarker = 'main-only'; connectionMarker",
+    /^main-only$/,
+  );
   const peer = await connect("peer");
   other = peer.client;
   const isolated = await other.callTool({
     name: "mcu_rust_js",
-    arguments: { code: "typeof number" },
+    arguments: { code: "typeof connectionMarker" },
   });
   assert.equal(
     text(isolated),
     "undefined",
     "MCP connections do not share bindings",
   );
+  const closing = other
+    .callTool({
+      name: "mcu_rust_js",
+      arguments: { code: "while (true) {}", timeout_ms: 5000 },
+    })
+    .then(
+      (result) => ({ result }),
+      (error) => ({ error: String(error) }),
+    );
+  await waitStarts(2, peer.tracePath);
+  const pid = peer.transport.pid;
+  const closeStarted = Date.now();
+  await other.close();
+  other = undefined;
+  evidence.push({
+    disconnected: await closing,
+    pid,
+    closeMs: Date.now() - closeStarted,
+  });
+  assert.ok(
+    Date.now() - closeStarted < 1500,
+    "disconnect stops a CPU cell before forced transport teardown",
+  );
+  assert.ok(pid, "server process id is available");
+  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
 
   // A failed cell's timers cannot mutate the next cell, even when that cell yields to a timer.
   await run(
@@ -257,6 +373,11 @@ try {
   const invalid = await run("x".repeat(262145));
   assert.equal(invalid.isError, true);
   assert.match(text(invalid), /invalid_input/);
+  const traceText = await readFile(trace, "utf8");
+  assert.doesNotMatch(
+    traceText,
+    /private-method-marker|private-image-marker|lateResolver/,
+  );
   outcome = "passed";
 } catch (error) {
   failure = String(error);

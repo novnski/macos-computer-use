@@ -121,7 +121,8 @@ struct Job {
     reply: oneshot::Sender<JsResult>,
 }
 struct SessionInner {
-    sender: mpsc::SyncSender<Job>,
+    sender: Option<mpsc::SyncSender<Job>>,
+    thread: Option<std::thread::JoinHandle<()>>,
     generation: Arc<AtomicU64>,
     reset_token: Arc<Mutex<CancellationToken>>,
     lifetime: CancellationToken,
@@ -129,6 +130,12 @@ struct SessionInner {
 impl Drop for SessionInner {
     fn drop(&mut self) {
         self.lifetime.cancel();
+        // Close an idle receiver, then wait for cancellation and isolate destruction. Dropping
+        // a JoinHandle would otherwise detach work beyond this session's lifetime.
+        self.sender.take();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
     }
 }
 
@@ -146,7 +153,7 @@ impl JsSession {
         let (sender, receiver) = mpsc::sync_channel::<Job>(32);
         let generation = Arc::new(AtomicU64::new(1));
         let reset_token = Arc::new(Mutex::new(CancellationToken::new()));
-        std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name("mcu-js".into())
             .spawn(move || {
                 let mut engine: Option<(u64, Isolate)> = None;
@@ -185,7 +192,11 @@ impl JsSession {
                     if result.error.as_ref().is_some_and(|error| {
                         matches!(
                             error.code,
-                            "timeout" | "cancelled" | "generation_invalidated" | "runtime_failure"
+                            "timeout"
+                                | "cancelled"
+                                | "generation_invalidated"
+                                | "runtime_failure"
+                                | "background_work_refused"
                         )
                     }) {
                         // Only the generation that failed may advance the epoch. A concurrent reset wins.
@@ -198,7 +209,8 @@ impl JsSession {
             .expect("JavaScript isolate thread could not start");
         Self {
             inner: Arc::new(SessionInner {
-                sender,
+                sender: Some(sender),
+                thread: Some(thread),
                 generation,
                 reset_token,
                 lifetime,
@@ -250,11 +262,16 @@ impl JsSession {
         if let Err(error) = control.check() {
             return fail(error);
         }
-        match self.inner.sender.try_send(Job {
-            code,
-            control,
-            reply,
-        }) {
+        match self
+            .inner
+            .sender
+            .as_ref()
+            .expect("live session sender")
+            .try_send(Job {
+                code,
+                control,
+                reply,
+            }) {
             Ok(()) => response.await.unwrap_or_else(|_| {
                 fail(JsError::new(
                     "runtime_failure",
