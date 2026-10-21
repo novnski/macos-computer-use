@@ -3,7 +3,7 @@ impl MigrationServer {
     /// Type into the observed focused editable control with a guarded route and exact readback.
     #[tool(
         name = "mcu_rust_type_text",
-        description = "Type non-empty text into the focused, revalidated observed editable target. Secure fields refuse; replace of non-empty text requires overwrite=true. Detected Chromium refuses background key text before dispatch (text_keys_require_foreground); use foreground=lease for keys, or auto/value for printable background text. Auto printable Chromium uses whole-value delivery; Accessibility and value routes remain background-only. No route uses the clipboard. Only typing.verified=true confirms exact readback; otherwise observe again and never replay. Returns a successor observation only when safe."
+        description = "Type non-empty text into the focused, revalidated observed editable target. Secure fields refuse; replace of non-empty text requires overwrite=true. Detected Chromium refuses background key text before dispatch (text_keys_require_foreground); text_route=auto uses whole-value delivery for printable background text and keys only with foreground=lease. Accessibility and value routes remain background-only. No route uses the clipboard. Only typing.verified=true confirms exact readback; otherwise observe again and never replay. Returns a successor observation only when safe."
     )]
     async fn rust_type_text(
         &self,
