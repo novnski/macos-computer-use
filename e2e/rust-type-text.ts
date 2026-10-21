@@ -25,6 +25,7 @@ import {
 } from "./focus-guard.js";
 import { rustObservation } from "./rust-observation-result.js";
 import { runCoreScenarios } from "./rust-type-text-core.js";
+import { runPostconsumeScenarios } from "./rust-type-text-postconsume.js";
 import { assertTypeTextTrace } from "./rust-type-text-trace.js";
 import { signForTests } from "./sign.js";
 
@@ -99,6 +100,7 @@ export type FixtureState = {
   selectedTextReadbackStalls: number;
   valueGetterCallsSinceArm: number;
   valueRaceTriggers: number;
+  valueGetterStallFinishedCount: number;
 };
 export type ToolReply = Awaited<ReturnType<Client["callTool"]>>;
 const resultText = (reply: ToolReply) =>
@@ -322,32 +324,14 @@ try {
     rejectedSecret,
   });
 
-  await check("postconsume_value_race_refuses_dispatch", async () => {
-    await command("clear");
-    await command("focus follow");
-    const observation = await observe();
-    await command("post-consume-value-race 4");
-    const before = await readState();
-    await refusal(
-      await type(observation.observationId, "NoStaleWrite", {
-        text_route: "accessibility",
-      }),
-      "type_text_outcome_unknown",
-    );
-    const after = await readState();
-    requireTrue(
-      after.valueRaceTriggers === before.valueRaceTriggers + 1 &&
-        after.follow === "Race changed after consumption",
-      "post-consume fixture mutation did not occur",
-    );
-    requireTrue(
-      after.selectedTextSetterCalls === before.selectedTextSetterCalls,
-      "text was written after post-consume value changed",
-    );
-    await refusal(
-      await type(observation.observationId, "Replay"),
-      "stale_observation",
-    );
+  await runPostconsumeScenarios({
+    check,
+    command,
+    observe,
+    type,
+    refusal,
+    readState,
+    fixtureState,
   });
 
   await check("ax_noop_uncertain_and_fresh_recovery", async () => {
@@ -541,6 +525,7 @@ try {
     "Recovered",
     "ReadbackOnce",
     "NoStaleWrite",
+    "NoWriteOnSlowRead",
     "ExitDuringDispatch",
   ]) {
     requireTrue(

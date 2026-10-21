@@ -4,6 +4,7 @@ import AppKit
 
 let statePath = CommandLine.arguments.dropFirst().first ?? ""
 let exitMarker = statePath + ".selected-text-exit"
+let getterStallMarker = statePath + ".post-consume-getter-stall-started"
 var selectedTextFault = "normal"
 var selectedTextSetterCalls = 0
 var selectedTextAppliedCalls = 0
@@ -16,6 +17,9 @@ var commandRevision = 0
 var valueGetterCallsSinceArm = 0
 var valueRaceAtGetter = 0
 var valueRaceTriggers = 0
+var valueStallAtGetter = 0
+var valueStallMs = 0
+var valueGetterStallFinishedCount = 0
 
 final class TextView: NSTextView {
     override func setAccessibilitySelectedText(_ text: String?) {
@@ -39,12 +43,19 @@ final class TextView: NSTextView {
     }
 
     @objc(accessibilityValue) func fixtureAccessibilityValue() -> String? {
-        if valueRaceAtGetter > 0 {
+        if valueRaceAtGetter > 0 || valueStallAtGetter > 0 {
             valueGetterCallsSinceArm += 1
             if valueGetterCallsSinceArm == valueRaceAtGetter {
                 valueRaceAtGetter = 0
                 valueRaceTriggers += 1
                 string = "Race changed after consumption"
+            }
+            if valueGetterCallsSinceArm == valueStallAtGetter {
+                valueStallAtGetter = 0
+                _ = FileManager.default.createFile(atPath: getterStallMarker, contents: Data())
+                usleep(useconds_t(valueStallMs * 1000))
+                valueGetterStallFinishedCount += 1
+                valueStallMs = 0
             }
         }
         if readbackPending {
@@ -140,6 +151,13 @@ final class Fixture: NSObject, NSApplicationDelegate {
         case "post-consume-value-race":
             valueGetterCallsSinceArm = 0
             valueRaceAtGetter = Int(argument) ?? 0
+            valueStallAtGetter = 0
+        case "post-consume-value-stall":
+            let words = argument.split(separator: " ")
+            valueGetterCallsSinceArm = 0
+            valueRaceAtGetter = 0
+            valueStallAtGetter = Int(words.first ?? "") ?? 0
+            valueStallMs = Int(words.last ?? "") ?? 0
         case "stall": stallNextInsertMs = Int(argument) ?? 0
         default: break
         }
@@ -169,6 +187,7 @@ final class Fixture: NSObject, NSApplicationDelegate {
             "selectedTextReadbackStalls": selectedTextReadbackStalls,
             "valueGetterCallsSinceArm": valueGetterCallsSinceArm,
             "valueRaceTriggers": valueRaceTriggers,
+            "valueGetterStallFinishedCount": valueGetterStallFinishedCount,
         ]
         if let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]) {
             try? data.write(to: URL(fileURLWithPath: statePath + ".tmp"))
