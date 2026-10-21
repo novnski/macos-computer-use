@@ -1,0 +1,184 @@
+// Focused RM-040D native fixture. Faults are opt-in and never inspect or persist submitted text.
+// Usage: rust-type-text-fixture <private-state.json>; commands arrive in <state>.cmd.
+import AppKit
+
+let statePath = CommandLine.arguments.dropFirst().first ?? ""
+let exitMarker = statePath + ".selected-text-exit"
+var selectedTextFault = "normal"
+var selectedTextSetterCalls = 0
+var selectedTextAppliedCalls = 0
+var selectedTextNoopCalls = 0
+var selectedTextReadbackStalls = 0
+var readbackStallMs = 0
+var readbackPending = false
+var stallNextInsertMs = 0
+var commandRevision = 0
+var valueGetterCallsSinceArm = 0
+var valueRaceAtGetter = 0
+var valueRaceTriggers = 0
+
+final class TextView: NSTextView {
+    override func setAccessibilitySelectedText(_ text: String?) {
+        selectedTextSetterCalls += 1
+        if selectedTextFault == "exit" {
+            _ = FileManager.default.createFile(atPath: exitMarker, contents: Data())
+            exit(0)
+        }
+        if selectedTextFault == "noop" {
+            selectedTextNoopCalls += 1
+            return
+        }
+        if stallNextInsertMs > 0 {
+            let ms = stallNextInsertMs
+            stallNextInsertMs = 0
+            usleep(useconds_t(ms * 1000))
+        }
+        super.setAccessibilitySelectedText(text)
+        selectedTextAppliedCalls += 1
+        if readbackStallMs > 0 { readbackPending = true }
+    }
+
+    @objc(accessibilityValue) func fixtureAccessibilityValue() -> String? {
+        if valueRaceAtGetter > 0 {
+            valueGetterCallsSinceArm += 1
+            if valueGetterCallsSinceArm == valueRaceAtGetter {
+                valueRaceAtGetter = 0
+                valueRaceTriggers += 1
+                string = "Race changed after consumption"
+            }
+        }
+        if readbackPending {
+            readbackPending = false
+            let ms = readbackStallMs
+            readbackStallMs = 0
+            selectedTextReadbackStalls += 1
+            usleep(useconds_t(ms * 1000))
+        }
+        return string
+    }
+}
+
+final class Checkbox: NSButton {
+    override var canBecomeKeyView: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+}
+
+final class Canvas: NSView {
+    override var acceptsFirstResponder: Bool { true }
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { NSAccessibility.Role(rawValue: "AXLayoutArea") }
+    override func accessibilityLabel() -> String? { "Canvas" }
+}
+
+final class Fixture: NSObject, NSApplicationDelegate {
+    var window: NSWindow!
+    var follow: TextView!
+    let field = NSTextField(string: "")
+    let prefilled = NSTextField(string: "Keep this text")
+    let secure = NSSecureTextField(string: "hunter2")
+    let checkbox = Checkbox(checkboxWithTitle: "Checkbox", target: nil, action: nil)
+    let canvas = Canvas(frame: NSRect(x: 0, y: 0, width: 100, height: 30))
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let area = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 900)
+        window = NSWindow(contentRect: NSRect(x: area.minX + 40, y: area.minY + 40, width: 520, height: 440),
+                          styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.title = "Rust Type Text Fixture"
+        window.isReleasedWhenClosed = false
+        guard let content = window.contentView else { fatalError("missing content view") }
+        let scroll = NSScrollView(frame: NSRect(x: 20, y: 290, width: 400, height: 110))
+        follow = TextView(frame: NSRect(x: 0, y: 0, width: 400, height: 110))
+        follow.setAccessibilityLabel("AppKit text view")
+        scroll.documentView = follow
+        scroll.hasVerticalScroller = true
+        content.addSubview(scroll)
+        for (item, name, y) in [(field, "AppKit text field", 245.0),
+                                (prefilled, "Prefilled field", 205.0),
+                                (secure, "Secret field", 165.0)] {
+            item.frame = NSRect(x: 20, y: y, width: 300, height: 26)
+            item.setAccessibilityLabel(name)
+            content.addSubview(item)
+        }
+        checkbox.frame = NSRect(x: 20, y: 120, width: 180, height: 26)
+        checkbox.setAccessibilityLabel("Checkbox")
+        content.addSubview(checkbox)
+        canvas.frame = NSRect(x: 20, y: 70, width: 180, height: 30)
+        content.addSubview(canvas)
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(prefilled)
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in self?.write() }
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    func command(_ text: String) {
+        commandRevision += 1
+        let parts = text.split(separator: " ", maxSplits: 1).map(String.init)
+        let argument = parts.count > 1 ? parts[1] : ""
+        switch parts.first ?? "" {
+        case "focus":
+            switch argument {
+            case "follow": window.makeFirstResponder(follow)
+            case "field": window.makeFirstResponder(field)
+            case "prefilled": window.makeFirstResponder(prefilled)
+            case "secure": window.makeFirstResponder(secure)
+            case "checkbox": window.makeFirstResponder(checkbox)
+            case "canvas": window.makeFirstResponder(canvas)
+            case "none": window.makeFirstResponder(nil)
+            default: break
+            }
+        case "clear":
+            follow.string = ""
+            field.stringValue = ""
+            prefilled.stringValue = "Keep this text"
+        case "seed-utf16":
+            prefilled.stringValue = "A🙂e\u{301}B"
+            window.makeFirstResponder(prefilled)
+        case "race-value": follow.string = "Race changed"
+        case "race-selection": follow.setSelectedRange(NSRange(location: 0, length: 0))
+        case "selected-text-fault": selectedTextFault = ["noop", "exit"].contains(argument) ? argument : "normal"
+        case "selected-text-readback-stall": readbackStallMs = Int(argument) ?? 0
+        case "post-consume-value-race":
+            valueGetterCallsSinceArm = 0
+            valueRaceAtGetter = Int(argument) ?? 0
+        case "stall": stallNextInsertMs = Int(argument) ?? 0
+        default: break
+        }
+    }
+
+    func write() {
+        if let text = try? String(contentsOfFile: statePath + ".cmd", encoding: .utf8), !text.isEmpty {
+            try? FileManager.default.removeItem(atPath: statePath + ".cmd")
+            for line in text.split(separator: "\n") { command(String(line)) }
+        }
+        let responder = window.firstResponder
+        let editing = (responder as? NSTextView)?.delegate as? NSTextField
+        let focusTag = editing === field || responder === field ? "field" :
+            editing === prefilled || responder === prefilled ? "prefilled" :
+            editing === secure || responder === secure ? "secure" :
+            responder === follow ? "follow" : responder === canvas ? "canvas" :
+            responder === checkbox ? "checkbox" : "none"
+        let state: [String: Any] = [
+            "pid": Int(getpid()), "active": NSApp.isActive, "focusTag": focusTag,
+            "commandRevision": commandRevision, "field": field.stringValue,
+            "prefilled": prefilled.stringValue, "follow": follow.string,
+            "followSelectedRange": ["location": follow.selectedRange().location, "length": follow.selectedRange().length],
+            "secureUnchanged": secure.stringValue == "hunter2", "selectedTextFault": selectedTextFault,
+            "selectedTextSetterCalls": selectedTextSetterCalls,
+            "selectedTextAppliedCalls": selectedTextAppliedCalls,
+            "selectedTextNoopCalls": selectedTextNoopCalls,
+            "selectedTextReadbackStalls": selectedTextReadbackStalls,
+            "valueGetterCallsSinceArm": valueGetterCallsSinceArm,
+            "valueRaceTriggers": valueRaceTriggers,
+        ]
+        if let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]) {
+            try? data.write(to: URL(fileURLWithPath: statePath + ".tmp"))
+            rename(statePath + ".tmp", statePath)
+        }
+    }
+}
+
+let app = NSApplication.shared
+app.setActivationPolicy(.regular)
+let fixture = Fixture()
+app.delegate = fixture
+app.run()
