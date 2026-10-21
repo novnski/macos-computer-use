@@ -23,8 +23,9 @@ async function eventually(
   readState: () => Promise<FixtureState>,
   predicate: (value: FixtureState) => boolean,
   label: string,
+  timeoutMs = 12_000,
 ): Promise<FixtureState> {
-  const deadline = Date.now() + 12_000;
+  const deadline = Date.now() + timeoutMs;
   do {
     const value = await readState();
     if (predicate(value)) return value;
@@ -56,11 +57,13 @@ export async function runPostconsumeScenarios(h: Context) {
       }),
       "type_text_outcome_unknown",
     );
-    const after = await readState();
-    requireTrue(
-      after.valueRaceTriggers === before.valueRaceTriggers + 1 &&
-        after.follow === "Race changed after consumption",
+    const after = await eventually(
+      readState,
+      (state) =>
+        state.valueRaceTriggers === before.valueRaceTriggers + 1 &&
+        state.follow === "Race changed after consumption",
       "post-consume fixture mutation did not occur",
+      3_000,
     );
     requireTrue(
       after.selectedTextSetterCalls === before.selectedTextSetterCalls,
