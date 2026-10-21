@@ -192,7 +192,12 @@ impl DaemonState {
             return Err("Gateway is stopping; no action dispatched".to_string());
         }
         let trace = packet_trace(&packet).child();
-        let operation = packet_operation(&packet);
+        let operation = match &packet {
+            Packet::Call { name, .. } if !self.catalog.iter().any(|tool| tool.name == *name) => {
+                "gateway.unknown".to_string()
+            }
+            _ => packet_operation(&packet),
+        };
         let span_label =
             SafeLabel::new(operation).unwrap_or_else(|| SafeLabel::from_static("unknown"));
         let span = self.telemetry.span(span_label, trace.clone());

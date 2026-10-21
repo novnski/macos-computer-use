@@ -55,8 +55,12 @@ impl ServerHandler for GatewayProxy {
     ) -> Result<CallToolResponse, rmcp::ErrorData> {
         let name = request.name.to_string();
         let trace = TraceContext::root().with_benchmark_env();
-        let operation = SafeLabel::new(format!("mcp.{name}"))
-            .unwrap_or_else(|| SafeLabel::from_static("mcp.unknown"));
+        let operation = if self.tools.iter().any(|tool| tool.name == name) {
+            SafeLabel::new(format!("mcp.{name}"))
+                .unwrap_or_else(|| SafeLabel::from_static("mcp.unknown"))
+        } else {
+            SafeLabel::from_static("mcp.unknown")
+        };
         let span = self.telemetry.span(operation, trace.clone());
         let result = self
             .call_tool_inner(

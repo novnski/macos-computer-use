@@ -106,7 +106,7 @@ impl TerminalWriter {
             _ => "unknown",
         };
         let trace = trace.unwrap_or(&self.0.trace);
-        let labels = |value: &Option<String>| value.clone().and_then(SafeLabel::new);
+        let labels = SafeLabel::from_optional;
         let record = json!({
             "schemaVersion": SCHEMA_VERSION,
             "unixMicros": SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_micros(),

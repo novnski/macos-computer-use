@@ -427,6 +427,8 @@ await run([
   "build",
   "--release",
   "--locked",
+  "--bins",
+  "--examples",
   "-p",
   "mcu-server",
   "-p",
@@ -435,7 +437,15 @@ await run([
   "mcu-app",
   "-p",
   "mcu-substitution-guard",
+  "-p",
+  "mcu-telemetry",
 ]);
+// The subprocess fixture travels to the VM under build/, outside the distributable products.
+await copyFile(
+  resolve(root, "target/release/examples/telemetry-probe"),
+  resolve(root, "build/rust-telemetry-probe"),
+);
+await chmod(resolve(root, "build/rust-telemetry-probe"), 0o755);
 for (const binary of [
   "mcu-server",
   "mcu-gateway",

@@ -33,7 +33,13 @@ pub(super) fn writer_loop(
     config: TelemetryConfig,
     mut file: Option<BufWriter<File>>,
     counters: Arc<Counters>,
+    fault: Event,
 ) {
+    let reporter = FaultReporter {
+        event: fault,
+        started: Instant::now(),
+        counters: counters.clone(),
+    };
     let mut bytes = file
         .as_ref()
         .and_then(|writer| writer.get_ref().metadata().ok())
@@ -48,7 +54,7 @@ pub(super) fn writer_loop(
                     Ok(value) => value,
                     Err(error) => {
                         counters.writer_errors.fetch_add(1, Ordering::Relaxed);
-                        report_writer_error(error);
+                        reporter.report(error);
                         continue;
                     }
                 };
@@ -57,23 +63,26 @@ pub(super) fn writer_loop(
                 if config.stderr {
                     if let Err(error) = std::io::stderr().lock().write_all(&encoded) {
                         counters.writer_errors.fetch_add(1, Ordering::Relaxed);
-                        report_writer_error(error);
+                        reporter.report(error);
                     } else {
                         delivered = true;
                     }
                 }
-                if let (Some(path), Some(writer)) = (config.file.as_deref(), file.as_mut()) {
+                if config.file.is_some() && encoded.len() as u64 > config.max_file_bytes {
+                    counters.writer_errors.fetch_add(1, Ordering::Relaxed);
+                    reporter.report("event exceeds file bound");
+                } else if let (Some(path), Some(writer)) = (config.file.as_deref(), file.as_mut()) {
                     if bytes.saturating_add(encoded.len() as u64) > config.max_file_bytes {
                         if let Err(error) = writer.flush() {
                             counters.writer_errors.fetch_add(1, Ordering::Relaxed);
-                            report_writer_error(error);
+                            reporter.report(error);
                         }
                         drop(file.take());
                         file = rotate(path, config.retained_files)
                             .and_then(|()| open_log(path))
                             .map_err(|error| {
                                 counters.writer_errors.fetch_add(1, Ordering::Relaxed);
-                                report_writer_error(error);
+                                reporter.report(error);
                             })
                             .ok();
                         bytes = file
@@ -89,7 +98,7 @@ pub(super) fn writer_loop(
                             }
                             Err(error) => {
                                 counters.writer_errors.fetch_add(1, Ordering::Relaxed);
-                                report_writer_error(error);
+                                reporter.report(error);
                             }
                         }
                     }
@@ -103,7 +112,7 @@ pub(super) fn writer_loop(
                     && let Err(error) = writer.flush()
                 {
                     counters.writer_errors.fetch_add(1, Ordering::Relaxed);
-                    report_writer_error(error);
+                    reporter.report(error);
                 }
                 let _ = done.send(counters.writer_errors.load(Ordering::Relaxed) == 0);
             }
@@ -112,7 +121,7 @@ pub(super) fn writer_loop(
                     && let Err(error) = writer.flush()
                 {
                     counters.writer_errors.fetch_add(1, Ordering::Relaxed);
-                    report_writer_error(error);
+                    reporter.report(error);
                 }
                 let _ = done.send(counters.writer_errors.load(Ordering::Relaxed) == 0);
                 break;
@@ -238,9 +247,33 @@ fn rotated_path(path: &Path, index: usize) -> PathBuf {
     PathBuf::from(value)
 }
 
-fn report_writer_error(_error: impl std::fmt::Display) {
-    let _ = writeln!(
-        std::io::stderr(),
-        "{{\"schemaVersion\":2,\"level\":\"error\",\"component\":\"telemetry\",\"event\":\"writer_error\",\"errorCode\":\"writer_io\"}}"
-    );
+struct FaultReporter {
+    event: Event,
+    started: Instant,
+    counters: Arc<Counters>,
+}
+
+impl FaultReporter {
+    fn report(&self, _error: impl std::fmt::Display) {
+        // One complete, content-free record. Repeated I/O failures remain visible in counters
+        // without an unbounded stderr flood or a recursive attempt to write the failed log.
+        if self.counters.writer_errors.load(Ordering::Relaxed) != 1 {
+            return;
+        }
+        let mut event = self.event.clone();
+        event.unix_micros = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_micros();
+        event.monotonic_micros += self.started.elapsed().as_micros();
+        event.dropped_total = self.counters.dropped_total.load(Ordering::Relaxed);
+        event.fields.insert(
+            "errorCode",
+            FieldValue::Label(SafeLabel::from_static("writer_io")),
+        );
+        if let Ok(mut encoded) = serde_json::to_vec(&event) {
+            encoded.push(b'\n');
+            let _ = std::io::stderr().lock().write_all(&encoded);
+        }
+    }
 }

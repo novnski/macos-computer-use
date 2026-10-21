@@ -63,14 +63,24 @@ pub enum Level {
 pub struct SafeLabel(String);
 
 impl SafeLabel {
+    pub fn is_valid(value: &str) -> bool {
+        !value.is_empty() && value.len() <= 128 && value.bytes().all(is_safe_label_byte)
+    }
+
     pub fn new(value: impl Into<String>) -> Option<Self> {
         let value = value.into();
-        (!value.is_empty() && value.len() <= 128 && value.bytes().all(is_safe_label_byte))
-            .then_some(Self(value))
+        Self::is_valid(&value).then_some(Self(value))
     }
 
     pub fn from_static(value: &'static str) -> Self {
         Self::new(value).expect("static telemetry label must be safe")
+    }
+
+    fn from_optional(value: &Option<String>) -> Option<Self> {
+        value
+            .as_deref()
+            .filter(|value| Self::is_valid(value))
+            .map(|value| Self(value.to_owned()))
     }
 }
 
@@ -108,7 +118,7 @@ impl TelemetryConfig {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Event {
     schema_version: u8,
@@ -242,10 +252,12 @@ impl Telemetry {
             file: config.file.clone(),
             process_trace,
         });
+        let telemetry = Self { inner };
+        let fault = telemetry.base_event(Level::Error, "writer_error", None);
         thread::Builder::new()
             .name(format!("mcu-telemetry-{}", std::process::id()))
-            .spawn(move || writer_loop(receiver, config, file, counters))?;
-        Ok(Self { inner })
+            .spawn(move || writer_loop(receiver, config, file, counters, fault))?;
+        Ok(telemetry)
     }
 
     pub fn install_panic_hook(&self) {
@@ -362,20 +374,16 @@ impl Telemetry {
                 .map(|value| value.0.to_string()),
             run_id: trace
                 .or(Some(&self.inner.process_trace))
-                .and_then(|value| value.run_id.clone())
-                .and_then(SafeLabel::new),
+                .and_then(|value| SafeLabel::from_optional(&value.run_id)),
             suite: trace
                 .or(Some(&self.inner.process_trace))
-                .and_then(|value| value.suite.clone())
-                .and_then(SafeLabel::new),
+                .and_then(|value| SafeLabel::from_optional(&value.suite)),
             task_id: trace
                 .or(Some(&self.inner.process_trace))
-                .and_then(|value| value.task_id.clone())
-                .and_then(SafeLabel::new),
+                .and_then(|value| SafeLabel::from_optional(&value.task_id)),
             episode_id: trace
                 .or(Some(&self.inner.process_trace))
-                .and_then(|value| value.episode_id.clone())
-                .and_then(SafeLabel::new),
+                .and_then(|value| SafeLabel::from_optional(&value.episode_id)),
             fields: BTreeMap::new(),
             dropped_before: 0,
             dropped_total: self.dropped_events(),

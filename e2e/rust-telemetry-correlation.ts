@@ -1,0 +1,313 @@
+// Called only by the rust-telemetry VM suite. Real MCP -> gateway -> server -> app -> fixture.
+import assert from "node:assert/strict";
+import { execFile, execFileSync, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { promisify } from "node:util";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import {
+  assertUserFocusKept,
+  frontmostApp,
+  launchInBackground,
+} from "./focus-guard.js";
+import { signForTests } from "./sign.js";
+import { gatewayDir, socketPath } from "./socket-dir.js";
+
+type Event = {
+  component: string;
+  event: string;
+  traceId?: string;
+  spanId?: string;
+  parentSpanId?: string;
+  runId?: string;
+  suite?: string;
+  taskId?: string;
+  episodeId?: string;
+  fields?: { operation?: string; outcome?: string };
+};
+async function eventually(check: () => Promise<boolean>, label: string) {
+  const deadline = Date.now() + 10_000;
+  while (!(await check())) {
+    if (Date.now() >= deadline) throw new Error(label);
+    await Bun.sleep(25); // Await readiness, never a fixed startup delay.
+  }
+}
+
+async function bounded<T>(promise: Promise<T>, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(label)), 5_000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function telemetryCorrelation(
+  root: string,
+  artifact: string,
+  baseEnv: Record<string, string>,
+) {
+  const run = promisify(execFile);
+  const directory = resolve(artifact, "private");
+  const bundle = resolve(artifact, "Batch Fixture.app");
+  const bundleId = "dev.novnski.macos-computer-use.fixture.telemetry";
+  const fixtureState = resolve(directory, "fixture.json");
+  const engineSocket = socketPath("engine.sock");
+  const gatewayDirectory = gatewayDir("telemetry");
+  const ready = resolve(directory, "engine-ready");
+  const stop = resolve(directory, "engine-stop");
+  const trace = resolve(directory, "correlation.jsonl");
+  await mkdir(resolve(bundle, "Contents/MacOS"), { recursive: true });
+  execFileSync(
+    "xcrun",
+    [
+      "swiftc",
+      "-swift-version",
+      "5",
+      "-framework",
+      "AppKit",
+      "e2e/BatchFixture.swift",
+      "-o",
+      resolve(bundle, "Contents/MacOS/batch-fixture"),
+    ],
+    { cwd: root, stdio: "inherit" },
+  );
+  await writeFile(
+    resolve(bundle, "Contents/Info.plist"),
+    `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${bundleId}</string><key>CFBundleName</key><string>Batch Fixture</string><key>CFBundleExecutable</key><string>batch-fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
+  );
+  signForTests(bundle);
+  const userFront = frontmostApp();
+  const fixture = await launchInBackground(
+    bundle,
+    [fixtureState],
+    async () => JSON.parse(await readFile(fixtureState, "utf8")).pid as number,
+  );
+  const env = {
+    ...baseEnv,
+    MACOS_COMPUTER_USE_TRACE_FILE: trace,
+    MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
+    MACOS_COMPUTER_USE_MIGRATION_PROBE: "1",
+    MACOS_COMPUTER_USE_ENGINE_SOCKET: engineSocket,
+    MACOS_COMPUTER_USE_READY_FILE: ready,
+    MACOS_COMPUTER_USE_STOP_FILE: stop,
+    MACOS_COMPUTER_USE_GATEWAY_DIR: gatewayDirectory,
+    // The migration gateway launches a configurable executable with one server argument. The
+    // Rust server ignores that legacy script argument; its mode and engine remain explicit.
+    MACOS_COMPUTER_USE_NODE_PATH: resolve(root, "dist/mcu-server"),
+    MACOS_COMPUTER_USE_LEGACY_SERVER: resolve(root, "dist/server.js"),
+  };
+  const app = spawn(resolve(root, "dist/mcu-app"), ["--engine-host"], {
+    env,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  const appExit = new Promise<void>((done) => app.once("exit", () => done()));
+  let daemon: ReturnType<typeof spawn> | undefined;
+  let daemonExit: Promise<void> | undefined;
+  const client = new Client({ name: "rust-telemetry-e2e", version: "1" });
+  let opened = "";
+  const incoming = {
+    traceId: randomUUID(),
+    spanId: randomUUID(),
+    runId: "metadata-run",
+  };
+  const invalidTraceId = randomUUID();
+  const unknownTool = "private_key_canary_6A7B";
+  try {
+    await eventually(
+      async () => Boolean(await stat(ready).catch(() => undefined)),
+      "engine host not ready",
+    );
+    const direct = new Client({ name: "telemetry-metadata-e2e", version: "1" });
+    try {
+      await direct.connect(
+        new StdioClientTransport({
+          command: resolve(root, "dist/mcu-server"),
+          env,
+          stderr: "pipe",
+        }),
+      );
+      await direct.callTool({
+        name: "mcu_migration_status",
+        arguments: {},
+        _meta: {
+          "dev.novnski.macos-computer-use/trace": {
+            version: 1,
+            trace: incoming,
+          },
+        },
+      });
+      await direct.callTool({
+        name: "mcu_migration_status",
+        arguments: {},
+        _meta: {
+          "dev.novnski.macos-computer-use/trace": {
+            version: 1,
+            trace: {
+              ...incoming,
+              traceId: invalidTraceId,
+              runId: "private invalid label with spaces",
+            },
+          },
+        },
+      });
+    } finally {
+      await direct.close();
+    }
+    daemon = spawn(resolve(root, "dist/mcu-gateway"), ["--daemon"], {
+      env,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    daemonExit = new Promise<void>((done) =>
+      daemon?.once("exit", () => done()),
+    );
+    await eventually(
+      async () =>
+        Boolean(
+          await stat(resolve(gatewayDirectory, "ipc.sock")).catch(
+            () => undefined,
+          ),
+        ),
+      "gateway not ready",
+    );
+    const transport = new StdioClientTransport({
+      command: resolve(root, "dist/mcu-gateway"),
+      env,
+      stderr: "pipe",
+    });
+    transport.stderr?.on("data", () => {});
+    await client.connect(transport);
+    const openedResult = await client.callTool({
+      name: "session_open",
+      arguments: {},
+    });
+    const text = openedResult.content.find(
+      (item) => item.type === "text",
+    )?.text;
+    assert.equal(openedResult.isError, false, text ?? "session open failed");
+    opened = JSON.parse(String(text ?? "{}")).session_id as string;
+    assert.ok(opened);
+    const refused = await client
+      .callTool({ name: unknownTool, arguments: {} })
+      .catch(() => undefined);
+    if (refused) assert.equal(refused.isError, true);
+    const observed = await client.callTool(
+      {
+        name: "mcu_rust_observe",
+        arguments: { session_id: opened, app: bundleId, limit: 10 },
+      },
+      { timeout: 30_000 },
+    );
+    assert.equal(observed.isError, false, JSON.stringify(observed));
+    const closed = await client.callTool({
+      name: "session_close",
+      arguments: { session_id: opened },
+    });
+    assert.equal(closed.isError, false);
+    opened = "";
+    await client.close();
+    await run(resolve(root, "dist/mcu-gateway"), ["--stop"], {
+      env,
+      timeout: 10_000,
+    });
+    await bounded(daemonExit, "gateway did not stop");
+    await writeFile(stop, "stop\n");
+    await bounded(appExit, "engine did not stop");
+    assertUserFocusKept(userFront, "telemetry correlation");
+    const files = (await readdir(directory)).filter(
+      (file) =>
+        file.startsWith("correlation.jsonl") && !file.endsWith(".owner"),
+    );
+    const events: Event[] = [];
+    for (const file of files) {
+      const source = await readFile(resolve(directory, file), "utf8");
+      events.push(
+        ...source
+          .trim()
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => JSON.parse(line) as Event),
+      );
+    }
+    const inherited = events.find(
+      (event) =>
+        event.traceId === incoming.traceId && event.event === "span_end",
+    );
+    assert.equal(JSON.stringify(events).includes(unknownTool), false);
+    assert.equal(inherited?.parentSpanId, incoming.spanId);
+    assert.equal(inherited?.runId, "metadata-run");
+    assert.equal(
+      events.some((event) => event.traceId === invalidTraceId),
+      false,
+    );
+    const proxy = events.find(
+      (event) =>
+        event.component === "mcu-gateway-proxy" &&
+        event.event === "span_end" &&
+        event.fields?.operation === "mcp.mcu_rust_observe",
+    );
+    assert.ok(proxy?.traceId, "gateway proxy recorded observe span");
+    const correlated = events.filter(
+      (event) => event.traceId === proxy.traceId && event.event === "span_end",
+    );
+    for (const component of [
+      "mcu-gateway-proxy",
+      "mcu-gateway-daemon",
+      "mcu-server",
+      "mcu-app",
+    ])
+      assert.ok(
+        correlated.some((event) => event.component === component),
+        `missing correlated ${component}`,
+      );
+    const spanIds = new Set(correlated.map((event) => event.spanId));
+    for (const event of correlated) {
+      if (event.component !== "mcu-gateway-proxy")
+        assert.ok(
+          spanIds.has(event.parentSpanId),
+          `missing parent of ${event.component}`,
+        );
+      assert.equal(event.runId, baseEnv.MACOS_COMPUTER_USE_RUN_ID);
+      assert.equal(event.suite, baseEnv.MACOS_COMPUTER_USE_SUITE);
+      assert.equal(event.taskId, baseEnv.MACOS_COMPUTER_USE_TASK_ID);
+      assert.equal(event.episodeId, baseEnv.MACOS_COMPUTER_USE_EPISODE_ID);
+    }
+    return {
+      traceId: proxy.traceId,
+      components: correlated.map((event) => event.component),
+      spanCount: correlated.length,
+      traceFiles: files,
+    };
+  } finally {
+    if (opened)
+      await client
+        .callTool({ name: "session_close", arguments: { session_id: opened } })
+        .catch(() => {});
+    await client.close().catch(() => {});
+    if (daemon?.exitCode === null) {
+      await run(resolve(root, "dist/mcu-gateway"), ["--stop"], {
+        env,
+        timeout: 5_000,
+      }).catch(() => daemon?.kill("SIGTERM"));
+      await bounded(
+        daemonExit ?? Promise.resolve(),
+        "gateway cleanup did not stop",
+      ).catch(() => daemon?.kill("SIGKILL"));
+    }
+    if (app.exitCode === null) {
+      await writeFile(stop, "stop\n");
+      await bounded(appExit, "engine cleanup did not stop").catch(() =>
+        app.kill("SIGKILL"),
+      );
+    }
+    fixture.kill();
+    await bounded(fixture.exited, "fixture did not stop");
+  }
+}

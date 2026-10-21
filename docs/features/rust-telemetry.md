@@ -71,6 +71,10 @@ its private manifest; exported summaries contain no paths, labels, arbitrary key
 Rotation can truncate an episode's history, and numeric maxima are per scanned file, not a sum
 across repeated terminal snapshots.
 
+Unknown gateway tool names use fixed span labels. Writer faults emit at most one complete v2
+`writer_error` record to stderr; repeated failures remain in counters. A record larger than the
+configured file bound is refused by that file sink and counted as a writer fault.
+
 ## Verification
 
 Build and static checks can run on the host. Runtime evidence is VM only:
