@@ -64,27 +64,26 @@
         state: &'a StoredObservation,
         options: &TypeTextOptions,
     ) -> Result<&'a ObservedElement, EngineError> {
-        let mut focused_rows = state
-            .elements
-            .iter()
-            .filter(|element| {
-                element.focused == Some(true)
-                    && !matches!(element.role.as_deref(), Some("AXApplication" | "AXWindow"))
-            });
-        let first = focused_rows.next();
-        let focused = first
-            .filter(|row| row.role.as_deref() != Some("AXWebArea"))
-            .or_else(|| focused_rows.find(|row| row.role.as_deref() != Some("AXWebArea")))
-            .or(first)
-            .ok_or(EngineError::NoFocusedElement)?;
-        if options
-            .expected_element_id
-            .as_deref()
-            .is_some_and(|id| id != focused.id)
-        {
-            return Err(EngineError::ElementChanged);
+        let eligible = |element: &&ObservedElement| {
+            element.focused == Some(true)
+                && !matches!(element.role.as_deref(), Some("AXApplication" | "AXWindow" | "AXSheet"))
+        };
+        if let Some(id) = options.expected_element_id.as_deref() {
+            // A focused container may precede a focused text descendant in Chromium's AX
+            // traversal. A pin selects only its exact observed row, never that container.
+            return state.elements.iter()
+                .find(|element| element.id == id)
+                .filter(eligible)
+                .ok_or(EngineError::ElementChanged);
         }
-        Ok(focused)
+        let focused_rows = || state.elements.iter().filter(eligible);
+        focused_rows()
+            .find(|row| matches!(row.role.as_deref(), Some(
+                "AXTextField" | "AXTextArea" | "AXComboBox" | "AXSearchField" | "AXCell" | "AXLayoutArea"
+            )))
+            .or_else(|| focused_rows().find(|row| row.role.as_deref() != Some("AXWebArea")))
+            .or_else(|| focused_rows().next())
+            .ok_or(EngineError::NoFocusedElement)
     }
 
     fn type_key_route(

@@ -26,6 +26,11 @@ suspension/recovery belongs to `RM-040D3`.
 insertion for AppKit. D1's VM gate covers AppKit only; the Chromium route is not considered complete
 until D2 proves the trusted DOM and focus-settlement contract.
 
+For D2 key delivery, a supplied `expected_element_id` selects only that exact observed row if it
+is focused and not an application/window container. Without a pin, the selector prefers focused
+text-editable roles over generic focused AX containers (which Chromium can report first). This
+does not replace live identity, focus, window, secure-field or text readback checks before input.
+
 ## One-use and failure contract
 
 The engine reads and validates the focused element's identity, exact whole-value fingerprint and
