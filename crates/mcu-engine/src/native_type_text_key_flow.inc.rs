@@ -149,9 +149,11 @@
                     }
                 }
                 PreparedTypeKeyStep::Control { key, event } => {
+                    // Only field-route interior Return needs grid provenance; the line route
+                    // verifies a newline on the same text area instead of moving to a grid cell.
                     // The initial grid proof does not authorize Return after a prior Tab.
-                    // Recheck the actual settled destination before each interior Return.
-                    if matches!(key, TypeControlKey::Return) && !last {
+                    if matches!(route, TextDeliveryRoute::KeysFields)
+                        && matches!(key, TypeControlKey::Return) && !last {
                         let same_grid = match (origin_grid_table.as_ref(), current.grid_table.as_ref()) {
                             (Some(origin), Some(now)) => (unsafe {
                                 CFEqual(origin.as_CFTypeRef(), now.as_CFTypeRef())
