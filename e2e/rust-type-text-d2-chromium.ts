@@ -275,14 +275,118 @@ export async function runChromiumTypeTextD2(h: D2Context) {
         "Chrome background keys",
         { observation: o, target },
       );
+      let state: PageState | undefined;
+      try {
+        state = await eventually(
+          async () => (state = await evaluate<PageState>("window.__state()")),
+          (value) => value.one === backgroundText,
+          "Chrome background DOM did not settle",
+          2_000,
+        );
+      } catch {
+        state = await evaluate<PageState>("window.__state()").catch(
+          () => state,
+        );
+      }
+      const fresh = await observe(h.client, String(chromePid), 2_000, 32).catch(
+        () => undefined,
+      );
+      const freshTarget = fresh?.elements.find((item) =>
+        [item.title, item.description].includes("Chromium one-line input"),
+      );
+      const oneEvents =
+        state?.events.filter((event) => event.id === "one") ?? [];
+      const eventCount = (type: string) =>
+        oneEvents.filter((event) => event.type === type && event.trusted)
+          .length;
+      const safe = {
+        progress: safeTypeMetadata(result),
+        domAvailable: state !== undefined,
+        domValueUtf16Units: state ? Math.min(state.one.length, 100_000) : null,
+        domExactValueMatch: state ? state.one === backgroundText : null,
+        domSelectionMatch: state
+          ? state.oneSelection.start === backgroundText.length &&
+            state.oneSelection.end === backgroundText.length
+          : null,
+        domActiveInput: state ? state.active === "one" : null,
+        domHasFocus: state?.hasFocus ?? null,
+        trustedBeforeInput: eventCount("beforeinput"),
+        trustedInput: eventCount("input"),
+        trustedKeyDown: eventCount("keydown"),
+        trustedKeyUp: eventCount("keyup"),
+        freshAxAvailable: fresh !== undefined,
+        freshAxAppSamePid: fresh ? fresh.app.pid === chromePid : null,
+        freshAxAppActive: fresh?.app.active ?? null,
+        freshAxTargetFound: freshTarget !== undefined,
+        freshAxSameStableId: freshTarget ? freshTarget.id === target.id : null,
+        freshAxFocused: freshTarget?.focused ?? null,
+        freshAxValueUtf16Units:
+          typeof freshTarget?.value === "string"
+            ? Math.min(freshTarget.value.length, 100_000)
+            : null,
+        freshAxRole: ["AXTextField", "AXTextArea", "AXWebArea"].includes(
+          freshTarget?.role ?? "",
+        )
+          ? (freshTarget?.role ?? "[other]")
+          : "[other]",
+        freshAxValueHashMatch:
+          typeof freshTarget?.value === "string"
+            ? sha256(freshTarget.value) === sha256(backgroundText)
+            : null,
+        freshAxSelectionMatch: freshTarget?.selectedTextRange
+          ? freshTarget.selectedTextRange.location === backgroundText.length &&
+            freshTarget.selectedTextRange.length === 0
+          : null,
+        freshAxInterventionAvailable: fresh?.intervention?.available ?? null,
+        freshAxInterventionRequiresRequery:
+          fresh?.intervention?.requiresRequery ?? null,
+        freshAxInterventionQuietRemainingMs:
+          typeof fresh?.intervention?.quietRemainingMs === "number" &&
+          Number.isSafeInteger(fresh.intervention.quietRemainingMs) &&
+          fresh.intervention.quietRemainingMs >= 0 &&
+          fresh.intervention.quietRemainingMs <= 10_000
+            ? fresh.intervention.quietRemainingMs
+            : null,
+        freshAxInterventionSource: [
+          "none",
+          "external_process",
+          "hardware_or_system",
+          "monitor_gap",
+        ].includes(fresh?.intervention?.lastSource ?? "")
+          ? (fresh?.intervention?.lastSource ?? "[other]")
+          : "[other]",
+      };
+      await writeFile(
+        resolve(h.privateDirectory, "chromium-background-keys-readback.json"),
+        `${JSON.stringify({
+          fixture: state
+            ? {
+                one: state.one.slice(0, 128),
+                oneSelection: state.oneSelection,
+                active: state.active,
+                hasFocus: state.hasFocus,
+                events: state.events.slice(-500),
+              }
+            : null,
+          freshAxTargetValueSha256:
+            typeof freshTarget?.value === "string"
+              ? sha256(freshTarget.value)
+              : null,
+          diagnostic: safe,
+        })}\n`,
+        { mode: 0o600 },
+      );
+      requireTrue(
+        result.typing?.verified === true,
+        `Chrome background keys unverified: ${JSON.stringify(safe)}`,
+      );
       full(result, "keys", backgroundText);
       requireTrue(
         result.keyRoute?.route === "background_event",
         "Chrome background did not use keys",
       );
-      const state = await eventually(
-        () => evaluate<PageState>("window.__state()"),
-        (value) => value.one === backgroundText,
+      requireTrue(
+        state?.one === backgroundText,
         "Chrome background text not read back",
       );
       requireTrue(
