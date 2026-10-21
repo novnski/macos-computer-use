@@ -5,9 +5,10 @@
 leases; it does not change `mcu_rust_insert_text` or claim the production cutover. The canonical
 status remains in the [migration tracker](../RUST-MIGRATION-TASKS.md).
 
-> Gate status: **PENDING**. This records the implementation contract and required evidence, not a
-> final VM pass. Fill the focused, regression and full-matrix rows below only from the parent-run
-> artifact of the exact integrated commit before moving D2 into the completion ledger.
+> Gate status: **complete** at integrated product/E2E HEAD `5ea830e`. The focused suite passes
+> 23/23 scenarios. The exact cold Rust matrix is 38/39, with the sole pre-action ambiguous-target
+> fixture failure and its passing isolated rerun documented below. `RM-040D` remains in progress;
+> `RM-040D3` is next.
 
 ## Routes and authority
 
@@ -79,24 +80,47 @@ gate scans public output, trace and process stderr for submitted text and sizabl
 segments. A failed case retains a bounded private before/after snapshot; no uncertain action is
 replayed for diagnosis.
 
-The VM runner clears only the exact verified guest checkout's generated `./artifacts` before a run
-invocation; it does not erase host-side output summaries. This prevents stale fixture PIDs or
-copied artifact history from contaminating a fresh verdict while preserving the per-run summary
-and private evidence needed for review.
+The VM runner validates the physical guest checkout before clearing its generated `./artifacts`
+for each run invocation; host output summaries and copied run evidence remain available. This
+prevents copied artifact history from contaminating a fresh verdict. Cleanup recovered only
+redownloadable Tart caches and an incomplete VM sync; it was not a product change or a substitute
+for a fresh VM verdict.
 
 ## Completion gate manifest
 
-All entries must refer to the **same integrated product and E2E commit**. A prior failed episode,
-source inspection, static check or a suite pass on another commit is not a substitute.
+Final integrated product/E2E HEAD is `5ea830e`. The earlier focused and touched-regression
+captures are retained with their actual verdicts; they precede the D1 refusal-taxonomy and canvas
+test amendments. The final cold matrix includes D1 and D2 on the exact final HEAD. A failed
+episode remains diagnosis evidence, never a pass.
+
+All timestamp-only artifacts below are under
+`~/Library/Caches/mcu-vm/mcu-macos-27b/out/<timestamp>/`. Each run has `summary.json` and a
+`<suite>.log`; public suite verdicts and private fixture evidence are in its `artifacts/`.
 
 | Gate | Required readback | Artifact / verdict |
 |---|---|---|
-| Host static | `bun run build`, `bun run check`, and `bunx tsc -p eval --noEmit` if the eval dependency is installed; record any unavailable dependency explicitly. | **PENDING final integrated commit/check log** |
-| Focused VM | `rust-type-text-d2` public result and private native/Chrome case evidence; verify all scenarios, focus preservation, exact progress, privacy scan and no replay. | **PENDING focused summary path, result path and count** |
-| Regression VM | The parent-selected touched Rust text, key, foreground, intervention, IPC and Chromium suites on the same build; record exact suite list and failures/retries. | **PENDING regression summary path and counts** |
-| Full Rust matrix | The canonical all-Rust suite set on the integrated commit, including D1 text and D2; distinguish clean run from retries or infrastructure failures. | **PENDING full-matrix summary path and counts** |
-| Final handoff | Record the integrated commit SHA, verified artifact digests and any unresolved exceptions in the tracker and append-only completion ledger. | **PENDING parent verification** |
+| Host static | `bun run build`, `bun run check`, and `bunx tsc -p eval --noEmit`; distinguish docs-branch checks from final integration checks. | Docs follow-up on `6ddc566` plus this documentation change: all three exit 0; `/tmp/rm040d2-docs-final-build.log`, `/tmp/rm040d2-docs-final-check.log`, `/tmp/rm040d2-docs-final-eval-tsc.log`. Eval dependencies installed from its frozen lockfile. The orchestrator records the full combined build after integrating this docs commit. |
+| Focused VM | D2 native/Chrome readback, focus, exact progress, privacy scan and no replay. | `2026-10-21T06-03-40-291Z/summary.json`: pass, 23/23 scenarios (18 native, 5 Chromium), 56s; public `artifacts/rust-type-text-d2-1792562630812/result.json`. Final HEAD matrix repeats D2: pass, 23/23, 42s; `artifacts/rust-type-text-d2-1792565010184/result.json`. |
+| Regression VM | Touched Rust text, key, foreground, intervention, deadline/read cancellation, protected-target and Chromium suites. | `2026-10-21T06-07-47-445Z/summary.json`: 15/16 suites pass: 13/14 Rust plus `native-actions` (178s) and `chromium-input` (136s). Only pre-fix D1 fails; final isolated D1 `2026-10-21T06-25-45-031Z/summary.json` passes (36s), as does final matrix D1 (28s). |
+| Full Rust matrix | Canonical all-Rust suite set on `5ea830e`, including D1 and D2, with setup failures distinguished from product results. | Exact cold `2026-10-21T06-40-53-296Z/summary.json`: 38/39 pass. Only `rust-read-budget` fails before action with `target application is ambiguous (2 matches)`. Its exact isolated rerun `2026-10-21T06-53-18-339Z/summary.json` passes (21s). Earlier isolated `rust-foundation` + `rust-read-budget` also pass in `2026-10-21T06-38-47-241Z/summary.json` (0s/22s). These are separate runs, not a clean 39/39 matrix. |
+| Final handoff | Integrated commit, artifact hashes and explicit remaining scope. | Product/E2E `5ea830e`; hashes below, tracker updated and real completion-ledger row appended. D3 substitution ownership/recovery/restoration remains pending. |
 
-Until those cells are replaced with evidence, `RM-040D2` is **in progress**, not complete.
+The touched Rust set was `rust-type-text`, `rust-insert-text`, `rust-select-text`, `rust-key`,
+`rust-intervention`, `rust-focus-guard`, `rust-foreground-policy`, `rust-foreground-lease`,
+`rust-key-window-lease`, `rust-key-routing`, `rust-successor-faults`, `rust-engine-deadline`,
+`rust-engine-read-cancel` and `rust-protected-target`. The historical D1 failure is retained;
+`d0acf80` preserves its control-refusal taxonomy and `3e799cd` scopes its canvas refusal to the
+explicit value route, because D2 auto can select physical keys for a focused canvas.
+
+SHA-256 readback of the focused public `result.json` is
+`6add0f2f7ee6f0653a6ca933e30dee04ac6c4f0d851002cea372fae1821726d4`.
+Its private evidence hashes match the public verdict:
+
+| Evidence | SHA-256 |
+|---|---|
+| Server trace | `a09062915a3389cf8b4a5f96f3c6290a46183bddf8766ea9f076a3e5091d1bc8` |
+| Native readback | `7c25d824f1de2dd22ccf41e8de9f87d8ebe28474337df0d8feb432fa767f0e39` |
+| Chromium readback | `fde942ccda52cc5c3102624a5a71d32220cd3ccc2d5244d73b7dcc8203919bfd` |
+
 `RM-040D3` independently owns crash-safe app-domain substitution suspension, recovery and exact
 restoration; passing D2 does not complete the parent `RM-040D` task.
