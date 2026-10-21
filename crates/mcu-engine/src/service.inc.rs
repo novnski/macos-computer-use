@@ -275,8 +275,8 @@ impl EngineService for LocalEngine {
                 Outcome::Error,
                 Some(SafeLabel::from_static("native_event_creation_failed")),
             ),
-            Err(_) => span.finish(
-                Outcome::Error,
+            Err(error) => span.finish(
+                error.outcome(),
                 Some(SafeLabel::from_static("native_engine_failed")),
             ),
         }

@@ -1,0 +1,166 @@
+    struct RawCapture {
+        width: u32,
+        height: u32,
+        pixels_per_point: f64,
+        rgba: Vec<u8>,
+    }
+
+    fn sck_window_rgba(
+        pid: i32,
+        window_id: CGWindowID,
+        control: &RequestControl,
+    ) -> Result<RawCapture, EngineError> {
+        capture_checkpoint(control)?;
+        use block2::RcBlock;
+        use objc2::AnyThread;
+        use objc2_screen_capture_kit::{
+            SCContentFilter, SCScreenshotManager, SCShareableContent, SCStreamConfiguration,
+        };
+        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+        let callback_control = control.clone();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let callback = RcBlock::new(move |content_ptr: *mut SCShareableContent,
+                                          error_ptr: *mut objc2_foundation::NSError| {
+            if let Err(error) = capture_checkpoint(&callback_control) {
+                let _ = sender.send(Err(error));
+                return;
+            }
+            if Instant::now() >= deadline {
+                let _ = sender.send(Err(EngineError::CaptureTimeout));
+                return;
+            }
+            if !error_ptr.is_null() {
+                // SAFETY: ScreenCaptureKit keeps callback arguments live for this invocation.
+                let error = unsafe { &*error_ptr };
+                let _ = sender.send(Err(sck_error(error)));
+                return;
+            }
+            if content_ptr.is_null() {
+                let _ = sender.send(Err(EngineError::Capture("ScreenCaptureKit returned no shareable content".into())));
+                return;
+            }
+            // SAFETY: The callback owns the shareable content for its duration; the filter is
+            // retained by ScreenCaptureKit for the subsequent asynchronous screenshot call.
+            let content = unsafe { &*content_ptr };
+            let Some(window) = (unsafe { content.windows() })
+                .iter()
+                .find(|candidate| unsafe { candidate.windowID() } == window_id)
+            else {
+                let _ = sender.send(Err(EngineError::WindowNotFound));
+                return;
+            };
+            if unsafe { window.owningApplication() }.is_none_or(|app| unsafe { app.processID() } != pid) {
+                let _ = sender.send(Err(EngineError::WindowNotFound));
+                return;
+            }
+            let filter = unsafe {
+                SCContentFilter::initWithDesktopIndependentWindow(SCContentFilter::alloc(), &window)
+            };
+            let scale = unsafe { filter.pointPixelScale() } as f64;
+            let frame = unsafe { window.frame() };
+            if !scale.is_finite() || scale <= 0.0 || !frame.size.width.is_finite()
+                || !frame.size.height.is_finite() || frame.size.width <= 0.0 || frame.size.height <= 0.0 {
+                let _ = sender.send(Err(EngineError::Capture("invalid ScreenCaptureKit geometry".into())));
+                return;
+            }
+            let width = (frame.size.width * scale).round().max(1.0) as usize;
+            let height = (frame.size.height * scale).round().max(1.0) as usize;
+            if width > 16_384 || height > 16_384 || width.saturating_mul(height) > 32_000_000 {
+                let _ = sender.send(Err(EngineError::Capture("window exceeds capture pixel limit".into())));
+                return;
+            }
+            let configuration = unsafe { SCStreamConfiguration::new() };
+            unsafe {
+                configuration.setWidth(width);
+                configuration.setHeight(height);
+                configuration.setShowsCursor(false);
+                configuration.setCapturesAudio(false);
+                configuration.setIgnoreShadowsSingleWindow(true);
+            }
+            let retained_filter = filter.clone();
+            let retained_configuration = configuration.clone();
+            let image_control = callback_control.clone();
+            let image_sender = sender.clone();
+            let screenshot_callback = RcBlock::new(move |image_ptr: *mut objc2_core_graphics::CGImage,
+                                                        error_ptr: *mut objc2_foundation::NSError| {
+                // Keep the content filter and configuration alive through completion.
+                let _keep_alive = (&retained_filter, &retained_configuration);
+                let result = if let Err(error) = capture_checkpoint(&image_control) {
+                    Err(error)
+                } else if Instant::now() >= deadline {
+                    Err(EngineError::CaptureTimeout)
+                } else if !error_ptr.is_null() {
+                    Err(sck_error(unsafe { &*error_ptr }))
+                } else if image_ptr.is_null() {
+                    Err(EngineError::Capture("ScreenCaptureKit returned no image".into()))
+                } else {
+                    // SAFETY: the image is borrowed for this callback. CGImageRef does not release it.
+                    let image = unsafe { <core_graphics::image::CGImageRef as foreign_types::ForeignTypeRef>::from_ptr(image_ptr.cast()) };
+                    cg_image_rgba(&image.to_owned(), scale)
+                };
+                let _ = image_sender.send(result);
+            });
+            unsafe {
+                SCScreenshotManager::captureImageWithFilter_configuration_completionHandler(
+                    &filter, &configuration, Some(&screenshot_callback),
+                );
+            }
+        });
+        unsafe {
+            SCShareableContent::getShareableContentExcludingDesktopWindows_onScreenWindowsOnly_completionHandler(
+                true, false, &callback,
+            );
+        }
+        loop {
+            capture_checkpoint(control)?;
+            if Instant::now() >= deadline {
+                return Err(EngineError::CaptureTimeout);
+            }
+            match receiver.recv_timeout(Duration::from_millis(25)) {
+                Ok(result) => return result,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(EngineError::Capture("ScreenCaptureKit callback ended without a result".into()));
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            }
+        }
+    }
+
+    fn sck_error(error: &objc2_foundation::NSError) -> EngineError {
+        // Only the documented domain/code establishes user refusal. Do not surface descriptions,
+        // which can contain user-controlled window or app text.
+        if error.domain().to_string() == unsafe { objc2_screen_capture_kit::SCStreamErrorDomain }.to_string()
+            && error.code() == objc2_screen_capture_kit::SCStreamErrorCode::UserDeclined.0
+        {
+            EngineError::ScreenRecordingConsentRequired
+        } else {
+            EngineError::Capture(format!("ScreenCaptureKit error code {}", error.code()))
+        }
+    }
+
+    fn cg_image_rgba(
+        image: &core_graphics::image::CGImage,
+        scale: f64,
+    ) -> Result<RawCapture, EngineError> {
+        let width = image.width();
+        let height = image.height();
+        if width == 0 || height == 0 || width.saturating_mul(height) > 32_000_000
+            || image.bits_per_component() != 8 || image.bits_per_pixel() != 32
+        {
+            return Err(EngineError::Capture("unsupported ScreenCaptureKit image geometry".into()));
+        }
+        // Normalize colour/byte order explicitly rather than assuming SCK's source is BGRA.
+        let space = core_graphics::color_space::CGColorSpace::create_device_rgb();
+        let mut context = core_graphics::context::CGContext::create_bitmap_context(
+            None, width, height, 8, width * 4, &space,
+            core_graphics::base::kCGImageAlphaPremultipliedLast | core_graphics::base::kCGBitmapByteOrder32Big,
+        );
+        context.draw_image(CGRect::new(&CGPoint::new(0.0, 0.0), &CGSize::new(width as f64, height as f64)), image);
+        let rgba = context.data().to_vec();
+        Ok(RawCapture {
+            width: width as u32,
+            height: height as u32,
+            pixels_per_point: scale,
+            rgba,
+        })
+    }

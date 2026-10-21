@@ -2,6 +2,7 @@ impl MigrationServer {
     async fn screenshot_tool(
         &self,
         app: String,
+        window_id: Option<u32>,
         cancellation: CancellationToken,
     ) -> CallToolResult {
         let trace = TraceContext::root().with_benchmark_env();
@@ -12,6 +13,7 @@ impl MigrationServer {
             .cancellable_engine_typed(
                 EngineRequest::Capture(CaptureOptions {
                     target: app_target(app),
+                    window_id,
                 }),
                 trace.child(),
                 cancellation,
@@ -30,6 +32,12 @@ impl MigrationServer {
                     "frame": capture.frame,
                     "pixelWidth": capture.pixel_width,
                     "pixelHeight": capture.pixel_height,
+                    "pixelsPerPoint": capture.pixels_per_point,
+                    "redactions": capture.redactions,
+                    "redactedRegions": capture.redacted_regions,
+                    "captureEngine": capture.capture_engine,
+                    "displays": capture.displays,
+                    "confirmation": capture.confirmation,
                     "pngBytes": capture.png.len(),
                     "elapsedMs": capture.elapsed_ms,
                 });

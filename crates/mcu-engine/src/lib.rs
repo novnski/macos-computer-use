@@ -35,7 +35,9 @@ mod observation;
 pub use observation::{AppUnresponsiveStatus, Observation, ObserveOptions, WebAccessibilityStatus};
 mod distractions;
 pub use distractions::Distraction;
+mod capture;
 pub mod substitutions;
+pub use capture::CaptureDisplay;
 
 const DEFAULT_OBSERVATION_TTL: Duration = Duration::from_secs(60);
 const MAX_ACTIVE_OBSERVATIONS: usize = 64;
@@ -241,6 +243,8 @@ pub enum AppTarget {
 #[serde(rename_all = "camelCase")]
 pub struct CaptureOptions {
     pub target: AppTarget,
+    #[serde(default)]
+    pub window_id: Option<u32>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -451,6 +455,12 @@ pub struct ScreenCapture {
     pub frame: ElementFrame,
     pub pixel_width: u32,
     pub pixel_height: u32,
+    pub pixels_per_point: f64,
+    pub redactions: usize,
+    pub redacted_regions: Vec<ElementFrame>,
+    pub capture_engine: String,
+    pub displays: Vec<CaptureDisplay>,
+    pub confirmation: String,
     pub png: Vec<u8>,
     pub elapsed_ms: f64,
 }
@@ -647,6 +657,9 @@ mod native {
     include!("native_type_text_key_flow.inc.rs");
     include!("native_type_text_reads.inc.rs");
     include!("native_capture.inc.rs");
+    include!("native_sck_capture.inc.rs");
+    include!("native_capture_privacy.inc.rs");
+    include!("native_capture_consent.inc.rs");
     include!("native_policy.inc.rs");
     include!("native_blockers.inc.rs");
     include!("native_distractions.inc.rs");

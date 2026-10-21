@@ -147,9 +147,12 @@ struct RustBlockersParams {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct RustScreenshotParams {
     /// Exact app name, bundle identifier, decimal pid, or "frontmost".
     app: String,
+    /// Optional exact window ID owned by this app. Omit for its focused/main window.
+    window_id: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]

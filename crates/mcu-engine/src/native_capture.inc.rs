@@ -1,4 +1,5 @@
-    pub fn capture(options: &CaptureOptions) -> Result<ScreenCapture, EngineError> {
+    pub fn capture(options: &CaptureOptions, control: &RequestControl) -> Result<ScreenCapture, EngineError> {
+        control.check_before_dispatch()?;
         let current_permissions = permissions();
         if !current_permissions.accessibility {
             return Err(EngineError::AccessibilityNotAllowed);
@@ -8,35 +9,62 @@
         }
         let started = Instant::now();
         let app = resolve_target(&options.target)?;
+        if let Some(reason) = capture_exclusion_reason(&app) {
+            return Err(EngineError::CaptureExcluded(reason));
+        }
+        capture_require_confirmation_answer()?;
+        capture_checkpoint(control)?;
         let root = AXUIElement::application(app.pid);
-        root.set_messaging_timeout(2.5)
+        root.set_messaging_timeout(control.remaining().unwrap_or(Duration::from_millis(250)).min(Duration::from_millis(250)).as_secs_f32().max(0.001))
             .map_err(|error| EngineError::AccessibilityRead(error.to_string()))?;
-        let window = root
-            .focused_window()
-            .or_else(|_| root.main_window())
-            .map_err(|error| EngineError::AccessibilityRead(error.to_string()))?;
+        let window = capture_window(&root, app.pid, options.window_id)?;
+        capture_checkpoint(control)?;
         let frame = frame(&window).ok_or_else(|| {
             EngineError::AccessibilityRead("focused window has no finite frame".to_string())
         })?;
-        let (window_id, bounds) = core_graphics_window(app.pid, frame)?;
-        let image = create_image(
-            bounds,
-            kCGWindowListOptionIncludingWindow,
-            window_id,
-            kCGWindowImageBoundsIgnoreFraming | kCGWindowImageBestResolution,
-        )
-        .ok_or_else(|| EngineError::Capture("CoreGraphics returned no image".to_string()))?;
-        let pixel_width = u32::try_from(image.width())
-            .map_err(|_| EngineError::Capture("image width exceeds u32".to_string()))?;
-        let pixel_height = u32::try_from(image.height())
-            .map_err(|_| EngineError::Capture("image height exceeds u32".to_string()))?;
-        let png = encode_png(&image)?;
+        let (window_id, bounds) = match options.window_id {
+            Some(id) => (id, capture_window_bounds(app.pid, id)?),
+            None => {
+                let candidates = capture_candidates(app.pid)?;
+                let mut matches = candidates.iter().copied()
+                    .filter(|(_, bounds)| capture_frame_matches(frame, *bounds)).collect::<Vec<_>>();
+                // Headless AX/Quartz origins may differ. Unique dimensions within this exact
+                // owner's entire window list still identify the only eligible window.
+                if matches.is_empty() {
+                    matches = candidates.into_iter().filter(|(_, bounds)| capture_dimensions_match(frame, *bounds)).collect();
+                }
+                if matches.len() != 1 { return Err(EngineError::WindowNotFound); }
+                matches[0]
+            },
+        };
+        // An approximate nearest window is insufficient authority to capture pixels.
+        if !capture_dimensions_match(frame, bounds) {
+            return Err(EngineError::WindowNotFound);
+        }
+        let before = capture_secure_regions(&window, control)?;
+        let mut raw = sck_window_rgba(app.pid, window_id, control)?;
+        capture_checkpoint(control)?;
+        let redacted_regions = capture_secure_regions(&window, control)?;
+        if before != redacted_regions || self::frame(&window) != Some(frame) {
+            return Err(EngineError::CapturePrivacyIncomplete("window or secure fields changed during capture".into()));
+        }
+        redact_capture_rgba(&mut raw.rgba, raw.width, raw.height, frame, &redacted_regions)?;
+        let png = encode_rgba(raw.width, raw.height, &raw.rgba)?;
+        capture_checkpoint(control)?;
+        capture_watch_first_confirmation();
         Ok(ScreenCapture {
             app,
             window_id,
             frame,
-            pixel_width,
-            pixel_height,
+            pixel_width: raw.width,
+            pixel_height: raw.height,
+            pixels_per_point: raw.pixels_per_point,
+            redactions: redacted_regions.len(),
+            redacted_regions,
+            capture_engine: "screen_capture_kit".to_string(),
+            displays: capture_displays(bounds),
+            // Capture success alone does not prove the user accepted macOS's delayed prompt.
+            confirmation: "capture_succeeded_system_confirmation_unverified".to_string(),
             png,
             elapsed_ms: started.elapsed().as_secs_f64() * 1_000.0,
         })
@@ -225,49 +253,7 @@
             .map(bool::from)
     }
 
-    fn encode_png(image: &core_graphics::image::CGImage) -> Result<Vec<u8>, EngineError> {
-        let width = image.width();
-        let height = image.height();
-        if width == 0
-            || height == 0
-            || image.bits_per_component() != 8
-            || image.bits_per_pixel() != 32
-        {
-            return Err(EngineError::Capture(format!(
-                "unsupported CoreGraphics image {}x{} {}bpc {}bpp",
-                width,
-                height,
-                image.bits_per_component(),
-                image.bits_per_pixel()
-            )));
-        }
-        let row_bytes = image.bytes_per_row();
-        let data = image.data();
-        let source = data.bytes();
-        let required = row_bytes
-            .checked_mul(height)
-            .ok_or_else(|| EngineError::Capture("image byte count overflow".to_string()))?;
-        if source.len() < required || row_bytes < width.saturating_mul(4) {
-            return Err(EngineError::Capture(
-                "CoreGraphics image buffer is shorter than its geometry".to_string(),
-            ));
-        }
-        let mut rgba = vec![0_u8; width.saturating_mul(height).saturating_mul(4)];
-        for y in 0..height {
-            for x in 0..width {
-                let input = y * row_bytes + x * 4;
-                let output = (y * width + x) * 4;
-                // CGWindow images are 8-bit little-endian premultiplied-first (BGRA in memory).
-                rgba[output] = source[input + 2];
-                rgba[output + 1] = source[input + 1];
-                rgba[output + 2] = source[input];
-                rgba[output + 3] = source[input + 3];
-            }
-        }
-        let width = u32::try_from(width)
-            .map_err(|_| EngineError::Capture("PNG width exceeds u32".to_string()))?;
-        let height = u32::try_from(height)
-            .map_err(|_| EngineError::Capture("PNG height exceeds u32".to_string()))?;
+    fn encode_rgba(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, EngineError> {
         let mut encoded = Vec::new();
         {
             let mut encoder = png::Encoder::new(&mut encoded, width, height);
@@ -277,7 +263,7 @@
                 .write_header()
                 .map_err(|error| EngineError::Capture(error.to_string()))?;
             writer
-                .write_image_data(&rgba)
+                .write_image_data(rgba)
                 .map_err(|error| EngineError::Capture(error.to_string()))?;
         }
         Ok(encoded)

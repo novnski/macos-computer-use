@@ -42,11 +42,11 @@
         event_source::{CGEventSource, CGEventSourceStateID},
         geometry::{CGPoint, CGRect, CGSize},
         window::{
-            CGWindowID, copy_window_info, create_description_from_array, create_image,
+            CGWindowID, copy_window_info, create_description_from_array,
             create_window_list,
-            kCGNullWindowID, kCGWindowAlpha, kCGWindowBounds, kCGWindowImageBestResolution,
-            kCGWindowImageBoundsIgnoreFraming, kCGWindowLayer, kCGWindowListExcludeDesktopElements,
-            kCGWindowIsOnscreen, kCGWindowListOptionIncludingWindow,
+            kCGNullWindowID, kCGWindowAlpha, kCGWindowBounds,
+            kCGWindowLayer, kCGWindowListExcludeDesktopElements,
+            kCGWindowIsOnscreen,
             kCGWindowListOptionOnScreenOnly, kCGWindowName, kCGWindowNumber, kCGWindowOwnerPID,
         },
     };

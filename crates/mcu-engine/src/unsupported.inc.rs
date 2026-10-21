@@ -85,7 +85,7 @@ mod native {
         Err(EngineError::UnsupportedPlatform)
     }
 
-    pub fn capture(_options: &CaptureOptions) -> Result<ScreenCapture, EngineError> {
+    pub fn capture(_options: &CaptureOptions, _control: &RequestControl) -> Result<ScreenCapture, EngineError> {
         Err(EngineError::UnsupportedPlatform)
     }
 

@@ -28,7 +28,8 @@ impl LocalEngine {
         self.require_operator(control, &app)?;
         native::capture(&CaptureOptions {
             target: AppTarget::Pid { pid: app.pid },
-        })
+            window_id: options.window_id,
+        }, control)
     }
 
     fn action_successor(

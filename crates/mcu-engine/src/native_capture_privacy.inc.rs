@@ -1,0 +1,183 @@
+    fn capture_checkpoint(control: &RequestControl) -> Result<(), EngineError> {
+        control.check_after_dispatch().map_err(|error| match error {
+            EngineError::CancelledBeforeDispatch | EngineError::CancelledAfterDispatch => EngineError::CaptureCancelled,
+            EngineError::TimeoutBeforeDispatch | EngineError::TimeoutAfterDispatch => EngineError::CaptureTimeout,
+            other => other,
+        })
+    }
+
+    fn capture_exclusion_reason(app: &RunningApplication) -> Option<String> {
+        let key = target_key(app)?;
+        let domain = CFString::new(&settings_domain());
+        let preference = CFString::new("ConsentApps");
+        // Refresh this process's preference cache so a user's newly saved privacy choice wins.
+        unsafe { core_foundation_sys::preferences::CFPreferencesAppSynchronize(domain.as_concrete_TypeRef()); }
+        // SAFETY: CFPreferences returns a retained property-list object, or null.
+        let raw = unsafe { CFPreferencesCopyAppValue(preference.as_concrete_TypeRef(), domain.as_concrete_TypeRef()) };
+        if !raw.is_null() {
+            let value = unsafe { CFType::wrap_under_create_rule(raw.cast()) };
+            if let Some(dict) = value.downcast::<CFDictionary>() {
+                let dict = unsafe { CFDictionary::<CFString, CFType>::wrap_under_get_rule(dict.as_concrete_TypeRef()) };
+                if let Some(row) = dict.find(CFString::new(&key)).and_then(|value| value.downcast::<CFDictionary>()) {
+                    let row = unsafe { CFDictionary::<CFString, CFType>::wrap_under_get_rule(row.as_concrete_TypeRef()) };
+                    if let Some(choice) = row.find(CFString::new("neverCapture")).and_then(|value| value.downcast::<CFBoolean>()) {
+                        return bool::from(choice).then(|| "user_list".into());
+                    }
+                }
+            }
+        }
+        match app.bundle_id.as_deref() {
+            Some("com.apple.keychainaccess") => Some("keychain".into()),
+            Some(bundle) if PASSWORD_MANAGERS.contains(&bundle) => Some("password_manager".into()),
+            _ => None,
+        }
+    }
+
+    fn capture_window_bounds(pid: i32, id: u32) -> Result<CGRect, EngineError> {
+        capture_candidates(pid)?.into_iter().find_map(|(candidate, bounds)| (candidate == id).then_some(bounds))
+            .ok_or(EngineError::WindowNotFound)
+    }
+
+    fn capture_frame_matches(frame: ElementFrame, bounds: CGRect) -> bool {
+        (frame.x - bounds.origin.x).abs() < 2.0 && (frame.y - bounds.origin.y).abs() < 2.0
+            && capture_dimensions_match(frame, bounds)
+    }
+
+    fn capture_dimensions_match(frame: ElementFrame, bounds: CGRect) -> bool {
+        (frame.width - bounds.size.width).abs() < 2.0 && (frame.height - bounds.size.height).abs() < 2.0
+    }
+
+    fn capture_candidates(pid: i32) -> Result<Vec<(u32, CGRect)>, EngineError> {
+        let rows = copy_window_info(kCGWindowListExcludeDesktopElements, kCGNullWindowID)
+            .ok_or(EngineError::WindowNotFound)?;
+        let rows: CFArray<CFDictionary<CFString, CFType>> = unsafe { CFArray::wrap_under_get_rule(rows.as_concrete_TypeRef()) };
+        let owner = unsafe { CFString::wrap_under_get_rule(kCGWindowOwnerPID) };
+        let number = unsafe { CFString::wrap_under_get_rule(kCGWindowNumber) };
+        let layer = unsafe { CFString::wrap_under_get_rule(kCGWindowLayer) };
+        let bounds = unsafe { CFString::wrap_under_get_rule(kCGWindowBounds) };
+        Ok(rows.iter().filter_map(|row| {
+            if dictionary_number(&row, &owner) != Some(i64::from(pid))
+                || dictionary_number(&row, &layer) != Some(0) { return None; }
+            let id = u32::try_from(dictionary_number(&row, &number)?).ok()?;
+            let rect = row.find(&bounds)?.downcast::<CFDictionary>().and_then(|value| CGRect::from_dict_representation(&value))?;
+            Some((id, rect))
+        }).collect())
+    }
+
+    fn capture_window(root: &AXUIElement, pid: i32, id: Option<u32>) -> Result<AXUIElement, EngineError> {
+        let Some(id) = id else {
+            return root.focused_window().or_else(|_| root.main_window()).or_else(|_| {
+                let windows = root.windows()?;
+                if windows.len() == 1 { Ok(windows.get(0).expect("one window").clone()) }
+                else { Err(accessibility::Error::Ax(kAXErrorNoValue)) }
+            }).map_err(|error| EngineError::AccessibilityRead(error.to_string()));
+        };
+        let bounds = capture_window_bounds(pid, id)?;
+        let windows = root.windows().map_err(|_| EngineError::WindowNotFound)?;
+        let mut matches = windows.iter()
+            .filter(|window| frame(window).is_some_and(|frame| capture_frame_matches(frame, bounds))).collect::<Vec<_>>();
+        if matches.is_empty() {
+            matches = windows.iter().filter(|window| frame(window).is_some_and(|frame| capture_dimensions_match(frame, bounds))).collect();
+        }
+        if matches.len() != 1 { return Err(EngineError::WindowNotFound); }
+        Ok(matches[0].clone())
+    }
+
+    // Privacy walks never read values or descendants of secure fields. Missing optional subrole
+    // is normal; errors reading role/children, unreadable secure geometry or any bound fail closed.
+    fn capture_secure_regions(window: &AXUIElement, control: &RequestControl) -> Result<Vec<ElementFrame>, EngineError> {
+        let deadline = control.deadline.map_or(Instant::now() + Duration::from_secs(2), |deadline| {
+            deadline.min(Instant::now() + Duration::from_secs(2))
+        });
+        let mut budget = NativeAxReadBudget::successor(deadline);
+        budget.per_read = Duration::from_millis(200);
+        let mut queue = std::collections::VecDeque::from([(window.clone(), 0_u8)]);
+        let mut seen = HashSet::new();
+        let mut regions = Vec::new();
+        while let Some((element, depth)) = queue.pop_front() {
+            capture_checkpoint(control)?;
+            if budget.exhausted() || seen.len() >= 6_000 || depth > 40 {
+                return Err(EngineError::CapturePrivacyIncomplete("scan bound reached".into()));
+            }
+            let identity = unsafe { CFHash(element.as_CFTypeRef()) };
+            if !seen.insert(identity) { continue; }
+            let role = budget.read_structural(&element, false, || element.role())
+                .ok_or_else(|| EngineError::CapturePrivacyIncomplete("role unreadable".into()))?.to_string();
+            let subrole = budget.read_result(&element, || element.subrole())
+                .ok_or_else(|| EngineError::CapturePrivacyIncomplete("subrole deadline".into()))?;
+            let secure = match subrole {
+                Ok(value) => value == kAXSecureTextFieldSubrole,
+                Err(error) if is_absent_ax_attribute(&error) => false,
+                Err(_) => return Err(EngineError::CapturePrivacyIncomplete("subrole unreadable".into())),
+            };
+            if secure {
+                let field = frame(&element).filter(|frame| frame.width > 0.0 && frame.height > 0.0)
+                    .ok_or_else(|| EngineError::CapturePrivacyIncomplete("secure geometry unreadable".into()))?;
+                regions.push(ElementFrame { x: field.x - 2.0, y: field.y - 2.0,
+                    width: field.width + 4.0, height: field.height + 4.0 });
+                continue;
+            }
+            let children = budget.read_structural(&element, permits_absent_children(&role), || element.children());
+            if let Some(children) = children {
+                if queue.len().saturating_add(children.len() as usize) > 6_000 {
+                    return Err(EngineError::CapturePrivacyIncomplete("child count exceeds scan bound".into()));
+                }
+                for child in children.iter() { queue.push_back((child.clone(), depth + 1)); }
+            }
+            if !budget.structurally_complete() {
+                return Err(EngineError::CapturePrivacyIncomplete("children unreadable".into()));
+            }
+        }
+        regions.sort_by(|a, b| a.x.total_cmp(&b.x).then_with(|| a.y.total_cmp(&b.y)));
+        regions.dedup();
+        capture_checkpoint(control)?;
+        if budget.exhausted() { return Err(EngineError::CapturePrivacyIncomplete("scan deadline".into())); }
+        Ok(regions)
+    }
+
+    fn redact_capture_rgba(rgba: &mut [u8], width: u32, height: u32, bounds: ElementFrame,
+        regions: &[ElementFrame]) -> Result<(), EngineError> {
+        if bounds.width <= 0.0 || bounds.height <= 0.0 {
+            return Err(EngineError::CapturePrivacyIncomplete("invalid window geometry".into()));
+        }
+        let sx = f64::from(width) / bounds.width;
+        let sy = f64::from(height) / bounds.height;
+        for region in regions {
+            let x0 = ((region.x - bounds.x) * sx).floor().clamp(0.0, f64::from(width)) as usize;
+            let y0 = ((region.y - bounds.y) * sy).floor().clamp(0.0, f64::from(height)) as usize;
+            let x1 = ((region.x + region.width - bounds.x) * sx).ceil().clamp(0.0, f64::from(width)) as usize;
+            let y1 = ((region.y + region.height - bounds.y) * sy).ceil().clamp(0.0, f64::from(height)) as usize;
+            for y in y0..y1 { for x in x0..x1 {
+                let offset = (y * width as usize + x) * 4;
+                rgba[offset..offset + 4].copy_from_slice(&[120, 120, 120, 255]);
+            } }
+        }
+        Ok(())
+    }
+
+    fn capture_displays(bounds: CGRect) -> Vec<super::CaptureDisplay> {
+        CGDisplay::active_displays().unwrap_or_default().into_iter().filter_map(|id| {
+            let display = CGDisplay::new(id);
+            let rect = display.bounds();
+            if rect.size.width <= 0.0 || rect.size.height <= 0.0
+                || rect.origin.x >= bounds.origin.x + bounds.size.width
+                || rect.origin.y >= bounds.origin.y + bounds.size.height
+                || rect.origin.x + rect.size.width <= bounds.origin.x
+                || rect.origin.y + rect.size.height <= bounds.origin.y { return None; }
+            // Mode pixel/point ratios remain valid when desktop bounds rotate. Dividing raw
+            // native pixel width by a quarter-turned desktop width would invent a density.
+            let (mut scale_x, mut scale_y) = display.display_mode()
+                .filter(|mode| mode.width() > 0 && mode.height() > 0)
+                .map(|mode| (mode.pixel_width() as f64 / mode.width() as f64,
+                    mode.pixel_height() as f64 / mode.height() as f64))
+                .unwrap_or((display.pixels_wide() as f64 / rect.size.width,
+                    display.pixels_high() as f64 / rect.size.height));
+            let rotation = display.rotation();
+            if (rotation / 90.0).round() as i32 % 2 != 0 { std::mem::swap(&mut scale_x, &mut scale_y); }
+            Some(super::CaptureDisplay { display_id: id,
+                frame: ElementFrame { x: rect.origin.x, y: rect.origin.y, width: rect.size.width, height: rect.size.height },
+                pixel_width: (rect.size.width * scale_x).round() as u64,
+                pixel_height: (rect.size.height * scale_y).round() as u64,
+                scale_x, scale_y, rotation_degrees: rotation })
+        }).collect()
+    }
