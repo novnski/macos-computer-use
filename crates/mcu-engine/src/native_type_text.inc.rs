@@ -21,13 +21,13 @@
         let focused = state
             .elements
             .iter()
-            .find(|element| element.focused == Some(true))
+            // A window/app can report focus alongside a descendant. Keep preorder
+            // among content rows, but do not let a container mask its focused child.
+            .find(|element| {
+                element.focused == Some(true)
+                    && !matches!(element.role.as_deref(), Some("AXApplication" | "AXWindow"))
+            })
             .ok_or(EngineError::NoFocusedElement)?;
-        // AX may report the app or window itself as focused when no content control has
-        // keyboard focus. This is not an unsupported editable target.
-        if matches!(focused.role.as_deref(), Some("AXApplication" | "AXWindow")) {
-            return Err(EngineError::NoFocusedElement);
-        }
         if options
             .expected_element_id
             .as_deref()
