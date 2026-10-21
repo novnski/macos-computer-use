@@ -82,7 +82,7 @@ pub enum EngineError {
         "ambiguous_text: the exact text and supplied context matched more than once; nothing was sent"
     )]
     AmbiguousText,
-    #[error("no_focused_element: the observation contains no focused element; nothing was sent")]
+    #[error("no_focused_element: the observation contains no focused content element; nothing was sent")]
     NoFocusedElement,
     #[error("unsupported_key: {0}; nothing was sent")]
     UnsupportedKey(String),

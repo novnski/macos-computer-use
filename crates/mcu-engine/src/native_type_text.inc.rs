@@ -23,6 +23,11 @@
             .iter()
             .find(|element| element.focused == Some(true))
             .ok_or(EngineError::NoFocusedElement)?;
+        // AX may report the app or window itself as focused when no content control has
+        // keyboard focus. This is not an unsupported editable target.
+        if matches!(focused.role.as_deref(), Some("AXApplication" | "AXWindow")) {
+            return Err(EngineError::NoFocusedElement);
+        }
         if options
             .expected_element_id
             .as_deref()
