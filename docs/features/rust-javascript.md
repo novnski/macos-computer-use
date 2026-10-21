@@ -93,6 +93,9 @@ Acceptance records and trace paths are retained in
 
 The central integration lane owns VM execution. Static compilation does not
 certify these runtime cases; the VM artifact remains the acceptance evidence.
+The artifact handler also covers the MCP startup/initialize handshake and records
+its captured stderr on failure; peer connections are registered for cleanup before
+their handshake starts. A failed startup is never reported as a completed cell run.
 
 ## Current-main integration preparation
 

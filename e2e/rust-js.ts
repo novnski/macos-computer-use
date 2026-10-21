@@ -7,12 +7,16 @@
 // Final audit failures: mutable primordials retain old timers or hijack private jobs/scanning,
 // JSON hooks bypass validation, deep/oversized arguments cross the bridge, and inspection invokes
 // function coercion or inherited descriptor getters.
+// Evidence failures: MCP startup errors bypass the failed-run verdict or leak a peer transport.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import type { Client } from "@modelcontextprotocol/client";
+import {
+  createJsConnection,
+  resultText as text,
+} from "./rust-js-connection.js";
 
 if (
   process.env.MACOS_COMPUTER_USE_E2E_VM !== "1" ||
@@ -30,39 +34,7 @@ const binary =
   resolve(root, "dist/mcu-server");
 const trace = resolve(artifact, "trace.jsonl");
 const evidence: unknown[] = [];
-const connect = async (suffix: string) => {
-  const client = new Client({ name: `rust-js-${suffix}`, version: "1" });
-  const tracePath =
-    suffix === "main" ? trace : resolve(artifact, `${suffix}-trace.jsonl`);
-  const transport = new StdioClientTransport({
-    command: binary,
-    env: {
-      ...Object.fromEntries(
-        Object.entries(process.env).filter(
-          (entry): entry is [string, string] => entry[1] !== undefined,
-        ),
-      ),
-      MACOS_COMPUTER_USE_MIGRATION_PROBE: "1",
-      MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER: "0",
-      MACOS_COMPUTER_USE_TRACE_FILE: tracePath,
-      MACOS_COMPUTER_USE_LOG_STDERR: "0",
-    },
-    stderr: "pipe",
-  });
-  let stderr = "";
-  transport.stderr?.on("data", (chunk) => {
-    stderr += String(chunk);
-  });
-  await client.connect(transport);
-  return { client, transport, tracePath, stderr: () => stderr };
-};
-type ToolResult = Awaited<ReturnType<Client["callTool"]>>;
-const text = (result: ToolResult) =>
-  result.content
-    .filter((item) => item.type === "text")
-    .map((item) => item.text)
-    .join("\n");
-const { client, stderr } = await connect("main");
+const { client, transport, stderr } = createJsConnection("main", binary, trace);
 let other: Client | undefined;
 let outcome = "failed";
 let failure: string | undefined;
@@ -94,6 +66,7 @@ const waitStarts = async (count: number, tracePath = trace) => {
   }
 };
 try {
+  await client.connect(transport);
   const catalog = await client.listTools();
   const javascript = catalog.tools.find((tool) => tool.name === "mcu_rust_js");
   assert.ok(javascript);
@@ -324,8 +297,13 @@ try {
     "var connectionMarker = 'main-only'; connectionMarker",
     /^main-only$/,
   );
-  const peer = await connect("peer");
+  const peer = createJsConnection(
+    "peer",
+    binary,
+    resolve(artifact, "peer-trace.jsonl"),
+  );
   other = peer.client;
+  await other.connect(peer.transport);
   const isolated = await other.callTool({
     name: "mcu_rust_js",
     arguments: { code: "typeof connectionMarker" },
