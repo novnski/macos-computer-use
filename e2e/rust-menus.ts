@@ -26,6 +26,7 @@ import {
   eventually,
   type MenuProbeState,
   runMenuProbes,
+  verifyMenuActivation,
   verifyMenuCancellationTrace,
 } from "./rust-menu-probes.js";
 import { rustObservation } from "./rust-observation-result.js";
@@ -378,29 +379,13 @@ async function exerciseMenus() {
   await command({ action: "resume" });
   await ok<Listing>({ action: "list" });
 
-  await invoke(["Actions", "Activating Command"], "activating");
-  await eventually(
-    async () => {
-      const status = await client.callTool(
-        { name: "mcu_rust_operator_status", arguments: {} },
-        { timeout: 30_000 },
-      );
-      assert.equal(status.isError, false, resultText(status));
-      return JSON.parse(resultText(status)) as {
-        focusGuard?: {
-          events?: { kind: string; targetPid: number; restored?: boolean }[];
-        };
-      };
-    },
-    (status) =>
-      status.focusGuard?.events?.some(
-        (event) =>
-          event.kind === "target_self_activated" &&
-          event.targetPid === fixture?.pid &&
-          event.restored,
-      ) === true,
-    "focus guard restored activating command",
-  );
+  await verifyMenuActivation({
+    client,
+    fixturePid: fixture.pid,
+    readState,
+    invoke,
+    records,
+  });
   await eventually(
     async () => frontmostApp(),
     (front) => front.pid === userFront.pid,

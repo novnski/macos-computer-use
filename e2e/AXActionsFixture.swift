@@ -199,6 +199,12 @@ final class Fixture: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItem
     @objc func delegateCommand(_ sender: Any?) { invoked("delegate", sender) }
     @objc func activatingCommand(_ sender: Any?) {
         invoked("activating", sender)
+        #if MCU_RUST_MENU_PROBES
+        if CommandLine.arguments.contains("--rust-menu-probes") {
+            RustMenuProbes.shared.requestActivation()
+            return
+        }
+        #endif
         DispatchQueue.main.async { NSApp.activate(ignoringOtherApps: true) }
     }
     @objc func disabledCommand(_ sender: Any?) { invoked("disabled", sender) }
