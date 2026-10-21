@@ -64,6 +64,19 @@ export async function recordSystemIdentity(
               "private/fixture-cleanup.json",
             ],
           },
+          followupRegression: {
+            run: "mcu-macos-27b/out/2026-10-21T15-48-56-377Z",
+            artifact: "artifacts/rust-system-lifecycle-1792597747267",
+            requestId: "2a92afcf-22dd-4a85-8025-b6d67eeb2ce4",
+            fixturePid: 1310,
+            summary:
+              "14/24; Activate unknown(application_not_found), same native process before/after",
+            evidence: [
+              "summary.json",
+              "private/native-lookup.json",
+              "private/fixture-cleanup.json",
+            ],
+          },
           before,
           reply: reply ?? null,
           error: failure === undefined ? null : String(failure),

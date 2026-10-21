@@ -2,12 +2,13 @@ fn system_window_target(
     authority: &SystemAuthority,
     id: &str,
     control: &RequestControl,
+    native: &NSRunningApplication,
 ) -> Result<(SystemWindow, AXUIElement), EngineError> {
     let identity = authority
         .identity
         .as_ref()
         .ok_or(EngineError::StaleObservation)?;
-    system_same_process(identity)?;
+    system_revalidate_handle(identity, native)?;
     let expected = authority
         .snapshot
         .windows
@@ -60,7 +61,15 @@ pub(super) fn system_action(
         return Err(EngineError::ElementChanged);
     }
     let mut identity = authority.identity.clone();
-    let mut app = identity.as_ref().map(system_same_process).transpose()?;
+    // Resolve once while authority is still unconsumed. Keep this exact native process object
+    // through dispatch and confirmation; later inventory omissions cannot replace or erase it.
+    let (mut app, mut native) = match identity.as_ref() {
+        Some(expected) => {
+            let (app, native) = system_validated_handle(expected)?;
+            (Some(app), Some(native))
+        }
+        None => (None, None),
+    };
     let mut window = None;
     let prepared = match action {
         SystemAction::Start => {
@@ -91,7 +100,12 @@ pub(super) fn system_action(
         SystemAction::Raise { window_id }
         | SystemAction::Move { window_id, .. }
         | SystemAction::Resize { window_id, .. } => {
-            let (row, element) = system_window_target(authority, window_id, control)?;
+            let (row, element) = system_window_target(
+                authority,
+                window_id,
+                control,
+                native.as_deref().ok_or(EngineError::StaleObservation)?,
+            )?;
             let mut requested = row.bounds;
             match action {
                 SystemAction::Raise { .. } if !row.raisable => {
@@ -133,7 +147,11 @@ pub(super) fn system_action(
         ));
     }
     if let Some(identity) = authority.identity.as_ref() {
-        system_same_process(identity).map_err(unknown)?;
+        system_revalidate_handle(
+            identity,
+            native.as_deref().ok_or(EngineError::StaleObservation)?,
+        )
+        .map_err(unknown)?;
     }
     let confirmed = match action {
         SystemAction::Start => {
@@ -148,16 +166,22 @@ pub(super) fn system_action(
                     "launch_target_changed".to_string(),
                 ));
             }
-            let started_identity = system_start(launch, control, &checkpoint, &launched)?;
+            let (started_identity, started_native) =
+                system_start(launch, control, &checkpoint, &launched)?;
             app = Some(started_identity.app.clone());
             identity = Some(started_identity);
+            native = Some(started_native);
             true
         }
         SystemAction::Activate | SystemAction::Quit => {
             let target = app.as_ref().ok_or(EngineError::StaleObservation)?;
-            let native = system_native_application(target.pid)
-                .ok_or_else(|| EngineError::SystemOutcomeUnknown("process_exited".to_string()))?;
-            // The synchronous process lookup can outlive the consumed-authority checkpoint.
+            let native = native.as_deref().ok_or(EngineError::StaleObservation)?;
+            system_revalidate_handle(
+                identity.as_ref().ok_or(EngineError::StaleObservation)?,
+                native,
+            )
+            .map_err(unknown)?;
+            // Synchronous process revalidation can outlive the consumed-authority checkpoint.
             // Retain unknown semantics if cancellation or user authority changed before dispatch.
             checkpoint().map_err(unknown)?;
             if matches!(action, SystemAction::Quit) {
@@ -173,15 +197,19 @@ pub(super) fn system_action(
                     if native.isTerminated() || process_missing(target.pid) {
                         true
                     } else {
-                        system_same_process(
+                        system_revalidate_handle(
                             identity.as_ref().ok_or(EngineError::StaleObservation)?,
+                            native,
                         )
                         .map_err(unknown)?;
                         false
                     }
                 } else {
-                    system_same_process(identity.as_ref().ok_or(EngineError::StaleObservation)?)
-                        .map_err(unknown)?;
+                    system_revalidate_handle(
+                        identity.as_ref().ok_or(EngineError::StaleObservation)?,
+                        native,
+                    )
+                    .map_err(unknown)?;
                     system_front_confirmed(target.pid, control)
                 };
                 if done {
@@ -200,8 +228,13 @@ pub(super) fn system_action(
         }
         _ => {
             let (before, _, requested) = prepared.ok_or(EngineError::StaleObservation)?;
-            let (_, element) =
-                system_window_target(authority, &before.id, control).map_err(unknown)?;
+            let (_, element) = system_window_target(
+                authority,
+                &before.id,
+                control,
+                native.as_deref().ok_or(EngineError::StaleObservation)?,
+            )
+            .map_err(unknown)?;
             element
                 .set_messaging_timeout(system_action_timeout(control, 0.5).map_err(unknown)?)
                 .map_err(|_| {
@@ -260,7 +293,13 @@ pub(super) fn system_action(
     if matches!(action, SystemAction::Quit) && confirmed {
         app = None;
     } else if let Some(expected) = identity.as_ref() {
-        app = Some(system_same_process(expected).map_err(unknown)?);
+        app = Some(
+            system_revalidate_handle(
+                expected,
+                native.as_deref().ok_or(EngineError::StaleObservation)?,
+            )
+            .map_err(unknown)?,
+        );
     }
     Ok(SystemActionResult {
         status: if confirmed {

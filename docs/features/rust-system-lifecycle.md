@@ -68,11 +68,12 @@ paths and device/inode/size/modification/change/permission/ownership metadata fo
 Info.plist and executable; it is
 not a cryptographic code-signature attestation. The live app identity additionally binds PID,
 bundle, executable and public `NSRunningApplication.launchDate` across every mutation.
-All lifecycle native PID lookups share one helper: prefer a live direct exact-PID result, otherwise
-scan one Workspace snapshot capped at 4,096 entries for that same live PID. This includes identity,
-Activate/Quit dispatch and finished-launch inspection. A direct miss is not process-exit proof;
-no name, bundle or nearest-process substitution is allowed. The executable/launch-date checks,
-policy checks and consumed-authority final checkpoint remain in force.
+Fresh identity prefers a live direct exact-PID result, otherwise one Workspace snapshot capped at
+4,096 entries. After successful pre-consumption validation the request retains that native process
+handle. Common/window rechecks, Activate/Quit dispatch and confirmation revalidate it without any
+inventory lookup: exact PID, termination state, launch date, executable, bundle/name and policy.
+A launch returns its observed native handle for final validation too. No name/bundle substitution
+or action replay is allowed; consumed-authority final checkpoints remain in force.
 
 `activate` is an explicit foreground operation, authorized through the existing foreground
 policy. It dispatches one public activation call, then requires Workspace and system-wide AX

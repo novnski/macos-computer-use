@@ -8,9 +8,19 @@ Workspace. Use one bounded exact-PID native lookup across lifecycle identity, di
 finished-launch checks. Preserve executable, bundle, launch-date and policy validation; never
 substitute a name/bundle match or replay a consumed action.
 
-The shared helper prefers a live exact-PID direct result, otherwise reads one Workspace snapshot
-of at most 4,096 entries and returns only that same live PID. Identity, Activate/Quit and launch
-completion all use it. Final consumed-authority checkpoints and process-instance checks remain.
+The initial correction used a live exact-PID direct result or one Workspace snapshot capped at
+4,096 entries. The second VM run below showed that repeating even that fallback after consumption
+was insufficient: both inventories can temporarily omit the exact still-live process.
+
+The current request retains the native handle obtained by successful pre-consumption identity
+validation. Revalidation reads only that handle and the exact PID's executable/liveness: exact
+PID, not terminated, valid unchanged launch date/executable/bundle/name and current policy. It
+never consults direct lookup or Workspace again. Common post-consumption validation, both window
+target reads, Activate/Quit dispatch, their confirmation loops and final action readback share
+this check. Launch returns the native handle already selected from its first-party candidate
+read for final validation. Fresh observations may still use the bounded initial lookup. Handles
+remain request-local; no AppKit object is stored in cross-thread authority or given an unsafe
+Send wrapper. Final checkpoints, unknown outcomes and no-replay semantics remain unchanged.
 
 ## Observed failure
 
@@ -29,18 +39,30 @@ artifact is `artifacts/rust-system-lifecycle-1792596863539/`.
 The repeated direct-only lifecycle lookups were inconsistent with the existing resolver's
 Workspace fallback. The fix removes that inconsistency without repeating an uncertain action.
 
+## Follow-up failure with fallback
+
+Host exchange `mcu-macos-27b/out/2026-10-21T15-48-56-377Z/`, artifact
+`artifacts/rust-system-lifecycle-1792597747267/`, again reports 14/24. Its
+`private/native-lookup.json` records Activate request `2a92afcf-22dd-4a85-8025-b6d67eeb2ce4`
+returning unknown with `application_not_found` while both before and after retain PID `1310`,
+start `Wed Oct 21 15:49:10 2026`, the same exact fixture executable and instance
+`56EB93E8-987D-47D4-81C0-1BC3ED2BDE43`. The fixture's `active` flag is false in both observations.
+`private/fixture-cleanup.json` later identifies that PID at kernel start seconds `1792597750`,
+microseconds `148097`, and records TERM plus `original-instance-exited`. These are historical
+native observations, not a runtime verdict on the retained-handle correction.
+
 ## Candidate evidence
 
 The existing activation scenario saves `private/native-lookup.json` around its single real
 Activate call: reply (including failure), native fixture state, exact executable and process start
-before/after, and the historical artifact references above. It does not inject a direct-lookup
+before/after, and both historical artifact references above. It does not inject a direct-lookup
 miss or replay an uncertain action. The regression occurred in the real VM; deterministic
 cache-fault injection is not claimed. The scenario count is unchanged.
 
 Central must rebuild and repeat `rust-system-lifecycle` to establish the candidate's runtime
 result. The implementation lane runs focused static checks only: Clippy, Rust formatting,
 repository check, Biome and staged-size/diff checks. Logs are at
-`/tmp/rm044-native-lookup-fix61-{clippy,check,format,size}.log`. No full build, VM, fixture, browser
+`/tmp/rm044-retained-handle-fix61-{clippy,check,format,size}.log`. No full build, VM, fixture, browser
 or host UI ran in this lane.
 
 See [lifecycle contracts and central gates](rust-system-lifecycle.md).
