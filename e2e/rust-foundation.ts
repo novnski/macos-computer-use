@@ -5,6 +5,7 @@ import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { schemaAcceptsBoolean } from "./rust-type-text-d3-schema.js";
 
 const root = resolve(import.meta.dir, "..");
 const artifact = resolve(root, `artifacts/rust-foundation-${Date.now()}`);
@@ -82,6 +83,7 @@ try {
     "text",
   ]);
   assert.deepEqual(Object.keys(typedTextSchema.properties ?? {}).sort(), [
+    "disable_substitutions",
     "expected_element_id",
     "foreground",
     "mode",
@@ -92,36 +94,34 @@ try {
   ]);
   assert.match(typedText.description ?? "", /Secure fields refuse/);
   assert.match(typedText.description ?? "", /verified=true/);
-  assert.match(typedText.description ?? "", /never replay/);
+  assert.match(typedText.description ?? "", /never(?: be)? replay/);
   assert.match(typedText.description ?? "", /text_route=auto.*keys/);
   assert.match(typedText.description ?? "", /foreground=lease/);
   const schemaText = JSON.stringify(typedTextSchema);
   assert.match(schemaText, /"keys"/);
   assert.match(schemaText, /"lease"/);
-  let unsupportedText = "";
-  let unsupported: Awaited<ReturnType<typeof client.callTool>> | undefined;
-  try {
-    unsupported = await client.callTool({
-      name: "mcu_rust_type_text",
-      arguments: {
-        observation_id: "00000000-0000-4000-8000-000000000000",
-        text: "x",
-        disable_substitutions: true,
-      },
-    });
-  } catch (error) {
-    unsupportedText = String(error);
-  }
-  if (unsupported) {
-    assert.equal(unsupported.isError, true, "D3 option is not accepted by D2");
-    unsupportedText =
-      unsupported.content.find((item) => item.type === "text")?.text ?? "";
-  }
   assert.ok(
-    !unsupportedText.includes("stale_observation"),
-    "D3 option reached the engine",
+    schemaAcceptsBoolean(typedTextSchema.properties?.disable_substitutions),
+    "D3 publishes the optional substitution-suspension Boolean",
   );
-  assert.match(unsupportedText, /unknown field|invalid.*param|invalid.*input/i);
+  const stale = await client.callTool({
+    name: "mcu_rust_type_text",
+    arguments: {
+      observation_id: "00000000-0000-4000-8000-000000000000",
+      text: "x",
+      disable_substitutions: true,
+    },
+  });
+  assert.equal(
+    stale.isError,
+    true,
+    "a nonexistent observation refuses D3 typing",
+  );
+  assert.match(
+    stale.content.find((item) => item.type === "text")?.text ?? "",
+    /stale_observation/,
+    "D3's option is accepted before the engine refuses the missing observation",
+  );
   result = await client.callTool({
     name: "mcu_migration_status",
     arguments: {},
