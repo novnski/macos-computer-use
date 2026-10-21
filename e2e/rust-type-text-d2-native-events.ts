@@ -98,17 +98,18 @@ export async function runNativeUnicodeEvents(x: Context) {
       expected,
       "down chunks crossed scalar boundary or exceeded 20 units",
     );
+    requireTrue(
+      up.length === expected.length,
+      "Unicode key-up count differs from chunks",
+    );
     assert.deepEqual(
-      up.map((event) => event.units),
-      expected,
-      "up chunks differ from down chunks",
+      state.keyEvents.map((event) => `${event.kind}:${event.keyCode}`),
+      expected.flatMap(() => ["down:0", "up:0"]),
+      "Unicode down/up order or keycode differs from chunks",
     );
     requireTrue(
-      down
-        .concat(up)
-        .every(
-          (event) => event.units > 0 && event.units <= 20 && !event.active,
-        ),
+      down.every((event) => event.units > 0 && event.units <= 20) &&
+        state.keyEvents.every((event) => !event.active),
       "oversized or foreground Unicode event",
     );
     requireTrue(
