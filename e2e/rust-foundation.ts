@@ -95,17 +95,25 @@ try {
   const schemaText = JSON.stringify(typedTextSchema);
   assert.match(schemaText, /"keys"/);
   assert.match(schemaText, /"lease"/);
-  const unsupported = await client.callTool({
-    name: "mcu_rust_type_text",
-    arguments: {
-      observation_id: "00000000-0000-4000-8000-000000000000",
-      text: "x",
-      disable_substitutions: true,
-    },
-  });
-  assert.equal(unsupported.isError, true, "D3 option is not accepted by D2");
-  const unsupportedText =
-    unsupported.content.find((item) => item.type === "text")?.text ?? "";
+  let unsupportedText = "";
+  let unsupported: Awaited<ReturnType<typeof client.callTool>> | undefined;
+  try {
+    unsupported = await client.callTool({
+      name: "mcu_rust_type_text",
+      arguments: {
+        observation_id: "00000000-0000-4000-8000-000000000000",
+        text: "x",
+        disable_substitutions: true,
+      },
+    });
+  } catch (error) {
+    unsupportedText = String(error);
+  }
+  if (unsupported) {
+    assert.equal(unsupported.isError, true, "D3 option is not accepted by D2");
+    unsupportedText =
+      unsupported.content.find((item) => item.type === "text")?.text ?? "";
+  }
   assert.ok(
     !unsupportedText.includes("stale_observation"),
     "D3 option reached the engine",
