@@ -47,7 +47,7 @@ export async function assertPrivateCapturePixels(
       classes: {
         green: [0, 176, 79, 24],
         red: [255, 0, 0, 8],
-        blue: [0, 0, 255, 8],
+        orange: [255, 128, 0, 8],
       },
       regions: [
         {
@@ -63,10 +63,10 @@ export async function assertPrivateCapturePixels(
         },
         ...[
           { name: "upright-red", y: 320 },
-          { name: "upright-blue", y: 20 },
+          { name: "upright-orange", y: 20 },
         ].map(({ name, y }) => ({
           name,
-          x: Math.round(440 * sx),
+          x: Math.round(260 * sx),
           y: Math.round((metadata.frame.height - y - 30) * sy),
           width: Math.max(1, Math.floor(30 * sx)),
           height: Math.max(1, Math.floor(20 * sy)),
@@ -84,7 +84,7 @@ export async function assertPrivateCapturePixels(
       pixels: number;
       min: number[];
       max: number[];
-      counts: { red?: number; blue?: number };
+      counts: { red?: number; orange?: number };
     }[];
   };
   assert.equal(pixels.width, metadata.pixelWidth);
@@ -97,7 +97,7 @@ export async function assertPrivateCapturePixels(
   assert.deepEqual(pixels.regions[0].max, [120, 120, 120]);
   assert.ok(pixels.regions[0].pixels > 0);
   assert.equal(pixels.regions[1].counts.red, pixels.regions[1].pixels);
-  assert.equal(pixels.regions[2].counts.blue, pixels.regions[2].pixels);
+  assert.equal(pixels.regions[2].counts.orange, pixels.regions[2].pixels);
   await writeFile(
     resolve(artifact, "pixels.json"),
     `${JSON.stringify(pixels, null, 2)}\n`,

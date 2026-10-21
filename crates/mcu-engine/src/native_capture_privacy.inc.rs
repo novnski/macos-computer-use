@@ -39,12 +39,14 @@
     }
 
     fn capture_frame_matches(frame: ElementFrame, bounds: CGRect) -> bool {
-        (frame.x - bounds.origin.x).abs() < 2.0 && (frame.y - bounds.origin.y).abs() < 2.0
+        // CoreGraphics may include a one-point compositor border on both sides of a translucent
+        // window. The PID-bound reverse mapping below still requires one unique AX/CG pairing.
+        (frame.x - bounds.origin.x).abs() <= 2.0 && (frame.y - bounds.origin.y).abs() <= 2.0
             && capture_dimensions_match(frame, bounds)
     }
 
     fn capture_dimensions_match(frame: ElementFrame, bounds: CGRect) -> bool {
-        (frame.width - bounds.size.width).abs() < 2.0 && (frame.height - bounds.size.height).abs() < 2.0
+        (frame.width - bounds.size.width).abs() <= 2.0 && (frame.height - bounds.size.height).abs() <= 2.0
     }
 
     fn capture_candidates(pid: i32) -> Result<Vec<(u32, CGRect)>, EngineError> {

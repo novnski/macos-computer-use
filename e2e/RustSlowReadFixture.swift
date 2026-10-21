@@ -2,16 +2,21 @@
 // takes 750 ms to return real children; Rust must check cancellation after that native call.
 import AppKit
 
+let statePath = CommandLine.arguments.dropFirst().first ?? ""
+var slowReadCount = 0
+
 final class SlowContainer: NSView {
     override func isAccessibilityElement() -> Bool { false }
     override func accessibilityChildren() -> [Any]? {
+        slowReadCount += 1
+        try? Data(String(slowReadCount).utf8)
+            .write(to: URL(fileURLWithPath: statePath + ".slow-read-count"), options: .atomic)
         usleep(750_000)
         return super.accessibilityChildren()
     }
 }
 
 final class Fixture: NSObject, NSApplicationDelegate {
-    let statePath = CommandLine.arguments.dropFirst().first ?? ""
     var window: NSWindow!
 
     func applicationDidFinishLaunching(_ notification: Notification) {

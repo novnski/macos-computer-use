@@ -5,6 +5,22 @@
         rgba: Vec<u8>,
     }
 
+    fn capture_bounds_compatible(
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+        right: CGRect,
+    ) -> bool {
+        // Stable translucent windows can make public CGWindow bounds describe the visible shape a
+        // few points inside SCWindow's full frame. The PID/window ID remain exact.
+        const COMPOSITOR_BOUNDS_TOLERANCE: f64 = 4.0;
+        (x - right.origin.x).abs() <= COMPOSITOR_BOUNDS_TOLERANCE
+            && (y - right.origin.y).abs() <= COMPOSITOR_BOUNDS_TOLERANCE
+            && (width - right.size.width).abs() <= COMPOSITOR_BOUNDS_TOLERANCE
+            && (height - right.size.height).abs() <= COMPOSITOR_BOUNDS_TOLERANCE
+    }
+
     fn sck_window_rgba(
         pid: i32,
         window_id: CGWindowID,
@@ -59,11 +75,29 @@
             };
             let scale = unsafe { filter.pointPixelScale() } as f64;
             let frame = unsafe { window.frame() };
-            // Bind SCK's intervening snapshot to the Quartz window paired with the AX scan.
-            // Comparing only the AX frames before/after is insufficient: a temporary resize
-            // can be restored by the second scan while the image still has different geometry.
-            if frame.origin.x != expected_bounds.origin.x || frame.origin.y != expected_bounds.origin.y
-                || frame.size.width != expected_bounds.size.width || frame.size.height != expected_bounds.size.height {
+            // Bind dispatch to both a fresh Quartz row and SCK's snapshot. SCShareableContent can
+            // briefly retain an old frame after a real WindowServer resize, so either mismatch
+            // is sufficient to refuse before pixels are requested.
+            let live_bounds = match capture_window_bounds(pid, window_id) {
+                Ok(value) => value,
+                Err(error) => {
+                    let _ = sender.send(Err(error));
+                    return;
+                }
+            };
+            if !capture_bounds_compatible(
+                live_bounds.origin.x,
+                live_bounds.origin.y,
+                live_bounds.size.width,
+                live_bounds.size.height,
+                expected_bounds,
+            ) || !capture_bounds_compatible(
+                frame.origin.x,
+                frame.origin.y,
+                frame.size.width,
+                frame.size.height,
+                expected_bounds,
+            ) {
                 let _ = sender.send(Err(EngineError::CapturePrivacyIncomplete("ScreenCaptureKit window geometry changed".into())));
                 return;
             }

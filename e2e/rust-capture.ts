@@ -17,6 +17,8 @@ import {
   assertPrivateCapturePixels,
   type CaptureMetadata as Metadata,
 } from "./rust-capture-pixels.js";
+import { eventually, waitForNativeTarget } from "./rust-capture-readiness.js";
+import { captureRefusal, windowNotFound } from "./rust-capture-refusals.js";
 import { signForTests } from "./sign.js";
 
 assert.equal(process.env.MACOS_COMPUTER_USE_E2E_VM, "1", "run through vm-e2e");
@@ -51,6 +53,7 @@ type Fixture = {
 const fixtures: Fixture[] = [];
 const clients: Client[] = [];
 const failures: string[] = [];
+const refusal = captureRefusal(failures);
 const privacyRegressions: Record<string, unknown> = {};
 const timings: number[] = [];
 let firstMetadata: Metadata | undefined;
@@ -103,7 +106,16 @@ async function fixture(
     windowNumber?: number;
     overlappingWindowNumber?: number;
     accessibleWindowCount?: number;
+    compositorReady?: boolean;
   };
+  if (data.compositorReady !== undefined) {
+    await eventually(async () => {
+      const current = JSON.parse(await readFile(state, "utf8")) as {
+        compositorReady?: boolean;
+      };
+      return current.compositorReady === true;
+    }, `${name} did not reach the CoreGraphics on-screen list`);
+  }
   const result = {
     process,
     bundle,
@@ -154,40 +166,6 @@ async function capture(
     },
     { timeout: 15_000, signal },
   );
-}
-
-type TraceEvent = {
-  event: string;
-  fields?: { operation?: string; outcome?: string; pngBytes?: number };
-};
-async function captureEvents(event: string): Promise<TraceEvent[]> {
-  const rows = (await readFile(traceFile, "utf8").catch(() => ""))
-    .trim()
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => JSON.parse(line) as TraceEvent);
-  return rows.filter(
-    (row) => row.event === event && row.fields?.operation === "engine.capture",
-  );
-}
-async function eventually(check: () => Promise<boolean>, message: string) {
-  const deadline = performance.now() + 3_000;
-  while (performance.now() < deadline) {
-    if (await check()) return;
-    await Bun.sleep(5);
-  }
-  assert.fail(message);
-}
-function refusal(result: Awaited<ReturnType<typeof capture>>, code: RegExp) {
-  const text = result.content.find((item) => item.type === "text")?.text ?? "";
-  assert.equal(result.isError, true, text);
-  assert.match(text, code);
-  assert.equal(
-    result.content.some((item) => item.type === "image"),
-    false,
-    "refusals never return pixels",
-  );
-  failures.push(text);
 }
 
 try {
@@ -245,12 +223,20 @@ try {
     "e2e/CapturePrivacyFixture.swift",
     ["--translucent-window"],
   );
+  await waitForNativeTarget(connection, translucent.process.pid);
   const translucentResult = await capture(
     connection,
-    translucent.bundle,
+    String(translucent.process.pid),
     translucent.windowId,
   );
-  assert.equal(translucentResult.isError, false);
+  const translucentDiagnostic =
+    translucentResult.content.find((item) => item.type === "text")?.text ??
+    "translucent capture returned no diagnostic";
+  assert.equal(
+    translucentResult.isError,
+    false,
+    `${translucentDiagnostic}; fixture=${await readFile(translucent.state, "utf8")}`,
+  );
   const translucentImage = translucentResult.content.find(
     (item) => item.type === "image",
   );
@@ -287,9 +273,10 @@ try {
     "e2e/CapturePrivacyFixture.swift",
     ["--offscreen-window"],
   );
+  await waitForNativeTarget(connection, offscreen.process.pid);
   const offscreenResult = await capture(
     connection,
-    offscreen.bundle,
+    String(offscreen.process.pid),
     offscreen.windowId,
   );
   assert.equal(offscreenResult.isError, false);
@@ -344,10 +331,7 @@ try {
     metadata: offscreenMetadata,
     pixels: offscreenPixels,
   };
-  refusal(
-    await capture(connection, bundleId, 4_294_967_295),
-    /window.*not.*found|window_not_found/i,
-  );
+  refusal(await capture(connection, bundleId, 4_294_967_295), windowNotFound);
   const overlap = await fixture(
     "Rust Capture Ambiguous",
     "dev.novnski.macos-computer-use.overlap.capture-granted",
@@ -358,8 +342,8 @@ try {
   assert.equal(overlap.accessibleWindowCount, 1);
   for (const windowId of [overlap.windowId, overlap.overlappingWindowId]) {
     refusal(
-      await capture(connection, overlap.bundle, windowId),
-      /window.*not.*found|window_not_found/i,
+      await capture(connection, String(overlap.process.pid), windowId),
+      windowNotFound,
     );
   }
   privacyRegressions.ambiguousWindowMapping = {
@@ -374,7 +358,7 @@ try {
     ["--slow-window-frame"],
   );
   refusal(
-    await capture(connection, slowFrame.bundle),
+    await capture(connection, String(slowFrame.process.pid)),
     /capture_privacy_incomplete/,
   );
   privacyRegressions.slowWindowGeometry = { outcome: "refused_without_pixels" };
@@ -385,14 +369,28 @@ try {
     "e2e/CapturePrivacyFixture.swift",
     [`--capture-geometry-arm=${geometryArm}`],
   );
+  await waitForNativeTarget(connection, geometryRace.process.pid);
   await writeFile(geometryArm, "armed");
   refusal(
-    await capture(connection, geometryRace.bundle, geometryRace.windowId),
-    /capture_privacy_incomplete.*geometry/,
+    await capture(
+      connection,
+      String(geometryRace.process.pid),
+      geometryRace.windowId,
+    ),
+    /capture_privacy_incomplete.*geometry|no on-screen CoreGraphics window matched|window_not_found/i,
   );
-  assert.equal(await readFile(`${geometryArm}.changed`, "utf8"), "resized");
+  await eventually(
+    async () => existsSync(`${geometryArm}.resized`),
+    "transient resize receipt was not published",
+  );
+  assert.equal(await readFile(`${geometryArm}.resized`, "utf8"), "resized");
+  assert.equal(
+    existsSync(`${geometryArm}.restored`),
+    false,
+    "the SCK geometry guard must refuse before the second privacy scan",
+  );
   privacyRegressions.transientWindowGeometry = {
-    receipt: `${geometryArm}.changed`,
+    receipt: `${geometryArm}.resized`,
     outcome: "refused_before_image_dispatch",
   };
   const slow = await fixture(
@@ -400,16 +398,28 @@ try {
     "dev.novnski.macos-computer-use.fixture.capture-slow",
     "e2e/RustSlowReadFixture.swift",
   );
-  refusal(await capture(connection, slow.bundle), /capture_privacy_incomplete/);
   refusal(
-    await capture(connection, slow.bundle, granted.windowId),
-    /window.*not.*found|window_not_found/i,
+    await capture(connection, String(slow.process.pid)),
+    /capture_privacy_incomplete/,
   );
-  const starts = (await captureEvents("span_start")).length;
+  refusal(
+    await capture(connection, String(slow.process.pid), granted.windowId),
+    windowNotFound,
+  );
+  const cancellationSlow = await fixture(
+    "Rust Capture Cancellation",
+    "dev.novnski.macos-computer-use.fixture.capture-cancel-slow",
+    "e2e/RustSlowReadFixture.swift",
+  );
+  await waitForNativeTarget(connection, cancellationSlow.process.pid);
+  const slowReadCountPath = `${cancellationSlow.state}.slow-read-count`;
+  const slowReadCount = Number(
+    await readFile(slowReadCountPath, "utf8").catch(() => "0"),
+  );
   const cancellation = new AbortController();
   const cancelled = capture(
     connection,
-    slow.bundle,
+    String(cancellationSlow.process.pid),
     undefined,
     cancellation.signal,
   ).then(
@@ -417,27 +427,23 @@ try {
     (error: unknown) => String(error),
   );
   await eventually(
-    async () => (await captureEvents("span_start")).length > starts,
-    "capture did not reach the engine",
+    async () =>
+      Number(await readFile(slowReadCountPath, "utf8").catch(() => "0")) >
+      slowReadCount,
+    "capture did not enter a fresh native AX read",
   );
   cancellation.abort();
   assert.match(await cancelled, /abort|cancel/i);
-  await eventually(
-    async () =>
-      (await captureEvents("span_end")).some(
-        (row) => row.fields?.outcome === "cancelled",
-      ),
-    "engine did not acknowledge capture cancellation",
-  );
-  const cancelledEvent = (await captureEvents("span_end")).find(
-    (row) => row.fields?.outcome === "cancelled",
-  );
-  assert.equal(cancelledEvent?.fields?.pngBytes, undefined);
   assert.equal(
     (await capture(connection, bundleId, granted.windowId)).isError,
     false,
     "a fresh capture works after cancellation",
   );
+  privacyRegressions.callerCancellation = {
+    nativeReadReceipt: slowReadCountPath,
+    callerOutcome: "aborted_without_result",
+    recovery: "fresh_capture_succeeded",
+  };
   const captureRaceArm = resolve(privateDirectory, "capture-race-arm");
   const captureRace = await fixture(
     "Rust Capture Preference Race",

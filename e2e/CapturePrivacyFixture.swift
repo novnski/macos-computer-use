@@ -1,4 +1,5 @@
 import AppKit
+import CoreGraphics
 
 // Capture-privacy E2E fixture (e2e/capture-privacy.ts): one binary in several bundles; the bundle
 // ID's last component is the role. Every window is a solid colour, so a display capture shows at a
@@ -20,31 +21,31 @@ let captureRaceArm = CommandLine.arguments.first { $0.hasPrefix("--never-capture
     .map { String($0.dropFirst("--never-capture-arm=".count)) }
 let captureGeometryArm = CommandLine.arguments.first { $0.hasPrefix("--capture-geometry-arm=") }
     .map { String($0.dropFirst("--capture-geometry-arm=".count)) }
+var captureReportedFrame: NSRect?
+var captureGeometryReads = 0
+
+func compositorWidth(_ windowID: CGWindowID) -> Double? {
+    let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow, windowID) as? [[String: Any]]
+    let row = rows?.first {
+        ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == windowID
+    }
+    let bounds = row?[kCGWindowBounds as String] as? [String: Any]
+    return (bounds?["Width"] as? NSNumber)?.doubleValue
+}
+
+func waitForCompositorWidth(_ windowID: CGWindowID, _ expected: Double) -> Bool {
+    let deadline = ProcessInfo.processInfo.systemUptime + 0.5
+    while ProcessInfo.processInfo.systemUptime < deadline {
+        if compositorWidth(windowID).map({ abs($0 - expected) <= 2 }) == true { return true }
+        usleep(1_000)
+    }
+    return false
+}
 
 final class ColorView: NSView {
     var color = NSColor.white
     var didChangeCapturePreference = false
-    var captureGeometryReads = 0
-    var originalCaptureFrame: NSRect?
     override func accessibilityChildren() -> [Any]? {
-        // Resize only between the two privacy scans, restoring before the final AX frame read.
-        // The secure field stays at the same screen coordinates. A capture that blindly scales
-        // its mask using the original window width therefore redacts the wrong pixels.
-        if let arm = captureGeometryArm, FileManager.default.fileExists(atPath: arm), let window = window {
-            captureGeometryReads += 1
-            if captureGeometryReads == 1 {
-                originalCaptureFrame = window.frame
-                var wider = window.frame
-                wider.size.width += 120
-                window.setFrame(wider, display: true)
-                window.displayIfNeeded()
-                try? Data("resized".utf8).write(to: URL(fileURLWithPath: arm + ".changed"), options: .atomic)
-            } else if captureGeometryReads == 2, let original = originalCaptureFrame {
-                window.setFrame(original, display: true)
-                window.displayIfNeeded()
-                try? Data("restored".utf8).write(to: URL(fileURLWithPath: arm + ".changed"), options: .atomic)
-            }
-        }
         // A real preference change after the engine's initial exclusion check, during its
         // first native privacy scan. No timer or artificial AX delay controls this race.
         if !didChangeCapturePreference, let domain = captureRaceDomain, let arm = captureRaceArm,
@@ -65,9 +66,10 @@ final class ColorView: NSView {
             // Asymmetric native pixels establish upright top-left image geometry independently
             // of the redaction fill itself. View coordinates here have a bottom-left origin.
             NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 1).setFill()
-            NSRect(x: 430, y: 320, width: 60, height: 40).fill()
-            NSColor(srgbRed: 0, green: 0, blue: 1, alpha: 1).setFill()
-            NSRect(x: 430, y: 20, width: 60, height: 40).fill()
+            NSRect(x: 250, y: 320, width: 60, height: 40).fill()
+            // Orange stays distinct from capture-privacy's blue never-capture sentinel.
+            NSColor(srgbRed: 1, green: 0.5, blue: 0, alpha: 1).setFill()
+            NSRect(x: 250, y: 20, width: 60, height: 40).fill()
         }
     }
 }
@@ -78,6 +80,25 @@ final class CaptureWindow: NSWindow {
         return super.constrainFrameRect(frameRect, to: screen)
     }
     override func accessibilityFrame() -> NSRect {
+        if let arm = captureGeometryArm, FileManager.default.fileExists(atPath: arm) {
+            captureGeometryReads += 1
+            let reported = captureReportedFrame ?? super.accessibilityFrame()
+            captureReportedFrame = reported
+            if captureGeometryReads == 6 {
+                var wider = frame
+                wider.size.width += 120
+                setFrame(wider, display: true)
+                displayIfNeeded()
+                let id = CGWindowID(windowNumber)
+                let expectedWidth = wider.width
+                DispatchQueue.global().async {
+                    let resized = waitForCompositorWidth(id, expectedWidth)
+                    try? Data((resized ? "resized" : "resize-not-visible").utf8)
+                        .write(to: URL(fileURLWithPath: arm + ".resized"), options: .atomic)
+                }
+            }
+            return reported
+        }
         // Deliberately block this native attribute, like RustSlowReadFixture's child read.
         // A timeout set on the app AX object does not bound this separate window object.
         if CommandLine.arguments.contains("--slow-window-frame") { usleep(750_000) }
@@ -115,17 +136,15 @@ final class Delegate: NSObject, NSApplicationDelegate {
         window.title = "Capture \(role)"
         window.isReleasedWhenClosed = false
         if CommandLine.arguments.contains("--translucent-window") {
-            window.isOpaque = false
-            window.backgroundColor = .clear
+            // Window opacity keeps the fixture in the ordinary CoreGraphics on-screen list while
+            // still making ScreenCaptureKit return premultiplied half-alpha native pixels.
+            window.alphaValue = 0.5
         }
         let content = ColorView(frame: NSRect(origin: .zero, size: frame.size))
         switch role {
         case "capture-denied": content.color = NSColor(srgbRed: 1, green: 0, blue: 1, alpha: 1)
         case "capture-sensitive": content.color = NSColor(srgbRed: 0.1, green: 0.2, blue: 0.95, alpha: 1)
         default: content.color = NSColor(srgbRed: 0, green: 0.69, blue: 0.31, alpha: 1)
-        }
-        if CommandLine.arguments.contains("--translucent-window") {
-            content.color = content.color.withAlphaComponent(0.5)
         }
         window.contentView = content
         if role == "capture-granted" {
@@ -160,10 +179,22 @@ final class Delegate: NSObject, NSApplicationDelegate {
     }
     func write() {
         let frame = window.frame
+        let compositorRows = CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(window.windowNumber)) as? [[String: Any]]
+        let compositorRow = compositorRows?.first {
+            ($0[kCGWindowNumber as String] as? NSNumber)?.intValue == window.windowNumber
+        }
+        let compositorReady = (compositorRow?[kCGWindowIsOnscreen as String] as? Bool) == true
+        let compositor: [String: Any] = [
+            "ownerPid": (compositorRow?[kCGWindowOwnerPID as String] as? NSNumber)?.intValue ?? -1,
+            "layer": (compositorRow?[kCGWindowLayer as String] as? NSNumber)?.intValue ?? -1,
+            "windowNumber": (compositorRow?[kCGWindowNumber as String] as? NSNumber)?.intValue ?? -1,
+            "bounds": compositorRow?[kCGWindowBounds as String] as? [String: Any] ?? [:],
+        ]
         let state: [String: Any] = ["pid": Int(getpid()), "role": role, "windowNumber": window.windowNumber,
                                     "frame": [frame.minX, frame.minY, frame.width, frame.height], "plain": plain.stringValue,
                                     "overlappingWindowNumber": overlappingWindow?.windowNumber ?? 0,
-                                    "accessibleWindowCount": overlappingWindow != nil ? (NSApp.accessibilityWindows()?.count ?? 0) : 0]
+                                    "accessibleWindowCount": overlappingWindow != nil ? (NSApp.accessibilityWindows()?.count ?? 0) : 0,
+                                    "compositorReady": compositorReady, "compositor": compositor]
         if let data = try? JSONSerialization.data(withJSONObject: state) { try? data.write(to: URL(fileURLWithPath: statePath), options: .atomic) }
     }
 }

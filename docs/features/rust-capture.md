@@ -50,7 +50,10 @@ sibling with the same geometry cannot borrow another AX window's privacy scan.
   SCK call has no cancellation API: its late result is discarded and never returns an image.
   The eight-second deadline is checked again after native pixel normalization and after the
   waiting thread receives the result, so conversion or channel delivery cannot admit a late image.
-  Errors are never automatically retried.
+  Errors are never automatically retried. The VM MCP-abort case requires a prompt caller abort
+  during a fresh native AX read, no returned result/image and an immediate successful recovery
+  capture. The dedicated engine cancellation suites own exact transport-level cancellation and
+  terminal-span propagation.
 - Requested and returned image dimensions are bounded to 16,384 per axis and 32 million pixels.
   A returned image must match the requested dimensions before allocating a normalization bitmap.
   Source byte order is normalized through a public CoreGraphics bitmap context, then converted
@@ -65,9 +68,12 @@ display intersecting the capture has its own `displayId`, global frame, pixel di
 independent `scaleX`/`scaleY`, and `rotationDegrees`. Rotation describes the display; callers must
 not rotate the PNG again. This supports windows crossing displays with different scales without
 pretending there is one desktop-wide density.
-ScreenCaptureKit's window frame must exactly match the validated Quartz snapshot before image
-dispatch. This closes the transient resize/move case where the AX frame and secure rectangles
-return to their initial values before the final scan but pixels were acquired at another size.
+Immediately before image dispatch, both a fresh CoreGraphics window row and ScreenCaptureKit's
+window frame must stay within four points of the validated Quartz snapshot. The fresh read matters
+because `SCShareableContent` can briefly retain a stale frame after WindowServer has resized the
+real window. The bounded allowance covers CoreGraphics visible-shape insets on a stable translucent
+window; the PID and window ID remain exact. Larger changes close the transient resize/move case
+where the AX frame and secure rectangles return to their initial values before the final scan.
 Single-window global clipping is disabled explicitly so off-display content uses the same complete
 window coordinate system. The public `frame` remains the matched AX frame used for redaction;
 its window-local transform is also the boundary for later OCR/marks integration, which must not
@@ -96,10 +102,12 @@ An overlapping-window fixture exposes only one of two identical owned windows th
 AXWindows; both explicit IDs must refuse instead of using the same privacy scan for either.
 A window whose native geometry getter stalls for 750 ms must refuse within the per-read
 privacy budget, even though its app root responds normally.
-The transient-geometry fixture resizes in the first AX privacy traversal and restores its frame
-in the second; this must refuse at the SCK geometry check before image dispatch. Two asymmetric
-native red/blue patches independently establish upright image orientation, and pixel probes verify
-the entire padded privacy rectangle rather than only its interior.
+The transient-geometry fixture pins the original AX frame, then widens the real AppKit/WindowServer
+window after explicit-ID pairing and the baseline frame read. Subsequent AX reads still report the
+original frame; the fresh Quartz/SCK dispatch guard must refuse before image dispatch or a second
+privacy scan. Two asymmetric native red/orange patches independently establish upright image
+orientation, and pixel probes verify the entire padded privacy rectangle rather than only its
+interior.
 A separate translucent native window checks that decoding its PNG yields the original
 premultiplied half-opacity green, rather than the quarter-density green from double premultiplication.
 Its PNG is saved as `translucent.png` alongside the opaque privacy artifact.
@@ -116,5 +124,7 @@ cannot prove the fresh same-VM alternating protocol. Without a baseline it recor
 Static validation does not establish native runtime, first-confirmation UI, cancellation timing,
 or rotated/multiple-display proof. Those require central VM execution; the still-capture suite
 currently covers single-display metadata and leaves the physical display matrix explicit.
-Its cancellation case aborts a slow native AX read; late ScreenCaptureKit callback disposal
-remains source-reviewed rather than independently exercised by that case.
+Its cancellation case aborts while a slow native AX read is in flight, verifies the caller receives
+no image and then proves a fresh capture recovers on the same client. The detached stdio request's
+terminal span is outside this suite's claim; late ScreenCaptureKit callback disposal remains
+source-reviewed rather than independently exercised by that case.
