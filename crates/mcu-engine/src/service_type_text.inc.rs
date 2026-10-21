@@ -127,6 +127,16 @@ impl LocalEngine {
             result.elements = None;
             result.truncated = None;
             result.effect = None;
+            // The restoration call is synchronous. Input cancellation, Stop, intervention or
+            // target exit during it takes precedence over a typed-text result, including a
+            // restoration-failure result; none of those outcomes is replayable.
+            if native::process_terminated(stored.app.pid) {
+                return Err(EngineError::AppTerminatedDuringInput);
+            }
+            self.successor_checkpoint(&bounded, &stored.app, &stored.intervention, None)?;
+            if native::process_terminated(stored.app.pid) {
+                return Err(EngineError::AppTerminatedDuringInput);
+            }
             if !restoration_ok {
                 if let Some(typing) = result.typing.as_mut() {
                     typing.verified = false;
@@ -135,7 +145,6 @@ impl LocalEngine {
                 result.post_read_error = Some("foreground_restore_unconfirmed".to_string());
                 return Ok(result);
             }
-            self.successor_checkpoint(&bounded, &stored.app, &stored.intervention, None)?;
             // The exact edit may be verified, but callers must observe after focus restoration.
             return Ok(result);
         }

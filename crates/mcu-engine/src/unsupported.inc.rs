@@ -37,6 +37,10 @@ mod native {
         HashSet::new()
     }
 
+    pub(super) fn process_terminated(_pid: i32) -> bool {
+        true
+    }
+
     pub(super) fn foreign_window_distractions(
         _target_pid: i32,
         _baseline: &HashSet<u32>,

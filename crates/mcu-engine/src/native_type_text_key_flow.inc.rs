@@ -140,7 +140,9 @@
                             (Some(origin), Some(now)) => (unsafe {
                                 CFEqual(origin.as_CFTypeRef(), now.as_CFTypeRef())
                             }) != 0,
-                            (None, None) => true,
+                            // An original bare AXCell can authorize its first Return. After
+                            // any focus move, two missing table IDs cannot prove shared grid.
+                            (None, None) => progress.focus_transitions == 0,
                             _ => false,
                         };
                         if !current.grid_cell || !same_grid {

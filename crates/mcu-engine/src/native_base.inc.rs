@@ -489,7 +489,7 @@
             && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
     }
 
-    fn process_terminated(pid: i32) -> bool {
+    pub(super) fn process_terminated(pid: i32) -> bool {
         process_missing(pid)
             || NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
                 .as_deref()
