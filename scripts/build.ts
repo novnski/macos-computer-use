@@ -45,20 +45,26 @@ try {
   assert.equal(project.name, "macos-computer-use");
   const workspace = await readFile(resolve(root, "Cargo.toml"), "utf8");
   assert.match(workspace, /^\[workspace\]/m);
+  const rustCrates = [
+    ...workspace.matchAll(/^\s*"crates\/mcu-([a-z0-9-]+)",?\s*$/gm),
+  ].map((match) => match[1]);
+  for (const required of [
+    "app",
+    "engine",
+    "gateway",
+    "protocol",
+    "server",
+    "substitution-guard",
+    "telemetry",
+  ])
+    assert.ok(rustCrates.includes(required));
+  assert.equal(new Set(rustCrates).size, rustCrates.length);
   for (const directory of [
     "native",
     "src",
     "extension",
     "scripts",
-    ...[
-      "app",
-      "engine",
-      "gateway",
-      "protocol",
-      "server",
-      "substitution-guard",
-      "telemetry",
-    ].map((name) => `crates/mcu-${name}`),
+    ...rustCrates.map((name) => `crates/mcu-${name}`),
   ]) {
     const path = resolve(root, directory);
     assert.equal(await realpath(path), path);
@@ -85,23 +91,18 @@ try {
     ...["background.ts", "setup.ts", "manifest.json", "setup.html"].map(
       (name) => `extension/${name}`,
     ),
-    ...[
-      "app",
-      "engine",
-      "gateway",
-      "protocol",
-      "server",
-      "substitution-guard",
-      "telemetry",
-    ].map((name) => `crates/mcu-${name}/Cargo.toml`),
-    ...["app", "gateway", "server", "substitution-guard"].map(
-      (name) => `crates/mcu-${name}/src/main.rs`,
-    ),
-    ...["engine", "protocol", "telemetry"].map(
-      (name) => `crates/mcu-${name}/src/lib.rs`,
-    ),
+    ...rustCrates.map((name) => `crates/mcu-${name}/Cargo.toml`),
   ])
     assert.ok((await stat(resolve(root, file))).isFile());
+  for (const name of rustCrates) {
+    const crate = resolve(root, `crates/mcu-${name}/src`);
+    const targets = await Promise.all(
+      ["lib.rs", "main.rs"].map(async (file) =>
+        (await stat(resolve(crate, file)).catch(() => undefined))?.isFile(),
+      ),
+    );
+    assert.ok(targets.some(Boolean));
+  }
 } catch {
   throw new Error("invalid build project layout; outputs were not changed");
 }
