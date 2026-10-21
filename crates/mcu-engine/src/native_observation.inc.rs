@@ -493,7 +493,9 @@
         };
         let pid = app.processIdentifier();
         let name = app.localizedName()?.to_string();
-        if pid <= 0 || name.trim().is_empty() || app.isTerminated() {
+        // isTerminated can lag a completed exit. Use the OS-only ESRCH check here so a
+        // transiently missing AppKit PID lookup cannot hide a newly launching live app.
+        if pid <= 0 || name.trim().is_empty() || app.isTerminated() || process_missing(pid) {
             return None;
         }
         Some(RunningApplication {
