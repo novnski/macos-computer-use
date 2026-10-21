@@ -13,7 +13,8 @@
         kAXMenuItemCmdModifiersAttribute, kAXMenuItemCmdVirtualKeyAttribute, kAXMenuItemRole,
         kAXHorizontalScrollBarAttribute, kAXMaxValueAttribute, kAXMenuRole, kAXMinValueAttribute,
         kAXOrientationAttribute, kAXPositionAttribute, kAXScrollAreaRole, kAXSecureTextFieldSubrole,
-        kAXSelectedTextAttribute, kAXSelectedTextRangeAttribute, kAXSizeAttribute,
+        kAXFocusedUIElementAttribute, kAXSelectedTextAttribute,
+        kAXSelectedTextRangeAttribute, kAXSizeAttribute,
         kAXValueTypeCFRange, kAXValueTypeCGPoint, kAXValueTypeCGSize, kAXVerticalOrientationValue,
         kAXVerticalScrollBarAttribute,
     };
@@ -68,7 +69,9 @@
         PointerRoute, PointerRouteRequest, PointerRouteResult, RequestControl, RunningApplication,
         ScreenCapture, ScrollAxisResult, ScrollDeliveryRoute, ScrollDirection,
         ScrollEffectDirection, ScrollFallbackReason, ScrollOptions, ScrollResult,
-        SelectTextOptions, StoredObservation, TextRange, TextSelection, VALIDATION_BUDGET,
+        SelectTextOptions, StoredObservation, TextDeliveryRoute, TextRange, TextRoute,
+        TextSelection, TypeTextMode, TypeTextOptions, TypingResult,
+        TypingVerification, ReplacedTextResult, VALIDATION_BUDGET,
         WebAccessibilityStatus, WheelInversionResult, WheelInversionSource, WindowBounds,
     };
 

@@ -7,7 +7,7 @@ mod native {
         Distraction, DragOptions, EngineError, EngineSnapshot, InsertTextOptions, KeyDelivery,
         MovePointerOptions, Observation, ObserveOptions, ObservedAction, Permissions,
         RequestControl, RunningApplication, ScreenCapture, ScrollOptions, SelectTextOptions,
-        StoredObservation,
+        StoredObservation, TypeTextOptions,
     };
 
     pub(super) fn resolve_target(
@@ -195,6 +195,14 @@ mod native {
     pub fn insert_text(
         _state: &StoredObservation,
         _options: &InsertTextOptions,
+        _consume: impl FnOnce() -> Result<(), EngineError>,
+    ) -> Result<ActionResult, EngineError> {
+        Err(EngineError::UnsupportedPlatform)
+    }
+
+    pub fn type_text(
+        _state: &StoredObservation,
+        _options: &TypeTextOptions,
         _consume: impl FnOnce() -> Result<(), EngineError>,
     ) -> Result<ActionResult, EngineError> {
         Err(EngineError::UnsupportedPlatform)

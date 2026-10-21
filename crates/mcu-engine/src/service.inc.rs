@@ -261,6 +261,9 @@ impl EngineService for LocalEngine {
             EngineRequest::InsertText(options) => self
                 .observed_insert_text(&options, &control)
                 .map(EngineResponse::InsertText),
+            EngineRequest::TypeText(options) => self
+                .observed_type_text(&options, &control)
+                .map(EngineResponse::TypeText),
             EngineRequest::OperatorStatus {
                 session_id,
                 target_key,
@@ -351,7 +354,8 @@ impl EngineService for LocalEngine {
                 | EngineResponse::AxAction(result)
                 | EngineResponse::SetValue(result)
                 | EngineResponse::SelectText(result)
-                | EngineResponse::InsertText(result),
+                | EngineResponse::InsertText(result)
+                | EngineResponse::TypeText(result),
             ) => {
                 record_successor_telemetry(&self.telemetry, &trace, result);
                 span.count(
@@ -361,7 +365,14 @@ impl EngineService for LocalEngine {
                         .as_ref()
                         .map_or(0, |elements| elements.len()) as u64,
                 );
-                span.finish(Outcome::Success, None);
+                if result.typing.as_ref().is_some_and(|typing| !typing.verified) {
+                    span.finish(
+                        Outcome::Unknown,
+                        Some(SafeLabel::from_static("text_readback_unconfirmed")),
+                    );
+                } else {
+                    span.finish(Outcome::Success, None);
+                }
             }
             Err(EngineError::ProtectedTarget(_) | EngineError::WorkerTarget) => span.finish(
                 Outcome::Refused,
@@ -382,6 +393,11 @@ impl EngineService for LocalEngine {
                 | EngineError::InvalidInput(_)
                 | EngineError::SecureField
                 | EngineError::ValueTargetUnsupported
+                | EngineError::WouldReplaceContent
+                | EngineError::ReplaceUnsupported
+                | EngineError::TextRouteUnavailable
+                | EngineError::UnsupportedTextCharacter
+                | EngineError::InvalidTextRange
                 | EngineError::TextNotFound
                 | EngineError::AmbiguousText
                 | EngineError::NoFocusedElement

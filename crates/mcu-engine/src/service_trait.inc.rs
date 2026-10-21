@@ -126,4 +126,17 @@ pub trait EngineService: Send + Sync {
             )),
         }
     }
+
+    fn type_text(
+        &self,
+        options: TypeTextOptions,
+        trace: TraceContext,
+    ) -> Result<ActionResult, EngineError> {
+        match self.handle(EngineRequest::TypeText(options), trace)? {
+            EngineResponse::TypeText(value) => Ok(value),
+            _ => Err(EngineError::Transport(
+                "type-text request returned a mismatched response".to_string(),
+            )),
+        }
+    }
 }

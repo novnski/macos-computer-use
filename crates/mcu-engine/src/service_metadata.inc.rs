@@ -16,6 +16,7 @@ fn engine_operation(request: &EngineRequest) -> &'static str {
         EngineRequest::SetValue(_) => "engine.set_value",
         EngineRequest::SelectText(_) => "engine.select_text",
         EngineRequest::InsertText(_) => "engine.insert_text",
+        EngineRequest::TypeText(_) => "engine.type_text",
         EngineRequest::OperatorStatus { .. } => "engine.operator_status",
         EngineRequest::TurnEnded { .. } => "engine.turn_ended",
         EngineRequest::AuthorizeForeground { .. } => "engine.authorize_foreground",

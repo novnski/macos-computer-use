@@ -311,6 +311,7 @@
             || current.secure != expected.secure
             || current.settable != expected.settable
             || current.value != expected.value
+            || current.value_fingerprint != expected.value_fingerprint
             || current.selected_text_range != expected.selected_text_range
             || !same_frame(current.frame, expected.frame)
         {
@@ -349,6 +350,7 @@
             pointer_route: None,
             scroll: None,
             drag: None,
+            typing: None,
             effect: None,
             post_read_error: None,
             elapsed_ms: started.elapsed().as_secs_f64() * 1_000.0,

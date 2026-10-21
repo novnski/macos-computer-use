@@ -142,6 +142,7 @@ pub enum EngineRequest {
     SetValue(SetValueOptions),
     SelectText(SelectTextOptions),
     InsertText(InsertTextOptions),
+    TypeText(TypeTextOptions),
     OperatorStatus {
         session_id: String,
         target_key: Option<String>,
@@ -174,6 +175,7 @@ pub enum EngineResponse {
     SetValue(ActionResult),
     SelectText(ActionResult),
     InsertText(ActionResult),
+    TypeText(ActionResult),
     OperatorStatus(OperatorStatus),
     TurnEnded(OperatorStatus),
     ForegroundAuthorization(ForegroundPolicyStatus),
@@ -412,6 +414,8 @@ pub struct InsertTextOptions {
     pub text: String,
 }
 
+include!("text_types.inc.rs");
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TextSelection {
@@ -490,6 +494,9 @@ pub struct ObservedElement {
     pub text: Option<String>,
     /// Scalar AXValue. Secure fields are always `[REDACTED]` without reading AXValue.
     pub value: Option<String>,
+    /// Full string AXValue fingerprint retained only inside the process. Public value is capped.
+    #[serde(skip)]
+    pub value_fingerprint: Option<u64>,
     pub secure: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub modal: Option<bool>,
@@ -550,6 +557,8 @@ pub struct ActionResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drag: Option<DragResult>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub typing: Option<TypingResult>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub effect: Option<ActionEffect>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub post_read_error: Option<String>,
@@ -588,10 +597,12 @@ pub enum ActionEffectKind {
 // Cohesive implementation fragments stay below the repository's authored-file token ceiling while
 // sharing this crate's typed boundary. They are include fragments, not separate public APIs.
 include!("store.inc.rs");
+include!("engine_error.inc.rs");
 include!("store_effect.inc.rs");
 include!("service_trait.inc.rs");
 include!("service_state.inc.rs");
 include!("service.inc.rs");
+include!("service_type_text.inc.rs");
 include!("service_telemetry.inc.rs");
 include!("service_metadata.inc.rs");
 include!("service_observation.inc.rs");
@@ -623,6 +634,7 @@ mod native {
     include!("native_drag.inc.rs");
     include!("native_drag_effect.inc.rs");
     include!("native_actions.inc.rs");
+    include!("native_type_text.inc.rs");
     include!("native_capture.inc.rs");
     include!("native_policy.inc.rs");
     include!("native_blockers.inc.rs");

@@ -95,13 +95,16 @@
             .as_ref()
             .and_then(|value| usize::try_from(value.len()).ok())
             .unwrap_or(0);
+        let raw_value = (!secure)
+            .then(|| traversal.budget.read(element, || element.value()))
+            .flatten();
+        let value_fingerprint = raw_value.as_ref()
+            .and_then(|value| value.clone().downcast::<CFString>())
+            .map(|value| type_value_fingerprint(&value.to_string()));
         let value = if secure {
             Some("[REDACTED]".to_string())
         } else {
-            traversal
-                .budget
-                .read(element, || element.value())
-                .and_then(scalar_value)
+            raw_value.and_then(scalar_value)
         };
         let text = (role.as_deref() == Some("AXStaticText"))
             .then(|| value.clone())
@@ -188,6 +191,7 @@
             title,
             text,
             value,
+            value_fingerprint,
             secure,
             modal,
             settable,
