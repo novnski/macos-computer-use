@@ -42,9 +42,24 @@
             let role = focus.role().ok().map(|role| role.to_string());
             if !matches!(role.as_deref(), Some("AXApplication" | "AXWindow" | "AXWebArea")) {
                 // SAFETY: both AX references are retained for the comparison.
-                return (unsafe { CFEqual(focus.as_CFTypeRef(), element.as_CFTypeRef()) } != 0)
-                    .then_some(())
-                    .ok_or(EngineError::ElementChanged);
+                if unsafe { CFEqual(focus.as_CFTypeRef(), element.as_CFTypeRef()) } != 0 {
+                    return Ok(());
+                }
+                // Chromium may report a focused AXGroup above the focused editor.
+                if role.as_deref() != Some("AXGroup") {
+                    return Err(EngineError::ElementChanged);
+                }
+                let mut current = element.clone();
+                for _ in 0..32 {
+                    let Ok(parent) = current.parent() else { break };
+                    if unsafe { CFEqual(focus.as_CFTypeRef(), parent.as_CFTypeRef()) } != 0 {
+                        return (element.focused().ok().map(bool::from) == Some(true))
+                            .then_some(())
+                            .ok_or(EngineError::ElementChanged);
+                    }
+                    current = parent;
+                }
+                return Err(EngineError::ElementChanged);
             }
         }
         if element.focused().ok().map(bool::from) == Some(true) {
@@ -191,16 +206,28 @@
             AXAttribute::new(&CFString::from_static_string(kAXFocusedUIElementAttribute));
         let direct = root.attribute(&attribute).ok()
             .and_then(|value| value.downcast::<AXUIElement>());
+        let mut descendant_root = None;
         if let Some(element) = direct {
             let role = element.role().ok().map(|role| role.to_string());
-            if !matches!(role.as_deref(), Some("AXApplication" | "AXWindow" | "AXWebArea")) {
+            if matches!(policy, TypeFocusPolicy::AppFocusedElement) {
+                if !matches!(role.as_deref(), Some("AXApplication" | "AXWindow" | "AXWebArea")) {
+                    return Some(element);
+                }
+            } else if !matches!(role.as_deref(), Some("AXApplication" | "AXWindow" | "AXWebArea"))
+                && type_key_continuation_editable(&element)
+            {
                 return Some(element);
+            } else if role.as_deref() == Some("AXGroup") {
+                descendant_root = Some(element);
+            } else if !matches!(role.as_deref(), Some("AXApplication" | "AXWindow" | "AXWebArea")) {
+                // Never search past the actual concrete key target.
+                return None;
             }
         }
         if matches!(policy, TypeFocusPolicy::AppFocusedElement) {
             return None;
         }
-        let mut stack = vec![(window.clone(), 0usize)];
+        let mut stack = vec![(descendant_root.unwrap_or_else(|| window.clone()), 0usize)];
         let mut seen = HashSet::new();
         let mut visited = 0usize;
         while let Some((element, depth)) = stack.pop() {
@@ -211,7 +238,9 @@
             let _ = element.set_messaging_timeout(0.15);
             let role = element.role().ok().map(|role| role.to_string());
             if !matches!(role.as_deref(), Some("AXApplication" | "AXWindow"))
-                && element.focused().ok().map(bool::from) == Some(true) {
+                && element.focused().ok().map(bool::from) == Some(true)
+                && type_key_continuation_editable(&element)
+            {
                 return Some(element);
             }
             if depth >= 16 { continue; }

@@ -30,6 +30,9 @@ For D2 key delivery, a supplied `expected_element_id` selects only that exact ob
 is focused and not an application/window container. Without a pin, the selector prefers focused
 text-editable roles over generic focused AX containers (which Chromium can report first). This
 does not replace live identity, focus, window, secure-field or text readback checks before input.
+At dispatch time, Chromium's concrete root-focused `AXGroup` may delegate focus only to an exact
+focused editor in that group's live parent chain. Other concrete controls fail closed; Tab focus
+settlement searches only that group before the same secure, editable and same-window checks.
 
 Detected Chromium refuses every background key-text route before event construction or observation
 consumption with `text_keys_require_foreground`. This includes explicit `keys` and `auto` when
