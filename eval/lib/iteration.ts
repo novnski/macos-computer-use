@@ -5,7 +5,7 @@ import {
   type Comparison,
   digest,
   hash,
-  layers,
+  invalidReportRow,
   type Plan,
   type Report,
   type Row,
@@ -20,6 +20,7 @@ import {
 } from "./iteration-plan.js";
 
 export * from "./iteration-plan.js";
+export { dashboard, issueMarkdown } from "./iteration-render.js";
 
 function triage(row: Row, catalog: CatalogTask[], traces: Trace[]): Triage {
   const evidence = traces.filter((trace) => taskKey(trace) === taskKey(row));
@@ -43,7 +44,10 @@ function triage(row: Row, catalog: CatalogTask[], traces: Trace[]): Triage {
         : "no terminal correlated evidence; tool errors or a failed grader alone do not establish cause",
     observed: `${row.outcome} / ${row.status} / score ${row.score}; tool errors: ${
       Object.entries(row.errors ?? {})
-        .map(([code, count]) => `${code} x${count}`)
+        .map(
+          ([code, count]) =>
+            `${/^[a-zA-Z0-9_.:/@-]{1,384}$/.test(code) ? code : "unstructured_error"} x${count}`,
+        )
         .join(", ") || "none recorded"
     }`,
     expected:
@@ -90,20 +94,29 @@ export function analyze(
     "report planDigest mismatch",
   );
   requireValue(
+    report.modes === undefined ||
+      report.modes.every(
+        (mode) => mode === plan.mode || mode === "unspecified",
+      ),
+    "report mode does not match the plan",
+  );
+  requireValue(
     report.results.every((row) => plan.tasks.includes(taskKey(row))),
     "report contains an unplanned task",
   );
   const reported = new Set(report.results.map(taskKey));
+  const modeVerified = !report.modes?.includes("unspecified");
   requireValue(
-    traces.every((trace) => reported.has(taskKey(trace))),
-    "trace does not correlate to a report task",
+    traces.every((trace) => plan.tasks.includes(taskKey(trace))),
+    "trace does not correlate to a planned task",
   );
   requireValue(
     history.every(
       (item) =>
         item.schemaVersion === 1 &&
         item.digest === digestWithout(item) &&
-        item.planDigest !== plan.digest,
+        item.planDigest !== plan.digest &&
+        item.round !== plan.round,
     ),
     "history digest mismatch or current round included in history",
   );
@@ -133,10 +146,15 @@ export function analyze(
       )
       .map((row) => row.task),
   );
-  // Legacy infrastructure outcomes remain invalid even without detailed trace attribution.
+  // Explicit RM-084/legacy invalid classifications affect populations, not causal triage.
   for (const row of report.results)
-    if (row.outcome === "infrastructure" || row.status === "infrastructure")
-      invalid.add(taskKey(row));
+    if (invalidReportRow(row)) invalid.add(taskKey(row));
+  const traceAlerts = traces.filter(
+    (trace) =>
+      trace.status === "error" &&
+      (trace.layer === "infrastructure" || trace.layer === "runner") &&
+      (trace.terminal || trace.code === "operation_stalled"),
+  );
   const scores = unique(plan.catalog.map((task) => task.family))
     .filter((family) => plan.tasks.some((key) => key.startsWith(`${family}/`)))
     .map((family): Score => {
@@ -179,8 +197,7 @@ export function analyze(
       !invalid.has(taskKey(row)) &&
       !isUnreachable(row) &&
       !isUnreachable(before.get(taskKey(row)) as Row) &&
-      before.get(taskKey(row))?.outcome !== "infrastructure" &&
-      before.get(taskKey(row))?.status !== "infrastructure" &&
+      !invalidReportRow(before.get(taskKey(row)) as Row) &&
       (!baseline || baseline.validTasks.includes(taskKey(row))),
   );
   const comparable =
@@ -188,6 +205,7 @@ export function analyze(
     baseline.protocolHash === plan.protocolHash &&
     baseline.mode === plan.mode &&
     baseline.attested &&
+    modeVerified &&
     report.planDigest === plan.digest;
   const comparison: Comparison = {
     comparable,
@@ -217,6 +235,7 @@ export function analyze(
     const group = `${row.classification}/${row.phase}/${row.code}`;
     const issue = issues.get(group) ?? {
       id: digest(group).slice(0, 12),
+      status: "UNSENT" as const,
       classification: row.classification,
       phase: row.phase,
       code: row.code,
@@ -254,6 +273,10 @@ export function analyze(
     warnings.push(
       "Legacy report has no plan digest: runtime/build provenance is unverified and plateau is disabled.",
     );
+  if (!modeVerified)
+    warnings.push(
+      "Report includes an unspecified run mode: comparison is descriptive and plateau is disabled.",
+    );
   if (report.results.some((row) => row.costUsd === undefined))
     warnings.push(
       "Some rows have no cost measurement: reported spend is partial and the spend budget cannot be fully assessed.",
@@ -275,8 +298,9 @@ export function analyze(
     protocolHash: plan.protocolHash,
     catalogHash: plan.catalogHash,
     taskSetHash: digest(plan.tasks),
+    plateauHash: digest(plan.plateau),
     sources,
-    attested: report.planDigest === plan.digest,
+    attested: report.planDigest === plan.digest && modeVerified,
     complete: missingTasks.length === 0,
     completedTasks: [...reported].sort(),
     validTasks: report.results
@@ -294,6 +318,7 @@ export function analyze(
     scores,
     comparison,
     triage: triaged,
+    traceAlerts,
     issues: [...issues.values()],
     warnings,
   };
@@ -317,6 +342,13 @@ function stopping(
   history: Analysis[],
 ): Analysis["stop"] {
   const rounds = [...history, current];
+  if (current.traceAlerts.length)
+    return {
+      recommendation: "stop_for_infrastructure",
+      reasons: [
+        "Correlated runner/infrastructure terminal or stall evidence requires inspection. Observe the relevant live job and stop it explicitly if needed; pending or nonterminal evidence does not create a completed task result or invalidate its score.",
+      ],
+    };
   if (current.scores.some((score) => score.invalid > 0))
     return {
       recommendation: "stop_for_infrastructure",
@@ -362,6 +394,8 @@ function stopping(
         round.protocolHash === current.protocolHash &&
         round.catalogHash === current.catalogHash &&
         round.taskSetHash === current.taskSetHash &&
+        round.plateauHash === current.plateauHash &&
+        round.traceAlerts.length === 0 &&
         digest(round.validTasks) === digest(current.validTasks) &&
         round.iterationLatencyMs !== null &&
         round.scores.every((score) => score.invalid === 0),
@@ -462,7 +496,7 @@ export function parseEvents(
         source,
         offset,
         kind,
-        detail: match[2].slice(0, 1000),
+        detail: match[2].replace(/\r$/, "").slice(0, 1000),
         shouldStop: kind === "problem" || kind === "stalled",
       };
       events.push(event);
@@ -476,58 +510,4 @@ export function parseEvents(
     sha256: hash(bytes.subarray(0, offset).toString()),
   };
   return events;
-}
-
-const markdownText = (value: string) =>
-  value.replace(/[\r\n|]/g, " ").replace(/`/g, "'");
-const percent = (value: number | null) =>
-  value === null ? "unavailable" : `${(value * 100).toFixed(1)}%`;
-export function dashboard(result: Analysis): string {
-  return [
-    `# Benchmark iteration ${markdownText(result.round)}`,
-    "",
-    `Commit: ${result.commit}. Mode: ${result.mode}. Plan: ${result.planDigest}.`,
-    "",
-    `Decision: **${result.stop.recommendation}**. ${result.stop.reasons.join(" ")}`,
-    "",
-    "| Suite | Observed/planned | Passed | Invalid | Unreachable | Raw score | Valid score | Wilson 95% |",
-    "| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
-    ...result.scores.map(
-      (row) =>
-        `| ${markdownText(row.family)} | ${row.observed}/${row.planned} | ${row.passed} | ${row.invalid} | ${row.unreachable} | ${percent(row.rawRate)} | ${percent(row.validRate)} | ${row.wilson95?.map(percent).join(" to ") ?? "unavailable"} |`,
-    ),
-    "",
-    `Paired valid tasks: ${result.comparison.paired}; newly passing: ${result.comparison.fixed.length}; newly failing: ${result.comparison.regressed.length}; comparable protocol: ${result.comparison.comparable}.`,
-    `Spend: $${result.costUsd.toFixed(4)}. Iteration latency: ${result.iterationLatencyMs ?? "unavailable"} ms. Missing tasks: ${result.missingTasks.length}.`,
-    "",
-    "| Failure classification | Tasks | High confidence |",
-    "| --- | ---: | ---: |",
-    ...[...layers, "needs_review"].map(
-      (classification) =>
-        `| ${classification} | ${result.triage.filter((row) => row.classification === classification).length} | ${result.triage.filter((row) => row.classification === classification && row.confidence === "high").length} |`,
-    ),
-    "",
-    ...result.warnings.map((warning) => `- ${warning}`),
-    "",
-    "Issue batches are drafts in issues.json and issues.md. This controller never runs a lab command, sends a message, merges, stops a VM or handles a credential.",
-    "",
-  ].join("\n");
-}
-export function issueMarkdown(result: Analysis): string {
-  return [
-    `# Issue batch ${markdownText(result.round)} (UNSENT)`,
-    "",
-    ...result.issues.flatMap((issue) => [
-      `## ${issue.id}: ${issue.classification} / ${markdownText(issue.code)}`,
-      "",
-      `Confidence: ${issue.confidence}. Phase: ${markdownText(issue.phase)}. Tasks: ${issue.tasks.map(markdownText).join(", ")}.`,
-      `Expected: ${issue.expected.map(markdownText).join("; ")}.`,
-      `Matching E2E suites: ${issue.verificationSuites.map(markdownText).join(", ")}.`,
-      ...issue.evidence.map(
-        (entry) =>
-          `- ${markdownText(entry.task)}: ${markdownText(entry.observed)}; ${markdownText(entry.episode)}; requests ${entry.requestIds.map(markdownText).join(", ") || "unavailable"}; traces ${entry.artifacts.map(markdownText).join(", ") || "unavailable"}`,
-      ),
-      "",
-    ]),
-  ].join("\n");
 }

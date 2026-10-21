@@ -17,7 +17,8 @@ comparison, clean lab shutdown and key deletion/revocation still require the orc
    plan digests and incompatible resume state fail before a checkpoint.
 2. The task catalog is an explicit immutable input, not a live query. Full rounds select
    the entire catalog and require the upstream delay scale of 1. Smoke selects named
-   target tasks and up to ten prior-pass canaries, sorted by `family/task`. Selection is
+   target tasks and zero to ten prior-pass canaries, sorted by `family/task`. Known
+   runner/infrastructure rows cannot become canaries. Selection is
    reproducible; a small catalog may have fewer canaries. Smoke cannot establish plateau.
 3. Correlation needs both `family/task` and a nonempty request ID. Only an explicit
    terminal error supplies a cause. Recovered errors, a failed grader and model wording
@@ -31,11 +32,16 @@ comparison, clean lab shutdown and key deletion/revocation still require the orc
    iteration latency. A plateau is an operator-review candidate, not statistical proof.
 6. Watcher parsing commits only complete lines. Each source has a byte cursor and a hash
    of its consumed prefix; truncated or rewritten logs fail rather than silently skip.
+   A rotated log needs a new path. UTF-8 byte offsets remain exact; invalid UTF-8 and
+   non-regular inputs fail rather than acquire lossy source hashes.
    Problem/stall events latch attention. Nothing kills a process automatically.
 7. State updates hold a per-state directory lock and use an atomic rename. A lock left by
    an interrupted process is not stolen; inspect its `owner.json` and process before
    removing it. An interruption during bundle writes can be resumed idempotently with
-   identical inputs and the same output directory. Changed inputs need a new directory.
+   identical inputs and the same output directory. Artifacts are staged completely and
+   published atomically without replacing an existing file; an interrupted publication
+   may leave an unused `.tmp` file. Changed inputs need a new directory. Every state
+   operation verifies the byte hash of its checkpointed analysis before resuming.
 
 ## Create an immutable round plan
 
@@ -109,7 +115,8 @@ comes from report rows and includes invalid and failed tasks. Supply complete co
 elapsed measurements to use the corresponding budget recommendations.
 
 Each output bundle contains `analysis.json`, `dashboard.md`, `issues.json`, `issues.md`
-and `manifest.json` with SHA-256s of every artifact. Issues are drafts marked UNSENT,
+and `manifest.json` with SHA-256s of every artifact. Each issue and its JSON batch have
+`status: "UNSENT"` (the batch also has `sent: false`). Drafts are
 grouped by classification/phase/code, with expected state, matching verification suites,
 task IDs, episode paths, request IDs and trace references. No messages or tickets are sent.
 
@@ -120,19 +127,46 @@ Attention is latched within a plan and is never silently cleared by a later even
 
 ## Correlated trace input
 
-An explicit adapter from runner/Rust traces may produce this normalized JSONL. It must
-derive the task and request identities from actual episode correlation, preserve the
-original artifact location, and mark `terminal` only when the error ends that attempt:
+RM-084 at frozen schema commit `307b5e0` emits this exact bare-record contract, without
+a per-record schema envelope. Pass its `triage-traces.jsonl` directly to `--traces`;
+no field-name adapter or diagnostic-text parsing is needed. This sparse stream retains
+terminal errors and ingestion/stall diagnostics. `normalized-traces.jsonl` is also
+compatible and includes full timing events. The report/index owns `schemaVersion: 2`;
+declared smoke/full report `modes` must agree with the immutable plan. RM-084's
+`unspecified` fallback remains readable but disables attested comparison and plateau.
+
+Any other adapter must derive task and request identities from actual episode correlation,
+preserve the original artifact location, and mark `terminal` only when the error ends
+that attempt:
 
 ```json
-{"family":"macarena","task":"real-upstream-id","requestId":"request-17","layer":"product","phase":"dispatch","code":"native_exception","status":"error","terminal":true,"expected":"Fixture contains the requested value","artifact":"episodes/real-upstream-id/worker-trace.jsonl:42","durationMs":18}
+{"family":"macarena","task":"real-upstream-id","requestId":"11111111-1111-4111-8111-111111111111","layer":"product","phase":"process_terminal","code":"panic","status":"error","terminal":true,"artifact":"episodes/real-upstream-id/server-stderr.log"}
 ```
 
 Allowed layers are `product`, `runner`, `infrastructure`, and `model`; status is `ok`
 or `error`. Optional `expected` and `durationMs` enrich the evidence. Duration is not
-used as end-to-end iteration latency. All trace records must correlate to a task in the
-report. Without terminal normalized evidence, attribution stays `needs_review`; legacy
+used as end-to-end iteration latency. All trace records must correlate to a planned task;
+a stalled pending task may have evidence before it has a completed report row. Unknown
+fields are discarded before analysis or issue artifacts are written. Normalized metadata
+must contain no credentials, tool arguments/results, transcript text or screenshot contents;
+original evidence remains at the referenced artifact path. Unstructured legacy error
+messages are reduced to an `unstructured_error` count in drafts.
+
+RM-084 keeps nested native span/tool errors nonterminal, including refusals and
+`native_exception` results. Only a correlated process panic/error supplies automatic
+product terminal evidence. A model refusal is model terminal evidence; a model transport
+failure is infrastructure terminal evidence. Ingestion diagnostics and stalls remain
+nonterminal, and conflicting terminal layers require review.
+
+Without terminal normalized evidence, attribution stays `needs_review`; legacy
 `infrastructure` report outcomes still invalidate the affected score and trigger attention.
+Explicit RM-084 runner/infrastructure classifications also exclude a row from valid
+scores, canaries and paired populations; they do not independently supply a triage cause.
+Runner/infrastructure terminal errors and nonterminal `operation_stalled` events become
+retained `traceAlerts` entries and recommend attention/inspection even for a pending task.
+Pending evidence does not create a completed task result. A nonterminal stall does not
+establish a cause or invalidate an otherwise completed score. Ingestion diagnostics alone
+do not become a product cause.
 
 The watcher parser accepts the existing `ops/watch.sh` event lines: `EVENT progress:`,
 `EVENT problem:`, `EVENT runner exited:`, `EVENT stalled:`, and `EVENT heartbeat:`.
@@ -146,8 +180,11 @@ round/spend/elapsed limit recommends stopping. Invalid infrastructure takes prio
 paired regressions recommend review. Plateau needs at least three consecutive complete,
 provenance-attested full rounds from one protocol/catalog/task set with no invalid rows,
 stable valid populations and no score improvement per suite above `minScoreGain` or
-latency improvement above `minLatencyGain`. Thresholds are frozen in the plan. The
-dashboard includes raw/valid denominators and descriptive Wilson 95% intervals; selected
+latency improvement above `minLatencyGain`. Thresholds are frozen in the plan and their
+hash must match across the window; rounds with runner/infrastructure alerts cannot
+establish plateau. Older analyses without the threshold hash remain readable but cannot
+establish plateau. The dashboard includes raw/valid denominators and descriptive Wilson
+95% intervals; selected
 tasks and repeated adaptive tuning do not support a statistical equivalence claim.
 
 Before ending the live loop, the orchestrator still records its final comparison, stops
@@ -162,12 +199,15 @@ does not claim those steps were performed or mark the RM-085 live gate complete.
 launch the native fixture, worker, model or a supplied live command. The fixture covers
 the failure contracts before implementation, including terminal/recovered attribution,
 immutable plans/bundles, bad inputs, resumable watcher cursors, and full-round plateau.
+Plateau/budget scenarios live in `e2e/benchmark-iteration-stopping.ts` under the same
+suite and shared CLI harness; all scenarios contribute to the same repeatable artifact.
+The offline controller's Markdown rendering is isolated in `eval/lib/iteration-render.ts`.
 
 ```sh
 bun run build
 bun run check
 bunx tsc -p eval --noEmit
-bunx biome check eval/iteration.ts eval/lib/iteration.ts eval/lib/iteration-plan.ts
+bunx biome check eval/iteration.ts eval/lib/iteration.ts eval/lib/iteration-plan.ts eval/lib/iteration-render.ts
 "$HOME/Library/Application Support/macos-computer-use/e2e-lock.sh" \
   bun scripts/vm-e2e.ts run mcu-macos-27 benchmark-iteration
 ```

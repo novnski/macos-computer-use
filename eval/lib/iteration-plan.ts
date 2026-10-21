@@ -40,12 +40,14 @@ export type Row = {
   instruction?: string;
   costUsd?: number;
   errors?: Record<string, number>;
+  classification?: Classification | "passed";
 };
 export type Report = {
   round: string;
   results: Row[];
   planDigest?: string;
   iterationLatencyMs?: number;
+  modes?: ("smoke" | "full" | "unspecified")[];
 };
 export type Reference = { path: string; sha256: string };
 export type Plan = Omit<Request, "targets" | "canaries" | "commands"> & {
@@ -119,6 +121,7 @@ export type Analysis = {
   protocolHash: string;
   catalogHash: string;
   taskSetHash: string;
+  plateauHash: string;
   sources: {
     report: Reference;
     traces?: Reference;
@@ -137,8 +140,10 @@ export type Analysis = {
   scores: Score[];
   comparison: Comparison;
   triage: Triage[];
+  traceAlerts: Trace[];
   issues: {
     id: string;
+    status: "UNSENT";
     classification: Classification;
     phase: string;
     code: string;
@@ -214,11 +219,16 @@ function canonical(value: unknown): string {
       .join(",")}}`;
   return JSON.stringify(value);
 }
-export const hash = (value: string) =>
+export const hash = (value: string | Uint8Array) =>
   createHash("sha256").update(value).digest("hex");
 export const digest = (value: unknown) => hash(canonical(value));
 export const unique = (values: string[]) => [...new Set(values)].sort();
 export const layers = ["infrastructure", "runner", "product", "model"] as const;
+export const invalidReportRow = (row: Row) =>
+  row.outcome === "infrastructure" ||
+  row.status === "infrastructure" ||
+  row.classification === "runner" ||
+  row.classification === "infrastructure";
 
 export function validateReport(value: unknown): Report {
   requireValue(
@@ -249,6 +259,21 @@ export function validateReport(value: unknown): Report {
       "invalid instruction",
     );
     requireValue(
+      row.errors === undefined ||
+        (record(row.errors) &&
+          Object.values(row.errors).every(
+            (count) => Number.isInteger(count) && Number(count) >= 0,
+          )),
+      "invalid report error counts",
+    );
+    requireValue(
+      row.classification === undefined ||
+        [...layers, "needs_review", "passed"].includes(
+          String(row.classification),
+        ),
+      "invalid report classification",
+    );
+    requireValue(
       (row.outcome === "passed") === row.score >= 1,
       "report pass must mean score >= 1",
     );
@@ -264,6 +289,16 @@ export function validateReport(value: unknown): Report {
   requireValue(
     value.planDigest === undefined || typeof value.planDigest === "string",
     "invalid report planDigest",
+  );
+  requireValue(
+    value.modes === undefined ||
+      (Array.isArray(value.modes) &&
+        value.modes.length > 0 &&
+        value.modes.every(
+          (mode) =>
+            mode === "smoke" || mode === "full" || mode === "unspecified",
+        )),
+    "invalid report modes",
   );
   return value as Report;
 }
@@ -323,8 +358,10 @@ export function makePlan(
   );
   requireValue(
     value.canaries === undefined ||
-      (Number.isInteger(value.canaries) && Number(value.canaries) >= 0),
-    "canaries must be a non-negative integer",
+      (Number.isInteger(value.canaries) &&
+        Number(value.canaries) >= 0 &&
+        Number(value.canaries) <= 10),
+    "canaries must be an integer in [0,10]",
   );
   requireValue(
     record(value.limits) &&
@@ -362,6 +399,7 @@ export function makePlan(
       .filter(
         (row) =>
           row.outcome === "passed" &&
+          !invalidReportRow(row) &&
           seen.has(taskKey(row)) &&
           !targets.includes(taskKey(row)),
       )
@@ -431,6 +469,7 @@ export function validatePlan(value: unknown): Plan {
 }
 
 export function validateTraces(value: unknown[]): Trace[] {
+  const traces: Trace[] = [];
   for (const row of value) {
     requireValue(
       record(row) &&
@@ -456,6 +495,25 @@ export function validateTraces(value: unknown[]): Trace[] {
       row.expected === undefined || typeof row.expected === "string",
       "invalid trace expected state",
     );
+    // Keep the RM-084 metadata contract only. An adapter's additional payload must
+    // never be copied into issue drafts or the analysis artifact.
+    traces.push({
+      family: row.family,
+      task: row.task,
+      requestId: row.requestId,
+      layer: row.layer as Trace["layer"],
+      phase: row.phase,
+      code: row.code,
+      status: row.status,
+      terminal: row.terminal,
+      artifact: row.artifact,
+      ...(row.expected === undefined
+        ? {}
+        : { expected: row.expected as string }),
+      ...(row.durationMs === undefined
+        ? {}
+        : { durationMs: row.durationMs as number }),
+    });
   }
-  return value as Trace[];
+  return traces;
 }

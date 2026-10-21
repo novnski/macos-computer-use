@@ -1,6 +1,16 @@
 // RM-085 offline controller. It never executes supplied commands or imports the live runner.
-import { existsSync } from "node:fs";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+
+import { createHash, randomUUID } from "node:crypto";
+import { createReadStream, existsSync } from "node:fs";
+import {
+  link,
+  lstat,
+  mkdir,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import {
   type Analysis,
@@ -58,10 +68,19 @@ function path(name: string): string {
 async function load(
   file: string,
 ): Promise<{ text: string; reference: Reference }> {
-  if ((await stat(file)).size > maxInputBytes)
+  const info = await lstat(file);
+  if (!info.isFile() || info.isSymbolicLink())
+    throw new Error(`input must be a regular file: ${file}`);
+  if (info.size > maxInputBytes)
     throw new Error(`input exceeds ${maxInputBytes} bytes: ${file}`);
-  const text = await readFile(file, "utf8");
-  return { text, reference: { path: file, sha256: hash(text) } };
+  const bytes = await readFile(file);
+  if (bytes.length > maxInputBytes)
+    throw new Error(`input exceeds ${maxInputBytes} bytes: ${file}`);
+  const text = new TextDecoder("utf-8", {
+    fatal: true,
+    ignoreBOM: true,
+  }).decode(bytes);
+  return { text, reference: { path: file, sha256: hash(bytes) } };
 }
 async function jsonInput(file: string) {
   const loaded = await load(file);
@@ -73,15 +92,23 @@ async function jsonInput(file: string) {
 const serialize = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 async function immutable(file: string, text: string, allowIdentical = false) {
   await mkdir(dirname(file), { recursive: true });
+  const temp = `${file}.${randomUUID()}.tmp`;
   try {
-    await writeFile(file, text, { flag: "wx", mode: 0o600 });
-  } catch (error) {
-    if (
-      (error as NodeJS.ErrnoException).code !== "EEXIST" ||
-      !allowIdentical ||
-      (await readFile(file, "utf8")) !== text
-    )
-      throw new Error(`refusing to replace immutable artifact: ${file}`);
+    await writeFile(temp, text, { flag: "wx", mode: 0o600 });
+    try {
+      // Atomic, no-replace publication: an interrupted write cannot leave a partial
+      // final artifact that prevents identical-input resume.
+      await link(temp, file);
+    } catch (error) {
+      if (
+        (error as NodeJS.ErrnoException).code !== "EEXIST" ||
+        !allowIdentical ||
+        !(await readFile(file)).equals(Buffer.from(text))
+      )
+        throw new Error(`refusing to replace immutable artifact: ${file}`);
+    }
+  } finally {
+    await rm(temp, { force: true });
   }
 }
 async function withState<T>(
@@ -111,16 +138,42 @@ async function withState<T>(
       state.schemaVersion !== 1 ||
       state.planDigest !== plan.digest ||
       !Array.isArray(state.completedTasks) ||
+      new Set(state.completedTasks).size !== state.completedTasks.length ||
       !state.completedTasks.every((key) => plan.tasks.includes(key)) ||
+      typeof state.attention !== "boolean" ||
+      !["planned", "in_progress", "complete"].includes(state.status) ||
       !Array.isArray(state.events) ||
       !state.cursors ||
-      typeof state.cursors !== "object"
+      typeof state.cursors !== "object" ||
+      Array.isArray(state.cursors) ||
+      !Object.values(state.cursors).every(
+        (cursor) =>
+          cursor &&
+          Number.isSafeInteger(cursor.bytes) &&
+          cursor.bytes >= 0 &&
+          typeof cursor.sha256 === "string" &&
+          /^[a-f0-9]{64}$/.test(cursor.sha256),
+      )
     )
       throw new Error(
         "state does not belong to this plan or has an invalid schema",
       );
+    if (state.analysis) {
+      const info = await lstat(state.analysis.path);
+      if (!info.isFile() || info.isSymbolicLink())
+        throw new Error("checkpoint analysis must be a regular file");
+      // An analysis combines several bounded inputs and may be larger than one input.
+      // Hash its bytes incrementally rather than imposing the per-input read limit.
+      const saved = createHash("sha256");
+      for await (const chunk of createReadStream(state.analysis.path))
+        saved.update(chunk);
+      if (saved.digest("hex") !== state.analysis.sha256)
+        throw new Error(
+          "checkpoint analysis bytes changed; inspect before resuming",
+        );
+    }
     const result = await operation(state);
-    const temp = `${file}.${process.pid}.tmp`;
+    const temp = `${file}.${randomUUID()}.tmp`;
     await writeFile(temp, serialize(state), { flag: "wx", mode: 0o600 });
     try {
       await rename(temp, file);
@@ -270,6 +323,7 @@ try {
             round: result.round,
             planDigest: plan.digest,
             sent: false,
+            status: "UNSENT",
             issues: result.issues,
           }),
           "issues.md": issueMarkdown(result),

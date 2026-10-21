@@ -7,13 +7,18 @@
 // - Partial/incompatible rounds cannot establish plateau; score and latency must both flatten.
 // - Watcher log rewrites cannot silently lose events; resume consumes complete new lines once.
 // - Commands remain data: a malicious supplied command is never invoked.
+// - RM-084 sparse stalls latch attention without fabricating a failed result or cause.
+// - Unknown trace payloads never enter artifacts; explicit report modes must match the plan.
+// - Baseline runner rows are not canaries or valid pairs; history cannot repeat this round.
+// - Threshold changes cannot establish plateau; source hashes pin exact UTF-8 bytes.
 // This is a subprocess E2E of the offline CLI, run only in a test VM. No model, worker or UI.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import type { Analysis, Plan, State } from "../eval/lib/iteration.js";
+import type { Analysis, Plan, Request, State } from "../eval/lib/iteration.js";
+import { verifyStopping } from "./benchmark-iteration-stopping.js";
 
 if (process.env.MACOS_COMPUTER_USE_E2E_VM !== "1")
   throw new Error("benchmark-iteration E2E runs in the test VM only");
@@ -68,7 +73,7 @@ const rows = catalog.map((task) => ({
   errors: {},
 }));
 await json(previous, { round: "baseline", results: rows });
-const request = {
+const request: Request = {
   round: "smoke-fixture",
   mode: "smoke",
   commit: "a".repeat(40),
@@ -112,6 +117,20 @@ assert.equal(plan.commands[0].execution, "manual-only");
 await run(["commands", "--plan", planPath]);
 assert.equal(existsSync(resolve(workspace, "must-not-exist")), false);
 await run(["plan", "--input", input, "--out", planPath], false);
+await json(input, { ...request, canaries: 11 });
+await run(
+  [
+    "plan",
+    "--input",
+    input,
+    "--previous",
+    previous,
+    "--out",
+    resolve(workspace, "too-many-canaries.json"),
+  ],
+  false,
+);
+await json(input, request);
 checks.push("immutable smoke selection and commands remain data");
 
 await run(["status", "--plan", planPath, "--state", state]);
@@ -169,6 +188,21 @@ await run(
   ],
   false,
 );
+await json(reportPath, { ...report, schemaVersion: 2, modes: ["full"] });
+await run(
+  [
+    "analyze",
+    "--plan",
+    planPath,
+    "--report",
+    reportPath,
+    "--state",
+    state,
+    "--out",
+    resolve(workspace, "wrong-mode"),
+  ],
+  false,
+);
 checks.push("duplicate, wrong-round and unplanned reports rejected");
 
 const failed = selected.map((row, i) => ({
@@ -192,11 +226,16 @@ const trace = (index: number, layer: string, terminal = true) => ({
 await writeFile(
   tracesPath,
   [
-    trace(0, "product"),
+    {
+      ...trace(0, "product"),
+      toolArguments: "PRIVATE_TRACE_PAYLOAD",
+      credential: "PRIVATE_TRACE_PAYLOAD",
+    },
     trace(1, "runner"),
     trace(2, "infrastructure"),
     trace(3, "model"),
     trace(4, "product", false),
+    { ...trace(4, "product", false), status: "ok", code: "completed" },
   ]
     .map((value) => JSON.stringify(value))
     .join("\n"),
@@ -233,6 +272,24 @@ assert.equal(result.stop.recommendation, "stop_for_infrastructure");
 assert.equal(result.comparison.paired, 9);
 assert.equal(result.comparison.comparable, false);
 assert.equal(
+  (await readFile(resolve(analyzed, "analysis.json"), "utf8")).includes(
+    "PRIVATE_TRACE_PAYLOAD",
+  ),
+  false,
+);
+assert.equal(
+  (
+    await read<{ status: string; sent: boolean }>(
+      resolve(analyzed, "issues.json"),
+    )
+  ).status,
+  "UNSENT",
+);
+assert.equal(
+  result.issues.every((issue) => issue.status === "UNSENT"),
+  true,
+);
+assert.equal(
   result.issues.find((issue) => issue.classification === "product")
     ?.verificationSuites[0],
   "native-actions",
@@ -265,6 +322,150 @@ checks.push(
   "terminal correlation, cautious triage, valid score, paired comparison and idempotent resume",
 );
 
+const stalledReport = resolve(workspace, "stalled-report.json");
+const stalledTraces = resolve(workspace, "triage-traces.jsonl");
+await json(stalledReport, { ...report, results: selected.slice(1) });
+await writeFile(
+  stalledTraces,
+  `${JSON.stringify({ ...trace(0, "infrastructure", false), code: "operation_stalled", expected: "operation_progress_or_terminal_result" })}\n`,
+);
+await run([
+  "analyze",
+  "--plan",
+  planPath,
+  "--report",
+  stalledReport,
+  "--traces",
+  stalledTraces,
+  "--state",
+  resolve(workspace, "stalled-state.json"),
+  "--out",
+  resolve(workspace, "stalled"),
+]);
+const stalled = await read<Analysis>(
+  resolve(workspace, "stalled/analysis.json"),
+);
+assert.equal(stalled.stop.recommendation, "stop_for_infrastructure");
+assert.equal(stalled.traceAlerts.length, 1);
+assert.equal(stalled.triage.length, 0);
+assert.equal(stalled.scores[0].invalid, 0);
+assert.equal(stalled.missingTasks.length, 1);
+checks.push(
+  "RM-084 sparse nonterminal stall preserves scores and pending tasks while requesting attention",
+);
+
+const pendingTerminalTraces = resolve(
+  workspace,
+  "pending-terminal-traces.jsonl",
+);
+await writeFile(
+  pendingTerminalTraces,
+  `${JSON.stringify(trace(0, "runner"))}\n`,
+);
+await run([
+  "analyze",
+  "--plan",
+  planPath,
+  "--report",
+  stalledReport,
+  "--traces",
+  pendingTerminalTraces,
+  "--state",
+  resolve(workspace, "pending-terminal-state.json"),
+  "--out",
+  resolve(workspace, "pending-terminal"),
+]);
+const pendingTerminal = await read<Analysis>(
+  resolve(workspace, "pending-terminal/analysis.json"),
+);
+assert.equal(pendingTerminal.stop.recommendation, "stop_for_infrastructure");
+assert.equal(pendingTerminal.traceAlerts[0].terminal, true);
+assert.equal(pendingTerminal.scores[0].invalid, 0);
+assert.equal(pendingTerminal.completedTasks.length, selected.length - 1);
+checks.push(
+  "pending terminal runner evidence raises attention without inventing a completed result",
+);
+
+const conflictTraces = resolve(workspace, "conflicts.jsonl");
+await writeFile(
+  conflictTraces,
+  [trace(0, "product"), trace(0, "infrastructure")]
+    .map((value) => JSON.stringify(value))
+    .join("\n"),
+);
+await run([
+  "analyze",
+  "--plan",
+  planPath,
+  "--report",
+  reportPath,
+  "--traces",
+  conflictTraces,
+  "--state",
+  resolve(workspace, "conflict-state.json"),
+  "--out",
+  resolve(workspace, "conflict"),
+]);
+const conflict = await read<Analysis>(
+  resolve(workspace, "conflict/analysis.json"),
+);
+assert.equal(conflict.triage[0].classification, "needs_review");
+assert.equal(conflict.triage[0].confidence, "low");
+assert.equal(conflict.scores[0].invalid, 1);
+
+const invalidBaseline = resolve(workspace, "invalid-baseline.json");
+await json(invalidBaseline, {
+  round: "invalid-baseline",
+  schemaVersion: 2,
+  results: rows.map((row, i) =>
+    i === 0
+      ? { ...row, classification: "runner", score: 0, outcome: "wrong_result" }
+      : row,
+  ),
+});
+const pairedPlanPath = resolve(workspace, "paired-plan.json");
+await json(input, { ...request, targets: [key(0), key(14)] });
+await run([
+  "plan",
+  "--input",
+  input,
+  "--previous",
+  invalidBaseline,
+  "--out",
+  pairedPlanPath,
+]);
+const pairedPlan = await read<Plan>(pairedPlanPath);
+await json(input, request);
+assert.equal(pairedPlan.tasks.length, 12);
+assert.equal(pairedPlan.canaryTasks.includes(key(0)), false);
+const pairedReport = resolve(workspace, "paired-report.json");
+await json(pairedReport, {
+  round: request.round,
+  planDigest: pairedPlan.digest,
+  results: rows.filter((row) =>
+    pairedPlan.tasks.includes(`${row.family}/${row.task}`),
+  ),
+});
+await run([
+  "analyze",
+  "--plan",
+  pairedPlanPath,
+  "--report",
+  pairedReport,
+  "--state",
+  resolve(workspace, "paired-state.json"),
+  "--out",
+  resolve(workspace, "paired"),
+]);
+assert.equal(
+  (await read<Analysis>(resolve(workspace, "paired/analysis.json"))).comparison
+    .paired,
+  11,
+);
+checks.push(
+  "cross-layer causes stay unresolved and known-invalid baseline rows are excluded from canaries",
+);
+
 const log = resolve(workspace, "watch.log");
 await writeFile(log, "EVENT progress: 5 results\nEVENT stalled: no log line");
 await run(["events", "--plan", planPath, "--state", state, "--log", log]);
@@ -289,184 +490,76 @@ checks.push(
   "complete-line watcher cursor, deduplication, attention and tamper rejection",
 );
 
-const history: string[] = [];
-for (let i = 0; i < 3; i++) {
-  const round = `full-fixture-${i}`;
-  const path = resolve(workspace, `${round}.json`);
-  const folder = resolve(workspace, round);
-  const fullReport = resolve(workspace, `${round}-report.json`);
-  await json(input, {
-    ...request,
-    round,
-    mode: "full",
-    protocol: { ...request.protocol, delayScale: 1 },
-  });
-  await run(["plan", "--input", input, "--out", path]);
-  const fullPlan = await read<Plan>(path);
-  await json(fullReport, {
-    round,
-    results: rows,
-    planDigest: fullPlan.digest,
-    iterationLatencyMs: 1000,
-  });
-  await run([
-    "analyze",
-    "--plan",
-    path,
-    "--report",
-    fullReport,
-    "--state",
-    resolve(workspace, `${round}-state.json`),
-    "--out",
-    folder,
-    ...history.flatMap((item) => ["--history", item]),
-  ]);
-  history.push(resolve(folder, "analysis.json"));
-}
-const plateau = await read<Analysis>(history[2]);
-assert.equal(plateau.stop.recommendation, "plateau_candidate");
-assert.equal(plateau.complete, true);
-const partialReport = resolve(workspace, "partial-report.json");
-await json(partialReport, {
-  round: "full-fixture-2",
-  results: rows.slice(0, 2),
-  planDigest: (await read<Plan>(resolve(workspace, "full-fixture-2.json")))
-    .digest,
-  iterationLatencyMs: 1000,
-});
-await run([
-  "analyze",
-  "--plan",
-  resolve(workspace, "full-fixture-2.json"),
-  "--report",
-  partialReport,
-  "--state",
-  resolve(workspace, "partial-state.json"),
-  "--out",
-  resolve(workspace, "partial"),
-  ...history.slice(0, 2).flatMap((item) => ["--history", item]),
-]);
-assert.equal(
-  (await read<Analysis>(resolve(workspace, "partial/analysis.json"))).stop
-    .recommendation,
-  "await_complete_round",
-);
-await run([
-  "analyze",
-  "--plan",
-  resolve(workspace, "full-fixture-2.json"),
-  "--report",
-  resolve(workspace, "full-fixture-2-report.json"),
-  "--state",
-  resolve(workspace, "partial-state.json"),
-  "--out",
-  resolve(workspace, "resumed"),
-]);
-assert.equal(
-  (await read<State>(resolve(workspace, "partial-state.json"))).completedTasks
-    .length,
-  15,
-);
+const unicodeLog = resolve(workspace, "unicode-watch.log");
+await writeFile(unicodeLog, "EVENT heartbeat: π\r\nEVENT progress: ✓\n");
+const invalidCursorState = resolve(workspace, "invalid-cursor-state.json");
+await json(invalidCursorState, { ...(await read<State>(state)), cursors: [] });
 await run(
   [
-    "analyze",
+    "events",
     "--plan",
-    resolve(workspace, "full-fixture-2.json"),
-    "--report",
-    partialReport,
+    planPath,
     "--state",
-    resolve(workspace, "partial-state.json"),
-    "--out",
-    resolve(workspace, "lost-completion"),
+    invalidCursorState,
+    "--log",
+    unicodeLog,
   ],
   false,
 );
+await run([
+  "events",
+  "--plan",
+  planPath,
+  "--state",
+  state,
+  "--log",
+  unicodeLog,
+]);
+const unicodeState = await read<State>(state);
+assert.equal(
+  unicodeState.cursors[unicodeLog].bytes,
+  Buffer.byteLength(await readFile(unicodeLog, "utf8")),
+);
+assert.equal(
+  unicodeState.events.at(-1)?.offset,
+  Buffer.byteLength("EVENT heartbeat: π\r\n"),
+);
+await writeFile(unicodeLog, "EVENT heartbeat: π\r\n");
+await run(
+  ["events", "--plan", planPath, "--state", state, "--log", unicodeLog],
+  false,
+);
+const rotatedLog = resolve(workspace, "unicode-watch-2.log");
+await writeFile(rotatedLog, "EVENT progress: new file\n");
+await run([
+  "events",
+  "--plan",
+  planPath,
+  "--state",
+  state,
+  "--log",
+  rotatedLog,
+]);
+const invalidUtf8 = resolve(workspace, "invalid-utf8.log");
+await writeFile(invalidUtf8, Buffer.from([0x45, 0x56, 0xff, 0x0a]));
+await run(
+  ["events", "--plan", planPath, "--state", state, "--log", invalidUtf8],
+  false,
+);
 checks.push(
-  "complete comparable full rounds establish only a plateau candidate; partial rounds cannot",
+  "watcher byte offsets handle UTF-8 and rotation paths; truncation and invalid UTF-8 fail",
 );
 
-async function variant(
-  name: string,
-  requestPatch: Record<string, unknown>,
-  reportPatch: Record<string, unknown> = {},
-  earlier = history.slice(0, 2),
-) {
-  const variantPlan = resolve(workspace, `${name}-plan.json`);
-  const variantReport = resolve(workspace, `${name}-report.json`);
-  await json(input, {
-    ...request,
-    mode: "full",
-    protocol: { ...request.protocol, delayScale: 1 },
-    ...requestPatch,
-    round: name,
-  });
-  await run(["plan", "--input", input, "--out", variantPlan]);
-  const planned = await read<Plan>(variantPlan);
-  await json(variantReport, {
-    round: name,
-    planDigest: planned.digest,
-    results: rows,
-    iterationLatencyMs: 1000,
-    ...reportPatch,
-  });
-  await run([
-    "analyze",
-    "--plan",
-    variantPlan,
-    "--report",
-    variantReport,
-    "--state",
-    resolve(workspace, `${name}-state.json`),
-    "--out",
-    resolve(workspace, name),
-    ...earlier.flatMap((item) => ["--history", item]),
-  ]);
-  return read<Analysis>(resolve(workspace, name, "analysis.json"));
-}
-assert.equal(
-  (
-    await variant("incompatible", {
-      protocol: {
-        ...request.protocol,
-        delayScale: 1,
-        environment: "different-image",
-      },
-    })
-  ).stop.recommendation,
-  "continue",
-);
-assert.equal(
-  (await variant("no-latency", {}, { iterationLatencyMs: undefined })).stop
-    .recommendation,
-  "continue",
-);
-assert.equal(
-  (await variant("unattested", {}, { planDigest: undefined })).stop
-    .recommendation,
-  "continue",
-);
-assert.equal(
-  (
-    await variant(
-      "budget",
-      { limits: { ...request.limits, maxRounds: 1 } },
-      {},
-      [],
-    )
-  ).stop.recommendation,
-  "stop_budget",
-);
-const regressedRows = rows.map((row, i) =>
-  i === 0 ? { ...row, score: 0, outcome: "wrong_result" } : row,
-);
-assert.equal(
-  (await variant("regression", {}, { results: regressedRows })).stop
-    .recommendation,
-  "review_regressions",
-);
-checks.push(
-  "incompatible protocol, missing timings/provenance, budgets and hidden regressions cannot yield plateau",
-);
+const history = await verifyStopping({
+  workspace,
+  input,
+  request,
+  rows,
+  run,
+  read,
+  json,
+  checks,
+});
 
 await run(
   [
@@ -481,13 +574,29 @@ await run(
 const altered = await read<Analysis>(history[0]);
 const alteredPath = resolve(workspace, "altered-history.json");
 await json(alteredPath, { ...altered, costUsd: 0 });
+const repeatedPlanPath = resolve(workspace, "repeated-plan.json");
+await json(input, {
+  ...request,
+  round: "full-fixture-2",
+  mode: "full",
+  protocol: { ...request.protocol, delayScale: 1 },
+  commit: "b".repeat(40),
+});
+await run(["plan", "--input", input, "--out", repeatedPlanPath]);
+const repeatedPlan = await read<Plan>(repeatedPlanPath);
+const repeatedReportPath = resolve(workspace, "repeated-report.json");
+await json(repeatedReportPath, {
+  round: "full-fixture-2",
+  results: rows,
+  planDigest: repeatedPlan.digest,
+});
 await run(
   [
     "analyze",
     "--plan",
-    resolve(workspace, "full-fixture-2.json"),
+    repeatedPlanPath,
     "--report",
-    resolve(workspace, "full-fixture-2-report.json"),
+    repeatedReportPath,
     "--state",
     resolve(workspace, "bad-history-state.json"),
     "--out",
@@ -498,6 +607,31 @@ await run(
   false,
 );
 checks.push("resume rejects a different plan and modified analysis history");
+
+await run(
+  [
+    "analyze",
+    "--plan",
+    repeatedPlanPath,
+    "--report",
+    repeatedReportPath,
+    "--state",
+    resolve(workspace, "repeated-round-state.json"),
+    "--out",
+    resolve(workspace, "repeated-round"),
+    "--history",
+    history[2],
+  ],
+  false,
+);
+const pinnedAnalysis = resolve(analyzed, "analysis.json");
+const pinnedBytes = await readFile(pinnedAnalysis, "utf8");
+await writeFile(pinnedAnalysis, `${pinnedBytes}\n`);
+await run(["status", "--plan", planPath, "--state", state], false);
+await writeFile(pinnedAnalysis, pinnedBytes);
+checks.push(
+  "checkpointed analysis bytes cannot change and current round cannot be supplied as history",
+);
 
 const baselineBytes = await readFile(previous, "utf8");
 await writeFile(previous, `${baselineBytes}\n`);
