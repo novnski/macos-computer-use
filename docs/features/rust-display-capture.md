@@ -47,6 +47,23 @@ metadata names only captured apps/windows; omitted content is represented by a c
 
 ## Central verification
 
+Independent privacy-oracle failure cases (recorded before the E2E change):
+
+1. A mask and its returned `redactedRegions` both shrink or move, letting a self-referential
+   pixel query pass while part of the native secure control remains exposed. Publish the
+   control's global bounds through AppKit view/window conversion and probe those bounds with
+   the required two-point padding, independently of product metadata.
+2. Missing, stale, wrong-owner or differently positioned fixture geometry silently supplies
+   the oracle. Require the expected PID/window, compositor publication and stable independent
+   control/window geometry before and after capture or recording.
+3. A probe is clipped or rounding omits a padded edge. Use separate X/Y transforms, outward
+   pixel rounding, explicit image bounds and exact measured pixel counts.
+4. Video privacy is only checked in its first frame or excludes the mask boundary. Decode
+   every frame and check the entire independently expected padded rectangle with RGB 108–132
+   codec tolerance; do not shrink the expected area to avoid codec edges.
+5. A failed privacy assertion loses the oracle or actual measurements. Save the independent
+   fixture receipt, pixel queries and probe output before evaluating the privacy assertions.
+
 Run only in the native-fixture VM through the shared lock:
 
 ```sh
@@ -60,6 +77,12 @@ windows, front-to-back composition of two eligible windows (`stacked.png`, `stac
 invalid inputs, transient resize, cancellation recovery, a preference race and a neutral empty
 selection. It refuses to save pixels if returned
 window metadata contains a non-fixture owner. An absent tool cannot pass this suite.
+The required secure rectangle comes from the fixture's independently converted AppKit control
+bounds, expanded by two points on each side. The oracle also requires the reported mask to cover
+that rectangle; shrinking both product mask and metadata cannot shrink the expected pixel query.
+`native-privacy-oracle.json`, private queries and `pixels.json` retain the independent receipt and
+actual full-area measurements, including failures. Native geometry must remain unchanged across
+capture, and every expected pixel must fit without query clipping.
 
 Static checks do not prove native pixels, cancellation timing, system confirmation, physical
 multi-display/rotation or performance parity. The respective sibling/central lanes own those

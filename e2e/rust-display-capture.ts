@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { assertUserFocusKept, frontmostApp } from "./focus-guard.js";
+import { nativePrivacyReceipt } from "./rust-capture-mask-oracle.js";
 import { eventually, waitForNativeTarget } from "./rust-capture-readiness.js";
 import { captureRefusal } from "./rust-capture-refusals.js";
 import {
@@ -78,6 +79,15 @@ try {
   };
   assert.ok(windowMetadata.displays.length > 0);
   const displayId = windowMetadata.displays[0].displayId;
+  const privacyBefore = await nativePrivacyReceipt(
+    granted.state,
+    granted.process.pid,
+    granted.windowId,
+  );
+  await writeFile(
+    resolve(artifact, "native-privacy-oracle.json"),
+    `${JSON.stringify(privacyBefore, null, 2)}\n`,
+  );
   const capture = (apps: string[], signal?: AbortSignal) =>
     connection.callTool(
       {
@@ -112,7 +122,22 @@ try {
   );
   assert.equal(empty.metadata.windows.length, 0);
   assert.equal(empty.metadata.redactions, 0);
-  await assertDisplayPixels(artifact, initial.metadata, initial.png, empty.png);
+  assert.deepEqual(
+    await nativePrivacyReceipt(
+      granted.state,
+      granted.process.pid,
+      granted.windowId,
+    ),
+    privacyBefore,
+    "independent native privacy geometry changed across display capture",
+  );
+  await assertDisplayPixels(
+    artifact,
+    initial.metadata,
+    initial.png,
+    empty.png,
+    privacyBefore,
+  );
   scenarios.composite = initial.metadata;
   scenarios.emptySelection = empty.metadata;
 

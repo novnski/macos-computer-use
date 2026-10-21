@@ -94,8 +94,17 @@ Run from the integrated candidate, through the existing shared VM lock:
 the included AppKit privacy fixture, decodes every H.264 frame with AVFoundation, probes the
 secure rectangle and real green fixture pixels, verifies no audio track, and saves first/last
 decoded PNGs, frame timestamps, private MP4s and `result.json` under
-`artifacts/rust-recording-<stamp>/`. Lossy H.264 mask probes exclude one codec-edge pixel and
-allow RGB 108–132 around the 120 gray fill. It also covers automatic duration stop, explicit and
+`artifacts/rust-recording-<stamp>/`. Expected secure-control bounds come from the fixture's
+AppKit view/window conversion to global Quartz points, independently of product mask metadata.
+The probe includes the entire required two-point padding with outward pixel rounding; no
+codec-edge pixels are omitted. Every decoded frame must stay within RGB 108–132 around the
+120 gray fill. The independent native window/control geometry must remain stable across the
+recording. The still metadata must cover the independently required mask after its window-relative
+AX coordinates are rebased to the native window origin; expected video pixel queries always use
+the independent native geometry, including where a headless guest's AX/Quartz origins differ.
+`native-privacy-oracle.json`, private `mask.json` and `video.json` retain the expected geometry
+and actual per-frame measurements before pixel assertions, including failures.
+It also covers automatic duration stop, explicit and
 idempotent stop, unsupported modes/bounds, foreign-session refusal, clean disconnect, abrupt
 embedded-engine crash and abandoned partial cleanup, cancellation during a real native AX read,
 and a live never-capture change.

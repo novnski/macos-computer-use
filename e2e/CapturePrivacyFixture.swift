@@ -190,8 +190,24 @@ final class Delegate: NSObject, NSApplicationDelegate {
             "windowNumber": (compositorRow?[kCGWindowNumber as String] as? NSNumber)?.intValue ?? -1,
             "bounds": compositorRow?[kCGWindowBounds as String] as? [String: Any] ?? [:],
         ]
+        // Independent test oracle: view/window conversion, never AX reads or capture metadata.
+        // AppKit global coordinates are bottom-left; Quartz capture coordinates are top-left.
+        func globalBox(_ rect: NSRect) -> [String: Double] {
+            let primaryHeight = CGDisplayBounds(CGMainDisplayID()).height
+            return ["x": rect.minX, "y": primaryHeight - rect.maxY,
+                    "width": rect.width, "height": rect.height]
+        }
+        let secureControls: [[String: Any]] = role == "capture-granted" ? [
+            ["identifier": "privacy-secret",
+             "frame": globalBox(window.convertToScreen(secret.convert(secret.bounds, to: nil)))]
+        ] : []
+        let privacyGeometry: [String: Any] = [
+            "source": "appkit_view_to_screen", "coordinateSpace": "quartz_global_points",
+            "windowFrame": globalBox(window.frame), "secureControls": secureControls,
+        ]
         let state: [String: Any] = ["pid": Int(getpid()), "role": role, "windowNumber": window.windowNumber,
                                     "frame": [frame.minX, frame.minY, frame.width, frame.height], "plain": plain.stringValue,
+                                    "privacyGeometry": privacyGeometry,
                                     "overlappingWindowNumber": overlappingWindow?.windowNumber ?? 0,
                                     "accessibleWindowCount": overlappingWindow != nil ? (NSApp.accessibilityWindows()?.count ?? 0) : 0,
                                     "compositorReady": compositorReady, "compositor": compositor]

@@ -3,10 +3,12 @@ import { execFileSync } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import {
-  type Box,
-  type DisplayMetadata,
-  root,
-} from "./rust-display-capture-fixtures.js";
+  assertMasksCoverNativeControls,
+  expectedSecureMasks,
+  type NativePrivacyReceipt,
+  nativeMaskPixels,
+} from "./rust-capture-mask-oracle.js";
+import { type DisplayMetadata, root } from "./rust-display-capture-fixtures.js";
 import { signForTests } from "./sign.js";
 
 export async function assertDisplayPixels(
@@ -14,6 +16,7 @@ export async function assertDisplayPixels(
   metadata: DisplayMetadata,
   png: Buffer,
   emptyPng: Buffer,
+  receipt: NativePrivacyReceipt,
 ) {
   const probe = resolve(artifact, "private/pixel-probe");
   execFileSync(
@@ -23,20 +26,27 @@ export async function assertDisplayPixels(
   );
   signForTests(probe);
   const frame = metadata.display.frame;
-  const sx = metadata.pixelWidth / frame.width;
   const sy = metadata.pixelHeight / frame.height;
-  function pixels(region: Box) {
-    const x = Math.floor((region.x - frame.x) * sx);
-    const y = Math.floor((region.y - frame.y) * sy);
-    return {
-      x,
-      y,
-      width: Math.ceil((region.x + region.width - frame.x) * sx) - x,
-      height: Math.ceil((region.y + region.height - frame.y) * sy) - y,
-    };
-  }
-  const secure = metadata.windows.flatMap((window) => window.redactedRegions);
-  assert.ok(secure.length > 0);
+  const secure = expectedSecureMasks(receipt);
+  const captured = metadata.windows.find(
+    (window) =>
+      window.windowId === receipt.windowNumber &&
+      window.app.pid === receipt.pid,
+  );
+  assert.ok(
+    captured,
+    "independent privacy oracle belongs to a captured window",
+  );
+  assert.deepEqual(captured.frame, receipt.windowFrame);
+  const secureQueries = secure.map((region) => ({
+    name: "independent-secure-control-with-padding",
+    ...nativeMaskPixels(
+      region,
+      frame,
+      metadata.pixelWidth,
+      metadata.pixelHeight,
+    ),
+  }));
   const queries = resolve(artifact, "private/queries.json");
   await writeFile(
     queries,
@@ -47,7 +57,7 @@ export async function assertDisplayPixels(
         blue: [26, 51, 242, 16],
       },
       regions: [
-        ...secure.map((region) => ({ name: "secure", ...pixels(region) })),
+        ...secureQueries,
         {
           name: "menu-bar",
           x: 0,
@@ -71,6 +81,15 @@ export async function assertDisplayPixels(
   const data = JSON.parse(
     execFileSync(probe, [image, queries], { encoding: "utf8" }),
   ) as Probe;
+  const empty = JSON.parse(
+    execFileSync(probe, [emptyImage, queries], { encoding: "utf8" }),
+  ) as Probe;
+  // Keep the independent oracle, queries and actual measurements even on a failed assertion.
+  await writeFile(
+    resolve(artifact, "pixels.json"),
+    `${JSON.stringify({ oracle: receipt, metadata, secureQueries, display: data, empty }, null, 2)}\n`,
+  );
+  assertMasksCoverNativeControls(secure, captured.redactedRegions);
   assert.equal(data.width, metadata.pixelWidth);
   assert.equal(data.height, metadata.pixelHeight);
   assert.ok(
@@ -87,22 +106,21 @@ export async function assertDisplayPixels(
     0,
     "never-capture overlay pixels excluded",
   );
-  for (const region of data.regions.slice(0, secure.length)) {
-    assert.ok(region.pixels > 0);
+  assert.equal(data.regions.length, secureQueries.length + 1);
+  for (const [index, query] of secureQueries.entries()) {
+    const region = data.regions[index];
+    assert.equal(
+      region.pixels,
+      query.width * query.height,
+      "no clipped padded pixels",
+    );
     assert.deepEqual(region.min, [120, 120, 120]);
     assert.deepEqual(region.max, [120, 120, 120]);
   }
   assert.deepEqual(data.regions.at(-1)?.min, [40, 40, 44]);
   assert.deepEqual(data.regions.at(-1)?.max, [40, 40, 44]);
-  const empty = JSON.parse(
-    execFileSync(probe, [emptyImage, queries], { encoding: "utf8" }),
-  ) as Probe;
   assert.deepEqual(empty.whole.min, [40, 40, 44]);
   assert.deepEqual(empty.whole.max, [40, 40, 44]);
-  await writeFile(
-    resolve(artifact, "pixels.json"),
-    `${JSON.stringify({ display: data, empty }, null, 2)}\n`,
-  );
 }
 
 export async function assertStackedDisplayPixels(

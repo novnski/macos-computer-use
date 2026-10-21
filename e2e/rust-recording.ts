@@ -12,8 +12,14 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import {
+  assertMasksCoverNativeControls,
+  expectedSecureMasks,
+  nativeMaskPixels,
+  nativePrivacyReceipt,
+} from "./rust-capture-mask-oracle.js";
 import type { CaptureMetadata } from "./rust-capture-pixels.js";
-import { waitForNativeTarget } from "./rust-capture-readiness.js";
+import { eventually, waitForNativeTarget } from "./rust-capture-readiness.js";
 import { recordingCancellationEvidence } from "./rust-recording-cancellation.js";
 import { recordingOwnerEvidence } from "./rust-recording-owner.js";
 import { signForTests } from "./sign.js";
@@ -173,9 +179,16 @@ try {
   );
   const connection = await session();
   await waitForNativeTarget(connection.client, fixture.pid);
-  const fixtureState = JSON.parse(await readFile(statePath, "utf8")) as {
-    windowNumber: number;
-  };
+  await eventually(
+    async () =>
+      JSON.parse(await readFile(statePath, "utf8")).compositorReady === true,
+    "independent recording fixture geometry did not reach Quartz",
+  );
+  const fixtureState = await nativePrivacyReceipt(statePath, fixture.pid);
+  await writeFile(
+    resolve(artifact, "native-privacy-oracle.json"),
+    `${JSON.stringify(fixtureState, null, 2)}\n`,
+  );
   const args = {
     app: String(fixture.pid),
     window_id: fixtureState.windowNumber,
@@ -190,6 +203,9 @@ try {
   const metadata = JSON.parse(
     screenshot.content.find((block) => block.type === "text")?.text ?? "{}",
   ) as CaptureMetadata;
+  assert.equal(metadata.app.pid, fixtureState.pid);
+  assert.equal(metadata.windowId, fixtureState.windowNumber);
+  const expectedMasks = expectedSecureMasks(fixtureState);
   const started = await data(connection, "start", args);
   assert.equal(started.state, "recording");
   assert.equal(started.app.pid, fixture.pid);
@@ -226,20 +242,24 @@ try {
   assert.equal(completed.maxRedactions, 1);
   assert.equal((await stat(completed.path)).mode & 0o777, 0o600);
   assert.equal((await stat(resolve(completed.path, ".."))).mode & 0o777, 0o700);
-  const region = metadata.redactedRegions[0];
-  const sx = metadata.pixelWidth / metadata.frame.width,
-    sy = metadata.pixelHeight / metadata.frame.height;
-  // H.264 is lossy. Probe the complete fill excluding one codec-edge pixel, with ±12 RGB allowance.
-  const query = resolve(privateDirectory, "mask.json");
-  await writeFile(
-    query,
-    JSON.stringify({
-      x: Math.ceil((region.x - metadata.frame.x) * sx) + 1,
-      y: Math.ceil((region.y - metadata.frame.y) * sy) + 1,
-      width: Math.floor(region.width * sx) - 2,
-      height: Math.floor(region.height * sy) - 2,
-    }),
+  assert.deepEqual(
+    await nativePrivacyReceipt(
+      statePath,
+      fixture.pid,
+      fixtureState.windowNumber,
+    ),
+    fixtureState,
+    "independent native privacy geometry changed across recording",
   );
+  // H.264 is lossy: retain ±12 RGB tolerance, but include every independently padded edge.
+  const independentMask = nativeMaskPixels(
+    expectedMasks[0],
+    fixtureState.windowFrame,
+    metadata.pixelWidth,
+    metadata.pixelHeight,
+  );
+  const query = resolve(privateDirectory, "mask.json");
+  await writeFile(query, JSON.stringify(independentMask));
   const video = JSON.parse(
     execFileSync(probe, [completed.path, query, resolve(artifact, "decoded")], {
       encoding: "utf8",
@@ -258,6 +278,30 @@ try {
       greenPixels: number;
     }[];
   };
+  await writeFile(
+    resolve(artifact, "video.json"),
+    JSON.stringify(
+      {
+        oracle: fixtureState,
+        stillMetadata: metadata,
+        independentMask,
+        ...video,
+      },
+      null,
+      2,
+    ),
+  );
+  // Window capture metadata uses AX coordinates; headless guests may expose a different AX
+  // origin than Quartz. Only rebase the *reported* mask for this metadata check. Expected
+  // pixel queries above always use the independently converted native window/control bounds.
+  assertMasksCoverNativeControls(
+    expectedMasks,
+    metadata.redactedRegions.map((region) => ({
+      ...region,
+      x: region.x - metadata.frame.x + fixtureState.windowFrame.x,
+      y: region.y - metadata.frame.y + fixtureState.windowFrame.y,
+    })),
+  );
   assert.equal(video.error, undefined);
   assert.equal(video.playable, true);
   assert.equal(video.readerCompleted, true);
@@ -276,10 +320,6 @@ try {
       JSON.stringify(frame),
     );
   }
-  await writeFile(
-    resolve(artifact, "video.json"),
-    JSON.stringify(video, null, 2),
-  );
   checks.push({ name: "playable_masked_video", status: completed, video });
   assert.deepEqual(
     await data(connection, "stop", { recording_id: completed.recordingId }),
