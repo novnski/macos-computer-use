@@ -35,9 +35,23 @@ extension peer, and retain a repeatable JSON artifact. No unit tests or host UI 
    replayed or transparently reconnected. Queued commands are discarded when a client closes.
 8. Host stdin closes, native output fails, a caller drops or SIGTERM arrives. Connections close,
    extension disconnect messages release attachments, and pending Rust requests terminate. A new
-   host has a fresh credential/instance; callers must rediscover explicitly.
+   host has a fresh credential; the extension's profile instance id may persist. Callers must
+   rediscover explicitly and prove the current PID and instance through authenticated status.
 9. Telemetry must contain safe event labels/counts only: no URL, tab title, task/profile content,
    token, request method supplied by a caller, argument, result, native error text or native packet.
+
+Review regression inventory, before the follow-up fix:
+
+- A registry entry can be a FIFO without a writer. Discovery must reject it without blocking;
+  hard-linked records, a public directory and an instance id that fails the live probe are ignored.
+- A native reader can stop consuming while a caller queues commands and disconnects. After the
+  reader resumes, commands that had not started writing must be discarded. Shutdown may drain
+  disconnect packets only, never queued commands or scopes.
+- A caller can retain an event subscription while consuming more than 64 events through completed
+  requests. Its receiver must report `Lagged`; the suite must not claim silent delivery.
+- A failed probe or host cleanup must terminate its child and still retain the result artifact.
+- A caller can declare a large WebSocket frame and withhold its body. The host must reject the
+  frame header at its metadata bound, rather than reserve the future 80 MiB CDP transfer budget.
 
 ## Caller and extension contract
 
@@ -86,7 +100,8 @@ trusted same-user clients, not a sandbox against another process running as that
 Isolated-profile discovery/connection requires its exact owner task; this crate does not create,
 launch or delete browser profiles.
 
-Bounds: 16 clients, 32 in-flight requests per client, 64 KiB metadata params, 16 KiB HTTP headers,
+Bounds: 16 clients, 32 in-flight requests per client, 64 KiB metadata params, 68 KiB incoming
+WebSocket frames/messages (rejected from the declared length before body allocation), 16 KiB HTTP headers,
 four queued responses/events per host client, 64 broadcast events per Rust caller, 256 KiB caller
 event packets and two MiB host response/event packets. A slow peer is disconnected. Native input
 accepts at most 64 MiB; output frames are at most one MiB. The protocol-2 encoder supports future
@@ -107,9 +122,10 @@ VM command (orchestrator only):
 It writes `artifacts/rust-browser-transport-<stamp>/result.json` with one outcome per scenario;
 private registry/trace files stay under its 0700 `private/` directory. It covers malformed and
 partial frames (including a simultaneous HTTP accept), auth/origin rejection, unsupported/scope
-refusal, out-of-order replies, event isolation, cancellation/deadline/dropped futures, native v2
-chunks, profile ownership, registry permissions/symlinks, SIGKILL uncertainty, restart credentials,
-exit cleanup and payload-canary telemetry scanning.
+refusal, out-of-order replies, event isolation/loss notification, cancellation/deadline/dropped
+futures, closed-client native queues, native v2 chunks, profile ownership, registry permissions,
+symlinks/hard links/FIFOs/instance mismatch, oversized WebSocket frame headers, SIGKILL uncertainty,
+restart credentials, exit cleanup and payload-canary telemetry scanning.
 
 Static results are recorded below when complete. VM E2E is intentionally not run by the
 implementation session; the orchestrator owns lab execution. A framed fixture peer proves
@@ -131,3 +147,16 @@ Static handover, 2026-10-21:
   confirmed none remained. No full-build verdict is claimed (`/tmp/rm051-build.log`).
 - VM E2E, Chrome/extension and performance gates: not run by this side session. The parent owns
   those gates and the final integration build. No UI test, browser or native fixture ran on the host.
+
+Review follow-up, 2026-10-21: native output now discards a closed client's queued scopes/commands
+and drains only disconnect packets at shutdown; registry opens are nonblocking before checking
+regular-file metadata; incoming WebSocket bounds match the metadata-only API. The VM suite adds
+the regression cases listed above and retains its result artifact after child-cleanup failures.
+These added E2E cases have not been executed by this review session.
+
+Review static gates passed: `cargo fmt --all -- --check`, focused all-target `mcu-browser` clippy
+with warnings denied, `bun run check` (the same three unrelated warnings and one info), eval
+TypeScript checking, the staged 20 KB file-size gate and `git diff --check`. Logs are
+`/tmp/rm051-review-{fmt,clippy,check,eval}.log`. HTTP stream/authentication and E2E HTTP helpers
+were extracted into focused modules to keep the changed authored files below the size gate.
+No full build, VM, browser or host transport process was run during review.

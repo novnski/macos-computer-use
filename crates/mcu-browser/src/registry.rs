@@ -53,8 +53,11 @@ impl PrivateDirectory {
 
     fn file(&self, name: &str, create: bool) -> io::Result<File> {
         let name = CString::new(name).map_err(|_| io::Error::other("invalid registry filename"))?;
+        // Check special-file metadata without waiting for a FIFO peer or device read. The
+        // checked records are regular files, for which O_NONBLOCK does not change reads.
         let flags = libc::O_NOFOLLOW
             | libc::O_CLOEXEC
+            | libc::O_NONBLOCK
             | if create {
                 libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL
             } else {

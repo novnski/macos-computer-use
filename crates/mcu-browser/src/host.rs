@@ -3,9 +3,7 @@
 use std::{
     collections::{HashMap, HashSet},
     io::{self, Read as _},
-    pin::Pin,
     sync::{Arc, Mutex},
-    task::{Context, Poll},
     time::Duration,
 };
 
@@ -13,13 +11,16 @@ use futures::{SinkExt, StreamExt};
 use mcu_telemetry::{Level, Telemetry};
 use serde_json::{Value, json};
 use tokio::{
-    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf},
+    io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
     sync::{Semaphore, mpsc},
     task::JoinSet,
 };
 use tokio_tungstenite::{accept_async_with_config, tungstenite::Message};
 use tokio_util::sync::CancellationToken;
+
+mod http;
+use http::{PrefixedStream, authenticated};
 
 use crate::{
     BrowserEndpoint, BrowserRequest, IsolatedProfile, MAX_CLIENTS, MAX_PENDING_REQUESTS,
@@ -28,6 +29,7 @@ use crate::{
 
 const MAX_HTTP_HEADER: usize = 16 * 1024;
 const MAX_ROUTED_PACKET: usize = 2 * 1024 * 1024;
+const MAX_CLIENT_PACKET: usize = crate::MAX_METADATA_PARAMS + 4096;
 
 struct ClientSlot {
     outgoing: mpsc::Sender<Value>,
@@ -41,20 +43,6 @@ struct State {
     native: mpsc::Sender<Value>,
     stopped: CancellationToken,
     telemetry: Telemetry,
-}
-
-fn authenticated(provided: &[u8], expected: &str) -> bool {
-    let Some(provided) = provided.strip_prefix(b"Bearer ") else {
-        return false;
-    };
-    if provided.len() != expected.len() {
-        return false;
-    }
-    provided
-        .iter()
-        .zip(expected.as_bytes())
-        .fold(0_u8, |difference, (a, b)| difference | (a ^ b))
-        == 0
 }
 
 fn isolated_profile() -> io::Result<Option<IsolatedProfile>> {
@@ -127,6 +115,7 @@ pub async fn run(telemetry: Telemetry) -> io::Result<()> {
         telemetry: telemetry.clone(),
     });
     let writer_stop = stopped.clone();
+    let writer_state = state.clone();
     let mut output = native::stdout_pipe()?;
     native::write_packet(
         &mut output,
@@ -141,6 +130,20 @@ pub async fn run(telemetry: Telemetry) -> io::Result<()> {
                 _ = writer_stop.cancelled() => break,
                 packet = native_rx.recv() => match packet { Some(packet) => packet, None => break },
             };
+            // Closing a client discards commands/scopes that have not started writing. A frame
+            // already in progress has an uncertain outcome and must finish or close native IO.
+            if packet["type"] != "disconnect"
+                && !packet["clientId"].as_str().is_some_and(|id| {
+                    writer_state
+                        .clients
+                        .lock()
+                        .expect("browser clients lock")
+                        .get(id)
+                        .is_some_and(|client| !client.stopped.is_cancelled())
+                })
+            {
+                continue;
+            }
             if !matches!(
                 tokio::time::timeout(
                     Duration::from_secs(10),
@@ -156,7 +159,9 @@ pub async fn run(telemetry: Telemetry) -> io::Result<()> {
         // Best-effort explicit detach on a clean shutdown; one total drain budget.
         let _ = tokio::time::timeout(Duration::from_secs(1), async {
             while let Ok(packet) = native_rx.try_recv() {
-                native::write_packet(&mut output, &packet, protocol_version as u32).await?;
+                if packet["type"] == "disconnect" {
+                    native::write_packet(&mut output, &packet, protocol_version as u32).await?;
+                }
             }
             Ok::<_, io::Error>(())
         })
@@ -287,39 +292,6 @@ fn route_native(state: &State, packet: Value) {
     client.stopped.cancel();
 }
 
-struct PrefixedStream {
-    prefix: std::io::Cursor<Vec<u8>>,
-    socket: TcpStream,
-}
-
-impl AsyncRead for PrefixedStream {
-    fn poll_read(
-        mut self: Pin<&mut Self>,
-        context: &mut Context<'_>,
-        buffer: &mut ReadBuf<'_>,
-    ) -> Poll<io::Result<()>> {
-        if self.prefix.position() < self.prefix.get_ref().len() as u64 {
-            return Pin::new(&mut self.prefix).poll_read(context, buffer);
-        }
-        Pin::new(&mut self.socket).poll_read(context, buffer)
-    }
-}
-impl AsyncWrite for PrefixedStream {
-    fn poll_write(
-        mut self: Pin<&mut Self>,
-        context: &mut Context<'_>,
-        bytes: &[u8],
-    ) -> Poll<io::Result<usize>> {
-        Pin::new(&mut self.socket).poll_write(context, bytes)
-    }
-    fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.socket).poll_flush(context)
-    }
-    fn poll_shutdown(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.socket).poll_shutdown(context)
-    }
-}
-
 struct Handshake {
     task_id: String,
     tab_id: Option<i64>,
@@ -383,7 +355,14 @@ async fn serve(mut socket: TcpStream, state: Arc<State>) {
     };
     let upgraded = tokio::time::timeout(
         Duration::from_secs(5),
-        accept_async_with_config(stream, Some(websocket_config())),
+        accept_async_with_config(
+            stream,
+            Some(
+                websocket_config()
+                    .max_message_size(Some(MAX_CLIENT_PACKET))
+                    .max_frame_size(Some(MAX_CLIENT_PACKET)),
+            ),
+        ),
     )
     .await;
     let Ok(Ok(mut socket)) = upgraded else { return };
@@ -456,7 +435,7 @@ async fn serve(mut socket: TcpStream, state: Arc<State>) {
 
 fn receive_client(state: &State, client_id: &str, scope: &Handshake, text: &str) -> bool {
     // Bound allocation before parsing; the migration transport has no large-content operation.
-    if text.len() > crate::MAX_METADATA_PARAMS + 4096 {
+    if text.len() > MAX_CLIENT_PACKET {
         return false;
     }
     let Ok(packet) = serde_json::from_str::<Value>(text) else {

@@ -6,17 +6,23 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter, once } from "node:events";
 import {
   chmod,
+  link,
   mkdir,
   readFile,
   stat,
   symlink,
+  unlink,
   writeFile,
 } from "node:fs/promises";
-import { request } from "node:http";
-import { createConnection } from "node:net";
 import { resolve } from "node:path";
 import { WebSocket } from "ws";
 import { receiveNativePacket } from "../extension/native-transport.js";
+import {
+  type Endpoint,
+  oversizedClientFrame,
+  rawStatus,
+  status,
+} from "./rust-browser-transport-http";
 
 if (process.env.MACOS_COMPUTER_USE_E2E_VM !== "1")
   throw new Error("rust-browser-transport must run in a test VM");
@@ -52,7 +58,6 @@ type Packet = {
   tabId?: number;
   message: CdpMessage;
 };
-type Endpoint = { pid: number; port: number; token: string; id: string };
 
 function frame(packet: unknown) {
   const data = Buffer.from(JSON.stringify(packet));
@@ -167,6 +172,8 @@ class NativePeer extends EventEmitter {
     }
     if (message.method === "Target.setDiscoverTargets")
       reply({ method: "Target.targetCreated", params: { tabId: scope.tabId } });
+    if (probe === "lag-event")
+      reply({ method: "Target.probeEvent", params: { tabId: scope.tabId } });
     reply({ id: message.id, result: { probe, tabId: scope.tabId ?? null } });
   }
 
@@ -210,16 +217,22 @@ class NativePeer extends EventEmitter {
   async stop() {
     if (this.child.exitCode === null && this.child.signalCode === null)
       this.child.kill("SIGTERM");
-    await Promise.race([
-      this.exited,
-      new Promise<never>((_, reject) => {
-        const timer = setTimeout(
-          () => reject(new Error("native host did not stop")),
-          5000,
-        );
-        timer.unref();
-      }),
-    ]);
+    try {
+      await Promise.race([
+        this.exited,
+        new Promise<never>((_, reject) => {
+          const timer = setTimeout(
+            () => reject(new Error("native host did not stop")),
+            5000,
+          );
+          timer.unref();
+        }),
+      ]);
+    } catch (error) {
+      this.child.kill("SIGKILL");
+      await this.exited;
+      throw error;
+    }
   }
 }
 
@@ -233,51 +246,19 @@ async function probe(mode: string, id: string) {
   child.stderr.on("data", (data) => {
     stderr += data;
   });
-  const [exit] = await once(child, "exit", {
-    signal: AbortSignal.timeout(20_000),
-  });
-  assert.equal(exit, 0, `Rust public caller completed: ${stderr}`);
-  return JSON.parse(output);
-}
-
-async function status(
-  endpoint: Endpoint,
-  token = endpoint.token,
-  origin?: string,
-) {
-  return new Promise<number>((accept, reject) => {
-    const req = request(
-      {
-        hostname: "127.0.0.1",
-        port: endpoint.port,
-        path: "/status",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          ...(origin ? { Origin: origin } : {}),
-        },
-      },
-      (response) => {
-        response.resume();
-        accept(response.statusCode ?? 0);
-      },
-    );
-    req.setTimeout(3000, () => req.destroy(new Error("status timed out")));
-    req.on("error", reject);
-    req.end();
-  });
-}
-
-async function rawStatus(endpoint: Endpoint, headers: string) {
-  const socket = createConnection({ host: "127.0.0.1", port: endpoint.port });
-  let result = "";
-  socket.setTimeout(3000, () => socket.destroy(new Error("raw HTTP timeout")));
-  const ended = once(socket, "close");
-  socket.on("data", (data) => {
-    result += data;
-  });
-  socket.write(`GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\n${headers}\r\n\r\n`);
-  await ended;
-  return result;
+  try {
+    const [exit] = await once(child, "exit", {
+      signal: AbortSignal.timeout(20_000),
+    });
+    assert.equal(exit, 0, `Rust public caller completed: ${stderr}`);
+    return JSON.parse(output);
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = once(child, "exit");
+      child.kill("SIGKILL");
+      await exited;
+    }
+  }
 }
 
 const hosts: NativePeer[] = [];
@@ -306,6 +287,8 @@ try {
     "rejected peers leave the host alive",
   );
   records.push({ name: "authentication-and-origin", outcome: "passed" });
+  await oversizedClientFrame(endpoint);
+  records.push({ name: "websocket-frame-header-bound", outcome: "passed" });
 
   const socket = new WebSocket(`ws://127.0.0.1:${endpoint.port}/cdp?tabId=41`, {
     headers: {
@@ -359,6 +342,55 @@ try {
     outcome: "passed",
   });
 
+  // The extension's native reader stalls with a real pipe, so later commands remain queued.
+  const stalled = new WebSocket(
+    `ws://127.0.0.1:${endpoint.port}/cdp?tabId=51`,
+    {
+      headers: {
+        Authorization: `Bearer ${endpoint.token}`,
+        "x-macos-computer-use-task": "queued-close-e2e",
+      },
+    },
+  );
+  await once(stalled, "open");
+  const stalledScope = await host.packet(
+    (packet) => packet.type === "scope" && packet.tabId === 51,
+  );
+  host.child.stdout.pause();
+  try {
+    for (let id = 1; id <= 16; id++)
+      stalled.send(
+        JSON.stringify({
+          id,
+          method: "Browser.getVersion",
+          params: { probe: `queued-close-${id}`, padding: "x".repeat(60_000) },
+        }),
+      );
+    const closed = once(stalled, "close", {
+      signal: AbortSignal.timeout(5000),
+    });
+    stalled.close();
+    await closed;
+  } finally {
+    host.child.stdout.resume();
+    stalled.terminate();
+  }
+  // The FIFO disconnect packet proves the writer has considered all earlier queued packets.
+  await host.packet(
+    (packet) =>
+      packet.type === "disconnect" && packet.clientId === stalledScope.clientId,
+  );
+  assert.ok(
+    !host.packets.some(
+      (packet) =>
+        packet.type === "cdp" &&
+        packet.clientId === stalledScope.clientId &&
+        packet.message.params.probe === "queued-close-16",
+    ),
+    "a closed client's queued commands are discarded before the native write",
+  );
+  records.push({ name: "closed-client-native-queue", outcome: "passed" });
+
   const isolated = new NativePeer({
     MACOS_COMPUTER_USE_ISOLATED_PROFILE: "private-profile",
     MACOS_COMPUTER_USE_ISOLATED_TASK: "isolated-owner",
@@ -385,6 +417,45 @@ try {
     ),
   );
   await chmod(recordPath, 0o600);
+  const hardlinkPath = resolve(registryDirectory, "hardlink.json");
+  await link(recordPath, hardlinkPath);
+  assert.ok(
+    !(await probe("discover", "transport-e2e")).endpoints.some(
+      (entry: Endpoint) => entry.id === endpoint.id,
+    ),
+  );
+  await unlink(hardlinkPath);
+  const originalRecord = await readFile(recordPath, "utf8");
+  await writeFile(
+    recordPath,
+    JSON.stringify({
+      ...JSON.parse(originalRecord),
+      id: "reused-pid-instance",
+    }),
+  );
+  assert.ok(
+    !(await probe("discover", "transport-e2e")).endpoints.some(
+      (entry: Endpoint) => entry.pid === endpoint.pid,
+    ),
+    "a live PID and valid credential do not replace instance identity proof",
+  );
+  await writeFile(recordPath, originalRecord);
+  await chmod(registryDirectory, 0o755);
+  assert.deepEqual((await probe("discover", "transport-e2e")).endpoints, []);
+  await chmod(registryDirectory, 0o700);
+  const fifoPath = resolve(registryDirectory, `${process.pid}.json`);
+  const fifo = spawn("/usr/bin/mkfifo", ["-m", "600", fifoPath]);
+  assert.equal((await once(fifo, "exit"))[0], 0);
+  try {
+    assert.ok(
+      (await probe("discover", "transport-e2e")).endpoints.some(
+        (entry: Endpoint) => entry.id === endpoint.id,
+      ),
+      "a FIFO record cannot block discovery of the healthy host",
+    );
+  } finally {
+    await unlink(fifoPath);
+  }
   const symlinkRegistry = resolve(privateDirectory, "symlink-registry");
   await symlink(registryDirectory, symlinkRegistry);
   const denied = new NativePeer({
@@ -398,7 +469,7 @@ try {
   });
   assert.equal((await denied.exited)[0], 1);
   records.push({
-    name: "private-registry-and-symlink-refusal",
+    name: "private-registry-file-types-links-and-identity",
     outcome: "passed",
   });
 
@@ -450,9 +521,16 @@ try {
   });
   const restarted = new NativePeer();
   hosts.push(restarted);
-  const fresh = await restarted.hello("restarted-fixture");
+  const fresh = await restarted.hello(endpoint.id);
   assert.notEqual(fresh.token, endpoint.token);
   assert.equal(await status(fresh, endpoint.token), 403);
+  assert.deepEqual(
+    (await probe("discover", "transport-e2e")).endpoints.filter(
+      (entry: Endpoint) => entry.id === endpoint.id,
+    ),
+    [{ pid: fresh.pid, id: fresh.id }],
+    "the same extension instance is rediscovered only with the fresh host credential",
+  );
   await restarted.stop();
   await assert.rejects(
     stat(resolve(registryDirectory, `${restarted.child.pid}.json`)),
@@ -504,7 +582,9 @@ try {
   records.push({ name: "telemetry-content-privacy", outcome: "passed" });
   outcome = "passed";
 } finally {
-  for (const host of hosts) await host.stop();
+  const cleanup = await Promise.allSettled(hosts.map((host) => host.stop()));
+  const cleanupFailed = cleanup.some((result) => result.status === "rejected");
+  if (cleanupFailed) outcome = "failed";
   await writeFile(
     resolve(artifact, "result.json"),
     JSON.stringify(
@@ -514,10 +594,12 @@ try {
         contract: "BrowserTransport-v1",
         fixture: "framed-extension-peer",
         vmOnly: true,
+        cleanup: cleanupFailed ? "failed" : "passed",
       },
       null,
       2,
     ),
   );
   console.log(JSON.stringify({ outcome, scenarios: records.length, artifact }));
+  if (cleanupFailed) process.exitCode = 1;
 }

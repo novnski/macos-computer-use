@@ -176,9 +176,18 @@ async fn contract(endpoint_id: &str) -> Result<Value, Box<dyn Error>> {
     ));
     held_call(endpoint, "cancel").await?;
     held_call(endpoint, "drop").await?;
+    for _ in 0..80 {
+        client
+            .call(request("lag-event"), BrowserControl::default())
+            .await?;
+    }
+    assert!(matches!(
+        events.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_))
+    ));
     client.close();
     other.close();
-    Ok(json!({"outcome":"passed","scenarios":12,"contract":"BrowserTransport-v1"}))
+    Ok(json!({"outcome":"passed","scenarios":13,"contract":"BrowserTransport-v1"}))
 }
 
 #[tokio::main]
