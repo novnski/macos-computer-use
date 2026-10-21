@@ -3,10 +3,17 @@
         Keys(PreparedKeyTypeText),
     }
 
+    pub(super) struct SendPreparedTypeText(PreparedTypeText);
+
+    // SAFETY: preparation only creates retained AX/CG references and immutable request plans.
+    // The prepared value is moved exactly once through a channel; the worker never activates,
+    // consumes, posts an event or writes AX text, and the caller alone executes it in time.
+    unsafe impl Send for SendPreparedTypeText {}
+
     pub(super) fn prepare_type_text(
         state: &StoredObservation,
         options: &TypeTextOptions,
-    ) -> Result<PreparedTypeText, EngineError> {
+    ) -> Result<SendPreparedTypeText, EngineError> {
         let text_units = options.text.encode_utf16().count();
         if !(1..=100_000).contains(&text_units) {
             return Err(EngineError::InvalidInput(
@@ -31,22 +38,23 @@
             ));
         }
         let focused = type_observed_focus(state, options)?;
-        if let Some(route) = type_key_route(state, options, focused)? {
+        let prepared = if let Some(route) = type_key_route(options, focused)? {
             prepare_type_text_keys(state, options, focused, route).map(PreparedTypeText::Keys)
         } else {
             prepare_type_text_ax(state, options).map(PreparedTypeText::Ax)
-        }
+        }?;
+        Ok(SendPreparedTypeText(prepared))
     }
 
     pub(super) fn execute_type_text(
         state: &StoredObservation,
         options: &TypeTextOptions,
-        prepared: PreparedTypeText,
+        prepared: SendPreparedTypeText,
         before_dispatch: impl FnMut() -> Result<(), EngineError>,
         consume: impl FnOnce() -> Result<(), EngineError>,
         checkpoint: impl FnMut() -> Result<(), EngineError>,
     ) -> Result<ActionResult, EngineError> {
-        match prepared {
+        match prepared.0 {
             PreparedTypeText::Ax(prepared) => execute_type_text_ax(state, options, prepared, before_dispatch, consume, checkpoint),
             PreparedTypeText::Keys(prepared) => execute_type_text_keys(state, options, prepared, before_dispatch, consume, checkpoint),
         }
@@ -56,13 +64,18 @@
         state: &'a StoredObservation,
         options: &TypeTextOptions,
     ) -> Result<&'a ObservedElement, EngineError> {
-        let focused = state
+        let mut focused_rows = state
             .elements
             .iter()
-            .find(|element| {
+            .filter(|element| {
                 element.focused == Some(true)
                     && !matches!(element.role.as_deref(), Some("AXApplication" | "AXWindow"))
-            })
+            });
+        let first = focused_rows.next();
+        let focused = first
+            .filter(|row| row.role.as_deref() != Some("AXWebArea"))
+            .or_else(|| focused_rows.find(|row| row.role.as_deref() != Some("AXWebArea")))
+            .or(first)
             .ok_or(EngineError::NoFocusedElement)?;
         if options
             .expected_element_id
@@ -75,14 +88,13 @@
     }
 
     fn type_key_route(
-        state: &StoredObservation,
         options: &TypeTextOptions,
         focused: &ObservedElement,
     ) -> Result<Option<TextDeliveryRoute>, EngineError> {
         let role = focused.role.as_deref();
         let has_line = options.text.contains(['\n', '\r']);
         let has_field_delimiter = has_line || options.text.contains('\t');
-        let one_line = matches!(role, Some("AXTextField" | "AXComboBox" | "AXSearchField"));
+        let one_line = matches!(role, Some("AXTextField" | "AXComboBox" | "AXSearchField" | "AXCell"));
         let text_area = role == Some("AXTextArea");
         let keys_requested = matches!(options.text_route, TextRoute::Keys)
             || (matches!(options.text_route, TextRoute::Auto)
@@ -102,23 +114,15 @@
                 Ok(Some(TextDeliveryRoute::KeysLines))
             } else if text_area && options.text.contains('\t') {
                 Ok(Some(TextDeliveryRoute::Keys))
+            } else if matches!(role, Some("AXComboBox" | "AXSearchField" | "AXCell")) {
+                // D1 AX/value explicitly excludes these text-like roles; choose the key
+                // route while still unconsumed, never after an attempted AX write.
+                Ok(Some(TextDeliveryRoute::Keys))
             } else if role == Some("AXLayoutArea") {
-                // A focused canvas may need trusted keys, but only when both AX routes are
-                // proven unavailable while authority is still unconsumed.
-                let target = validated_target(state, &focused.id)?;
-                if target.observed.secure {
-                    return Err(EngineError::SecureField);
-                }
-                let selected = AXAttribute::new(&CFString::from_static_string(kAXSelectedTextAttribute));
-                let ax_settable = target.element.is_settable(&selected)
-                    .map_err(|_| EngineError::AccessibilityRead("canvas route preflight failed".to_string()))?;
-                let value_settable = target.element.is_settable(&AXAttribute::value())
-                    .map_err(|_| EngineError::AccessibilityRead("canvas route preflight failed".to_string()))?;
-                if !ax_settable && !value_settable {
-                    Ok(Some(TextDeliveryRoute::Keys))
-                } else {
-                    Err(EngineError::ValueTargetUnsupported)
-                }
+                // D1 AX/value excludes this role even if it advertises a settable no-op AX
+                // attribute. Choose keys before consumption; the key preflight still refuses
+                // secure, stale, disabled or unobserved targets.
+                Ok(Some(TextDeliveryRoute::Keys))
             } else {
                 Ok(None)
             }

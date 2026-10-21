@@ -8,7 +8,7 @@
     ) -> Result<ActionResult, EngineError> {
         let PreparedKeyTypeText {
             started, focused_id, target, window, plan, before, old_range, selection,
-            previous_units, focus_policy, grid_cell, route,
+            previous_units, focus_policy, grid_cell, grid_table, route,
         } = prepared;
         let pid = state.app.pid;
         // The optional lease is active. Only an in-deadline passive revalidation of the
@@ -74,10 +74,26 @@
             value: before,
             range: selection,
             grid_cell,
+            grid_table,
         };
+        let origin_grid_table = current.grid_table.clone();
+        let mut needs_focus_recheck = false;
         let step_count = plan.steps.len();
         for (index, step) in plan.steps.into_iter().enumerate() {
             let last = index + 1 == step_count;
+            if needs_focus_recheck {
+                match type_focus_settle(pid, &window, None, None, focus_policy,
+                    Duration::from_millis(300), &mut checkpoint)? {
+                    TypeFocusRead::Settled(next) if (unsafe {
+                        CFEqual(next.element.as_CFTypeRef(), current.element.as_CFTypeRef())
+                    }) != 0 => {
+                        current = next;
+                        needs_focus_recheck = false;
+                    }
+                    TypeFocusRead::Secure => return Ok(finish(&progress, false, Some("secure_field"))),
+                    _ => return Ok(finish(&progress, false, Some("focus_unconfirmed"))),
+                }
+            }
             match step {
                 PreparedTypeKeyStep::Run(run) => {
                     let expected = type_key_expected(current.value.as_deref(), current.range, &run.text);
@@ -99,6 +115,7 @@
                             TypeFocusRead::Settled(next) => {
                                 progress.confirmed_utf16_units += run.source_units;
                                 current = next;
+                                needs_focus_recheck = true;
                             }
                             TypeFocusRead::Secure => return Ok(finish(&progress, false, Some("secure_field"))),
                             _ => return Ok(finish(&progress, false, Some("focus_unconfirmed"))),
@@ -116,6 +133,20 @@
                     }
                 }
                 PreparedTypeKeyStep::Control { key, event } => {
+                    // The initial grid proof does not authorize Return after a prior Tab.
+                    // Recheck the actual settled destination before each interior Return.
+                    if matches!(key, TypeControlKey::Return) && !last {
+                        let same_grid = match (origin_grid_table.as_ref(), current.grid_table.as_ref()) {
+                            (Some(origin), Some(now)) => (unsafe {
+                                CFEqual(origin.as_CFTypeRef(), now.as_CFTypeRef())
+                            }) != 0,
+                            (None, None) => true,
+                            _ => false,
+                        };
+                        if !current.grid_cell || !same_grid {
+                            return Ok(finish(&progress, false, Some("focus_unconfirmed")));
+                        }
+                    }
                     let source_units = event.source_units;
                     type_key_post_event(event, pid, options.delivery, &mut checkpoint)?;
                     progress.posted_utf16_units += source_units;
@@ -145,6 +176,7 @@
                                         progress.confirmed_utf16_units += source_units;
                                     }
                                     current = next;
+                                    needs_focus_recheck = true;
                                 }
                                 TypeFocusRead::NotMoved => return Ok(finish(&progress, false, Some("focus_not_moved"))),
                                 TypeFocusRead::Secure => return Ok(finish(&progress, false, Some("secure_field"))),

@@ -34,6 +34,11 @@
             if refreshed.observed.secure {
                 return Err(EngineError::SecureField);
             }
+            match type_key_secure(&refreshed.element) {
+                TypeSecureStatus::Secure => return Err(EngineError::SecureField),
+                TypeSecureStatus::Unreadable => return Err(type_key_preflight_unavailable()),
+                TypeSecureStatus::NonSecure => {}
+            }
             let same_target = (unsafe {
                 CFEqual(refreshed.element.as_CFTypeRef(), self.prior.0.as_CFTypeRef())
             }) != 0;
@@ -223,6 +228,11 @@
     fn type_post_consume_target_passive(input: &TypePostconsumeInput) -> Result<ValidatedTarget, EngineError> {
         let target = validated_target(&input.state, &input.element_id)
             .map_err(|_| EngineError::TypeTextOutcomeUnknown)?;
+        if input.window.is_some()
+            && !matches!(type_key_secure(&target.element), TypeSecureStatus::NonSecure)
+        {
+            return Err(EngineError::TypeTextOutcomeUnknown);
+        }
         if Instant::now() >= input.deadline {
             return Err(EngineError::TypeTextOutcomeUnknown);
         }
@@ -252,7 +262,7 @@
         });
         let foreground_matches = !input.foreground || input.window.as_ref().is_some_and(|window| {
             type_foreground_window_matches(pid, &window.0)
-                && type_focus_matches(&target.element, pid).is_ok()
+                && type_focus_for_policy(&target.element, pid, input.focus_policy).is_ok()
         });
         let unchanged = value_matches && range_matches && window_matches && foreground_matches;
         if !unchanged || Instant::now() >= input.deadline {

@@ -11,6 +11,9 @@ pub struct TypeTextOptions {
     #[serde(default)]
     pub text_route: TextRoute,
     #[serde(default)]
+    /// Foreground lease activation/restoration are synchronous macOS calls. The 20-second
+    /// action ceiling governs cooperative checkpoints and passive reads, not an AX call that
+    /// macOS ignores after it starts; uncertain dispatched input is never replayed.
     pub delivery: KeyDelivery,
     #[serde(default)]
     pub expected_element_id: Option<String>,

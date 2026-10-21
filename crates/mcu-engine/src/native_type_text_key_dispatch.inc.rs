@@ -7,7 +7,8 @@
         type_dispatched_checkpoint(pid, checkpoint)?;
         let mut release = KeyRelease::new(pid, delivery, vec![event.up]);
         post_key_event(&event.down, pid, delivery);
-        type_dispatched_checkpoint(pid, checkpoint)?;
+        // Keep the normal down/up pair adjacent: a blocking checkpoint here could make
+        // Return, Tab or text repeat before key-up. Drop still releases on an abnormal exit.
         release.release();
         type_dispatched_checkpoint(pid, checkpoint)
     }

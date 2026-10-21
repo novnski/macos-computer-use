@@ -30,6 +30,7 @@
         previous_units: Option<usize>,
         focus_policy: TypeFocusPolicy,
         grid_cell: bool,
+        grid_table: Option<AXUIElement>,
         route: TextDeliveryRoute,
     }
 
@@ -69,11 +70,18 @@
         if target.observed.secure {
             return Err(EngineError::SecureField);
         }
+        match type_key_secure(&target.element) {
+            TypeSecureStatus::Secure => return Err(EngineError::SecureField),
+            TypeSecureStatus::Unreadable => return Err(EngineError::AccessibilityRead(
+                "focused text security status unavailable".to_string(),
+            )),
+            TypeSecureStatus::NonSecure => {}
+        }
         if !type_key_editable(&target.element) {
             return Err(EngineError::ValueTargetUnsupported);
         }
-        let focus_policy = if matches!(options.delivery, KeyDelivery::Background)
-            && matches!(pointer_app_kind(&target.app), PointerAppKind::Chromium)
+        let focus_policy = if matches!(pointer_app_kind(&target.app), PointerAppKind::Chromium)
+            || target.observed.role.as_deref() == Some("AXLayoutArea")
         {
             TypeFocusPolicy::ObservedDescendant
         } else {
@@ -109,6 +117,9 @@
         } else {
             None
         };
+        if let (Some(value), Some(range)) = (before.as_deref(), old_range) {
+            type_range_bytes(value, range)?;
+        }
         let previous_units = before.as_deref().map(|value| value.encode_utf16().count());
         let selection = if options.mode == TypeTextMode::Replace {
             let value = before.as_deref().ok_or(EngineError::ReplaceUnsupported)?;
@@ -124,7 +135,8 @@
         } else {
             old_range
         };
-        let grid_cell = type_key_grid_cell(&target.element);
+        let grid = type_key_grid_provenance(&target.element);
+        let grid_cell = grid.is_cell;
         // Construct every down/up pair before authority consumption, so an allocation failure
         // cannot split a dispatched multi-segment plan.
         let plan = type_prepare_key_plan(type_key_plan(&options.text, route, grid_cell)?)?;
@@ -140,6 +152,7 @@
             previous_units,
             focus_policy,
             grid_cell,
+            grid_table: grid.table,
             route,
         })
     }

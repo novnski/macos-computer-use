@@ -3,6 +3,7 @@
         value: Option<String>,
         range: Option<TextRange>,
         grid_cell: bool,
+        grid_table: Option<AXUIElement>,
     }
 
     // SAFETY: the retained AXUIElementRef is produced by a passive worker and transferred once
@@ -34,7 +35,7 @@
             .and_then(|value| value.downcast::<AXUIElement>());
         if let Some(focus) = app_focus {
             let role = focus.role().ok().map(|role| role.to_string());
-            if !matches!(role.as_deref(), Some("AXApplication" | "AXWindow")) {
+            if !matches!(role.as_deref(), Some("AXApplication" | "AXWindow" | "AXWebArea")) {
                 // SAFETY: both AX references are retained for the comparison.
                 return (unsafe { CFEqual(focus.as_CFTypeRef(), element.as_CFTypeRef()) } != 0)
                     .then_some(())
@@ -100,20 +101,49 @@
         false
     }
 
-    fn type_key_grid_cell(element: &AXUIElement) -> bool {
-        let mut current = element.clone();
-        for _ in 0..16 {
+    struct TypeGridProvenance {
+        is_cell: bool,
+        table: Option<AXUIElement>,
+    }
+
+    fn type_key_grid_provenance(element: &AXUIElement) -> TypeGridProvenance {
+        let none = || TypeGridProvenance { is_cell: false, table: None };
+        let table_parent = |element: &AXUIElement| {
+            let mut current = element.parent().ok()?;
+            for _ in 0..4 {
+                let role = current.role().ok().map(|role| role.to_string());
+                if matches!(role.as_deref(), Some("AXTable" | "AXGrid")) {
+                    return Some(current);
+                }
+                if matches!(role.as_deref(), Some("AXWindow" | "AXApplication")) {
+                    return None;
+                }
+                current = current.parent().ok()?;
+            }
+            None
+        };
+        let role = element.role().ok().map(|role| role.to_string());
+        if role.as_deref() == Some("AXCell") {
+            return TypeGridProvenance { is_cell: true, table: table_parent(element) };
+        }
+        let Ok(parent) = element.parent() else { return none() };
+        let parent_role = parent.role().ok().map(|role| role.to_string());
+        if matches!(parent_role.as_deref(), Some("AXTable" | "AXGrid")) {
+            return TypeGridProvenance { is_cell: true, table: Some(parent) };
+        }
+        let mut current = parent;
+        for _ in 0..8 {
             let role = current.role().ok().map(|role| role.to_string());
-            if matches!(role.as_deref(), Some("AXCell" | "AXTable" | "AXGrid")) {
-                return true;
+            if role.as_deref() == Some("AXCell") {
+                return TypeGridProvenance { is_cell: true, table: table_parent(&current) };
             }
-            if matches!(role.as_deref(), Some("AXWindow" | "AXApplication")) {
-                return false;
+            if matches!(role.as_deref(), Some("AXTable" | "AXGrid" | "AXWindow" | "AXApplication")) {
+                return none();
             }
-            let Ok(parent) = current.parent() else { return false };
+            let Ok(parent) = current.parent() else { return none() };
             current = parent;
         }
-        false
+        none()
     }
 
     fn type_key_editable(element: &AXUIElement) -> bool {
@@ -130,9 +160,23 @@
                 .ok() == Some(true)
     }
 
-    fn type_key_secure(element: &AXUIElement) -> bool {
-        element.subrole().ok().map(|value| value.to_string()).as_deref()
-            == Some(kAXSecureTextFieldSubrole)
+    enum TypeSecureStatus {
+        Secure,
+        NonSecure,
+        Unreadable,
+    }
+
+    fn type_key_secure(element: &AXUIElement) -> TypeSecureStatus {
+        match element.subrole() {
+            Ok(value) if value == kAXSecureTextFieldSubrole => TypeSecureStatus::Secure,
+            Ok(_) => TypeSecureStatus::NonSecure,
+            Err(accessibility::Error::Ax(code))
+                if code == kAXErrorNoValue || code == kAXErrorAttributeUnsupported =>
+            {
+                TypeSecureStatus::NonSecure
+            }
+            Err(_) => TypeSecureStatus::Unreadable,
+        }
     }
 
     fn type_app_focus(pid: i32, window: &AXUIElement, policy: TypeFocusPolicy, deadline: Instant) -> Option<AXUIElement> {
@@ -144,7 +188,7 @@
             .and_then(|value| value.downcast::<AXUIElement>());
         if let Some(element) = direct {
             let role = element.role().ok().map(|role| role.to_string());
-            if !matches!(role.as_deref(), Some("AXApplication" | "AXWindow")) {
+            if !matches!(role.as_deref(), Some("AXApplication" | "AXWindow" | "AXWebArea")) {
                 return Some(element);
             }
         }
@@ -259,6 +303,7 @@
     ) -> TypeFocusRead {
         let mut saw_change = false;
         let mut saw_baseline = false;
+        let mut quiet_candidate: Option<(AXUIElement, Instant)> = None;
         loop {
             if Instant::now() >= deadline {
                 return if baseline.is_some() && saw_baseline && !saw_change { TypeFocusRead::NotMoved }
@@ -274,7 +319,14 @@
                 }
                 if changed || run_proof.is_some() {
                     saw_change = true;
-                    if type_key_secure(&element) { return TypeFocusRead::Secure; }
+                    match type_key_secure(&element) {
+                        TypeSecureStatus::Secure => return TypeFocusRead::Secure,
+                        TypeSecureStatus::Unreadable => return TypeFocusRead::Unconfirmed,
+                        TypeSecureStatus::NonSecure => {}
+                    }
+                    if element.enabled().ok().map(bool::from) != Some(true) {
+                        return TypeFocusRead::Unconfirmed;
+                    }
                     let same_window = type_window_of(&element).is_some_and(|candidate| {
                         // SAFETY: both AX references are retained for the comparison.
                         (unsafe { CFEqual(candidate.as_CFTypeRef(), window.as_CFTypeRef()) }) != 0
@@ -300,13 +352,35 @@
                             }
                         });
                         if proved && Instant::now() < deadline {
-                            let grid_cell = type_key_grid_cell(&element);
-                            if Instant::now() < deadline {
-                                return TypeFocusRead::Settled(TypeFocusSnapshot { element, value, range, grid_cell });
+                            let confirmed_quiet = quiet_candidate.as_ref().is_some_and(|(prior, since)| {
+                                (unsafe { CFEqual(prior.as_CFTypeRef(), element.as_CFTypeRef()) }) != 0
+                                    && since.elapsed() >= Duration::from_millis(75)
+                            });
+                            if confirmed_quiet {
+                                let grid = type_key_grid_provenance(&element);
+                                if Instant::now() < deadline {
+                                    return TypeFocusRead::Settled(TypeFocusSnapshot {
+                                        element, value, range,
+                                        grid_cell: grid.is_cell,
+                                        grid_table: grid.table,
+                                    });
+                                }
+                            } else if !quiet_candidate.as_ref().is_some_and(|(prior, _)| {
+                                (unsafe { CFEqual(prior.as_CFTypeRef(), element.as_CFTypeRef()) }) != 0
+                            }) {
+                                quiet_candidate = Some((element.clone(), Instant::now()));
                             }
+                        } else {
+                            quiet_candidate = None;
                         }
+                    } else {
+                        quiet_candidate = None;
                     }
+                } else {
+                    quiet_candidate = None;
                 }
+            } else {
+                quiet_candidate = None;
             }
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() { continue; }

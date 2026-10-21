@@ -1,4 +1,57 @@
 impl LocalEngine {
+    fn bounded_type_text_prepare(
+        &self,
+        stored: &StoredObservation,
+        options: &TypeTextOptions,
+        control: &RequestControl,
+    ) -> Result<native::SendPreparedTypeText, EngineError> {
+        control.check_before_dispatch()?;
+        self.interventions.validate(&stored.intervention)?;
+        let Some(permit) = SuccessorReadPermit::acquire() else {
+            return Err(EngineError::ActionPreparation(
+                "typed-text preflight readers are busy".to_string(),
+            ));
+        };
+        let state = stored.clone();
+        let request = options.clone();
+        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+        let spawned = std::thread::Builder::new()
+            .name("mcu-type-prepare-ax".to_string())
+            .spawn(move || {
+                let _permit = permit;
+                let result = objc2::rc::autoreleasepool(|_| native::prepare_type_text(&state, &request));
+                let _ = sender.send(result);
+            });
+        if spawned.is_err() {
+            return Err(EngineError::ActionPreparation(
+                "typed-text preflight worker could not start".to_string(),
+            ));
+        }
+        loop {
+            control.check_before_dispatch()?;
+            self.require_operator(control, &stored.app)?;
+            self.interventions.validate(&stored.intervention)?;
+            let remaining = control.remaining().unwrap_or(Duration::ZERO);
+            if remaining.is_zero() {
+                return Err(EngineError::TimeoutBeforeDispatch);
+            }
+            match receiver.recv_timeout(remaining.min(Duration::from_millis(25))) {
+                Ok(result) => {
+                    control.check_before_dispatch()?;
+                    self.require_operator(control, &stored.app)?;
+                    self.interventions.validate(&stored.intervention)?;
+                    return result;
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(EngineError::ActionPreparation(
+                        "typed-text preflight worker ended without a result".to_string(),
+                    ));
+                }
+            }
+        }
+    }
+
     pub fn type_text(
         &self,
         options: TypeTextOptions,
@@ -15,8 +68,9 @@ impl LocalEngine {
         options: &TypeTextOptions,
         control: &RequestControl,
     ) -> Result<ActionResult, EngineError> {
-        // One whole-action ceiling covers preflight, dispatch, readback and successor.
-        // A shorter caller deadline still wins; cloned controls share cancellation state.
+        // A 20-second cooperative deadline limits checkpoints and passive AX worker waits;
+        // a shorter caller deadline wins. Foreground activation/restoration are inherited
+        // synchronous mutating calls and cannot be detached without risking late activation.
         let whole_deadline = Instant::now() + Duration::from_secs(20);
         let mut bounded = control.clone();
         bounded.deadline = Some(control.deadline.map_or(whole_deadline, |deadline| {
@@ -29,8 +83,9 @@ impl LocalEngine {
         }?;
         self.require_operator(&bounded, &stored.app)?;
         let _focus = self.focus_guard.begin(bounded.session_id(), &stored.app);
-        let prepared = native::prepare_type_text(&stored, options)?;
+        let prepared = self.bounded_type_text_prepare(&stored, options, &bounded)?;
         bounded.check_before_dispatch()?;
+        self.interventions.validate(&stored.intervention)?;
         let lease = match options.delivery {
             KeyDelivery::Background => None,
             KeyDelivery::ForegroundLease => Some(foreground::ForegroundLease::begin(
@@ -41,6 +96,7 @@ impl LocalEngine {
                 "foreground typed text",
             )?),
         };
+        bounded.check_before_dispatch()?;
         let result = native::execute_type_text(
             &stored,
             options,
@@ -57,15 +113,37 @@ impl LocalEngine {
             || self.consume_observation(&stored, &options.observation_id, &bounded),
             || self.successor_checkpoint(&bounded, &stored.app, &stored.intervention, lease.as_ref()),
         )?;
-        let mut result = if result.typing.as_ref().is_some_and(|typing| typing.verified) {
-            self.settled_action_successor(&stored, result, &bounded, lease.as_ref())?
-        } else {
-            self.successor_checkpoint(&bounded, &stored.app, &stored.intervention, lease.as_ref())?;
-            result
-        };
         if let Some(lease) = lease {
-            result.foreground_lease = Some(lease.finish());
+            // Restore before returning anything resembling observation authority. A successor
+            // captured while the target was frontmost would describe the wrong user state.
+            let report = lease.finish();
+            let mut result = result;
+            result.app.active = focus::frontmost_pid() == Some(stored.app.pid);
+            let restoration_ok = report.restored && report.key_window_restored != Some(false);
+            result.foreground_lease = Some(report);
+            result.requires_observation = true;
+            result.observation_id = None;
+            result.expires_in_ms = None;
+            result.elements = None;
+            result.truncated = None;
+            result.effect = None;
+            if !restoration_ok {
+                if let Some(typing) = result.typing.as_mut() {
+                    typing.verified = false;
+                    typing.verification = TypingVerification::Unconfirmed;
+                }
+                result.post_read_error = Some("foreground_restore_unconfirmed".to_string());
+                return Ok(result);
+            }
+            self.successor_checkpoint(&bounded, &stored.app, &stored.intervention, None)?;
+            // The exact edit may be verified, but callers must observe after focus restoration.
+            return Ok(result);
         }
-        Ok(result)
+        if result.typing.as_ref().is_some_and(|typing| typing.verified) {
+            self.settled_action_successor(&stored, result, &bounded, None)
+        } else {
+            self.successor_checkpoint(&bounded, &stored.app, &stored.intervention, None)?;
+            Ok(result)
+        }
     }
 }
