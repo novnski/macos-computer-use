@@ -12,6 +12,7 @@ import {
 import { resolve } from "node:path";
 import { frontmostApp } from "./focus-guard.js";
 import { verifyRm044Transport } from "./rust-rm044-transport.js";
+import { verifyRetainedCategoryPolicy } from "./rust-system-category-policy.js";
 import {
   actionWireProbe,
   data,
@@ -211,6 +212,7 @@ try {
   const wire = await authority(pid);
   await wireProbe.rejectWindowExtras(wire, main(wire));
   pass("already-running launch target never receives a reopen event");
+  await verifyRetainedCategoryPolicy(lab, pid);
 
   const independent = await authority(pid);
   const other = data<Snapshot>(
@@ -387,7 +389,7 @@ try {
     idle_seconds: 0,
   });
   await verifySystemPredispatchCancellation(lab, pid);
-  // The cancellation cases each perform fresh reads, so use fresh activation authority too.
+  // Cancellation reads require fresh activation authority.
   const activationAfterCancellation = await authority(pid);
   const activated = data<ActionResult>(
     await recordSystemIdentity(lab, () =>
