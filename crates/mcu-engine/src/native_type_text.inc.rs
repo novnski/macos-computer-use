@@ -111,7 +111,17 @@
         // Authority is spent. Re-resolve identity and read the live focused value/UTF-16
         // selection immediately before the first write. A failed read here cannot
         // establish that no write happened elsewhere, so never report a replayable refusal.
-        let target = type_post_consume_target(state, &focused.id, &before, old_range)?;
+        let target = type_post_consume_target(
+            state,
+            &focused.id,
+            &before,
+            old_range,
+            &mut checkpoint,
+        )?;
+        // NativeAxReadBudget resets the returned element's messaging timeout on Drop.
+        // Set the bound again on this exact post-consume target before its first AX write.
+        target.element.set_messaging_timeout(3.0)
+            .map_err(|_| EngineError::TypeTextOutcomeUnknown)?;
         type_dispatched_checkpoint(target.app.pid, &mut checkpoint)?;
         let mut write_ok = true;
         match route {
@@ -120,12 +130,20 @@
                     write_ok = type_set_range(&target.element, &range_attribute, selection).is_ok();
                     if write_ok {
                         type_dispatched_checkpoint(target.app.pid, &mut checkpoint)?;
-                        write_ok = type_focus_matches(&target.element, target.app.pid).is_ok()
-                            && type_read_value(&target.element).as_deref() == Some(before.as_str())
-                            && type_read_range(&target.element) == Some(selection);
+                        // The selection write is already dispatched. Its verification must
+                        // also be passive and bounded before any subsequent text write.
+                        write_ok = type_verify_edit(
+                            &target.element,
+                            target.app.pid,
+                            &before,
+                            selection,
+                        )?;
                     }
                 }
                 if write_ok {
+                    target.element.set_messaging_timeout(3.0)
+                        .map_err(|_| EngineError::TypeTextOutcomeUnknown)?;
+                    type_dispatched_checkpoint(target.app.pid, &mut checkpoint)?;
                     write_ok = target.element
                         .set_attribute(&selected_attribute, CFString::new(&options.text).into_CFType())
                         .is_ok();
@@ -177,42 +195,6 @@
             return Err(EngineError::AppTerminatedDuringInput);
         }
         result
-    }
-
-    fn type_post_consume_target(
-        state: &StoredObservation,
-        element_id: &str,
-        before: &str,
-        old_range: TextRange,
-    ) -> Result<ValidatedTarget, EngineError> {
-        let pid = state.app.pid;
-        if process_terminated(pid) {
-            return Err(EngineError::AppTerminatedDuringInput);
-        }
-        let target = validated_target(state, element_id).map_err(|_| {
-            if process_terminated(pid) {
-                EngineError::AppTerminatedDuringInput
-            } else {
-                EngineError::TypeTextOutcomeUnknown
-            }
-        })?;
-        let identity_matches = target.observed.focused == Some(true)
-            && type_focus_matches(&target.element, pid).is_ok();
-        let current_value = identity_matches.then(|| type_read_value(&target.element)).flatten();
-        let unchanged = identity_matches
-            && current_value.as_deref() == Some(before)
-            && current_value
-                .as_deref()
-                .map(type_value_fingerprint)
-                == target.observed.value_fingerprint
-            && type_read_range(&target.element) == Some(old_range);
-        if process_terminated(pid) {
-            return Err(EngineError::AppTerminatedDuringInput);
-        }
-        if !unchanged {
-            return Err(EngineError::TypeTextOutcomeUnknown);
-        }
-        Ok(target)
     }
 
     fn type_focus_matches(element: &AXUIElement, pid: i32) -> Result<(), EngineError> {
@@ -280,102 +262,4 @@
         if reference.is_null() { return Err(()); }
         let value = unsafe { CFType::wrap_under_create_rule(reference.cast()) };
         element.set_attribute(attribute, value).map_err(|_| ())
-    }
-
-    struct PassiveTypeElement(AXUIElement);
-
-    // SAFETY: AXUIElementRef is an immutable retained Core Foundation reference, and macOS AX
-    // reads are thread-safe. This wrapper is moved to a worker that performs only reads; it has
-    // no reference to the observation store, lease, or any AX write path.
-    unsafe impl Send for PassiveTypeElement {}
-
-    impl PassiveTypeElement {
-        fn verify(self, pid: i32, expected: &str, selection: TextRange, deadline: Instant) -> bool {
-            loop {
-                if Instant::now() >= deadline {
-                    return false;
-                }
-                if type_focus_matches(&self.0, pid).is_ok() {
-                    if Instant::now() >= deadline {
-                        return false;
-                    }
-                    if type_read_value(&self.0).as_deref() == Some(expected) {
-                        if Instant::now() >= deadline {
-                            return false;
-                        }
-                        if type_read_range(&self.0) == Some(selection) {
-                            return Instant::now() < deadline;
-                        }
-                    }
-                }
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                if remaining.is_zero() {
-                    return false;
-                }
-                std::thread::sleep(Duration::from_millis(25).min(remaining));
-            }
-        }
-    }
-
-    fn type_verify_edit(
-        element: &AXUIElement,
-        pid: i32,
-        expected: &str,
-        selection: TextRange,
-    ) -> Result<bool, EngineError> {
-        if process_terminated(pid) {
-            return Err(EngineError::AppTerminatedDuringInput);
-        }
-        let deadline = Instant::now() + Duration::from_millis(900);
-        let Some(permit) = super::SuccessorReadPermit::acquire() else {
-            return if process_terminated(pid) {
-                Err(EngineError::AppTerminatedDuringInput)
-            } else {
-                Ok(false)
-            };
-        };
-        // This changes only the caller's AX messaging timeout, not the target app's text.
-        let _ = element.set_messaging_timeout(0.25);
-        let target = PassiveTypeElement(element.clone());
-        let expected = expected.to_string();
-        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-        let spawned = std::thread::Builder::new()
-            .name("mcu-type-readback-ax".to_string())
-            .spawn(move || {
-                let _permit = permit;
-                let verified = target.verify(pid, &expected, selection, deadline);
-                let _ = sender.send(verified);
-            });
-        if spawned.is_err() {
-            return if process_terminated(pid) {
-                Err(EngineError::AppTerminatedDuringInput)
-            } else {
-                Ok(false)
-            };
-        }
-        loop {
-            if process_terminated(pid) {
-                return Err(EngineError::AppTerminatedDuringInput);
-            }
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Ok(false);
-            }
-            match receiver.recv_timeout(remaining.min(Duration::from_millis(25))) {
-                Ok(verified) => {
-                    if process_terminated(pid) {
-                        return Err(EngineError::AppTerminatedDuringInput);
-                    }
-                    return Ok(verified && Instant::now() < deadline);
-                }
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                    return if process_terminated(pid) {
-                        Err(EngineError::AppTerminatedDuringInput)
-                    } else {
-                        Ok(false)
-                    };
-                }
-            }
-        }
     }

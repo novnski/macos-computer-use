@@ -635,6 +635,7 @@ mod native {
     include!("native_drag_effect.inc.rs");
     include!("native_actions.inc.rs");
     include!("native_type_text.inc.rs");
+    include!("native_type_text_reads.inc.rs");
     include!("native_capture.inc.rs");
     include!("native_policy.inc.rs");
     include!("native_blockers.inc.rs");
