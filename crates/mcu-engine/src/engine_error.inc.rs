@@ -150,6 +150,14 @@ pub enum EngineError {
         "type_text_outcome_unknown: the focused text target changed or became unreadable after observation consumption; observe again before deciding what happened and do not replay"
     )]
     TypeTextOutcomeUnknown,
+    #[error("substitution_guard_failed: the independent substitution owner failed before typing; nothing was sent")]
+    SubstitutionGuardFailed,
+    #[error("substitution_guard_timeout: the independent substitution owner did not become ready; nothing was sent")]
+    SubstitutionGuardTimeout,
+    #[error("substitution_journal_failed: app-domain preferences could not be journaled or recovered; nothing was sent")]
+    SubstitutionJournalFailed,
+    #[error("substitution_restore_unconfirmed: app-domain preference restoration was not confirmed; observe before deciding what happened and do not replay")]
+    SubstitutionRestoreUnconfirmed,
     #[error(
         "successor_interrupted: follow-up observation after dispatch was interrupted ({0}); observe again before deciding what to do and do not replay"
     )]
@@ -263,6 +271,10 @@ impl EngineError {
             Self::PhysicalInputInterrupted(_) => "physical_input_interrupted",
             Self::AccessibilityActionOutcomeUnknown(_) => "accessibility_action_outcome_unknown",
             Self::TypeTextOutcomeUnknown => "type_text_outcome_unknown",
+            Self::SubstitutionGuardFailed => "substitution_guard_failed",
+            Self::SubstitutionGuardTimeout => "substitution_guard_timeout",
+            Self::SubstitutionJournalFailed => "substitution_journal_failed",
+            Self::SubstitutionRestoreUnconfirmed => "substitution_restore_unconfirmed",
             Self::SuccessorInterrupted(_) => "successor_interrupted",
             Self::InterventionMonitorUnavailable => "intervention_monitor_unavailable",
             Self::UserInteractionActive(_) => "user_interaction_active",
@@ -324,6 +336,9 @@ impl EngineError {
             | Self::SkyLightUnavailable
             | Self::PointerPositionUnavailable
             | Self::InterventionMonitorUnavailable
+            | Self::SubstitutionGuardFailed
+            | Self::SubstitutionGuardTimeout
+            | Self::SubstitutionJournalFailed
             | Self::UserInteractionActive(_)
             | Self::UserInterventionRequiresObservation => Outcome::Refused,
             Self::OperatorPaused | Self::AppStoppedByUser => Outcome::Refused,
@@ -333,6 +348,7 @@ impl EngineError {
             Self::ForegroundLeaseInterrupted(_) => Outcome::Unknown,
             Self::AccessibilityActionOutcomeUnknown(_)
             | Self::TypeTextOutcomeUnknown
+            | Self::SubstitutionRestoreUnconfirmed
             | Self::SuccessorInterrupted(_)
             | Self::InputInterrupted
             | Self::AppTerminatedDuringInput

@@ -15,6 +15,9 @@ impl LocalEngine {
     }
 
     pub fn with_observation_ttl(telemetry: Telemetry, ttl: Duration) -> Self {
+        // Both the stdio server and connected native app construct this engine. Recover here
+        // before either can accept input; each new owner also recovers its locked domain.
+        let _ = substitutions::recover_abandoned();
         Self {
             telemetry,
             observations: Arc::new(Mutex::new(ObservationStore::new(ttl))),

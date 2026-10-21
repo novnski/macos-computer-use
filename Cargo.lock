@@ -2863,6 +2863,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "mcu-substitution-guard"
+version = "0.1.0"
+dependencies = [
+ "mcu-engine",
+]
+
+[[package]]
 name = "mcu-telemetry"
 version = "0.1.0"
 dependencies = [

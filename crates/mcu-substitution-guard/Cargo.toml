@@ -1,0 +1,9 @@
+[package]
+name = "mcu-substitution-guard"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+mcu-engine = { path = "../mcu-engine" }

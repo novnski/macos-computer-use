@@ -5,6 +5,7 @@ members = [
   "crates/mcu-gateway",
   "crates/mcu-protocol",
   "crates/mcu-server",
+  "crates/mcu-substitution-guard",
   "crates/mcu-telemetry",
 ]
 resolver = "3"

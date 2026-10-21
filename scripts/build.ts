@@ -302,8 +302,15 @@ await run([
   "mcu-gateway",
   "-p",
   "mcu-app",
+  "-p",
+  "mcu-substitution-guard",
 ]);
-for (const binary of ["mcu-server", "mcu-gateway", "mcu-app"]) {
+for (const binary of [
+  "mcu-server",
+  "mcu-gateway",
+  "mcu-app",
+  "mcu-substitution-guard",
+]) {
   await copyFile(
     resolve(root, "target/release", binary),
     resolve(root, "dist", binary),
@@ -331,7 +338,7 @@ if (
 )
   throw new Error("Failed to record Rust build source provenance.");
 const rustProducts: Record<string, { sha256: string; bytes: number }> = {};
-for (const binary of ["mcu-server", "mcu-app"]) {
+for (const binary of ["mcu-server", "mcu-app", "mcu-substitution-guard"]) {
   const bytes = await readFile(resolve(root, "dist", binary));
   rustProducts[binary] = {
     sha256: createHash("sha256").update(bytes).digest("hex"),

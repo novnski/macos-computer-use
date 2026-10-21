@@ -35,6 +35,7 @@ mod observation;
 pub use observation::{AppUnresponsiveStatus, Observation, ObserveOptions, WebAccessibilityStatus};
 mod distractions;
 pub use distractions::Distraction;
+pub mod substitutions;
 
 const DEFAULT_OBSERVATION_TTL: Duration = Duration::from_secs(60);
 const MAX_ACTIVE_OBSERVATIONS: usize = 64;
@@ -558,6 +559,8 @@ pub struct ActionResult {
     pub drag: Option<DragResult>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub typing: Option<TypingResult>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub substitutions: Option<substitutions::SubstitutionReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effect: Option<ActionEffect>,
     #[serde(skip_serializing_if = "Option::is_none")]
