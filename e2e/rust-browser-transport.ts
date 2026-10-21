@@ -183,6 +183,7 @@ try {
   });
 
   // Repeat the real native-output backpressure boundary: later commands must remain discardable.
+  const queueDrops: number[] = [];
   for (const tabId of [51, 52, 53]) {
     const stalled = new WebSocket(
       `ws://127.0.0.1:${endpoint.port}/cdp?tabId=${tabId}`,
@@ -200,17 +201,26 @@ try {
     );
     host.pauseOutput();
     try {
-      for (let id = 1; id <= 16; id++)
-        stalled.send(
-          JSON.stringify({
-            id,
-            method: "Browser.getVersion",
-            params: {
-              probe: `queued-close-${tabId}-${id}`,
-              padding: "x".repeat(60_000),
-            },
-          }),
-        );
+      await Promise.all(
+        Array.from(
+          { length: 32 },
+          (_, index) =>
+            new Promise<void>((accept, reject) => {
+              const id = index + 1;
+              stalled.send(
+                JSON.stringify({
+                  id,
+                  method: "Browser.getVersion",
+                  params: {
+                    probe: `queued-close-${tabId}-${id}`,
+                    padding: "x".repeat(60_000),
+                  },
+                }),
+                (error) => (error ? reject(error) : accept()),
+              );
+            }),
+        ),
+      );
       const closed = once(stalled, "close", {
         signal: AbortSignal.timeout(5000),
       });
@@ -221,22 +231,34 @@ try {
       stalled.terminate();
     }
     // FIFO disconnect proves the writer considered all earlier packets for this client.
-    await host.packet(
+    const disconnect = await host.packet(
       (packet) =>
         packet.type === "disconnect" &&
         packet.clientId === stalledScope.clientId,
       `queued-client-${tabId} disconnect`,
     );
+    const disconnectIndex = host.packets.indexOf(disconnect);
+    const delivered = host.packets.filter(
+      (packet) =>
+        packet.type === "cdp" &&
+        packet.clientId === stalledScope.clientId &&
+        packet.message.params.probe?.startsWith(`queued-close-${tabId}-`),
+    );
+    queueDrops.push(32 - delivered.length);
     assert.ok(
-      !host.packets.some(
-        (packet) =>
-          packet.type === "cdp" &&
-          packet.clientId === stalledScope.clientId &&
-          packet.message.params.probe === `queued-close-${tabId}-16`,
-      ),
-      "a closed client's queued commands are discarded before the native write",
+      !host.packets
+        .slice(disconnectIndex + 1)
+        .some(
+          (packet) =>
+            packet.type === "cdp" && packet.clientId === stalledScope.clientId,
+        ),
+      "no closed-client command is written after its FIFO disconnect",
     );
   }
+  assert.ok(
+    queueDrops.some((count) => count > 0),
+    `native-output backpressure must retain discardable work: ${queueDrops}`,
+  );
   records.push({ name: "closed-client-native-queue", outcome: "passed" });
 
   const isolated = new NativePeer(peerConfig, {
