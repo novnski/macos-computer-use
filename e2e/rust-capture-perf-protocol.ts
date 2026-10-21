@@ -13,6 +13,7 @@ export const sources = [
   "e2e/rust-capture-perf.ts",
   "e2e/rust-capture-perf-protocol.ts",
   "e2e/rust-capture-perf-report.ts",
+  "e2e/rust-capture-perf-contract.ts",
   "e2e/CapturePerfProbe.swift",
   "e2e/CapturePrivacyFixture.swift",
   "e2e/PixelProbe.swift",
@@ -21,9 +22,10 @@ export const sources = [
   "e2e/focus-guard.ts",
   "e2e/sign.ts",
   "scripts/stage-rust-capture-perf.ts",
+  "scripts/build.ts",
 ];
 export const protocol = {
-  version: 1,
+  version: 2,
   rounds: 2,
   warmupPairsPerRound: 3,
   measuredPairsPerRound: 20,
@@ -32,14 +34,23 @@ export const protocol = {
   maxRunMs: 15 * 60_000,
 } as const;
 export type Digest = { sha256: string; bytes: number };
+export type SourceSnapshot = {
+  commit: string;
+  tree: string;
+  branch: string;
+  dirty: boolean;
+};
 export type Build = {
   source: { commit: string; tree: string; branch: string };
   checkout: string;
   manifest: {
     version: number;
     sourceCommit: string;
+    sourceTree: string;
     sourceBranch: string;
     sourceDirty: boolean;
+    sourceProvenance: { before: SourceSnapshot; after: SourceSnapshot };
+    producer: Digest;
     wallMs: number;
     products: Record<string, Digest>;
   };
@@ -50,6 +61,7 @@ export type Plan = {
   suite: "rust-capture-perf";
   runId: string;
   createdAt: string;
+  target: { name: string; bootSessionUuid: string };
   protocol: typeof protocol;
   harness: { commit: string; tree: string; sources: Record<string, Digest> };
   builds: Record<Role, Build>;
@@ -78,6 +90,7 @@ export type Sample = {
   textBytes?: number;
   nonImageReplyBytes?: number;
   pngBytes?: number;
+  pixelEvidence?: string;
   metadata?: unknown;
   load: number[];
   before?: Usage;
@@ -118,7 +131,7 @@ export async function sourceDigests(root: string) {
 }
 export async function verifyBuild(
   directory: string,
-  build: Pick<Build, "manifest" | "manifestDigest" | "products">,
+  build: Pick<Build, "source" | "manifest" | "manifestDigest" | "products">,
   commit: string,
 ) {
   const manifestPath = resolve(directory, "dist/rust-build-manifest.json");
@@ -133,6 +146,38 @@ export async function verifyBuild(
   assert.deepEqual(manifest, build.manifest);
   assert.equal(manifest.version, 1);
   assert.match(commit, /^[0-9a-f]{40,64}$/);
+  assert.ok(
+    manifest.sourceProvenance,
+    "missing pre/post build source provenance",
+  );
+  const { before, after } = manifest.sourceProvenance;
+  assert.ok(before && after, "missing pre/post build source provenance");
+  assert.deepEqual(before, after, "source changed during build");
+  assert.equal(
+    before.dirty,
+    false,
+    "build source was dirty before compilation",
+  );
+  assert.equal(after.dirty, false, "build source was dirty after compilation");
+  assert.equal(before.commit, commit, "build source commit proof mismatch");
+  assert.match(before.tree, /^[0-9a-f]{40,64}$/);
+  assert.equal(
+    before.tree,
+    build.source.tree,
+    "build source tree proof mismatch",
+  );
+  assert.equal(
+    manifest.sourceTree,
+    before.tree,
+    "manifest source tree proof mismatch",
+  );
+  assert.equal(
+    manifest.sourceBranch,
+    before.branch,
+    "manifest source branch proof mismatch",
+  );
+  assert.ok(manifest.producer?.bytes > 0, "missing build producer digest");
+  assert.match(manifest.producer.sha256, /^[0-9a-f]{64}$/);
   assert.equal(
     manifest.sourceCommit,
     commit,
@@ -202,6 +247,7 @@ export function evaluate(samples: Sample[]) {
         sample.round === round &&
         sample.pair === pair &&
         sample.role === role &&
+        typeof sample.pixelEvidence === "string" &&
         sample.warmup === pair < protocol.warmupPairsPerRound,
       "invalid/interrupted alternation",
     );

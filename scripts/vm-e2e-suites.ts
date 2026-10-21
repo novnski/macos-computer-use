@@ -1,6 +1,7 @@
 // These lanes require staged paired builds or a capable native display topology.
 export const explicitSuites = new Set([
   "rust-capture-perf",
+  "rust-capture-perf-contract",
   "rust-capture-displays",
 ]);
 
@@ -43,6 +44,7 @@ export const allSuites: Record<string, string> = {
   "rust-capture-confirmation": "bun e2e/rust-capture-confirmation.ts",
   "rust-capture-displays": "bun e2e/rust-capture-displays.ts",
   "rust-capture-perf": "bun e2e/rust-capture-perf.ts",
+  "rust-capture-perf-contract": "bun e2e/rust-capture-perf-contract.ts",
   "rust-blockers": "bun e2e/rust-blockers.ts",
   "rust-distractions": "bun e2e/rust-distractions.ts",
   "rust-lookalikes": "bun e2e/rust-lookalikes.ts",

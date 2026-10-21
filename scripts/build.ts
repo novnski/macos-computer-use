@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import {
   chmod,
@@ -7,11 +8,59 @@ import {
   readFile,
   rename,
   rm,
+  writeFile,
 } from "node:fs/promises";
 import { resolve } from "node:path";
 
-const root = resolve(import.meta.dir, "..");
+const arguments_ = process.argv.slice(2);
+assert.ok(
+  arguments_.length === 0 ||
+    (arguments_.length === 2 &&
+      arguments_[0] === "--source-checkout" &&
+      arguments_[1]),
+  "usage: bun scripts/build.ts [--source-checkout PATH]",
+);
+const root = arguments_.length
+  ? resolve(arguments_[1])
+  : resolve(import.meta.dir, "..");
 const buildStarted = performance.now();
+const producerBytes = await readFile(import.meta.path);
+const producer = {
+  sha256: createHash("sha256").update(producerBytes).digest("hex"),
+  bytes: producerBytes.length,
+};
+function buildSource() {
+  const git = (...args: string[]) => {
+    const result = Bun.spawnSync(["git", ...args], {
+      cwd: root,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    assert.equal(
+      result.exitCode,
+      0,
+      "Failed to record Rust build source provenance.",
+    );
+    return result.stdout.toString().trim();
+  };
+  const commit = git("rev-parse", "HEAD");
+  const snapshot = {
+    commit,
+    tree: git("rev-parse", "HEAD^{tree}"),
+    branch: git("rev-parse", "--abbrev-ref", "HEAD"),
+    dirty: git("status", "--porcelain", "--untracked-files=normal").length > 0,
+  };
+  assert.equal(
+    git("rev-parse", "HEAD"),
+    commit,
+    "Source moved during build snapshot.",
+  );
+  return snapshot;
+}
+const sourceBefore = buildSource();
+// A failed/rejected build must not leave an older manifest describing partially replaced products.
+const manifestPath = resolve(root, "dist/rust-build-manifest.json");
+await rm(manifestPath, { force: true });
 const digest = createHash("sha256");
 for (const file of (await readdir(resolve(root, "native")))
   .filter((name) => name.endsWith(".swift"))
@@ -317,26 +366,6 @@ for (const binary of [
   );
   await chmod(resolve(root, "dist", binary), 0o755);
 }
-const gitHead = Bun.spawnSync(["git", "rev-parse", "HEAD"], {
-  cwd: root,
-  stdout: "pipe",
-  stderr: "pipe",
-});
-const gitBranch = Bun.spawnSync(["git", "rev-parse", "--abbrev-ref", "HEAD"], {
-  cwd: root,
-  stdout: "pipe",
-  stderr: "pipe",
-});
-const gitStatus = Bun.spawnSync(
-  ["git", "status", "--porcelain", "--untracked-files=normal"],
-  { cwd: root, stdout: "pipe", stderr: "pipe" },
-);
-if (
-  gitHead.exitCode !== 0 ||
-  gitBranch.exitCode !== 0 ||
-  gitStatus.exitCode !== 0
-)
-  throw new Error("Failed to record Rust build source provenance.");
 const rustProducts: Record<string, { sha256: string; bytes: number }> = {};
 for (const binary of ["mcu-server", "mcu-app", "mcu-substitution-guard"]) {
   const bytes = await readFile(resolve(root, "dist", binary));
@@ -345,21 +374,38 @@ for (const binary of ["mcu-server", "mcu-app", "mcu-substitution-guard"]) {
     bytes: bytes.length,
   };
 }
-await Bun.write(
-  resolve(root, "dist/rust-build-manifest.json"),
+const sourceAfter = buildSource();
+assert.deepEqual(
+  sourceAfter,
+  sourceBefore,
+  "Source changed during Rust build.",
+);
+assert.deepEqual(
+  await readFile(import.meta.path),
+  producerBytes,
+  "Build producer changed.",
+);
+const pendingManifest = `${manifestPath}.${process.pid}.pending`;
+await writeFile(
+  pendingManifest,
   `${JSON.stringify(
     {
       version: 1,
-      sourceCommit: gitHead.stdout.toString().trim(),
-      sourceBranch: gitBranch.stdout.toString().trim(),
-      sourceDirty: gitStatus.stdout.toString().trim().length > 0,
+      sourceCommit: sourceBefore.commit,
+      sourceTree: sourceBefore.tree,
+      sourceBranch: sourceBefore.branch,
+      sourceDirty: sourceBefore.dirty || sourceAfter.dirty,
+      sourceProvenance: { before: sourceBefore, after: sourceAfter },
+      producer,
       wallMs: Math.round((performance.now() - buildStarted) * 10) / 10,
       products: rustProducts,
     },
     null,
     2,
   )}\n`,
+  { flag: "wx" },
 );
+await rename(pendingManifest, manifestPath);
 const extension = await Bun.build({
   entrypoints: [
     resolve(root, "extension/background.ts"),

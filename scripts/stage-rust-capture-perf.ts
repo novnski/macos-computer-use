@@ -23,6 +23,8 @@ const allowed = [
   "--baseline-checkout",
   "--expected-baseline-commit",
   "--expected-candidate-commit",
+  "--target-vm",
+  "--target-boot-session-uuid",
 ];
 for (let i = 0; i < args.length; i += 2) {
   assert.ok(
@@ -30,12 +32,23 @@ for (let i = 0; i < args.length; i += 2) {
       args[i + 1] &&
       !args[i + 1].startsWith("--") &&
       !options.has(args[i]),
-    "usage: --baseline-checkout PATH --expected-baseline-commit FULL_SHA --expected-candidate-commit FULL_SHA",
+    "usage: --baseline-checkout PATH --expected-baseline-commit FULL_SHA --expected-candidate-commit FULL_SHA --target-vm NAME --target-boot-session-uuid UUID",
   );
   options.set(args[i], args[i + 1]);
 }
 for (const option of allowed)
   assert.ok(options.has(option), `missing ${option}`);
+const target = {
+  name: options.get("--target-vm") as string,
+  bootSessionUuid: (
+    options.get("--target-boot-session-uuid") as string
+  ).toLowerCase(),
+};
+assert.match(target.name, /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/);
+assert.match(
+  target.bootSessionUuid,
+  /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/,
+);
 const git = (checkout: string, ...arguments_: string[]) =>
   execFileSync("git", arguments_, { cwd: checkout, encoding: "utf8" }).trim();
 async function build(checkout: string, expected: string): Promise<Build> {
@@ -78,6 +91,13 @@ const candidate = await build(
   root,
   options.get("--expected-candidate-commit") as string,
 );
+const producer = await digest(resolve(root, "scripts/build.ts"));
+for (const built of [baseline, candidate])
+  assert.deepEqual(
+    built.manifest.producer,
+    producer,
+    "rebuild both products with this provenance producer",
+  );
 assert.notEqual(
   baseline.source.commit,
   candidate.source.commit,
@@ -93,6 +113,7 @@ const plan: Plan = {
   suite: "rust-capture-perf",
   runId,
   createdAt: new Date().toISOString(),
+  target,
   protocol,
   harness: {
     commit: candidate.source.commit,
@@ -130,5 +151,6 @@ console.log(
     plan: "build/rust-capture-perf/plan.json",
     baseline: baseline.source.commit,
     candidate: candidate.source.commit,
+    target,
   }),
 );

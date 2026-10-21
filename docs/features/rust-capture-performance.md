@@ -25,26 +25,54 @@ performance results as inputs. The existing `rust-capture --baseline` comparison
 6. A nonzero exit or an absent final artifact is a failed/incomplete central run. The complete
    evidence directory is renamed atomically only after cleanup and source/product rechecks.
    A crash leaves a `.pending` directory; no successful report may be inferred from it.
+7. A build whose commit/tree/branch changes between its pre-build and post-copy observations
+   must not publish a comparison manifest. Either observation being dirty makes that build
+   ineligible. A legacy manifest lacking both observations cannot establish provenance.
+8. Every measured image must decode and satisfy the native fixture's colour, orientation and
+   secure-region assertions after its wall timer stops. A truncated PNG or a blank/unredacted
+   image after warmup must fail rather than count as a fast successful capture.
+9. Staging binds the plan to one named VM's current boot-session UUID. Another guest or a
+   reboot must reject it before consuming the plan or compiling/launching native helpers.
+   The existing exclusive per-guest claim still rejects a second attempt in the same boot.
 
 ## Central procedure
 
-The central operator builds clean baseline and candidate checkouts first using `bun run build`.
-The build manifests must identify their exact commits. From the clean candidate checkout:
+The central operator builds clean baseline and candidate checkouts with the candidate's updated
+producer. This allows an older baseline to obtain the same before/after proof without editing
+its source tree. The build manifest stays version 1 for action-performance consumers; capture
+protocol version 2 additionally requires `sourceTree`, identical clean `sourceProvenance.before`
+and `.after` snapshots, and the digest of the producer used for both builds. Legacy manifests
+must be rebuilt. Ordinary dirty developer builds remain possible but cannot pass this protocol.
+The producer removes any old manifest first and publishes a new one atomically only after
+source and product rechecks; source movement aborts publication. These are endpoint observations,
+not a continuous filesystem lock: keep both checkouts idle throughout the builds.
+
+From the clean candidate checkout, with the target test VM already running:
 
 ```sh
+bun scripts/build.ts --source-checkout /absolute/baseline
+bun run build
+tart exec mcu-macos-27 /usr/sbin/sysctl -n kern.bootsessionuuid
+# Use that exact UUID below; a different guest or reboot invalidates this plan.
 bun scripts/stage-rust-capture-perf.ts --baseline-checkout /absolute/baseline \
-  --expected-baseline-commit BASELINE_FULL_SHA --expected-candidate-commit CANDIDATE_FULL_SHA
+  --expected-baseline-commit BASELINE_FULL_SHA --expected-candidate-commit CANDIDATE_FULL_SHA \
+  --target-vm mcu-macos-27 --target-boot-session-uuid TARGET_BOOT_SESSION_UUID
 "$HOME/Library/Application Support/macos-computer-use/e2e-lock.sh" \
-  bun scripts/vm-e2e.ts run mcu-macos-27 rust-capture-perf
+  bun scripts/vm-e2e.ts run mcu-macos-27 rust-capture-perf-contract rust-capture-perf
 ```
 
 Staging reads both clean source trees and manifests, verifies both product hashes, and copies
 only local comparison inputs under ignored `build/rust-capture-perf/`. It neither builds nor
 starts a VM, touches permissions, modifies ops, or runs capture. `vm-e2e` sync includes these
 inputs. Every attempt needs a newly staged plan, including retries after a failed attempt.
+The contract suite uses separate random plan IDs and linked copies of the real staged products
+to drive the real comparison CLI through missing/mismatched/dirty build proof, another boot,
+and already-consumed-plan refusals. Each must terminate in provenance with zero native setup
+and zero capture samples. It restores the original staging plan for the live comparison and
+writes `artifacts/rust-capture-perf-contract-<id>/result.json` plus child artifacts/logs.
 
 `bun scripts/vm-e2e-suite-map.ts` lists ordinary suites as `name|command` for operator scripts.
-`--all` also lists `rust-capture-perf` and `rust-capture-displays`, which require explicit staging
+`--all` also lists `rust-capture-perf`, `rust-capture-perf-contract` and `rust-capture-displays`, which require explicit staging
 or a capable display topology and are excluded from the default suite matrix.
 Operator scripts should consume this command instead of parsing a
 TypeScript object from `vm-e2e.ts`. No installed ops script is changed by this feature.
@@ -65,6 +93,11 @@ lifetime maximum footprint includes warmups. Wakeup deltas are process counters,
 systemwide energy measurement. Runner and fixture memory are reported separately; WindowServer
 and ScreenCaptureKit service memory are not attributed to the product. Probe overhead, fixture
 compilation and PNG pixel verification are outside the capture wall timer.
+Every warmup and measured sample has its own native PNG/pixel evidence directory. All must
+decode and satisfy the fixture colour/orientation/redaction assertions before the sample can
+be marked successful. A truncated real-capture negative control verifies native decoder refusal.
+The fixture is static; this establishes per-sample image validity/privacy, not a changing-pixel
+freshness oracle or permission for a product implementation to cache screenshot responses.
 
 This window-still protocol does not certify display/rotation matrices, video/session performance,
 connected `mcu-app` behavior, consent-dialog handling or an absence of leaks. Central native

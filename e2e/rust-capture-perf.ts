@@ -68,6 +68,10 @@ const result: Result = {
   vm: {
     hostname: hostname(),
     boot: command("/usr/sbin/sysctl", ["-n", "kern.boottime"]),
+    bootSessionUuid: command("/usr/sbin/sysctl", [
+      "-n",
+      "kern.bootsessionuuid",
+    ]).toLowerCase(),
     os: command("sw_vers", ["-productVersion"]),
     build: command("sw_vers", ["-buildVersion"]),
     arch: arch(),
@@ -162,12 +166,18 @@ async function verifyInputs() {
     plan.harness.sources,
     "harness/fixture sources changed",
   );
-  for (const role of roles)
+  for (const role of roles) {
+    assert.deepEqual(
+      plan.builds[role].manifest.producer,
+      plan.harness.sources["scripts/build.ts"],
+      "build producer does not match comparison harness",
+    );
     await verifyBuild(
       directory(role),
       plan.builds[role],
       plan.builds[role].source.commit,
     );
+  }
   await verifyBuild(
     root,
     plan.builds.candidate,
@@ -186,6 +196,17 @@ try {
     /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
   );
   assert.deepEqual(plan.protocol, protocol, "unexpected performance protocol");
+  assert.ok(plan.target, "missing target VM boot binding");
+  assert.match(plan.target.name, /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/);
+  assert.match(
+    plan.target.bootSessionUuid,
+    /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/,
+  );
+  assert.equal(
+    plan.target.bootSessionUuid,
+    result.vm.bootSessionUuid,
+    "staging plan targets another VM boot",
+  );
   const age = Date.now() - Date.parse(plan.createdAt);
   assert.ok(
     Number.isFinite(age) && age >= 0 && age <= protocol.maxPlanAgeMs,
@@ -415,17 +436,32 @@ try {
           );
           sample.pngBytes = png.length;
           sample.metadata = metadata;
-          if (pair === protocol.warmupPairsPerRound - 1) {
-            const evidence = resolve(pending, `${role}-round-${round}`);
-            await mkdir(evidence);
-            await assertPrivateCapturePixels(
-              pixelProbe,
-              privateDirectory,
-              evidence,
-              metadata,
-              png,
+          const evidenceName = `sample-${sample.sequence}-${role}-round-${round}`;
+          const evidence = resolve(pending, evidenceName);
+          await mkdir(evidence);
+          await assertPrivateCapturePixels(
+            pixelProbe,
+            privateDirectory,
+            evidence,
+            metadata,
+            png,
+          );
+          if (sample.sequence === 0) {
+            const invalid = resolve(privateDirectory, "invalid-png-control");
+            await mkdir(invalid);
+            await assert.rejects(
+              assertPrivateCapturePixels(
+                pixelProbe,
+                privateDirectory,
+                invalid,
+                metadata,
+                png.subarray(0, 24),
+              ),
+              "native decoder must reject a truncated real capture after its header passes",
             );
+            result.processAttribution.truncatedPngRejected = true;
           }
+          sample.pixelEvidence = evidenceName;
           sample.ok = true;
         } catch (error) {
           sample.error = String(error).slice(0, 2_000);

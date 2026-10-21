@@ -49,7 +49,7 @@ export function capturePerfReport(result: Result): string {
     lines.push("", "Failures:", ...result.errors.map((error) => `- ${error}`));
   lines.push(
     "",
-    "result.json contains all ordered samples, warmups, sources, manifests, product hashes, process identities, counters and gate calculations. A pending directory or missing result is incomplete evidence.",
+    "result.json contains all ordered samples, warmups, per-sample decoded pixel evidence, sources, pre/post build provenance, manifests, product hashes, target boot UUID, process identities, counters and gate calculations. A pending directory or missing result is incomplete evidence.",
     "",
   );
   return lines.join("\n");
