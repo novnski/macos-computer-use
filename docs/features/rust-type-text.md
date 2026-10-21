@@ -173,9 +173,11 @@ stopped after the final gate.
 The fail-first D3 VM suite is specified in [the substitution recovery contract](../../e2e/rust-type-text-d3.md).
 It observes the real CoreFoundation global domain during suspension and restoration, and
 covers reserved-domain, oversized-prior and hard-linked-lock refusals plus an unshipped
-adversarial owner peer for final stdout, malformed setup and rollback uncertainty. This
-suite definition does not certify the integrated D3 runtime; the central VM gate supplies
-that verdict and its repeatable private/public artifacts.
+adversarial owner peer for buffered final output after exit, malformed setup and rollback
+uncertainty. This suite definition does not certify the integrated D3 runtime; the central VM gate supplies
+that verdict and its repeatable private/public artifacts. The exact empty-read/`try_wait`
+drain race is statically fixed and reviewed, but its VM reproduction remains outstanding;
+the buffered-output case does not force that interleaving.
 
 `RM-040D2` owns key/foreground delivery, one-line Return/Tab behavior, multiline semantics,
 per-control focus settlement and Chromium trusted text. `RM-040D3` then owns crash-safe app-domain

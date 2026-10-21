@@ -158,7 +158,8 @@ export async function runD3Protocol(h: Context) {
       });
     }
 
-    await h.check("owner_final_stdout_after_exit_is_drained", async () => {
+    await h.check("owner_buffered_final_output_after_exit", async () => {
+      // Covers buffered final output only; no barrier forces the empty-read/try_wait race.
       await h.startRuntime(++generation, "exit_with_final");
       running = true;
       await h.focusFollow();
@@ -213,7 +214,7 @@ export async function runD3Protocol(h: Context) {
           error.code === "substitution_guard_failed" &&
             error.outcome === "refused" &&
             delta === 0,
-          "final stdout was lost or exited owner authorized dispatch",
+          "buffered final output did not produce the expected safe refusal",
         );
         noAuthority(error);
       } else {
@@ -222,7 +223,7 @@ export async function runD3Protocol(h: Context) {
           result.substitutions?.restoration === "restored" &&
             result.typing?.verified === true &&
             delta === 1,
-          "exited helper final restoration was not drained",
+          "buffered final restoration output was not accepted",
         );
       }
       await h.unchanged();
@@ -234,7 +235,8 @@ export async function runD3Protocol(h: Context) {
       );
       await stop();
       return {
-        finalRestorationDrained: true,
+        bufferedFinalOutputAccepted: true,
+        drainOrderingRaceReproduced: false,
         setterDelta: delta,
         noReplay: true,
       };

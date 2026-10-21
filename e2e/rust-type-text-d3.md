@@ -60,5 +60,9 @@ The non-shipped `owner_protocol_fixture` is staged in `dist/` before VM sync bec
 back up its real sibling guard, temporarily install the example at that same guest path,
 and restore the real binary in `finally`. The example never writes preferences or journals.
 The setup cases verify exact public refusal/unknown codes, zero setter entries, no authority,
-and no replay after both observation and engine restart. The final-output case also holds a
-native setter gate until the adversarial owner has exited before permitting engine finish.
+and no replay after both observation and engine restart. The buffered final-output-after-exit
+case holds a native setter gate until the adversarial owner exits when dispatch reaches that
+gate. It also accepts a safe setup refusal before dispatch. It does not force the exact
+empty-read/`try_wait` interleaving and must not be counted as deterministic drain-ordering
+race coverage. The runtime drain race is statically fixed and reviewed; VM proof of that
+specific race remains outstanding.
