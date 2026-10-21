@@ -172,7 +172,14 @@ try {
   // The window title, button title and secure value name this process. Only the unrelated
   // static text is eligible evidence, so none of those other fields may produce a match.
   await mode("unrelated");
-  const unrelated = await permissions(first);
+  let unrelated = await permissions(first);
+  // The real first SCK call can raise macOS's monthly protected picker-bypass notice after its
+  // image reply. The VM runner dismisses that real notice without this suite acting on it; wait
+  // until the complete passive scan sees only the unrelated stand-in before testing its text.
+  await until(async () => {
+    unrelated = await permissions(first);
+    return unrelated.screenCapture.prompt === "absent";
+  }, "real post-capture notice or unrelated stand-in did not settle to absence");
   assert.equal(unrelated.screenCapture.prompt, "absent");
   assert.equal(unrelated.screenCapture.unresolved, false);
   evidence.unrelatedStaticText = unrelated;
