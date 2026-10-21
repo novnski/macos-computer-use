@@ -43,6 +43,7 @@ export const allSuites: Record<string, string> = {
   "rust-insert-text": "bun e2e/rust-insert-text.ts",
   "rust-type-text": "bun e2e/rust-type-text.ts",
   "rust-type-text-d2": "bun e2e/rust-type-text-d2.ts",
+  "rust-type-text-d3": "bun e2e/rust-type-text-d3.ts",
   "rust-read-budget": "bun e2e/rust-read-budget.ts",
   "rust-protected-target": "bun e2e/rust-protected-target.ts",
   "rust-blocklist": "bun e2e/rust-blocklist.ts",

@@ -20,12 +20,29 @@ var valueRaceTriggers = 0
 var valueStallAtGetter = 0
 var valueStallMs = 0
 var valueGetterStallFinishedCount = 0
+var insertGateArmed = false
+
+func enterInsertGate() {
+    guard insertGateArmed else { return }
+    insertGateArmed = false
+    let entered = statePath + ".insert-gate-entered"
+    let released = statePath + ".insert-gate-release"
+    _ = FileManager.default.createFile(atPath: entered, contents: Data())
+    let deadline = Date().addingTimeInterval(20)
+    while !FileManager.default.fileExists(atPath: released), Date() < deadline { usleep(10_000) }
+    if !FileManager.default.fileExists(atPath: released) {
+        _ = FileManager.default.createFile(atPath: statePath + ".insert-gate-timeout", contents: Data())
+    }
+    try? FileManager.default.removeItem(atPath: released)
+}
 
 final class TextView: NSTextView {
     override func setAccessibilitySelectedText(_ text: String?) {
         selectedTextSetterCalls += 1
+        enterInsertGate()
         if selectedTextFault == "exit" {
-            _ = FileManager.default.createFile(atPath: exitMarker, contents: Data())
+            let counts = try? JSONSerialization.data(withJSONObject: ["setterCalls": selectedTextSetterCalls, "appliedCalls": selectedTextAppliedCalls])
+            _ = FileManager.default.createFile(atPath: exitMarker, contents: counts, attributes: [.posixPermissions: 0o600])
             exit(0)
         }
         if selectedTextFault == "noop" {
@@ -39,6 +56,7 @@ final class TextView: NSTextView {
         }
         super.setAccessibilitySelectedText(text)
         selectedTextAppliedCalls += 1
+        if selectedTextFault == "substitute" { string = "Fixture substituted the inserted value" }
         if readbackStallMs > 0 { readbackPending = true }
     }
 
@@ -146,7 +164,12 @@ final class Fixture: NSObject, NSApplicationDelegate {
             window.makeFirstResponder(prefilled)
         case "race-value": follow.string = "Race changed"
         case "race-selection": follow.setSelectedRange(NSRange(location: 0, length: 0))
-        case "selected-text-fault": selectedTextFault = ["noop", "exit"].contains(argument) ? argument : "normal"
+        case "selected-text-fault": selectedTextFault = ["noop", "exit", "substitute"].contains(argument) ? argument : "normal"
+        case "insert-gate":
+            for suffix in [".insert-gate-entered", ".insert-gate-release"] {
+                try? FileManager.default.removeItem(atPath: statePath + suffix)
+            }
+            insertGateArmed = true
         case "selected-text-readback-stall": readbackStallMs = Int(argument) ?? 0
         case "post-consume-value-race":
             valueGetterCallsSinceArm = 0
@@ -191,6 +214,7 @@ final class Fixture: NSObject, NSApplicationDelegate {
         ]
         if let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]) {
             try? data.write(to: URL(fileURLWithPath: statePath + ".tmp"))
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: statePath + ".tmp")
             rename(statePath + ".tmp", statePath)
         }
     }
