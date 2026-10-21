@@ -156,6 +156,18 @@ try {
   );
   await waitForNativeTarget(connection, frontOverlay.process.pid);
   await waitForNativeCaptureTree(connection, frontOverlay.process.pid);
+  const overlayWindow = await connection.callTool({
+    name: "mcu_rust_screenshot",
+    arguments: {
+      app: String(frontOverlay.process.pid),
+      window_id: frontOverlay.windowId,
+    },
+  });
+  assert.notEqual(
+    overlayWindow.isError,
+    true,
+    JSON.stringify(overlayWindow.content),
+  );
   const stacked = displayImage(
     await capture([granted.bundle, frontOverlay.bundle]),
     [granted, frontOverlay],
