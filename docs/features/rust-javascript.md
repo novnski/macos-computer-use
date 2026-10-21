@@ -94,19 +94,23 @@ Acceptance records and trace paths are retained in
 The central integration lane owns VM execution. Static compilation does not
 certify these runtime cases; the VM artifact remains the acceptance evidence.
 The artifact handler also covers the MCP startup/initialize handshake and records
-its captured stderr on failure; peer connections are registered for cleanup before
+stderr and trace paths for every constructed connection, including a peer whose
+handshake fails. Peer connections are registered for cleanup and diagnostics before
 their handshake starts. A failed startup is never reported as a completed cell run.
 
 ## Current-main integration preparation
 
-The four RM-050 commits through `93da1b5` are replayed in order onto main `e3de385`.
+The RM-050 implementation, prepared integration and final audit commits through
+`6c0d781` are replayed in order onto main `232a91e`, after RM-043's workflow merge.
 The shared Cargo changes retain both ScreenCaptureKit and the substitution helper.
 Server startup handles `--substitution-guard` before initializing MCP or JavaScript,
 and the JavaScript isolate uses its own generation tokens within the connection's
 lifetime. Native engine requests and observations retain their existing ownership.
 
-The combined `rust-foundation` catalog assertion includes both JavaScript tools and
-D3's `disable_substitutions`. A valid D3 option reaches stale-observation validation;
+The combined router and `rust-foundation` catalog assertion retain the native
+batch/wait/workflow tools alongside both JavaScript tools and D3's
+`disable_substitutions`. RM-043's admission deadline, cancellation and 65-second
+remote cap remain unchanged. A valid D3 option reaches stale-observation validation;
 an unknown option is still rejected before reaching the engine. The `rust-capture`
 suite now requires its exact native pixels after JavaScript timeout/reset and checks
 that captures preserve a JavaScript binding. The connected `rust-type-text-d3` suite
@@ -114,7 +118,7 @@ uses observations acquired before each JavaScript timeout/reset for a real guard
 insertion, exact fixture readback, exact preference restoration and journal cleanup.
 These additions are VM-only acceptance cases; this preparation does not claim a pass.
 
-The central functional gate is `rust-js rust-foundation rust-observe rust-capture
+The central functional gate is `rust-js rust-foundation rust-workflows rust-observe rust-capture
 capture-privacy rust-protected-target rust-blocklist rust-type-text rust-type-text-d2
 rust-type-text-d3 rust-app gateway-rust`. Stage the D3 owner-protocol
 example as described in `rust-substitutions.md` before syncing the guest. Build and

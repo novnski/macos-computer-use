@@ -7,7 +7,8 @@
 // Final audit failures: mutable primordials retain old timers or hijack private jobs/scanning,
 // JSON hooks bypass validation, deep/oversized arguments cross the bridge, and inspection invokes
 // function coercion or inherited descriptor getters.
-// Evidence failures: MCP startup errors bypass the failed-run verdict or leak a peer transport.
+// Evidence failures: MCP startup errors bypass the failed-run verdict, lose peer stderr,
+// or leak a peer transport.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -34,7 +35,9 @@ const binary =
   resolve(root, "dist/mcu-server");
 const trace = resolve(artifact, "trace.jsonl");
 const evidence: unknown[] = [];
-const { client, transport, stderr } = createJsConnection("main", binary, trace);
+const mainConnection = createJsConnection("main", binary, trace);
+const { client, transport, stderr } = mainConnection;
+const connections = [mainConnection];
 let other: Client | undefined;
 let outcome = "failed";
 let failure: string | undefined;
@@ -302,6 +305,7 @@ try {
     binary,
     resolve(artifact, "peer-trace.jsonl"),
   );
+  connections.push(peer);
   other = peer.client;
   await other.connect(peer.transport);
   const isolated = await other.callTool({
@@ -431,7 +435,7 @@ try {
   await client.close().catch(() => {});
   await writeFile(
     resolve(artifact, "result.json"),
-    `${JSON.stringify({ outcome, failure, binary, evidence, stderr: stderr(), trace }, null, 2)}\n`,
+    `${JSON.stringify({ outcome, failure, binary, evidence, stderr: stderr(), trace, connections: connections.map((connection) => ({ trace: connection.tracePath, stderr: connection.stderr() })) }, null, 2)}\n`,
   );
   console.log(JSON.stringify({ suite: "rust-js", outcome, artifact }));
 }
