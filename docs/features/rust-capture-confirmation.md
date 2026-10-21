@@ -16,9 +16,11 @@ and the bounded first-attempt observer refresh that evidence.
    a prompt disappears. The existing screenshot `confirmation` string remains
    `capture_succeeded_system_confirmation_unverified`.
 2. A protected window naming this process is visible: refuse capture with
-   `screen_recording_consent_required`, no image and no automatic retry. A fresh check gates
-   capture before native work and again before pixels leave the engine. No element/action
-   authority is issued for a protected prompt.
+   `screen_recording_consent_required`, no image and no automatic retry. Known unresolved evidence
+   gates before target/privacy reads. First/error attempts probe fresh immediately before SCK; a
+   prior successful call may reuse only its fresh terminal absence at admission. Every SCK call
+   probes fresh again before pixels leave the engine, so a prompt that appears after admission
+   discards that image. No element/action authority is issued for a protected prompt.
 3. A protected owner or its AX subtree is unreadable, incomplete, over budget or missing its
    windows: `prompt: indeterminate`, never `absent`. If an unresolved prompt/refusal was recorded,
    capture continues to refuse until a complete passive read establishes absence. With no such
@@ -43,8 +45,9 @@ and the bounded first-attempt observer refresh that evidence.
    then every 2 seconds only while unresolved, with a five-minute lifetime (plus one bounded
    read already in flight). Each AX probe has a 500 ms shared deadline, 100 ms per read,
    200 nodes per owner, depth 14, cycle detection and a 4096-character static-text cap. Explicit
-   status/capture requests perform fresh bounded checks after the observer stops. A concurrent
-   probe is `indeterminate`; it never overwrites prior evidence with guessed absence.
+   explicit status requests and every post-SCK release gate perform fresh bounded checks after the
+   observer stops. A concurrent probe is `indeterminate`; it never overwrites prior evidence with
+   guessed absence.
 9. An on-screen protected `AXWindow`, `AXGroup` or other structural node omits its `AXChildren`
    attribute or does not support it: the traversal is incomplete, so status remains `indeterminate`,
    the persisted pending marker stays true, and still/display/recording-start gates keep refusing
