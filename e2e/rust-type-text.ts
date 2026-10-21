@@ -4,14 +4,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import {
-  chmod,
-  mkdir,
-  readdir,
-  readFile,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -27,6 +20,7 @@ import { rustObservation } from "./rust-observation-result.js";
 import { runCoreScenarios } from "./rust-type-text-core.js";
 import { assertStructuredError } from "./rust-type-text-envelope.js";
 import { runPostconsumeScenarios } from "./rust-type-text-postconsume.js";
+import { runTargetExitScenarios } from "./rust-type-text-target-exit.js";
 import { assertTypeTextTrace } from "./rust-type-text-trace.js";
 import { signForTests } from "./sign.js";
 
@@ -67,7 +61,11 @@ export type Element = {
   secure?: boolean;
   selectedTextRange?: { location: number; length: number } | null;
 };
-export type Observation = { observationId: string; elements: Element[] };
+export type Observation = {
+  observationId: string;
+  app: { pid: number };
+  elements: Element[];
+};
 export type ActionResult = {
   action: string;
   dispatched: boolean;
@@ -490,48 +488,22 @@ try {
     );
   });
 
-  await check("target_exit", async () => {
-    const observation = await observe();
-    fixture?.kill();
-    await Promise.race([
-      fixture?.exited ?? Promise.resolve(),
-      new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error("fixture did not exit")), 5_000),
-      ),
-    ]);
-    await refusal(
-      await type(observation.observationId, "AfterExit"),
-      "application_not_found",
-    );
-  });
-
-  await check("target_exit_during_dispatch", async () => {
-    await rm(fixtureState, { force: true });
-    fixture = await launchInBackground(
-      fixtureDirectory,
-      [fixtureState, "main"],
-      async () =>
-        existsSync(fixtureState) ? (await readState()).pid : undefined,
-    );
-    await command("focus follow");
-    await command("selected-text-fault exit");
-    const observation = await observe();
-    await refusal(
-      await type(observation.observationId, "ExitDuringDispatch", {
-        text_route: "accessibility",
-      }),
-      "app_terminated",
-    );
-    await Promise.race([
-      fixture.exited,
-      new Promise<never>((_, reject) =>
-        setTimeout(
-          () => reject(new Error("dispatch exit did not finish")),
-          5_000,
-        ),
-      ),
-    ]);
-    requireTrue(existsSync(exitMarker), "dispatch exit hook did not run");
+  await runTargetExitScenarios({
+    client,
+    bundleId,
+    fixtureDirectory,
+    fixtureState,
+    exitMarker,
+    check,
+    command,
+    observe,
+    type,
+    refusal,
+    readState,
+    getFixture: () => fixture,
+    setFixture: (value) => {
+      fixture = value;
+    },
   });
 
   assertUserFocusKept(userFront, "Rust type text");
