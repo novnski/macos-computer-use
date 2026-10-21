@@ -157,8 +157,30 @@ async function run(selected: string[]) {
     : Object.keys(allSuites).filter((name) => !explicitSuites.has(name));
   for (const name of names)
     if (!allSuites[name]) throw new Error(`Unknown suite ${name}`);
-  fresh(guest, guestRepo);
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const exchangeDirectory = resolve(out, stamp);
+  await mkdir(exchangeDirectory, { recursive: true });
+  try {
+    fresh(guest, guestRepo, `${shared}/out/${stamp}/lifecycle-pre-fresh.json`);
+  } catch (error) {
+    await writeFile(
+      resolve(exchangeDirectory, "summary.json"),
+      JSON.stringify(
+        {
+          vm,
+          outcome: "failed",
+          complete: false,
+          phase: "fresh",
+          expectedSuites: names,
+          error: String(error),
+          cleanupEvidence: "lifecycle-pre-fresh.json",
+        },
+        null,
+        2,
+      ),
+    );
+    throw error;
+  }
   const logs = `"${shared}/out/${stamp}"`;
   const dir = await terminal(
     stamp,
@@ -168,6 +190,7 @@ async function run(selected: string[]) {
       `cd ${guestRepo}`,
       "export MACOS_COMPUTER_USE_E2E_FOREGROUND=1",
       "export MACOS_COMPUTER_USE_E2E_VM=1",
+      `export MACOS_COMPUTER_USE_LIFECYCLE_PREFRESH_REPORT="${shared}/out/${stamp}/lifecycle-pre-fresh.json"`,
       ...(process.env.MACOS_COMPUTER_USE_E2E_FILTER
         ? [
             `export MACOS_COMPUTER_USE_E2E_FILTER='${process.env.MACOS_COMPUTER_USE_E2E_FILTER.replaceAll("'", "'\\''")}'`,

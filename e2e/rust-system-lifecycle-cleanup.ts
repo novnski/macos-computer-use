@@ -20,7 +20,11 @@ type Report = {
   actions: { pid: number; action: string }[];
   errors: string[];
 };
-export async function fixtureCleanup(root: string, artifact: string) {
+export async function fixtureCleanupSession(
+  root: string,
+  privateDirectory: string,
+  defaultScope: string,
+) {
   assert.equal(process.env.MACOS_COMPUTER_USE_E2E_VM, "1");
   assert.equal(
     execFileSync("/usr/sbin/sysctl", ["-n", "kern.hv_vmm_present"], {
@@ -28,7 +32,6 @@ export async function fixtureCleanup(root: string, artifact: string) {
     }).trim(),
     "1",
   );
-  const privateDirectory = resolve(artifact, "private");
   const helper = resolve(privateDirectory, "fixture-cleanup");
   const path = resolve(privateDirectory, "fixture-cleanup.json");
   const records: object[] = [];
@@ -57,7 +60,7 @@ export async function fixtureCleanup(root: string, artifact: string) {
     await save();
     throw error;
   }
-  async function run(phase: string, scope = artifact): Promise<Report> {
+  async function run(phase: string, scope = defaultScope): Promise<Report> {
     let stdout = "";
     let report: Report | undefined;
     let failure: unknown;
@@ -91,6 +94,45 @@ export async function fixtureCleanup(root: string, artifact: string) {
       });
       await save();
     }
+  }
+  return {
+    run,
+    async record(value: object) {
+      records.push(value);
+      await save();
+    },
+  };
+}
+
+export async function fixtureCleanup(root: string, artifact: string) {
+  const privateDirectory = resolve(artifact, "private");
+  const session = await fixtureCleanupSession(root, privateDirectory, artifact);
+  const { run } = session;
+  const runnerReport = process.env.MACOS_COMPUTER_USE_LIFECYCLE_PREFRESH_REPORT;
+  if (runnerReport) {
+    assert.match(
+      runnerReport,
+      /^\/Volumes\/My Shared Files\/out\/[0-9T-]+Z\/lifecycle-pre-fresh\.json$/,
+    );
+    const report = JSON.parse(await readFile(runnerReport, "utf8"));
+    assert.equal(report.ok, true);
+    assert.equal(report.phase, "before-artifact-deletion");
+    assert.equal(report.root, root);
+    await writeFile(
+      resolve(privateDirectory, "runner-pre-fresh.json"),
+      JSON.stringify(report, null, 2),
+      { mode: 0o600 },
+    );
+    await session.record({
+      phase: "official-runner-ordering",
+      report: "runner-pre-fresh.json",
+      recoveredBeforeArtifactDeletion: true,
+    });
+  } else {
+    await session.record({
+      phase: "official-runner-ordering",
+      evidence: "unproven: direct suite invocation has no pre-fresh report",
+    });
   }
   await run("recover-earlier-runs", "all");
   async function probe(bundlePath: string, fixturePath: string) {
@@ -134,7 +176,7 @@ export async function fixtureCleanup(root: string, artifact: string) {
       fixturePath,
       resolve(privateDirectory, "fixture-repeatability-state.json"),
     );
-    records.push({
+    await session.record({
       phase: "repeatability-probe",
       pid: state.pid,
       before,
@@ -142,7 +184,6 @@ export async function fixtureCleanup(root: string, artifact: string) {
       exactProcessReaped: true,
       secondSweepEmpty: true,
     });
-    await save();
   }
   return { run, probe };
 }
