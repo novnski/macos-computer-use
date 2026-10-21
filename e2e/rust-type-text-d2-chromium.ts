@@ -209,11 +209,36 @@ export async function runChromiumTypeTextD2(h: D2Context) {
       Boolean,
       "Chromium D2 page not ready",
     );
+    await browserCdp.send("Target.activateTarget", {
+      targetId: created.targetId,
+    });
+    const { targetInfos } = await browserCdp.send<{
+      targetInfos: { targetId: string; type: string; url: string }[];
+    }>("Target.getTargets");
+    requireTrue(
+      targetInfos.some(
+        (item) =>
+          item.targetId === created.targetId &&
+          item.type === "page" &&
+          item.url === pageUrl,
+      ),
+      "activated Chromium fixture target was not available",
+    );
+    const { windowId } = await browserCdp.send<{ windowId: number }>(
+      "Browser.getWindowForTarget",
+      { targetId: created.targetId },
+    );
+    requireTrue(windowId > 0, "activated Chromium fixture had no window");
     execFileSync("open", ["-b", h.userFront.bundleId]);
     await eventually(
       () => Promise.resolve(frontmostApp()),
       (front) => front.pid === h.userFront.pid,
       "restore user after Chrome page launch",
+    );
+    await eventually(
+      () => evaluate<PageState>("window.__state()"),
+      (state) => state.hasFocus === false,
+      "Chromium fixture retained page focus after restore",
     );
     const reset = async (id: "one" | "multi" | "edit") => {
       await evaluate(`window.__reset(${JSON.stringify(id)})`);
@@ -250,9 +275,12 @@ export async function runChromiumTypeTextD2(h: D2Context) {
     await check("chromium_background_keys_trusted_input", async () => {
       await reset("one");
       const o = await observed("Chromium one-line input");
+      const pageBefore = await evaluate<PageState>("window.__state()");
       requireTrue(
-        o.app.active === false,
-        "Chrome keys target was not background",
+        o.app.active === false &&
+          pageBefore.active === "one" &&
+          pageBefore.hasFocus === false,
+        "Chrome keys target/page was not background after setup",
       );
       const target = element(o, "Chromium one-line input");
       const result = requireSuccess(
