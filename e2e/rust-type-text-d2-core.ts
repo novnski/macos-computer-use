@@ -50,10 +50,7 @@ export type TypeResult = {
     focusTransitions?: number;
     replaced?: { previousLength: number };
   };
-  keyRoute?: {
-    route: "background_event" | "foreground_session";
-    syntheticFocus?: boolean;
-  };
+  keyRoute?: { route: "background_event" | "foreground_session" };
   foregroundLease?: {
     targetPid?: number;
     previousPid?: number;
@@ -294,7 +291,7 @@ export function requireUnverified(result: TypeResult, label: string) {
 }
 
 const safeCodes = new Set(
-  "invalid_input stale_observation element_not_observed element_changed element_identity_unavailable element_disabled action_preparation_failed secure_field no_focused_element focus_not_moved focus_unconfirmed foreground_blocked_by_policy unsupported_value_target would_replace_content replace_unsupported text_route_unavailable unsupported_text_character invalid_text_range application_not_found application_discovery_failed accessibility_not_allowed accessibility_read_failed accessibility_action_outcome_unknown type_text_outcome_unknown app_terminated app_unresponsive user_interaction_active user_intervention_requires_observation intervention_monitor_unavailable successor_interrupted cancelled cancelled_after_dispatch request_timeout operator_paused app_stopped_by_user consent_denied security_dialog_protected worker_ui_protected type_text_failed".split(
+  "invalid_input stale_observation element_not_observed element_changed element_identity_unavailable element_disabled action_preparation_failed secure_field no_focused_element focus_not_moved focus_unconfirmed foreground_blocked_by_policy unsupported_value_target would_replace_content replace_unsupported text_route_unavailable text_keys_require_foreground unsupported_text_character invalid_text_range application_not_found application_discovery_failed accessibility_not_allowed accessibility_read_failed accessibility_action_outcome_unknown type_text_outcome_unknown app_terminated app_unresponsive user_interaction_active user_intervention_requires_observation intervention_monitor_unavailable successor_interrupted cancelled cancelled_after_dispatch request_timeout operator_paused app_stopped_by_user consent_denied security_dialog_protected worker_ui_protected type_text_failed".split(
     " ",
   ),
 );

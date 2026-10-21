@@ -67,9 +67,8 @@ export async function runNativeUnicodeEvents(x: Context) {
       "Unicode keys unverified",
     );
     requireTrue(
-      result.keyRoute?.route === "background_event" &&
-        result.keyRoute.syntheticFocus === false,
-      "Unicode did not use native background keys without synthetic focus",
+      result.keyRoute?.route === "background_event",
+      "Unicode was not background keys",
     );
     requireTrue(
       result.typing.totalUtf16Units === x.unicode.length &&

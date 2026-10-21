@@ -19,10 +19,6 @@ import {
   launchInBackground,
 } from "./focus-guard.js";
 import { RustCdp } from "./rust-cdp.js";
-import {
-  captureChromeBackgroundKeysReadback,
-  type PageState,
-} from "./rust-type-text-d2-chromium-readback.js";
 import { stopBackgroundApp } from "./rust-type-text-d2-cleanup.js";
 import {
   callText,
@@ -31,6 +27,7 @@ import {
   eventually,
   type Observation,
   observe,
+  requireRefusal,
   requireSuccess,
   requireTrue,
   type TypeResult,
@@ -39,6 +36,26 @@ import { privateCheck } from "./rust-type-text-d2-evidence.js";
 import { rustTypeTextD2Page } from "./rust-type-text-d2-page.js";
 import { safeTypeMetadata } from "./rust-type-text-d2-progress.js";
 
+type DomEvent = {
+  type: string;
+  id: string;
+  trusted: boolean;
+  focused: string;
+  hasFocus: boolean;
+  inputType: string;
+  dataUnits: number;
+  code: string;
+};
+type PageState = {
+  one: string;
+  multi: string;
+  edit: string;
+  active: string;
+  hasFocus: boolean;
+  events: DomEvent[];
+  oneSelection: { start: number; end: number };
+  multiSelection: { start: number; end: number };
+};
 const sha256 = (value: string) =>
   createHash("sha256").update(value).digest("hex");
 const full = (result: TypeResult, route: string, text: string) => {
@@ -272,67 +289,99 @@ export async function runChromiumTypeTextD2(h: D2Context) {
       return candidate;
     };
 
-    await check("chromium_background_keys_trusted_input", async () => {
-      await reset("one");
-      const o = await observed("Chromium one-line input");
-      const pageBefore = await evaluate<PageState>("window.__state()");
-      requireTrue(
-        o.app.active === false &&
-          pageBefore.active === "one" &&
-          pageBefore.hasFocus === false,
-        "Chrome keys target/page was not background after setup",
-      );
-      const target = element(o, "Chromium one-line input");
-      const result = requireSuccess(
-        await callText(h.client, o.observationId, backgroundText, {
-          text_route: "keys",
-          expected_element_id: target.id,
-        }),
-        "Chrome background keys",
-        { observation: o, target },
-      );
-      const { state, fresh, oneEvents, safe } =
-        await captureChromeBackgroundKeysReadback({
-          evaluateState: () => evaluate<PageState>("window.__state()"),
-          observeFresh: () => observe(h.client, String(chromePid), 2_000, 32),
-          target,
-          text: backgroundText,
-          result,
-          chromePid,
-          privateDirectory: h.privateDirectory,
+    await check(
+      "chromium_background_keys_refused_value_reuses_observation",
+      async () => {
+        await reset("one");
+        const o = await observed("Chromium one-line input");
+        const pageBefore = await evaluate<PageState>("window.__state()");
+        requireTrue(
+          o.app.active === false &&
+            pageBefore.active === "one" &&
+            pageBefore.hasFocus === false &&
+            pageBefore.one === "",
+          "Chrome keys target/page was not background after setup",
+        );
+        const target = element(o, "Chromium one-line input");
+        const refused = await callText(
+          h.client,
+          o.observationId,
+          backgroundText,
+          {
+            text_route: "keys",
+            expected_element_id: target.id,
+          },
+        );
+        const afterKeys = await evaluate<PageState>("window.__state()");
+        const privateState = (state: PageState) => ({
+          one: state.one.slice(0, 128),
+          oneSelection: state.oneSelection,
+          active: state.active,
+          hasFocus: state.hasFocus,
+          events: state.events.slice(-100),
         });
-      requireTrue(
-        result.typing?.verified === true,
-        `Chrome background keys unverified: ${JSON.stringify(safe)}`,
-      );
-      full(result, "keys", backgroundText);
-      requireTrue(
-        result.keyRoute?.route === "background_event" &&
-          result.keyRoute.syntheticFocus === true,
-        `Chrome background keys did not use synthetic focus: ${JSON.stringify({ keyRouteBackground: safe.keyRouteBackground, syntheticFocus: safe.syntheticFocus })}`,
-      );
-      requireTrue(
-        state?.one === backgroundText,
-        "Chrome background text not read back",
-      );
-      requireTrue(
-        state.oneSelection.start === backgroundText.length &&
-          state.oneSelection.end === backgroundText.length,
-        "Chrome background caret mismatch",
-      );
-      assertTrustedInput(state, "one", backgroundText, "Chrome background");
-      requireTrue(
-        oneEvents.filter((event) => event.type === "keydown").length > 0 &&
-          oneEvents.filter((event) => event.type === "keydown").length ===
-            oneEvents.filter((event) => event.type === "keyup").length,
-        "Chrome background key down/up pairs differed",
-      );
-      requireTrue(
-        state.hasFocus === false && fresh?.app.active === false,
-        "Chrome background keys did not return app/page to background",
-      );
-      assertUserFocusKept(h.userFront, "Chrome background keys");
-    });
+        await writeFile(
+          resolve(h.privateDirectory, "chromium-background-keys-refusal.json"),
+          `${JSON.stringify({ before: privateState(pageBefore), after: privateState(afterKeys) })}\n`,
+          { mode: 0o600 },
+        );
+        const refusal = requireRefusal(
+          refused,
+          "text_keys_require_foreground",
+          "refused",
+        );
+        requireTrue(
+          refusal.typedUnits === undefined || refusal.typedUnits === 0,
+          "Chrome background keys refusal reported dispatched text",
+        );
+        requireTrue(
+          afterKeys.one === pageBefore.one &&
+            afterKeys.oneSelection.start === pageBefore.oneSelection.start &&
+            afterKeys.oneSelection.end === pageBefore.oneSelection.end &&
+            !afterKeys.events.some((event) =>
+              ["beforeinput", "input", "keydown", "keyup"].includes(event.type),
+            ),
+          "Chrome background keys refusal changed value, caret, or typing events",
+        );
+        assertUserFocusKept(h.userFront, "refused Chrome background keys");
+
+        // A predispatch refusal must not spend the observation. Use exactly the
+        // same ID for a supported background value write; no fresh observe here.
+        const result = requireSuccess(
+          await callText(h.client, o.observationId, backgroundText, {
+            text_route: "value",
+            expected_element_id: target.id,
+          }),
+          "Chrome value after background keys refusal",
+          { observation: o, target },
+        );
+        full(result, "value", backgroundText);
+        const state = await eventually(
+          () => evaluate<PageState>("window.__state()"),
+          (value) => value.one === backgroundText,
+          "Chrome reused observation value not read back",
+        );
+        requireTrue(
+          state.oneSelection.start === backgroundText.length &&
+            state.oneSelection.end === backgroundText.length,
+          "Chrome reused observation caret mismatch",
+        );
+        assertTrustedInput(
+          state,
+          "one",
+          backgroundText,
+          "Chrome reused observation value",
+          "value",
+        );
+        requireTrue(
+          !state.events.some((event) =>
+            ["keydown", "keyup"].includes(event.type),
+          ) && state.hasFocus === false,
+          "Chrome value reuse posted keys or focused the page",
+        );
+        assertUserFocusKept(h.userFront, "Chrome background value reuse");
+      },
+    );
 
     await check("chromium_default_auto_background_trusted_value", async () => {
       await reset("one");
@@ -373,7 +422,6 @@ export async function runChromiumTypeTextD2(h: D2Context) {
       full(result, "keys", leasedText);
       requireTrue(
         result.keyRoute?.route === "foreground_session" &&
-          result.keyRoute.syntheticFocus === false &&
           result.foregroundLease?.restored === true,
         "Chrome lease was not restored",
       );

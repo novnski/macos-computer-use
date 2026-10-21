@@ -14,6 +14,7 @@ const reasons = new Set([
   "control_effect_unconfirmed",
   "focus_unconfirmed",
   "focus_not_moved",
+  "text_keys_require_foreground",
   "secure_field",
   "replace_selection_unconfirmed",
   "text_write_outcome_unknown",
