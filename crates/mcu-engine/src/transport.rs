@@ -240,6 +240,8 @@ impl EngineSocketClient {
             EngineRequest::SystemAction(_) => Some("system action"),
             _ => None,
         };
+        let menu_invoke = matches!(&request, EngineRequest::MenuInvoke(_));
+        let system_action = matches!(&request, EngineRequest::SystemAction(_));
         // Once the frame starts leaving this process, transport failure cannot prove that
         // a mutation sent no input. Connect and preflight failures above remain distinct.
         let sent_error = |message: String| {
@@ -285,7 +287,16 @@ impl EngineSocketClient {
             ));
         }
         match (reply.ok, reply.data, reply.error) {
-            (true, Some(data), None) => Ok(data),
+            (true, Some(data), None) => {
+                if (menu_invoke && !matches!(&data, EngineResponse::MenuInvoke(_)))
+                    || (system_action && !matches!(&data, EngineResponse::SystemAction(_)))
+                {
+                    return Err(sent_error(
+                        "engine response kind did not match request".into(),
+                    ));
+                }
+                Ok(data)
+            }
             (false, None, Some(error))
                 if delivery.is_some() && error.code == "engine_reply_too_large" =>
             {

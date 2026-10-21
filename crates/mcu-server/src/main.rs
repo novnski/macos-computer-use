@@ -111,10 +111,18 @@ impl MigrationServer {
                 }
             }
         } else {
+            // Only a task that has not entered after cancellation is provably unable to dispatch.
+            let mutating = cancellation_can_mutate(&request);
+            let claimed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let task_claimed = claimed.clone();
             let lifetime = self.lifetime.clone();
             let engine = self.engine.clone();
             let call_control = control.clone();
+            let cancellation_trace = trace.clone();
             let mut task = tokio::task::spawn_blocking(move || {
+                if task_claimed.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                    return Err(EngineError::CancelledBeforeDispatch);
+                }
                 engine.handle_controlled(request, trace, call_control)
             });
             let cancelled = async move {
@@ -127,12 +135,7 @@ impl MigrationServer {
                 result = &mut task => join_engine(result),
                 _ = cancelled => {
                     control.cancel();
-                    tokio::time::timeout(Duration::from_secs(5), &mut task)
-                        .await
-                        .map_err(|_| EngineError::Transport(
-                            "cancelled local engine call did not return its terminal outcome".to_string(),
-                        ))
-                        .and_then(join_engine)
+                    cancelled_local_engine_call(&mut task, &claimed, mutating, &self.telemetry, &cancellation_trace).await
                 }
             }
         }
@@ -507,6 +510,7 @@ include!("type_text_router.inc.rs");
 include!("pointer_tools.inc.rs");
 include!("workflow_router.inc.rs");
 include!("runtime.inc.rs");
+include!("cancellation.inc.rs");
 include!("recording_tools.inc.rs");
 
 impl MigrationServer {

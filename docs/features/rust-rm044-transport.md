@@ -12,6 +12,11 @@ Failure inventory, recorded before this fix:
   arbitrary enabled commands may destroy app data or contact external services.
 - Native fixture state, original replies, proxy receipts and host terminal traces must establish
   the outcome. A client abort alone cannot establish cancellation at the native engine.
+- A correct correlation ID with the wrong response variant is still a lost mutation handoff;
+  neither a direct socket client nor MCP may report that unrelated response as success.
+- Cancellation can return while an embedded blocking task is still executing a mutation. A
+  five-second wait expiring cannot prove nothing was sent. A task that has not entered after its
+  control was cancelled remains provably unable to dispatch; otherwise retain an unknown outcome.
 
 ## Implementation
 
@@ -23,6 +28,17 @@ sending begins, a lost, unreadable, correlation-mismatched or oversized mutation
 fallback is likewise unable to prove that the mutation was not delivered. Connect and preflight
 failures keep their existing known error outcome; read-only menu requests keep their existing
 transport semantics. Existing workflow wording and behavior stay intact.
+For sent menu/system mutations, the successful response variant must also match the request:
+matching the correlation ID alone is insufficient. A wrong variant is an unknown handoff even to
+the direct public client, and never passes through as a successful unrelated operation.
+
+Embedded cancellation atomically competes with queued worker entry. If the five-second terminal
+wait expires first and can retire the still-queued task, the worker can never enter and returns
+known `CancelledBeforeDispatch`. If the task entered a mutation, the timeout instead returns
+`engine_cancellation_outcome_unknown` with observe/no-replay guidance. Earlier terminal engine
+results remain authoritative. The production timeout diagnostic emits only a fixed code/outcome
+and correlation metadata; it contains no target, native content or arguments. The cancellation
+helper is extracted only to keep the existing `main.rs` inside the authored-file budget.
 
 The combined menu tool advertises destructive/open-world hints because invocation can perform
 arbitrary app operations. Errors retain their existing text prefix and stable engine code; the
@@ -36,20 +52,33 @@ The `rust-menus` suite now saturates the engine while the real fixture holds an 
 read. It requires a prompt **engine** cancellation trace before that callback returns, then verifies
 no late native invocation. The previous implementation instead loses its separate cancel frame.
 
-`rust-system-lifecycle` adds a focused transport scenario with nine subcases. Two real MCP calls
+`rust-system-lifecycle` adds a focused transport scenario with twelve subcases. Three real MCP calls
 check menu hints and text/structured unknown envelopes after a native menu callback, followed by
-a test-side dropped reply or `engine_reply_too_large` fallback. Six calls of the actual public
+a test-side dropped reply, `engine_reply_too_large` fallback or same-ID wrong response kind. Eight calls of the actual public
 `EngineSocketClient` cover menu/system mutations with a dropped reply, a reply-limit fallback and
-a real reply exceeding a 256-byte receiver limit. Every fault waits for a complete successful
+a real reply exceeding a 256-byte receiver limit, and the same-ID wrong response kind. Every fault waits for a complete successful
 native response, and the fixture independently reports exactly one menu callback or the requested
 window movement. The fallback case changes only the wire response, not product control flow.
 Missing-socket probes retain known error outcomes and do not consume lifecycle authority.
 
-The ninth subcase issues a real deferred quit, observes the fixture's quit-request count, fills
+The twelfth subcase issues a real deferred quit, observes the fixture's quit-request count, fills
 the other seven engine slots and cancels the public client's active request. It requires a prompt
 unknown reply, the host's post-dispatch unknown terminal trace and exactly one native quit request.
 The existing fixture then declines its deferred quit. No synthetic product checkpoints or alternate
 product build are used; the Rust example is a test-side caller of the ordinary public client.
+
+The menu suite separately arms an eight-second delay in the native fixture's press callback,
+strictly after its real command and persisted dispatch receipt. A raw stdio caller sends MCP
+cancellation after observing that receipt. rmcp removes an accepted cancellation's pending request
+and suppresses its eventual response, so neither SDK abort nor raw stdio can certify that public
+terminal envelope. The artifact instead correlates `mcp.rust_menu`'s terminal diagnostic and any
+`engine_cancellation_wait_expired` event with the native receipt. If the event actually occurs,
+it must report the fixed unknown code/outcome before the delayed callback finishes. macOS may
+honor the earlier one-second AX timeout; in that case the suite requires the native unknown outcome
+and records `fiveSecondTimeoutObserved:false`, leaving that exact branch explicitly unproven.
+The public timeout envelope and atomic queued-task retirement remain source/static verified until
+their corresponding runtime boundary is observed. No test waits blindly for the callback delay,
+and no product synchronization or fault-injection hook is added.
 
 The central operator must build the example from the exact candidate sources and stage it beside
 the normal binaries before VM sync:

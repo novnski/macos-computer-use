@@ -58,7 +58,7 @@ export function driverCall(
 export async function faultProxy(
   target: string,
   method: "menu_invoke" | "system_action",
-  fault: "drop" | "too_large" | "forward",
+  fault: "drop" | "too_large" | "wrong_kind" | "forward",
 ) {
   const path = socketPath(`rm044-${method}-${fault}.sock`);
   const sockets = new Set<Socket>();
@@ -100,6 +100,14 @@ export async function faultProxy(
             fault,
           });
           if (fault === "drop") client.destroy();
+          else if (fault === "wrong_kind")
+            client.end(
+              `${JSON.stringify({
+                id: request.id,
+                ok: true,
+                data: { method: "session_disconnected" },
+              })}\n`,
+            );
           else if (fault === "too_large")
             client.end(
               `${JSON.stringify({

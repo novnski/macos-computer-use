@@ -64,7 +64,7 @@ export async function verifyRm044Transport(
       "session-owned lifecycle authority",
     );
   try {
-    for (const fault of ["drop", "too_large"] as const) {
+    for (const fault of ["drop", "too_large", "wrong_kind"] as const) {
       const proxy = await faultProxy(socket, "menu_invoke", fault);
       const client = new Client({ name: `rm044-menu-${fault}`, version: "1" });
       const before = await lab.readFixture();
@@ -133,7 +133,12 @@ export async function verifyRm044Transport(
     }
 
     for (const method of ["menu_invoke", "system_action"] as const) {
-      for (const fault of ["drop", "too_large", "forward"] as const) {
+      for (const fault of [
+        "drop",
+        "too_large",
+        "wrong_kind",
+        "forward",
+      ] as const) {
         const session = `rm044-${method}-${fault}`;
         const before = await lab.readFixture();
         let request: Record<string, unknown> = { method, target, path };

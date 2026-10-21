@@ -4,6 +4,18 @@ import AppKit
 import Foundation
 
 final class MenuProbeItem: NSMenuItem {
+    override func accessibilityPerformPress() -> Bool {
+        let pressed = super.accessibilityPerformPress()
+        if RustMenuProbes.shared.mode == "dispatch-delay" {
+            RustMenuProbes.shared.dispatchStarted = true
+            Fixture.shared.record()
+            // VM fixture fault after the real command and receipt, never a product checkpoint.
+            Thread.sleep(forTimeInterval: 8)
+            RustMenuProbes.shared.dispatchCompleted = true
+            Fixture.shared.record()
+        }
+        return pressed
+    }
     override func accessibilityTitle() -> String? {
         RustMenuProbes.shared.titleRead()
         return super.accessibilityTitle()
@@ -18,16 +30,20 @@ final class RustMenuProbes {
     var completed = false
     var ancestor: NSMenuItem?
     var replacedAncestor = false
+    var dispatchStarted = false
+    var dispatchCompleted = false
 
     var state: [String: Any] {
         ["menuProbeMode": mode, "menuProbeReads": reads, "menuProbeStarted": started,
-         "menuProbeCompleted": completed, "menuProbeReplacedAncestor": replacedAncestor]
+         "menuProbeCompleted": completed, "menuProbeReplacedAncestor": replacedAncestor,
+         "menuDispatchStarted": dispatchStarted, "menuDispatchCompleted": dispatchCompleted]
             .merging(RustMenuResources.shared.state) { _, resource in resource }
     }
 
     func arm(_ requested: String) {
         mode = requested
         reads = 0; started = false; completed = false; replacedAncestor = false
+        dispatchStarted = false; dispatchCompleted = false
         ancestor?.isEnabled = true
         RustMenuResources.shared.reset()
     }

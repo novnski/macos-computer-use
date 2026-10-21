@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { Client } from "@modelcontextprotocol/client";
+import { verifyEmbeddedCancellation } from "./rust-rm044-embedded-cancel.js";
 import { saturateEngineConnections } from "./rust-workflows-wire.js";
 
 export type MenuProbeState = {
@@ -17,6 +18,8 @@ export type MenuProbeState = {
   menuFullChildrenReads: number;
   menuChildRangeReads: { index: number; maxCount: number }[];
   menuShortcutReads: number;
+  menuDispatchStarted: boolean;
+  menuDispatchCompleted: boolean;
 };
 
 export async function stageMenuFixture(root: string, directory: string) {
@@ -299,4 +302,11 @@ export async function runMenuProbes(context: ProbeContext) {
   );
   await probe("normal");
   await invoke(["Guard Probes", "Stalled Command"], "delegate");
+  await verifyEmbeddedCancellation({
+    bundleId,
+    fixtureState: context.fixtureState,
+    readState,
+    probe,
+    records,
+  });
 }
