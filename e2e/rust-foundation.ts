@@ -62,9 +62,33 @@ try {
       "mcu_rust_select_text",
       "mcu_rust_set_value",
       "mcu_rust_turn_ended",
+      "mcu_rust_type_text",
     ],
     "the migration probe publishes only its explicit migration tools",
   );
+  const typedText = catalog.tools.find(
+    (tool) => tool.name === "mcu_rust_type_text",
+  );
+  assert.ok(typedText, "the Rust typed-text tool is published");
+  const typedTextSchema = typedText.inputSchema as {
+    properties?: Record<string, unknown>;
+    required?: string[];
+  };
+  assert.deepEqual(typedTextSchema.required?.slice().sort(), [
+    "observation_id",
+    "text",
+  ]);
+  assert.deepEqual(Object.keys(typedTextSchema.properties ?? {}).sort(), [
+    "expected_element_id",
+    "mode",
+    "observation_id",
+    "overwrite",
+    "text",
+    "text_route",
+  ]);
+  assert.match(typedText.description ?? "", /Secure fields refuse/);
+  assert.match(typedText.description ?? "", /verified=true/);
+  assert.match(typedText.description ?? "", /never replay/);
   result = await client.callTool({
     name: "mcu_migration_status",
     arguments: {},
