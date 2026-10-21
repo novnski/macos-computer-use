@@ -27,7 +27,7 @@
 
     enum TypeFocusReadRequest<'a> {
         Settle { baseline: Option<&'a AXUIElement>, run_proof: Option<TypeRunProof> },
-        Recheck(&'a AXUIElement),
+        Recheck { element: &'a AXUIElement, value: Option<&'a str>, range: Option<TextRange> },
     }
 
     fn type_key_focus_matches(element: &AXUIElement, pid: i32) -> Result<(), EngineError> {
@@ -235,14 +235,15 @@
 
     enum TypeFocusWorkerRequest {
         Settle { baseline: Option<PassiveTypeElement>, run_proof: Option<TypeRunProof> },
-        Recheck(PassiveTypeElement),
+        Recheck { element: PassiveTypeElement, value: Option<String>, range: Option<TextRange> },
     }
 
     impl TypeFocusWorkerInput {
         fn read(self) -> TypeFocusRead {
             match self.request {
-                TypeFocusWorkerRequest::Recheck(expected) => type_focus_recheck_passive(
-                    self.pid, &self.window.0, &expected.0, self.policy, self.deadline,
+                TypeFocusWorkerRequest::Recheck { element, value, range } => type_focus_recheck_passive(
+                    self.pid, &self.window.0, &element.0, value.as_deref(), range,
+                    self.policy, self.deadline,
                 ),
                 TypeFocusWorkerRequest::Settle { baseline, run_proof } => type_focus_settle_passive(
                     self.pid, &self.window.0, baseline.as_ref().map(|value| &value.0),
@@ -276,9 +277,11 @@
                     baseline: baseline.map(|element| PassiveTypeElement(element.clone())),
                     run_proof,
                 },
-                TypeFocusReadRequest::Recheck(element) => {
-                    TypeFocusWorkerRequest::Recheck(PassiveTypeElement(element.clone()))
-                }
+                TypeFocusReadRequest::Recheck { element, value, range } => TypeFocusWorkerRequest::Recheck {
+                    element: PassiveTypeElement(element.clone()),
+                    value: value.map(str::to_string),
+                    range,
+                },
             },
             policy,
             deadline: read_deadline,
@@ -311,48 +314,6 @@
                 }
             }
         }
-    }
-
-    fn type_focus_recheck_passive(
-        pid: i32,
-        window: &AXUIElement,
-        expected: &AXUIElement,
-        policy: TypeFocusPolicy,
-        deadline: Instant,
-    ) -> TypeFocusRead {
-        if Instant::now() >= deadline {
-            return TypeFocusRead::Unconfirmed;
-        }
-        // A prior transition already survived the quiet window. Recheck its exact candidate
-        // once, immediately before posting another key; never accept a different focus.
-        let Some(element) = type_app_focus(pid, window, policy, deadline) else {
-            return TypeFocusRead::Unconfirmed;
-        };
-        if (unsafe { CFEqual(element.as_CFTypeRef(), expected.as_CFTypeRef()) }) == 0 {
-            return TypeFocusRead::Unconfirmed;
-        }
-        match type_key_secure(&element) {
-            TypeSecureStatus::Secure => return TypeFocusRead::Secure,
-            TypeSecureStatus::Unreadable => return TypeFocusRead::Unconfirmed,
-            TypeSecureStatus::NonSecure => {}
-        }
-        if element.enabled().ok().map(bool::from) != Some(true)
-            || !type_key_continuation_editable(&element)
-            || !type_window_of(&element).is_some_and(|candidate| {
-                (unsafe { CFEqual(candidate.as_CFTypeRef(), window.as_CFTypeRef()) }) != 0
-            })
-        {
-            return TypeFocusRead::Unconfirmed;
-        }
-        let value = type_read_value(&element);
-        let range = type_read_range(&element);
-        let grid = type_key_grid_provenance(&element);
-        if Instant::now() >= deadline {
-            return TypeFocusRead::Unconfirmed;
-        }
-        TypeFocusRead::Settled(TypeFocusSnapshot {
-            element, value, range, grid_cell: grid.is_cell, grid_table: grid.table,
-        })
     }
 
     fn type_focus_settle_passive(

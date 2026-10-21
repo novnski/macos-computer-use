@@ -638,6 +638,7 @@ mod native {
     include!("native_type_text_routes.inc.rs");
     include!("native_type_text_key_plan.inc.rs");
     include!("native_type_text_key_focus.inc.rs");
+    include!("native_type_text_key_recheck.inc.rs");
     include!("native_type_text_key_dispatch.inc.rs");
     include!("native_type_text_keys.inc.rs");
     include!("native_type_text_key_flow.inc.rs");

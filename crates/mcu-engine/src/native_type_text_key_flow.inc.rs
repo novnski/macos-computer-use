@@ -85,7 +85,9 @@
         for (index, step) in plan.steps.into_iter().enumerate() {
             let last = index + 1 == step_count;
             if needs_focus_recheck {
-                match type_focus_read(pid, &window, TypeFocusReadRequest::Recheck(&current.element), focus_policy,
+                match type_focus_read(pid, &window, TypeFocusReadRequest::Recheck {
+                    element: &current.element, value: current.value.as_deref(), range: current.range,
+                }, focus_policy,
                     Duration::from_millis(300), &mut checkpoint)? {
                     TypeFocusRead::Settled(next) if (unsafe {
                         CFEqual(next.element.as_CFTypeRef(), current.element.as_CFTypeRef())
