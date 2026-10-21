@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { resolve } from "node:path";
+import { fixtureCleanup } from "./rust-system-lifecycle-cleanup.js";
 import { signForTests } from "./sign.js";
 
 export type Bounds = { X: number; Y: number; Width: number; Height: number };
@@ -83,9 +84,17 @@ export async function setup() {
   );
   const privateDirectory = resolve(artifact, "private");
   await mkdir(privateDirectory, { recursive: true, mode: 0o700 });
+  let cleanup: Awaited<ReturnType<typeof fixtureCleanup>> | undefined;
   try {
-    return await setupInVM(root, artifact, privateDirectory);
+    cleanup = await fixtureCleanup(root, artifact);
+    return await setupInVM(root, artifact, privateDirectory, cleanup);
   } catch (error) {
+    let cleanupFailure: unknown;
+    try {
+      await cleanup?.run("setup-failure");
+    } catch (failure) {
+      cleanupFailure = failure;
+    }
     await writeFile(
       resolve(artifact, "summary.json"),
       JSON.stringify(
@@ -96,6 +105,9 @@ export async function setup() {
           count: 0,
           expected: expectedSystemScenarios,
           error: String(error),
+          cleanupError:
+            cleanupFailure === undefined ? null : String(cleanupFailure),
+          cleanupEvidence: "private/fixture-cleanup.json",
           causes:
             error instanceof AggregateError ? error.errors.map(String) : [],
         },
@@ -111,6 +123,7 @@ async function setupInVM(
   root: string,
   artifact: string,
   privateDirectory: string,
+  fixture: Awaited<ReturnType<typeof fixtureCleanup>>,
 ) {
   const bundlePath = resolve(artifact, "Rust System Lifecycle Fixture.app");
   const binary = resolve(
@@ -150,6 +163,7 @@ async function setupInVM(
     { cwd: root, stdio: "inherit" },
   );
   signForTests(bundlePath);
+  await fixture.probe(bundlePath, fixturePath);
   const injector = resolve(privateDirectory, "external-input");
   execFileSync("xcrun", ["swiftc", "e2e/ExternalInput.swift", "-o", injector], {
     cwd: root,
@@ -345,21 +359,8 @@ async function setupInVM(
     });
     return reply;
   }
-  const fixtureStarts = new Map<number, string>();
-  const processStart = (pid: number) =>
-    execFileSync("/bin/ps", ["-p", String(pid), "-o", "lstart="], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-  const readFixture = async () => {
-    const state = JSON.parse(await readFile(fixturePath, "utf8")) as Fixture;
-    if (!fixtureStarts.has(state.pid)) {
-      try {
-        fixtureStarts.set(state.pid, processStart(state.pid));
-      } catch {}
-    }
-    return state;
-  };
+  const readFixture = async () =>
+    JSON.parse(await readFile(fixturePath, "utf8")) as Fixture;
   async function command(value: string) {
     await writeFile(`${fixturePath}.cmd`, value);
     return eventually(
@@ -377,58 +378,27 @@ async function setupInVM(
     );
   }
   async function close() {
+    const errors: unknown[] = [];
     try {
-      // Also find an app whose launch committed before the first state file was written.
-      // This exact executable lives in this run's unique artifact directory.
-      const candidates = execFileSync("/bin/ps", ["-axo", "pid=,comm="], {
-        encoding: "utf8",
-      })
-        .split("\n")
-        .flatMap((row) => {
-          const match = /^\s*(\d+)\s+(.+)$/.exec(row);
-          return match?.[2] === binary ? [Number(match[1])] : [];
-        });
-      for (const pid of candidates) {
-        const expected = fixtureStarts.get(pid) ?? processStart(pid);
-        assert.equal(
-          expected,
-          processStart(pid),
-          "cleanup refuses a changed fixture start identity",
-        );
-        assert.equal(
-          execFileSync("/bin/ps", ["-p", String(pid), "-o", "comm="], {
-            encoding: "utf8",
-          }).trim(),
-          binary,
-          "cleanup refuses an unrelated fixture PID",
-        );
-        try {
-          process.kill(pid, "SIGTERM");
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
-        }
-        await eventually(
-          async () => {
-            try {
-              return processStart(pid) !== expected;
-            } catch {
-              return true;
-            }
-          },
-          Boolean,
-          "exact fixture process exited",
-        );
-      }
-    } finally {
+      // Quiesce the launch producer before discovering even an unassigned fixture PID.
       try {
         await stopHost();
-      } finally {
-        await writeFile(
-          resolve(privateDirectory, "receipts.json"),
-          JSON.stringify(receipts, null, 2),
-        );
+      } catch (error) {
+        errors.push(error);
       }
+      try {
+        await fixture.run("close-current-run");
+      } catch (error) {
+        errors.push(error);
+      }
+    } finally {
+      await writeFile(
+        resolve(privateDirectory, "receipts.json"),
+        JSON.stringify(receipts, null, 2),
+      );
     }
+    if (errors.length)
+      throw new AggregateError(errors, "lifecycle cleanup failed");
   }
   return {
     root,

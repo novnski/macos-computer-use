@@ -638,6 +638,7 @@ try {
         passiveEvidence: "private/passive-ax.json",
         predispatchEvidence: "private/predispatch-cancel.json",
         actionWireEvidence: "private/action-wire.json",
+        fixtureCleanupEvidence: "private/fixture-cleanup.json",
       },
       null,
       2,

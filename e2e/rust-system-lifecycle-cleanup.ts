@@ -1,0 +1,148 @@
+// Test-side VM cleanup of exact native fixture executables; imports perform no effects.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { readFile, rename, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { frontmostApp } from "./focus-guard.js";
+import { signForTests } from "./sign.js";
+
+type Report = {
+  ok: boolean;
+  candidates: {
+    pid: number;
+    path: string;
+    startSeconds: number;
+    startMicros: number;
+    uid: number;
+    device: number;
+    inode: string;
+  }[];
+  actions: { pid: number; action: string }[];
+  errors: string[];
+};
+export async function fixtureCleanup(root: string, artifact: string) {
+  assert.equal(process.env.MACOS_COMPUTER_USE_E2E_VM, "1");
+  assert.equal(
+    execFileSync("/usr/sbin/sysctl", ["-n", "kern.hv_vmm_present"], {
+      encoding: "utf8",
+    }).trim(),
+    "1",
+  );
+  const privateDirectory = resolve(artifact, "private");
+  const helper = resolve(privateDirectory, "fixture-cleanup");
+  const path = resolve(privateDirectory, "fixture-cleanup.json");
+  const records: object[] = [];
+  async function save() {
+    await writeFile(`${path}.tmp`, JSON.stringify({ records }, null, 2), {
+      mode: 0o600,
+    });
+    await rename(`${path}.tmp`, path);
+  }
+  try {
+    execFileSync(
+      "xcrun",
+      [
+        "swiftc",
+        "-swift-version",
+        "5",
+        "e2e/RustSystemLifecycleCleanup.swift",
+        "-o",
+        helper,
+      ],
+      { cwd: root, stdio: "pipe", timeout: 30_000 },
+    );
+    signForTests(helper);
+  } catch (error) {
+    records.push({ phase: "compile-cleanup", error: String(error) });
+    await save();
+    throw error;
+  }
+  async function run(phase: string, scope = artifact): Promise<Report> {
+    let stdout = "";
+    let report: Report | undefined;
+    let failure: unknown;
+    try {
+      stdout = execFileSync(helper, [root, scope], {
+        encoding: "utf8",
+        timeout: 45_000,
+        maxBuffer: 1024 * 1024,
+      });
+      report = JSON.parse(stdout) as Report;
+      assert.equal(report.ok, true, stdout);
+      return report;
+    } catch (error) {
+      failure = error;
+      const output = (error as { stdout?: Buffer | string }).stdout;
+      if (output) {
+        stdout = String(output);
+        try {
+          report = JSON.parse(stdout) as Report;
+        } catch {}
+      }
+      throw error;
+    } finally {
+      records.push({
+        phase,
+        scope,
+        observedAt: new Date().toISOString(),
+        report,
+        raw: report ? undefined : stdout,
+        error: failure === undefined ? null : String(failure),
+      });
+      await save();
+    }
+  }
+  await run("recover-earlier-runs", "all");
+  async function probe(bundlePath: string, fixturePath: string) {
+    const before = frontmostApp();
+    // Simulate a lost caller: launch the real fixture without retaining a child/PID handle.
+    execFileSync("open", ["-g", "-n", bundlePath], { timeout: 10_000 });
+    let state: { pid: number } | undefined;
+    const deadline = performance.now() + 8_000;
+    while (performance.now() < deadline) {
+      state = await readFile(fixturePath, "utf8")
+        .then((value) => JSON.parse(value) as { pid: number })
+        .catch(() => undefined);
+      if (state?.pid) break;
+      await Bun.sleep(10);
+    }
+    assert(
+      state?.pid,
+      "native fixture published the orphan-style probe receipt",
+    );
+    const first = await run("orphan-probe-reap");
+    assert(
+      first.candidates.some((candidate) => candidate.pid === state.pid),
+      "exact kernel path discovers the unassigned fixture",
+    );
+    assert(
+      first.actions.some(
+        (action) =>
+          action.pid === state.pid &&
+          action.action === "original-instance-exited",
+      ),
+    );
+    const second = await run("orphan-probe-idempotent");
+    assert.deepEqual(second.candidates, []);
+    const after = frontmostApp();
+    assert.equal(
+      after.pid,
+      before.pid,
+      "background recovery probe preserved foreground",
+    );
+    await rename(
+      fixturePath,
+      resolve(privateDirectory, "fixture-repeatability-state.json"),
+    );
+    records.push({
+      phase: "repeatability-probe",
+      pid: state.pid,
+      before,
+      after,
+      exactProcessReaped: true,
+      secondSweepEmpty: true,
+    });
+    await save();
+  }
+  return { run, probe };
+}

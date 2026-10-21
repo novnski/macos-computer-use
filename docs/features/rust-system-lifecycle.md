@@ -140,6 +140,10 @@ it does not record titles, bundle paths or executable paths. Native text remains
 
 ## Verification and remaining parity
 
+VM setup and teardown recover only exact kernel-identified fixture executables, including
+unassigned PIDs and earlier interrupted runs. Failure inventory, identity bounds, the native
+orphan probe and evidence requirements are in [lifecycle repeatability](rust-system-repeatability.md).
+
 Integration failure cases, recorded before the combined fixture extension: a menu read must not
 retire a session's separate lifecycle authority; an invoked menu command must run exactly once;
 its changed window title must invalidate earlier window authority; a fresh lifecycle read must
