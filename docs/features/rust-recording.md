@@ -35,6 +35,25 @@ retained for the user and are not deleted by disconnect or recovery.
 
 ## Failure and privacy contract
 
+Review regression inventory (written before the fix):
+
+- A start can be cancelled after its registry entry/thread exists, including after the first
+  frame or completed output becomes observable. Its reply must identify an admitted start and
+  require status inspection; it must never claim before-dispatch or nothing-sent semantics.
+- A stop can be admitted and then lose its caller deadline/cancellation while finalization is
+  pending. The stop remains requested; its response must say pending/no-replay, and a later
+  status read must reveal the terminal outcome.
+- A real window/privacy read or encoder error can race an explicit stop or the recording
+  duration deadline. Only cancellation/deadline errors caused by that stop/deadline may finish
+  normally; independent privacy/window/encoder failures must retain their stable failure code.
+- Owner loss, session disconnect or a never-capture change can occur while finalized bytes
+  are being flushed. Flush must precede the final authority checks. A session cancellation
+  accepted before the publication commit must prevent the final link; a committed artifact
+  remains completed and is never reclassified as an unstarted/cancelled operation.
+- VM E2E must hold named lifecycle boundaries around the real native fixture/writer, observe
+  each boundary before triggering cancellation/privacy changes, and retain both the protocol
+  replies and final filesystem/status evidence. No isolated unit tests establish these claims.
+
 1. The common target/operator, permission, protected-app, never-capture and first-confirmation
    gates run at start and on every sampled frame. Each frame gets the still path's exact
    AX/Quartz/SCK window binding, bounded before/after secure-field scans and geometry checks.
@@ -55,7 +74,13 @@ retained for the user and are not deleted by disconnect or recovery.
    cancellation and duration deadline. On explicit stop, a pending capture is cancelled and its
    late frame discarded; previously validated frames may still be finalized. Finalization has an
    eight-second bound. A stop request deadline/cancellation does not undo an already requested
-   stop; observe status. Start cancellation cancels its pending writer and never publishes media.
+   stop; observe status. After a start/stop is admitted, caller cancellation/deadline reports
+   `recording_start_pending`/`recording_stop_pending` with an unknown outcome and explicit
+   status/no-replay guidance. Start cancellation accepted before publication cancels its writer;
+   a completed artifact committed first returns its known terminal status and is retained.
+   Privacy, window-binding and encoder errors are never converted into normal stops merely
+   because a stop or deadline arrived concurrently; only typed cancellation/deadline errors
+   caused by that interruption can finalize earlier validated frames normally.
 5. Recordings use constant frame timestamps `frameIndex/fps`. If capture or privacy scans cannot
    sustain the requested rate, encoded duration is shorter than wall time: no stale/unvalidated
    frame is repeated to fill missing slots. This is sampled video, not a real-time timing claim.
@@ -81,6 +106,10 @@ symlink. Files become mode 0600 before status reports recording; a 0700 director
 writer's initial creation. Only `recording.partial.mp4` is written, then fsynced and published
 without replacement as `recording.mp4` using a same-directory hard link. No caller supplies a
 file name and no existing artifact is overwritten. Recovery never follows partial-file symlinks.
+File flushing and byte validation finish before the final owner/privacy/operator check. The
+per-entry stop mutex fences that final check, no-replace link and completed status against
+admitted session/start cancellation. Post-commit partial cleanup/directory syncing happens after
+the fence is released; later disconnects retain a completed artifact.
 
 ## Central VM evidence required
 
@@ -112,6 +141,28 @@ The app-owned engine case kills only the connected MCP server, proves the surviv
 observes `NOTE_EXIT`, and reads its cancelled status through the same logical session without
 publishing a video. It separately verifies foreign-session refusal in that shared engine and
 clean connected-session disconnect. `private/owner-evidence.json` and its traces retain proof.
+
+`e2e/rust-recording-races.ts` also runs the shipped app-owned engine through its local wire
+protocol and the real native fixture/writer. Fourteen cases cover admitted and already-published
+start cancellation/deadline, admitted stop cancellation/deadline, privacy and frame-decoder errors
+racing stop/deadline, a real AX/Quartz geometry failure racing stop, and disconnect/privacy changes
+after flushing, including a real connected MCP owner's abrupt death. Each held boundary is
+observed before the interrupt is triggered. Replies,
+checkpoint receipts, terminal states and filesystem verdicts are retained in
+`private/recording-races/result.json`; published MP4s stay under its private recordings root.
+
+Deterministic checkpoints require both `MACOS_COMPUTER_USE_E2E_VM=1`, an actual hypervisor
+(`kern.hv_vmm_present=1`), and an explicit owner-private absolute
+`MACOS_COMPUTER_USE_RECORDING_E2E_BARRIERS` directory. They are inactive on the host and have a
+ten-second release bound. The encoder-error cases deliberately corrupt a masked PNG only after
+a real capture and first encoded frame, exercising the real frame decoder's failure without a
+replacement encoder. Normal capture/privacy/encoding paths remain unchanged when unarmed.
+
+Review-fix static handover: focused `mcu-engine` Clippy with warnings denied, Rust formatting,
+the recording E2E's TypeScript/import checks and changed-file Biome are the side-session checks.
+Logs: `/tmp/rm025b-recording-fixes61-{clippy,fmt,tsc,biome}.log`. The central owner must rebuild
+the integrated candidate and run `rust-recording` in the test VM. No native writer, fixture,
+VM or full build was run in this implementation lane; no runtime pass is claimed here.
 
 Focused static checks are not native evidence. No build, VM suite, capture, recording, UI or
 fixture was run in the implementation lane. Central integration must establish native writer

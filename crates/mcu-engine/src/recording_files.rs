@@ -107,7 +107,7 @@ impl Output {
     pub fn make_private(&self) -> Result<(), EngineError> {
         fs::set_permissions(&self.partial, fs::Permissions::from_mode(0o600)).map_err(io)
     }
-    pub fn publish(&self, max_bytes: u64) -> Result<u64, EngineError> {
+    pub fn flush(&self, max_bytes: u64) -> Result<u64, EngineError> {
         self.make_private()?;
         let bytes = self.bytes();
         if bytes == 0 || bytes > max_bytes {
@@ -119,14 +119,20 @@ impl Output {
         // A generated 0700 directory owns both names. A hard link publishes without replacing.
         let file = File::open(&self.partial).map_err(io)?;
         file.sync_all().map_err(io)?;
+        Ok(bytes)
+    }
+    /// Only the no-replace link is committed while holding the session cancellation fence.
+    pub fn commit(&self) -> Result<(), EngineError> {
         fs::hard_link(&self.partial, &self.final_path).map_err(io)?;
+        Ok(())
+    }
+    pub fn cleanup_published(&self) {
         // The link is the commit point: a valid published video must not be reported as failed
         // merely because post-publication partial cleanup or directory syncing failed. Drop and
         // startup recovery can retry only the redundant partial; they never remove this final.
         let _ = fs::remove_file(&self.partial);
         let _ = File::open(self.final_path.parent().unwrap())
             .and_then(|directory| directory.sync_all());
-        Ok(bytes)
     }
 }
 impl Drop for Output {

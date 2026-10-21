@@ -67,6 +67,28 @@ fn failure(code: &str, message: &str) -> EngineError {
         outcome: mcu_protocol::Outcome::Refused,
     }
 }
+fn pending(code: &str, operation: &str) -> EngineError {
+    EngineError::Remote {
+        code: code.into(),
+        message: format!(
+            "{operation} was admitted; inspect this session's recording status before deciding what happened; do not replay start"
+        ),
+        outcome: mcu_protocol::Outcome::Unknown,
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn control_interruption(error: &EngineError) -> bool {
+    matches!(
+        error,
+        EngineError::CaptureCancelled
+            | EngineError::CaptureTimeout
+            | EngineError::CancelledBeforeDispatch
+            | EngineError::CancelledAfterDispatch
+            | EngineError::TimeoutBeforeDispatch
+            | EngineError::TimeoutAfterDispatch
+    )
+}
 impl RecordingRegistry {
     pub fn new() -> Self {
         #[cfg(target_os = "macos")]
@@ -109,6 +131,7 @@ impl RecordingRegistry {
             .ok_or_else(|| failure("recording_not_found", "This session has no recording"))
     }
     pub fn stop(&self, id: &str, control: &RequestControl) -> Result<RecordingStatus, EngineError> {
+        control.check_before_dispatch()?;
         let entry = self.entry(id, control)?;
         entry.stop.lock().unwrap().get_or_insert("requested");
         entry.control.cancel();
@@ -121,12 +144,8 @@ impl RecordingRegistry {
             ) {
                 return Ok(status);
             }
-            control.check_before_dispatch()?;
-            if Instant::now() >= deadline {
-                return Err(failure(
-                    "recording_stop_pending",
-                    "Stop was requested; inspect status before deciding what happened; do not replay start",
-                ));
+            if control.check_before_dispatch().is_err() || Instant::now() >= deadline {
+                return Err(pending("recording_stop_pending", "Stop"));
             }
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -165,6 +184,9 @@ pub(crate) fn start(
     Err(EngineError::UnsupportedPlatform)
 }
 
+#[cfg(target_os = "macos")]
+#[path = "recording_evidence.rs"]
+mod evidence;
 #[cfg(target_os = "macos")]
 #[path = "recording_files.rs"]
 mod files;

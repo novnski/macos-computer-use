@@ -22,6 +22,7 @@ import type { CaptureMetadata } from "./rust-capture-pixels.js";
 import { eventually, waitForNativeTarget } from "./rust-capture-readiness.js";
 import { recordingCancellationEvidence } from "./rust-recording-cancellation.js";
 import { recordingOwnerEvidence } from "./rust-recording-owner.js";
+import { recordingRaceEvidence } from "./rust-recording-races.js";
 import { signForTests } from "./sign.js";
 
 assert.equal(process.env.MACOS_COMPUTER_USE_E2E_VM, "1", "run through vm-e2e");
@@ -435,6 +436,17 @@ try {
       directory: privateDirectory,
       recordings,
       domain,
+      args,
+    }),
+  });
+  checks.push({
+    name: "admission_error_and_publication_races",
+    evidence: await recordingRaceEvidence({
+      root,
+      directory: privateDirectory,
+      domain,
+      bundle,
+      fixtureApp: app,
       args,
     }),
   });

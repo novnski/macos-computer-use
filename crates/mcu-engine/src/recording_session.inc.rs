@@ -137,25 +137,36 @@ pub(crate) fn start(
             "Recording thread could not start",
         ));
     }
+    let checkpoint_failed = evidence::checkpoint("start-admitted", &entry, control, None).is_err();
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        if let Err(error) = control.check_before_dispatch() {
-            *entry.stop.lock().unwrap() = Some("start_cancelled");
-            entry.control.cancel();
-            return Err(error);
-        }
+        // The entry/thread already exist. Cancellation cannot now establish a no-op start.
+        // Sharing the publication fence also preserves a completion committed before cancellation.
+        let mut stop = entry.stop.lock().unwrap();
         let status = entry.status.lock().unwrap().clone();
+        if !matches!(
+            status.state.as_str(),
+            "starting" | "recording" | "finishing"
+        ) {
+            return Ok(status);
+        }
+        let interrupted = control.check_before_dispatch();
+        if checkpoint_failed || interrupted.is_err() || Instant::now() >= deadline {
+            let reason = if matches!(interrupted, Err(EngineError::TimeoutBeforeDispatch))
+                || Instant::now() >= deadline
+            {
+                "start_timeout"
+            } else {
+                "start_cancelled"
+            };
+            stop.get_or_insert(reason);
+            entry.control.cancel();
+            return Err(pending("recording_start_pending", "Start"));
+        }
         if status.state != "starting" {
             return Ok(status);
         }
-        if Instant::now() >= deadline {
-            *entry.stop.lock().unwrap() = Some("start_timeout");
-            entry.control.cancel();
-            return Err(failure(
-                "recording_start_pending",
-                "Start did not confirm in time; inspect session status before deciding what happened; do not replay start",
-            ));
-        }
+        drop(stop);
         std::thread::sleep(Duration::from_millis(5));
     }
 }
@@ -202,9 +213,13 @@ fn run(
                 engine.guarded_capture(target.clone(), &entry.control)
             }),
         };
-        let capture = match captured {
+        let mut capture = match captured {
             Ok(value) => value,
             Err(error) => {
+                evidence::checkpoint("capture-error", entry, &entry.control, Some(error.code()))?;
+                if !control_interruption(&error) {
+                    return Err(error);
+                }
                 if entry.stop.lock().unwrap().is_some() {
                     continue;
                 }
@@ -232,18 +247,24 @@ fn run(
         if entry.stop.lock().unwrap().is_some() || owner.exited() {
             continue;
         }
-        match objc2::rc::autoreleasepool(|_| writer.append(&capture.png, slots, &entry.control)) {
-            Ok(()) => {}
-            Err(_) if entry.stop.lock().unwrap().is_some() => continue,
-            Err(_)
+        evidence::frame(entry, &mut capture.png)?;
+        if let Err(error) =
+            objc2::rc::autoreleasepool(|_| writer.append(&capture.png, slots, &entry.control))
+        {
+            evidence::checkpoint("encoder-error", entry, &entry.control, Some(error.code()))?;
+            if control_interruption(&error) {
+                if entry.stop.lock().unwrap().is_some() {
+                    continue;
+                }
                 if entry
                     .control
                     .remaining()
-                    .is_some_and(|remaining| remaining.is_zero()) =>
-            {
-                break "max_duration";
+                    .is_some_and(|remaining| remaining.is_zero())
+                {
+                    break "max_duration";
+                }
             }
-            Err(error) => return Err(error),
+            return Err(error);
         }
         slots += 1;
         output.make_private()?;
@@ -291,20 +312,49 @@ fn run(
         ));
     }
     writer.finish(slots)?;
+    let bytes = output.flush(options.max_bytes)?;
+    evidence::checkpoint("flushed", entry, &entry.control, None)?;
+    // Disconnect/start cancellation is admitted under the same mutex as publication. Flush and
+    // other slow preparation happen first; once this fence is acquired the final check and link
+    // form one commit relative to those session cancellation requests.
+    let stop = entry.stop.lock().unwrap();
+    if owner.exited()
+        || matches!(
+            *stop,
+            Some("session_disconnected" | "start_cancelled" | "start_timeout")
+        )
+    {
+        let mut status = entry.status.lock().unwrap();
+        status.state = "cancelled".into();
+        status.stop_reason = Some(
+            if owner.exited() {
+                "owner_exited"
+            } else {
+                stop.unwrap()
+            }
+            .into(),
+        );
+        return Ok(());
+    }
     // Finalized frames were already privacy masked. Refresh only publication authority here.
     let publish_control =
         RequestControl::with_timeout_for_session(Duration::from_secs(2), entry.owner.clone());
     engine.require_operator(&publish_control, &app)?;
     crate::native::recording_publication_allowed(&app, &publish_control)?;
-    if owner.exited() || entry.stop.lock().unwrap().as_ref() == Some(&"session_disconnected") {
-        entry.status.lock().unwrap().state = "cancelled".into();
+    if owner.exited() {
+        let mut status = entry.status.lock().unwrap();
+        status.state = "cancelled".into();
+        status.stop_reason = Some("owner_exited".into());
         return Ok(());
     }
-    let bytes = output.publish(options.max_bytes)?;
+    output.commit()?;
     let mut status = entry.status.lock().unwrap();
     status.bytes = bytes;
     status.state = "completed".into();
     status.path = Some(output.final_path.to_string_lossy().into());
+    drop(status);
+    drop(stop);
+    output.cleanup_published();
     Ok(())
 }
 
