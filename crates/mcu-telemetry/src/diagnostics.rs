@@ -78,6 +78,7 @@ pub fn diagnostic_manifest(paths: &[PathBuf]) -> DiagnosticManifest {
                 file.take(limit).read_to_end(&mut bytes)?;
                 budget = budget.saturating_sub(bytes.len() as u64);
                 summary.bytes_scanned = bytes.len();
+                let mut legacy_drops = 0_u64;
                 for line in bytes
                     .split(|byte| *byte == b'\n')
                     .filter(|line| !line.is_empty())
@@ -95,6 +96,10 @@ pub fn diagnostic_manifest(paths: &[PathBuf]) -> DiagnosticManifest {
                         continue;
                     }
                     summary.records += 1;
+                    if record["schemaVersion"] == 1 {
+                        legacy_drops = legacy_drops
+                            .saturating_add(record["droppedBefore"].as_u64().unwrap_or(0));
+                    }
                     summary.error_records += u64::from(record["level"] == "error");
                     summary.abandoned_spans += u64::from(
                         record["event"] == "span_end" && record["fields"]["outcome"] == "abandoned",
@@ -108,6 +113,7 @@ pub fn diagnostic_manifest(paths: &[PathBuf]) -> DiagnosticManifest {
                         record["droppedTotal"]
                             .as_u64()
                             .unwrap_or(0)
+                            .max(legacy_drops)
                             .max(record["stats"]["droppedEvents"].as_u64().unwrap_or(0)),
                     );
                     summary.max_writer_errors = summary

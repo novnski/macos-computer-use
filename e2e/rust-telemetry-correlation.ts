@@ -119,6 +119,14 @@ export async function telemetryCorrelation(
     runId: "metadata-run",
   };
   const invalidTraceId = randomUUID();
+  const gatewayIncoming = {
+    traceId: randomUUID(),
+    spanId: randomUUID(),
+    runId: "gateway-metadata-run",
+    suite: "gateway-metadata-suite",
+    taskId: "gateway-metadata-task",
+    episodeId: "gateway-metadata-episode",
+  };
   const unknownTool = "private_key_canary_6A7B";
   try {
     await eventually(
@@ -202,6 +210,12 @@ export async function telemetryCorrelation(
       {
         name: "mcu_rust_observe",
         arguments: { session_id: opened, app: bundleId, limit: 10 },
+        _meta: {
+          "dev.novnski.macos-computer-use/trace": {
+            version: 1,
+            trace: gatewayIncoming,
+          },
+        },
       },
       { timeout: 30_000 },
     );
@@ -254,6 +268,8 @@ export async function telemetryCorrelation(
         event.fields?.operation === "mcp.mcu_rust_observe",
     );
     assert.ok(proxy?.traceId, "gateway proxy recorded observe span");
+    assert.equal(proxy.traceId, gatewayIncoming.traceId);
+    assert.equal(proxy.parentSpanId, gatewayIncoming.spanId);
     const correlated = events.filter(
       (event) => event.traceId === proxy.traceId && event.event === "span_end",
     );
@@ -274,10 +290,10 @@ export async function telemetryCorrelation(
           spanIds.has(event.parentSpanId),
           `missing parent of ${event.component}`,
         );
-      assert.equal(event.runId, baseEnv.MACOS_COMPUTER_USE_RUN_ID);
-      assert.equal(event.suite, baseEnv.MACOS_COMPUTER_USE_SUITE);
-      assert.equal(event.taskId, baseEnv.MACOS_COMPUTER_USE_TASK_ID);
-      assert.equal(event.episodeId, baseEnv.MACOS_COMPUTER_USE_EPISODE_ID);
+      assert.equal(event.runId, gatewayIncoming.runId);
+      assert.equal(event.suite, gatewayIncoming.suite);
+      assert.equal(event.taskId, gatewayIncoming.taskId);
+      assert.equal(event.episodeId, gatewayIncoming.episodeId);
     }
     return {
       traceId: proxy.traceId,

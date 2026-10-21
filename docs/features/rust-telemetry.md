@@ -11,16 +11,19 @@ The `rust-telemetry` VM E2E must cover these failures before this lane is promot
 
 1. Two writers select the same trace path: they receive exclusive, separate files and neither
    rotates the other's active file. Symlinks, nonregular files and broad file permissions fail
-   closed, including the owner and terminal files.
+   closed, including the owner and terminal files. Dropping producer handles keeps the writer's
+   ownership lease until its queue and buffered sink finish draining.
 2. A bounded queue fills: producers return without disk I/O, cumulative drops never reset, and
-   pending drops remain observable even when there is no subsequent event.
+   pending drops remain observable even when there is no subsequent event. Concurrent producers
+   racing shutdown are either drained before its acknowledgement or counted as dropped.
 3. A writer cannot write or flush: flush/shutdown reports failure and counters record the fault.
    Rotation never removes a file owned by another running writer.
 4. A panic aborts the process before its async queue drains: a synchronous, bounded terminal
    record survives without its payload, source path or backtrace. Clean and error returns leave
    one terminal record too. SIGKILL, power loss and an unwritable filesystem cannot guarantee one.
 5. A gateway call crosses daemon, MCP server and engine socket: one trace ID and its parent span
-   chain survive every boundary, including run/suite/task/episode labels. Invalid metadata is
+   chain survive every boundary, starting with valid incoming gateway metadata and including
+   run/suite/task/episode labels. Invalid metadata is
    discarded; it cannot change action arguments, authorization or results.
 6. Diagnostics read malformed, oversized, symlinked or content-bearing files: work remains
    bounded, failures are counted, and the exported summary copies only fixed numeric counters.
@@ -56,6 +59,13 @@ covers `std::process::exit` with reason `unknown`; exit status cannot be recover
 SIGKILL, direct abort, default fatal signals, power loss and terminal-file write failures can leave
 no terminal record. A missing terminal record is not proof of a clean exit.
 
+Ownership coordinates cooperating writers in the private directory. Advisory locks are not a
+security boundary against another process running as the same user that replaces directories,
+log paths or lock files while a writer is active. Owned paths must remain in place. Inherited
+telemetry handles and hooks are unsupported after `fork` without `exec`: the writer thread and
+process UUID cannot be shared with that child. Product subprocesses use spawn/exec and create a
+fresh writer in the new executable.
+
 The gateway passes version 1 of `dev.novnski.macos-computer-use/trace` in MCP `_meta`, outside tool
 arguments. The daemon and server create child spans with the same trace UUID. The server scopes
 the incoming trace to one asynchronous request; concurrent clients cannot overwrite each other's
@@ -69,7 +79,8 @@ this lane does not claim that command is delivered. It scans only caller-selecte
 readability/truncation flags and input-list indexes. The caller keeps the index-to-file mapping in
 its private manifest; exported summaries contain no paths, labels, arbitrary keys or raw events.
 Rotation can truncate an episode's history, and numeric maxima are per scanned file, not a sum
-across repeated terminal snapshots.
+across repeated terminal snapshots. Schema-1 `droppedBefore` markers are summed within a scanned
+file because that schema had no cumulative drop counter.
 
 Unknown gateway tool names use fixed span labels. Writer faults emit at most one complete v2
 `writer_error` record to stderr; repeated failures remain in counters. A record larger than the

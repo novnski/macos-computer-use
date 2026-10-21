@@ -66,6 +66,7 @@ const probe = async (mode: string, file: string) => {
     flushed: boolean;
     stats: Record<string, number>;
     emitP95Micros: number;
+    emittedEvents: number;
   };
 };
 const terminal = (file: string) => events(`${file}.terminal.jsonl`);
@@ -114,6 +115,27 @@ const burstTerminal = (await terminal(burstFile))[0];
 assert.equal(burstTerminal?.stats.droppedEvents, burst.stats.droppedEvents);
 assert.equal(burstTerminal?.stats.pendingDrops, burst.stats.pendingDrops);
 
+// Shutdown must close producer admission before its queue marker. Otherwise producers can
+// enqueue behind that marker and their accepted events disappear when the receiver exits.
+const shutdownRaces = [];
+for (let index = 0; index < 8; index++) {
+  const race = await probe(
+    "shutdown-race",
+    resolve(directory, `shutdown-race-${index}.jsonl`),
+  );
+  assert.equal(race.flushed, true);
+  assert.equal(
+    race.stats.droppedEvents + race.stats.writtenEvents,
+    race.emittedEvents,
+    "every concurrently emitted event is written or counted as dropped",
+  );
+  shutdownRaces.push({
+    stats: race.stats,
+    emittedEvents: race.emittedEvents,
+    flushed: race.flushed,
+  });
+}
+
 const panicFile = resolve(directory, "panic.jsonl");
 await assert.rejects(
   run(binary, ["panic"], { env: env(panicFile), timeout: 20_000 }),
@@ -148,11 +170,14 @@ assert.ok(
   (await events(invalidLabelFile)).every((event) => event.runId === undefined),
 );
 
-const hold = async (file: string) => {
-  const child = spawn(binary, ["hold"], {
+const hold = async (file: string, mode = "hold") => {
+  const child = spawn(binary, [mode], {
     env: env(file),
     stdio: ["pipe", "pipe", "pipe"],
   });
+  const outputEnded = new Promise<void>((done) =>
+    child.stdout.once("end", done),
+  );
   let source = "";
   await new Promise<void>((resolveReady, rejectReady) => {
     const timeout = setTimeout(() => {
@@ -176,6 +201,10 @@ const hold = async (file: string) => {
   return {
     child,
     file: ready.file,
+    output: async () => {
+      await outputEnded;
+      return source;
+    },
     stop: async () => {
       if (child.exitCode !== null || child.signalCode !== null) return;
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -199,6 +228,42 @@ const hold = async (file: string) => {
     },
   };
 };
+// Keep the writer blocked while Shutdown is already queued, then emit behind it. This gives
+// a deterministic accounting check in addition to the concurrent-producer stress above.
+const pendingShutdown = await hold(
+  resolve(directory, "pending-shutdown.jsonl"),
+  "shutdown-pending",
+);
+let pendingShutdownResult: {
+  emittedEvents: number;
+  stats: Record<string, number>;
+};
+try {
+  pendingShutdown.child.stderr.resume();
+  await pendingShutdown.stop();
+  pendingShutdownResult = JSON.parse(
+    (await pendingShutdown.output()).trim().split("\n").at(-1) ?? "{}",
+  );
+  assert.equal(
+    pendingShutdownResult.stats.droppedEvents +
+      pendingShutdownResult.stats.writtenEvents,
+    pendingShutdownResult.emittedEvents,
+  );
+} finally {
+  pendingShutdown.child.stderr.resume();
+  await pendingShutdown.stop();
+}
+const drainingFile = resolve(directory, "draining-owner.jsonl");
+const drainingOwner = await hold(drainingFile, "owner-lifetime");
+try {
+  assert.notEqual(
+    drainingOwner.file,
+    drainingFile,
+    "dropping a handle cannot release a writer's ownership while it is draining",
+  );
+} finally {
+  await drainingOwner.stop();
+}
 const sharedFile = resolve(directory, "shared.jsonl");
 const owner = await hold(sharedFile);
 try {
@@ -274,7 +339,7 @@ await writeFile(
 const legacy = resolve(directory, "legacy.jsonl");
 await writeFile(
   legacy,
-  `${JSON.stringify({ schemaVersion: 1, event: "span_end", fields: { outcome: "abandoned", text: sentinel } })}\n`,
+  `${JSON.stringify({ schemaVersion: 1, event: "span_end", droppedBefore: 7, fields: { outcome: "abandoned", text: sentinel } })}\n${JSON.stringify({ schemaVersion: 1, event: "span_end", droppedBefore: 5, fields: { outcome: "success" } })}\n`,
   { mode: 0o600 },
 );
 const oversized = resolve(directory, "oversized.jsonl");
@@ -301,6 +366,7 @@ assert.equal(diagnostics.files[3].malformedRecords, 2);
 assert.equal(diagnostics.files[3].errorRecords, 1);
 assert.equal(diagnostics.files[4].readable, false);
 assert.equal(diagnostics.files[5].abandonedSpans, 1);
+assert.equal(diagnostics.files[5].maxDroppedEvents, 12);
 assert.equal(diagnostics.files[6].truncated, true);
 assert.equal(diagnostics.files[6].bytesScanned, 4 * 1024 * 1024);
 assert.equal(diagnostics.files[7].readable, false);
@@ -335,6 +401,9 @@ await writeFile(
       schemaVersion: 2,
       hashes,
       burst: burst.stats,
+      shutdownRaces,
+      pendingShutdown: pendingShutdownResult,
+      drainingOwnerFile: drainingOwner.file.slice(directory.length + 1),
       emitP95Micros: burst.emitP95Micros,
       correlation,
       diagnosticPathIndexes: diagnosticPaths.map((path) =>

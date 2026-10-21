@@ -36,6 +36,7 @@ const DEFAULT_RETAINED_FILES: usize = 8;
 pub const SCHEMA_VERSION: u8 = 2;
 const MAX_QUEUE_CAPACITY: usize = 65_536;
 const MAX_FIELDS: usize = 32;
+const PRODUCERS_CLOSED: usize = 1 << (usize::BITS - 1);
 
 #[derive(Debug, Error)]
 pub enum TelemetryError {
@@ -184,6 +185,7 @@ pub struct TelemetryStats {
 
 struct Inner {
     sender: SyncSender<WriterMessage>,
+    producers: AtomicUsize,
     counters: Arc<Counters>,
     queue_capacity: usize,
     component: SafeLabel,
@@ -243,6 +245,7 @@ impl Telemetry {
         let (sender, receiver) = mpsc::sync_channel(config.queue_capacity);
         let inner = Arc::new(Inner {
             sender,
+            producers: AtomicUsize::new(0),
             counters: counters.clone(),
             queue_capacity: config.queue_capacity,
             component: config.component.clone(),
@@ -254,9 +257,15 @@ impl Telemetry {
         });
         let telemetry = Self { inner };
         let fault = telemetry.base_event(Level::Error, "writer_error", None);
+        let writer_lease = telemetry.inner.terminal.clone();
         thread::Builder::new()
             .name(format!("mcu-telemetry-{}", std::process::id()))
-            .spawn(move || writer_loop(receiver, config, file, counters, fault))?;
+            .spawn(move || {
+                writer_loop(receiver, config, file, counters, fault);
+                // Receiver and buffered file drain before the ownership descriptors are released,
+                // even when the last producer disappears without installing a process guard.
+                drop(writer_lease);
+            })?;
         Ok(telemetry)
     }
 
@@ -330,7 +339,21 @@ impl Telemetry {
     pub fn shutdown(&self, timeout: Duration) -> bool {
         let (sender, receiver) = mpsc::channel();
         let started = Instant::now();
-        if !self.send_control(WriterMessage::Shutdown(sender), timeout) {
+        // Close admission, then await only producers that already entered enqueue. Every accepted
+        // event must precede Shutdown; the receiver cannot silently discard events behind it.
+        self.inner
+            .producers
+            .fetch_or(PRODUCERS_CLOSED, Ordering::AcqRel);
+        while self.inner.producers.load(Ordering::Acquire) != PRODUCERS_CLOSED {
+            if started.elapsed() >= timeout {
+                return false;
+            }
+            thread::yield_now();
+        }
+        if !self.send_control(
+            WriterMessage::Shutdown(sender),
+            timeout.saturating_sub(started.elapsed()),
+        ) {
             return false;
         }
         receiver
@@ -392,6 +415,18 @@ impl Telemetry {
 
     fn enqueue(&self, mut event: Event) {
         let counters = &self.inner.counters;
+        if self
+            .inner
+            .producers
+            .fetch_update(Ordering::AcqRel, Ordering::Relaxed, |state| {
+                (state & PRODUCERS_CLOSED == 0).then_some(state + 1)
+            })
+            .is_err()
+        {
+            counters.dropped_pending.fetch_add(1, Ordering::Relaxed);
+            counters.dropped_total.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
         event.dropped_before = counters.dropped_pending.swap(0, Ordering::Relaxed);
         let queued = counters.queued.fetch_add(1, Ordering::Relaxed) + 1;
         match self
@@ -414,6 +449,7 @@ impl Telemetry {
             }
             Err(TrySendError::Full(_)) | Err(TrySendError::Disconnected(_)) => unreachable!(),
         }
+        self.inner.producers.fetch_sub(1, Ordering::Release);
     }
 }
 
