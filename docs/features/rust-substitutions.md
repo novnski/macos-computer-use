@@ -35,6 +35,12 @@ milliseconds), `written` (key names) and `priors`. A prior is lowercase binary-p
 JSON null means that the app-domain key was absent. Boolean, numeric and absent priors remain
 distinct. These records never contain typed text or AX field values.
 
+Each prior is limited to 1,000,000 hex bytes and the complete serialized journal to
+2,000,000 bytes. Both limits and every prior's decodability are checked before suspension;
+recovery rejects an oversized or undecodable record before changing any preference. Existing
+lock descriptors must be regular files owned by the current user, mode 0600 and singly linked.
+Unsafe lock files are refused without changing their mode or contents.
+
 Restoration refreshes the domain again. Only a key still holding the exact boolean false
 written by this owner is replaced with its exact prior; an already restored prior is
 confirmed, and a different value is `preserved_user_change`. The helper synchronizes and
@@ -49,6 +55,10 @@ or prompting for access: they report `unavailable_sandboxed` and still require e
 readback. Missing bundle IDs and unknown signing state report `unavailable_no_bundle_id`
 and `unavailable_signature` respectively. They do not claim app-domain suspension.
 
+Domains must have bundle-ID syntax. CoreFoundation's actual AnyApplication and
+CurrentApplication selector strings and the global-domain aliases are rejected before
+recovery, locking or writing.
+
 `ActionResult.substitutions` reports suspension scope, affected/already-off key names,
 restoration status, per-key status and termination reason. A changed non-exact value seen
 by the bounded passive readback while protection was requested yields
@@ -57,6 +67,10 @@ no retry. The metadata contains no actual/expected text. No-op, unreadable or la
 remains unconfirmed. A helper setup/journal failure refuses before typing. Unconfirmed
 restoration downgrades a completed edit to unverified, requires observation and reports
 `substitution_restore_unconfirmed`; an error exit with failed restoration has outcome unknown.
+The same rule applies when begin is cancelled, times out or rejects a malformed helper event:
+the original refusal is returned only after confirmed rollback. Guard setup errors explicitly
+emit `substitution_restore_unconfirmed` when rollback failed, retaining the journal. The client
+drains final stdout events after process exit before deciding restoration is unconfirmed.
 
 ## Verification boundary
 
@@ -64,3 +78,11 @@ The engine/helper are checked statically in their owning branch. The native fixt
 owner EOF/signal/deadline checks, stale/PID-reused journal recovery, exact preference
 restoration and privacy scans run only in the lab VM through the separate D3 E2E suite.
 This document describes the implementation contract; it is not a VM pass claim.
+
+The unshipped `mcu-substitution-guard` example `owner_protocol_fixture` supports adversarial
+client E2E without production fault hooks. Build it with
+`cargo build -p mcu-substitution-guard --example owner_protocol_fixture --release` and copy it
+as a temporary sibling helper in the VM only. `MCU_OWNER_PROTOCOL_FIXTURE` chooses
+`exit_with_final`, `setup_refused`, `setup_rollback_unknown`, `defer_ready_until_eof`,
+`malformed_ready_unknown`, `restore_failed` or `finish_on_eof`. It never accesses preferences
+or journals, and waits for actual stdin EOF instead of sleeping.

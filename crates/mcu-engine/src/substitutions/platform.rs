@@ -13,7 +13,8 @@ use core_foundation_sys::{
     base::CFRelease,
     preferences::{
         CFPreferencesCopyValue, CFPreferencesSetValue, CFPreferencesSynchronize,
-        kCFPreferencesAnyHost, kCFPreferencesCurrentUser,
+        kCFPreferencesAnyApplication, kCFPreferencesAnyHost, kCFPreferencesCurrentApplication,
+        kCFPreferencesCurrentUser,
     },
 };
 use objc2_app_kit::NSRunningApplication;
@@ -25,7 +26,7 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     os::{
         fd::AsRawFd,
-        unix::fs::{OpenOptionsExt, PermissionsExt},
+        unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     },
     path::{Path, PathBuf},
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
@@ -49,6 +50,8 @@ const KEYS: [&str; 10] = [
 ];
 const OWNER_SECONDS: f64 = 90.0;
 const MAX_OWNER_SECONDS: f64 = 120.0;
+const MAX_PRIOR_HEX_BYTES: usize = 1_000_000;
+const MAX_JOURNAL_BYTES: usize = 2_000_000;
 static TERMINATED: AtomicBool = AtomicBool::new(false);
 
 #[link(name = "Security", kind = "framework")]

@@ -1,7 +1,13 @@
 fn valid_domain(domain: &str) -> bool {
+    // CFPreferences treats these CFString values as selectors, not bundle domains. Compare
+    // their actual runtime values as well as rejecting aliases through bundle-ID syntax.
+    let reserved = unsafe { [kCFPreferencesAnyApplication, kCFPreferencesCurrentApplication] };
     !domain.is_empty()
-        && !matches!(domain, "NSGlobalDomain" | ".GlobalPreferences")
+        && !["NSGlobalDomain", ".GlobalPreferences"].iter().any(|value| domain.eq_ignore_ascii_case(value))
+        && !reserved.iter().any(|value| domain.eq_ignore_ascii_case(&unsafe { CFString::wrap_under_get_rule(*value) }.to_string()))
         && domain.len() <= 300
+        && domain.contains('.')
+        && domain.split('.').all(|label| !label.is_empty() && label.bytes().next().is_some_and(|byte| byte.is_ascii_alphanumeric()))
         && domain
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
@@ -40,9 +46,16 @@ fn lock_domain(directory: &Path, domain: &str) -> std::io::Result<Option<File>> 
         .create(true)
         .truncate(false)
         .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(directory.join(format!("{domain}.lock")))?;
-    file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    // File::metadata uses fstat on the opened descriptor. Never chmod an existing alias:
+    // a hard link could otherwise change another file's permissions before we refuse it.
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.nlink() != 1 || metadata.mode() & 0o7777 != 0o600
+    {
+        return Err(std::io::Error::other("unsafe substitution lock"));
+    }
     // A live owner keeps this lock throughout suspension; a second owner never records the
     // first owner's false values as its own priors. A dead owner releases it automatically.
     let status = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
@@ -56,6 +69,10 @@ fn lock_domain(directory: &Path, domain: &str) -> std::io::Result<Option<File>> 
 }
 
 fn save_journal(directory: &Path, journal: &Journal) -> std::io::Result<PathBuf> {
+    let encoded = serde_json::to_vec(journal).map_err(std::io::Error::other)?;
+    if encoded.len() > MAX_JOURNAL_BYTES || !recoverable_priors(journal) {
+        return Err(std::io::Error::other("unrecoverable substitution journal"));
+    }
     let path = journal_path(directory, journal);
     let temp = directory.join(format!(
         ".{}-{}-{}.tmp",
@@ -68,7 +85,7 @@ fn save_journal(directory: &Path, journal: &Journal) -> std::io::Result<PathBuf>
         .create_new(true)
         .mode(0o600)
         .open(&temp)?;
-    file.write_all(&serde_json::to_vec(journal).map_err(std::io::Error::other)?)?;
+    file.write_all(&encoded)?;
     file.sync_all()?;
     // Hard-link promotion is atomic and refuses to replace an older journal after PID reuse.
     fs::hard_link(&temp, &path)?;
@@ -135,6 +152,9 @@ fn encode(value: &CFType) -> Option<String> {
         kCFPropertyListBinaryFormat_v1_0,
     )
     .ok()?;
+    if data.bytes().len() > MAX_PRIOR_HEX_BYTES / 2 {
+        return None;
+    }
     Some(
         data.bytes()
             .iter()
@@ -144,7 +164,7 @@ fn encode(value: &CFType) -> Option<String> {
 }
 
 fn decode(encoded: &str) -> Option<CFType> {
-    if !encoded.len().is_multiple_of(2) || encoded.len() > 1_000_000 {
+    if !encoded.len().is_multiple_of(2) || encoded.len() > MAX_PRIOR_HEX_BYTES {
         return None;
     }
     let bytes = encoded
@@ -164,8 +184,15 @@ fn same(a: Option<&CFType>, b: Option<&CFType>) -> bool {
     }
 }
 
+fn recoverable_priors(journal: &Journal) -> bool {
+    journal.priors.values().all(|value| value.as_deref().is_none_or(|encoded| decode(encoded).is_some()))
+}
+
 fn restore(journal: &Journal) -> BTreeMap<String, String> {
     let mut outcome = BTreeMap::new();
+    if !valid_domain(&journal.domain) || !recoverable_priors(journal) {
+        return journal.written.iter().map(|key| (key.clone(), "restore_failed".to_owned())).collect();
+    }
     // CFPreferences caches app domains. Refresh before comparing so a value changed by
     // the user while the owner was alive is not mistaken for our cached false value.
     if !synchronize(&journal.domain) {
@@ -245,10 +272,15 @@ fn read_journal(path: &Path) -> Option<Journal> {
         return None;
     }
     let metadata = fs::metadata(path).ok()?;
-    if !metadata.is_file() || metadata.len() > 2_000_000 {
+    if !metadata.is_file() || metadata.len() > MAX_JOURNAL_BYTES as u64 {
         return None;
     }
-    let journal: Journal = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    let mut encoded = Vec::new();
+    File::open(path).ok()?.take(MAX_JOURNAL_BYTES as u64 + 1).read_to_end(&mut encoded).ok()?;
+    if encoded.len() > MAX_JOURNAL_BYTES {
+        return None;
+    }
+    let journal: Journal = serde_json::from_slice(&encoded).ok()?;
     if journal.version != 1
         || !valid_domain(&journal.domain)
         || journal.owner_pid <= 0
@@ -256,6 +288,7 @@ fn read_journal(path: &Path) -> Option<Journal> {
         || journal.written.len() > KEYS.len()
         || journal.written.iter().collect::<std::collections::BTreeSet<_>>().len() != journal.written.len()
         || journal.priors.len() != journal.written.len()
+        || !recoverable_priors(&journal)
         || journal
             .written
             .iter()
@@ -268,6 +301,9 @@ fn read_journal(path: &Path) -> Option<Journal> {
 
 fn recover_domain(directory: &Path, domain: &str) -> Vec<RecoveryReport> {
     let mut reports = Vec::new();
+    if !valid_domain(domain) {
+        return reports;
+    }
     let Ok(entries) = fs::read_dir(directory) else {
         return reports;
     };

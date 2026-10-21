@@ -38,6 +38,7 @@ pub struct SubstitutionSuspension {
     stdout: ChildStdout,
     buffer: Vec<u8>,
     report: SubstitutionReport,
+    ready_received: bool,
 }
 
 impl SubstitutionSuspension {
@@ -98,7 +99,7 @@ impl SubstitutionSuspension {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|_| EngineError::SubstitutionGuardFailed)?;
-        let mut stdin = child
+        let stdin = child
             .stdin
             .take()
             .ok_or(EngineError::SubstitutionGuardFailed)?;
@@ -117,28 +118,27 @@ impl SubstitutionSuspension {
             seconds: OWNER_SECONDS,
         })
         .map_err(|_| EngineError::SubstitutionGuardFailed)?;
-        stdin
-            .write_all(&request)
-            .and_then(|_| stdin.write_all(b"\n"))
-            .map_err(|_| EngineError::SubstitutionGuardFailed)?;
         let mut owner = Self {
             child,
             stdin: Some(stdin),
             stdout,
             buffer: Vec::new(),
             report: SubstitutionReport::skipped("app_domain", Some(domain.to_owned())),
+            ready_received: false,
         };
+        let stdin = owner.stdin.as_mut().expect("new owner has stdin");
+        if stdin.write_all(&request).and_then(|_| stdin.write_all(b"\n")).is_err() {
+            return Err(owner.rollback_error(EngineError::SubstitutionGuardFailed));
+        }
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
             if let Err(error) = check() {
-                let _ = owner.finish();
-                return Err(error);
+                return Err(owner.rollback_error(error));
             }
             let event = match owner.poll_event() {
                 Ok(value) => value,
                 Err(error) => {
-                    let _ = owner.finish();
-                    return Err(error);
+                    return Err(owner.rollback_error(error));
                 }
             };
             if let Some(event) = event {
@@ -147,40 +147,77 @@ impl SubstitutionSuspension {
                         suspended,
                         already_off,
                     } => {
-                        let unique = suspended.iter().chain(&already_off).collect::<std::collections::BTreeSet<_>>();
-                        if suspended.iter().any(|key| !KEYS.contains(&key.as_str()))
-                            || already_off.iter().any(|key| !KEYS.contains(&key.as_str()))
-                            || unique.len() != KEYS.len()
-                        {
-                            let _ = owner.finish();
-                            return Err(EngineError::SubstitutionGuardFailed);
+                        if !owner.accept_ready(suspended, already_off) || owner.child.try_wait().ok().flatten().is_some() {
+                            return Err(owner.rollback_error(EngineError::SubstitutionGuardFailed));
                         }
-                        owner.report.suspended = suspended;
-                        owner.report.already_off = already_off;
                         let report = owner.report.clone();
                         return Ok((Some(owner), report));
                     }
                     GuardEvent::Error { code } => {
-                        return Err(if code == "substitution_journal_failed" {
+                        return Err(if !owner.accept_error(&code) {
+                            EngineError::SubstitutionRestoreUnconfirmed
+                        } else if code == "substitution_journal_failed" {
                             EngineError::SubstitutionJournalFailed
                         } else {
                             EngineError::SubstitutionGuardFailed
                         });
                     }
-                    GuardEvent::Finished { .. } => {
-                        return Err(EngineError::SubstitutionGuardFailed);
+                    GuardEvent::Finished { reason, restoration } => {
+                        owner.accept_finished(reason, restoration);
+                        return Err(if owner.report.restoration_confirmed() { EngineError::SubstitutionGuardFailed } else { EngineError::SubstitutionRestoreUnconfirmed });
                     }
                 }
             }
             if owner.child.try_wait().ok().flatten().is_some() {
-                return Err(EngineError::SubstitutionGuardFailed);
+                return Err(owner.rollback_error(EngineError::SubstitutionGuardFailed));
             }
             if Instant::now() >= deadline {
-                let _ = owner.finish();
-                return Err(EngineError::SubstitutionGuardTimeout);
+                return Err(owner.rollback_error(EngineError::SubstitutionGuardTimeout));
             }
             thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    fn rollback_error(self, error: EngineError) -> EngineError {
+        if self.finish().restoration_confirmed() { error } else { EngineError::SubstitutionRestoreUnconfirmed }
+    }
+
+    fn accept_ready(&mut self, suspended: Vec<String>, already_off: Vec<String>) -> bool {
+        let unique = suspended.iter().chain(&already_off).collect::<std::collections::BTreeSet<_>>();
+        if self.ready_received || unique.len() != KEYS.len() || suspended.len() + already_off.len() != KEYS.len()
+            || unique.iter().any(|key| !KEYS.contains(&key.as_str()))
+        {
+            return false;
+        }
+        self.report.suspended = suspended;
+        self.report.already_off = already_off;
+        self.ready_received = true;
+        true
+    }
+
+    fn accept_error(&mut self, code: &str) -> bool {
+        // These errors are emitted only before mutation or after confirmed setup rollback.
+        // Any unknown error, or an error after ready, cannot prove restoration.
+        let restored = !self.ready_received && matches!(code,
+            "substitution_guard_invalid" | "substitution_guard_busy" | "substitution_guard_failed" | "substitution_journal_failed");
+        self.report.restoration = Some(if restored { "restored" } else { "unconfirmed" }.to_owned());
+        restored
+    }
+
+    fn accept_finished(&mut self, reason: String, restoration: BTreeMap<String, String>) -> bool {
+        if !self.ready_received || !matches!(reason.as_str(), "closed" | "terminated" | "deadline")
+            || restoration.iter().any(|(key, status)| !KEYS.contains(&key.as_str())
+                || !matches!(status.as_str(), "restored" | "preserved_user_change" | "restore_failed"))
+            || restoration.len() != self.report.suspended.len()
+            || self.report.suspended.iter().any(|key| !restoration.contains_key(key))
+        {
+            self.report.restoration = Some("unconfirmed".to_owned());
+            return false;
+        }
+        self.report.reason = Some(reason);
+        self.report.restoration = Some(if restoration.values().any(|status| status == "restore_failed") { "restore_failed" } else { "restored" }.to_owned());
+        self.report.keys = restoration;
+        true
     }
 
     fn poll_event(&mut self) -> Result<Option<GuardEvent>, EngineError> {
@@ -212,41 +249,27 @@ impl SubstitutionSuspension {
         self.stdin.take();
         let deadline = Instant::now() + Duration::from_secs(2);
         while Instant::now() < deadline {
-            if let Ok(Some(GuardEvent::Finished {
-                reason,
-                restoration,
-            })) = self.poll_event()
-            {
-                if !matches!(reason.as_str(), "closed" | "terminated" | "deadline")
-                    || restoration.iter().any(|(key, status)| {
-                        !KEYS.contains(&key.as_str())
-                            || !matches!(
-                                status.as_str(),
-                                "restored" | "preserved_user_change" | "restore_failed"
-                            )
-                    })
-                    || restoration.len() != self.report.suspended.len()
-                    || self.report.suspended.iter().any(|key| !restoration.contains_key(key))
-                {
-                    break;
-                }
-                self.report.reason = Some(reason);
-                self.report.restoration = Some(
-                    if restoration
-                        .values()
-                        .any(|status| status == "restore_failed")
-                    {
-                        "restore_failed"
-                    } else {
-                        "restored"
+            // Once wait reports exit, every final byte is in the pipe. Drain all complete
+            // events before interpreting that exit; ready+finished can arrive together.
+            let exited = self.child.try_wait().ok().flatten().is_some();
+            for _ in 0..32 {
+                match self.poll_event() {
+                    Ok(Some(GuardEvent::Ready { suspended, already_off })) => {
+                        self.accept_ready(suspended, already_off);
                     }
-                    .to_owned(),
-                );
-                self.report.keys = restoration;
-                let _ = self.child.try_wait();
-                return self.report.clone();
+                    Ok(Some(GuardEvent::Finished { reason, restoration })) => {
+                        self.accept_finished(reason, restoration);
+                        return self.report.clone();
+                    }
+                    Ok(Some(GuardEvent::Error { code })) => {
+                        self.accept_error(&code);
+                        return self.report.clone();
+                    }
+                    Ok(None) => break,
+                    Err(_) => continue,
+                }
             }
-            if self.child.try_wait().ok().flatten().is_some() {
+            if exited {
                 break;
             }
             thread::sleep(Duration::from_millis(10));

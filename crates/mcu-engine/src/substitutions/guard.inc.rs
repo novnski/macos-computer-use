@@ -20,6 +20,17 @@ fn parent_closed() -> bool {
         Some(code) if code == libc::EAGAIN || code == libc::EWOULDBLOCK || code == libc::EINTR))
 }
 
+fn setup_rollback(directory: &Path, path: Option<&PathBuf>, journal: &Journal) {
+    let outcome = restore(journal);
+    let failed = outcome.values().any(|status| status == "restore_failed");
+    if !failed && let Some(path) = path {
+        let _ = remove_journal(directory, path);
+    }
+    emit(&GuardEvent::Error {
+        code: if failed { "substitution_restore_unconfirmed" } else { "substitution_guard_failed" }.to_owned(),
+    });
+}
+
 pub fn run_guard_stdio() -> i32 {
     TERMINATED.store(false, Ordering::Release);
     unsafe {
@@ -71,7 +82,10 @@ pub fn run_guard_stdio() -> i32 {
         });
         return 1;
     };
-    let _ = recover_domain(&directory, &request.domain);
+    if recover_domain(&directory, &request.domain).iter().any(|report| report.restoration != "restored") {
+        emit(&GuardEvent::Error { code: "substitution_restore_unconfirmed".to_owned() });
+        return 1;
+    }
     // If recovery could not restore a prior journal, never record its false values as priors.
     let prefix = format!("{}-", request.domain);
     if fs::read_dir(&directory)
@@ -164,24 +178,12 @@ pub fn run_guard_stdio() -> i32 {
             .iter()
             .any(|key| !is_false(read_value(&journal.domain, key).as_ref()))
     {
-        let outcome = restore(&journal);
-        if !outcome.values().any(|status| status == "restore_failed")
-            && let Some(path) = path.as_ref()
-        {
-            let _ = remove_journal(&directory, path);
-        }
-        emit(&GuardEvent::Error {
-            code: "substitution_guard_failed".to_owned(),
-        });
+        setup_rollback(&directory, path.as_ref(), &journal);
         return 1;
     }
     let flags = unsafe { libc::fcntl(libc::STDIN_FILENO, libc::F_GETFL) };
     if flags < 0 || unsafe { libc::fcntl(libc::STDIN_FILENO, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
-        let outcome = restore(&journal);
-        if !outcome.values().any(|status| status == "restore_failed") && let Some(path) = path.as_ref() {
-            let _ = remove_journal(&directory, path);
-        }
-        emit(&GuardEvent::Error { code: "substitution_guard_failed".to_owned() });
+        setup_rollback(&directory, path.as_ref(), &journal);
         return 1;
     }
     emit(&GuardEvent::Ready { suspended: written.clone(), already_off });
