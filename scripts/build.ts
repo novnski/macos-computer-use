@@ -440,6 +440,8 @@ await run([
   "mcu-substitution-guard",
   "-p",
   "mcu-telemetry",
+  "-p",
+  "mcu-browser",
 ]);
 // The subprocess fixture travels to the VM under build/, outside the distributable products.
 await copyFile(
@@ -452,6 +454,8 @@ for (const binary of [
   "mcu-gateway",
   "mcu-app",
   "mcu-substitution-guard",
+  "mcu-browser-host",
+  "mcu-browser-probe",
 ]) {
   await copyFile(
     resolve(root, "target/release", binary),
@@ -460,7 +464,13 @@ for (const binary of [
   await chmod(resolve(root, "dist", binary), 0o755);
 }
 const rustProducts: Record<string, { sha256: string; bytes: number }> = {};
-for (const binary of ["mcu-server", "mcu-app", "mcu-substitution-guard"]) {
+for (const binary of [
+  "mcu-server",
+  "mcu-app",
+  "mcu-substitution-guard",
+  "mcu-browser-host",
+  "mcu-browser-probe",
+]) {
   const bytes = await readFile(resolve(root, "dist", binary));
   rustProducts[binary] = {
     sha256: createHash("sha256").update(bytes).digest("hex"),

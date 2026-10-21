@@ -96,11 +96,15 @@ pub async fn write_packet(
     let transfer_id = uuid::Uuid::new_v4().to_string();
     let total = bytes.len().div_ceil(NATIVE_CHUNK_BYTES);
     for (sequence, part) in bytes.chunks(NATIVE_CHUNK_BYTES).enumerate() {
-        let chunk = json!({
+        let mut chunk = json!({
             "type": "cdp_chunk", "clientId": packet["clientId"], "transferId": transfer_id,
-            "messageId": packet["message"]["id"], "sessionId": packet["message"]["sessionId"],
+            "messageId": packet["message"]["id"],
             "sequence": sequence, "total": total, "bytes": bytes.len(), "data": STANDARD.encode(part),
         });
+        // The extension compares the outer/decoded identities exactly: absent is not JSON null.
+        if let Some(session) = packet["message"].get("sessionId") {
+            chunk["sessionId"] = session.clone();
+        }
         let encoded =
             serde_json::to_vec(&chunk).map_err(|_| io::Error::other("chunk encoding failed"))?;
         write_frame(writer, &encoded).await?;

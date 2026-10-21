@@ -115,3 +115,19 @@ Static results are recorded below when complete. VM E2E is intentionally not run
 implementation session; the orchestrator owns lab execution. A framed fixture peer proves
 transport behavior, not real Chrome/extension DOM parity or the later policy/permission gates.
 RM-051 is not completion-certified until the VM artifact and real-extension gate are reviewed.
+
+Static handover, 2026-10-21:
+
+- `cargo fmt --all -- --check`: passed.
+- `cargo clippy -p mcu-browser --all-targets --locked -- -D warnings`: passed
+  (`/tmp/rm051-clippy.log`).
+- `bun run check`: passed; three existing warnings and one existing info diagnostic remain in
+  unrelated files (`/tmp/rm051-check.log`). Changed files have no lint/format diagnostics.
+- `bunx tsc -p eval --noEmit`: passed after `bun install --frozen-lockfile` in `eval/`
+  (`/tmp/rm051-eval-check.log`); no dependency manifest/lockfile changed for that install.
+- `bun run check:staged-size` and `git diff --check`: passed.
+- Full `bun run build`: started, then stopped at the parent's explicit instruction to centralize
+  full builds. The worktree's shell/Bun/Swift descendants received SIGTERM and a process readback
+  confirmed none remained. No full-build verdict is claimed (`/tmp/rm051-build.log`).
+- VM E2E, Chrome/extension and performance gates: not run by this side session. The parent owns
+  those gates and the final integration build. No UI test, browser or native fixture ran on the host.
