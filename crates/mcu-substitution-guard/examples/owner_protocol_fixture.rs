@@ -50,12 +50,17 @@ fn main() {
             emit("{\"event\":\"error\",\"code\":\"substitution_restore_unconfirmed\"}\n")
         }
         "defer_ready_until_eof"
+        | "defer_ready_until_eof_unknown"
         | "malformed_ready_unknown"
         | "restore_failed"
         | "finish_on_eof" => {
+            let deferred = matches!(
+                scenario.as_str(),
+                "defer_ready_until_eof" | "defer_ready_until_eof_unknown"
+            );
             if scenario == "malformed_ready_unknown" {
                 emit("{\"event\":\"ready\",\"suspended\":[],\"alreadyOff\":[]}\n");
-            } else if scenario != "defer_ready_until_eof" {
+            } else if !deferred {
                 emit(&ready());
             }
             // Block on the actual owner lifetime boundary, never a timing sleep. Discard
@@ -67,8 +72,15 @@ fn main() {
                     Ok(_) => {}
                 }
             }
-            if scenario == "defer_ready_until_eof" {
-                emit(&(ready() + &finished("restored")));
+            if deferred {
+                emit(
+                    &(ready()
+                        + &finished(if scenario == "defer_ready_until_eof_unknown" {
+                            "restore_failed"
+                        } else {
+                            "restored"
+                        })),
+                );
             } else {
                 emit(&finished(if scenario == "restore_failed" {
                     "restore_failed"
