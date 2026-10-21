@@ -3,7 +3,7 @@ impl MigrationServer {
     /// Type into the observed focused editable control with a guarded route and exact readback.
     #[tool(
         name = "mcu_rust_type_text",
-        description = "Type non-empty text into the focused, revalidated observed editable target. Secure fields refuse; replace of non-empty text requires overwrite=true. Auto, Accessibility and whole-value routes are background-only and never use the clipboard. Exact readable content is checked after dispatch; uncertain outcomes require a fresh observation and must never be replayed. Returns a successor observation only when safe."
+        description = "Type non-empty text into the focused, revalidated observed editable target. Secure fields refuse; replace of non-empty text requires overwrite=true. Auto, Accessibility and whole-value routes are background-only and never use the clipboard. Exact readable content is checked after dispatch. Only typing.verified=true confirms it; otherwise observe again and never replay. Returns a successor observation only when safe."
     )]
     async fn rust_type_text(
         &self,
@@ -85,7 +85,14 @@ impl MigrationServer {
             Ok(result) => {
                 let structured =
                     serde_json::to_value(&result).expect("Rust type-text result is serializable");
-                span.finish(Outcome::Success, None);
+                if !result.typing.as_ref().is_some_and(|typing| typing.verified) {
+                    span.finish(
+                        Outcome::Unknown,
+                        Some(SafeLabel::from_static("rust_type_text_unverified")),
+                    );
+                } else {
+                    span.finish(Outcome::Success, None);
+                }
                 let mut response =
                     CallToolResult::success(vec![ContentBlock::text(structured.to_string())]);
                 response.structured_content = Some(structured);
@@ -149,6 +156,9 @@ fn type_text_safe_error_code(code: &str) -> &'static str {
         "stale_observation" => "stale_observation",
         "element_not_observed" => "element_not_observed",
         "element_changed" => "element_changed",
+        "element_identity_unavailable" => "element_identity_unavailable",
+        "element_disabled" => "element_disabled",
+        "action_preparation_failed" => "action_preparation_failed",
         "secure_field" => "secure_field",
         "no_focused_element" => "no_focused_element",
         "unsupported_value_target" => "unsupported_value_target",
@@ -158,12 +168,14 @@ fn type_text_safe_error_code(code: &str) -> &'static str {
         "unsupported_text_character" => "unsupported_text_character",
         "invalid_text_range" => "invalid_text_range",
         "application_not_found" => "application_not_found",
+        "application_discovery_failed" => "application_discovery_failed",
         "accessibility_not_allowed" => "accessibility_not_allowed",
         "accessibility_read_failed" => "accessibility_read_failed",
         "accessibility_action_outcome_unknown" => "accessibility_action_outcome_unknown",
         "app_unresponsive" => "app_unresponsive",
         "user_interaction_active" => "user_interaction_active",
         "user_intervention_requires_observation" => "user_intervention_requires_observation",
+        "intervention_monitor_unavailable" => "intervention_monitor_unavailable",
         "successor_interrupted" => "successor_interrupted",
         "cancelled" => "cancelled",
         "cancelled_after_dispatch" => "cancelled_after_dispatch",
