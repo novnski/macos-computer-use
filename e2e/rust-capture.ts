@@ -24,6 +24,10 @@ import {
   waitForNativeTarget,
 } from "./rust-capture-readiness.js";
 import { captureRefusal, windowNotFound } from "./rust-capture-refusals.js";
+import {
+  prepareCaptureJs,
+  verifyCaptureJs,
+} from "./rust-js-native-coexistence.js";
 import { signForTests } from "./sign.js";
 
 assert.equal(process.env.MACOS_COMPUTER_USE_E2E_VM, "1", "run through vm-e2e");
@@ -162,6 +166,7 @@ try {
     "e2e/CapturePrivacyFixture.swift",
   );
   const connection = await client();
+  await prepareCaptureJs(connection);
   for (let index = 0; index < 20; index++) {
     const started = performance.now();
     const result = await capture(connection, bundleId, granted.windowId);
@@ -202,8 +207,10 @@ try {
       );
     }
   }
-  const focused = await capture(connection, bundleId);
-  assert.equal(focused.isError, false, JSON.stringify(focused));
+  privacyRegressions.javascriptLifetime = await verifyCaptureJs(
+    connection,
+    bundleId,
+  );
   const translucent = await fixture(
     "Rust Capture Translucent",
     "dev.novnski.macos-computer-use.translucent.capture-granted",

@@ -136,6 +136,30 @@ try {
     /stale_observation/,
     "D3's option is accepted before the engine refuses the missing observation",
   );
+  let unsupportedText = "";
+  let unsupported: Awaited<ReturnType<typeof client.callTool>> | undefined;
+  try {
+    unsupported = await client.callTool({
+      name: "mcu_rust_type_text",
+      arguments: {
+        observation_id: "00000000-0000-4000-8000-000000000000",
+        text: "x",
+        unknown_substitution_policy: true,
+      },
+    });
+  } catch (error) {
+    unsupportedText = String(error);
+  }
+  if (unsupported) {
+    assert.equal(unsupported.isError, true, "unknown options are rejected");
+    unsupportedText =
+      unsupported.content.find((item) => item.type === "text")?.text ?? "";
+  }
+  assert.ok(
+    !unsupportedText.includes("stale_observation"),
+    "unknown option reached the engine",
+  );
+  assert.match(unsupportedText, /unknown field|invalid.*param|invalid.*input/i);
   result = await client.callTool({
     name: "mcu_migration_status",
     arguments: {},

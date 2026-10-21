@@ -93,3 +93,31 @@ Acceptance records and trace paths are retained in
 
 The central integration lane owns VM execution. Static compilation does not
 certify these runtime cases; the VM artifact remains the acceptance evidence.
+
+## Current-main integration preparation
+
+The four RM-050 commits through `93da1b5` are replayed in order onto main `e3de385`.
+The shared Cargo changes retain both ScreenCaptureKit and the substitution helper.
+Server startup handles `--substitution-guard` before initializing MCP or JavaScript,
+and the JavaScript isolate uses its own generation tokens within the connection's
+lifetime. Native engine requests and observations retain their existing ownership.
+
+The combined `rust-foundation` catalog assertion includes both JavaScript tools and
+D3's `disable_substitutions`. A valid D3 option reaches stale-observation validation;
+an unknown option is still rejected before reaching the engine. The `rust-capture`
+suite now requires its exact native pixels after JavaScript timeout/reset and checks
+that captures preserve a JavaScript binding. The connected `rust-type-text-d3` suite
+uses observations acquired before each JavaScript timeout/reset for a real guarded
+insertion, exact fixture readback, exact preference restoration and journal cleanup.
+These additions are VM-only acceptance cases; this preparation does not claim a pass.
+
+The central functional gate is `rust-js rust-foundation rust-observe rust-capture
+capture-privacy rust-protected-target rust-blocklist rust-type-text rust-type-text-d2
+rust-type-text-d3 rust-app gateway-rust`. Stage the D3 owner-protocol
+example as described in `rust-substitutions.md` before syncing the guest. Build and
+run the suites centrally; keep existing D3/RM-025A artifacts as historical evidence.
+An alternating same-VM main/candidate release performance run remains required by
+`evaluation.md` and `RUST-MIGRATION.md`; no latency or token improvement is claimed.
+RM-051 still owns browser transport, RM-052 browser site policy, RM-053 browser API
+parity and RM-080 the production catalog and binding integration. This branch keeps
+the explicit unsupported bridge and does not mark RM-050 complete.
