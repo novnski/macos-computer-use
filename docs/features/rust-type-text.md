@@ -74,6 +74,12 @@ bundle lookup with workspace name/bundle candidates, filters and deduplicates by
 preserves ambiguity for multiple live matches. Action-time liveness checks remain authoritative
 because a process can still exit after discovery.
 
+During action-time checkpoints, a missing `NSRunningApplication` lookup by itself is not proof
+that a target exited: AppKit can briefly omit a live PID during a long key sequence. For a
+positive PID, only an explicit `isTerminated` entry or `kill(pid, 0)` returning `ESRCH` reports
+termination; `EPERM` and a nil AppKit lookup leave the action to its other focus, intervention
+and readback guards.
+
 Case-variant bundle lookup while a workspace snapshot is stale is not yet certified; the exact
 bundle path used by production observations and this gate is certified.
 

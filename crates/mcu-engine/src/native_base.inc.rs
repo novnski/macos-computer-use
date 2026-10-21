@@ -493,5 +493,7 @@
         process_missing(pid)
             || NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
                 .as_deref()
-                .is_none_or(NSRunningApplication::isTerminated)
+                // AppKit can temporarily miss a live PID during a long key sequence.
+                // Only an explicit terminated entry or an OS-confirmed ESRCH is death.
+                .is_some_and(NSRunningApplication::isTerminated)
     }
