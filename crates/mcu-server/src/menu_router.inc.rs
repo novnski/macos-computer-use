@@ -30,9 +30,9 @@ impl MigrationServer {
         annotations(
             title = "List or invoke app menu",
             read_only_hint = false,
-            destructive_hint = false,
+            destructive_hint = true,
             idempotent_hint = false,
-            open_world_hint = false
+            open_world_hint = true
         )
     )]
     async fn rust_menu(
@@ -96,13 +96,17 @@ impl MigrationServer {
                 )])
             }
             Err(error) => {
+                let outcome = error_outcome(&error);
                 span.finish(
-                    error_outcome(&error),
+                    outcome,
                     Some(SafeLabel::from_static("rust_menu_failed")),
                 );
-                CallToolResult::error(vec![ContentBlock::text(format!(
-                    "rust_menu_failed: {error}"
-                ))])
+                let message = format!("rust_menu_failed: {error}");
+                let mut result = CallToolResult::error(vec![ContentBlock::text(message.clone())]);
+                result.structured_content = Some(serde_json::json!({
+                    "ok": false, "code": error.code(), "outcome": outcome, "message": message,
+                }));
+                result
             }
         }
     }

@@ -223,25 +223,31 @@ impl EngineSocketClient {
             .map_err(|error| EngineError::Transport(error.to_string()))?;
         let _cancel_watch = if matches!(
             &request,
-            EngineRequest::Wait(_) | EngineRequest::Batch(_) | EngineRequest::Workflow(_)
+            EngineRequest::Wait(_)
+                | EngineRequest::Batch(_)
+                | EngineRequest::Workflow(_)
+                | EngineRequest::MenuInvoke(_)
+                | EngineRequest::SystemAction(_)
         ) {
             Some(ClientCancellationWatch::start(&stream, &control)?)
         } else {
             None
         };
         control.check_before_dispatch()?;
-        let sequence = matches!(
-            &request,
-            EngineRequest::Batch(_) | EngineRequest::Workflow(_)
-        );
+        let delivery = match &request {
+            EngineRequest::Batch(_) | EngineRequest::Workflow(_) => Some("workflow"),
+            EngineRequest::MenuInvoke(_) => Some("menu command"),
+            EngineRequest::SystemAction(_) => Some("system action"),
+            _ => None,
+        };
         // Once the frame starts leaving this process, transport failure cannot prove that
-        // the sequence sent no input. Do not turn a lost handoff into a replayable error.
+        // a mutation sent no input. Connect and preflight failures above remain distinct.
         let sent_error = |message: String| {
-            if sequence {
+            if let Some(delivery) = delivery {
                 EngineError::Remote {
                     code: "engine_transport_failed".to_string(),
                     message: format!(
-                        "{message}; workflow delivery is unknown; observe before deciding what to do and do not replay"
+                        "{message}; {delivery} delivery is unknown; observe before deciding what to do and do not replay"
                     ),
                     outcome: Outcome::Unknown,
                 }
@@ -280,7 +286,9 @@ impl EngineSocketClient {
         }
         match (reply.ok, reply.data, reply.error) {
             (true, Some(data), None) => Ok(data),
-            (false, None, Some(error)) if sequence && error.code == "engine_reply_too_large" => {
+            (false, None, Some(error))
+                if delivery.is_some() && error.code == "engine_reply_too_large" =>
+            {
                 Err(sent_error(error.message))
             }
             (false, None, Some(error)) => Err(EngineError::Remote {

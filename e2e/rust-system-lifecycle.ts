@@ -11,6 +11,7 @@ import {
 } from "node:fs/promises";
 import { resolve } from "node:path";
 import { frontmostApp } from "./focus-guard.js";
+import { verifyRm044Transport } from "./rust-rm044-transport.js";
 import {
   data,
   eventually,
@@ -364,6 +365,8 @@ try {
 
   await verifySystemMenuIntegration(lab, pid, before.pid);
   pass("menu and lifecycle authority coexist across a native window change");
+  await verifyRm044Transport(lab, pid);
+  pass("native menu and lifecycle transport cancellation and lost handoffs");
 
   await verifySystemPassiveReads(lab, pid);
   pass(

@@ -98,7 +98,10 @@ impl MigrationServer {
                     // A remote cancel can precede the queued local task's first connection.
                     // Retire both controls so that task cannot dispatch after cancellation.
                     control.cancel();
-                    remote.cancel(id)?;
+                    // A saturated host can reject the separate cancel connection. Preserve the
+                    // original request's own terminal outcome. Watched calls also cancel through
+                    // peer EOF without needing another host admission slot.
+                    let _ = remote.cancel(id);
                     tokio::time::timeout(Duration::from_secs(5), &mut task)
                         .await
                         .map_err(|_| EngineError::Transport(

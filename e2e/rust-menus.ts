@@ -354,6 +354,7 @@ async function exerciseMenus() {
     bundleId,
     fixtureState,
     tracePath,
+    engineSocket: socketPath,
     readState,
     call,
     resultText,

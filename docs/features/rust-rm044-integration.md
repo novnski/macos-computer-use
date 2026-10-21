@@ -72,6 +72,9 @@ VM verdict for these slices. A static pass is not a native runtime result.
 The lock-contention check additionally saves the before/after native fixture state under the
 lifecycle artifact's `private/lock-contention.json`; both `action_busy` replies are preserved in
 `private/receipts.json`.
+The [transport follow-up](rust-rm044-transport.md) requires staging its test-side client example
+before VM sync and adds `private/rm044-transport.json`. Saturated menu/system cancellation and
+lost/oversized native replies must pass with the same unmodified product binaries.
 
 The replay session passed workspace rustfmt, TypeScript `tsc --noEmit`, Biome for the seven
 relevant TypeScript files, static fixture-safety checks, and `swiftc -typecheck` on the lifecycle

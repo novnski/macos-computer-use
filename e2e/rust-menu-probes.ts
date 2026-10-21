@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { Client } from "@modelcontextprotocol/client";
+import { saturateEngineConnections } from "./rust-workflows-wire.js";
 
 export type MenuProbeState = {
   invocations: { name: string; active: boolean }[];
@@ -51,6 +52,7 @@ type ProbeContext = {
   bundleId: string;
   fixtureState: string;
   tracePath: string;
+  engineSocket: string;
   readState: () => Promise<MenuProbeState>;
   call: (args: Record<string, unknown>) => ReturnType<Client["callTool"]>;
   resultText: (reply: { content: { type: string; text?: string }[] }) => string;
@@ -224,33 +226,45 @@ export async function runMenuProbes(context: ProbeContext) {
     (state) => state.menuProbeStarted,
     "second invoke read entered fault",
   );
-  const cancelStarted = performance.now();
-  cancelled.abort();
-  const cancelledReply = await pending;
-  const terminal = await eventually(
-    async () =>
-      (await readFile(tracePath, "utf8"))
-        .trim()
-        .split("\n")
-        .filter(Boolean)
-        .map(
-          (line) =>
-            JSON.parse(line) as {
-              event: string;
-              fields?: { operation?: string; outcome?: string };
-            },
-        ),
-    (events) =>
-      events.some(
-        (event) =>
-          event.event === "span_end" &&
-          event.fields?.operation === "engine.menu_invoke" &&
-          event.fields?.outcome === "cancelled",
-      ),
-    "engine confirmed menu cancellation",
+  // The actual invoke owns one connection; seven unfinished peers block the separate cancel
+  // frame. Only closure of the invoke's own socket can deliver cancellation to the host.
+  const releaseConnections = await saturateEngineConnections(
+    context.engineSocket,
   );
-  const cancelMs = performance.now() - cancelStarted;
-  assert.ok(cancelMs < 1_000, `engine cancelled promptly: ${cancelMs}ms`);
+  const { cancelledReply, terminal, cancelMs } = await (async () => {
+    try {
+      const cancelStarted = performance.now();
+      cancelled.abort();
+      const cancelledReply = await pending;
+      const terminal = await eventually(
+        async () =>
+          (await readFile(tracePath, "utf8"))
+            .trim()
+            .split("\n")
+            .filter(Boolean)
+            .map(
+              (line) =>
+                JSON.parse(line) as {
+                  event: string;
+                  fields?: { operation?: string; outcome?: string };
+                },
+            ),
+        (events) =>
+          events.some(
+            (event) =>
+              event.event === "span_end" &&
+              event.fields?.operation === "engine.menu_invoke" &&
+              event.fields?.outcome === "cancelled",
+          ),
+        "saturated engine confirmed menu cancellation",
+      );
+      const cancelMs = performance.now() - cancelStarted;
+      assert.ok(cancelMs < 1_000, `engine cancelled promptly: ${cancelMs}ms`);
+      return { cancelledReply, terminal, cancelMs };
+    } finally {
+      releaseConnections();
+    }
+  })();
   assert.equal((await readState()).menuProbeCompleted, false);
   const afterCancel = await eventually(
     readState,
@@ -263,6 +277,7 @@ export async function runMenuProbes(context: ProbeContext) {
     "cancelled late reply cannot dispatch",
   );
   records.push({
+    scenario: "saturated menu cancellation through the active socket",
     cancellation: cancelledReply,
     cancelMs,
     terminal,
