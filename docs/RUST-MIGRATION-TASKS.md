@@ -1,6 +1,6 @@
 # Rust migration task tracker
 
-Updated: 2026-10-20. Branch of record: `main`. This is the canonical resume point for the Rust
+Updated: 2026-10-21. Branch of record: `main`. This is the canonical resume point for the Rust
 migration governed by [RUST-MIGRATION.md](RUST-MIGRATION.md). Evidence details live in
 [`docs/rust-migration/`](rust-migration/); this file owns active/pending work and ordering. Completed
 rows are append-only in the [completion ledger](rust-migration/completed-tasks.md).
@@ -22,14 +22,15 @@ SSD-backed Tart test VMs.
 
 ## Current resume point
 
-`RM-039C` is `in_progress`: finalize first/later/partial successor-read failure semantics, make the
-settlement cap a hard AX-read boundary, and establish Rust action latency gates for immediate,
-unchanged, delayed and unresponsive paths. Consumed actions remain non-replayable throughout.
+`RM-040D` is `in_progress`: add typed-text routing, substitutions policy, line semantics and
+privacy-safe readback on top of the completed observed-key and settled-successor contracts. Every
+route remains observation-authorized and cancellation/intervention safe.
 
-Latest completed checkpoint: `RM-039B`, focused physical-successor gate
-`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T19-29-03-943Z/summary.json`, exact 36-suite
-matrix `2026-10-20T19-35-26-661Z` (30 pass; six cumulative fixture-state misses after an interrupted
-legacy-catalog run), and clean-boot exact six-suite retry `2026-10-20T19-47-19-748Z` (6/6 pass).
+Latest completed checkpoint: `RM-039` via `RM-039C`, focused failure-contract gate
+`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T20-51-14-719Z/summary.json`, final focused
+split `2026-10-21T00-06-54-546Z` (8/11 pass) plus clean-boot exact retry
+`2026-10-21T00-16-59-248Z` (3/3 pass), and same-boot 105-sample performance baseline/candidate
+`2026-10-20T23-56-04-358Z`, `2026-10-21T00-01-00-702Z` with a passing transition gate.
 
 ## Tasks
 
@@ -38,10 +39,8 @@ legacy-catalog run), and clean-boot exact six-suite retry `2026-10-20T19-47-19-7
 | RM-012 | pending | RM-080, RM-063 | Make the Rust gateway the production installer/CLI default, prove direct-client compatibility, then delete the TypeScript gateway. | Gate: production gateway/distribution E2E with no `gateway.js` child. |
 | RM-014 | pending | RM-060, RM-061, RM-063 | Replace the production Swift menu-bar/settings/setup shell with GPUI and the embedded Rust engine. | Gate: signed production identity launches and all interface/setup E2Es pass. |
 | RM-025 | pending | RM-023, RM-035 | Replace proof capture with production capture parity: ScreenCaptureKit, first-capture confirmation, protected/privacy exclusions, multi-display scale/rotation and video/session paths. | Gate: capture/privacy, OCR, display and recording E2Es pass on Rust. |
-| RM-039 | pending | RM-039A, RM-039B, RM-039C | Add settled successor reads, stable effects and observation refresh rules without making uncertain actions replayable. | Gate: native-actions effect/settle cases pass with bounded latency. |
-| RM-039C | in_progress | RM-039B | Finalize refresh/post-read failure semantics and action performance budgets. | Gate: uncertain outcomes stay non-replayable and the VM speed gate passes. |
 | RM-040 | pending | RM-040A, RM-040B, RM-040C, RM-040D | Complete background/foreground keyboard, chords, holds and typed-text routes. | Gate: all native-actions and Chromium keyboard cases pass. |
-| RM-040D | pending | RM-039, RM-040B | Add typed-text routing, substitutions policy, line semantics and readback without logging text. | Gate: native-actions and Chromium text cases pass with privacy scans. |
+| RM-040D | in_progress | RM-039, RM-040B | Add typed-text routing, substitutions policy, line semantics and readback without logging text. | Gate: native-actions and Chromium text cases pass with privacy scans. |
 | RM-043 | pending | RM-039, RM-040, RM-042 | Port batch, waits and workflows with per-step authority, cancellation, deadlines and repeatable artifacts. | Gate: batch, waits and workflows suites pass on Rust. |
 | RM-044 | pending | RM-024, RM-037 | Port broader AX/system operations: menus, structured actions, system UI, app lifecycle, topology and blocker reads. | Gate: matching native fixture suites pass with production schemas. |
 | RM-045 | pending | RM-025, RM-044 | Port OCR, marks, visual targeting and perception-budget behavior. | Gate: OCR/marks suites pass without focus or privacy regressions. |
@@ -64,9 +63,8 @@ legacy-catalog run), and clean-boot exact six-suite retry `2026-10-20T19-47-19-7
 
 ## Next task order
 
-With `RM-024`, `RM-039A` and `RM-039B` complete, advance settled reads/capture through `RM-039C` →
-`RM-039` →
-`RM-040D` and `RM-025`, then native workflows (`RM-043`–`RM-045`), JavaScript/browser
+With `RM-024` and `RM-039` complete, advance through `RM-040D` and `RM-025`, then native workflows
+(`RM-043`–`RM-045`), JavaScript/browser
 (`RM-050`–`RM-053`), production app/CLI
 (`RM-060`–`RM-063`), cutover/retirement (`RM-080`–`RM-083`), and benchmark cleanup
 (`RM-084`, `RM-085`). Observability tasks `RM-071` and `RM-072` travel with those phases rather

@@ -1,7 +1,7 @@
 # Rust observation parity
 
-Status: RM-024 production observation parity and RM-039A/RM-039B adaptive action successors complete
-on 2026-10-20.
+Status: RM-024 production observation parity and RM-039 adaptive action successors complete on
+2026-10-21.
 
 ## Stable native identity
 
@@ -218,6 +218,6 @@ Evidence:
 - clean-boot exact retry of all six failures: 6/6 pass:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T19-47-19-748Z/summary.json`.
 
-Unchanged physical actions can currently consume the full 1.3-second cap, and a single AX read may
-outlive that cap under an unresponsive target. RM-039C owns the hard read deadline, partial/failure
-authority decision and repeatable Rust action p50/p95 gate.
+RM-039C supersedes the earlier later-read fallback: incomplete, failed or unconfirmed reads never
+grant successor authority. Its hard wall, structural-read rules, quiet confirmation and repeatable
+latency evidence live in [Rust action successor safety and performance](rust-action-successors.md).
