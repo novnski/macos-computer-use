@@ -13,6 +13,7 @@ import { resolve } from "node:path";
 import { frontmostApp } from "./focus-guard.js";
 import { verifyRm044Transport } from "./rust-rm044-transport.js";
 import {
+  actionWireProbe,
   data,
   eventually,
   expectedSystemScenarios,
@@ -36,6 +37,7 @@ const pass = (name: string) => {
   passed.push(name);
   console.log(`PASS ${name}`);
 };
+const wireProbe = actionWireProbe(lab);
 const read = async (pid: number) =>
   data<Snapshot>(
     await lab.call({
@@ -44,16 +46,7 @@ const read = async (pid: number) =>
       target: { kind: "pid", pid },
     }),
   );
-const act = (
-  observationId: string | null,
-  action: string,
-  rest: Record<string, unknown> = {},
-  session = "system-a",
-) =>
-  lab.call(
-    { method: "system_action", observationId, action, ...rest },
-    session,
-  );
+const act = wireProbe.act;
 const authority = async (pid: number) => {
   const snapshot = await read(pid);
   assert.equal(snapshot.truncated, false);
@@ -176,11 +169,17 @@ try {
     }),
   );
   assert(plan.observationId);
-  refused(
-    await act(plan.observationId, "start", {
-      documentPath: "/tmp/never-open.txt",
-    }),
-    "invalid_engine_frame",
+  await wireProbe.rejectExtra(
+    plan.observationId,
+    "start",
+    {},
+    { documentPath: "/tmp/never-open.txt" },
+  );
+  await wireProbe.rejectExtra(
+    plan.observationId,
+    "start",
+    {},
+    { windowId: "unused" },
   );
   const started = data<ActionResult>(await act(plan.observationId, "start"));
   assert(started.confirmed && started.requiresObservation && started.app);
@@ -208,6 +207,8 @@ try {
     "invalid_input",
   );
   assert.equal((await lab.readFixture()).reopenRequests, 0);
+  const wire = await authority(pid);
+  await wireProbe.rejectWindowExtras(wire, main(wire));
   pass("already-running launch target never receives a reopen event");
 
   const independent = await authority(pid);
@@ -583,6 +584,7 @@ try {
 
   const stale = await act(quit.observationId, "activate");
   refused(stale, "stale_observation");
+  wireProbe.assertAllVariants();
   const trace = await readFile(lab.trace, "utf8");
   for (const secret of [
     "lifecycle-private-title-935721",
@@ -611,6 +613,7 @@ try {
     resolve(lab.privateDirectory, "geometry.json"),
     JSON.stringify(geometryEvidence, null, 2),
   );
+  await wireProbe.persist();
   await writeFile(
     resolve(lab.artifact, "summary.json"),
     JSON.stringify(
@@ -634,6 +637,7 @@ try {
         geometryEvidence: "private/geometry.json",
         passiveEvidence: "private/passive-ax.json",
         predispatchEvidence: "private/predispatch-cancel.json",
+        actionWireEvidence: "private/action-wire.json",
       },
       null,
       2,

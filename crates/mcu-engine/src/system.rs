@@ -16,11 +16,88 @@ pub enum SystemReadOptions {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", from = "SystemActionWire")]
 pub struct SystemActionOptions {
     pub observation_id: String,
     #[serde(flatten)]
     pub action: SystemAction,
+}
+
+// Every action is a struct variant so even no-argument actions reject extra fields. Avoid
+// flatten during deserialization: internally tagged flattened enums borrow buffered entries,
+// making an outer deny_unknown_fields reject valid action keys as well as invalid ones.
+#[derive(Deserialize)]
+#[serde(
+    tag = "action",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum SystemActionWire {
+    Start {
+        observation_id: String,
+    },
+    Activate {
+        observation_id: String,
+    },
+    Quit {
+        observation_id: String,
+    },
+    Raise {
+        observation_id: String,
+        window_id: String,
+    },
+    Move {
+        observation_id: String,
+        window_id: String,
+        x: f64,
+        y: f64,
+    },
+    Resize {
+        observation_id: String,
+        window_id: String,
+        width: f64,
+        height: f64,
+    },
+}
+
+impl From<SystemActionWire> for SystemActionOptions {
+    fn from(wire: SystemActionWire) -> Self {
+        let (observation_id, action) = match wire {
+            SystemActionWire::Start { observation_id } => (observation_id, SystemAction::Start),
+            SystemActionWire::Activate { observation_id } => {
+                (observation_id, SystemAction::Activate)
+            }
+            SystemActionWire::Quit { observation_id } => (observation_id, SystemAction::Quit),
+            SystemActionWire::Raise {
+                observation_id,
+                window_id,
+            } => (observation_id, SystemAction::Raise { window_id }),
+            SystemActionWire::Move {
+                observation_id,
+                window_id,
+                x,
+                y,
+            } => (observation_id, SystemAction::Move { window_id, x, y }),
+            SystemActionWire::Resize {
+                observation_id,
+                window_id,
+                width,
+                height,
+            } => (
+                observation_id,
+                SystemAction::Resize {
+                    window_id,
+                    width,
+                    height,
+                },
+            ),
+        };
+        Self {
+            observation_id,
+            action,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

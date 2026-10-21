@@ -456,3 +456,95 @@ export function refused(reply: Reply, code: string) {
   assert.equal(reply.ok, false);
   assert.equal(reply.error?.code, code);
 }
+
+// Uses the same VM-native harness and shipped socket decoder as every lifecycle action.
+export function actionWireProbe(lab: Awaited<ReturnType<typeof setup>>) {
+  const accepted = new Set<string>();
+  const rejected: Record<string, unknown>[] = [];
+  const native: Record<string, unknown> = {};
+  const act = async (
+    observationId: string | null,
+    action: string,
+    rest: Record<string, unknown> = {},
+    session = "system-a",
+  ) => {
+    const reply = await lab.call(
+      { method: "system_action", observationId, action, ...rest },
+      session,
+    );
+    if (reply.ok) accepted.add(action);
+    return reply;
+  };
+  const rejectExtra = async (
+    observationId: string | null,
+    action: string,
+    required: Record<string, unknown>,
+    extra: Record<string, unknown>,
+  ) => {
+    const reply = await act(observationId, action, { ...required, ...extra });
+    rejected.push({ action, required, extra, reply });
+    refused(reply, "invalid_engine_frame");
+  };
+  return {
+    act,
+    rejectExtra,
+    async rejectWindowExtras(snapshot: Snapshot, window: Window) {
+      const before = await lab.readFixture();
+      native.before = before;
+      for (const [action, required, extra] of [
+        ["activate", {}, { windowId: window.id }],
+        ["quit", {}, { force: true }],
+        ["raise", { windowId: window.id }, { x: window.bounds.X }],
+        [
+          "move",
+          { windowId: window.id, x: window.bounds.X, y: window.bounds.Y },
+          { width: window.bounds.Width },
+        ],
+        [
+          "resize",
+          {
+            windowId: window.id,
+            width: window.bounds.Width,
+            height: window.bounds.Height,
+          },
+          { x: window.bounds.X },
+        ],
+      ] as const) {
+        await rejectExtra(snapshot.observationId, action, required, extra);
+        await rejectExtra(snapshot.observationId, action, required, {
+          documentPath: "/tmp/never-open.txt",
+        });
+      }
+      const after = await lab.readFixture();
+      native.after = after;
+      assert.deepEqual(
+        after,
+        before,
+        "invalid wire fields dispatch no native mutation",
+      );
+      assert(
+        data<{ requiresObservation: boolean }>(
+          await act(snapshot.observationId, "raise", { windowId: window.id }),
+        ).requiresObservation,
+        "rejected frames preserve the same native authority",
+      );
+    },
+    assertAllVariants() {
+      assert.deepEqual(
+        [...accepted].sort(),
+        ["activate", "move", "quit", "raise", "resize", "start"],
+        "all six valid flat action variants reached native fixture scenarios",
+      );
+    },
+    persist() {
+      return writeFile(
+        resolve(lab.privateDirectory, "action-wire.json"),
+        JSON.stringify(
+          { accepted: [...accepted].sort(), rejected, native },
+          null,
+          2,
+        ),
+      );
+    },
+  };
+}

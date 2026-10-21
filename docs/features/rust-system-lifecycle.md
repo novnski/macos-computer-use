@@ -9,6 +9,15 @@ document-path fields are rejected by the wire schema; an exited app needs a fres
 
 ## Wire contract
 
+Strict-action failure inventory (before implementation): unit actions must reject `documentPath`
+and fields belonging to another action; Raise/Move/Resize must reject extra fields while accepting
+every required geometry field. A rejected frame must consume no authority or dispatch native work.
+Adding `deny_unknown_fields` around a flattened internally tagged enum is not a valid fix: Serde
+borrows that enum's fields, leaving valid keys for the outer unknown-field check to reject. Decode
+through a strict tagged helper with ordinary struct variants, keeping the existing flat JSON and
+serialization contract. VM evidence must include all six valid native action variants and rejected
+per-variant extras; compilation alone cannot prove wire compatibility.
+
 `system_read` accepts one of these shapes (inside the normal engine `call` envelope):
 
 ```json
@@ -38,6 +47,12 @@ issue another authority. Other sessions cannot consume it.
 {"method":"system_action","observationId":"...","action":"move","windowId":"...","x":80,"y":90}
 {"method":"system_action","observationId":"...","action":"resize","windowId":"...","width":500,"height":350}
 ```
+
+Action decoding uses a private strict tagged wire helper with explicit fields for each variant,
+then converts to the engine's existing options/action types. Start/Activate/Quit each explicitly
+accept only `observationId`; window variants accept exactly the fields shown above. Serialization
+retains the original flattened shape. Unsupported extra fields produce `invalid_engine_frame`
+before authority lookup or any native dispatch.
 
 `start` uses background LaunchServices (`/usr/bin/open -g -n -a`) once, waits at most five seconds
 for the exact executable and finished launch, and enrolls the new PID in the existing focus
@@ -178,6 +193,14 @@ before/after state; normal RPC receipts retain the later authority use. These ch
 into the existing activation scenario and do not add a scenario count. They do not force or prove
 cancellation inside the final synchronous Activate/Quit revalidation; that exact phase remains
 unproven because no shipped observable boundary controls it. There are no product hooks.
+
+The native lifecycle scenarios also require successful flat decoding of all six action variants.
+Twelve extra-field cases cover `documentPath` on each variant plus window/geometry/force fields
+that belong to a different or unsupported action. Native instance, window and quit/reopen state
+must remain unchanged across rejected frames; the same authority must still raise the window.
+`private/action-wire.json` preserves successful variant names and all rejected wire replies, even
+on failure; the existing private receipts and native geometry evidence bind the successful calls
+to the fixture. These additions remain pending central VM execution and add no scenario count.
 
 Final-dispatch static handoff uses focused engine Clippy, Rust formatting, repository static
 checks, changed-file Biome and staged-size/diff checks. Logs:
