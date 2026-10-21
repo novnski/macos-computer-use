@@ -2,7 +2,9 @@
 // Usage: rust-type-text-fixture <private-state.json>; commands arrive in <state>.cmd.
 import AppKit
 
-let statePath = CommandLine.arguments.dropFirst().first ?? ""
+let arguments = Array(CommandLine.arguments.dropFirst())
+let statePath = arguments.first ?? ""
+let backgroundOnly = arguments.dropFirst().contains("--accessory")
 let exitMarker = statePath + ".selected-text-exit"
 let getterStallMarker = statePath + ".post-consume-getter-stall-started"
 var selectedTextFault = "normal"
@@ -221,7 +223,7 @@ final class Fixture: NSObject, NSApplicationDelegate {
 }
 
 let app = NSApplication.shared
-app.setActivationPolicy(.regular)
+app.setActivationPolicy(backgroundOnly ? .accessory : .regular)
 let fixture = Fixture()
 app.delegate = fixture
 app.run()

@@ -54,6 +54,7 @@ import {
   startD3Runtime,
 } from "./rust-type-text-d3-runtime.js";
 import { runD3Sandbox } from "./rust-type-text-d3-sandbox.js";
+import { schemaAcceptsBoolean } from "./rust-type-text-d3-schema.js";
 
 if (
   process.env.MACOS_COMPUTER_USE_E2E_VM !== "1" ||
@@ -311,19 +312,18 @@ try {
       baseline.NSAutomaticSpellingCorrectionEnabled,
     "integer prior precondition failed",
   );
-  fixture = await launchInBackground(appDir, [fixtureState], async () =>
-    existsSync(fixtureState) ? (await state()).pid : undefined,
+  fixture = await launchInBackground(
+    appDir,
+    [fixtureState, "--accessory"],
+    async () => (existsSync(fixtureState) ? (await state()).pid : undefined),
   );
   assertUserFocusKept(userFront, "D3 fixture launch");
 
   await check("public_schema_accepts_disable_substitutions", async () => {
     const tools = await requireRuntime().client.listTools();
     const tool = tools.tools.find((item) => item.name === "mcu_rust_type_text");
-    const property = tool?.inputSchema.properties?.disable_substitutions as
-      | { type?: string }
-      | undefined;
     requireTrue(
-      property?.type === "boolean",
+      schemaAcceptsBoolean(tool?.inputSchema.properties?.disable_substitutions),
       "D3 schema has no disable_substitutions boolean",
     );
     return { schemaAccepted: true };

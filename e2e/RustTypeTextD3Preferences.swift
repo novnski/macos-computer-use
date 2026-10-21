@@ -65,7 +65,9 @@ case "seed":
     for key in keys { set(key, true) }
     set("NSAutomaticPeriodSubstitutionEnabled", nil)
     set("WebAutomaticDashSubstitutionEnabled", false)
-    set("NSAutomaticCapitalizationEnabled", 1)
+    // Keep this prior observably distinct from CFBoolean(true): an untyped Swift
+    // integer literal can bridge through `Any` as the same binary-plist value.
+    set("NSAutomaticCapitalizationEnabled", NSNumber(value: Int64(7)))
     set("WebAutomaticSpellingCorrectionEnabled", "1")
     set("WebAutomaticTextReplacementEnabled", ["original", 1, true])
     set("D3UnrelatedSentinel", ["untouched": "fixture-only"])
