@@ -52,6 +52,12 @@ Review regression inventory, before the follow-up fix:
 - A failed probe or host cleanup must terminate its child and still retain the result artifact.
 - A caller can declare a large WebSocket frame and withhold its body. The host must reject the
   frame header at its metadata bound, rather than reserve the future 80 MiB CDP transfer budget.
+- An authenticated peer can declare a response larger than the host's two MiB routing bound and
+  withhold its body, or fragment an oversized reply. The Rust caller must close promptly, resolve
+  the pending request as uncertain and refuse reuse, without waiting for the request deadline.
+- A peer can return an error with a nonnumeric code, neither or both a result and an error, or an
+  unsolicited compressed frame. Invalid replies must close the caller and report uncertainty,
+  never a normal remote error or a reusable connection.
 
 ## Caller and extension contract
 
@@ -83,7 +89,8 @@ enqueue, canceled, timed-out, dropped or disconnected calls report `Uncertain` a
 connection. There is no automatic replay or reconnect. Remote error text is not copied into Rust
 errors; `Remote { code }` retains its numeric identity. A terminal local
 `MacOSComputerUse.transportClosed` event tells subscribers to observe again. A broadcast `Lagged`
-error also requires a fresh observation.
+error also requires a fresh observation. Malformed replies (missing or ambiguous result/error,
+or an error without an integer code) poison the connection and resolve pending calls as uncertain.
 
 The initial allowlist is `Browser.getVersion`, `Browser.close`, `Target.getBrowserContexts`,
 `Target.getTargetInfo`, `Target.getTargets`, `Target.setDiscoverTargets`, `Target.setAutoAttach`,
@@ -103,8 +110,10 @@ launch or delete browser profiles.
 Bounds: 16 clients, 32 in-flight requests per client, 64 KiB metadata params, 68 KiB incoming
 WebSocket frames/messages (rejected from the declared length before body allocation), 16 KiB HTTP headers,
 four queued responses/events per host client, 64 broadcast events per Rust caller, 256 KiB caller
-event packets and two MiB host response/event packets. A slow peer is disconnected. Native input
-accepts at most 64 MiB; output frames are at most one MiB. The protocol-2 encoder supports future
+event packets and two MiB host response/event packets. The Rust caller enforces the same two MiB
+frame/message bound, including fragmented messages, before reserving an oversized frame body.
+WebSocket compression is not negotiated and unsolicited RSV bits fail closed. A slow peer is
+disconnected. Native input accepts at most 64 MiB; output frames are at most one MiB. The protocol-2 encoder supports future
 authorized CDP envelopes up to 80 MiB as 384 KiB base64 chunks. Partial native frames have a 30 s
 budget; initial hello 15 s, HTTP/WebSocket handshakes 5 s, caller connect 10 s. Every write/cleanup
 path is bounded. No timer polls browser policy or launches a worker in this stage.
@@ -160,3 +169,17 @@ TypeScript checking, the staged 20 KB file-size gate and `git diff --check`. Log
 `/tmp/rm051-review-{fmt,clippy,check,eval}.log`. HTTP stream/authentication and E2E HTTP helpers
 were extracted into focused modules to keep the changed authored files below the size gate.
 No full build, VM, browser or host transport process was run during review.
+
+Final adversarial audit, 2026-10-21: the caller's receive budget now matches the two MiB host
+routing bound, replacing the future-transfer 80 MiB allowance. Invalid reply envelopes keep their
+sender pending until connection shutdown, so they yield `Uncertain`, emit the terminal event and
+refuse reuse. `e2e/rust-browser-transport-client.ts` adds six VM-only wire-peer scenarios through
+the real Rust probe: a withheld oversized body, fragmented oversized response, nonnumeric error
+code, absent outcome, ambiguous outcome and unnegotiated compression. The first five distinguish
+the reviewed implementation from this fix; the compression scenario preserves an existing bound.
+
+Final-audit static gates passed: workspace formatting, focused all-target `mcu-browser` clippy
+with warnings denied, `bun run check` (three existing warnings and one info in unrelated files),
+and eval TypeScript checking. Logs: `/tmp/rm051-finalaudit61-{fmt,clippy,check,eval}.log`.
+Full build, the `rust-browser-transport` VM artifact, real Chrome/extension coverage and the
+performance verdict remain central gates; no browser, host transport, fixture or VM ran here.

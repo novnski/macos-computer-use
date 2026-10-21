@@ -17,6 +17,7 @@ import {
 import { resolve } from "node:path";
 import { WebSocket } from "ws";
 import { receiveNativePacket } from "../extension/native-transport.js";
+import { callerWireFailures } from "./rust-browser-transport-client";
 import {
   type Endpoint,
   oversizedClientFrame,
@@ -289,6 +290,8 @@ try {
   records.push({ name: "authentication-and-origin", outcome: "passed" });
   await oversizedClientFrame(endpoint);
   records.push({ name: "websocket-frame-header-bound", outcome: "passed" });
+  for (const name of await callerWireFailures(registryDirectory, probe))
+    records.push({ name, outcome: "passed" });
 
   const socket = new WebSocket(`ws://127.0.0.1:${endpoint.port}/cdp?tabId=41`, {
     headers: {

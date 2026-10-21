@@ -18,13 +18,17 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     BrowserControl, BrowserEndpoint, BrowserError, BrowserFuture, BrowserRequest, BrowserScope,
-    BrowserTransport, MAX_CDP_MESSAGE, MAX_PENDING_REQUESTS,
+    BrowserTransport, MAX_PENDING_REQUESTS,
     registry::{probe_status, valid_endpoint},
     valid_identity, validate_request,
 };
 
 type Reply = oneshot::Sender<Result<Value, BrowserError>>;
 type Pending = Arc<Mutex<HashMap<u64, Reply>>>;
+
+// The current host emits metadata replies only. Future transfer support must opt into a
+// separately reviewed budget instead of allowing an 80 MiB body reservation on this connection.
+pub(crate) const MAX_ROUTED_PACKET: usize = 2 * 1024 * 1024;
 
 /// One connection has immutable task/tab/profile scope. The transport is never reconnected or
 /// replayed automatically. Every uncertain terminal result requires a new observation.
@@ -58,9 +62,9 @@ impl Drop for RequestGuard {
 
 pub(crate) fn websocket_config() -> WebSocketConfig {
     WebSocketConfig::default()
-        .max_message_size(Some(MAX_CDP_MESSAGE))
-        .max_frame_size(Some(MAX_CDP_MESSAGE))
-        .max_write_buffer_size(MAX_CDP_MESSAGE + 256 * 1024)
+        .max_message_size(Some(MAX_ROUTED_PACKET))
+        .max_frame_size(Some(MAX_ROUTED_PACKET))
+        .max_write_buffer_size(MAX_ROUTED_PACKET + 256 * 1024)
 }
 
 impl BrowserClient {
@@ -135,11 +139,17 @@ impl BrowserClient {
                             Some(Ok(Message::Text(text))) => {
                                 let Ok(packet) = serde_json::from_str::<Value>(&text) else { break };
                                 if let Some(id) = packet.get("id").and_then(Value::as_u64) {
+                                    // A malformed reply cannot establish a command's outcome.
+                                    // Leave its sender pending so shutdown reports uncertainty.
+                                    let result = match (packet.get("result"), packet.get("error")) {
+                                        (Some(result), None) => Ok(result.clone()),
+                                        (None, Some(error)) if error.is_object() => {
+                                            let Some(code) = error["code"].as_i64() else { break };
+                                            Err(BrowserError::Remote { code })
+                                        }
+                                        _ => break,
+                                    };
                                     if let Some(reply) = read_pending.lock().expect("browser pending lock").remove(&id) {
-                                        let result = if let Some(error) = packet.get("error") {
-                                            Err(BrowserError::Remote { code: error["code"].as_i64().unwrap_or(-32000) })
-                                        } else if packet.get("result").is_some() { Ok(packet["result"].clone()) }
-                                        else { Err(BrowserError::Transport("invalid CDP response".into())) };
                                         let _ = reply.send(result);
                                     }
                                 } else if packet["method"].is_string() && text.len() <= 256 * 1024 {

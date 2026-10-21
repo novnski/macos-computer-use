@@ -24,11 +24,13 @@ use http::{PrefixedStream, authenticated};
 
 use crate::{
     BrowserEndpoint, BrowserRequest, IsolatedProfile, MAX_CLIENTS, MAX_PENDING_REQUESTS,
-    client::websocket_config, native, registry::RegistryGuard, valid_identity, validate_request,
+    client::{MAX_ROUTED_PACKET, websocket_config},
+    native,
+    registry::RegistryGuard,
+    valid_identity, validate_request,
 };
 
 const MAX_HTTP_HEADER: usize = 16 * 1024;
-const MAX_ROUTED_PACKET: usize = 2 * 1024 * 1024;
 const MAX_CLIENT_PACKET: usize = crate::MAX_METADATA_PARAMS + 4096;
 
 struct ClientSlot {

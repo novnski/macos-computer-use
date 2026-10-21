@@ -203,6 +203,33 @@ async fn main() -> Result<(), Box<dyn Error>> {
             json!({"outcome":"passed", "endpoints": discover(args.get(1).ok_or("task required")?).await
             .into_iter().map(|endpoint| json!({"pid":endpoint.pid,"id":endpoint.id})).collect::<Vec<_>>() })
         }
+        Some("peer-failure") => {
+            let endpoint_id = args.get(1).ok_or("endpoint id required")?;
+            let endpoints = discover("transport-e2e").await;
+            let endpoint = endpoints
+                .iter()
+                .find(|endpoint| &endpoint.id == endpoint_id)
+                .ok_or("wire peer not discovered")?;
+            let client = connect(endpoint, 41).await?;
+            let mut events = client.events();
+            assert!(matches!(
+                tokio::time::timeout(
+                    Duration::from_secs(2),
+                    client.call(request("peer-failure"), BrowserControl::default())
+                )
+                .await?,
+                Err(BrowserError::Uncertain(_))
+            ));
+            let event = tokio::time::timeout(Duration::from_secs(2), events.recv()).await??;
+            assert_eq!(event["method"], "MacOSComputerUse.transportClosed");
+            assert!(matches!(
+                client
+                    .call(request("after-stop"), BrowserControl::default())
+                    .await,
+                Err(BrowserError::Unavailable(_))
+            ));
+            json!({"outcome":"passed","scenarios":1})
+        }
         Some("crash") => {
             let endpoint_id = args.get(1).ok_or("endpoint id required")?;
             let endpoints = discover("transport-e2e").await;
@@ -226,7 +253,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             native::write_packet(&mut output, &packet, 2).await?;
             return Ok(());
         }
-        _ => return Err("expected contract, discover, crash or chunks".into()),
+        _ => return Err("expected contract, discover, peer-failure, crash or chunks".into()),
     };
     output.write_all(format!("{result}\n").as_bytes()).await?;
     Ok(())
