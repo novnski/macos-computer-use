@@ -22,6 +22,7 @@ import {
 } from "./rust-system-lifecycle-helpers.js";
 import { verifySystemMenuIntegration } from "./rust-system-menu-integration.js";
 import { verifySystemPassiveReads } from "./rust-system-passive.js";
+import { verifySystemPredispatchCancellation } from "./rust-system-predispatch.js";
 
 type ActionResult = {
   confirmed: boolean;
@@ -383,8 +384,11 @@ try {
     mode: "always",
     idle_seconds: 0,
   });
+  await verifySystemPredispatchCancellation(lab, pid);
+  // The cancellation cases each perform fresh reads, so use fresh activation authority too.
+  const activationAfterCancellation = await authority(pid);
   const activated = data<ActionResult>(
-    await act(activation.observationId, "activate"),
+    await act(activationAfterCancellation.observationId, "activate"),
   );
   assert(activated.confirmed);
   await eventually(
@@ -621,6 +625,7 @@ try {
           cleanupFailure === undefined ? null : String(cleanupFailure),
         unproven: [
           "cancellation during final launch filesystem validation",
+          "cancellation during final synchronous Activate/Quit revalidation",
           "independent settled Workspace/AX activation stability",
         ],
         nativeFixture: true,
@@ -628,6 +633,7 @@ try {
         privateEvidence: "private/receipts.json",
         geometryEvidence: "private/geometry.json",
         passiveEvidence: "private/passive-ax.json",
+        predispatchEvidence: "private/predispatch-cancel.json",
       },
       null,
       2,

@@ -157,6 +157,9 @@ pub(super) fn system_action(
             let target = app.as_ref().ok_or(EngineError::StaleObservation)?;
             let native = NSRunningApplication::runningApplicationWithProcessIdentifier(target.pid)
                 .ok_or_else(|| EngineError::SystemOutcomeUnknown("process_exited".to_string()))?;
+            // The synchronous process lookup can outlive the consumed-authority checkpoint.
+            // Retain unknown semantics if cancellation or user authority changed before dispatch.
+            checkpoint().map_err(unknown)?;
             if matches!(action, SystemAction::Quit) {
                 native.terminate();
             } else {

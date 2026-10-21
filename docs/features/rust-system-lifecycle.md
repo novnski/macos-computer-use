@@ -76,6 +76,11 @@ changes can also arrive during final bundle validation, after the earlier checkp
 semantics. Native geometry evidence must check both changed axes and both unchanged counterparts.
 Failed setup, transport, assertions and cleanup must leave an unsuccessful artifact with errors.
 Fixture activation alone cannot certify independent Workspace/AX keyboard-focus stability.
+Final-dispatch review inventory: Activate/Quit's synchronous process lookup after the consumed
+checkpoint can outlive cancellation, deadline or operator/intervention authority. Recheck the
+consumed authority immediately before either native dispatch. Without a shipped observable
+boundary inside that lookup, ordinary pre-dispatch cancellation can be tested but the exact
+lookup/cancellation race must remain explicitly unproven; no product hook may manufacture it.
 
 Before dispatch, each operation checks operator pause/stop, session, TTL, intervention state,
 process identity, policy and display topology. TTL/session ownership is rechecked at the atomic
@@ -112,6 +117,9 @@ remaining request budget. No automatic retry dispatches a mutation.
 The launch helper checks control/operator/intervention again immediately before spawning `open`,
 after the final filesystem/Workspace validation. Failure there retains unknown semantics because
 the token has already been consumed, but does not spawn the launch helper.
+Activate and Quit likewise recheck consumed authority after synchronous process revalidation,
+immediately before `activateWithOptions` or `terminate`. A failure remains unknown and neither
+native dispatch is sent. This is the same boundary contract as Start and window writes.
 Telemetry records only fixed operation labels, window/display counts and confirmation counts;
 it does not record titles, bundle paths or executable paths. Native text remains untrusted data.
 
@@ -160,6 +168,22 @@ independent Workspace/AX settled-stability evidence remains unproven, even thoug
 performs those checks. Cancellation during the final launch filesystem validation has no shipped
 observable synchronization boundary and remains unproven by deterministic E2E. No product test
 hook or alternate build was introduced for either gap.
+
+The activation scenario also exercises ordinary pre-dispatch cancellation of Activate and Quit.
+The test waits for server EOF on a shipped cancel frame before submitting the action with that
+same request ID, then requires the cancelled outcome, unchanged native instance/quit/reopen counts,
+geometry, active flag and foreground. A subsequent valid raise proves the cancelled action did
+not consume authority. `private/predispatch-cancel.json` retains both cancelled replies and native
+before/after state; normal RPC receipts retain the later authority use. These checks are folded
+into the existing activation scenario and do not add a scenario count. They do not force or prove
+cancellation inside the final synchronous Activate/Quit revalidation; that exact phase remains
+unproven because no shipped observable boundary controls it. There are no product hooks.
+
+Final-dispatch static handoff uses focused engine Clippy, Rust formatting, repository static
+checks, changed-file Biome and staged-size/diff checks. Logs:
+`/tmp/rm044-dispatch-fix61-{clippy,check,format,size}.log`. The central owner must rebuild the
+candidate and run the lifecycle and shared action-lock/transport regression suites in the VM;
+no full build, fixture, VM, host UI or browser was run in this lane.
 
 Review-fix static validation uses focused engine Clippy with warnings denied, workspace and
 fragment Rust formatting, repository TypeScript/static checks and changed-file Biome, Swift
