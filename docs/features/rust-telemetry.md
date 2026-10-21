@@ -102,6 +102,25 @@ Unknown gateway tool names use fixed span labels. Writer faults emit at most one
 `writer_error` record to stderr; repeated failures remain in counters. A record larger than the
 configured file bound is refused by that file sink and counted as a writer fault.
 
+## Integration with D3 and RM-025A
+
+The integration retains D3's optional `disable_substitutions` argument, independent owner startup,
+abandoned-journal recovery and packaged `mcu-substitution-guard`. It also retains RM-025A's exact
+`window_id` capture argument and ScreenCaptureKit result metadata. Request correlation changes only
+MCP `_meta` and telemetry; it does not alter either tool's argument or result contract.
+
+The foundation VM suite must reject a stale D2-only schema expectation: D3's Boolean option is
+published and accepted, and a nonexistent observation must return `stale_observation` before any
+target access or preference suspension. The telemetry probe remains a VM fixture under `build/`,
+outside the distributable product list. Central verification includes `rust-telemetry`,
+`rust-foundation`, `gateway-rust`, `rust-engine-ipc`, `rust-type-text-d3` and `rust-capture`.
+
+RM-071 stays pending until the integrated candidate has passing VM evidence. RM-072 depends on
+RM-080 and RM-071 and owns comparative startup, gateway, resource and telemetry-overhead gates;
+this suite's producer p95 check does not complete it. RM-084 depends on RM-082 and RM-071 and owns
+runner consumption of the versioned traces and correlated phase breakdowns in a smoke round.
+The diagnostic manifest API remains a dependency for RM-062, not a delivered doctor command.
+
 ## Verification
 
 Build and static checks can run on the host. Runtime evidence is VM only:
