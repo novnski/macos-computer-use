@@ -51,17 +51,64 @@ fn command_menu_children(
     budget: &mut NativeAxReadBudget,
     item: &AXUIElement,
 ) -> Result<Vec<AXUIElement>, EngineError> {
-    Ok(
-        command_menu_read(budget, item, || item.children())?.map_or_else(Vec::new, |children| {
-            // One extra reference lets the walk detect overflow without cloning an unbounded
-            // AX array. It can never authorize a match beyond the item budget.
-            children
-                .iter()
-                .take(MENU_ITEM_BUDGET + 1)
-                .map(|child| (*child).clone())
-                .collect()
-        }),
-    )
+    let key = CFString::from_static_string("AXChildren");
+    let count = |budget: &mut NativeAxReadBudget| {
+        command_menu_read(budget, item, || {
+            let mut count = 0;
+            let error = unsafe {
+                accessibility_sys::AXUIElementGetAttributeValueCount(
+                    item.as_concrete_TypeRef(),
+                    key.as_concrete_TypeRef(),
+                    &raw mut count,
+                )
+            };
+            if error == 0 {
+                Ok(count)
+            } else {
+                Err(accessibility::Error::Ax(error))
+            }
+        })
+    };
+    let before = count(budget)?.unwrap_or(0);
+    if before < 0 {
+        return Err(EngineError::MenuSearchIncomplete);
+    }
+    if before == 0 {
+        return Ok(Vec::new());
+    }
+    // Never ask AX to serialize the entire array. The extra reference preserves overflow
+    // detection; the walk cannot authorize a match beyond its independent item budget.
+    let requested = before.min((MENU_ITEM_BUDGET + 1) as isize);
+    let values = command_menu_read(budget, item, || {
+        let mut values = std::ptr::null();
+        let error = unsafe {
+            accessibility_sys::AXUIElementCopyAttributeValues(
+                item.as_concrete_TypeRef(),
+                key.as_concrete_TypeRef(),
+                0,
+                requested,
+                &raw mut values,
+            )
+        };
+        if error == 0 && !values.is_null() {
+            Ok(unsafe { CFArray::<CFType>::wrap_under_create_rule(values) })
+        } else {
+            Err(accessibility::Error::Ax(error))
+        }
+    })?
+    .ok_or(EngineError::MenuSearchIncomplete)?;
+    // A growing/shrinking sibling list cannot turn a partial range into a unique match.
+    if values.len() != requested || count(budget)? != Some(before) {
+        return Err(EngineError::MenuSearchIncomplete);
+    }
+    values
+        .iter()
+        .map(|value| {
+            value
+                .downcast::<AXUIElement>()
+                .ok_or(EngineError::MenuSearchIncomplete)
+        })
+        .collect()
 }
 
 fn command_menu_role(
@@ -148,8 +195,26 @@ fn command_menu_shortcut(
             strokes.iter().map(display).collect::<Vec<_>>().join(" "),
         ));
     }
-    let character =
-        command_menu_string(budget, item, kAXMenuItemCmdCharAttribute)?.unwrap_or_default();
+    let attribute =
+        AXAttribute::<CFType>::new(&CFString::from_static_string(kAXMenuItemCmdCharAttribute));
+    let character = match command_menu_read(budget, item, || item.attribute(&attribute))? {
+        None => String::new(),
+        Some(value) => {
+            let text = value
+                .downcast::<CFString>()
+                .ok_or(EngineError::MenuSearchIncomplete)?;
+            // One Unicode scalar uses at most two UTF-16 units. Check the native length before
+            // allocating a Rust string, then reject two independent BMP characters as well.
+            if !(0..=2).contains(&text.char_len()) {
+                return Ok(None);
+            }
+            let text = text.to_string();
+            if text.chars().take(2).count() > 1 {
+                return Ok(None);
+            }
+            text
+        }
+    };
     let code = command_menu_number(budget, item, kAXMenuItemCmdVirtualKeyAttribute)?;
     let special = [
         "up",
@@ -174,6 +239,9 @@ fn command_menu_shortcut(
                 .next()
                 .is_some_and(|ch| function_character(key) == Some(ch as u32))
     });
+    if special.is_none() && character.chars().next().is_some_and(char::is_control) {
+        return Ok(None);
+    }
     let key = special
         .map(str::to_string)
         .unwrap_or_else(|| canonical_menu_key(&character));

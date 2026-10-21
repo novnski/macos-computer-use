@@ -6,7 +6,7 @@ import {
   spawn,
 } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -17,13 +17,17 @@ import {
   launchInBackground,
 } from "./focus-guard.js";
 import {
+  cleanupMenuSuite,
+  type MenuCleanupError,
+  prepareMenuFixture,
+  verifyMenuFailureArtifacts,
+} from "./rust-menu-artifacts.js";
+import {
   eventually,
   type MenuProbeState,
   runMenuProbes,
-  stageMenuFixture,
 } from "./rust-menu-probes.js";
 import { rustObservation } from "./rust-observation-result.js";
-import { signForTests } from "./sign.js";
 
 if (
   process.env.MACOS_COMPUTER_USE_E2E_VM !== "1" ||
@@ -36,7 +40,15 @@ if (
   );
 
 const root = resolve(import.meta.dir, "..");
-const artifact = resolve(root, `artifacts/rust-menus-${Date.now()}`);
+const args = process.argv.slice(2);
+const option = (name: string) => {
+  const index = args.indexOf(`--${name}`);
+  return index < 0 ? undefined : args[index + 1];
+};
+const failureProbe = option("failure-artifact-probe");
+const artifact = resolve(
+  option("out") ?? resolve(root, `artifacts/rust-menus-${Date.now()}`),
+);
 const privateDirectory = resolve(artifact, "private");
 const socketPath = resolve(privateDirectory, "engine.sock");
 const readyPath = resolve(privateDirectory, "ready");
@@ -51,36 +63,6 @@ const fixtureBinary = resolve(
 );
 const injector = resolve(artifact, "external-input");
 const bundleId = "dev.novnski.macos-computer-use.fixture.rust-menus";
-await mkdir(resolve(fixtureDirectory, "Contents/MacOS"), { recursive: true });
-await mkdir(privateDirectory, { recursive: true, mode: 0o700 });
-await chmod(privateDirectory, 0o700);
-const fixtureSource = await stageMenuFixture(root, artifact);
-for (const [source, output] of [
-  [fixtureSource, fixtureBinary],
-  ["e2e/ExternalInput.swift", injector],
-]) {
-  execFileSync(
-    "xcrun",
-    [
-      "swiftc",
-      "-swift-version",
-      "5",
-      "-framework",
-      "AppKit",
-      "-DMCU_RUST_MENU_PROBES",
-      source as string,
-      "-o",
-      output as string,
-    ],
-    { cwd: root, stdio: "pipe" },
-  );
-}
-await writeFile(
-  resolve(fixtureDirectory, "Contents/Info.plist"),
-  `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${bundleId}</string><key>CFBundleName</key><string>AX Actions Fixture</string><key>CFBundleExecutable</key><string>ax-actions-fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
-);
-signForTests(fixtureDirectory);
-signForTests(injector);
 
 type FixtureState = MenuProbeState & {
   pid: number;
@@ -121,13 +103,16 @@ const readState = async (): Promise<FixtureState> =>
 const resultText = (result: { content: { type: string; text?: string }[] }) =>
   result.content.find((item) => item.type === "text")?.text ?? "";
 
-const userFront = frontmostApp();
+let userFront = { pid: 0, bundleId: "" };
 const client = new Client({ name: "rust-menus-e2e", version: "1" });
 const records: Record<string, unknown>[] = [];
 let fixture: BackgroundApp | undefined;
 let app: ChildProcessWithoutNullStreams | undefined;
 let stderr = "";
 let failure: unknown;
+let failurePhase: string | undefined;
+let phase = "setup";
+let cleanupErrors: MenuCleanupError[] = [];
 let hostExit: number | null = null;
 const transport = new StdioClientTransport({
   command: resolve(root, "dist/mcu-server"),
@@ -201,7 +186,22 @@ const invoke = async (path: string[], invocation: string) => {
   records.push({ path, fixture: state });
   return state;
 };
-try {
+async function exerciseMenus() {
+  records.push({
+    failureArtifactProbes: await verifyMenuFailureArtifacts(root, artifact),
+  });
+  userFront = frontmostApp();
+  await prepareMenuFixture({
+    root,
+    artifact,
+    fixtureDirectory,
+    fixtureBinary,
+    injector,
+    bundleId,
+    phase: (value) => {
+      phase = value;
+    },
+  });
   fixture = await launchInBackground(
     fixtureDirectory,
     [fixtureState, "--rust-menu-probes"],
@@ -222,6 +222,10 @@ try {
     },
     stdio: ["pipe", "pipe", "pipe"],
   });
+  let hostSpawnError: Error | undefined;
+  app.once("error", (error) => {
+    hostSpawnError = error;
+  });
   app.stderr.on("data", (chunk) => {
     stderr += String(chunk);
   });
@@ -229,11 +233,17 @@ try {
     stderr += String(chunk);
   });
   await eventually(
-    async () => existsSync(readyPath) && existsSync(socketPath),
+    async () => {
+      if (hostSpawnError) throw hostSpawnError;
+      if (app?.exitCode !== null || app?.signalCode !== null)
+        throw new Error("menu engine host exited during setup");
+      return existsSync(readyPath) && existsSync(socketPath);
+    },
     Boolean,
     "Rust engine host ready",
   );
   await client.connect(transport);
+  phase = "native-menu-e2e";
   assert.ok(userFront.pid > 0 && userFront.bundleId.length > 0);
   execFileSync("open", ["-b", userFront.bundleId]);
   await eventually(
@@ -479,6 +489,7 @@ try {
     "no menu ever opened for tracking",
   );
   assertUserFocusKept(userFront, "Rust menu safety guards");
+  phase = "cleanup";
   await client.callTool(
     { name: "mcu_rust_turn_ended", arguments: {} },
     { timeout: 30_000 },
@@ -488,12 +499,20 @@ try {
     app?.once("exit", resolveExit),
   );
   await writeFile(stopPath, "stop\n");
-  hostExit = await Promise.race([
-    exited,
-    new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error("menu host did not exit")), 5_000),
-    ),
-  ]);
+  let exitTimer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    hostExit = await Promise.race([
+      exited,
+      new Promise<never>((_, reject) => {
+        exitTimer = setTimeout(
+          () => reject(new Error("menu host did not exit")),
+          5_000,
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(exitTimer);
+  }
   assert.equal(hostExit, 0);
   assert.equal(existsSync(socketPath), false);
   assert.equal(stderr, "");
@@ -504,27 +523,67 @@ try {
     "Services localisés",
     "hello world",
     "Guard Probes",
+    "shortcut-private-8361",
   ])
     assert.equal(
       trace.includes(content),
       false,
       "telemetry excludes menu and AX content",
     );
+}
+try {
+  await mkdir(artifact, { recursive: true, mode: 0o700 });
+  if (failureProbe === "setup")
+    throw new Error("deliberate menu suite setup failure");
+  if (failureProbe === "compile") {
+    phase = "compile";
+    execFileSync(
+      "xcrun",
+      ["swiftc", resolve(artifact, "missing-menu-fixture.swift")],
+      { cwd: root, stdio: "pipe" },
+    );
+    throw new Error("compiler unexpectedly accepted a missing source");
+  }
+  if (failureProbe !== "cleanup") {
+    if (failureProbe) throw new Error("unknown failure artifact probe");
+    await exerciseMenus();
+  }
 } catch (error) {
-  failure = error;
+  failure = error instanceof Error ? error : new Error(String(error));
+  failurePhase = phase;
 } finally {
-  await client.close().catch(() => {});
-  if (app && app.exitCode === null) app.kill("SIGTERM");
-  fixture?.kill();
-  await Promise.race([
-    fixture?.exited ?? Promise.resolve(),
-    new Promise((resolveWait) => setTimeout(resolveWait, 5_000)),
-  ]);
-  if (userFront.bundleId) execFileSync("open", ["-b", userFront.bundleId]);
+  cleanupErrors = await cleanupMenuSuite({
+    client,
+    app,
+    fixture,
+    userFront,
+    failureProbe,
+  });
+  if (!failure && cleanupErrors.length) {
+    failure = new Error("menu suite cleanup failed");
+    failurePhase = "cleanup";
+  }
+  await mkdir(artifact, { recursive: true, mode: 0o700 });
+  const commandFailure = failure as
+    | { stdout?: Buffer; stderr?: Buffer }
+    | undefined;
+  for (const [name, bytes] of [
+    ["stdout", commandFailure?.stdout],
+    ["stderr", commandFailure?.stderr],
+  ] as const) {
+    if (!bytes?.length) continue;
+    try {
+      await writeFile(resolve(artifact, `failure-${name}.log`), bytes);
+    } catch (error) {
+      cleanupErrors.push({ phase: `failure-${name}`, error: String(error) });
+    }
+  }
+  const resultPath = resolve(artifact, "result.json");
   await writeFile(
-    resolve(artifact, "result.json"),
-    `${JSON.stringify({ outcome: failure ? "failed" : "passed", error: failure instanceof Error ? failure.stack : failure, userFront, records, hostExit, stderr, socketRemoved: !existsSync(socketPath) }, null, 2)}\n`,
+    `${resultPath}.tmp`,
+    `${JSON.stringify({ outcome: failure ? "failed" : "passed", error: failure instanceof Error ? failure.stack : failure, failurePhase, cleanupErrors, fixtureStarted: fixture !== undefined, hostStarted: app !== undefined, userFront, records, hostExit, stderr, socketRemoved: !existsSync(socketPath) }, null, 2)}\n`,
   );
+  await rename(`${resultPath}.tmp`, resultPath);
 }
 if (failure) throw failure;
 console.log(`rust menus passed: ${artifact}`);

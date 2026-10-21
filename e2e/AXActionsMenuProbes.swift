@@ -22,12 +22,14 @@ final class RustMenuProbes {
     var state: [String: Any] {
         ["menuProbeMode": mode, "menuProbeReads": reads, "menuProbeStarted": started,
          "menuProbeCompleted": completed, "menuProbeReplacedAncestor": replacedAncestor]
+            .merging(RustMenuResources.shared.state) { _, resource in resource }
     }
 
     func arm(_ requested: String) {
         mode = requested
         reads = 0; started = false; completed = false; replacedAncestor = false
         ancestor?.isEnabled = true
+        RustMenuResources.shared.reset()
     }
 
     func install(_ bar: NSMenu) {
@@ -48,10 +50,11 @@ final class RustMenuProbes {
         parent.submenu = guards
         bar.addItem(parent)
         ancestor = parent
+        RustMenuResources.shared.install(bar)
     }
 
     func titleRead() {
-        guard mode != "normal" else { return }
+        guard ["stall-first", "stall-second", "replace-ancestor", "disable-ancestor"].contains(mode) else { return }
         reads += 1
         let threshold = mode == "stall-second" ? 2 : 1
         guard reads == threshold else { Fixture.shared.record(); return }
