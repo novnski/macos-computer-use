@@ -14,6 +14,7 @@ import {
 } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import {
@@ -24,7 +25,18 @@ import {
 } from "./focus-guard.js";
 import { rustObservation } from "./rust-observation-result.js";
 import { runCoreScenarios } from "./rust-type-text-core.js";
+import { assertTypeTextTrace } from "./rust-type-text-trace.js";
 import { signForTests } from "./sign.js";
+
+if (
+  process.env.MACOS_COMPUTER_USE_E2E_VM !== "1" ||
+  execFileSync("/usr/sbin/sysctl", ["-n", "kern.hv_vmm_present"], {
+    encoding: "utf8",
+  }).trim() !== "1"
+)
+  throw new Error(
+    "rust-type-text runs only in a verified VM via scripts/vm-e2e.ts",
+  );
 
 const root = resolve(import.meta.dir, "..");
 const artifact = resolve(root, `artifacts/rust-type-text-${Date.now()}`);
@@ -67,7 +79,7 @@ export type ActionResult = {
     route: string;
     verified: boolean;
     verification?: string;
-    replaced?: { previousLength: number; previousTruncated: boolean };
+    replaced?: { previousLength: number };
   };
 };
 export type FixtureState = {
@@ -185,6 +197,7 @@ const assertNoAuthority = (result: ActionResult, label: string) => {
         result.postReadError === "text_write_outcome_unknown"),
     `${label}: false verification not reported`,
   );
+  requireTrue(result.effect === undefined, `${label}: false effect claimed`);
 };
 
 try {
@@ -253,12 +266,42 @@ try {
       value.typing !== undefined,
       `${label}: missing typing metadata`,
     );
+    requireTrue(
+      ["insert", "replace"].includes(value.typing.mode) &&
+        ["accessibility", "value"].includes(value.typing.route) &&
+        typeof value.typing.verified === "boolean" &&
+        ["exact", "unconfirmed"].includes(value.typing.verification ?? ""),
+      `${label}: malformed typing metadata`,
+    );
+    requireTrue(
+      isDeepStrictEqual(reply.structuredContent, value),
+      `${label}: structured success differs from text result`,
+    );
     return value;
   };
   const refusal = async (reply: ToolReply, code: string) => {
     requireTrue(reply.isError === true, `expected ${code} refusal`);
+    const outcome =
+      code === "type_text_outcome_unknown" || code === "app_terminated"
+        ? "unknown"
+        : code === "application_not_found"
+          ? "error"
+          : "refused";
+    requireTrue(
+      isDeepStrictEqual(reply.structuredContent, {
+        ok: false,
+        code,
+        outcome,
+      }),
+      `wrong structured ${code} refusal`,
+    );
     const message = resultText(reply);
     requireTrue(message.includes(code), `wrong refusal code, expected ${code}`);
+    if (outcome === "unknown")
+      requireTrue(
+        message.includes("observe again") && message.includes("do not replay"),
+        `${code}: missing uncertainty guidance`,
+      );
     requireTrue(
       !message.includes(rejectedSecret) && !message.includes(sentinel),
       "refusal echoed submitted text",
@@ -488,39 +531,7 @@ try {
   await client.close();
   const traceText = await readFile(traceFile, "utf8");
   const privateStateText = await readFile(fixtureState, "utf8");
-  const traces = traceText
-    .trim()
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => JSON.parse(line) as Record<string, unknown>);
-  const terminal = traces.filter(
-    (event) =>
-      event.event === "span_end" &&
-      typeof (event.fields as Record<string, unknown> | undefined)
-        ?.operation === "string",
-  );
-  requireTrue(
-    terminal.some((event) =>
-      String((event.fields as Record<string, unknown>).operation).includes(
-        "type_text",
-      ),
-    ),
-    "missing type-text terminal trace",
-  );
-  requireTrue(
-    terminal.some(
-      (event) =>
-        (event.fields as Record<string, unknown>).outcome === "success",
-    ),
-    "missing successful terminal trace",
-  );
-  requireTrue(
-    terminal.some(
-      (event) =>
-        (event.fields as Record<string, unknown>).outcome === "refused",
-    ),
-    "missing refused terminal trace",
-  );
+  const traceEvents = assertTypeTextTrace(traceText);
   for (const forbidden of [
     sentinel,
     rejectedSecret,
@@ -563,7 +574,7 @@ try {
       refusals: refused,
       selectedTextCallsBeforeExit: (await readState()).selectedTextSetterCalls,
       dispatchExitMarker: existsSync(exitMarker),
-      traceEvents: traces.length,
+      traceEvents,
     },
     digests: {
       fixtureStateSha256: sha256(privateStateText),
