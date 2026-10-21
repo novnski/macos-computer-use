@@ -6,6 +6,7 @@ export const explicitSuites = new Set([
 ]);
 
 export const allSuites: Record<string, string> = {
+  "benchmark-iteration": "bun e2e/benchmark-iteration.ts",
   // The call benchmark for the speed gate (ops/gate.sh runs it for main and the candidate in turn;
   // it is not part of the suite matrix). Writes artifacts/bench-vm/result.json.
   // The folder is cleared first: a previous run's fixture-state.json named a dead fixture pid.
