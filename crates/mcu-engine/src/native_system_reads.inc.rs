@@ -24,10 +24,32 @@ fn system_allowed(app: &RunningApplication) -> Result<(), EngineError> {
     Ok(())
 }
 
+fn system_native_application(pid: i32) -> Option<objc2::rc::Retained<NSRunningApplication>> {
+    if pid <= 0 {
+        return None;
+    }
+    let live_exact_pid = |candidate: &NSRunningApplication| {
+        candidate.processIdentifier() == pid && !candidate.isTerminated()
+    };
+    if let Some(native) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+        .filter(|candidate| live_exact_pid(candidate))
+    {
+        return Some(native);
+    }
+    // AppKit's direct PID lookup can briefly be nil while Workspace still owns a live entry.
+    // Read one bounded inventory snapshot, match only this PID, and never reopen/retry an action.
+    let applications = NSWorkspace::sharedWorkspace().runningApplications();
+    if applications.len() > 4096 {
+        return None;
+    }
+    applications
+        .iter()
+        .find(|candidate| live_exact_pid(candidate))
+}
+
 fn system_identity(app: &RunningApplication) -> Result<AppIdentity, EngineError> {
     system_allowed(app)?;
-    let native = NSRunningApplication::runningApplicationWithProcessIdentifier(app.pid)
-        .ok_or(EngineError::ApplicationNotFound)?;
+    let native = system_native_application(app.pid).ok_or(EngineError::ApplicationNotFound)?;
     // Public NSRunningApplication.launchDate, sent dynamically to avoid broadening AppKit
     // feature flags. Retention keeps the NSDate alive through the timestamp read.
     let date: Option<objc2::rc::Retained<objc2::runtime::AnyObject>> =

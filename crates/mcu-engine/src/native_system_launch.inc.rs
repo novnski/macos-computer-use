@@ -195,7 +195,7 @@ fn system_start(
                 launched(&app);
                 enrolled = Some(identity.clone());
             }
-            let finished = NSRunningApplication::runningApplicationWithProcessIdentifier(app.pid)
+            let finished = system_native_application(app.pid)
                 .is_some_and(|native| native.isFinishedLaunching());
             if finished {
                 checkpoint()

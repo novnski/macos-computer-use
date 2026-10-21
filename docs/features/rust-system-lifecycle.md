@@ -68,6 +68,11 @@ paths and device/inode/size/modification/change/permission/ownership metadata fo
 Info.plist and executable; it is
 not a cryptographic code-signature attestation. The live app identity additionally binds PID,
 bundle, executable and public `NSRunningApplication.launchDate` across every mutation.
+All lifecycle native PID lookups share one helper: prefer a live direct exact-PID result, otherwise
+scan one Workspace snapshot capped at 4,096 entries for that same live PID. This includes identity,
+Activate/Quit dispatch and finished-launch inspection. A direct miss is not process-exit proof;
+no name, bundle or nearest-process substitution is allowed. The executable/launch-date checks,
+policy checks and consumed-authority final checkpoint remain in force.
 
 `activate` is an explicit foreground operation, authorized through the existing foreground
 policy. It dispatches one public activation call, then requires Workspace and system-wide AX
@@ -81,6 +86,9 @@ is no fallback close, force-quit, save choice or discard action. A confirmed exi
 `app:null`; post-action reads never substitute a new process that reused the old PID.
 
 ## Failure contracts
+
+Transient direct AppKit PID misses use the same exact-PID Workspace fallback across identity,
+dispatch and launch checks; see the [VM lookup regression evidence](rust-system-native-lookup.md).
 
 Review-fix failure inventory (before implementation): a target can hold an AX read beyond its
 configured messaging timeout, preventing cancellation from returning and pinning the shared
@@ -139,6 +147,9 @@ Telemetry records only fixed operation labels, window/display counts and confirm
 it does not record titles, bundle paths or executable paths. Native text remains untrusted data.
 
 ## Verification and remaining parity
+
+The [native lookup evidence](rust-system-native-lookup.md) records the failing VM artifact and
+the single-action `private/native-lookup.json` receipt added to the existing activation scenario.
 
 VM setup and teardown recover only exact kernel-identified fixture executables, including
 unassigned PIDs and earlier interrupted runs. Failure inventory, identity bounds, the native

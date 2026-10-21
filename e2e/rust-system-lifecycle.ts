@@ -22,6 +22,7 @@ import {
   setup,
 } from "./rust-system-lifecycle-helpers.js";
 import { verifySystemMenuIntegration } from "./rust-system-menu-integration.js";
+import { recordSystemIdentity } from "./rust-system-native-lookup.js";
 import { verifySystemPassiveReads } from "./rust-system-passive.js";
 import { verifySystemPredispatchCancellation } from "./rust-system-predispatch.js";
 
@@ -389,7 +390,9 @@ try {
   // The cancellation cases each perform fresh reads, so use fresh activation authority too.
   const activationAfterCancellation = await authority(pid);
   const activated = data<ActionResult>(
-    await act(activationAfterCancellation.observationId, "activate"),
+    await recordSystemIdentity(lab, () =>
+      act(activationAfterCancellation.observationId, "activate"),
+    ),
   );
   assert(activated.confirmed);
   await eventually(
