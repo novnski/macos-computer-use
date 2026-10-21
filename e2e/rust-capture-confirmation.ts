@@ -210,7 +210,7 @@ try {
     refusal: await refused(first),
   };
   await first.close();
-  const restarted = await client();
+  let restarted = await client();
   const recovered = await permissions(restarted);
   assert.equal(recovered.screenCapture.recoveredPending, true);
   assert.equal(recovered.screenCapture.unresolved, true);
@@ -220,6 +220,55 @@ try {
     status: recovered,
     refusal: await refused(restarted),
   };
+
+  const structuralEvidence: Record<string, unknown>[] = [];
+  evidence.structuralMissingChildren = structuralEvidence;
+  for (const faultMode of [
+    "window-missing-children",
+    "window-unsupported-children",
+    "group-missing-children",
+    "group-unsupported-children",
+  ]) {
+    await mode(faultMode);
+    const counter = faultMode.startsWith("window-")
+      ? "windowFaults"
+      : "groupFaults";
+    const faultsBefore = (await receipt())[counter];
+    const status = await permissions(restarted);
+    await until(
+      async () => (await receipt())[counter] > faultsBefore,
+      `${faultMode}: the native structural fault was not reached`,
+    );
+    const observed: Record<string, unknown> = {
+      mode: faultMode,
+      status,
+      pendingMarker: pendingMarker(),
+      nativeReceipt: await receipt(),
+    };
+    structuralEvidence.push(observed);
+    assert.equal(status.screenCapture.prompt, "indeterminate", faultMode);
+    assert.equal(status.screenCapture.unresolved, true, faultMode);
+    assert.equal(pendingMarker(), true, faultMode);
+    observed.refusal = await refused(restarted);
+    await restarted.close();
+    restarted = await client();
+    const recoveredFault = await permissions(restarted);
+    observed.recovered = recoveredFault;
+    assert.equal(
+      recoveredFault.screenCapture.recoveredPending,
+      true,
+      faultMode,
+    );
+    assert.equal(
+      recoveredFault.screenCapture.prompt,
+      "indeterminate",
+      faultMode,
+    );
+    assert.equal(recoveredFault.screenCapture.unresolved, true, faultMode);
+    assert.equal(pendingMarker(), true, faultMode);
+    observed.recoveredRefusal = await refused(restarted);
+    observed.recoveredNativeReceipt = await receipt();
+  }
 
   await mode("unrelated");
   let absent = await permissions(restarted);
@@ -279,6 +328,7 @@ try {
   assert.equal(finalReceipt.inputEvents, 0);
   assert.equal(finalReceipt.buttonTitleReads, 0);
   assert.equal(finalReceipt.secureValueReads, 0);
+  assert.equal(finalReceipt.terminalChildrenReads, 0);
   assert.equal(finalReceipt.active, false);
   evidence.nativeReceipt = finalReceipt;
   assertUserFocusKept(userFront, "Rust passive capture confirmation");

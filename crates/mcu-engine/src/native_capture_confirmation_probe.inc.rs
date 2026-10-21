@@ -89,9 +89,11 @@
                 let text = text.to_string().to_lowercase();
                 text.contains("macos computer use") || (!process_name.is_empty() && text.contains(process_name))
             },
-            "AXButton" | "AXPopUpButton" | "AXMenuButton" | "AXTextField" | "AXTextArea" | "AXSearchField" | "AXComboBox" => false,
+            // Known terminal roles are never traversed or read for text. Missing children are
+            // harmless only here; a structural/unknown role must provide its complete subtree.
+            "AXButton" | "AXPopUpButton" | "AXMenuButton" | "AXTextField" | "AXTextArea" | "AXSearchField" | "AXComboBox" | "AXImage" => false,
             _ => {
-                let Some(children) = budget.read_structural(element, true, || element.children()) else { return false; };
+                let Some(children) = budget.read_structural(element, false, || element.children()) else { return false; };
                 for child in children.iter() {
                     if capture_confirmation_matches(&child, process_name, depth + 1, budget, seen) { return true; }
                     if budget.exhausted() || seen.len() >= 200 {

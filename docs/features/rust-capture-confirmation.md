@@ -45,6 +45,12 @@ and the bounded first-attempt observer refresh that evidence.
    200 nodes per owner, depth 14, cycle detection and a 4096-character static-text cap. Explicit
    status/capture requests perform fresh bounded checks after the observer stops. A concurrent
    probe is `indeterminate`; it never overwrites prior evidence with guessed absence.
+9. An on-screen protected `AXWindow`, `AXGroup` or other structural node omits its `AXChildren`
+   attribute or does not support it: the traversal is incomplete, so status remains `indeterminate`,
+   the persisted pending marker stays true, and still/display/recording-start gates keep refusing
+   before and after a restart. Missing children are harmless only for explicitly known terminal
+   roles, which the probe does not traverse. An unrelated readable tree with terminal image,
+   button and secure-field nodes must still establish absence without reading their children.
 
 `screenCapture` fields are `prompt` (`visible`, `absent`, `indeterminate`), `unresolved`,
 `recoveredPending`, `lastCapture` (`not_attempted`, `succeeded`, `declined`, `error`),
@@ -64,6 +70,8 @@ From the integrated candidate checkout, after the central build:
 the kernel hypervisor check. A signed native process named `screencaptureui` exercises the real
 protected executable fallback with a harmless fixture bundle ID and no special product test
 hook. Its command file changes static text, hides/shows the window or stalls a native AX getter.
+It also omits or rejects the children getter on a native window/group; the receipt identifies
+which structural fault the probe reached. A terminal image's children getter must remain unread.
 It never raises or answers a real permission prompt or changes a privacy grant.
 
 The suite requires a real native window capture, verifies that status still says unverified,
@@ -76,6 +84,9 @@ independently captures a display and checks that its SCK attempt updates the sam
 Empty display composition must leave `lastCapture: not_attempted`. A native
 receipt requires zero presses/input events, zero button-title and secure-value reads, and no
 activation. Canary text may not appear in status, errors, preferences or telemetry.
+Each window/group missing/unsupported-children case additionally requires `indeterminate` evidence,
+a retained pending marker and refusal by all three gates both before and after another restart.
+These added cases require central VM execution; static checking does not establish a pass.
 
 Artifacts: `artifacts/rust-capture-confirmation-<stamp>/result.json`, the redacted native
 `first-capture.png`, `display-first-capture.png`, and a private structured trace and process receipts. The result distinguishes

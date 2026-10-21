@@ -33,6 +33,9 @@ export type PromptReceipt = {
   inputEvents: number;
   buttonTitleReads: number;
   secureValueReads: number;
+  windowFaults: number;
+  groupFaults: number;
+  terminalChildrenReads: number;
 };
 export const processEnv = () =>
   Object.fromEntries(

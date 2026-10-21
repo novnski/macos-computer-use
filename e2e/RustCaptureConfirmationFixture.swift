@@ -14,17 +14,64 @@ var mode = "hidden"
 var reads = 0
 var buttonTitleReads = 0
 var secureValueReads = 0
+var windowFaults = 0
+var groupFaults = 0
+var terminalChildrenReads = 0
 var actions = 0
 var inputEvents = 0
 weak var fixture: Fixture?
 
 final class PromptWindow: NSWindow {
+    override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
+        if mode == "window-unsupported-children" && selector == #selector(accessibilityChildren) {
+            windowFaults += 1
+            fixture?.writeState()
+            return false
+        }
+        return super.isAccessibilitySelectorAllowed(selector)
+    }
     override func accessibilityChildren() -> [Any]? {
         reads += 1
         fixture?.writeState()
         // Deliberate native IPC fault: the product must time out this attribute, not await it.
         if mode == "unreadable" { Thread.sleep(forTimeInterval: 0.75) }
+        if mode == "window-missing-children" {
+            windowFaults += 1
+            fixture?.writeState()
+            return nil
+        }
         return super.accessibilityChildren()
+    }
+}
+
+final class PromptGroup: NSView {
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .group }
+    override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
+        if mode == "group-unsupported-children" && selector == #selector(accessibilityChildren) {
+            groupFaults += 1
+            fixture?.writeState()
+            return false
+        }
+        return super.isAccessibilitySelectorAllowed(selector)
+    }
+    override func accessibilityChildren() -> [Any]? {
+        if mode == "group-missing-children" {
+            groupFaults += 1
+            fixture?.writeState()
+            return nil
+        }
+        return super.accessibilityChildren()
+    }
+}
+
+final class ReceiptImage: NSView {
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .image }
+    override func accessibilityChildren() -> [Any]? {
+        terminalChildrenReads += 1
+        fixture?.writeState()
+        return nil
     }
 }
 
@@ -59,7 +106,7 @@ final class Fixture: NSObject, NSApplicationDelegate {
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.title = "macOS Computer Use PRIVATE_WINDOW_TITLE_CANARY — test stand-in"
         window.isReleasedWhenClosed = false
-        let content = NSView(frame: NSRect(x: 0, y: 0, width: 510, height: 220))
+        let content = PromptGroup(frame: NSRect(x: 0, y: 0, width: 510, height: 220))
         label.frame = NSRect(x: 20, y: 140, width: 470, height: 45)
         label.maximumNumberOfLines = 2
         let button = ReceiptButton(title: "Test button — must never be pressed", target: self, action: #selector(pressed))
@@ -69,6 +116,7 @@ final class Fixture: NSObject, NSApplicationDelegate {
         content.addSubview(label)
         content.addSubview(button)
         content.addSubview(secure)
+        content.addSubview(ReceiptImage(frame: NSRect(x: 440, y: 20, width: 20, height: 20)))
         window.contentView = content
         NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .leftMouseDown, .rightMouseDown]) { event in
             inputEvents += 1
@@ -92,6 +140,7 @@ final class Fixture: NSObject, NSApplicationDelegate {
             ? "macOS Computer Use is named by this test stand-in PRIVATE_STATIC_CANARY"
             : "Unrelated native test stand-in PRIVATE_STATIC_CANARY"
         if mode == "hidden" { window.orderOut(nil) } else { window.orderFrontRegardless() }
+        NSAccessibility.post(element: window as Any, notification: .layoutChanged)
         writeState()
     }
 
@@ -101,7 +150,8 @@ final class Fixture: NSObject, NSApplicationDelegate {
         let row: [String: Any] = ["pid": Int(getpid()), "mode": mode, "visible": visible,
                                   "active": NSApp.isActive, "reads": reads, "actions": actions,
                                   "inputEvents": inputEvents, "buttonTitleReads": buttonTitleReads,
-                                  "secureValueReads": secureValueReads]
+                                  "secureValueReads": secureValueReads, "windowFaults": windowFaults,
+                                  "groupFaults": groupFaults, "terminalChildrenReads": terminalChildrenReads]
         guard let data = try? JSONSerialization.data(withJSONObject: row) else { return }
         try? data.write(to: URL(fileURLWithPath: statePath), options: .atomic)
     }
