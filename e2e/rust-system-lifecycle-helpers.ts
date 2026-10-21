@@ -37,6 +37,7 @@ export type Fixture = {
   active: boolean;
   quitRequests: number;
   reopenRequests: number;
+  menuInvocations: number;
   command: string;
   windows: {
     title: string;

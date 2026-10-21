@@ -114,9 +114,13 @@ are part of the static verification.
 - Structured actions beyond the existing Rust allowlisted actions and these menus: richer
   control selection, scroll-to-visible and any legacy structured-action result contracts.
 - System UI routing and its distinct menu-bar/Control Center/notification ownership contracts.
-- App launch/quit/focus lifecycle operations, beyond the already available discovery reads.
-- Display/Space/window topology and the corresponding mutation/observation contracts.
+- Full app launch/quit/focus lifecycle parity; the combined candidate includes the separate,
+  engine-socket-only [RM-044B subset](rust-system-lifecycle.md), pending its native VM gate.
+- Full display/Space/window topology parity beyond that subset's active-display reads and exact
+  standard-window raise/move/resize operations.
 - Remaining blocker parity beyond the separately ported passive blocker reads.
 
 Each remaining surface needs its matching native fixture VM suite and explicit authority,
 privacy, cancellation and uncertain-outcome behavior. The menu slice does not mark those complete.
+The combined candidate's ownership and central gate prerequisites are recorded in
+[RM-044 integration preparation](rust-rm044-integration.md).

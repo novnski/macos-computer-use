@@ -18,6 +18,7 @@ import {
   type Snapshot,
   setup,
 } from "./rust-system-lifecycle-helpers.js";
+import { verifySystemMenuIntegration } from "./rust-system-menu-integration.js";
 
 type ActionResult = {
   confirmed: boolean;
@@ -336,6 +337,9 @@ try {
   );
   pass("changed title invalidates the exact observed window");
 
+  await verifySystemMenuIntegration(lab, pid, before.pid);
+  pass("menu and lifecycle authority coexist across a native window change");
+
   const activation = await authority(pid);
   refused(
     await act(activation.observationId, "activate"),
@@ -548,6 +552,8 @@ try {
   for (const secret of [
     "lifecycle-private-title-935721",
     "changed-private-title-620174",
+    "changed-private-title-menu-734296",
+    "Rename Window private-734296",
     lab.bundlePath,
     lab.binary,
   ])
@@ -573,8 +579,8 @@ try {
         suite: "rust-system-lifecycle",
         passed,
         count: passed.length,
-        expected: 21,
-        ok: !failed && passed.length === 21,
+        expected: 22,
+        ok: !failed && passed.length === 22,
         nativeFixture: true,
         transport: "production engine socket",
         privateEvidence: "private/receipts.json",

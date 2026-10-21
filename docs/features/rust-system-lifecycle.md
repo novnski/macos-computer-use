@@ -96,13 +96,20 @@ it does not record titles, bundle paths or executable paths. Native text remains
 
 ## Verification and remaining parity
 
+Integration failure cases, recorded before the combined fixture extension: a menu read must not
+retire a session's separate lifecycle authority; an invoked menu command must run exactly once;
+its changed window title must invalidate earlier window authority; a fresh lifecycle read must
+restore the ability to raise that same window; and these background operations must preserve the
+original foreground app. The fixture's menu counter and socket receipts make each claim repeatable.
+
 `rust-system-lifecycle` drives the included AppKit fixture through the production engine socket.
 It refuses to start unless both the VM environment marker and hypervisor sysctl confirm a VM.
-Its 21 scenarios cover topology/unsupported output, redirected paths and changed launch metadata
+Its 22 scenarios cover topology/unsupported output, redirected paths and changed launch metadata
 (including executable mode changes), background-only bundles, refused document paths,
 background launch and replay, already-running/reopen refusal, ambiguous twins, session
 binding, exact move/resize readback, invalid/offscreen geometry, nonresizable windows, changed
-titles, activation policy and keyboard focus, operator pause, external input, protected system
+titles, combined menu/window authority and one-shot native menu dispatch, activation policy and
+keyboard focus, operator pause, external input, protected system
 UI, rejected close/discard/force/reopen, foreground allowance cleanup, cancellation and timeout
 after a real deferred quit, one-shot quit refusal, confirmed exit, fresh relaunch with stale
 process authority, and telemetry privacy. Deferred-quit assertions wait for the fixture's native
@@ -119,7 +126,7 @@ Run only through the shared VM lock after the orchestrator builds the candidate:
 ```
 
 This branch was checked statically; the suite has not been executed here. The central run must
-produce the 21-scenario VM summary, then run the applicable regression/performance gates.
+produce the 22-scenario VM summary, then run the applicable regression/performance gates.
 Native runtime proof,
 MCP tool/schema integration, the broader Swift topology features, multi-display arrangements,
 Spaces, app-name launch discovery and production cutover remain open. Exact PID-reuse and
@@ -128,3 +135,7 @@ injection, save sheets, and app-controlled slow initialization still need dedica
 the suite does not claim to certify those cases. In particular, focus enrollment requires an
 observed PID, so an app appearing only after a cancelled launch has returned is not covered by
 that request's focus guard. No host UI was run.
+
+The combined integration candidate and central gate prerequisites are recorded in
+[RM-044 integration preparation](rust-rm044-integration.md). The separate
+[menu slice](rust-app-menus.md) retains its own migration MCP surface and native fault suite.

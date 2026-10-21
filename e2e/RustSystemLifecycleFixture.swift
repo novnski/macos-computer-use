@@ -6,6 +6,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
     var windows: [NSWindow] = []
     var quitRequests = 0
     var reopenRequests = 0
+    var menuInvocations = 0
     var denyQuit = false
     var deferQuit = false
     let instance = UUID().uuidString
@@ -22,6 +23,20 @@ final class Delegate: NSObject, NSApplicationDelegate {
         return window
     }
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let bar = NSMenu()
+        let application = NSMenuItem()
+        let applicationMenu = NSMenu(title: "Rust System Lifecycle Fixture")
+        applicationMenu.addItem(withTitle: "Quit Rust System Lifecycle Fixture", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        application.submenu = applicationMenu
+        bar.addItem(application)
+        let lifecycle = NSMenuItem(title: "Lifecycle", action: nil, keyEquivalent: "")
+        let lifecycleMenu = NSMenu(title: "Lifecycle")
+        let rename = NSMenuItem(title: "Rename Window private-734296", action: #selector(renameFromMenu(_:)), keyEquivalent: "")
+        rename.target = self
+        lifecycleMenu.addItem(rename)
+        lifecycle.submenu = lifecycleMenu
+        bar.addItem(lifecycle)
+        NSApp.mainMenu = bar
         let screen = NSScreen.screens.first!.visibleFrame
         _ = make("lifecycle-private-title-935721", NSPoint(x: screen.minX + 70, y: screen.maxY - 240))
         let twins = NSPoint(x: screen.minX + 430, y: screen.maxY - 240)
@@ -30,6 +45,11 @@ final class Delegate: NSObject, NSApplicationDelegate {
         a.setFrameOrigin(twins); b.setFrameOrigin(twins)
         _ = make("Fixed", NSPoint(x: screen.minX + 70, y: screen.maxY - 480), resizable: false)
         Timer.scheduledTimer(withTimeInterval: 0.025, repeats: true) { [weak self] _ in self?.tick() }
+        tick()
+    }
+    @objc func renameFromMenu(_ sender: Any?) {
+        menuInvocations += 1
+        windows[0].title = "changed-private-title-menu-734296"
         tick()
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -65,6 +85,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
         }
         let state: [String: Any] = ["pid": Int(getpid()), "instance": instance, "active": NSApp.isActive,
                                    "quitRequests": quitRequests, "reopenRequests": reopenRequests,
+                                   "menuInvocations": menuInvocations,
                                    "command": appliedCommand, "windows": rows]
         if let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]) {
             try? data.write(to: URL(fileURLWithPath: statePath), options: .atomic)
