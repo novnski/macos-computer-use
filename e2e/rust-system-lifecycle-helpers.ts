@@ -48,6 +48,8 @@ export type Fixture = {
   }[];
 };
 
+export const expectedSystemScenarios = 23;
+
 export async function eventually<T>(
   read: () => Promise<T>,
   test: (value: T) => boolean,
@@ -80,6 +82,36 @@ export async function setup() {
     `artifacts/rust-system-lifecycle-${Date.now()}`,
   );
   const privateDirectory = resolve(artifact, "private");
+  await mkdir(privateDirectory, { recursive: true, mode: 0o700 });
+  try {
+    return await setupInVM(root, artifact, privateDirectory);
+  } catch (error) {
+    await writeFile(
+      resolve(artifact, "summary.json"),
+      JSON.stringify(
+        {
+          suite: "rust-system-lifecycle",
+          phase: "setup",
+          ok: false,
+          count: 0,
+          expected: expectedSystemScenarios,
+          error: String(error),
+          causes:
+            error instanceof AggregateError ? error.errors.map(String) : [],
+        },
+        null,
+        2,
+      ),
+    );
+    throw error;
+  }
+}
+
+async function setupInVM(
+  root: string,
+  artifact: string,
+  privateDirectory: string,
+) {
   const bundlePath = resolve(artifact, "Rust System Lifecycle Fixture.app");
   const binary = resolve(
     bundlePath,
@@ -93,7 +125,6 @@ export async function setup() {
   const trace = resolve(privateDirectory, "trace.jsonl");
   const bundleId =
     "dev.novnski.macos-computer-use.fixture.rust-system-lifecycle";
-  await mkdir(privateDirectory, { recursive: true, mode: 0o700 });
   await mkdir(resolve(bundlePath, "Contents/MacOS"), { recursive: true });
   await mkdir(resolve(bundlePath, "Contents/Resources"), { recursive: true });
   await writeFile(
@@ -199,7 +230,14 @@ export async function setup() {
       "engine host ready",
     );
   } catch (error) {
-    await stopHost();
+    try {
+      await stopHost();
+    } catch (cleanupError) {
+      throw new AggregateError(
+        [error, cleanupError],
+        "engine setup and cleanup failed",
+      );
+    }
     throw error;
   }
   const receipts: {
@@ -210,7 +248,8 @@ export async function setup() {
     requestedAt: string;
     cancelledAt: string | null;
     observedAt: string;
-    reply: Reply;
+    reply?: Reply;
+    error?: string;
   }[] = [];
   async function call(
     request: Record<string, unknown>,
@@ -281,6 +320,18 @@ export async function setup() {
           }
         }
       });
+    }).catch((error: unknown) => {
+      receipts.push({
+        id,
+        request,
+        session,
+        timeoutMs: timeout,
+        requestedAt,
+        cancelledAt,
+        observedAt: new Date().toISOString(),
+        error: String(error),
+      });
+      throw error;
     });
     receipts.push({
       id,

@@ -14,11 +14,13 @@ import { frontmostApp } from "./focus-guard.js";
 import {
   data,
   eventually,
+  expectedSystemScenarios,
   refused,
   type Snapshot,
   setup,
 } from "./rust-system-lifecycle-helpers.js";
 import { verifySystemMenuIntegration } from "./rust-system-menu-integration.js";
+import { verifySystemPassiveReads } from "./rust-system-passive.js";
 
 type ActionResult = {
   confirmed: boolean;
@@ -68,7 +70,9 @@ const main = (snapshot: Snapshot) => {
 
 let pid = 0;
 let failed = false;
+let failure: unknown;
 let cleanupFailure: unknown;
+const geometryEvidence: Record<string, unknown> = {};
 try {
   const topology = data<Snapshot>(
     await lab.call({ method: "system_read", kind: "topology" }),
@@ -256,6 +260,8 @@ try {
   );
   pass("ambiguous twins and cross-session authorities are refused");
 
+  const beforeMove = (await lab.readFixture()).windows[0];
+  geometryEvidence.moveBefore = beforeMove;
   const moved = data<ActionResult>(
     await act(snapshot.observationId, "move", {
       windowId: main(snapshot).id,
@@ -273,15 +279,25 @@ try {
     "stale_observation",
   );
   await eventually(
-    lab.readFixture,
+    async () => {
+      const state = await lab.readFixture();
+      geometryEvidence.moveAfter = state.windows[0];
+      return state;
+    },
     (state) =>
       Math.abs((state.windows[0]?.x ?? NaN) - (main(snapshot).bounds.X + 15)) <
-      1,
-    "fixture confirms movement",
+        1 &&
+      Math.abs((state.windows[0]?.y ?? NaN) - (main(snapshot).bounds.Y + 15)) <
+        1 &&
+      Math.abs((state.windows[0]?.width ?? NaN) - beforeMove.width) < 1 &&
+      Math.abs((state.windows[0]?.height ?? NaN) - beforeMove.height) < 1,
+    "fixture confirms move X/Y and unchanged width/height",
   );
   pass("exact window move confirms native state and consumes authority");
 
   const resize = await authority(pid);
+  const beforeResize = (await lab.readFixture()).windows[0];
+  geometryEvidence.resizeBefore = beforeResize;
   const resized = data<ActionResult>(
     await act(resize.observationId, "resize", {
       windowId: main(resize).id,
@@ -291,12 +307,21 @@ try {
   );
   assert(resized.confirmed);
   await eventually(
-    lab.readFixture,
+    async () => {
+      const state = await lab.readFixture();
+      geometryEvidence.resizeAfter = state.windows[0];
+      return state;
+    },
     (state) =>
       Math.abs(
         (state.windows[0]?.width ?? NaN) - (main(resize).bounds.Width + 20),
-      ) < 1,
-    "fixture confirms resize",
+      ) < 1 &&
+      Math.abs(
+        (state.windows[0]?.height ?? NaN) - (main(resize).bounds.Height + 20),
+      ) < 1 &&
+      Math.abs((state.windows[0]?.x ?? NaN) - beforeResize.x) < 1 &&
+      Math.abs((state.windows[0]?.y ?? NaN) - beforeResize.y) < 1,
+    "fixture confirms resize width/height and unchanged X/Y",
   );
   pass("exact window resize confirms native state");
 
@@ -340,6 +365,11 @@ try {
   await verifySystemMenuIntegration(lab, pid, before.pid);
   pass("menu and lifecycle authority coexist across a native window change");
 
+  await verifySystemPassiveReads(lab, pid);
+  pass(
+    "native AX cancellation/deadline retires waits and releases the mutation lock",
+  );
+
   const activation = await authority(pid);
   refused(
     await act(activation.observationId, "activate"),
@@ -359,9 +389,7 @@ try {
     (state) => state.active,
     "activation has actual app focus",
   );
-  pass(
-    "activation requires operator policy and confirms settled keyboard focus",
-  );
+  pass("activation requires operator policy and native fixture reports active");
   const operator = data<{
     focusGuard: {
       targets: { pid: number; allowedRemainingMs: number; inFlight: number }[];
@@ -564,7 +592,7 @@ try {
   pass("telemetry excludes titles, launch paths and executable paths");
 } catch (error) {
   failed = true;
-  throw error;
+  failure = error;
 } finally {
   try {
     await lab.close();
@@ -573,24 +601,39 @@ try {
     cleanupFailure = error;
   }
   await writeFile(
+    resolve(lab.privateDirectory, "geometry.json"),
+    JSON.stringify(geometryEvidence, null, 2),
+  );
+  await writeFile(
     resolve(lab.artifact, "summary.json"),
     JSON.stringify(
       {
         suite: "rust-system-lifecycle",
         passed,
         count: passed.length,
-        expected: 22,
-        ok: !failed && passed.length === 22,
+        expected: expectedSystemScenarios,
+        ok: !failed && passed.length === expectedSystemScenarios,
+        error: failure === undefined ? null : String(failure),
+        cleanupError:
+          cleanupFailure === undefined ? null : String(cleanupFailure),
+        unproven: [
+          "cancellation during final launch filesystem validation",
+          "independent settled Workspace/AX activation stability",
+        ],
         nativeFixture: true,
         transport: "production engine socket",
         privateEvidence: "private/receipts.json",
+        geometryEvidence: "private/geometry.json",
+        passiveEvidence: "private/passive-ax.json",
       },
       null,
       2,
     ),
   );
 }
+if (failure) throw failure;
 if (cleanupFailure) throw cleanupFailure;
+assert.equal(passed.length, expectedSystemScenarios);
 console.log(
   `PASS rust-system-lifecycle ${passed.length} scenarios; artifact ${lab.artifact}`,
 );

@@ -67,6 +67,16 @@ is no fallback close, force-quit, save choice or discard action. A confirmed exi
 
 ## Failure contracts
 
+Review-fix failure inventory (before implementation): a target can hold an AX read beyond its
+configured messaging timeout, preventing cancellation from returning and pinning the shared
+mutation lock. A detached passive read must never consume authority or perform a late write;
+repeated hangs must have a finite worker cap. Cancellation, deadline or operator/intervention
+changes can also arrive during final bundle validation, after the earlier checkpoint but before
+`open` is spawned. The actual launch boundary must check again and retain consumed-token unknown
+semantics. Native geometry evidence must check both changed axes and both unchanged counterparts.
+Failed setup, transport, assertions and cleanup must leave an unsuccessful artifact with errors.
+Fixture activation alone cannot certify independent Workspace/AX keyboard-focus stability.
+
 Before dispatch, each operation checks operator pause/stop, session, TTL, intervention state,
 process identity, policy and display topology. TTL/session ownership is rechecked at the atomic
 consume boundary. Window actions additionally re-read exact AX
@@ -74,8 +84,16 @@ identity, title, frame, capabilities and unique CG identity. These checks are re
 token consumption and before the native write. A post-consumption mismatch is conservatively
 `system_action_outcome_unknown`, even when no write can be proven. Observe again; never replay.
 
-Window lists cap at 64 entries; per-read strict budgets and a three-second overall AX budget
-bound unresponsive targets. Window titles are capped at 240 Unicode scalars; oversized titles,
+Window lists cap at 64 entries. Passive window scans have a hard three-second waiting bound,
+limited further by the request deadline, and cancellation is polled every ten milliseconds
+while waiting. Synchronous AX IPC runs in a separate passive worker; a late reply cannot consume
+authority, change focus or dispatch a mutation. At most four workers may remain in flight, including
+detached reads; capacity exhaustion refuses instead of accumulating threads. Window-result handoff
+transfers retained AX remote proxies exclusively to the waiting request after all worker reads
+finish. Only that request may later write, after its own authority checks. Focus/main-window
+confirmation reads use the same worker cap with a 150 ms wait bound. Messaging timeouts remain
+advisory within the worker; the independent wait does not depend on macOS honoring them.
+Window titles are capped at 240 Unicode scalars; oversized titles,
 ambiguous frames, modal/minimized/nonstandard windows and incomplete structural reads cannot
 authorize window mutations. No private window-number API or nearest-frame fallback is used.
 Geometry must be finite, positive, bounded and fully inside one active display with a 24-point
@@ -91,6 +109,9 @@ External input invalidates authority through the existing intervention monitor. 
 operator changes, timeout, read failure or target change after consumption produce an unknown
 outcome with explicit observe-before-replay wording. AX action timeouts are capped by the
 remaining request budget. No automatic retry dispatches a mutation.
+The launch helper checks control/operator/intervention again immediately before spawning `open`,
+after the final filesystem/Workspace validation. Failure there retains unknown semantics because
+the token has already been consumed, but does not spawn the launch helper.
 Telemetry records only fixed operation labels, window/display counts and confirmation counts;
 it does not record titles, bundle paths or executable paths. Native text remains untrusted data.
 
@@ -104,12 +125,12 @@ original foreground app. The fixture's menu counter and socket receipts make eac
 
 `rust-system-lifecycle` drives the included AppKit fixture through the production engine socket.
 It refuses to start unless both the VM environment marker and hypervisor sysctl confirm a VM.
-Its 22 scenarios cover topology/unsupported output, redirected paths and changed launch metadata
+Its 23 scenarios cover topology/unsupported output, redirected paths and changed launch metadata
 (including executable mode changes), background-only bundles, refused document paths,
 background launch and replay, already-running/reopen refusal, ambiguous twins, session
 binding, exact move/resize readback, invalid/offscreen geometry, nonresizable windows, changed
 titles, combined menu/window authority and one-shot native menu dispatch, activation policy and
-keyboard focus, operator pause, external input, protected system
+native fixture activation, operator pause, external input, protected system
 UI, rejected close/discard/force/reopen, foreground allowance cleanup, cancellation and timeout
 after a real deferred quit, one-shot quit refusal, confirmed exit, fresh relaunch with stale
 process authority, and telemetry privacy. Deferred-quit assertions wait for the fixture's native
@@ -119,6 +140,33 @@ Cleanup checks the fixture executable/start identity, waits for its exit, stops 
 engine, and verifies that no members of its owned process group remain. Failed readiness and
 cleanup paths stop/reap the owned host and preserve receipts when the socket was ready.
 
+The passive-AX scenario adds three externally observed cases: cancellation of an app read,
+cancellation of an action's passive preflight, and a preflight deadline. The native fixture's
+real AX title callback writes an entry receipt, holds its reply for four seconds, and writes a
+return receipt. The suite requires the waiting request to retire in under 700 ms, before that
+return receipt, and independently acquires the per-UID mutation lock from another process.
+After the target recovers, native geometry is unchanged and the unconsumed action authority can
+still be used. `private/passive-ax.json` preserves replies, timestamps and callback receipts,
+including failures. The cancelled preflight case regresses the former synchronous path, whose
+one-second advisory read held the waiting request and action lock. Central VM execution is still
+required to verify this runtime result; no source-only timing verdict is claimed.
+
+`private/geometry.json` saves the native before/after rectangles. Move checks X and Y plus
+unchanged width and height; resize checks width and height plus unchanged X and Y. Setup failures
+after VM verification write a `phase:setup`, `ok:false` summary; RPC transport errors remain in the private receipts;
+assertion and cleanup failures are both recorded in the terminal summary. A successful summary
+requires all 23 scenarios. The activation case observes the native fixture's active flag only;
+independent Workspace/AX settled-stability evidence remains unproven, even though the product
+performs those checks. Cancellation during the final launch filesystem validation has no shipped
+observable synchronization boundary and remains unproven by deterministic E2E. No product test
+hook or alternate build was introduced for either gap.
+
+Review-fix static validation uses focused engine Clippy with warnings denied, workspace and
+fragment Rust formatting, repository TypeScript/static checks and changed-file Biome, Swift
+fixture typechecking, staged-size and diff checks. Logs are under
+`/tmp/rm044-system-fixes61-{clippy,check,swift,format}.log`. Full builds and all VM suites are
+central gates; this lane launched no app, fixture or UI.
+
 Run only through the shared VM lock after the orchestrator builds the candidate:
 
 ```sh
@@ -126,7 +174,7 @@ Run only through the shared VM lock after the orchestrator builds the candidate:
 ```
 
 This branch was checked statically; the suite has not been executed here. The central run must
-produce the 22-scenario VM summary, then run the applicable regression/performance gates.
+produce the 23-scenario VM summary, then run the applicable regression/performance gates.
 Native runtime proof,
 MCP tool/schema integration, the broader Swift topology features, multi-display arrangements,
 Spaces, app-name launch discovery and production cutover remain open. Exact PID-reuse and

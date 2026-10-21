@@ -129,15 +129,19 @@ fn system_start(
         .map_err(|_| EngineError::SystemOutcomeUnknown("launch_clock_unavailable".to_string()))?
         .as_secs_f64();
     // -n prevents LaunchServices from reopening a process that races the final preflight.
-    let mut child = SystemLaunchChild(
-        Command::new("/usr/bin/open")
-            .args(["-g", "-n", "-a", &launch.path])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| EngineError::SystemOutcomeUnknown("launch_dispatch_failed".to_string()))?,
-    );
+    let mut command = Command::new("/usr/bin/open");
+    command
+        .args(["-g", "-n", "-a", &launch.path])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    // Final bundle/Workspace validation may have blocked since the earlier checkpoint. Authority
+    // is already consumed, so refuse conservatively as unknown before spawning any native action.
+    checkpoint().map_err(|error| EngineError::SystemOutcomeUnknown(error.code().to_string()))?;
+    let mut child =
+        SystemLaunchChild(command.spawn().map_err(|_| {
+            EngineError::SystemOutcomeUnknown("launch_dispatch_failed".to_string())
+        })?);
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut enrolled: Option<AppIdentity> = None;
     loop {

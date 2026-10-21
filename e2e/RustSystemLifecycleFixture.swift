@@ -1,5 +1,23 @@
 import AppKit
 
+var lifecycleStatePath = ""
+var lifecycleStallToken: String?
+
+// A real target AX handler holds the reply beyond its messaging timeout. This is fixture-only:
+// the shipped engine has no barrier, fault flag or alternate implementation.
+final class LifecycleWindow: NSWindow {
+    override func accessibilityTitle() -> String? {
+        if let token = lifecycleStallToken {
+            lifecycleStallToken = nil
+            let receipt = Data(token.utf8)
+            try? receipt.write(to: URL(fileURLWithPath: lifecycleStatePath + ".ax-entered"), options: .atomic)
+            usleep(4_000_000)
+            try? receipt.write(to: URL(fileURLWithPath: lifecycleStatePath + ".ax-returned"), options: .atomic)
+        }
+        return super.accessibilityTitle()
+    }
+}
+
 // Native, VM-only evidence owner. It exposes no automation bridge to the product.
 final class Delegate: NSObject, NSApplicationDelegate {
     let statePath: String
@@ -15,7 +33,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
     func make(_ title: String, _ origin: NSPoint, resizable: Bool = true) -> NSWindow {
         var style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable]
         if resizable { style.insert(.resizable) }
-        let window = NSWindow(contentRect: NSRect(origin: origin, size: NSSize(width: 300, height: 180)), styleMask: style, backing: .buffered, defer: false)
+        let window = LifecycleWindow(contentRect: NSRect(origin: origin, size: NSSize(width: 300, height: 180)), styleMask: style, backing: .buffered, defer: false)
         window.title = title
         window.isReleasedWhenClosed = false
         window.orderFront(nil)
@@ -67,6 +85,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
         if let command = try? String(contentsOfFile: commandPath, encoding: .utf8), !command.isEmpty {
             try? FileManager.default.removeItem(atPath: commandPath)
             appliedCommand = command
+            if command.hasPrefix("stall-title:") { lifecycleStallToken = String(command.dropFirst("stall-title:".count)) }
             if command == "rename" { windows[0].title = "changed-private-title-620174" }
             if command == "deny-quit" { denyQuit = true }
             if command == "allow-quit" { denyQuit = false }
@@ -96,6 +115,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
 guard let resource = Bundle.main.path(forResource: "state-path", ofType: "txt"),
       let statePath = try? String(contentsOfFile: resource, encoding: .utf8) else { exit(2) }
 let app = NSApplication.shared
+lifecycleStatePath = statePath.trimmingCharacters(in: .whitespacesAndNewlines)
 app.setActivationPolicy(.regular)
 let delegate = Delegate(statePath.trimmingCharacters(in: .whitespacesAndNewlines))
 app.delegate = delegate

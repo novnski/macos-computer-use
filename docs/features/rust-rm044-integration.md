@@ -67,7 +67,7 @@ transport cancellation evidence against the retained RM-043 action-lock boundary
 regressions, then run the remaining applicable central gate and performance matrix.
 
 Required artifacts are the VM exchange `summary.json` and suite logs, menu `result.json`, and a
-lifecycle `summary.json` with `expected:22`, `count:22`, `ok:true`. Neither source branch supplied a
+lifecycle `summary.json` with `expected:23`, `count:23`, `ok:true`. Neither source branch supplied a
 VM verdict for these slices. A static pass is not a native runtime result.
 The lock-contention check additionally saves the before/after native fixture state under the
 lifecycle artifact's `private/lock-contention.json`; both `action_busy` replies are preserved in
@@ -95,3 +95,12 @@ before the first PID is visible, helper failures, save sheets, slow app initiali
 multi-display arrangements. Focus enrollment requires an observed PID; a process first appearing
 after a cancelled launch returns is outside that request's focus guard. These gaps must remain
 visible through central review and cannot be treated as completed by this integration.
+
+The lifecycle review fix starts exactly at integrated `11120d6`, keeps menu/transport code intact,
+and adds a final launch checkpoint plus independently bounded passive AX workers. The 23rd
+scenario uses the native fixture to hold real AX replies and checks cancellation/deadline return,
+mutation-lock release and absence of late actions. Retain `private/passive-ax.json` and
+`private/geometry.json` alongside the summary and RPC receipts. Failure summaries now include
+setup, assertion, transport and cleanup diagnostics. Activation's independent settled Workspace/AX
+proof and cancellation in final launch filesystem validation remain explicitly unproven; no
+product fault/synchronization hook was added to manufacture those races.

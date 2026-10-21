@@ -1,3 +1,5 @@
+include!("native_system_worker.inc.rs");
+
 use super::system::{
     AppIdentity, LaunchFileIdentity, LaunchIdentity, SYSTEM_UNSUPPORTED, SystemAuthority,
 };
@@ -131,6 +133,21 @@ fn system_window_list(
 }
 
 fn system_windows(
+    pid: i32,
+    control: &RequestControl,
+) -> Result<(Vec<SystemWindow>, Vec<AXUIElement>, bool), EngineError> {
+    let read = system_passive_read(control, Duration::from_secs(3), move |control| {
+        let (rows, elements, truncated) = system_windows_inner(pid, control)?;
+        Ok(SystemWindowRead {
+            rows,
+            elements,
+            truncated,
+        })
+    })?;
+    Ok((read.rows, read.elements, read.truncated))
+}
+
+fn system_windows_inner(
     pid: i32,
     control: &RequestControl,
 ) -> Result<(Vec<SystemWindow>, Vec<AXUIElement>, bool), EngineError> {

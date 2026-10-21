@@ -299,6 +299,13 @@ fn system_action_timeout(control: &RequestControl, cap: f32) -> Result<f32, Engi
 }
 
 fn system_front_confirmed(pid: i32, control: &RequestControl) -> bool {
+    system_passive_read(control, Duration::from_millis(150), move |control| {
+        Ok(system_front_confirmed_inner(pid, control))
+    })
+    .unwrap_or(false)
+}
+
+fn system_front_confirmed_inner(pid: i32, control: &RequestControl) -> bool {
     if super::focus::frontmost_pid() != Some(pid) {
         return false;
     }
@@ -325,6 +332,14 @@ fn system_front_confirmed(pid: i32, control: &RequestControl) -> bool {
 }
 
 fn system_window_is_raised(pid: i32, id: &str, control: &RequestControl) -> bool {
+    let id = id.to_owned();
+    system_passive_read(control, Duration::from_millis(150), move |control| {
+        Ok(system_window_is_raised_inner(pid, &id, control))
+    })
+    .unwrap_or(false)
+}
+
+fn system_window_is_raised_inner(pid: i32, id: &str, control: &RequestControl) -> bool {
     let root = AXUIElement::application(pid);
     if !system_action_timeout(control, 0.1)
         .is_ok_and(|timeout| root.set_messaging_timeout(timeout).is_ok())
