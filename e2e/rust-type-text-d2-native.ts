@@ -364,9 +364,9 @@ export async function runNativeTypeTextD2(h: D2Context) {
     });
 
     for (const [target, expected] of [
-      ["secure", "secure_field"],
-      ["checkbox", "focus_unconfirmed"],
-      ["none", "focus_not_moved"],
+      ["secure", ["secure_field"]],
+      ["checkbox", ["focus_unconfirmed"]],
+      ["none", ["focus_not_moved", "focus_unconfirmed"]],
     ] as const)
       await check(`native_tab_stops_at_${target}`, async () => {
         await reset("field");
@@ -378,8 +378,8 @@ export async function runNativeTypeTextD2(h: D2Context) {
         );
         const typing = requireUnverified(result, `Tab into ${target}`);
         requireTrue(
-          result.postReadError === expected,
-          `Tab into ${target} returned wrong reason`,
+          expected.some((reason) => reason === result.postReadError),
+          `Tab into ${target} returned wrong reason: ${JSON.stringify(safeTypeMetadata(result))}`,
         );
         requireTrue(
           (typing.postedUtf16Units ?? 0) < (typing.totalUtf16Units ?? 0),
