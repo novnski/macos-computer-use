@@ -85,7 +85,7 @@ final class Fixture: NSObject, NSApplicationDelegate {
 }
 
 let app = NSApplication.shared
-app.setActivationPolicy(.regular)
+app.setActivationPolicy(.accessory)
 let fixture = Fixture()
 app.delegate = fixture
 app.run()
