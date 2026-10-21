@@ -437,6 +437,8 @@ await run([
   "-p",
   "mcu-app",
   "-p",
+  "mcu-engine",
+  "-p",
   "mcu-substitution-guard",
   "-p",
   "mcu-telemetry",
@@ -449,6 +451,11 @@ await copyFile(
   resolve(root, "build/rust-telemetry-probe"),
 );
 await chmod(resolve(root, "build/rust-telemetry-probe"), 0o755);
+await copyFile(
+  resolve(root, "target/release/examples/rm044_transport_fixture"),
+  resolve(root, "dist/rm044-transport-fixture"),
+);
+await chmod(resolve(root, "dist/rm044-transport-fixture"), 0o755);
 for (const binary of [
   "mcu-server",
   "mcu-gateway",
