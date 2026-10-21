@@ -14,14 +14,44 @@ let positional = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-") }
 let statePath = positional.first ?? ""
 if statePath.isEmpty { exit(2) }
 let anchorPath = positional.dropFirst().first
+let captureRaceDomain = CommandLine.arguments.first { $0.hasPrefix("--never-capture-domain=") }
+    .map { String($0.dropFirst("--never-capture-domain=".count)) }
+let captureRaceArm = CommandLine.arguments.first { $0.hasPrefix("--never-capture-arm=") }
+    .map { String($0.dropFirst("--never-capture-arm=".count)) }
 
 final class ColorView: NSView {
     var color = NSColor.white
+    var didChangeCapturePreference = false
+    override func accessibilityChildren() -> [Any]? {
+        // A real preference change after the engine's initial exclusion check, during its
+        // first native privacy scan. No timer or artificial AX delay controls this race.
+        if !didChangeCapturePreference, let domain = captureRaceDomain, let arm = captureRaceArm,
+           FileManager.default.fileExists(atPath: arm), let bundle = Bundle.main.bundleIdentifier {
+            didChangeCapturePreference = true
+            CFPreferencesSetAppValue("ConsentApps" as CFString,
+                                     [bundle: ["neverCapture": true]] as CFDictionary,
+                                     domain as CFString)
+            let saved = CFPreferencesAppSynchronize(domain as CFString)
+            try? Data(saved ? "saved".utf8 : "failed".utf8)
+                .write(to: URL(fileURLWithPath: arm + ".changed"), options: .atomic)
+        }
+        return super.accessibilityChildren()
+    }
     override func draw(_ dirtyRect: NSRect) { color.setFill(); bounds.fill() }
+}
+
+final class CaptureWindow: NSWindow {
+    override func accessibilityFrame() -> NSRect {
+        // Deliberately block this native attribute, like RustSlowReadFixture's child read.
+        // A timeout set on the app AX object does not bound this separate window object.
+        if CommandLine.arguments.contains("--slow-window-frame") { usleep(750_000) }
+        return super.accessibilityFrame()
+    }
 }
 
 final class Delegate: NSObject, NSApplicationDelegate {
     var window: NSWindow!
+    var overlappingWindow: NSWindow?
     let plain = NSTextField(string: "visible-text-4417")
     let secret = NSSecureTextField(string: "hunter2-secret")
 
@@ -40,7 +70,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
             let area = screen.visibleFrame
             frame = NSRect(x: area.minX + 220, y: area.minY + 180, width: 560, height: 380)
         }
-        window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window = CaptureWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.title = "Capture \(role)"
         window.isReleasedWhenClosed = false
         let content = ColorView(frame: NSRect(origin: .zero, size: frame.size))
@@ -64,13 +94,28 @@ final class Delegate: NSObject, NSApplicationDelegate {
             content.addSubview(label)
         }
         window.orderFrontRegardless()
+        if CommandLine.arguments.contains("--ambiguous-overlap") {
+            // Both windows are owned by this app and have identical Quartz bounds, but only
+            // the first is exposed through AXWindows. Neither explicit ID can safely use its
+            // privacy scan as authority for pixels without an injective ownership mapping.
+            let sibling = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+            sibling.title = "Unscanned overlapping sibling"
+            sibling.isReleasedWhenClosed = false
+            sibling.contentView = ColorView(frame: NSRect(origin: .zero, size: frame.size))
+            sibling.setFrame(window.frame, display: false)
+            sibling.orderFrontRegardless()
+            overlappingWindow = sibling
+            NSApp.setAccessibilityWindows([window!])
+        }
         Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { _ in self.write() }
         write()
     }
     func write() {
         let frame = window.frame
         let state: [String: Any] = ["pid": Int(getpid()), "role": role, "windowNumber": window.windowNumber,
-                                    "frame": [frame.minX, frame.minY, frame.width, frame.height], "plain": plain.stringValue]
+                                    "frame": [frame.minX, frame.minY, frame.width, frame.height], "plain": plain.stringValue,
+                                    "overlappingWindowNumber": overlappingWindow?.windowNumber ?? 0,
+                                    "accessibleWindowCount": overlappingWindow != nil ? (NSApp.accessibilityWindows()?.count ?? 0) : 0]
         if let data = try? JSONSerialization.data(withJSONObject: state) { try? data.write(to: URL(fileURLWithPath: statePath), options: .atomic) }
     }
 }

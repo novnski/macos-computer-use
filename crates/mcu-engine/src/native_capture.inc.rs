@@ -17,11 +17,9 @@
         let root = AXUIElement::application(app.pid);
         root.set_messaging_timeout(control.remaining().unwrap_or(Duration::from_millis(250)).min(Duration::from_millis(250)).as_secs_f32().max(0.001))
             .map_err(|error| EngineError::AccessibilityRead(error.to_string()))?;
-        let window = capture_window(&root, app.pid, options.window_id)?;
+        let window = capture_window(&root, app.pid, options.window_id, control)?;
         capture_checkpoint(control)?;
-        let frame = frame(&window).ok_or_else(|| {
-            EngineError::AccessibilityRead("focused window has no finite frame".to_string())
-        })?;
+        let frame = capture_window_frame(&window, control)?;
         let (window_id, bounds) = match options.window_id {
             Some(id) => (id, capture_window_bounds(app.pid, id)?),
             None => {
@@ -42,14 +40,23 @@
             return Err(EngineError::WindowNotFound);
         }
         let before = capture_secure_regions(&window, control)?;
+        if let Some(reason) = capture_exclusion_reason(&app) {
+            return Err(EngineError::CaptureExcluded(reason));
+        }
         let mut raw = sck_window_rgba(app.pid, window_id, control)?;
         capture_checkpoint(control)?;
         let redacted_regions = capture_secure_regions(&window, control)?;
-        if before != redacted_regions || self::frame(&window) != Some(frame) {
+        if before != redacted_regions || capture_window_frame(&window, control)? != frame {
             return Err(EngineError::CapturePrivacyIncomplete("window or secure fields changed during capture".into()));
         }
         redact_capture_rgba(&mut raw.rgba, raw.width, raw.height, frame, &redacted_regions)?;
         let png = encode_rgba(raw.width, raw.height, &raw.rgba)?;
+        capture_checkpoint(control)?;
+        // A user's privacy choice made while SCK or either AX scan was pending must win
+        // before these pixels leave the engine. This lookup synchronizes the preferences.
+        if let Some(reason) = capture_exclusion_reason(&app) {
+            return Err(EngineError::CaptureExcluded(reason));
+        }
         capture_checkpoint(control)?;
         capture_watch_first_confirmation();
         Ok(ScreenCapture {

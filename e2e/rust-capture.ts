@@ -62,10 +62,13 @@ type Fixture = {
   bundle: string;
   state: string;
   windowId: number;
+  overlappingWindowId: number;
+  accessibleWindowCount: number;
 };
 const fixtures: Fixture[] = [];
 const clients: Client[] = [];
 const failures: string[] = [];
+const privacyRegressions: Record<string, unknown> = {};
 const timings: number[] = [];
 let firstMetadata: Metadata | undefined;
 let metadataBytes = 0;
@@ -80,6 +83,7 @@ async function fixture(
   name: string,
   bundle: string,
   source: string,
+  arguments_: string[] = [],
 ): Promise<Fixture> {
   const app = resolve(privateDirectory, `${name}.app`);
   const binary = resolve(app, "Contents/MacOS/fixture");
@@ -104,15 +108,27 @@ async function fixture(
     `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${bundle}</string><key>CFBundleName</key><string>${name}</string><key>CFBundleExecutable</key><string>fixture</string><key>CFBundlePackageType</key><string>APPL</string><key>NSHighResolutionCapable</key><true/></dict></plist>`,
   );
   signForTests(app);
-  const process = await launchInBackground(app, [state], async () =>
-    existsSync(state)
-      ? (JSON.parse(await readFile(state, "utf8")) as { pid: number }).pid
-      : undefined,
+  const process = await launchInBackground(
+    app,
+    [state, ...arguments_],
+    async () =>
+      existsSync(state)
+        ? (JSON.parse(await readFile(state, "utf8")) as { pid: number }).pid
+        : undefined,
   );
   const data = JSON.parse(await readFile(state, "utf8")) as {
     windowNumber?: number;
+    overlappingWindowNumber?: number;
+    accessibleWindowCount?: number;
   };
-  const result = { process, bundle, state, windowId: data.windowNumber ?? 0 };
+  const result = {
+    process,
+    bundle,
+    state,
+    windowId: data.windowNumber ?? 0,
+    overlappingWindowId: data.overlappingWindowNumber ?? 0,
+    accessibleWindowCount: data.accessibleWindowCount ?? 0,
+  };
   fixtures.push(result);
   return result;
 }
@@ -276,6 +292,36 @@ try {
     await capture(connection, bundleId, 4_294_967_295),
     /window.*not.*found|window_not_found/i,
   );
+  const overlap = await fixture(
+    "Rust Capture Ambiguous",
+    "dev.novnski.macos-computer-use.overlap.capture-granted",
+    "e2e/CapturePrivacyFixture.swift",
+    ["--ambiguous-overlap"],
+  );
+  assert.ok(overlap.windowId > 0 && overlap.overlappingWindowId > 0);
+  assert.equal(overlap.accessibleWindowCount, 1);
+  for (const windowId of [overlap.windowId, overlap.overlappingWindowId]) {
+    refusal(
+      await capture(connection, overlap.bundle, windowId),
+      /window.*not.*found|window_not_found/i,
+    );
+  }
+  privacyRegressions.ambiguousWindowMapping = {
+    windowIds: [overlap.windowId, overlap.overlappingWindowId],
+    accessibleWindowCount: overlap.accessibleWindowCount,
+    outcome: "refused_without_pixels",
+  };
+  const slowFrame = await fixture(
+    "Rust Capture Slow Geometry",
+    "dev.novnski.macos-computer-use.slow-frame.capture-granted",
+    "e2e/CapturePrivacyFixture.swift",
+    ["--slow-window-frame"],
+  );
+  refusal(
+    await capture(connection, slowFrame.bundle),
+    /capture_privacy_incomplete/,
+  );
+  privacyRegressions.slowWindowGeometry = { outcome: "refused_without_pixels" };
   const slow = await fixture(
     "Rust Capture Unreadable",
     "dev.novnski.macos-computer-use.fixture.capture-slow",
@@ -319,6 +365,28 @@ try {
     false,
     "a fresh capture works after cancellation",
   );
+  const captureRaceArm = resolve(privateDirectory, "capture-race-arm");
+  const captureRace = await fixture(
+    "Rust Capture Preference Race",
+    "dev.novnski.macos-computer-use.race.capture-granted",
+    "e2e/CapturePrivacyFixture.swift",
+    [
+      `--never-capture-domain=${domain}`,
+      `--never-capture-arm=${captureRaceArm}`,
+    ],
+  );
+  await writeFile(captureRaceArm, "armed");
+  const raceResult = await capture(connection, captureRace.bundle);
+  assert.equal(
+    await readFile(`${captureRaceArm}.changed`, "utf8"),
+    "saved",
+    "the native AX scan must save never-capture during this request",
+  );
+  refusal(raceResult, /capture_excluded.*user_list/);
+  privacyRegressions.neverCaptureDuringAxScan = {
+    preferenceReceipt: `${captureRaceArm}.changed`,
+    outcome: "refused_without_pixels",
+  };
   await connection.close();
   const settingsJson = resolve(privateDirectory, "settings.json");
   const settingsPlist = resolve(privateDirectory, "settings.plist");
@@ -366,7 +434,8 @@ try {
     /unknown field|invalid.*param|invalid.*input/i,
     "unsupported capture modes refuse at the schema",
   );
-  // A fresh same-VM alternating baseline is required to claim the speed gate passed.
+  // A supplied file permits a numeric comparison, but does not prove the fresh, same-VM,
+  // alternating protocol required for a performance verdict. Central validation owns that.
   const baselineFlag = process.argv.indexOf("--baseline");
   if (baselineFlag >= 0) {
     const baseline = JSON.parse(
@@ -386,8 +455,10 @@ try {
       "capture metadata grew against baseline",
     );
     performanceGate = {
-      outcome: "passed",
+      outcome: "compared_unverified_baseline",
       baseline: process.argv[baselineFlag + 1],
+      reason:
+        "fresh same-VM alternating provenance requires central validation",
     };
   }
   assertUserFocusKept(userFront, "Rust capture");
@@ -404,7 +475,7 @@ try {
   const sorted = [...timings].sort((a, b) => a - b);
   await writeFile(
     resolve(artifact, "result.json"),
-    `${JSON.stringify({ outcome, firstMetadata, failures, performance: { samples: timings, p50: sorted[Math.ceil(sorted.length * 0.5) - 1], p95: sorted[Math.ceil(sorted.length * 0.95) - 1], metadataBytes, gate: performanceGate }, traceFile }, null, 2)}\n`,
+    `${JSON.stringify({ outcome, firstMetadata, failures, privacyRegressions, performance: { samples: timings, p50: sorted[Math.ceil(sorted.length * 0.5) - 1], p95: sorted[Math.ceil(sorted.length * 0.95) - 1], metadataBytes, gate: performanceGate }, traceFile }, null, 2)}\n`,
   );
 }
 console.log(`rust capture passed: ${artifact}`);

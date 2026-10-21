@@ -100,6 +100,17 @@
                 };
                 let _ = image_sender.send(result);
             });
+            // Ownership enumeration and filter setup can outlive the callback's first
+            // checkpoint. Recheck at the actual dispatch boundary, before SCK can capture
+            // pixels or show a first-capture confirmation for a now-cancelled request.
+            if let Err(error) = capture_checkpoint(&callback_control) {
+                let _ = sender.send(Err(error));
+                return;
+            }
+            if Instant::now() >= deadline {
+                let _ = sender.send(Err(EngineError::CaptureTimeout));
+                return;
+            }
             unsafe {
                 SCScreenshotManager::captureImageWithFilter_configuration_completionHandler(
                     &filter, &configuration, Some(&screenshot_callback),

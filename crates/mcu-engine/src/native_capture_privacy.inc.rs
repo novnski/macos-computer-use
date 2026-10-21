@@ -64,33 +64,81 @@
         }).collect())
     }
 
-    fn capture_window(root: &AXUIElement, pid: i32, id: Option<u32>) -> Result<AXUIElement, EngineError> {
-        let Some(id) = id else {
-            return root.focused_window().or_else(|_| root.main_window()).or_else(|_| {
-                let windows = root.windows()?;
-                if windows.len() == 1 { Ok(windows.get(0).expect("one window").clone()) }
-                else { Err(accessibility::Error::Ax(kAXErrorNoValue)) }
-            }).map_err(|error| EngineError::AccessibilityRead(error.to_string()));
-        };
-        let bounds = capture_window_bounds(pid, id)?;
-        let windows = root.windows().map_err(|_| EngineError::WindowNotFound)?;
-        let mut matches = windows.iter()
-            .filter(|window| frame(window).is_some_and(|frame| capture_frame_matches(frame, bounds))).collect::<Vec<_>>();
-        if matches.is_empty() {
-            matches = windows.iter().filter(|window| frame(window).is_some_and(|frame| capture_dimensions_match(frame, bounds))).collect();
-        }
-        if matches.len() != 1 { return Err(EngineError::WindowNotFound); }
-        Ok(matches[0].clone())
-    }
-
-    // Privacy walks never read values or descendants of secure fields. Missing optional subrole
-    // is normal; errors reading role/children, unreadable secure geometry or any bound fail closed.
-    fn capture_secure_regions(window: &AXUIElement, control: &RequestControl) -> Result<Vec<ElementFrame>, EngineError> {
+    fn capture_ax_budget(control: &RequestControl) -> NativeAxReadBudget {
         let deadline = control.deadline.map_or(Instant::now() + Duration::from_secs(2), |deadline| {
             deadline.min(Instant::now() + Duration::from_secs(2))
         });
         let mut budget = NativeAxReadBudget::successor(deadline);
         budget.per_read = Duration::from_millis(200);
+        budget
+    }
+
+    fn capture_window_frame(window: &AXUIElement, control: &RequestControl) -> Result<ElementFrame, EngineError> {
+        capture_checkpoint(control)?;
+        let mut budget = capture_ax_budget(control);
+        let value = frame_budgeted(window, &mut budget)
+            .ok_or_else(|| EngineError::CapturePrivacyIncomplete("window geometry unreadable".into()))?;
+        capture_checkpoint(control)?;
+        if budget.exhausted() {
+            return Err(EngineError::CapturePrivacyIncomplete("window geometry deadline".into()));
+        }
+        Ok(value)
+    }
+
+    fn capture_window(root: &AXUIElement, pid: i32, id: Option<u32>, control: &RequestControl) -> Result<AXUIElement, EngineError> {
+        let mut budget = capture_ax_budget(control);
+        let Some(id) = id else {
+            let window = budget.read(root, || root.focused_window())
+                .or_else(|| budget.read(root, || root.main_window()))
+                .or_else(|| budget.read(root, || root.windows()).and_then(|windows| {
+                    (windows.len() == 1).then(|| windows.get(0).expect("one window").clone())
+                })).ok_or(EngineError::WindowNotFound)?;
+            capture_checkpoint(control)?;
+            if budget.exhausted() {
+                return Err(EngineError::CapturePrivacyIncomplete("window selection deadline".into()));
+            }
+            return Ok(window);
+        };
+        let bounds = capture_window_bounds(pid, id)?;
+        let windows = budget.read(root, || root.windows()).ok_or(EngineError::WindowNotFound)?;
+        if windows.len() > 6_000 {
+            return Err(EngineError::CapturePrivacyIncomplete("window count exceeds scan bound".into()));
+        }
+        let mut window_frames = Vec::new();
+        for window in windows.iter() {
+            capture_checkpoint(control)?;
+            let value = frame_budgeted(&window, &mut budget)
+                .ok_or_else(|| EngineError::CapturePrivacyIncomplete("window geometry unreadable".into()))?;
+            window_frames.push((window.clone(), value));
+        }
+        if budget.exhausted() {
+            return Err(EngineError::CapturePrivacyIncomplete("window selection deadline".into()));
+        }
+        let mut matches = window_frames.iter()
+            .filter(|(_, frame)| capture_frame_matches(*frame, bounds)).collect::<Vec<_>>();
+        if matches.is_empty() {
+            matches = window_frames.iter().filter(|(_, frame)| capture_dimensions_match(*frame, bounds)).collect();
+        }
+        if matches.len() != 1 { return Err(EngineError::WindowNotFound); }
+        // One AX window can match several owned Quartz windows, for example an inaccessible
+        // sibling stacked at the same frame. An explicit ID must not authorize pairing that
+        // sibling's pixels with this window's secure-field scan. Require the reverse mapping
+        // to be unique as well, just as the focused-window path already does.
+        let matched_frame = matches[0].1;
+        let candidates = capture_candidates(pid)?;
+        let mut reverse = candidates.iter().filter(|(_, bounds)| capture_frame_matches(matched_frame, *bounds)).collect::<Vec<_>>();
+        if reverse.is_empty() {
+            reverse = candidates.iter().filter(|(_, bounds)| capture_dimensions_match(matched_frame, *bounds)).collect();
+        }
+        if reverse.len() != 1 || reverse[0].0 != id { return Err(EngineError::WindowNotFound); }
+        capture_checkpoint(control)?;
+        Ok(matches[0].0.clone())
+    }
+
+    // Privacy walks never read values or descendants of secure fields. Missing optional subrole
+    // is normal; errors reading role/children, unreadable secure geometry or any bound fail closed.
+    fn capture_secure_regions(window: &AXUIElement, control: &RequestControl) -> Result<Vec<ElementFrame>, EngineError> {
+        let mut budget = capture_ax_budget(control);
         let mut queue = std::collections::VecDeque::from([(window.clone(), 0_u8)]);
         let mut seen = HashSet::new();
         let mut regions = Vec::new();
@@ -111,7 +159,7 @@
                 Err(_) => return Err(EngineError::CapturePrivacyIncomplete("subrole unreadable".into())),
             };
             if secure {
-                let field = frame(&element).filter(|frame| frame.width > 0.0 && frame.height > 0.0)
+                let field = frame_budgeted(&element, &mut budget).filter(|frame| frame.width > 0.0 && frame.height > 0.0)
                     .ok_or_else(|| EngineError::CapturePrivacyIncomplete("secure geometry unreadable".into()))?;
                 regions.push(ElementFrame { x: field.x - 2.0, y: field.y - 2.0,
                     width: field.width + 4.0, height: field.height + 4.0 });
