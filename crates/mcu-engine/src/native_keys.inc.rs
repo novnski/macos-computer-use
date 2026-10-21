@@ -57,7 +57,6 @@
             menu_path: None,
             target_was_background,
             frontmost_changed: front_before != super::focus::frontmost_pid(),
-            synthetic_focus: false,
         });
         Ok(result)
     }

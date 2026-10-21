@@ -8,7 +8,7 @@
     ) -> Result<ActionResult, EngineError> {
         let PreparedKeyTypeText {
             started, focused_id, target, window, plan, before, old_range, selection,
-            previous_units, focus_policy, grid_cell, grid_table, route, focus_events,
+            previous_units, focus_policy, grid_cell, grid_table, route,
         } = prepared;
         let pid = state.app.pid;
         // The optional lease is active. Only an in-deadline passive revalidation of the
@@ -42,46 +42,10 @@
         type_dispatched_checkpoint(pid, &mut checkpoint)?;
         let mut progress = TypeKeyProgress::new(plan.total_source_units);
         let front_before = super::focus::frontmost_pid();
-        let mut synthetic_focus = if let Some((focus_on, focus_off)) = focus_events {
-            // The envelope is prepared before consumption, but never posted until the exact
-            // target and window have passed the post-consume passive check. Own focus-off as
-            // soon as focus-on is posted so every later error/cancellation releases it.
-            focus_on.post_to_pid(pid);
-            let release = SyntheticFocusRelease::new(focus_off, pid);
-            std::thread::sleep(Duration::from_millis(40));
-            type_dispatched_checkpoint(pid, &mut checkpoint)?;
-            Some(release)
-        } else {
-            None
-        };
-        let target = if synthetic_focus.is_some() {
-            // Focus-on is itself a dispatched event. It may change Chrome's control, window,
-            // value or selection, so no text/selection write may use the earlier AX target.
-            // A failed bounded read leaves focus-off owned by the RAII guard and returns an
-            // unknown consumed outcome without posting a text key.
-            type_post_consume_target(
-                state,
-                TypePostconsumeExpectation {
-                    element_id: &focused_id,
-                    before: before.as_deref(),
-                    range: old_range,
-                    focus_policy,
-                    window: Some(&window),
-                    foreground: false,
-                },
-                &mut checkpoint,
-            )?
-        } else {
-            target
-        };
         let result_context = TypeKeyResultContext {
             state, options, focused_id: &focused_id, route, previous_units, started, front_before,
-            synthetic_focus: synthetic_focus.is_some(),
         };
-        let mut finish = |progress: &TypeKeyProgress, verified: bool, error: Option<&'static str>| {
-            if let Some(release) = synthetic_focus.as_mut() {
-                release.release();
-            }
+        let finish = |progress: &TypeKeyProgress, verified: bool, error: Option<&'static str>| {
             result_context.finish(progress, verified, error)
         };
 

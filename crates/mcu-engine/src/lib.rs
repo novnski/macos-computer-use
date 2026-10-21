@@ -377,8 +377,6 @@ pub struct KeyRouteResult {
     pub menu_path: Option<Vec<String>>,
     pub target_was_background: bool,
     pub frontmost_changed: bool,
-    #[serde(default)]
-    pub synthetic_focus: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

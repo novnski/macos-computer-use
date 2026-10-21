@@ -31,15 +31,17 @@ is focused and not an application/window container. Without a pin, the selector 
 text-editable roles over generic focused AX containers (which Chromium can report first). This
 does not replace live identity, focus, window, secure-field or text readback checks before input.
 
-For detected Chromium with explicit background keys while the target is not frontmost, D2
-prepares a PID-local synthetic key-focus on/off pair before consuming the observation. It posts
-focus-on only after post-consume target validation, keeps focus-off under RAII ownership across
-every key and readback, and settles for 40 ms with an operator/intervention checkpoint. A second
-bounded passive check then proves the same focused target, window, value and selection before the
-first text or selection write; failure releases focus-off and leaves the consumed outcome unknown.
-The result records `keyRoute.syntheticFocus` and any frontmost drift; this envelope never
-activates the OS app, changes the foreground lease, uses the clipboard, or authorizes replay after
-an uncertain result. AppKit and foreground-lease key delivery do not use it.
+Detected Chromium refuses every background key-text route before event construction or observation
+consumption with `text_keys_require_foreground`. This includes explicit `keys` and `auto` when
+Tab/Return requires key semantics. In the VM, PID-local synthetic focus delivered trusted
+keydown/keyup to an internally active Chrome control, but `document.hasFocus` stayed false and
+no input event or text edit occurred; it is not a valid typed-text delivery mechanism. Use
+`foreground=lease` for physical keys, or `auto`/`value` for printable background text. Background
+AppKit key delivery and foreground-lease key delivery keep their existing contracts.
+
+Chromium classification checks the live PID through AppKit, then the PID-matched Workspace list
+when that direct lookup transiently misses. If neither lookup is available, background key text
+refuses with `text_route_unavailable` instead of assuming an AppKit route.
 
 ## One-use and failure contract
 

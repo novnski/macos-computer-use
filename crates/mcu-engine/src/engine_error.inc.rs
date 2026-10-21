@@ -72,6 +72,8 @@ pub enum EngineError {
     ReplaceUnsupported,
     #[error("text_route_unavailable: the requested text route cannot edit this focused element; nothing was sent")]
     TextRouteUnavailable,
+    #[error("text_keys_require_foreground: detected Chromium cannot apply background key text; nothing was sent; retry with foreground lease or auto/value")]
+    TextKeysRequireForeground,
     #[error("unsupported_text_character: text contains a control character this route cannot insert; nothing was sent")]
     UnsupportedTextCharacter,
     #[error("invalid_text_range: the focused selection is outside the text or splits a UTF-16 scalar; nothing was sent")]
@@ -234,6 +236,7 @@ impl EngineError {
             Self::WouldReplaceContent => "would_replace_content",
             Self::ReplaceUnsupported => "replace_unsupported",
             Self::TextRouteUnavailable => "text_route_unavailable",
+            Self::TextKeysRequireForeground => "text_keys_require_foreground",
             Self::UnsupportedTextCharacter => "unsupported_text_character",
             Self::InvalidTextRange => "invalid_text_range",
             Self::TextNotFound => "text_not_found",
@@ -301,6 +304,7 @@ impl EngineError {
             | Self::WouldReplaceContent
             | Self::ReplaceUnsupported
             | Self::TextRouteUnavailable
+            | Self::TextKeysRequireForeground
             | Self::UnsupportedTextCharacter
             | Self::InvalidTextRange
             | Self::TextNotFound

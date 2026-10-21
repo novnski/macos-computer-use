@@ -44,16 +44,28 @@
     }
 
     fn pointer_app_kind(app: &RunningApplication) -> PointerAppKind {
-        let Some(native) = NSRunningApplication::runningApplicationWithProcessIdentifier(app.pid)
-        else {
-            return PointerAppKind::Appkit;
-        };
-        let Some(path) = native.bundleURL().and_then(|url| url.path()) else {
-            return PointerAppKind::Appkit;
-        };
+        pointer_app_kind_checked(app).unwrap_or(PointerAppKind::Appkit)
+    }
+
+    fn pointer_app_kind_checked(app: &RunningApplication) -> Option<PointerAppKind> {
+        let native = NSRunningApplication::runningApplicationWithProcessIdentifier(app.pid)
+            .filter(|candidate| candidate.processIdentifier() == app.pid && !candidate.isTerminated())
+            .or_else(|| {
+                // The direct AppKit PID lookup can briefly be nil for a live app. Resolve the
+                // same PID from Workspace before classifying it as a non-Chromium target.
+                NSWorkspace::sharedWorkspace().runningApplications().iter()
+                    .find(|candidate| candidate.processIdentifier() == app.pid && !candidate.isTerminated())
+            })?;
+        let path = native.bundleURL().and_then(|url| url.path())?;
         let frameworks = Path::new(&path.to_string()).join("Contents/Frameworks");
-        let Ok(entries) = std::fs::read_dir(&frameworks) else {
-            return PointerAppKind::Appkit;
+        let entries = match std::fs::read_dir(&frameworks) {
+            Ok(entries) => entries,
+            // Many AppKit bundles have no Frameworks directory. Other filesystem failures
+            // do not prove an app is non-Chromium, so typed keys must fail closed.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Some(PointerAppKind::Appkit);
+            }
+            Err(_) => return None,
         };
         for entry in entries.flatten().take(512) {
             let name = entry.file_name().to_string_lossy().to_string();
@@ -62,7 +74,7 @@
                 "Electron Framework.framework" | "Chromium Embedded Framework.framework"
             ) || (name.ends_with(".app") && name.contains("Helper (Renderer)"))
             {
-                return PointerAppKind::Chromium;
+                return Some(PointerAppKind::Chromium);
             }
             if !name.ends_with(".framework") {
                 continue;
@@ -86,11 +98,11 @@
                         helper.ends_with(".app") && helper.contains("Helper (Renderer)")
                     })
                 {
-                    return PointerAppKind::Chromium;
+                    return Some(PointerAppKind::Chromium);
                 }
             }
         }
-        PointerAppKind::Appkit
+        Some(PointerAppKind::Appkit)
     }
 
     fn routed_mouse_event(
