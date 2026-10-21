@@ -14,7 +14,10 @@ export async function profileOwnerListener(
   endpoint: Endpoint,
   native: {
     scopes: ReadonlyMap<string, { taskId?: string }>;
-    packet(predicate: (packet: NativePacket) => boolean): Promise<NativePacket>;
+    packet(
+      predicate: (packet: NativePacket) => boolean,
+      label?: string,
+    ): Promise<NativePacket>;
   },
 ) {
   assert.equal(process.env.MACOS_COMPUTER_USE_E2E_VM, "1");
@@ -54,6 +57,7 @@ export async function profileOwnerListener(
       (packet) =>
         packet.type === "cdp" &&
         packet.message.params.probe === "profile-owner",
+      "isolated-owner dispatch",
     );
     assert.equal(
       native.scopes.get(dispatched.clientId)?.taskId,
@@ -70,6 +74,7 @@ export async function profileOwnerListener(
     await native.packet(
       (packet) =>
         packet.type === "disconnect" && packet.clientId === dispatched.clientId,
+      "isolated-owner disconnect",
     );
   } finally {
     owner.terminate();

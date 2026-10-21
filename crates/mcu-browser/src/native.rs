@@ -2,7 +2,10 @@
 
 use std::{
     io,
-    os::fd::{FromRawFd, OwnedFd},
+    os::{
+        fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd},
+        unix::net::UnixStream as StdUnixStream,
+    },
     time::Duration,
 };
 
@@ -20,14 +23,46 @@ fn duplicate(fd: libc::c_int) -> io::Result<OwnedFd> {
     Ok(unsafe { OwnedFd::from_raw_fd(duplicate) })
 }
 
-/// Native hosts only accept pipes. Reactor-backed descriptors make SIGTERM/cancellation bounded;
-/// tokio::io::stdin uses an unabortable blocking read which could otherwise prevent host shutdown.
-pub fn stdin_pipe() -> io::Result<tokio::net::unix::pipe::Receiver> {
-    tokio::net::unix::pipe::Receiver::from_owned_fd(duplicate(libc::STDIN_FILENO)?)
+fn descriptor_kind(fd: &OwnedFd) -> io::Result<libc::mode_t> {
+    let mut metadata = std::mem::MaybeUninit::<libc::stat>::uninit();
+    if unsafe { libc::fstat(fd.as_raw_fd(), metadata.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(unsafe { metadata.assume_init() }.st_mode & libc::S_IFMT)
 }
 
-pub fn stdout_pipe() -> io::Result<tokio::net::unix::pipe::Sender> {
-    tokio::net::unix::pipe::Sender::from_owned_fd(duplicate(libc::STDOUT_FILENO)?)
+fn socket(fd: OwnedFd) -> io::Result<tokio::net::UnixStream> {
+    let stream = unsafe { StdUnixStream::from_raw_fd(fd.into_raw_fd()) };
+    stream.set_nonblocking(true)?;
+    tokio::net::UnixStream::from_std(stream)
+}
+
+/// Chrome commonly supplies anonymous pipes; Bun's VM fixture supplies socketpairs on macOS.
+/// Both are reactor-backed so cancellation never waits on Tokio's unabortable blocking stdin.
+pub fn stdin_transport() -> io::Result<Box<dyn AsyncRead + Unpin + Send>> {
+    let fd = duplicate(libc::STDIN_FILENO)?;
+    match descriptor_kind(&fd)? {
+        libc::S_IFIFO => Ok(Box::new(tokio::net::unix::pipe::Receiver::from_owned_fd(
+            fd,
+        )?)),
+        libc::S_IFSOCK => Ok(Box::new(socket(fd)?)),
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "native stdin is not a pipe or Unix socket",
+        )),
+    }
+}
+
+pub fn stdout_transport() -> io::Result<Box<dyn AsyncWrite + Unpin + Send>> {
+    let fd = duplicate(libc::STDOUT_FILENO)?;
+    match descriptor_kind(&fd)? {
+        libc::S_IFIFO => Ok(Box::new(tokio::net::unix::pipe::Sender::from_owned_fd(fd)?)),
+        libc::S_IFSOCK => Ok(Box::new(socket(fd)?)),
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "native stdout is not a pipe or Unix socket",
+        )),
+    }
 }
 
 pub async fn read_packet(reader: &mut (impl AsyncRead + Unpin)) -> io::Result<Option<Value>> {

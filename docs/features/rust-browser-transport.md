@@ -49,6 +49,9 @@ Review regression inventory, before the follow-up fix:
   disconnect packets only, never queued commands or scopes.
 - A caller can retain an event subscription while consuming more than 64 events through completed
   requests. Its receiver must report `Lagged`; the suite must not claim silent delivery.
+- Native stdout can deliver several frames in one JavaScript read. A fixture waiter must rescan all
+  frames received since its cursor; a one-shot event loop can otherwise miss a later disconnect in
+  the same read and falsely report a host failure.
 - A failed probe or host cleanup must terminate its child and still retain the result artifact.
 - A caller can declare a large WebSocket frame and withhold its body. The host must reject the
   frame header at its metadata bound, rather than reserve the future 80 MiB CDP transfer budget.
@@ -142,10 +145,10 @@ owner then opens the same endpoint, supplies forged task/client fields on an all
 request, and verifies that only its authenticated task/tab scope reaches native messaging and
 that closing the connection emits its own disconnect packet.
 
-Static results are recorded below when complete. VM E2E is intentionally not run by the
-implementation session; the orchestrator owns lab execution. A framed fixture peer proves
-transport behavior, not real Chrome/extension DOM parity or the later policy/permission gates.
-RM-051 is not completion-certified until the VM artifact and real-extension gate are reviewed.
+The framed fixture proves transport behavior, not later policy/permission or DOM/API parity.
+RM-051 is completion-certified for its transport-only scope by both the framed-peer suite and the
+real Chrome/extension gate below. RM-052 still owns browser policy and RM-053 still owns DOM and
+browser-operation parity; the production TypeScript manifest therefore remains unchanged here.
 
 Static handover, 2026-10-21:
 
@@ -202,6 +205,27 @@ Focused static checks passed: workspace Rust formatting, `cargo clippy -p mcu-br
 --all-targets --locked -- -D warnings`, TypeScript checking of the transport E2E/imports and
 build script, and Biome checking of changed TypeScript. Logs are
 `/tmp/rm051-integration61-{fmt,clippy,tsc,biome}.log`. No full build or runtime suite ran here.
-The central owner must build the integrated tree and run `rust-browser-transport` in the test VM,
-review its repeatable `result.json` (including `profile-owner-listener-and-cleanup`), and run the
-existing real-extension `browser-host`/`browser-features` and performance gates as applicable.
+The integration handover required the central owner to build the integrated tree, review the
+repeatable transport result (including `profile-owner-listener-and-cleanup`) and run both legacy
+and real-extension regressions. Those completed gates are recorded below.
+
+Integrated completion evidence, 2026-10-21:
+
+- Full `bun run build`, `bun run check`, `bun run check:rust`, eval TypeScript, authored-size and
+  diff checks passed. Logs: `/tmp/mcu-rm051-{build,check,check-rust,eval-tsc,size}-final.log`.
+- Canonical VM summary:
+  `~/Library/Caches/mcu-vm/mcu-macos-27b/out/2026-10-21T20-39-44-602Z/summary.json`.
+  `native`, `rust-browser-transport`, `rust-browser-extension`, `rust-telemetry`, `rust-js`,
+  `gateway-rust` and `browser-host` all passed (20 s, 2 s, 5 s, 6 s, 2 s, 64 s and 0 s).
+- The framed transport artifact
+  `artifacts/rust-browser-transport-1792615212789/result.json` records all 20 scenarios and clean
+  cleanup. Its queued-close boundary repeats three times through real native-output backpressure.
+- The real-extension artifact
+  `artifacts/rust-browser-extension-1792615215306/result.json` records four passes: real Chrome to
+  the shipped extension and Rust native host, all required isolated launch flags, Rust caller tab
+  inventory plus scoped version metadata, and clean registry/telemetry shutdown. Its retained
+  `connected.png` visibly reads `Connected to your Mac`.
+- Two earlier combined runs exposed a fixture-only batched-event observer race: the expected
+  disconnect existed in the retained packet list but was emitted after the one-shot listener had
+  resolved on an earlier frame in the same read. The waiter now rescans from a packet cursor; the
+  repeated queued-close suite and complete canonical run pass with the original five-second bound.

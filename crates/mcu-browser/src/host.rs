@@ -66,7 +66,7 @@ fn isolated_profile() -> io::Result<Option<IsolatedProfile>> {
 /// Runs until Chrome closes stdin, native output fails, or termination is requested. Startup must
 /// receive a valid hello before a listener/registry can be exposed. Every restart gets a new token.
 pub async fn run(telemetry: Telemetry) -> io::Result<()> {
-    let mut input = native::stdin_pipe()?;
+    let mut input = native::stdin_transport()?;
     let hello = tokio::time::timeout(Duration::from_secs(15), native::read_packet(&mut input))
         .await
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "native hello timed out"))??
@@ -118,7 +118,7 @@ pub async fn run(telemetry: Telemetry) -> io::Result<()> {
     });
     let writer_stop = stopped.clone();
     let writer_state = state.clone();
-    let mut output = native::stdout_pipe()?;
+    let mut output = native::stdout_transport()?;
     native::write_packet(
         &mut output,
         &json!({"type": "ready"}),

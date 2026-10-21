@@ -12,16 +12,21 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let mut process = telemetry.process_guard();
     let result = mcu_browser::host::run(telemetry.clone()).await;
     if result.is_err() {
         telemetry
             .event(Level::Error, "browser_host_failed", None)
             .emit();
     }
-    telemetry.flush(Duration::from_secs(1));
-    if result.is_ok() {
+    let exit = if result.is_ok() {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
+    };
+    let _ = telemetry.shutdown(Duration::from_secs(1));
+    if exit == ExitCode::SUCCESS {
+        process.mark_clean();
     }
+    exit
 }

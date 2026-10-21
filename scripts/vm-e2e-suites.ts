@@ -36,6 +36,7 @@ export const allSuites: Record<string, string> = {
   gateway: "bun e2e/gateway.ts --native",
   "gateway-rust": "bun e2e/gateway.ts --native --rust",
   "rust-app": "bun e2e/rust-app.ts",
+  "rust-browser-extension": "bun e2e/rust-browser-extension.ts",
   "rust-browser-transport": "bun e2e/rust-browser-transport.ts",
   "rust-foundation": "bun e2e/rust-foundation.ts",
   "rust-js": "bun e2e/rust-js.ts",

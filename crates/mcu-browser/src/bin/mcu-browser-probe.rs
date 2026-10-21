@@ -10,6 +10,28 @@ use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 
+fn in_vm() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let mut present = 0_i32;
+        let mut length = size_of_val(&present);
+        // SAFETY: this reads one fixed-size public sysctl and changes no system state.
+        std::env::var("MACOS_COMPUTER_USE_E2E_VM").as_deref() == Ok("1")
+            && unsafe {
+                libc::sysctlbyname(
+                    c"kern.hv_vmm_present".as_ptr(),
+                    (&raw mut present).cast(),
+                    &raw mut length,
+                    std::ptr::null_mut(),
+                    0,
+                )
+            } == 0
+            && present == 1
+    }
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
 fn request(probe: &str) -> BrowserRequest {
     BrowserRequest {
         method: "Browser.getVersion".into(),
@@ -22,6 +44,53 @@ async fn connect(endpoint: &BrowserEndpoint, tab: i64) -> Result<Arc<BrowserClie
     BrowserClient::connect(endpoint, Some(tab), "transport-e2e")
         .await
         .map(Arc::new)
+}
+
+fn command(method: &str) -> BrowserRequest {
+    BrowserRequest {
+        method: method.into(),
+        params: json!({}),
+        session_id: None,
+    }
+}
+
+async fn extension(task_id: &str) -> Result<Value, Box<dyn Error>> {
+    let endpoints = discover(task_id).await;
+    let endpoint = endpoints
+        .first()
+        .filter(|_| endpoints.len() == 1)
+        .ok_or("expected exactly one real extension endpoint")?;
+    let inventory = Arc::new(BrowserClient::connect(endpoint, None, task_id).await?);
+    let tabs = inventory
+        .call(
+            command("MacOSComputerUse.listTabs"),
+            BrowserControl::default(),
+        )
+        .await?;
+    let tabs = tabs["tabs"].as_array().ok_or("tab inventory missing")?;
+    let tab_id = tabs
+        .iter()
+        .filter_map(|tab| tab["id"].as_i64())
+        .find(|id| *id > 0 && *id <= i32::MAX as i64)
+        .ok_or("tab inventory has no selectable tab")?;
+    let scoped = Arc::new(BrowserClient::connect(endpoint, Some(tab_id), task_id).await?);
+    let version = scoped
+        .call(command("Browser.getVersion"), BrowserControl::default())
+        .await?;
+    assert!(version["protocolVersion"].is_string());
+    assert!(version["product"].is_string());
+    scoped
+        .call(
+            command("MacOSComputerUse.endTask"),
+            BrowserControl::default(),
+        )
+        .await?;
+    scoped.close();
+    inventory.close();
+    Ok(json!({
+        "outcome":"passed", "scenarios":1, "tabCount":tabs.len(),
+        "scoped":true, "versionMetadata":true
+    }))
 }
 
 async fn held_call(endpoint: &BrowserEndpoint, kind: &'static str) -> Result<(), Box<dyn Error>> {
@@ -192,17 +261,18 @@ async fn contract(endpoint_id: &str) -> Result<Value, Box<dyn Error>> {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
-    if std::env::var("MACOS_COMPUTER_USE_E2E_VM").as_deref() != Ok("1") {
-        return Err("browser transport probe must run in a test VM".into());
+    if !in_vm() {
+        return Err("browser transport probe requires an actual test VM".into());
     }
     let args: Vec<_> = std::env::args().skip(1).collect();
-    let mut output = native::stdout_pipe()?;
+    let mut output = native::stdout_transport()?;
     let result = match args.first().map(String::as_str) {
         Some("contract") => contract(args.get(1).ok_or("endpoint id required")?).await?,
         Some("discover") => {
             json!({"outcome":"passed", "endpoints": discover(args.get(1).ok_or("task required")?).await
             .into_iter().map(|endpoint| json!({"pid":endpoint.pid,"id":endpoint.id})).collect::<Vec<_>>() })
         }
+        Some("extension") => extension(args.get(1).ok_or("task required")?).await?,
         Some("peer-failure") => {
             let endpoint_id = args.get(1).ok_or("endpoint id required")?;
             let endpoints = discover("transport-e2e").await;
@@ -212,15 +282,16 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 .ok_or("wire peer not discovered")?;
             let client = connect(endpoint, 41).await?;
             let mut events = client.events();
-            assert!(matches!(
-                tokio::time::timeout(
-                    Duration::from_secs(2),
-                    client.call(request("peer-failure"), BrowserControl::default())
-                )
-                .await?,
-                Err(BrowserError::Uncertain(_))
-            ));
-            let event = tokio::time::timeout(Duration::from_secs(2), events.recv()).await??;
+            let call = tokio::time::timeout(
+                Duration::from_secs(2),
+                client.call(request("peer-failure"), BrowserControl::default()),
+            )
+            .await
+            .map_err(|_| "malformed peer call did not settle")?;
+            assert!(matches!(call, Err(BrowserError::Uncertain(_))));
+            let event = tokio::time::timeout(Duration::from_secs(2), events.recv())
+                .await
+                .map_err(|_| "malformed peer did not publish transport closure")??;
             assert_eq!(event["method"], "MacOSComputerUse.transportClosed");
             assert!(matches!(
                 client
@@ -253,7 +324,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
             native::write_packet(&mut output, &packet, 2).await?;
             return Ok(());
         }
-        _ => return Err("expected contract, discover, peer-failure, crash or chunks".into()),
+        _ => {
+            return Err(
+                "expected contract, discover, extension, peer-failure, crash or chunks".into(),
+            );
+        }
     };
     output.write_all(format!("{result}\n").as_bytes()).await?;
     Ok(())

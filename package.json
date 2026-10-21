@@ -56,6 +56,7 @@
     "e2e:marks": "bun e2e/marks.ts",
     "e2e:gateway-rust": "bun e2e/gateway.ts --rust",
     "e2e:rust-app": "bun e2e/rust-app.ts",
+    "e2e:rust-browser-extension": "bun e2e/rust-browser-extension.ts",
     "e2e:rust-browser-transport": "bun e2e/rust-browser-transport.ts",
     "e2e:rust-foundation": "bun e2e/rust-foundation.ts",
     "e2e:rust-js": "bun e2e/rust-js.ts",
