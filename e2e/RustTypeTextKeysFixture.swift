@@ -67,7 +67,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     let grid = Grid(frame: NSRect(x: 20, y: 50, width: 400, height: 58))
     let grid1 = NSTextField(string: "")
     let grid2 = NSTextField(string: "")
-    var rowWindow: NSWindow?
+    var rowWindow: RecordingWindow?
     var rowFields: [NSTextField] = []
     var tabTarget = "next"
     var tabs = 0
@@ -168,7 +168,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
             window.makeFirstResponder(field)
         case "row":
             guard rowWindow == nil else { break }
-            let row = NSWindow(contentRect: NSRect(x: 90, y: 90, width: 240, height: 640),
+            let row = RecordingWindow(contentRect: NSRect(x: 90, y: 90, width: 240, height: 640),
                                styleMask: [.titled], backing: .buffered, defer: false)
             row.title = "Typing Row"
             row.isReleasedWhenClosed = false
