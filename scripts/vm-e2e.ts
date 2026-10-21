@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { fresh } from "./vm-e2e-fresh.js";
 
 import {
   command,
@@ -249,6 +250,7 @@ async function run(selected: string[]) {
   const names = selected.length ? selected : Object.keys(allSuites);
   for (const name of names)
     if (!allSuites[name]) throw new Error(`Unknown suite ${name}`);
+  fresh(guest, guestRepo);
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const logs = `"${shared}/out/${stamp}"`;
   const dir = await terminal(
