@@ -105,7 +105,7 @@ export async function verifyRetainedCategoryPolicy(
       records.push(observed);
       observed.read = await eventually(
         read,
-        (reply) => !reply.ok && reply.error?.code === "user_blocked",
+        (reply) => !reply.ok && reply.error?.code === "consent_denied",
         `${kind}: retained category policy refuses metadata`,
       );
       const action = await lab.call({
@@ -115,7 +115,7 @@ export async function verifyRetainedCategoryPolicy(
         windowId: window.id,
       });
       observed.action = action;
-      refused(action, "user_blocked");
+      refused(action, "consent_denied");
       const after = await lab.readFixture();
       observed.after = after;
       assert.deepEqual(
@@ -165,7 +165,7 @@ export async function verifyRetainedCategoryPolicy(
     );
     await eventually(
       read,
-      (reply) => !reply.ok && reply.error?.code === "user_blocked",
+      (reply) => !reply.ok && reply.error?.code === "consent_denied",
       "explicit rule still blocks without category metadata",
     );
     const explicitReply = await lab.call({
@@ -175,7 +175,7 @@ export async function verifyRetainedCategoryPolicy(
       windowId: explicitWindow.id,
     });
     records.push({ kind: "explicit-block", reply: explicitReply });
-    refused(explicitReply, "user_blocked");
+    refused(explicitReply, "consent_denied");
     // A finance-labelled control proves the one-second policy cache has observed disabled rules.
     await setPolicy("");
     await writeFile(
