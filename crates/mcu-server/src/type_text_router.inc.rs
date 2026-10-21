@@ -3,7 +3,7 @@ impl MigrationServer {
     /// Type into the observed focused editable control with a guarded route and exact readback.
     #[tool(
         name = "mcu_rust_type_text",
-        description = "Type non-empty text into the focused, revalidated observed editable target. Secure fields refuse; replace of non-empty text requires overwrite=true. Auto, Accessibility and whole-value routes are background-only and never use the clipboard. Exact readable content is checked after dispatch. Only typing.verified=true confirms it; otherwise observe again and never replay. Returns a successor observation only when safe."
+        description = "Type non-empty text into the focused, revalidated observed editable target. Secure fields refuse; replace of non-empty text requires overwrite=true. text_route=auto selects a background route by default or keys with foreground=lease; explicit keys can run in the background. Accessibility and value insert Tab/newline literally and cannot use a foreground lease. Auto/keys use guarded keyboard Tab/Return and field-transition semantics. Only typing.verified=true confirms the exact result. If unverified, progress counts are diagnostic, never replay authority: observe again and do not replay. No clipboard."
     )]
     async fn rust_type_text(
         &self,
@@ -14,6 +14,7 @@ impl MigrationServer {
             overwrite,
             text_route,
             expected_element_id,
+            foreground,
         }): Parameters<RustTypeTextParams>,
         cancellation: CancellationToken,
     ) -> CallToolResult {
@@ -35,15 +36,15 @@ impl MigrationServer {
             return type_text_input_error("observation_id must be a canonical UUID");
         }
         if text.is_empty()
-            || text.contains('\0')
             || text.encode_utf16().take(100_001).count() > 100_000
+            || text.chars().any(|character| character.is_control() && !matches!(character, '\t' | '\r' | '\n'))
         {
             span.finish(
                 Outcome::Refused,
                 Some(SafeLabel::from_static("rust_type_text_invalid_input")),
             );
             return type_text_input_error(
-                "text must be non-empty, NUL-free and at most 100000 UTF-16 units",
+                "text must be non-empty, contain only permitted Tab, CR or LF controls, and be at most 100000 UTF-16 units",
             );
         }
         if expected_element_id.as_ref().is_some_and(|id| {
@@ -61,6 +62,17 @@ impl MigrationServer {
                 "expected_element_id must be a bounded observed identifier",
             );
         }
+        if matches!(foreground.as_ref(), Some(RustForegroundRoute::Lease))
+            && matches!(text_route.as_ref(), Some(RustTextRoute::Accessibility | RustTextRoute::Value))
+        {
+            span.finish(
+                Outcome::Refused,
+                Some(SafeLabel::from_static("rust_type_text_invalid_input")),
+            );
+            return type_text_input_error(
+                "foreground=lease requires text_route=auto or keys",
+            );
+        }
 
         let result = self
             .cancellable_engine_typed(
@@ -71,6 +83,10 @@ impl MigrationServer {
                     overwrite: overwrite.unwrap_or(false),
                     text_route: text_route.unwrap_or(RustTextRoute::Auto).into(),
                     expected_element_id,
+                    delivery: match foreground {
+                        Some(RustForegroundRoute::Lease) => KeyDelivery::ForegroundLease,
+                        None => KeyDelivery::Background,
+                    },
                 }),
                 trace.child(),
                 cancellation,
@@ -82,10 +98,20 @@ impl MigrationServer {
             )
             .await;
         match result {
-            Ok(result) => {
+            Ok(mut result) => {
+                let verified = result.typing.as_ref().is_some_and(|typing| typing.verified);
+                if !verified {
+                    // A partial key sequence or an unanswered AX write cannot carry an
+                    // observation that authorizes another write, even if a remote engine
+                    // accidentally attached one. Progress counts remain diagnostic.
+                    result.requires_observation = true;
+                    result.observation_id = None;
+                    result.expires_in_ms = None;
+                    result.elements = None;
+                }
                 let structured =
                     serde_json::to_value(&result).expect("Rust type-text result is serializable");
-                if !result.typing.as_ref().is_some_and(|typing| typing.verified) {
+                if !verified {
                     span.finish(
                         Outcome::Unknown,
                         Some(SafeLabel::from_static("rust_type_text_unverified")),
@@ -166,6 +192,11 @@ fn type_text_safe_error_code(code: &str) -> &'static str {
         "replace_unsupported" => "replace_unsupported",
         "text_route_unavailable" => "text_route_unavailable",
         "unsupported_text_character" => "unsupported_text_character",
+        "unsupported_key" => "unsupported_key",
+        "event_creation_failed" => "event_creation_failed",
+        "focus_not_moved" => "focus_not_moved",
+        "focus_unconfirmed" => "focus_unconfirmed",
+        "insert_uncertain" => "insert_uncertain",
         "invalid_text_range" => "invalid_text_range",
         "application_not_found" => "application_not_found",
         "application_discovery_failed" => "application_discovery_failed",
@@ -175,6 +206,7 @@ fn type_text_safe_error_code(code: &str) -> &'static str {
         "type_text_outcome_unknown" => "type_text_outcome_unknown",
         "app_terminated" => "app_terminated",
         "app_unresponsive" => "app_unresponsive",
+        "physical_input_interrupted" => "physical_input_interrupted",
         "user_interaction_active" => "user_interaction_active",
         "user_intervention_requires_observation" => "user_intervention_requires_observation",
         "intervention_monitor_unavailable" => "intervention_monitor_unavailable",
@@ -182,6 +214,10 @@ fn type_text_safe_error_code(code: &str) -> &'static str {
         "cancelled" => "cancelled",
         "cancelled_after_dispatch" => "cancelled_after_dispatch",
         "request_timeout" => "request_timeout",
+        "foreground_blocked_by_policy" => "foreground_blocked_by_policy",
+        "foreground_activation_failed" => "foreground_activation_failed",
+        "foreground_changed" => "foreground_changed",
+        "foreground_lease_interrupted" => "foreground_lease_interrupted",
         "operator_paused" => "operator_paused",
         "app_stopped_by_user" => "app_stopped_by_user",
         "consent_denied" => "consent_denied",

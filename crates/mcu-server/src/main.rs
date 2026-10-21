@@ -402,6 +402,7 @@ impl From<RustTypeTextMode> for TypeTextMode {
 enum RustTextRoute {
     Auto,
     Accessibility,
+    Keys,
     Value,
 }
 
@@ -410,25 +411,29 @@ impl From<RustTextRoute> for TextRoute {
         match value {
             RustTextRoute::Auto => Self::Auto,
             RustTextRoute::Accessibility => Self::Accessibility,
+            RustTextRoute::Keys => Self::Keys,
             RustTextRoute::Value => Self::Value,
         }
     }
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct RustTypeTextParams {
     /// One-use UUID returned by mcu_rust_observe or a successful Rust action.
     observation_id: String,
-    /// Non-empty text, at most 100000 UTF-16 units. NUL is refused.
+    /// Non-empty text, at most 100000 UTF-16 units. Tab, CR and LF are the only accepted controls.
     text: String,
     /// Insert into the focused field or replace its whole value. Defaults to insert.
     mode: Option<RustTypeTextMode>,
     /// Allow replacing non-empty prior text. Defaults to false.
     overwrite: Option<bool>,
-    /// Auto, Accessibility insertion, or whole-value route. Defaults to auto.
+    /// Auto, Accessibility insertion, physical keys, or whole-value route. Defaults to auto.
     text_route: Option<RustTextRoute>,
     /// Optional observed element id that must still be focused.
     expected_element_id: Option<String>,
+    /// Explicit foreground key route. Omit for background; `lease` is the only accepted value.
+    foreground: Option<RustForegroundRoute>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
