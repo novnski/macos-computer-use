@@ -37,6 +37,8 @@ pub use observation::{AppUnresponsiveStatus, Observation, ObserveOptions, WebAcc
 mod distractions;
 pub use distractions::Distraction;
 mod capture;
+mod recording;
+pub use recording::{RecordingOptions, RecordingStatus};
 pub mod substitutions;
 pub use capture::{CaptureDisplay, CaptureOptions, ScreenCapture};
 mod display_capture;
@@ -589,6 +591,7 @@ mod native {
     include!("native_sck_capture.inc.rs");
     include!("native_capture_privacy.inc.rs");
     include!("native_capture_consent.inc.rs");
+    include!("native_recording_policy.inc.rs");
     include!("native_policy.inc.rs");
     include!("native_blockers.inc.rs");
     include!("native_distractions.inc.rs");

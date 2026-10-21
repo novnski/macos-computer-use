@@ -8,6 +8,14 @@ pub enum EngineRequest {
     Blockers(BlockerOptions),
     Capture(CaptureOptions),
     CaptureDisplay(DisplayCaptureOptions),
+    RecordingStart(RecordingOptions),
+    RecordingStatus {
+        recording_id: Option<String>,
+    },
+    RecordingStop {
+        recording_id: String,
+    },
+    SessionDisconnected,
     Press(PressOptions),
     PressKey(PressKeyOptions),
     Click(ClickOptions),
@@ -45,6 +53,8 @@ pub enum EngineResponse {
     Blockers(BlockerSnapshot),
     Capture(ScreenCapture),
     CaptureDisplay(DisplayCapture),
+    Recording(RecordingStatus),
+    SessionDisconnected,
     Press(ActionResult),
     PressKey(ActionResult),
     Click(ActionResult),

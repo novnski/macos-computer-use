@@ -1,0 +1,395 @@
+pub(crate) fn start(
+    engine: &LocalEngine,
+    options: RecordingOptions,
+    control: &RequestControl,
+) -> Result<RecordingStatus, EngineError> {
+    control.check_before_dispatch()?;
+    if options.audio {
+        return Err(failure(
+            "recording_audio_unsupported",
+            "Audio recording is unsupported; no recording was started",
+        ));
+    }
+    if options.engine != "asset_writer" {
+        return Err(failure(
+            "recording_engine_unsupported",
+            "Only privacy-masked asset_writer recordings are supported",
+        ));
+    }
+    if !(1..=5).contains(&options.fps)
+        || !(1..=300).contains(&options.max_duration_seconds)
+        || !(65_536..=268_435_456).contains(&options.max_bytes)
+    {
+        return Err(failure(
+            "invalid_recording_bounds",
+            "fps must be 1–5, duration 1–300 seconds, bytes 65536–268435456",
+        ));
+    }
+    let owner = Owner::new(options.owner_pid)?;
+    // Initial authority and pixels are established synchronously before a background writer exists.
+    let first = engine.guarded_capture(
+        CaptureOptions {
+            target: options.target.clone(),
+            window_id: options.window_id,
+        },
+        control,
+    )?;
+    control.check_before_dispatch()?;
+    let id = uuid::Uuid::new_v4().to_string();
+    let status = RecordingStatus {
+        recording_id: id.clone(),
+        state: "starting".into(),
+        app: first.app.clone(),
+        window_id: first.window_id,
+        fps: options.fps,
+        audio: false,
+        engine: "sck_sampled_asset_writer".into(),
+        started_at: chrono::Utc::now().to_rfc3339(),
+        frames: 0,
+        redacted_frames: 0,
+        max_redactions: 0,
+        pixel_width: first.pixel_width,
+        pixel_height: first.pixel_height,
+        max_duration_seconds: options.max_duration_seconds,
+        max_bytes: options.max_bytes,
+        stop_reason: None,
+        error_code: None,
+        path: None,
+        bytes: 0,
+        duration_seconds: 0.0,
+    };
+    let entry = Arc::new(Entry {
+        owner: control.session_id().into(),
+        status: Mutex::new(status),
+        stop: Mutex::new(None),
+        control: RequestControl::with_timeout_for_session(
+            Duration::from_secs(u64::from(options.max_duration_seconds)),
+            control.session_id(),
+        ),
+        settled: std::sync::atomic::AtomicBool::new(false),
+    });
+    let output;
+    {
+        let mut entries = engine.recordings.entries.lock().unwrap();
+        let active = |value: &Arc<Entry>| {
+            matches!(
+                value.status.lock().unwrap().state.as_str(),
+                "starting" | "recording" | "finishing"
+            )
+        };
+        if entries
+            .values()
+            .any(|value| value.owner == entry.owner && active(value))
+        {
+            return Err(failure(
+                "recording_already_active",
+                "This session already has an active recording; inspect or stop it before starting another",
+            ));
+        }
+        if entries.values().filter(|value| active(value)).count() >= 4 {
+            return Err(failure(
+                "recording_capacity",
+                "Four recordings are already active",
+            ));
+        }
+        if entries.len() >= 32 {
+            entries.retain(|_, value| active(value));
+        }
+        output = files::Output::new(&id)?;
+        entries.insert(id.clone(), entry.clone());
+    }
+    let worker = entry.clone();
+    let engine = engine.clone();
+    if std::thread::Builder::new()
+        .name("mcu-recording".into())
+        .spawn(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                objc2::rc::autoreleasepool(|_| {
+                    run(&engine, &worker, &options, &output, owner, first)
+                })
+            }))
+            .unwrap_or_else(|_| {
+                Err(failure(
+                    "recording_worker_failed",
+                    "Recording worker stopped unexpectedly; partial output was discarded",
+                ))
+            });
+            drop(output);
+            if let Err(error) = result {
+                let mut status = worker.status.lock().unwrap();
+                status.state = "failed".into();
+                status.error_code = Some(error.code().into());
+                status.stop_reason = Some(error.code().into());
+                status.path = None;
+            }
+            worker
+                .settled
+                .store(true, std::sync::atomic::Ordering::Release);
+        })
+        .is_err()
+    {
+        entry.status.lock().unwrap().state = "failed".into();
+        entry
+            .settled
+            .store(true, std::sync::atomic::Ordering::Release);
+        return Err(failure(
+            "recording_start_failed",
+            "Recording thread could not start",
+        ));
+    }
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Err(error) = control.check_before_dispatch() {
+            *entry.stop.lock().unwrap() = Some("start_cancelled");
+            entry.control.cancel();
+            return Err(error);
+        }
+        let status = entry.status.lock().unwrap().clone();
+        if status.state != "starting" {
+            return Ok(status);
+        }
+        if Instant::now() >= deadline {
+            *entry.stop.lock().unwrap() = Some("start_timeout");
+            entry.control.cancel();
+            return Err(failure(
+                "recording_start_pending",
+                "Start did not confirm in time; inspect session status before deciding what happened; do not replay start",
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn run(
+    engine: &LocalEngine,
+    entry: &Entry,
+    options: &RecordingOptions,
+    output: &files::Output,
+    owner: Owner,
+    first: crate::ScreenCapture,
+) -> Result<(), EngineError> {
+    let started = Instant::now();
+    let mut writer = native::Writer::new(
+        &output.partial,
+        first.pixel_width,
+        first.pixel_height,
+        options.fps,
+    )?;
+    let target = CaptureOptions {
+        target: AppTarget::Pid { pid: first.app.pid },
+        window_id: Some(first.window_id),
+    };
+    let app = first.app.clone();
+    let mut frame = Some(first);
+    let mut slots = 0;
+    let reason = loop {
+        if let Some(reason) = *entry.stop.lock().unwrap() {
+            break reason;
+        }
+        if owner.exited() {
+            break "owner_exited";
+        }
+        if entry
+            .control
+            .remaining()
+            .is_some_and(|remaining| remaining.is_zero())
+        {
+            break "max_duration";
+        }
+        let captured = match frame.take() {
+            Some(value) => Ok(value),
+            None => objc2::rc::autoreleasepool(|_| {
+                engine.guarded_capture(target.clone(), &entry.control)
+            }),
+        };
+        let capture = match captured {
+            Ok(value) => value,
+            Err(error) => {
+                if entry.stop.lock().unwrap().is_some() {
+                    continue;
+                }
+                if entry
+                    .control
+                    .remaining()
+                    .is_some_and(|remaining| remaining.is_zero())
+                {
+                    break "max_duration";
+                }
+                return Err(error);
+            }
+        };
+        if capture.app.pid != app.pid
+            || capture.app.bundle_id != app.bundle_id
+            || capture.app.name != app.name
+            || capture.pixel_width != writer_width(entry)
+            || capture.pixel_height != entry.status.lock().unwrap().pixel_height
+        {
+            return Err(failure(
+                "recording_geometry_changed",
+                "Target identity or pixel dimensions changed; output was discarded",
+            ));
+        }
+        if entry.stop.lock().unwrap().is_some() || owner.exited() {
+            continue;
+        }
+        match objc2::rc::autoreleasepool(|_| writer.append(&capture.png, slots, &entry.control)) {
+            Ok(()) => {}
+            Err(_) if entry.stop.lock().unwrap().is_some() => continue,
+            Err(_)
+                if entry
+                    .control
+                    .remaining()
+                    .is_some_and(|remaining| remaining.is_zero()) =>
+            {
+                break "max_duration";
+            }
+            Err(error) => return Err(error),
+        }
+        slots += 1;
+        output.make_private()?;
+        {
+            let mut status = entry.status.lock().unwrap();
+            status.state = "recording".into();
+            status.frames = slots;
+            status.redacted_frames += u64::from(capture.redactions > 0);
+            status.max_redactions = status.max_redactions.max(capture.redactions);
+            status.bytes = output.bytes();
+            status.duration_seconds = slots as f64 / f64::from(options.fps);
+        }
+        if output.bytes() >= options.max_bytes {
+            break "max_bytes";
+        }
+        let next = started + Duration::from_secs_f64(slots as f64 / f64::from(options.fps));
+        while Instant::now() < next {
+            if entry.stop.lock().unwrap().is_some() || owner.exited() {
+                break;
+            }
+            std::thread::sleep(
+                next.saturating_duration_since(Instant::now())
+                    .min(Duration::from_millis(10)),
+            );
+        }
+    };
+    {
+        let mut status = entry.status.lock().unwrap();
+        status.state = "finishing".into();
+        status.stop_reason = Some(reason.into());
+    }
+    if matches!(
+        reason,
+        "session_disconnected" | "owner_exited" | "start_cancelled" | "start_timeout"
+    ) {
+        // Owner loss has no caller to receive an artifact. Cancel and unlink partial media.
+        drop(writer);
+        entry.status.lock().unwrap().state = "cancelled".into();
+        return Ok(());
+    }
+    if slots == 0 {
+        return Err(failure(
+            "recording_no_frames",
+            "No privacy-validated frame reached the encoder",
+        ));
+    }
+    writer.finish(slots)?;
+    // Finalized frames were already privacy masked. Refresh only publication authority here.
+    let publish_control =
+        RequestControl::with_timeout_for_session(Duration::from_secs(2), entry.owner.clone());
+    engine.require_operator(&publish_control, &app)?;
+    crate::native::recording_publication_allowed(&app, &publish_control)?;
+    if owner.exited() || entry.stop.lock().unwrap().as_ref() == Some(&"session_disconnected") {
+        entry.status.lock().unwrap().state = "cancelled".into();
+        return Ok(());
+    }
+    let bytes = output.publish(options.max_bytes)?;
+    let mut status = entry.status.lock().unwrap();
+    status.bytes = bytes;
+    status.state = "completed".into();
+    status.path = Some(output.final_path.to_string_lossy().into());
+    Ok(())
+}
+
+fn writer_width(entry: &Entry) -> u32 {
+    entry.status.lock().unwrap().pixel_width
+}
+
+/// Public kqueue NOTE_EXIT binds the process instance, avoiding PID-reuse liveness guesses.
+struct Owner {
+    fd: std::os::fd::OwnedFd,
+    exited: std::cell::Cell<bool>,
+}
+impl Owner {
+    fn new(pid: u32) -> Result<Self, EngineError> {
+        use std::os::fd::{AsRawFd, FromRawFd};
+        if pid == 0 || pid > i32::MAX as u32 {
+            return Err(failure(
+                "recording_owner_invalid",
+                "Transport owner process ID is invalid",
+            ));
+        }
+        let fd = unsafe { libc::kqueue() };
+        if fd < 0 {
+            return Err(failure(
+                "recording_owner_unavailable",
+                "Process-exit monitoring is unavailable",
+            ));
+        }
+        let owner = Self {
+            fd: unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) },
+            exited: std::cell::Cell::new(false),
+        };
+        if unsafe { libc::fcntl(owner.fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } != 0 {
+            return Err(failure(
+                "recording_owner_unavailable",
+                "Process-exit monitor could not be isolated",
+            ));
+        }
+        let event = libc::kevent {
+            ident: pid as usize,
+            filter: libc::EVFILT_PROC,
+            flags: libc::EV_ADD | libc::EV_ENABLE | libc::EV_ONESHOT,
+            fflags: libc::NOTE_EXIT,
+            data: 0,
+            udata: std::ptr::null_mut(),
+        };
+        if unsafe {
+            libc::kevent(
+                owner.fd.as_raw_fd(),
+                &event,
+                1,
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null(),
+            )
+        } != 0
+        {
+            return Err(failure(
+                "recording_owner_unavailable",
+                "Transport owner could not be monitored",
+            ));
+        }
+        Ok(owner)
+    }
+    fn exited(&self) -> bool {
+        use std::os::fd::AsRawFd;
+        if self.exited.get() {
+            return true;
+        }
+        let mut event = std::mem::MaybeUninit::<libc::kevent>::uninit();
+        let zero = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        let exited = unsafe {
+            libc::kevent(
+                self.fd.as_raw_fd(),
+                std::ptr::null(),
+                0,
+                event.as_mut_ptr(),
+                1,
+                &zero,
+            ) != 0
+        };
+        self.exited.set(exited);
+        exited
+    }
+}

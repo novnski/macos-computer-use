@@ -37,6 +37,21 @@ impl EngineService for LocalEngine {
                 EngineRequest::CaptureDisplay(options) => self
                     .guarded_display_capture(options, &control)
                     .map(EngineResponse::CaptureDisplay),
+                EngineRequest::RecordingStart(options) => {
+                    recording::start(self, options, &control).map(EngineResponse::Recording)
+                }
+                EngineRequest::RecordingStatus { recording_id } => self
+                    .recordings
+                    .status(recording_id.as_deref(), &control)
+                    .map(EngineResponse::Recording),
+                EngineRequest::RecordingStop { recording_id } => self
+                    .recordings
+                    .stop(&recording_id, &control)
+                    .map(EngineResponse::Recording),
+                EngineRequest::SessionDisconnected => {
+                    self.recordings.disconnect(control.session_id());
+                    Ok(EngineResponse::SessionDisconnected)
+                }
                 EngineRequest::Press(options) => self
                     .observed_action(
                         &options.observation_id,
@@ -139,6 +154,7 @@ impl EngineService for LocalEngine {
             ) => {
                 span.finish(Outcome::Success, None);
             }
+            Ok(EngineResponse::Recording(_) | EngineResponse::SessionDisconnected) => span.finish(Outcome::Success, None),
             Ok(EngineResponse::Observe(observation)) => {
                 span.count("elements", observation.elements.len() as u64);
                 if let Some(scan) = observation.blocker_scan {

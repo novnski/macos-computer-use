@@ -93,6 +93,17 @@ async fn main() -> ExitCode {
         })
         .unwrap_or_else(|| Uuid::new_v4().to_string());
     install_stdin_hangup(lifetime.clone());
+    let disconnect_engine = engine.clone();
+    let disconnect_session = session_id.clone();
+    let disconnect_lifetime = lifetime.clone();
+    tokio::spawn(async move {
+        disconnect_lifetime.cancelled().await;
+        let _ = tokio::task::spawn_blocking(move || disconnect_engine.handle_controlled(
+            EngineRequest::SessionDisconnected, TraceContext::root(), RequestControl::for_session(disconnect_session),
+        )).await;
+    });
+    let shutdown_engine = engine.clone();
+    let shutdown_session = session_id.clone();
     let service = match (MigrationServer {
         telemetry: telemetry.clone(),
         engine,
@@ -116,6 +127,9 @@ async fn main() -> ExitCode {
     };
 
     let outcome = service.waiting().await;
+    let _ = tokio::task::spawn_blocking(move || shutdown_engine.handle_controlled(
+        EngineRequest::SessionDisconnected, TraceContext::root(), RequestControl::for_session(shutdown_session),
+    )).await;
     telemetry
         .event(
             if outcome.is_ok() {

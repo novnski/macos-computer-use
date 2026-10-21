@@ -1,0 +1,175 @@
+//! Bounded, session-owned video. Every encoded frame passes the still-capture privacy gate.
+use crate::{
+    AppTarget, CaptureOptions, EngineError, LocalEngine, RequestControl, RunningApplication,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RecordingOptions {
+    pub target: AppTarget,
+    pub window_id: Option<u32>,
+    pub fps: u8,
+    pub max_duration_seconds: u16,
+    pub max_bytes: u64,
+    pub audio: bool,
+    pub engine: String,
+    /// The trusted transport supplies its own process ID, never a model argument.
+    pub owner_pid: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordingStatus {
+    pub recording_id: String,
+    pub state: String,
+    pub app: RunningApplication,
+    pub window_id: u32,
+    pub fps: u8,
+    pub audio: bool,
+    pub engine: String,
+    pub started_at: String,
+    pub frames: u64,
+    pub redacted_frames: u64,
+    pub max_redactions: usize,
+    pub pixel_width: u32,
+    pub pixel_height: u32,
+    pub max_duration_seconds: u16,
+    pub max_bytes: u64,
+    pub stop_reason: Option<String>,
+    pub error_code: Option<String>,
+    /// Absent until a fully finalized, private MP4 passes its byte bound.
+    pub path: Option<String>,
+    pub bytes: u64,
+    pub duration_seconds: f64,
+}
+
+struct Entry {
+    owner: String,
+    status: Mutex<RecordingStatus>,
+    stop: Mutex<Option<&'static str>>,
+    control: RequestControl,
+    settled: std::sync::atomic::AtomicBool,
+}
+
+pub(crate) struct RecordingRegistry {
+    entries: Mutex<HashMap<String, Arc<Entry>>>,
+}
+fn failure(code: &str, message: &str) -> EngineError {
+    EngineError::Remote {
+        code: code.into(),
+        message: message.into(),
+        outcome: mcu_protocol::Outcome::Refused,
+    }
+}
+impl RecordingRegistry {
+    pub fn new() -> Self {
+        #[cfg(target_os = "macos")]
+        let _ = files::recover();
+        Self {
+            entries: Mutex::new(HashMap::new()),
+        }
+    }
+    fn entry(&self, id: &str, control: &RequestControl) -> Result<Arc<Entry>, EngineError> {
+        self.entries
+            .lock()
+            .unwrap()
+            .get(id)
+            .filter(|entry| entry.owner == control.session_id())
+            .cloned()
+            .ok_or_else(|| {
+                failure(
+                    "recording_not_found",
+                    "No recording with this ID belongs to this session",
+                )
+            })
+    }
+    pub fn status(
+        &self,
+        id: Option<&str>,
+        control: &RequestControl,
+    ) -> Result<RecordingStatus, EngineError> {
+        if let Some(id) = id {
+            return Ok(self.entry(id, control)?.status.lock().unwrap().clone());
+        }
+        // An aborted start may not have returned its ID. Select the newest recording belonging
+        // to this session so recovery never requires replaying a possibly dispatched start.
+        self.entries
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|entry| entry.owner == control.session_id())
+            .map(|entry| entry.status.lock().unwrap().clone())
+            .max_by(|left, right| left.started_at.cmp(&right.started_at))
+            .ok_or_else(|| failure("recording_not_found", "This session has no recording"))
+    }
+    pub fn stop(&self, id: &str, control: &RequestControl) -> Result<RecordingStatus, EngineError> {
+        let entry = self.entry(id, control)?;
+        entry.stop.lock().unwrap().get_or_insert("requested");
+        entry.control.cancel();
+        let deadline = Instant::now() + Duration::from_secs(12);
+        loop {
+            let status = entry.status.lock().unwrap().clone();
+            if !matches!(
+                status.state.as_str(),
+                "starting" | "recording" | "finishing"
+            ) {
+                return Ok(status);
+            }
+            control.check_before_dispatch()?;
+            if Instant::now() >= deadline {
+                return Err(failure(
+                    "recording_stop_pending",
+                    "Stop was requested; inspect status before deciding what happened; do not replay start",
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    pub fn disconnect(&self, session: &str) {
+        let entries = self
+            .entries
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|entry| entry.owner == session)
+            .cloned()
+            .collect::<Vec<_>>();
+        for entry in &entries {
+            *entry.stop.lock().unwrap() = Some("session_disconnected");
+            entry.control.cancel();
+        }
+        // Drain before embedded stdio exit, so normal disconnect does not orphan partial media.
+        let deadline = Instant::now() + Duration::from_secs(12);
+        while entries
+            .iter()
+            .any(|entry| !entry.settled.load(std::sync::atomic::Ordering::Acquire))
+            && Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn start(
+    _: &LocalEngine,
+    _: RecordingOptions,
+    _: &RequestControl,
+) -> Result<RecordingStatus, EngineError> {
+    Err(EngineError::UnsupportedPlatform)
+}
+
+#[cfg(target_os = "macos")]
+#[path = "recording_files.rs"]
+mod files;
+#[cfg(target_os = "macos")]
+#[path = "recording_native.rs"]
+mod native;
+#[cfg(target_os = "macos")]
+include!("recording_session.inc.rs");

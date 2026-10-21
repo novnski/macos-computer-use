@@ -502,6 +502,7 @@ include!("type_text_router.inc.rs");
 include!("pointer_tools.inc.rs");
 include!("workflow_router.inc.rs");
 include!("runtime.inc.rs");
+include!("recording_tools.inc.rs");
 
 impl MigrationServer {
     fn tool_router() -> rmcp::handler::server::router::tool::ToolRouter<Self> {
@@ -512,6 +513,7 @@ impl MigrationServer {
             + Self::blocker_tool_router()
             + Self::workflow_tool_router()
             + Self::display_capture_tool_router()
+            + Self::recording_tool_router()
     }
 }
 

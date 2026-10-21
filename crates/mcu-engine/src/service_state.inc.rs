@@ -7,6 +7,7 @@ pub struct LocalEngine {
     focus_guard: Arc<focus::FocusGuard>,
     foreground_policy: Arc<foreground::ForegroundPolicy>,
     distractions: Arc<distractions::DistractionTracker>,
+    recordings: Arc<recording::RecordingRegistry>,
 }
 
 impl LocalEngine {
@@ -26,6 +27,7 @@ impl LocalEngine {
             focus_guard: focus::FocusGuard::new(),
             foreground_policy: Arc::new(foreground::ForegroundPolicy::new()),
             distractions: Arc::new(distractions::DistractionTracker::default()),
+            recordings: Arc::new(recording::RecordingRegistry::new()),
         }
     }
 

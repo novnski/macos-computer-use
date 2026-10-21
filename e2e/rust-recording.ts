@@ -1,0 +1,442 @@
+// VM-only native recording evidence; never launch a fixture or capture on the user's host.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import {
+  assertUserFocusKept,
+  type BackgroundApp,
+  frontmostApp,
+  launchInBackground,
+} from "./focus-guard.js";
+import type { CaptureMetadata } from "./rust-capture-pixels.js";
+import { waitForNativeTarget } from "./rust-capture-readiness.js";
+import { recordingCancellationEvidence } from "./rust-recording-cancellation.js";
+import { recordingOwnerEvidence } from "./rust-recording-owner.js";
+import { signForTests } from "./sign.js";
+
+assert.equal(process.env.MACOS_COMPUTER_USE_E2E_VM, "1", "run through vm-e2e");
+assert.equal(
+  execFileSync("/usr/sbin/sysctl", ["-n", "kern.hv_vmm_present"], {
+    encoding: "utf8",
+  }).trim(),
+  "1",
+);
+const root = resolve(import.meta.dir, "..");
+const artifact = resolve(root, `artifacts/rust-recording-${Date.now()}`);
+const privateDirectory = resolve(artifact, "private");
+const recordings = resolve(privateDirectory, "recordings");
+const domain = `dev.novnski.macos-computer-use.recording.e2e.${process.pid}`;
+const bundle = "dev.novnski.macos-computer-use.recording.capture-granted";
+await mkdir(recordings, { recursive: true, mode: 0o700 });
+const app = resolve(privateDirectory, "Recording Fixture.app");
+const binary = resolve(app, "Contents/MacOS/fixture");
+await mkdir(resolve(app, "Contents/MacOS"), { recursive: true });
+execFileSync(
+  "xcrun",
+  [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "e2e/CapturePrivacyFixture.swift",
+    "-o",
+    binary,
+  ],
+  { cwd: root },
+);
+await writeFile(
+  resolve(app, "Contents/Info.plist"),
+  `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${bundle}</string><key>CFBundleName</key><string>Recording Fixture</string><key>CFBundleExecutable</key><string>fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
+);
+signForTests(app);
+const probe = resolve(privateDirectory, "video-probe");
+execFileSync(
+  "xcrun",
+  [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "e2e/RustRecordingProbe.swift",
+    "-o",
+    probe,
+  ],
+  { cwd: root },
+);
+signForTests(probe);
+type Status = {
+  recordingId: string;
+  state: string;
+  windowId: number;
+  app: { pid: number };
+  frames: number;
+  redactedFrames: number;
+  maxRedactions: number;
+  path: string | null;
+  bytes: number;
+  durationSeconds: number;
+  stopReason: string | null;
+  errorCode: string | null;
+};
+type Session = { client: Client; transport: StdioClientTransport };
+const sessions: Session[] = [];
+const checks: Record<string, unknown>[] = [];
+let fixture: BackgroundApp | undefined;
+let outcome = "failed";
+const userFront = frontmostApp();
+const statePath = resolve(privateDirectory, "fixture.json");
+async function session() {
+  const client = new Client({ name: "rust-recording-e2e", version: "1" });
+  const transport = new StdioClientTransport({
+    command: resolve(root, "dist/mcu-server"),
+    env: {
+      ...Object.fromEntries(
+        Object.entries(process.env).filter(
+          (entry): entry is [string, string] => entry[1] !== undefined,
+        ),
+      ),
+      MACOS_COMPUTER_USE_MIGRATION_PROBE: "1",
+      MACOS_COMPUTER_USE_MIGRATION_SETTINGS_DOMAIN: domain,
+      MACOS_COMPUTER_USE_RECORDING_DIRECTORY: recordings,
+      MACOS_COMPUTER_USE_TRACE_FILE: resolve(privateDirectory, "trace.jsonl"),
+      MACOS_COMPUTER_USE_LOG_STDERR: "0",
+    },
+  });
+  await client.connect(transport);
+  const result = { client, transport };
+  sessions.push(result);
+  return result;
+}
+async function call(
+  connection: Session,
+  name: string,
+  args: Record<string, unknown> = {},
+) {
+  return connection.client.callTool(
+    { name: `mcu_rust_recording_${name}`, arguments: args },
+    { timeout: 25_000 },
+  );
+}
+async function data(
+  connection: Session,
+  name: string,
+  args: Record<string, unknown> = {},
+): Promise<Status> {
+  const reply = await call(connection, name, args);
+  assert.equal(reply.isError, false, JSON.stringify(reply));
+  return (reply.structuredContent as { data: Status }).data;
+}
+async function until<T>(
+  read: () => Promise<T>,
+  matches: (value: T) => boolean,
+  label: string,
+  ms = 20_000,
+): Promise<T> {
+  const end = performance.now() + ms;
+  while (performance.now() < end) {
+    const value = await read();
+    if (matches(value)) return value;
+    await Bun.sleep(10);
+  }
+  throw new Error(`Timed out: ${label}`);
+}
+async function partials() {
+  const found: string[] = [];
+  for (const name of await readdir(recordings)) {
+    const path = resolve(recordings, name, "recording.partial.mp4");
+    if (existsSync(path)) found.push(path);
+  }
+  return found;
+}
+async function refuse(
+  connection: Session,
+  name: string,
+  args: Record<string, unknown>,
+  code: string,
+) {
+  const reply = await call(connection, name, args);
+  assert.equal(reply.isError, true);
+  assert.match(JSON.stringify(reply), new RegExp(code));
+  assert.equal(
+    reply.content.some((block) => block.type === "image"),
+    false,
+  );
+  checks.push({ name: code, outcome: "refused" });
+}
+try {
+  fixture = await launchInBackground(app, [statePath], async () =>
+    existsSync(statePath)
+      ? (JSON.parse(await readFile(statePath, "utf8")) as { pid: number }).pid
+      : undefined,
+  );
+  const connection = await session();
+  await waitForNativeTarget(connection.client, fixture.pid);
+  const fixtureState = JSON.parse(await readFile(statePath, "utf8")) as {
+    windowNumber: number;
+  };
+  const args = {
+    app: String(fixture.pid),
+    window_id: fixtureState.windowNumber,
+    fps: 2,
+    max_duration_seconds: 3,
+  };
+  const screenshot = await connection.client.callTool({
+    name: "mcu_rust_screenshot",
+    arguments: { app: args.app, window_id: args.window_id },
+  });
+  assert.equal(screenshot.isError, false, JSON.stringify(screenshot));
+  const metadata = JSON.parse(
+    screenshot.content.find((block) => block.type === "text")?.text ?? "{}",
+  ) as CaptureMetadata;
+  const started = await data(connection, "start", args);
+  assert.equal(started.state, "recording");
+  assert.equal(started.app.pid, fixture.pid);
+  assert.equal(started.windowId, args.window_id);
+  assert.equal(started.path, null);
+  assert.equal(
+    (await data(connection, "status")).recordingId,
+    started.recordingId,
+  );
+  await refuse(connection, "start", args, "recording_already_active");
+  const foreign = await session();
+  await refuse(
+    foreign,
+    "status",
+    { recording_id: started.recordingId },
+    "recording_not_found",
+  );
+  await refuse(
+    foreign,
+    "stop",
+    { recording_id: started.recordingId },
+    "recording_not_found",
+  );
+  const completed = await until(
+    () => data(connection, "status", { recording_id: started.recordingId }),
+    (value) => value.state === "completed" || value.state === "failed",
+    "duration-bounded recording",
+  );
+  assert.equal(completed.state, "completed", JSON.stringify(completed));
+  assert.equal(completed.stopReason, "max_duration");
+  assert.ok(completed.path);
+  assert.ok(completed.frames >= 3);
+  assert.equal(completed.redactedFrames, completed.frames);
+  assert.equal(completed.maxRedactions, 1);
+  assert.equal((await stat(completed.path)).mode & 0o777, 0o600);
+  assert.equal((await stat(resolve(completed.path, ".."))).mode & 0o777, 0o700);
+  const region = metadata.redactedRegions[0];
+  const sx = metadata.pixelWidth / metadata.frame.width,
+    sy = metadata.pixelHeight / metadata.frame.height;
+  // H.264 is lossy. Probe the complete fill excluding one codec-edge pixel, with ±12 RGB allowance.
+  const query = resolve(privateDirectory, "mask.json");
+  await writeFile(
+    query,
+    JSON.stringify({
+      x: Math.ceil((region.x - metadata.frame.x) * sx) + 1,
+      y: Math.ceil((region.y - metadata.frame.y) * sy) + 1,
+      width: Math.floor(region.width * sx) - 2,
+      height: Math.floor(region.height * sy) - 2,
+    }),
+  );
+  const video = JSON.parse(
+    execFileSync(probe, [completed.path, query, resolve(artifact, "decoded")], {
+      encoding: "utf8",
+    }),
+  ) as {
+    playable: boolean;
+    readerCompleted: boolean;
+    audioTracks: number;
+    videoTracks: number;
+    error?: string;
+    durationSeconds: number;
+    frames: {
+      time: number;
+      maskMin: number[];
+      maskMax: number[];
+      greenPixels: number;
+    }[];
+  };
+  assert.equal(video.error, undefined);
+  assert.equal(video.playable, true);
+  assert.equal(video.readerCompleted, true);
+  assert.equal(video.audioTracks, 0);
+  assert.equal(video.videoTracks, 1);
+  assert.equal(video.frames.length, completed.frames);
+  assert.ok(Math.abs(video.durationSeconds - completed.durationSeconds) < 0.1);
+  for (const frame of video.frames) {
+    assert.ok(frame.greenPixels > 20_000);
+    assert.ok(
+      frame.maskMin.every((value) => value >= 108),
+      JSON.stringify(frame),
+    );
+    assert.ok(
+      frame.maskMax.every((value) => value <= 132),
+      JSON.stringify(frame),
+    );
+  }
+  await writeFile(
+    resolve(artifact, "video.json"),
+    JSON.stringify(video, null, 2),
+  );
+  checks.push({ name: "playable_masked_video", status: completed, video });
+  assert.deepEqual(
+    await data(connection, "stop", { recording_id: completed.recordingId }),
+    completed,
+  );
+  checks.push({
+    name: "caller_start_cancellation",
+    evidence: await recordingCancellationEvidence(
+      connection.client,
+      root,
+      privateDirectory,
+      completed.recordingId,
+    ),
+  });
+  await refuse(
+    connection,
+    "start",
+    { ...args, audio: true },
+    "recording_audio_unsupported",
+  );
+  await refuse(
+    connection,
+    "start",
+    { ...args, engine: "recording_output" },
+    "recording_engine_unsupported",
+  );
+  await refuse(
+    connection,
+    "start",
+    { ...args, fps: 6 },
+    "invalid_recording_bounds",
+  );
+  await refuse(
+    connection,
+    "start",
+    { ...args, max_duration_seconds: 301 },
+    "invalid_recording_bounds",
+  );
+  await refuse(
+    connection,
+    "start",
+    { ...args, max_bytes: 65_535 },
+    "invalid_recording_bounds",
+  );
+  const explicit = await data(connection, "start", {
+    ...args,
+    max_duration_seconds: 30,
+  });
+  const stopped = await data(connection, "stop", {
+    recording_id: explicit.recordingId,
+  });
+  assert.equal(stopped.state, "completed");
+  assert.equal(stopped.stopReason, "requested");
+  checks.push({ name: "explicit_stop", status: stopped });
+  const disconnected = await data(connection, "start", {
+    ...args,
+    max_duration_seconds: 30,
+  });
+  await connection.client.close();
+  await until(
+    partials,
+    (paths) => paths.length === 0,
+    "disconnect removes partials",
+  );
+  assert.equal(
+    existsSync(resolve(recordings, disconnected.recordingId, "recording.mp4")),
+    false,
+  );
+  checks.push({
+    name: "disconnect_cleanup",
+    recordingId: disconnected.recordingId,
+  });
+  const crash = await session();
+  const crashed = await data(crash, "start", {
+    ...args,
+    max_duration_seconds: 30,
+  });
+  const crashPid = crash.transport.pid;
+  assert.ok(crashPid, "transport exposes exact child PID");
+  process.kill(crashPid, "SIGKILL");
+  await until(
+    async () => {
+      try {
+        process.kill(crashPid, 0);
+        return false;
+      } catch {
+        return true;
+      }
+    },
+    Boolean,
+    "crashed embedded engine exits before recovery",
+  );
+  await until(
+    async () => (await partials()).length,
+    (count) => count === 1,
+    "crashed private partial retained before recovery",
+  );
+  const recovery = await session();
+  await until(
+    partials,
+    (paths) => paths.length === 0,
+    "next engine launch removes abandoned partial",
+  );
+  assert.equal(
+    existsSync(resolve(recordings, crashed.recordingId, "recording.mp4")),
+    false,
+  );
+  checks.push({ name: "crash_recovery", recordingId: crashed.recordingId });
+  checks.push({
+    name: "app_owned_lifecycle",
+    evidence: await recordingOwnerEvidence({
+      root,
+      directory: privateDirectory,
+      recordings,
+      domain,
+      args,
+    }),
+  });
+  // A privacy preference changed during the recording must discard all accumulated media.
+  const excluded = await data(recovery, "start", {
+    ...args,
+    max_duration_seconds: 30,
+  });
+  const json = resolve(privateDirectory, "settings.json"),
+    plist = resolve(privateDirectory, "settings.plist");
+  await writeFile(
+    json,
+    JSON.stringify({ ConsentApps: { [bundle]: { neverCapture: true } } }),
+  );
+  execFileSync("plutil", ["-convert", "xml1", "-o", plist, json]);
+  execFileSync("defaults", ["import", domain, plist]);
+  const failed = await until(
+    () => data(recovery, "status", { recording_id: excluded.recordingId }),
+    (value) => value.state === "failed",
+    "privacy change stops recording",
+  );
+  assert.equal(failed.errorCode, "capture_excluded");
+  assert.equal(failed.path, null);
+  await until(
+    partials,
+    (paths) => paths.length === 0,
+    "privacy failure removes partials",
+  );
+  checks.push({ name: "live_privacy_refusal", status: failed });
+  assertUserFocusKept(userFront, "Rust recording");
+  outcome = "passed";
+} finally {
+  for (const connection of sessions)
+    await connection.client.close().catch(() => {});
+  fixture?.kill();
+  await fixture?.exited;
+  try {
+    execFileSync("defaults", ["delete", domain], { stdio: "ignore" });
+  } catch {}
+  await writeFile(
+    resolve(artifact, "result.json"),
+    `${JSON.stringify({ outcome, checks, recordings }, null, 2)}\n`,
+  );
+}
+console.log(`rust recording passed: ${artifact}`);
