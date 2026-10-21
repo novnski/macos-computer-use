@@ -4,6 +4,9 @@
 // failed-cell timers leaking to later cells, session sharing, and an accidental Node fallback.
 // Async review failures: final thenables are not settled, timer thenables need a nonexistent
 // .catch, rejected detached jobs report success, and saved pending continuations act in later cells.
+// Final audit failures: mutable primordials retain old timers or hijack private jobs/scanning,
+// JSON hooks bypass validation, deep/oversized arguments cross the bridge, and inspection invokes
+// function coercion or inherited descriptor getters.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -178,6 +181,46 @@ try {
   assert.doesNotMatch(text(pending), /forbidden-late-output/);
   await ok("typeof lateResolver", /^undefined$/);
   await ok(
+    "var savedMapClear = Map.prototype.clear; Map.prototype.clear = () => {}; setTimeout(() => nodeRepl.write('forbidden-stale-timer'), 0); 'timer-scheduled'",
+    /^timer-scheduled$/,
+  );
+  await ok(
+    "Map.prototype.clear = savedMapClear; await new Promise(r => setTimeout(r, 0)); 'timer-cleanup-held'",
+    /^timer-cleanup-held$/,
+  );
+  await ok(
+    "var savedThen = Promise.prototype.then; var savedCatch = Promise.prototype.catch; try { Promise.prototype.then = Promise.prototype.catch = () => { throw new Error('private-promise-hijacked') }; queueMicrotask(() => nodeRepl.write('private-microtask-held')); await new Promise(r => setTimeout(r, 0)); } finally { Promise.prototype.then = savedThen; Promise.prototype.catch = savedCatch; }",
+    /^private-microtask-held$/,
+  );
+  await ok(
+    "var savedSpecies = Object.getOwnPropertyDescriptor(Promise, Symbol.species); try { Object.defineProperty(Promise, Symbol.species, { get() { throw new Error('private-species-hijacked') }, configurable: true }); queueMicrotask(() => nodeRepl.write('private-species-held')); await new Promise(r => setTimeout(r, 0)); } finally { Object.defineProperty(Promise, Symbol.species, savedSpecies); }",
+    /^private-species-held$/,
+  );
+  await ok(
+    "var savedKeys = Object.keys; var savedDescriptor = Object.getOwnPropertyDescriptor; try { Object.keys = Object.getOwnPropertyDescriptor = () => { throw new Error('private-inspection-hijacked') }; nodeRepl.write({ safe: 3 }); } finally { Object.keys = savedKeys; Object.getOwnPropertyDescriptor = savedDescriptor; }",
+    /^\{ safe: 3 \}$/,
+  );
+  await ok(
+    "var savedSlice = String.prototype.slice; var savedTest = RegExp.prototype.test; var savedExec = RegExp.prototype.exec; var savedSetHas = Set.prototype.has; String.prototype.slice = RegExp.prototype.test = RegExp.prototype.exec = Set.prototype.has = () => { throw new Error('private-scanner-hijacked') }; 'primordials-changed'",
+    /^primordials-changed$/,
+  );
+  await ok(
+    "String.prototype.slice = savedSlice; RegExp.prototype.test = savedTest; RegExp.prototype.exec = savedExec; Set.prototype.has = savedSetHas; const scannerRecovered = 17; scannerRecovered",
+    /^17$/,
+  );
+  await ok(
+    "var timerReceiver; await new Promise(r => setTimeout(function () { 'use strict'; timerReceiver = this; r(); }, 0)); typeof timerReceiver",
+    /^undefined$/,
+  );
+  await ok(
+    "Object.defineProperty(Object.prototype, 'value', { get() { throw new Error('private-descriptor-marker') }, configurable: true }); try { nodeRepl.write({ get field() { throw new Error('private-getter-marker') } }); } finally { delete Object.prototype.value; }",
+    /^\{ field: \[Getter\] \}$/,
+  );
+  await ok(
+    "var inspectedFunction = () => {}; Object.defineProperty(inspectedFunction, 'toString', { get() { throw new Error('private-function-coercion') } }); nodeRepl.write(inspectedFunction)",
+    /^\[Function\]$/,
+  );
+  await ok(
     "console.log('log', 1); console.table([{ a: 2 }]); nodeRepl.write({ nested: { ok: true } })",
     /nested:.*ok: true/,
   );
@@ -239,12 +282,35 @@ try {
     "await cua.call('private-method-marker', { value: Infinity })",
     "await cua.call('private-method-marker', { value: 3n })",
     "await cua.call('private-method-marker', cyclic)",
+    "await cua.call('private-method-marker', { get value() { throw new Error('private-getter-marker') } })",
+    "var savedStringify = JSON.stringify; try { JSON.stringify = () => '{}'; await cua.call('private-method-marker', { value: NaN }); } finally { JSON.stringify = savedStringify; }",
+    "await cua.call('private-method-marker', { toJSON() { return {} }, value: NaN })",
+    "await cua.call('private-method-marker', new Date())",
+    "await cua.call('private-method-marker', [, 1])",
+    "await cua.call('private-method-marker', { [Symbol('private-symbol-marker')]: 1 })",
+    "await cua.call('m'.repeat(257), {})",
+    "await cua.call('😀'.repeat(100), {})",
+    "var deepArgs = {}; var deepCursor = deepArgs; for (var level = 0; level < 70; level++) { deepCursor.next = {}; deepCursor = deepCursor.next; } await cua.call('private-method-marker', deepArgs)",
+    "await cua.call('private-method-marker', { value: 'x'.repeat(1024 * 1024) })",
   ]) {
     const result = await run(code);
     assert.equal(result.isError, true);
     assert.match(text(result), /invalid_input/);
     assert.doesNotMatch(text(result), /private-method-marker/);
+    assert.doesNotMatch(text(result), /private-getter-marker/);
   }
+  const validArguments = await run(
+    "await cua.call('valid-json', { values: [1, true, null, { text: '😀' }], empty: Object.create(null) })",
+  );
+  assert.equal(validArguments.isError, true);
+  assert.match(text(validArguments), /unsupported_api/);
+  assert.doesNotMatch(text(validArguments), /invalid_input/);
+  const boundaryArguments = await run(
+    "await cua.call('valid-json', { value: 'x'.repeat(1024 * 1024 - 12) })",
+  );
+  assert.equal(boundaryArguments.isError, true);
+  assert.match(text(boundaryArguments), /unsupported_api/);
+  assert.doesNotMatch(text(boundaryArguments), /invalid_input/);
   for (const code of [
     "new ArrayBuffer(80 * 1024 * 1024)",
     "function recurse() { return recurse() }; recurse()",
@@ -376,7 +442,7 @@ try {
   const traceText = await readFile(trace, "utf8");
   assert.doesNotMatch(
     traceText,
-    /private-method-marker|private-image-marker|lateResolver/,
+    /private-(?:method|image|getter|symbol)-marker|lateResolver/,
   );
   outcome = "passed";
 } catch (error) {

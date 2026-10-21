@@ -112,6 +112,12 @@ impl Isolate {
                                     &format!("{}: {}", error.code, error.message),
                                 )
                             })?;
+                            if method.is_empty() || method.len() > 256 {
+                                return Err(Exception::throw_message(
+                                    &ctx,
+                                    "invalid_input: binding method must be a nonempty string of at most 256 UTF-8 bytes",
+                                ));
+                            }
                             if args.len() > 1024 * 1024 {
                                 return Err(Exception::throw_message(
                                     &ctx,

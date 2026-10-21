@@ -26,6 +26,12 @@ drain does not produce a false failure. Timer callbacks also assimilate thenable
 Output from `console` and `nodeRepl.write` shares
 a 24 KiB UTF-8 byte limit and a truncation notice. Object inspection has bounded
 depth/property counts, handles cycles, and does not invoke property getters.
+Private scanner, inspection, Promise and timer operations retain their original
+built-ins; private Promise chains also use a frozen internal species. Changing
+public prototypes cannot retain old timers, intercept private microtask scheduling,
+or replace argument validation. Functions print as `[Function]` without coercion
+hooks. Timer callbacks are invoked with an undefined receiver rather than the
+private timer record.
 Code is capped at 256 KiB, the heap at 64 MiB, and the native stack at 512 KiB.
 
 Deadlines cover queue time and execution (default 30 seconds, clamped to 1–300000
@@ -59,9 +65,14 @@ tokens, generation, and `check()`. Adapters must honor every control while block
 settle before returning, and never replay a request. A captured Tokio handle may
 drive RM-051's async browser transport from the isolate thread. Method policy and
 native/browser ownership stay in their owning crates; no browser implementation
-is embedded here. JSON bridge arguments and results each have a 1 MiB limit.
-Argument serialization refuses cycles, BigInt, non-finite numbers and values that
-JSON would otherwise silently omit; errors do not echo the method or arguments.
+is embedded here. Binding method names contain 1–256 UTF-8 bytes. JSON bridge
+arguments and results each have a 1 MiB limit. Arguments contain plain objects
+(including null-prototype objects), dense arrays and JSON primitives, nested at
+most 64 levels. Serialization reads enumerable own data descriptors, ignores
+inherited JSON hooks, and refuses enumerable getters/functions (including own
+`toJSON`), nonplain objects, sparse arrays, enumerable symbol keys, cycles, BigInt,
+non-finite numbers and values that JSON would otherwise silently omit. Errors do
+not echo the method or arguments. These checks run before the adapter receives a call.
 
 `rust-js` is a VM-only real-MCP-process E2E suite. It covers persistent/repeated
 bindings, rewrite scopes, completion/promise/error behavior, timers and recovery,
@@ -69,7 +80,9 @@ UTF-8 output limits, connection isolation, absent Node APIs, unsupported binding
 CPU timeout, reset/timeout/active-cancellation queue invalidation and queued-only
 cancellation. Review coverage adds final/timer thenables, throwing proxies,
 detached versus handled rejections, unresolved-continuation refusal, serialization
-and trace privacy, unsupported image data URLs, and heap/stack recovery.
+and trace privacy, unsupported image data URLs, heap/stack recovery, prototype
+mutation between cells, private timer cleanup, Promise/inspection interception,
+timer receiver isolation, and bridge method/depth/size/data-descriptor limits.
 Acceptance records and trace paths are retained in
 `artifacts/rust-js-<stamp>/result.json`, including failed runs. Repeat with:
 

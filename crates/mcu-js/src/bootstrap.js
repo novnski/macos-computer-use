@@ -4,6 +4,38 @@
   const bridge = globalThis.__mcuBridge;
   const now = globalThis.__mcuNow;
   const settle = Promise.resolve.bind(Promise);
+  // Public Promise species/constructor hooks must not intercept private job chaining.
+  class CellPromise extends Promise {}
+  Object.defineProperty(CellPromise, Symbol.species, { value: CellPromise });
+  Object.freeze(CellPromise.prototype);
+  Object.freeze(CellPromise);
+  const settlePrivate = Promise.resolve.bind(CellPromise);
+  const then = uncurry(Promise.prototype.then);
+  const apply = Reflect.apply;
+  const ownKeys = Reflect.ownKeys;
+  const descriptor = Object.getOwnPropertyDescriptor;
+  const hasOwn = Object.hasOwn;
+  const prototype = Object.getPrototypeOf;
+  const objectPrototype = Object.prototype;
+  const keys = Object.keys;
+  const isArray = Array.isArray;
+  const stringify = JSON.stringify;
+  const parse = JSON.parse;
+  const isFinite = Number.isFinite;
+  const number = Number;
+  const string = String;
+  const minimum = Math.min;
+  const maximum = Math.max;
+  const ErrorType = Error;
+  const InputError = TypeError;
+  const Seen = Set;
+  const setAdd = uncurry(Set.prototype.add);
+  const setDelete = uncurry(Set.prototype.delete);
+  const mapSet = uncurry(Map.prototype.set);
+  const mapDelete = uncurry(Map.prototype.delete);
+  const mapClear = uncurry(Map.prototype.clear);
+  const mapEntries = uncurry(Map.prototype.entries);
+  const mapNext = uncurry(Object.getPrototypeOf(new Map().entries()).next);
   delete globalThis.__mcuEmit;
   delete globalThis.__mcuBridge;
   delete globalThis.__mcuNow;
@@ -14,50 +46,95 @@
   let nextTimer = 0;
   let active = false;
   let backgroundErrors = 0;
-  const format = (value, depth = 0, seen = new Set()) => {
-    if (typeof value === "string") return value.slice(0, 24577);
-    if (value === null || typeof value !== "object") return String(value);
-    if (seen.has(value)) return "[Circular]";
-    if (depth >= 8) return Array.isArray(value) ? "[Array]" : "[Object]";
-    seen.add(value);
-    const parts = [];
-    for (const key of Object.keys(value).slice(0, 200)) {
-      const descriptor = Object.getOwnPropertyDescriptor(value, key);
-      const item = descriptor && "value" in descriptor
-        ? format(descriptor.value, depth + 1, seen)
+  const format = (value, depth = 0, seen = new Seen()) => {
+    if (typeof value === "string") return stringSlice(value, 0, 24577);
+    if (typeof value === "function") return "[Function]";
+    if (value === null || typeof value !== "object") return string(value);
+    if (setHas(seen, value)) return "[Circular]";
+    if (depth >= 8) return isArray(value) ? "[Array]" : "[Object]";
+    setAdd(seen, value);
+    let parts = "";
+    const names = keys(value);
+    for (let index = 0; index < minimum(names.length, 200); index++) {
+      const key = names[index];
+      const property = descriptor(value, key);
+      const item = property && hasOwn(property, "value")
+        ? format(property.value, depth + 1, seen)
         : "[Getter]";
-      parts.push((Array.isArray(value) ? "" : `${key}: `) + item);
-      if (parts.join(", ").length > 24576) break;
+      parts += (index ? ", " : "") + (isArray(value) ? "" : `${key}: `) + item;
+      if (parts.length > 24576) break;
     }
-    seen.delete(value);
-    return (Array.isArray(value) ? `[${parts.join(", ")}]` : `{ ${parts.join(", ")} }`).slice(0, 24577);
+    setDelete(seen, value);
+    return stringSlice(isArray(value) ? `[${parts}]` : `{ ${parts} }`, 0, 24577);
   };
   const write = (...values) => {
-    if (!active) throw new Error("background_work_refused: cell has ended");
-    emit(values.map(value => format(value)).join(" ").slice(0, 24577));
+    if (!active) throw new ErrorType("background_work_refused: cell has ended");
+    let text = "";
+    for (let index = 0; index < values.length && text.length <= 24576; index++)
+      text += (index ? " " : "") + format(values[index]);
+    emit(stringSlice(text, 0, 24577));
   };
   const error = value => {
     try {
       return value && typeof value === "object" && "message" in value
-        ? `${value.name || "Error"}: ${value.message}`.slice(0, 4096)
-        : `Uncaught ${format(value)}`.slice(0, 4096);
+        ? stringSlice(`${value.name || "Error"}: ${value.message}`, 0, 4096)
+        : stringSlice(`Uncaught ${format(value)}`, 0, 4096);
     } catch { return "Uncaught [unprintable exception]"; }
   };
   const background = value => { backgroundErrors++; write(`[background error] ${error(value)}`); };
+  // Encode data descriptors directly: JSON hooks/getters must not hide invalid input or run
+  // arbitrary serialization code. Bound traversal before recursion or bridge dispatch.
+  const encode = value => {
+    let json = "";
+    const seen = new Seen();
+    const append = text => {
+      if (json.length + text.length > 1024 * 1024) throw new InputError("not JSON");
+      json += text;
+    };
+    const visit = (item, depth) => {
+      if (depth > 64) throw new InputError("not JSON");
+      if (item === null || typeof item === "boolean" || typeof item === "string" ||
+          typeof item === "number" && isFinite(item)) {
+        append(stringify(item));
+        return;
+      }
+      if (typeof item !== "object" || setHas(seen, item)) throw new InputError("not JSON");
+      setAdd(seen, item);
+      const array = isArray(item);
+      if (!array && prototype(item) !== objectPrototype && prototype(item) !== null)
+        throw new InputError("not JSON");
+      const names = ownKeys(item);
+      append(array ? "[" : "{");
+      let count = 0;
+      for (let index = 0; index < names.length; index++) {
+        const key = names[index];
+        const property = descriptor(item, key);
+        if (!property?.enumerable) continue;
+        if (typeof key !== "string" || !hasOwn(property, "value") ||
+            array && key !== string(count)) throw new InputError("not JSON");
+        if (count++) append(",");
+        if (!array) { append(stringify(key)); append(":"); }
+        visit(property.value, depth + 1);
+      }
+      // Sparse arrays would otherwise silently turn holes into null.
+      if (array && count !== descriptor(item, "length").value) throw new InputError("not JSON");
+      append(array ? "]" : "}");
+      setDelete(seen, item);
+    };
+    visit(value, 0);
+    return json;
+  };
   const call = (method, args) => {
-    if (!active) throw new Error("background_work_refused: cell has ended");
+    if (!active) throw new ErrorType("background_work_refused: cell has ended");
+    if (typeof method !== "string" || !method.length || method.length > 256)
+      throw new InputError("invalid_input: binding method must be a nonempty string of at most 256 UTF-8 bytes");
     let json;
     try {
-      json = JSON.stringify(args, (_key, value) => {
-        if (["undefined", "function", "symbol", "bigint"].includes(typeof value) ||
-            (typeof value === "number" && !Number.isFinite(value)))
-          throw new TypeError("not JSON");
-        return value;
-      });
+      json = encode(args);
     } catch {
-      throw new TypeError("invalid_input: binding arguments must be finite, acyclic JSON values");
+      throw new InputError("invalid_input: binding arguments must be finite, acyclic JSON data without getters, at most 64 levels and 1 MiB");
     }
-    return JSON.parse(bridge(method, json));
+    return parse(bridge(method, json));
   };
   globalThis.cua = Object.freeze({
     call: async (method, args = {}) => call(method, args),
@@ -77,34 +154,37 @@
     ["log", "info", "warn", "error", "debug", "dir", "table", "trace"].map(key => [key, write]),
   ));
   const schedule = (callback, delay = 0, repeat = false, args = []) => {
-    if (typeof callback !== "function") throw new TypeError("timer callback must be a function");
-    if (!active) throw new Error("background_work_refused: cell has ended");
-    const ms = Math.min(2147483647, Math.max(0, Number(delay) || 0));
+    if (typeof callback !== "function") throw new InputError("timer callback must be a function");
+    if (!active) throw new ErrorType("background_work_refused: cell has ended");
+    const ms = minimum(2147483647, maximum(0, number(delay) || 0));
     const id = ++nextTimer;
-    timers.set(id, { callback, at: now() + ms, repeat, ms, args });
+    mapSet(timers, id, { callback, at: now() + ms, repeat, ms, args });
     return id;
   };
   globalThis.setTimeout = (callback, delay, ...args) => schedule(callback, delay, false, args);
   globalThis.setInterval = (callback, delay, ...args) => schedule(callback, delay, true, args);
   globalThis.setImmediate = (callback, ...args) => schedule(callback, 0, false, args);
-  globalThis.clearTimeout = globalThis.clearInterval = globalThis.clearImmediate = id => timers.delete(id);
+  globalThis.clearTimeout = globalThis.clearInterval = globalThis.clearImmediate = id => mapDelete(timers, id);
   globalThis.queueMicrotask = callback => {
-    if (typeof callback !== "function") throw new TypeError("microtask callback must be a function");
-    settle().then(callback).catch(background);
+    if (typeof callback !== "function") throw new InputError("microtask callback must be a function");
+    then(then(settlePrivate(), callback), undefined, background);
   };
   return {
     prepare, format, error, settle,
     begin() { active = true; backgroundErrors = 0; },
     failures() { return backgroundErrors; },
-    end() { active = false; timers.clear(); },
+    end() { active = false; mapClear(timers); },
     poll() {
       const current = now();
-      for (const [id, timer] of timers) {
+      const iterator = mapEntries(timers);
+      for (let entry = mapNext(iterator); !entry.done; entry = mapNext(iterator)) {
+        const id = entry.value[0];
+        const timer = entry.value[1];
         if (timer.at > current) continue;
-        if (timer.repeat) timer.at = current + Math.max(1, timer.ms);
-        else timers.delete(id);
+        if (timer.repeat) timer.at = current + maximum(1, timer.ms);
+        else mapDelete(timers, id);
         try {
-          settle(timer.callback(...timer.args)).catch(background);
+          then(settlePrivate(apply(timer.callback, undefined, timer.args)), undefined, background);
         } catch (value) { background(value); }
       }
     },
