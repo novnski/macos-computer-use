@@ -17,6 +17,9 @@
         if options.text.chars().any(char::is_control) {
             return Err(EngineError::UnsupportedTextCharacter);
         }
+        if process_terminated(state.app.pid) {
+            return Err(EngineError::ApplicationNotFound);
+        }
         let started = Instant::now();
         let focused = state
             .elements
