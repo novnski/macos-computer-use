@@ -136,6 +136,12 @@ futures, closed-client native queues, native v2 chunks, profile ownership, regis
 symlinks/hard links/FIFOs/instance mismatch, oversized WebSocket frame headers, SIGKILL uncertainty,
 restart credentials, exit cleanup and payload-canary telemetry scanning.
 
+The isolated-profile regression also bypasses discovery deliberately with valid endpoint
+credentials: a foreign task must receive HTTP 403 before any native scope is emitted. The
+owner then opens the same endpoint, supplies forged task/client fields on an allowed metadata
+request, and verifies that only its authenticated task/tab scope reaches native messaging and
+that closing the connection emits its own disconnect packet.
+
 Static results are recorded below when complete. VM E2E is intentionally not run by the
 implementation session; the orchestrator owns lab execution. A framed fixture peer proves
 transport behavior, not real Chrome/extension DOM parity or the later policy/permission gates.
@@ -183,3 +189,19 @@ with warnings denied, `bun run check` (three existing warnings and one info in u
 and eval TypeScript checking. Logs: `/tmp/rm051-finalaudit61-{fmt,clippy,check,eval}.log`.
 Full build, the `rust-browser-transport` VM artifact, real Chrome/extension coverage and the
 performance verdict remain central gates; no browser, host transport, fixture or VM ran here.
+
+Integration preparation, 2026-10-21: the four RM-051 commits through `106b07b` were applied to
+base `e3de385`. The only conflict was the Rust product lists in `scripts/build.ts`; both browser
+executables and the base's substitution guard remain in build/copy/provenance lists. Audit of
+caller cancellation/liveness, queued native cleanup, FIFO/nonblocking registry access, frame and
+queue bounds, authenticated PID/instance identity and isolated ownership found no further
+product defect. Added VM E2E coverage directly exercises the listener ownership boundary and
+owner disconnect behavior, rather than relying only on discovery filtering.
+
+Focused static checks passed: workspace Rust formatting, `cargo clippy -p mcu-browser
+--all-targets --locked -- -D warnings`, TypeScript checking of the transport E2E/imports and
+build script, and Biome checking of changed TypeScript. Logs are
+`/tmp/rm051-integration61-{fmt,clippy,tsc,biome}.log`. No full build or runtime suite ran here.
+The central owner must build the integrated tree and run `rust-browser-transport` in the test VM,
+review its repeatable `result.json` (including `profile-owner-listener-and-cleanup`), and run the
+existing real-extension `browser-host`/`browser-features` and performance gates as applicable.

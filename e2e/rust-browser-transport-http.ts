@@ -33,7 +33,11 @@ export async function status(
   });
 }
 
-export async function rawStatus(endpoint: Endpoint, headers: string) {
+export async function rawStatus(
+  endpoint: Endpoint,
+  headers: string,
+  path = "/status",
+) {
   const socket = createConnection({ host: "127.0.0.1", port: endpoint.port });
   let result = "";
   socket.setTimeout(3000, () => socket.destroy(new Error("raw HTTP timeout")));
@@ -41,7 +45,7 @@ export async function rawStatus(endpoint: Endpoint, headers: string) {
   socket.on("data", (data) => {
     result += data;
   });
-  socket.write(`GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\n${headers}\r\n\r\n`);
+  socket.write(`GET ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\n${headers}\r\n\r\n`);
   await ended;
   return result;
 }

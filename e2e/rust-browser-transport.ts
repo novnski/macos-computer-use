@@ -24,6 +24,7 @@ import {
   rawStatus,
   status,
 } from "./rust-browser-transport-http";
+import { profileOwnerListener } from "./rust-browser-transport-profile";
 
 if (process.env.MACOS_COMPUTER_USE_E2E_VM !== "1")
   throw new Error("rust-browser-transport must run in a test VM");
@@ -56,6 +57,7 @@ type CdpMessage = {
 type Packet = {
   type: string;
   clientId: string;
+  taskId?: string;
   tabId?: number;
   message: CdpMessage;
 };
@@ -411,6 +413,11 @@ try {
     ),
   );
   records.push({ name: "profile-owner-discovery", outcome: "passed" });
+  await profileOwnerListener(isolatedEndpoint, isolated);
+  records.push({
+    name: "profile-owner-listener-and-cleanup",
+    outcome: "passed",
+  });
 
   const recordPath = resolve(registryDirectory, `${host.child.pid}.json`);
   await chmod(recordPath, 0o644);
