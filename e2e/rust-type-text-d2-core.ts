@@ -20,9 +20,11 @@ export type Observation = {
   app: { pid: number; active?: boolean; bundleId?: string };
   elements: Element[];
   intervention?: {
+    available?: boolean;
     lastSource?: string;
     generation?: number;
     requiresRequery?: boolean;
+    quietRemainingMs?: number;
   };
   webAccessibility?: { requestedOnce?: boolean; manualAccessibility?: string };
 };
@@ -145,8 +147,47 @@ export const callText = async (
   }
 };
 
-export function requireSuccess(reply: ToolReply, label: string): TypeResult {
-  requireTrue(reply.isError !== true, `${label}: type-text refused`);
+type RefusalContext = { observation: Observation; target: Element };
+
+function safeRefusalDiagnostic(reply: ToolReply, context?: RefusalContext) {
+  const raw = reply.structuredContent as Record<string, unknown> | undefined;
+  const intervention = context?.observation.intervention;
+  const quiet = intervention?.quietRemainingMs;
+  return {
+    code: safeLabel(raw?.code, safeCodes),
+    outcome: safeLabel(raw?.outcome, safeOutcomes),
+    ...(context
+      ? {
+          appActive: safeBoolean(context.observation.app.active),
+          targetRole: safeLabel(context.target.role, safeRoles),
+          targetFocused: safeBoolean(context.target.focused),
+          targetSecure: safeBoolean(context.target.secure),
+          interventionAvailable: safeBoolean(intervention?.available),
+          interventionRequiresRequery: safeBoolean(
+            intervention?.requiresRequery,
+          ),
+          interventionSource: safeLabel(intervention?.lastSource, safeSources),
+          quietRemainingMs:
+            typeof quiet === "number" &&
+            Number.isSafeInteger(quiet) &&
+            quiet >= 0 &&
+            quiet <= 10_000
+              ? quiet
+              : null,
+        }
+      : {}),
+  };
+}
+
+export function requireSuccess(
+  reply: ToolReply,
+  label: string,
+  context?: RefusalContext,
+): TypeResult {
+  if (reply.isError === true)
+    throw new Error(
+      `${label}: type-text refused: ${JSON.stringify(safeRefusalDiagnostic(reply, context))}`,
+    );
   let result: TypeResult;
   try {
     result = JSON.parse(resultText(reply)) as TypeResult;
@@ -187,12 +228,34 @@ export function requireUnverified(result: TypeResult, label: string) {
 }
 
 const safeCodes = new Set(
-  "invalid_input stale_observation element_changed secure_field focus_not_moved focus_unconfirmed type_text_outcome_unknown app_terminated user_interaction_active cancelled_after_dispatch request_timeout foreground_blocked_by_policy unsupported_value_target application_not_found would_replace_content".split(
+  "invalid_input stale_observation element_not_observed element_changed element_identity_unavailable element_disabled action_preparation_failed secure_field no_focused_element focus_not_moved focus_unconfirmed foreground_blocked_by_policy unsupported_value_target would_replace_content replace_unsupported text_route_unavailable unsupported_text_character invalid_text_range application_not_found application_discovery_failed accessibility_not_allowed accessibility_read_failed accessibility_action_outcome_unknown type_text_outcome_unknown app_terminated app_unresponsive user_interaction_active user_intervention_requires_observation intervention_monitor_unavailable successor_interrupted cancelled cancelled_after_dispatch request_timeout operator_paused app_stopped_by_user consent_denied security_dialog_protected worker_ui_protected type_text_failed".split(
     " ",
   ),
 );
+const safeOutcomes = new Set([
+  "refused",
+  "unknown",
+  "error",
+  "cancelled",
+  "timeout",
+]);
+const safeRoles = new Set([
+  "AXTextField",
+  "AXTextArea",
+  "AXTextEntryArea",
+  "AXComboBox",
+  "AXWebArea",
+]);
+const safeSources = new Set([
+  "none",
+  "external_process",
+  "hardware_or_system",
+  "monitor_gap",
+]);
 const safeLabel = (value: unknown, allowed: Set<string>) =>
   typeof value === "string" && allowed.has(value) ? value : "[other]";
+const safeBoolean = (value: unknown) =>
+  typeof value === "boolean" ? value : null;
 export function requireRefusal(
   reply: ToolReply,
   code: string,
@@ -206,7 +269,7 @@ export function requireRefusal(
     raw?.ok === false &&
       actualCode === code &&
       (outcome === undefined || actualOutcome === outcome),
-    `expected ${code}/${outcome ?? "any"}, got ${safeLabel(actualCode, safeCodes)}/${safeLabel(actualOutcome, new Set(["refused", "unknown", "error", "cancelled", "timeout"]))}`,
+    `expected ${code}/${outcome ?? "any"}, got ${safeLabel(actualCode, safeCodes)}/${safeLabel(actualOutcome, safeOutcomes)}`,
   );
   const message = resultText(reply);
   requireTrue(message.includes(code), `${code}: missing safe narrative code`);

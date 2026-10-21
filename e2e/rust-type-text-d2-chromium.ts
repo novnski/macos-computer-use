@@ -266,12 +266,14 @@ export async function runChromiumTypeTextD2(h: D2Context) {
     await check("chromium_background_keys_trusted_input", async () => {
       await reset("one");
       const o = await observed("Chromium one-line input");
+      const target = element(o, "Chromium one-line input");
       const result = requireSuccess(
         await callText(h.client, o.observationId, backgroundText, {
           text_route: "keys",
-          expected_element_id: element(o, "Chromium one-line input").id,
+          expected_element_id: target.id,
         }),
         "Chrome background keys",
+        { observation: o, target },
       );
       full(result, "keys", backgroundText);
       requireTrue(
