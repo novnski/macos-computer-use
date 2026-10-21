@@ -37,6 +37,10 @@ export type Fixture = {
   instance: string;
   active: boolean;
   quitRequests: number;
+  deferQuit: boolean;
+  pendingQuitRequest: number | null;
+  deferredQuitReplies: number;
+  lastCancelledQuitRequest: number;
   reopenRequests: number;
   menuInvocations: number;
   command: string;
@@ -361,13 +365,35 @@ async function setupInVM(
   }
   const readFixture = async () =>
     JSON.parse(await readFile(fixturePath, "utf8")) as Fixture;
+  const deferredQuitCommands: Record<string, unknown>[] = [];
   async function command(value: string) {
+    const before = value === "cancel-quit" ? await readFixture() : undefined;
     await writeFile(`${fixturePath}.cmd`, value);
-    return eventually(
+    const applied = await eventually(
       readFixture,
-      (state) => state.command === value,
+      (state) => state.command === value && !existsSync(`${fixturePath}.cmd`),
       `fixture applied ${value}`,
     );
+    if (before) {
+      deferredQuitCommands.push({ before, applied });
+      await writeFile(
+        resolve(privateDirectory, "deferred-quit-commands.json"),
+        JSON.stringify(deferredQuitCommands, null, 2),
+      );
+      assert.equal(applied.deferQuit, false);
+      assert.equal(applied.pendingQuitRequest, null);
+      assert.equal(
+        applied.quitRequests,
+        before.quitRequests,
+        "cancel command never reissues quit",
+      );
+      assert.equal(
+        applied.deferredQuitReplies,
+        before.deferredQuitReplies + Number(before.pendingQuitRequest !== null),
+        "cancel command replies only to an existing native deferral",
+      );
+    }
+    return applied;
   }
   async function operatorCommand(value: Record<string, unknown>) {
     await writeFile(operator, JSON.stringify(value));

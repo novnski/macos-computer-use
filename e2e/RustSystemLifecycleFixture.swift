@@ -27,6 +27,9 @@ final class Delegate: NSObject, NSApplicationDelegate {
     var menuInvocations = 0
     var denyQuit = false
     var deferQuit = false
+    var pendingQuitRequest: Int?
+    var deferredQuitReplies = 0
+    var lastCancelledQuitRequest = 0
     let instance = UUID().uuidString
     var appliedCommand = ""
     init(_ statePath: String) { self.statePath = statePath }
@@ -72,17 +75,41 @@ final class Delegate: NSObject, NSApplicationDelegate {
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         quitRequests += 1
+        if deferQuit {
+            let request = quitRequests
+            pendingQuitRequest = request
+            tick(processCommands: false)
+            // AppKit suspends normal Timer delivery after terminateLater. The next main-queue
+            // turn settles the native deferral without depending on that timer or a fixed delay.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.pendingQuitRequest == request else { return }
+                self.cancelDeferredQuit(expected: request)
+                self.tick(processCommands: false)
+            }
+            return .terminateLater
+        }
         tick()
-        return deferQuit ? .terminateLater : (denyQuit ? .terminateCancel : .terminateNow)
+        return denyQuit ? .terminateCancel : .terminateNow
+    }
+    func cancelDeferredQuit(expected: Int? = nil) {
+        if let expected, pendingQuitRequest != expected { return }
+        deferQuit = false
+        guard let request = pendingQuitRequest else { return }
+        // Clear before replying so neither the queued turn nor a later command can double-reply.
+        pendingQuitRequest = nil
+        deferredQuitReplies += 1
+        lastCancelledQuitRequest = request
+        appliedCommand = "cancel-quit"
+        NSApp.reply(toApplicationShouldTerminate: false)
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         reopenRequests += 1
         tick()
         return false
     }
-    func tick() {
+    func tick(processCommands: Bool = true) {
         let commandPath = statePath + ".cmd"
-        if let command = try? String(contentsOfFile: commandPath, encoding: .utf8), !command.isEmpty {
+        if processCommands, let command = try? String(contentsOfFile: commandPath, encoding: .utf8), !command.isEmpty {
             try? FileManager.default.removeItem(atPath: commandPath)
             appliedCommand = command
             if command.hasPrefix("stall-title:") { lifecycleStallToken = String(command.dropFirst("stall-title:".count)) }
@@ -91,8 +118,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
             if command == "allow-quit" { denyQuit = false }
             if command == "defer-quit" { deferQuit = true }
             if command == "cancel-quit" {
-                deferQuit = false
-                NSApp.reply(toApplicationShouldTerminate: false)
+                cancelDeferredQuit()
             }
         }
         let height = NSScreen.screens.first!.frame.height
@@ -104,6 +130,8 @@ final class Delegate: NSObject, NSApplicationDelegate {
         }
         let state: [String: Any] = ["pid": Int(getpid()), "instance": instance, "active": NSApp.isActive,
                                    "quitRequests": quitRequests, "reopenRequests": reopenRequests,
+                                   "deferQuit": deferQuit, "pendingQuitRequest": pendingQuitRequest.map { $0 as Any } ?? NSNull(),
+                                   "deferredQuitReplies": deferredQuitReplies, "lastCancelledQuitRequest": lastCancelledQuitRequest,
                                    "menuInvocations": menuInvocations,
                                    "command": appliedCommand, "windows": rows]
         if let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]) {

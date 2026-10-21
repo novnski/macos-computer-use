@@ -75,7 +75,15 @@ The twelfth subcase issues a real deferred quit, observes the fixture's quit-req
 the other seven engine slots and cancels the public client's active request. It requires a prompt
 direct unknown reply carrying its trace ID and exactly one native quit request. The buffered
 terminal trace is retained as explicitly unverified until post-shutdown inspection, not polled live.
-The existing fixture then declines its deferred quit. No synthetic product checkpoints or alternate
+The fixture declines its native deferral on the next main-queue turn after returning
+`terminateLater`, because AppKit suspends the normal command Timer while deferral is pending.
+There is no fixed sleep. Its persisted pending-request identity, reply count and last-cancelled
+request prove one reply to exactly one quit; the command is recorded as `cancel-quit` and the
+state is refreshed directly. A later command-file `cancel-quit` must be consumed but must not
+reply again. The engine still observes the live app during its quit confirmation wait, leaving
+the public client request in flight for cancellation. `rm044-transport.json` retains the automatic
+decline and repeated-cancel state; `deferred-quit-commands.json` retains command before/after
+receipts. No synthetic product checkpoints or alternate
 product build are used; the Rust example is a test-side caller of the ordinary public client.
 
 The menu suite separately arms an eight-second delay in the native fixture's press callback,

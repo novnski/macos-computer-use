@@ -161,7 +161,13 @@ native fixture activation, operator pause, external input, protected system
 UI, rejected close/discard/force/reopen, foreground allowance cleanup, cancellation and timeout
 after a real deferred quit, one-shot quit refusal, confirmed exit, fresh relaunch with stale
 process authority, and telemetry privacy. Deferred-quit assertions wait for the fixture's native
-quit counter before sending cancellation; neither path retries quit. Its repeatable artifact
+quit counter before sending cancellation; neither path retries quit. The fixture-only native
+deferral self-cancels on the next main-queue turn, with no fixed
+sleep or dependency on the suspended command Timer. The pending quit identity and exactly-once
+reply count are persisted. Repeated command-file `cancel-quit` is consumed without replying when
+no deferral is pending, with before/after receipts in `private/deferred-quit-commands.json`.
+The live app still keeps the engine's quit confirmation wait in flight for cancellation.
+Its repeatable artifact
 is `artifacts/rust-system-lifecycle-*/summary.json`, with private raw receipts under `private/`.
 Cleanup checks the fixture executable/start identity, waits for its exit, stops the isolated
 engine, and verifies that no members of its owned process group remain. Failed readiness and

@@ -14,6 +14,7 @@ import {
 import {
   data,
   eventually,
+  type Fixture,
   type Snapshot,
   type setup,
 } from "./rust-system-lifecycle-helpers.js";
@@ -232,11 +233,22 @@ export async function verifyRm044Transport(
       action: "quit",
     });
     let release: (() => void) | undefined;
+    let declined: Fixture | undefined;
     try {
       await eventually(
         lab.readFixture,
         (state) => state.quitRequests === before.quitRequests + 1,
         "actual deferred quit reached native fixture",
+      );
+      declined = await eventually(
+        lab.readFixture,
+        (state) =>
+          state.lastCancelledQuitRequest === before.quitRequests + 1 &&
+          state.deferredQuitReplies === before.deferredQuitReplies + 1 &&
+          state.pendingQuitRequest === null &&
+          !state.deferQuit &&
+          state.command === "cancel-quit",
+        "native deferral self-cancels on the next main-queue turn",
       );
       release = await saturateEngineConnections(socket);
       const cancelledAt = performance.now();
@@ -256,6 +268,7 @@ export async function verifyRm044Transport(
       records.push({
         scenario: "saturated system cancellation",
         before,
+        declined,
         reply,
         cancelMs,
         terminalTraceEvidence: {
@@ -270,7 +283,18 @@ export async function verifyRm044Transport(
       if (call.child.exitCode === null && call.child.signalCode === null)
         call.child.kill();
       await call.reply.catch(() => {});
-      await lab.command("cancel-quit");
+      const repeatedCancel = await lab.command("cancel-quit");
+      if (declined) {
+        assert.equal(
+          repeatedCancel.deferredQuitReplies,
+          declined.deferredQuitReplies,
+        );
+        assert.equal(repeatedCancel.quitRequests, declined.quitRequests);
+      }
+      records.push({
+        scenario: "deferred quit cancellation remains idempotent",
+        repeatedCancel,
+      });
     }
   } catch (error) {
     failure = error;
