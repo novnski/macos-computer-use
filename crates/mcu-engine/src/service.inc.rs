@@ -34,6 +34,9 @@ impl EngineService for LocalEngine {
                 EngineRequest::Capture(options) => self
                     .guarded_capture(options, &control)
                     .map(EngineResponse::Capture),
+                EngineRequest::CaptureDisplay(options) => self
+                    .guarded_display_capture(options, &control)
+                    .map(EngineResponse::CaptureDisplay),
                 EngineRequest::Press(options) => self
                     .observed_action(
                         &options.observation_id,
@@ -193,6 +196,12 @@ impl EngineService for LocalEngine {
                     "pixels",
                     u64::from(capture.pixel_width) * u64::from(capture.pixel_height),
                 );
+                span.finish(Outcome::Success, None);
+            }
+            Ok(EngineResponse::CaptureDisplay(capture)) => {
+                span.count("pngBytes", capture.png.len() as u64);
+                span.count("pixels", u64::from(capture.pixel_width) * u64::from(capture.pixel_height));
+                span.count("windows", capture.windows.len() as u64);
                 span.finish(Outcome::Success, None);
             }
             Ok(

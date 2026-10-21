@@ -471,7 +471,7 @@ impl MigrationServer {
     /// Capture the target's focused window through the Rust native engine.
     #[tool(
         name = "mcu_rust_screenshot",
-        description = "Capture one app's focused/main window, or its exact window_id, as a secure-field-redacted PNG using ScreenCaptureKit. macOS may show its first-capture confirmation; consent refusal returns no image. Video, recording and whole-display capture are unavailable in this stage."
+        description = "Capture one app's focused/main window, or its exact window_id, as a secure-field-redacted PNG using ScreenCaptureKit. macOS may show its first-capture confirmation; consent refusal returns no image. Use mcu_rust_display_screenshot for a display."
     )]
     async fn rust_screenshot(
         &self,

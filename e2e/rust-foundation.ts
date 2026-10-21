@@ -52,6 +52,7 @@ try {
       "mcu_rust_batch",
       "mcu_rust_blockers",
       "mcu_rust_click",
+      "mcu_rust_display_screenshot",
       "mcu_rust_drag",
       "mcu_rust_insert_text",
       "mcu_rust_move",

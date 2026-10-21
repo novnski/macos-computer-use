@@ -79,7 +79,8 @@ window coordinate system. The public `frame` remains the matched AX frame used f
 its window-local transform is also the boundary for later OCR/marks integration, which must not
 reuse another observation's tree or apply physical-display rotation to the upright PNG.
 
-This stage is still images only. Video, session recording, whole-display capture, OCR, zoom and
+This tool is still images only. [Whole-display still capture](rust-display-capture.md) has a
+separate `mcu_rust_display_screenshot` schema. Video, session recording, OCR, zoom and
 paired observation screenshots are not implemented by this Rust tool. Unknown screenshot fields
 are rejected rather than silently requesting a broader capture. Those existing production Swift
 surfaces remain separate until their own Rust migration gate.

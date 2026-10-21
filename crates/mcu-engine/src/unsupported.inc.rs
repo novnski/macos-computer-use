@@ -89,6 +89,14 @@ mod native {
         Err(EngineError::UnsupportedPlatform)
     }
 
+    pub fn capture_display(
+        _options: &super::DisplayCaptureOptions,
+        _control: &RequestControl,
+        _require_operator: impl Fn(&RunningApplication) -> Result<(), EngineError>,
+    ) -> Result<super::DisplayCapture, EngineError> {
+        Err(EngineError::UnsupportedPlatform)
+    }
+
     pub fn perform_action(
         _state: &StoredObservation,
         _element_id: &str,

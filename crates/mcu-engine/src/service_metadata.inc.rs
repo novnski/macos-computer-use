@@ -6,6 +6,7 @@ fn engine_operation(request: &EngineRequest) -> &'static str {
         EngineRequest::Observe(_) => "engine.observe",
         EngineRequest::Blockers(_) => "engine.blockers",
         EngineRequest::Capture(_) => "engine.capture",
+        EngineRequest::CaptureDisplay(_) => "engine.capture_display",
         EngineRequest::Press(_) => "engine.press",
         EngineRequest::PressKey(_) => "engine.press_key",
         EngineRequest::Click(_) => "engine.click",

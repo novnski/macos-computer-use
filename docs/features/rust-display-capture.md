@@ -1,0 +1,63 @@
+# Rust whole-display still capture (RM-025B)
+
+`mcu_rust_display_screenshot {display_id, apps?}` returns one upright PNG of one active
+display. `apps` narrows capture to 1–50 exact app names, bundle identifiers or decimal PIDs.
+With no filter, eligible regular apps are selected. This migration tool does not change the
+production Swift tool catalog. Whole-display implementation does not complete RM-025B.
+
+The engine types are `DisplayCaptureOptions` and `DisplayCapture`; MCP metadata contains
+`display` (ID, global point frame, native pixel dimensions, separate X/Y scales and physical
+rotation), `pixelWidth`, `pixelHeight`, captured `windows` (exact ID/app/frame/secure regions),
+`excludedWindows`, `redactions`, `captureEngine`, `background`, `confirmation`, `pngBytes` and
+`elapsedMs`. Metadata window order is front to back. Empty captures report
+`confirmation=not_needed_no_windows_captured`; no successful native capture is inferred.
+
+## Failure inventory and design
+
+Before implementation, the privacy failure cases are:
+
+- A system overlay, desktop, menu bar, worker window, blocked app or never-capture app leaks.
+  Capture only exact owned, on-screen, layer-zero regular-app windows; compose them back to
+  front on opaque `#28282c`. Never request a display image/filter. An excluded window may
+  uncover an eligible window beneath it; no pixels of the excluded window are requested.
+- A field appears or moves after its scan, an AX window cannot be paired injectively with a
+  Quartz window, a window moves/closes, or privacy preferences change. Refuse the entire image.
+  Scan secure fields before/after each native capture and once again before output; require
+  unchanged selected window order, PID, geometry, app identity and display geometry.
+- Secure fill is misplaced by per-display density, a negative desktop origin or clipping.
+  Mask full-density window RGBA using its AX frame, compose by its Quartz frame, translate
+  redaction metadata to that frame, then conservatively mask the display result again.
+  X/Y density are independent; display rotation describes the already-upright image.
+- A request selects arbitrary/unbounded content or allocates excessive memory. Bound the native
+  list to 4,096 rows, 50 selected owners and 64 windows; limit both native windows and the
+  display to 16,384 pixels per axis and 32 million pixels. Windows are processed one at a time.
+- Cancellation or an eight-second overall deadline arrives during selection, SCK, scanning,
+  composition or encoding. Share cancellation with the window capture, checkpoint every
+  composition row and before returning, discard late results, and never retry capture.
+- Grants or macOS confirmation are missing. Use the existing passive permission and shared
+  confirmation gate; never request a grant or interact with system UI.
+
+Unknown input fields are rejected. An inactive display, invalid filter or bounds violation
+returns no image. A valid display with no eligible windows returns only the neutral fill.
+Window failures fail closed rather than silently omitting a selected window. The returned
+metadata names only captured apps/windows; omitted content is represented by a count.
+
+## Central verification
+
+Run only in the native-fixture VM through the shared lock:
+
+```sh
+"$HOME/Library/Application Support/macos-computer-use/e2e-lock.sh" bun scripts/vm-e2e.ts run mcu-macos-27 rust-display-capture rust-capture rust-foundation rust-observe capture-privacy rust-protected-target rust-blocklist rust-engine-read-cancel rust-engine-deadline
+```
+
+`rust-display-capture` must save `result.json`, `display.png` and `pixels.json` under
+`artifacts/rust-display-capture-<stamp>/`. It checks real native green pixels, the entire
+padded secure fill, neutral menu-bar/uncovered pixels, omitted never-capture and protected
+windows, front-to-back composition of two eligible windows (`stacked.png`, `stacked-pixels.json`),
+invalid inputs, transient resize, cancellation recovery, a preference race and a neutral empty
+selection. It refuses to save pixels if returned
+window metadata contains a non-fixture owner. An absent tool cannot pass this suite.
+
+Static checks do not prove native pixels, cancellation timing, system confirmation, physical
+multi-display/rotation or performance parity. The respective sibling/central lanes own those
+gates. No VM pass or RM-025B completion is claimed here.

@@ -38,7 +38,9 @@ mod distractions;
 pub use distractions::Distraction;
 mod capture;
 pub mod substitutions;
-pub use capture::CaptureDisplay;
+pub use capture::{CaptureDisplay, CaptureOptions, ScreenCapture};
+mod display_capture;
+pub use display_capture::{DisplayCapture, DisplayCaptureOptions, DisplayCaptureWindow};
 
 const DEFAULT_OBSERVATION_TTL: Duration = Duration::from_secs(60);
 const MAX_ACTIVE_OBSERVATIONS: usize = 64;
@@ -182,14 +184,6 @@ pub enum AppTarget {
     Frontmost,
     Pid { pid: i32 },
     Query { query: String },
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CaptureOptions {
-    pub target: AppTarget,
-    #[serde(default)]
-    pub window_id: Option<u32>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -394,24 +388,6 @@ impl ObservedAction {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ScreenCapture {
-    pub app: RunningApplication,
-    pub window_id: u32,
-    pub frame: ElementFrame,
-    pub pixel_width: u32,
-    pub pixel_height: u32,
-    pub pixels_per_point: f64,
-    pub redactions: usize,
-    pub redacted_regions: Vec<ElementFrame>,
-    pub capture_engine: String,
-    pub displays: Vec<CaptureDisplay>,
-    pub confirmation: String,
-    pub png: Vec<u8>,
-    pub elapsed_ms: f64,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct InterventionStatus {
     pub pid: i32,
     pub available: bool,
@@ -566,6 +542,7 @@ include!("service_type_text.inc.rs");
 include!("service_telemetry.inc.rs");
 include!("service_metadata.inc.rs");
 include!("service_observation.inc.rs");
+include!("service_display_capture.inc.rs");
 include!("service_successor_worker.inc.rs");
 include!("service_distractions.inc.rs");
 include!("service_blockers.inc.rs");
@@ -606,6 +583,9 @@ mod native {
     include!("native_type_text_key_flow.inc.rs");
     include!("native_type_text_reads.inc.rs");
     include!("native_capture.inc.rs");
+    include!("native_display_capture.inc.rs");
+    include!("native_display_selection.inc.rs");
+    include!("native_display_composition.inc.rs");
     include!("native_sck_capture.inc.rs");
     include!("native_capture_privacy.inc.rs");
     include!("native_capture_consent.inc.rs");

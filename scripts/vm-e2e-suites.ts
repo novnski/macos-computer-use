@@ -32,6 +32,7 @@ export const allSuites: Record<string, string> = {
   "rust-foundation": "bun e2e/rust-foundation.ts",
   "rust-observe": "bun e2e/rust-observe.ts",
   "rust-capture": "bun e2e/rust-capture.ts",
+  "rust-display-capture": "bun e2e/rust-display-capture.ts",
   "rust-blockers": "bun e2e/rust-blockers.ts",
   "rust-distractions": "bun e2e/rust-distractions.ts",
   "rust-lookalikes": "bun e2e/rust-lookalikes.ts",
