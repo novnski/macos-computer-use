@@ -6,8 +6,8 @@ use mcu_engine::{
     DragOptions, EngineError, EngineRequest, EngineResponse, EngineService, EngineSocketClient,
     InsertTextOptions, KeyDelivery, LocalEngine, MovePointerOptions, ObserveOptions,
     ObservedAction, PointerButton, PointerRouteRequest, PressKeyOptions, PressOptions,
-    RequestControl, ScrollDirection, ScrollOptions, SelectTextOptions, SetValueOptions,
-    TextSelection,
+    RequestControl, ScrollDirection, ScrollOptions, SelectTextOptions, SetValueOptions, TextRoute,
+    TextSelection, TypeTextMode, TypeTextOptions,
 };
 use mcu_protocol::{Outcome, TraceContext};
 use mcu_telemetry::{Level, SafeLabel, Telemetry, TelemetryConfig};
@@ -382,6 +382,56 @@ struct RustInsertTextParams {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum RustTypeTextMode {
+    Insert,
+    Replace,
+}
+
+impl From<RustTypeTextMode> for TypeTextMode {
+    fn from(value: RustTypeTextMode) -> Self {
+        match value {
+            RustTypeTextMode::Insert => Self::Insert,
+            RustTypeTextMode::Replace => Self::Replace,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum RustTextRoute {
+    Auto,
+    Accessibility,
+    Value,
+}
+
+impl From<RustTextRoute> for TextRoute {
+    fn from(value: RustTextRoute) -> Self {
+        match value {
+            RustTextRoute::Auto => Self::Auto,
+            RustTextRoute::Accessibility => Self::Accessibility,
+            RustTextRoute::Value => Self::Value,
+        }
+    }
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct RustTypeTextParams {
+    /// One-use UUID returned by mcu_rust_observe or a successful Rust action.
+    observation_id: String,
+    /// Non-empty text, at most 100000 UTF-16 units. NUL is refused.
+    text: String,
+    /// Insert into the focused field or replace its whole value. Defaults to insert.
+    mode: Option<RustTypeTextMode>,
+    /// Allow replacing non-empty prior text. Defaults to false.
+    overwrite: Option<bool>,
+    /// Auto, Accessibility insertion, or whole-value route. Defaults to auto.
+    text_route: Option<RustTextRoute>,
+    /// Optional observed element id that must still be focused.
+    expected_element_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 struct RustOperatorStatusParams {
     /// Optional consent key (normally a bundle id) to check for this server session.
     target_key: Option<String>,
@@ -412,6 +462,7 @@ include!("drag_router.inc.rs");
 include!("read_tools.inc.rs");
 include!("operator_tools.inc.rs");
 include!("key_tools.inc.rs");
+include!("type_text_router.inc.rs");
 include!("pointer_tools.inc.rs");
 include!("runtime.inc.rs");
 
@@ -420,6 +471,7 @@ impl MigrationServer {
         Self::main_tool_router()
             + Self::scroll_tool_router()
             + Self::drag_tool_router()
+            + Self::type_text_tool_router()
             + Self::blocker_tool_router()
     }
 }
