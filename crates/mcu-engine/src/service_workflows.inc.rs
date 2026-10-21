@@ -108,18 +108,24 @@ impl LocalEngine {
                     row.action = Some(action.action);
                     row.dispatched = Some(action.dispatched);
                     row.effect = action.effect;
+                    // A successful native call can still return a limit/depth-truncated
+                    // successor. It cannot authorize even the final step's handoff.
+                    let complete = action.truncated == Some(false) && action.elements.is_some();
                     match (
                         action.requires_observation,
                         action.observation_id,
                         action.post_read_error,
                     ) {
-                        (false, Some(id), None) => {
+                        (false, Some(id), None) if complete => {
                             authority = id;
                             report.elements = action.elements;
                         }
                         (_, id, error) => {
                             row.status = "uncertain".to_string();
-                            row.error_code = error;
+                            row.error_code = error.or_else(|| {
+                                (action.truncated == Some(true))
+                                    .then(|| "successor_read_incomplete".to_string())
+                            });
                             report.status = SequenceStatus::Uncertain;
                             if let Some(id) = id {
                                 self.observation_store().retire(&id);

@@ -66,7 +66,14 @@ fn handle_connection(
             deadline_monotonic_ns,
             session_id,
             request,
-        } => (id, *trace, timeout_ms, deadline_monotonic_ns, session_id, *request),
+        } => (
+            id,
+            *trace,
+            timeout_ms,
+            deadline_monotonic_ns,
+            session_id,
+            *request,
+        ),
     };
     let mut timeout = Duration::from_millis(timeout_ms.clamp(1, 120_000));
     if let Some(deadline) = deadline_monotonic_ns {
@@ -76,10 +83,7 @@ fn handle_connection(
             deadline.saturating_sub(monotonic_nanos().unwrap_or(u64::MAX)),
         ));
     }
-    let control = RequestControl::with_timeout_for_session(
-        timeout,
-        session_id,
-    );
+    let control = RequestControl::with_timeout_for_session(timeout, session_id);
     let mut registered = controls
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -92,6 +96,11 @@ fn handle_connection(
         control.cancel();
     }
     drop(registered);
+    // A complete frame can have queued while its cancelled client closed the connection.
+    // Check synchronously before dispatch rather than waiting for the monitor to be scheduled.
+    if peer_closed(&stream) {
+        control.cancel();
+    }
     let monitor_done = Arc::new(AtomicBool::new(false));
     let monitor = stream.try_clone().ok().and_then(|monitor_stream| {
         let monitor_control = control.clone();
@@ -101,15 +110,16 @@ fn handle_connection(
             .spawn(move || {
                 let mut descriptor = libc::pollfd {
                     fd: monitor_stream.as_raw_fd(),
-                    events: libc::POLLHUP | libc::POLLERR,
+                    events: libc::POLLIN | libc::POLLHUP | libc::POLLERR,
                     revents: 0,
                 };
                 while !monitor_done.load(Ordering::Acquire) {
                     // SAFETY: descriptor references the cloned socket owned by this thread.
                     let result = unsafe { libc::poll(&raw mut descriptor, 1, 50) };
                     if result > 0
-                        && descriptor.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL)
+                        && (descriptor.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL)
                             != 0
+                            || peer_closed(&monitor_stream))
                     {
                         monitor_control.cancel();
                         break;
@@ -123,6 +133,10 @@ fn handle_connection(
             })
             .ok()
     });
+    if monitor.is_none() {
+        // A request without its disconnect monitor cannot honor cancellation under saturation.
+        control.cancel();
+    }
     let reply = match engine.handle_controlled(request, trace, control) {
         Ok(response) => EngineReply::success(id, response),
         Err(error) => EngineReply::failure(id, error.code(), error.to_string(), error.outcome()),

@@ -5,7 +5,11 @@ import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { eventually, processEnv } from "./rust-action-settle-helpers.js";
 import type { harness } from "./rust-workflows-harness.js";
-import { expiredWireScenario } from "./rust-workflows-wire.js";
+import {
+  expiredWireScenario,
+  lostReplyScenario,
+  saturateEngineConnections,
+} from "./rust-workflows-wire.js";
 import { socketPath } from "./socket-dir.js";
 
 // Exercise the same native fixture through an app-owned engine. A 36 s native timeline
@@ -44,6 +48,7 @@ export async function remoteScenarios(h: Awaited<ReturnType<typeof harness>>) {
       MACOS_COMPUTER_USE_ENGINE_SOCKET: socket,
     });
     await expiredWireScenario(h, remote, socket);
+    await lostReplyScenario(h, socket);
     await h.reset();
     const observation = await h.observe(remote);
     await h.command("workflow_timeline", "workflow_timeline");
@@ -120,25 +125,46 @@ export async function remoteScenarios(h: Awaited<ReturnType<typeof harness>>) {
       (state) => state.count === 1,
       "remote input reached fixture",
     );
-    controller.abort();
-    assert.match(await cancellation, /abort|cancel/i);
-    await eventually(
-      () => h.traceEnds(trace),
-      (count) => count > previousEnds,
-      "remote cancellation reached terminal engine outcome",
+    const releaseConnections = await saturateEngineConnections(socket);
+    try {
+      controller.abort();
+      assert.match(await cancellation, /abort|cancel/i);
+      await eventually(
+        () => h.traceEnds(trace),
+        (count) => count > previousEnds,
+        "saturated remote cancellation reached terminal engine outcome",
+        3000,
+      );
+    } finally {
+      releaseConnections();
+    }
+    assert.equal((await h.readState()).count, 1);
+    const recoveredObservation = await eventually(
+      async () => {
+        try {
+          return await h.observe(remote);
+        } catch (error) {
+          // Closing the inert peers wakes their frame readers; observe until their admission
+          // slots are released. This retries only a passive read, never the cancelled input.
+          if (!/correlation|engine_busy/.test(String(error))) throw error;
+          return undefined;
+        }
+      },
+      (value) => value !== undefined,
+      "remote engine slots released after cancellation",
       3000,
     );
-    assert.equal((await h.readState()).count, 1);
+    assert.ok(recoveredObservation);
     const recovered = await h.report(
       remote,
       "mcu_rust_batch",
-      await h.observe(remote),
+      recoveredObservation,
       [{ kind: "press", identifier: "batch.increment" }],
     );
     assert.equal(recovered.status, "completed");
     assert.equal((await h.readState()).count, 2);
     h.scenarios.push({
-      scenario: "remote cancellation stops later input and releases lock",
+      scenario: "saturated remote cancellation stops input and releases lock",
     });
     await remote.close();
   } finally {

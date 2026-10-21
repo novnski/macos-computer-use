@@ -94,7 +94,11 @@ that provides no fresh successor stops as uncertain. A successful no-op press
 can therefore stop the run: it does not grant invented successor authority.
 An operator or external-input stop terminates the run; a stop discovered after
 native dispatch remains uncertain. Cancellation is cooperative and queued work
-checks it before dispatch. No action or whole run is retried automatically.
+checks it before dispatch. The remote client also closes the active request on
+cancellation, so a full engine connection limit cannot discard that stop. The
+host refuses dispatch if its peer-disconnect monitor cannot be installed.
+Lost or oversized remote batch/workflow replies retain unknown delivery and an
+explicit observe/no-replay handoff. No action or whole run is retried automatically.
 Observe again before deciding what follows an incomplete run.
 
 The workflow tool executes the reviewed steps supplied inline and returns this
@@ -107,6 +111,16 @@ are unsupported. Unknown step kinds or fields are rejected before dispatch.
 
 Review regression cases, recorded before the follow-up implementation:
 
+- A complete starting tree can grow past its row limit after the final action.
+  A limit/depth-truncated successor must stop that action as uncertain, retire
+  its authority and return no elements, even when there is no later step.
+- Eight open engine connections can fill the socket admission limit before a
+  separate cancellation frame is parsed. Cancelling the original request must
+  also close its peer connection, stop the active run and release the action
+  lock; a fully queued frame from an already closed peer must send no input.
+- A socket can lose the reply after the native fixture has already received a
+  workflow action. Transport failures after sending a batch/workflow must retain
+  unknown delivery and an explicit observe/no-replay handoff.
 - An initial limit/depth/structural truncation can hide a second identifier match.
   An action must refuse that incomplete selector tree before dispatch; a complete
   tree containing duplicate identifiers must also refuse without choosing a row.
@@ -133,7 +147,11 @@ deadlines, process-shared exclusion, cancellation and delayed unknown delivery.
 It writes `artifacts/rust-workflows-<stamp>/report.json`, the fixture's independent
 delivery state, per-server traces and stderr. A pass line names that artifact.
 Selector regressions prove that a limit-hidden duplicate and two fully observed
-matches send no input. An app-owned-engine case waits for native panel transitions
+matches send no input, and a final action that changes the native counter while
+growing beyond the row budget grants no successor authority. A reply-dropping
+socket proxy proves delivered input remains unknown to a client that lost its
+handoff; seven unfinished frames prove cancellation survives host saturation.
+An app-owned-engine case waits for native panel transitions
 at 18 and 36 seconds, then presses once, exercising a run beyond the old remote cap.
 That lane also checks expired queued frames and cancellation before a later step.
 Static checks do not certify these runtime cases; the central VM lane supplies

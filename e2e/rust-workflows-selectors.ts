@@ -57,4 +57,29 @@ export async function selectorScenarios(
   );
   assert.equal(wait.observationId, null);
   h.scenarios.push({ scenario: "incomplete and ambiguous selectors", wait });
+
+  await h.reset();
+  await h.command("workflow_growing", "workflow_growing");
+  const baseline = await h.observe(client);
+  assert.equal(baseline.truncated, false);
+  const tight = await h.observe(client, {
+    limit: baseline.elements.length + 1,
+  });
+  assert.equal(
+    tight.truncated,
+    false,
+    "the starting selector tree is complete",
+  );
+  const grown = await h.report(client, "mcu_rust_workflow", tight, [
+    { kind: "press", identifier: "batch.workflow-grow" },
+  ]);
+  assert.equal(grown.status, "uncertain");
+  assert.equal(grown.stoppedAt, 0);
+  assert.equal(grown.steps[0]?.dispatched, true);
+  assert.equal(grown.steps[0]?.errorCode, "successor_read_incomplete");
+  assert.equal(grown.observationId, null);
+  assert.equal(grown.requiresObservation, true);
+  assert.equal((await h.readState()).panelOpen, true);
+  assert.equal((await h.readState()).count, 1);
+  h.scenarios.push({ scenario: "final truncated successor retires authority" });
 }

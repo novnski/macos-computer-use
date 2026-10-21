@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Write};
+use std::net::Shutdown;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::io::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -109,6 +110,71 @@ pub struct EngineSocketClient {
     max_frame_bytes: usize,
 }
 
+// Cancellation frames use a separate connection, which can be refused when the host's
+// bounded admission slots are full. Closing this request's own socket is the independent
+// cancellation path; the host watches peer EOF even if it cannot admit another connection.
+struct ClientCancellationWatch {
+    done: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl ClientCancellationWatch {
+    fn start(stream: &UnixStream, control: &RequestControl) -> Result<Self, EngineError> {
+        let stream = stream
+            .try_clone()
+            .map_err(|error| EngineError::Transport(error.to_string()))?;
+        let control = control.clone();
+        let done = Arc::new(AtomicBool::new(false));
+        let thread_done = done.clone();
+        let thread = std::thread::Builder::new()
+            .name("mcu-engine-cancel-watch".to_string())
+            .spawn(move || {
+                while !thread_done.load(Ordering::Acquire) {
+                    if control.cancelled.load(Ordering::Acquire) {
+                        let _ = stream.shutdown(Shutdown::Both);
+                        break;
+                    }
+                    std::thread::park_timeout(Duration::from_millis(25));
+                }
+            })
+            .map_err(|error| EngineError::Transport(error.to_string()))?;
+        Ok(Self {
+            done,
+            thread: Some(thread),
+        })
+    }
+}
+
+impl Drop for ClientCancellationWatch {
+    fn drop(&mut self) {
+        self.done.store(true, Ordering::Release);
+        // Wake immediately on ordinary completion; do not add a polling interval to every run.
+        if let Some(thread) = self.thread.take() {
+            thread.thread().unpark();
+            let _ = thread.join();
+        }
+    }
+}
+
+fn peer_closed(stream: &UnixStream) -> bool {
+    let mut byte = 0_u8;
+    // SAFETY: byte is writable for one byte and the nonblocking peek leaves frame data intact.
+    let count = unsafe {
+        libc::recv(
+            stream.as_raw_fd(),
+            (&raw mut byte).cast(),
+            1,
+            libc::MSG_PEEK | libc::MSG_DONTWAIT,
+        )
+    };
+    count == 0
+        || (count < 0
+            && !matches!(
+                std::io::Error::last_os_error().kind(),
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+            ))
+}
+
 impl EngineSocketClient {
     pub fn new(path: impl Into<PathBuf>) -> Self {
         Self {
@@ -155,6 +221,34 @@ impl EngineSocketClient {
             .set_read_timeout(Some(io_timeout))
             .and_then(|()| stream.set_write_timeout(Some(io_timeout)))
             .map_err(|error| EngineError::Transport(error.to_string()))?;
+        let _cancel_watch = if matches!(
+            &request,
+            EngineRequest::Wait(_) | EngineRequest::Batch(_) | EngineRequest::Workflow(_)
+        ) {
+            Some(ClientCancellationWatch::start(&stream, &control)?)
+        } else {
+            None
+        };
+        control.check_before_dispatch()?;
+        let sequence = matches!(
+            &request,
+            EngineRequest::Batch(_) | EngineRequest::Workflow(_)
+        );
+        // Once the frame starts leaving this process, transport failure cannot prove that
+        // the sequence sent no input. Do not turn a lost handoff into a replayable error.
+        let sent_error = |message: String| {
+            if sequence {
+                EngineError::Remote {
+                    code: "engine_transport_failed".to_string(),
+                    message: format!(
+                        "{message}; workflow delivery is unknown; observe before deciding what to do and do not replay"
+                    ),
+                    outcome: Outcome::Unknown,
+                }
+            } else {
+                EngineError::Transport(message)
+            }
+        };
         write_json_line(
             &mut stream,
             &EngineMessage::Call {
@@ -171,26 +265,30 @@ impl EngineSocketClient {
                 request: Box::new(request),
             },
         )
-        .map_err(protocol_error)?;
+        .map_err(|error| sent_error(error.to_string()))?;
         stream
             .flush()
-            .map_err(|error| EngineError::Transport(error.to_string()))?;
-        let frame = read_frame(&mut stream, self.max_frame_bytes).map_err(protocol_error)?;
-        let reply: EngineReply = serde_json::from_slice(&frame)
-            .map_err(|error| EngineError::Transport(error.to_string()))?;
+            .map_err(|error| sent_error(error.to_string()))?;
+        let frame = read_frame(&mut stream, self.max_frame_bytes)
+            .map_err(|error| sent_error(error.to_string()))?;
+        let reply: EngineReply =
+            serde_json::from_slice(&frame).map_err(|error| sent_error(error.to_string()))?;
         if reply.id != id {
-            return Err(EngineError::Transport(
+            return Err(sent_error(
                 "engine reply correlation id did not match".to_string(),
             ));
         }
         match (reply.ok, reply.data, reply.error) {
             (true, Some(data), None) => Ok(data),
+            (false, None, Some(error)) if sequence && error.code == "engine_reply_too_large" => {
+                Err(sent_error(error.message))
+            }
             (false, None, Some(error)) => Err(EngineError::Remote {
                 code: error.code,
                 message: error.message,
                 outcome: error.outcome,
             }),
-            _ => Err(EngineError::Transport(
+            _ => Err(sent_error(
                 "engine reply envelope was inconsistent".to_string(),
             )),
         }

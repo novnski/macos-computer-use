@@ -192,6 +192,7 @@ final class BatchFixture: NSObject, NSApplicationDelegate {
     }
 
     @objc func increment() { clicks += 1; count.stringValue = "Count: \(clicks)"; record("increment", ["count": clicks]) }
+    @objc func workflowGrow() { increment(); openNow() }
     @objc func noop() { record("noop") }
     @objc func nameSubmitted() { record("name_submitted", ["value": name.stringValue]) }
     @objc func slid() { record("slider", ["value": slider.doubleValue]) }
@@ -291,14 +292,17 @@ final class BatchFixture: NSObject, NSApplicationDelegate {
     /// Resets between cases so each starts from the same layout.
     func perform(_ parts: [String]) {
         switch parts.first ?? "" {
-        case "workflow_duplicate":
+        case "workflow_duplicate", "workflow_growing":
             if workflowDuplicate == nil {
-                let duplicate = button("Duplicate increment", "batch.increment", #selector(increment))
+                let grows = parts[0] == "workflow_growing"
+                let duplicate = button(grows ? "Growing increment" : "Duplicate increment",
+                    grows ? "batch.workflow-grow" : "batch.increment",
+                    grows ? #selector(workflowGrow) : #selector(increment))
                 stack.addArrangedSubview(duplicate)
                 workflowDuplicate = duplicate
                 window.layoutIfNeeded()
             }
-            record("workflow_duplicate")
+            record(parts[0])
         case "workflow_timeline":
             // A real native state transition beyond the former 35 s remote cap, with no input
             // sent by the wait. Both waits stay within their individual 30 s bounds.
