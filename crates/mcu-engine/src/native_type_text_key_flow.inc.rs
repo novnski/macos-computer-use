@@ -76,7 +76,10 @@
             grid_cell,
             grid_table,
         };
+        let origin_element = current.element.clone();
+        let origin_is_ax_cell = target.observed.role.as_deref() == Some("AXCell");
         let origin_grid_table = current.grid_table.clone();
+        let mut focus_changed_from_origin = false;
         let mut needs_focus_recheck = false;
         let step_count = plan.steps.len();
         for (index, step) in plan.steps.into_iter().enumerate() {
@@ -113,6 +116,12 @@
                         match type_focus_settle(pid, &window, Some(&current.element), Some(proof),
                             focus_policy, Duration::from_millis(500), &mut checkpoint)? {
                             TypeFocusRead::Settled(next) => {
+                                if (unsafe {
+                                    CFEqual(next.element.as_CFTypeRef(), current.element.as_CFTypeRef())
+                                }) == 0 {
+                                    progress.focus_transitions += 1;
+                                    focus_changed_from_origin = true;
+                                }
                                 progress.confirmed_utf16_units += run.source_units;
                                 current = next;
                                 needs_focus_recheck = true;
@@ -140,9 +149,12 @@
                             (Some(origin), Some(now)) => (unsafe {
                                 CFEqual(origin.as_CFTypeRef(), now.as_CFTypeRef())
                             }) != 0,
-                            // An original bare AXCell can authorize its first Return. After
-                            // any focus move, two missing table IDs cannot prove shared grid.
-                            (None, None) => progress.focus_transitions == 0,
+                            // Bare AXCell provenance authorizes Return only while the exact
+                            // original cell still has focus; a run can move focus before Tab.
+                            (None, None) => origin_is_ax_cell && !focus_changed_from_origin
+                                && (unsafe {
+                                    CFEqual(current.element.as_CFTypeRef(), origin_element.as_CFTypeRef())
+                                }) != 0,
                             _ => false,
                         };
                         if !current.grid_cell || !same_grid {
@@ -173,6 +185,7 @@
                                 focus_policy, Duration::from_secs(1), &mut checkpoint)? {
                                 TypeFocusRead::Settled(next) => {
                                     progress.focus_transitions += 1;
+                                    focus_changed_from_origin = true;
                                     if current.value.is_some() && current.range.is_some()
                                         && next.value.is_some() && next.range.is_some() {
                                         progress.confirmed_utf16_units += source_units;
