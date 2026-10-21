@@ -1,5 +1,8 @@
 // Imported by the VM-only lifecycle suite; importing starts no apps or fixtures.
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
 import { frontmostApp } from "./focus-guard.js";
 import {
   data,
@@ -8,6 +11,62 @@ import {
   type Snapshot,
   type setup,
 } from "./rust-system-lifecycle-helpers.js";
+
+// Hold the production per-UID lock from another process, so both domains must refuse before
+// touching their native fixture or consuming lifecycle authority. This helper runs only after
+// the lifecycle harness has verified that it is inside the VM.
+async function withMutationLock<T>(check: () => Promise<T>): Promise<T> {
+  const holder = spawn(
+    "/usr/bin/python3",
+    [
+      "-u",
+      "-c",
+      [
+        "import fcntl, os, sys",
+        "p=f'/private/tmp/macos-computer-use-rust-action-{os.getuid()}.lock'",
+        "fd=os.open(p,os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600)",
+        "fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)",
+        "print('locked',flush=True)",
+        "sys.stdin.read()",
+      ].join("\n"),
+    ],
+    { stdio: ["pipe", "pipe", "pipe"], timeout: 15_000 },
+  );
+  let output = "";
+  let errors = "";
+  let failure: Error | undefined;
+  holder.stdout.on("data", (chunk) => {
+    output += String(chunk);
+  });
+  holder.stderr.on("data", (chunk) => {
+    errors += String(chunk);
+  });
+  holder.on("error", (error) => {
+    failure = error;
+  });
+  const exited = new Promise<number | null>((done) =>
+    holder.once("close", done),
+  );
+  try {
+    await eventually(
+      async () => {
+        assert(!failure, String(failure));
+        assert.equal(holder.exitCode, null, errors);
+        assert.equal(holder.signalCode, null, errors);
+        return output.trim() === "locked";
+      },
+      Boolean,
+      "external process holds the production mutation lock",
+    );
+    const evidence = await check();
+    holder.stdin.end();
+    assert.equal(await exited, 0, errors);
+    return evidence;
+  } finally {
+    if (holder.exitCode === null && holder.signalCode === null) holder.kill();
+    await exited;
+  }
+}
 
 export async function verifySystemMenuIntegration(
   lab: Awaited<ReturnType<typeof setup>>,
@@ -60,6 +119,44 @@ export async function verifySystemMenuIntegration(
       (row) => row.enabled && JSON.stringify(row.path) === JSON.stringify(path),
     ),
     "real fixture menu command is listed",
+  );
+  const lockEvidence = await withMutationLock(async () => {
+    const before = await lab.readFixture();
+    const lockedListing = data<{ items: { path: string[] }[] }>(
+      await lab.call({
+        method: "menu_list",
+        target,
+        menu: "Lifecycle",
+        depth: 2,
+        limit: 10,
+      }),
+    );
+    assert(
+      lockedListing.items.some(
+        (row) => JSON.stringify(row.path) === JSON.stringify(path),
+      ),
+    );
+    refused(
+      await lab.call({ method: "menu_invoke", target, path }),
+      "action_busy",
+    );
+    refused(
+      await raise(beforeList.snapshot, beforeList.window.id),
+      "action_busy",
+    );
+    const after = await lab.readFixture();
+    assert.equal(after.menuInvocations, before.menuInvocations);
+    assert.deepEqual(
+      after.windows,
+      before.windows,
+      "lock refusals dispatch no native mutation",
+    );
+    return { before, after, refused: ["menu_invoke", "system_action"] };
+  });
+  await writeFile(
+    resolve(lab.privateDirectory, "lock-contention.json"),
+    JSON.stringify(lockEvidence, null, 2),
+    { mode: 0o600 },
   );
   assert(
     data<{ requiresObservation: boolean }>(

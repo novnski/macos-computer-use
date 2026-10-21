@@ -2,14 +2,17 @@
 
 Status: integration candidate only. RM-044 remains open; no build or VM verdict is claimed here.
 
-The prep branch starts at main `e3de385` and merges the complete reviewed chains:
+The current prep branch starts at pushed main `232a91e` and replays the earlier preparation,
+which combined these reviewed chains on `e3de385`:
 
 - App menus: `0273665` → `a362064` → `4fe870e` from `codex/rm044-ax-system`.
 - Lifecycle/windows: `1a6512f` → `bb8f3a5e` from
   `codex/rm044b-system-lifecycle-reviewfix-61`.
 
-The menu merge is `469ac23`; the lifecycle merge is `96e38a5`. Both source heads remain ancestors,
-so their reviews and follow-up fixes stay auditable.
+The earlier menu merge `469ac23` maps to `72769a4`; lifecycle merge `96e38a5` maps to `fe65ad1`;
+the combined authority E2E commit `7d9a5d5` maps to `f4137f4`. Merge deltas were replayed against
+their first parents, so the original source heads are references rather than ancestors of this
+candidate. Their reviews and follow-up fixes remain auditable through those mappings.
 
 ## Ownership and conflict resolution
 
@@ -26,6 +29,14 @@ menu/lifecycle cases to the current locations, and omits the lifecycle branch's 
 the shared error implementation. The menu action-telemetry helper preserves the existing typing
 verification/successor telemetry semantics.
 
+The replay also preserves RM-043's extracted `service_protocol.inc.rs`, `service_public.inc.rs`,
+workflow routes, absolute-deadline transport and native mutation lock. Menu and lifecycle variants
+are added to the current protocol fragment; no old inline protocol replaces the workflow variants.
+Menu invocation and system actions participate in the same per-UID mutation lock, while menu and
+system reads stay available. The lock must refuse before a callback or lifecycle-authority
+consumption. The combined native-fixture E2E holds that lock from an external process, checks both
+refusals and unchanged fixture state, then uses the same lifecycle authority after release.
+
 Adding menu variants crossed the authored-file size limit in `lib.rs`. `RequestControl` moved
 unchanged to `request_control.inc.rs`; it is still included in the same crate scope. No capture or
 D3 implementation files changed.
@@ -34,6 +45,8 @@ The integration adds one native-fixture scenario to the lifecycle suite. A real 
 existing lifecycle authority; one menu invocation changes the window title; old window authority
 then refuses, a fresh read authorizes raise, and the original foreground app is retained. The native
 menu counter and production-socket receipts are saved in the existing private evidence artifact.
+RM-025A capture implementation and RM-043 workflow/transport implementation files remain unchanged
+from the new base. Static integration checks do not establish their runtime regression verdict.
 
 ## Central VM gate
 
@@ -48,13 +61,21 @@ Run the domain suites first:
 
 Then cover the changed shared boundaries with `rust-foundation`, `rust-key-routing`,
 `rust-focus-guard`, `rust-foreground-policy`, `rust-foreground-lease`, `rust-action-settle`,
-`rust-engine-ipc`, `rust-engine-deadline` and `rust-engine-read-cancel`. Retain `rust-capture`,
+`rust-engine-ipc`, `rust-engine-deadline` and `rust-engine-read-cancel`. Run `rust-workflows` and its
+transport cancellation evidence against the retained RM-043 action-lock boundary. Retain `rust-capture`,
 `rust-type-text-d3`, `rust-blocklist`, `rust-protected-target` and `rust-intervention` as main-contract
 regressions, then run the remaining applicable central gate and performance matrix.
 
 Required artifacts are the VM exchange `summary.json` and suite logs, menu `result.json`, and a
 lifecycle `summary.json` with `expected:22`, `count:22`, `ok:true`. Neither source branch supplied a
 VM verdict for these slices. A static pass is not a native runtime result.
+The lock-contention check additionally saves the before/after native fixture state under the
+lifecycle artifact's `private/lock-contention.json`; both `action_busy` replies are preserved in
+`private/receipts.json`.
+
+The replay session passed workspace rustfmt, TypeScript `tsc --noEmit`, Biome for the seven
+relevant TypeScript files, static fixture-safety checks, and `swiftc -typecheck` on the lifecycle
+fixture. Full Rust compilation and all native behavior still require the central gate above.
 
 ## Prerequisites and remaining limitations
 
