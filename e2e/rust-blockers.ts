@@ -381,7 +381,8 @@ try {
   assert.ok(
     !JSON.stringify(blockerObservation).includes("settings-file-secret-6327"),
   );
-  assert.equal(blockerObservation.blockerScan?.settingsProcesses, 1);
+  // The real Settings app may also be running.
+  assert.ok((blockerObservation.blockerScan?.settingsProcesses ?? 0) >= 1);
   assert.equal(blockerObservation.blockerScan?.settingsSheets, 1);
   assert.equal(blockerObservation.blockerScan?.settingsFilePanelsSkipped, 1);
 
