@@ -111,11 +111,15 @@ function hostShares(): string[] {
   ];
 }
 
-export function tart(args: string[], options: { allowFailure?: boolean } = {}) {
+export function tart(
+  args: string[],
+  options: { allowFailure?: boolean; timeoutMs?: number } = {},
+) {
   try {
     return execFileSync("tart", args, {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
+      timeout: options.timeoutMs,
     });
   } catch (error) {
     if (options.allowFailure) return "";
@@ -136,7 +140,7 @@ function running() {
 /** Runs a login shell command in the guest's user session through the Tart Guest Agent. */
 export function guest(
   script: string,
-  options: { allowFailure?: boolean } = {},
+  options: { allowFailure?: boolean; timeoutMs?: number } = {},
 ) {
   return tart(["exec", vm, "/bin/zsh", "-lc", script], options);
 }
@@ -154,10 +158,17 @@ export async function start(graphics: boolean) {
     if (guestReady()) return;
     await Bun.sleep(2000);
   }
+  tart(["stop", vm, "--timeout", "30"], {
+    allowFailure: true,
+    timeoutMs: 60_000,
+  });
   throw new Error(`${vm} did not answer through the Tart Guest Agent`);
 }
 function guestReady() {
-  return guest("echo ready", { allowFailure: true }).trim() === "ready";
+  return (
+    guest("echo ready", { allowFailure: true, timeoutMs: 5000 }).trim() ===
+    "ready"
+  );
 }
 export const tools = `export PATH="$HOME/vm-tools/bun:$HOME/vm-tools/node/bin:$PATH"`;
 
