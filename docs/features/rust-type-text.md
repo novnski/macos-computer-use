@@ -41,7 +41,11 @@ AppKit key delivery and foreground-lease key delivery keep their existing contra
 
 Chromium classification checks the live PID through AppKit, then the PID-matched Workspace list
 when that direct lookup transiently misses. If neither lookup is available, background key text
-refuses with `text_route_unavailable` instead of assuming an AppKit route.
+refuses with `text_route_unavailable` instead of assuming an AppKit route. A negative framework
+scan must finish within its entry caps (512 Frameworks, 64 Versions, 512 Helpers); unreadable
+entries, non-NotFound read errors or truncated scans are unknown and refuse the same way. A
+missing Frameworks directory, or absent Versions/Helpers under an otherwise readable bundle,
+still proves no renderer marker at that location.
 
 ## One-use and failure contract
 

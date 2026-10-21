@@ -47,6 +47,39 @@
         pointer_app_kind_checked(app).unwrap_or(PointerAppKind::Appkit)
     }
 
+    fn chromium_helper_marker(path: &Path) -> Option<bool> {
+        let entries = match std::fs::read_dir(path) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(false),
+            Err(_) => return None,
+        };
+        for (index, entry) in entries.enumerate() {
+            if index >= 512 { return None; }
+            let name = entry.ok()?.file_name();
+            let name = name.to_str()?;
+            if name.ends_with(".app") && name.contains("Helper (Renderer)") {
+                return Some(true);
+            }
+        }
+        Some(false)
+    }
+
+    fn chromium_versions_marker(path: &Path) -> Option<bool> {
+        let entries = match std::fs::read_dir(path) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(false),
+            Err(_) => return None,
+        };
+        for (index, entry) in entries.enumerate() {
+            if index >= 64 { return None; }
+            let version = entry.ok()?;
+            if chromium_helper_marker(&version.path().join("Helpers"))? {
+                return Some(true);
+            }
+        }
+        Some(false)
+    }
+
     fn pointer_app_kind_checked(app: &RunningApplication) -> Option<PointerAppKind> {
         let native = NSRunningApplication::runningApplicationWithProcessIdentifier(app.pid)
             .filter(|candidate| candidate.processIdentifier() == app.pid && !candidate.isTerminated())
@@ -67,10 +100,16 @@
             }
             Err(_) => return None,
         };
-        for entry in entries.flatten().take(512) {
-            let name = entry.file_name().to_string_lossy().to_string();
+        // A negative classification is trustworthy only after exhausting every bounded read.
+        // Positive renderer evidence can return immediately; unreadable/truncated scans are
+        // unknown, which keeps typed background keys fail-closed.
+        for (index, entry) in entries.enumerate() {
+            if index >= 512 { return None; }
+            let entry = entry.ok()?;
+            let name = entry.file_name();
+            let name = name.to_str()?;
             if matches!(
-                name.as_str(),
+                name,
                 "Electron Framework.framework" | "Chromium Embedded Framework.framework"
             ) || (name.ends_with(".app") && name.contains("Helper (Renderer)"))
             {
@@ -79,27 +118,8 @@
             if !name.ends_with(".framework") {
                 continue;
             }
-            let versions = entry.path().join("Versions");
-            for version in std::fs::read_dir(versions)
-                .into_iter()
-                .flatten()
-                .flatten()
-                .take(64)
-            {
-                let helpers = version.path().join("Helpers");
-                if std::fs::read_dir(helpers)
-                    .into_iter()
-                    .flatten()
-                    .flatten()
-                    .take(512)
-                    .any(|helper| {
-                        let helper = helper.file_name();
-                        let helper = helper.to_string_lossy();
-                        helper.ends_with(".app") && helper.contains("Helper (Renderer)")
-                    })
-                {
-                    return Some(PointerAppKind::Chromium);
-                }
+            if chromium_versions_marker(&entry.path().join("Versions"))? {
+                return Some(PointerAppKind::Chromium);
             }
         }
         Some(PointerAppKind::Appkit)
