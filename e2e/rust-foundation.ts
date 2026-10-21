@@ -80,6 +80,7 @@ try {
   ]);
   assert.deepEqual(Object.keys(typedTextSchema.properties ?? {}).sort(), [
     "expected_element_id",
+    "foreground",
     "mode",
     "observation_id",
     "overwrite",
@@ -89,6 +90,27 @@ try {
   assert.match(typedText.description ?? "", /Secure fields refuse/);
   assert.match(typedText.description ?? "", /verified=true/);
   assert.match(typedText.description ?? "", /never replay/);
+  assert.match(typedText.description ?? "", /text_route=auto.*keys/);
+  assert.match(typedText.description ?? "", /foreground=lease/);
+  const schemaText = JSON.stringify(typedTextSchema);
+  assert.match(schemaText, /"keys"/);
+  assert.match(schemaText, /"lease"/);
+  const unsupported = await client.callTool({
+    name: "mcu_rust_type_text",
+    arguments: {
+      observation_id: "00000000-0000-4000-8000-000000000000",
+      text: "x",
+      disable_substitutions: true,
+    },
+  });
+  assert.equal(unsupported.isError, true, "D3 option is not accepted by D2");
+  const unsupportedText =
+    unsupported.content.find((item) => item.type === "text")?.text ?? "";
+  assert.ok(
+    !unsupportedText.includes("stale_observation"),
+    "D3 option reached the engine",
+  );
+  assert.match(unsupportedText, /unknown field|invalid.*param|invalid.*input/i);
   result = await client.callTool({
     name: "mcu_migration_status",
     arguments: {},
