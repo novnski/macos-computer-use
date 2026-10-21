@@ -123,6 +123,10 @@ and invocation state, a cancellation terminal trace, host exit, socket cleanup a
 foreground app. VM exchange `summary.json` and the
 suite log remain the run verdict. This branch has not run that VM gate; no host UI or E2E runs
 are part of the static verification.
+Cancellation timing is established by the real per-UID action lock becoming free before the native
+callback completes, with seven admission slots still occupied. The buffered trace is verified only
+after graceful host shutdown, including the exact request's cancelled terminal span and privacy
+checks. Failed cleanup can leave trace evidence unverified; it does not establish a missing cancel.
 
 Compilation and setup live inside the suite's error boundary. Catchable failures, including cleanup
 failures, publish `result.json` by temporary-file rename with `failurePhase`, all cleanup errors and

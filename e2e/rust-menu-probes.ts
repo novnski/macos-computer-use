@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { Client } from "@modelcontextprotocol/client";
+import { actionLockAvailable } from "./action-lock.js";
 import { verifyEmbeddedCancellation } from "./rust-rm044-embedded-cancel.js";
 import { saturateEngineConnections } from "./rust-workflows-wire.js";
 
@@ -68,7 +69,6 @@ export async function runMenuProbes(context: ProbeContext) {
   const {
     client,
     bundleId,
-    tracePath,
     readState,
     call,
     resultText,
@@ -207,6 +207,7 @@ export async function runMenuProbes(context: ProbeContext) {
 
   await probe("stall-second");
   const beforeCancel = (await readState()).invocations.length;
+  const requestStartedAt = Date.now();
   const cancelled = new AbortController();
   const pending = client
     .callTool(
@@ -234,36 +235,46 @@ export async function runMenuProbes(context: ProbeContext) {
   const releaseConnections = await saturateEngineConnections(
     context.engineSocket,
   );
-  const { cancelledReply, terminal, cancelMs } = await (async () => {
+  const evidence: Record<string, unknown> = {
+    scenario: "saturated menu cancellation through the active socket",
+    requestStartedAt,
+    tracePath: context.tracePath,
+    traceEvidence: {
+      status: "unverified: requires clean shutdown and complete trace",
+    },
+  };
+  records.push(evidence);
+  const { cancelledReply, cancelMs } = await (async () => {
     try {
+      const lockHeldBeforeAbort = !(await actionLockAvailable());
+      evidence.lockHeldBeforeAbort = lockHeldBeforeAbort;
+      assert(
+        lockHeldBeforeAbort,
+        "native stalled invoke still owns the action lock",
+      );
+      evidence.nativeAtAbort = await readState();
+      evidence.cancelledAt = Date.now();
       const cancelStarted = performance.now();
       cancelled.abort();
       const cancelledReply = await pending;
-      const terminal = await eventually(
-        async () =>
-          (await readFile(tracePath, "utf8"))
-            .trim()
-            .split("\n")
-            .filter(Boolean)
-            .map(
-              (line) =>
-                JSON.parse(line) as {
-                  event: string;
-                  fields?: { operation?: string; outcome?: string };
-                },
-            ),
-        (events) =>
-          events.some(
-            (event) =>
-              event.event === "span_end" &&
-              event.fields?.operation === "engine.menu_invoke" &&
-              event.fields?.outcome === "cancelled",
-          ),
-        "saturated engine confirmed menu cancellation",
+      evidence.cancellation = cancelledReply;
+      await eventually(
+        actionLockAvailable,
+        Boolean,
+        "saturated cancelled invoke releases the native action lock",
       );
       const cancelMs = performance.now() - cancelStarted;
+      evidence.cancelMs = cancelMs;
+      evidence.lockReleasedAt = Date.now();
+      const nativeAtRelease = await readState();
+      evidence.nativeAtRelease = nativeAtRelease;
+      assert.equal(
+        nativeAtRelease.menuProbeCompleted,
+        false,
+        "native engine released mutation authority before the stalled callback returned",
+      );
       assert.ok(cancelMs < 1_000, `engine cancelled promptly: ${cancelMs}ms`);
-      return { cancelledReply, terminal, cancelMs };
+      return { cancelledReply, cancelMs };
     } finally {
       releaseConnections();
     }
@@ -279,11 +290,9 @@ export async function runMenuProbes(context: ProbeContext) {
     beforeCancel,
     "cancelled late reply cannot dispatch",
   );
-  records.push({
-    scenario: "saturated menu cancellation through the active socket",
+  Object.assign(evidence, {
     cancellation: cancelledReply,
     cancelMs,
-    terminal,
     afterCancel,
   });
   await probe("normal");
@@ -309,4 +318,67 @@ export async function runMenuProbes(context: ProbeContext) {
     probe,
     records,
   });
+}
+
+// Call only after a clean host exit has flushed telemetry. A naturally timed-out menu read can
+// release the same lock; the exact span's final classification prevents that false positive.
+export function verifyMenuCancellationTrace(
+  trace: string,
+  records: Record<string, unknown>[],
+) {
+  const evidence = records.filter(
+    (record) =>
+      record.scenario ===
+      "saturated menu cancellation through the active socket",
+  );
+  assert.equal(evidence.length, 1);
+  const record = evidence[0];
+  assert(record);
+  assert.equal(typeof record.requestStartedAt, "number");
+  assert.equal(typeof record.cancelledAt, "number");
+  type Event = {
+    event: string;
+    traceId?: string;
+    spanId?: string;
+    unixMicros: number;
+    fields?: { operation?: string; outcome?: string };
+  };
+  const events = trace
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as Event);
+  const starts = events.filter(
+    (event) =>
+      event.event === "span_start" &&
+      event.fields?.operation === "engine.menu_invoke" &&
+      event.unixMicros >= Number(record.requestStartedAt) * 1000 &&
+      event.unixMicros <= (Number(record.cancelledAt) + 1) * 1000,
+  );
+  record.traceEvidence = { status: "read_after_graceful_shutdown", starts };
+  assert.equal(
+    starts.length,
+    1,
+    "exact native cancellation phase has one request span",
+  );
+  const start = starts[0];
+  assert(start?.traceId && start.spanId);
+  const terminal = events.find(
+    (event) =>
+      event.event === "span_end" &&
+      event.traceId === start.traceId &&
+      event.spanId === start.spanId,
+  );
+  const traceEvidence = {
+    status: "observed_after_graceful_shutdown",
+    start,
+    terminal,
+  };
+  record.traceEvidence = traceEvidence;
+  assert.equal(
+    terminal?.fields?.outcome,
+    "cancelled",
+    "lock release belongs to cancellation, not a natural AX timeout",
+  );
+  traceEvidence.status = "verified";
 }

@@ -119,19 +119,17 @@ export async function verifyEmbeddedCancellation(h: {
     void reply.catch(() => {});
     return reply;
   }
-  let evidence: Record<string, unknown> = {};
+  const evidence: Record<string, unknown> = {
+    tracePath,
+    traceEvidence: { status: "unverified until clean owned-server shutdown" },
+  };
+  let failure: unknown;
   type Event = {
     event: string;
     traceId?: string;
+    spanId?: string;
+    unixMicros: number;
     fields?: { operation?: string; outcome?: string; errorCode?: string };
-  };
-  const events = async (): Promise<Event[]> => {
-    const text = await readFile(tracePath, "utf8").catch(() => "");
-    return text
-      .slice(0, text.lastIndexOf("\n"))
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line));
   };
   try {
     assert.equal(
@@ -145,6 +143,8 @@ export async function verifyEmbeddedCancellation(h: {
       undefined,
     );
     send({ jsonrpc: "2.0", method: "notifications/initialized" });
+    const requestStartedAt = Date.now();
+    evidence.requestStartedAt = requestStartedAt;
     const call = request(2, "tools/call", {
       name: "mcu_rust_menu",
       arguments: {
@@ -166,24 +166,9 @@ export async function verifyEmbeddedCancellation(h: {
       "real menu command entered the delayed native callback",
     );
     assert.equal(entered.invocations.length, before.invocations.length + 1);
-    const starts = await eventually(
-      events,
-      (values) =>
-        values.some(
-          (event) =>
-            event.event === "span_start" &&
-            event.fields?.operation === "mcp.rust_menu",
-        ),
-      "embedded menu span started",
-    );
-    const traceId = starts.find(
-      (event) =>
-        event.event === "span_start" &&
-        event.fields?.operation === "mcp.rust_menu",
-    )?.traceId;
-    assert(traceId);
     const cancellationSent = !arrived;
-    const cancelledAt = performance.now();
+    const cancelledAt = Date.now();
+    Object.assign(evidence, { entered, cancellationSent, cancelledAt });
     if (cancellationSent)
       send({
         jsonrpc: "2.0",
@@ -196,64 +181,21 @@ export async function verifyEmbeddedCancellation(h: {
         ?.fail(
           new Error("rmcp intentionally suppresses cancelled request replies"),
         );
-    const terminalEvents = await eventually(
-      events,
-      (values) =>
-        values.some(
-          (event) =>
-            event.event === "span_end" &&
-            event.traceId === traceId &&
-            event.fields?.operation === "mcp.rust_menu",
-        ),
-      "correlated embedded terminal diagnostic",
-    );
-    const terminal = terminalEvents.find(
-      (event) =>
-        event.event === "span_end" &&
-        event.traceId === traceId &&
-        event.fields?.operation === "mcp.rust_menu",
-    );
-    const cancellationMs = performance.now() - cancelledAt;
-    assert.equal(terminal?.fields?.outcome, "unknown");
-    const timeoutEvent = terminalEvents.find(
-      (event) =>
-        event.event === "engine_cancellation_wait_expired" &&
-        event.traceId === traceId,
-    );
-    const fiveSecondTimeoutObserved = timeoutEvent !== undefined;
-    const atReply = await h.readState();
-    if (fiveSecondTimeoutObserved) {
-      assert(cancellationSent);
-      assert(cancellationMs >= 4500);
-      assert.equal(
-        timeoutEvent?.fields?.errorCode,
-        "engine_cancellation_outcome_unknown",
-      );
-      assert.equal(timeoutEvent?.fields?.outcome, "unknown");
-      assert.equal(atReply.menuDispatchCompleted, false);
-    }
     const settled = await eventually(
       h.readState,
       (state) => state.menuDispatchCompleted,
       "native delayed callback settled without another dispatch",
     );
     assert.equal(settled.invocations.length, before.invocations.length + 1);
-    evidence = {
-      entered,
-      cancellationSent,
-      cancellationMs,
-      terminal,
-      timeoutEvent,
-      atReply,
+    Object.assign(evidence, {
       settled,
-      fiveSecondTimeoutObserved,
-      tracePath,
+      callbackCompletedObservedAt: Date.now(),
       publicEnvelopeEvidence:
         "source/static only: rmcp suppresses accepted cancellation replies",
-      exactTimeoutEvidence: fiveSecondTimeoutObserved
-        ? "observed"
-        : "unproven: native AX returned its earlier terminal error",
-    };
+    });
+  } catch (error) {
+    failure = error;
+    throw error;
   } finally {
     child.stdin.end();
     await eventually(
@@ -264,13 +206,81 @@ export async function verifyEmbeddedCancellation(h: {
       child.kill("SIGTERM");
     });
     const exitCode = await exited;
-    h.records.push({
+    const record: Record<string, unknown> = {
       scenario: "embedded post-dispatch cancellation",
       ...evidence,
       messages,
       stderr,
       exitCode,
-    });
-    await h.probe("normal");
+    };
+    h.records.push(record);
+    try {
+      if (!failure) {
+        assert.equal(
+          exitCode,
+          0,
+          "owned embedded server exited gracefully and flushed telemetry",
+        );
+        const text = await readFile(tracePath, "utf8");
+        const events = text
+          .trim()
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => JSON.parse(line) as Event);
+        const starts = events.filter(
+          (event) =>
+            event.event === "span_start" &&
+            event.fields?.operation === "mcp.rust_menu" &&
+            event.unixMicros >= Number(record.requestStartedAt) * 1000 &&
+            event.unixMicros <= (Number(record.cancelledAt) + 1) * 1000,
+        );
+        record.traceEvidence = {
+          status: "read after graceful shutdown",
+          starts,
+        };
+        assert.equal(starts.length, 1);
+        const start = starts[0];
+        assert(start?.traceId && start.spanId);
+        const terminal = events.find(
+          (event) =>
+            event.event === "span_end" &&
+            event.traceId === start.traceId &&
+            event.spanId === start.spanId,
+        );
+        assert.equal(terminal?.fields?.outcome, "unknown");
+        const timeoutEvent = events.find(
+          (event) =>
+            event.event === "engine_cancellation_wait_expired" &&
+            event.traceId === start.traceId,
+        );
+        const fiveSecondTimeoutObserved = timeoutEvent !== undefined;
+        if (timeoutEvent) {
+          assert(record.cancellationSent);
+          assert(
+            timeoutEvent.unixMicros - Number(record.cancelledAt) * 1000 >=
+              4_500_000,
+          );
+          assert.equal(
+            timeoutEvent.fields?.errorCode,
+            "engine_cancellation_outcome_unknown",
+          );
+          assert.equal(timeoutEvent.fields?.outcome, "unknown");
+        }
+        Object.assign(record, {
+          fiveSecondTimeoutObserved,
+          exactTimeoutEvidence: fiveSecondTimeoutObserved
+            ? "observed in flushed diagnostic"
+            : "unproven: native AX returned its earlier terminal error",
+          traceEvidence: {
+            status: "verified after graceful shutdown",
+            start,
+            terminal,
+            timeoutEvent,
+          },
+        });
+      }
+    } finally {
+      await h.probe("normal");
+    }
   }
 }

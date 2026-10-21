@@ -49,8 +49,18 @@ their existing text-only shape. Lifecycle remains an engine-wire API, not a new 
 ## Native fixture evidence and staging
 
 The `rust-menus` suite now saturates the engine while the real fixture holds an AX revalidation
-read. It requires a prompt **engine** cancellation trace before that callback returns, then verifies
-no late native invocation. The previous implementation instead loses its separate cancel frame.
+read. It first proves that the native mutation lock is held, then aborts and requires that lock
+to become available within one second while all seven inert peers remain connected and the native
+callback is still incomplete. It then waits for callback completion and checks no late invocation.
+The lock is the prompt engine-side oracle; an SDK abort alone is not one.
+
+Telemetry uses `BufWriter` and does not promise live file visibility. The trace is read only after
+normal host exit flushes it. The suite then pairs the exact phase's start and terminal span by
+trace/span IDs and requires `cancelled`, so natural AX timeout cannot count as cancellation merely
+because it released the lock. It preserves request/abort/lock timestamps, native before/after state,
+the abort result and matched post-run span in `result.json`; privacy checks use that flushed trace.
+Failed/forced cleanup leaves an explicit unverified trace marker, never an inference that missing
+buffered events prove cancellation failed. The production cancellation and telemetry code are unchanged.
 
 `rust-system-lifecycle` adds a focused transport scenario with twelve subcases. Three real MCP calls
 check menu hints and text/structured unknown envelopes after a native menu callback, followed by
@@ -63,7 +73,8 @@ Missing-socket probes retain known error outcomes and do not consume lifecycle a
 
 The twelfth subcase issues a real deferred quit, observes the fixture's quit-request count, fills
 the other seven engine slots and cancels the public client's active request. It requires a prompt
-unknown reply, the host's post-dispatch unknown terminal trace and exactly one native quit request.
+direct unknown reply carrying its trace ID and exactly one native quit request. The buffered
+terminal trace is retained as explicitly unverified until post-shutdown inspection, not polled live.
 The existing fixture then declines its deferred quit. No synthetic product checkpoints or alternate
 product build are used; the Rust example is a test-side caller of the ordinary public client.
 
@@ -72,13 +83,18 @@ strictly after its real command and persisted dispatch receipt. A raw stdio call
 cancellation after observing that receipt. rmcp removes an accepted cancellation's pending request
 and suppresses its eventual response, so neither SDK abort nor raw stdio can certify that public
 terminal envelope. The artifact instead correlates `mcp.rust_menu`'s terminal diagnostic and any
-`engine_cancellation_wait_expired` event with the native receipt. If the event actually occurs,
-it must report the fixed unknown code/outcome before the delayed callback finishes. macOS may
+`engine_cancellation_wait_expired` event with request/cancel wall times and the native receipt,
+only after the callback settles and the owned server exits cleanly and flushes telemetry. If the
+event actually occurs, it must report the fixed unknown code/outcome. macOS may
 honor the earlier one-second AX timeout; in that case the suite requires the native unknown outcome
 and records `fiveSecondTimeoutObserved:false`, leaving that exact branch explicitly unproven.
 The public timeout envelope and atomic queued-task retirement remain source/static verified until
 their corresponding runtime boundary is observed. No test waits blindly for the callback delay,
 and no product synchronization or fault-injection hook is added.
+
+The embedded case retains its conditional timing limits and never waits for live span visibility.
+Failed shutdown leaves its diagnostic evidence unverified. Neither connected cancellation case
+uses live trace polling for a prompt-completion verdict.
 
 The central operator must build the example from the exact candidate sources and stage it beside
 the normal binaries before VM sync:

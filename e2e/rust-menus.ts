@@ -26,6 +26,7 @@ import {
   eventually,
   type MenuProbeState,
   runMenuProbes,
+  verifyMenuCancellationTrace,
 } from "./rust-menu-probes.js";
 import { rustObservation } from "./rust-observation-result.js";
 
@@ -520,6 +521,7 @@ async function exerciseMenus() {
   assert.equal(existsSync(socketPath), false);
   assert.equal(stderr, "");
   const trace = await readFile(tracePath, "utf8");
+  verifyMenuCancellationTrace(trace, records);
   for (const content of [
     "Stalled Command",
     "Enabled Child",
