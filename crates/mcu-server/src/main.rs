@@ -56,7 +56,28 @@ impl MigrationServer {
         trace: TraceContext,
         cancellation: CancellationToken,
     ) -> Result<EngineResponse, EngineError> {
-        let control = RequestControl::for_session(self.session_id.clone());
+        // Establish inline workflow budgets at admission, before Tokio can queue a blocking
+        // task. Engine-local bounds only begin after that queue has already been drained.
+        let timeout_ms = match &request {
+            EngineRequest::Wait(options) if (1..=30_000).contains(&options.timeout_ms) => {
+                Some(options.timeout_ms)
+            }
+            EngineRequest::Batch(options) | EngineRequest::Workflow(options)
+                if (1..=60_000).contains(&options.timeout_ms) =>
+            {
+                Some(options.timeout_ms)
+            }
+            _ => None,
+        };
+        let control = timeout_ms.map_or_else(
+            || RequestControl::for_session(self.session_id.clone()),
+            |timeout| {
+                RequestControl::with_timeout_for_session(
+                    Duration::from_millis(timeout),
+                    self.session_id.clone(),
+                )
+            },
+        );
         let lifetime = self.lifetime.clone();
         if let Some(remote) = self.remote_engine.clone() {
             let id = Uuid::new_v4();
@@ -74,6 +95,9 @@ impl MigrationServer {
             tokio::select! {
                 result = &mut task => join_engine(result),
                 _ = cancelled => {
+                    // A remote cancel can precede the queued local task's first connection.
+                    // Retire both controls so that task cannot dispatch after cancellation.
+                    control.cancel();
                     remote.cancel(id)?;
                     tokio::time::timeout(Duration::from_secs(5), &mut task)
                         .await

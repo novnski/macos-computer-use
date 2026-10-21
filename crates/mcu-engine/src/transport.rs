@@ -23,6 +23,25 @@ use crate::{
 pub const DEFAULT_ENGINE_FRAME_BYTES: usize = mcu_protocol::DEFAULT_MAX_FRAME_BYTES;
 const MAX_CLIENTS: usize = 8;
 
+// CLOCK_MONOTONIC has the same epoch in every local process. Carry the deadline across the
+// socket instead of restarting its remaining duration after a queued frame is accepted.
+fn monotonic_nanos() -> Option<u64> {
+    let mut value = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: value is a live, writable timespec and CLOCK_MONOTONIC takes no other pointers.
+    if unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &raw mut value) } != 0 {
+        return None;
+    }
+    Some(
+        u64::try_from(value.tv_sec)
+            .ok()?
+            .saturating_mul(1_000_000_000)
+            .saturating_add(u64::try_from(value.tv_nsec).ok()?),
+    )
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum EngineMessage {
@@ -30,6 +49,8 @@ enum EngineMessage {
         id: Uuid,
         trace: Box<TraceContext>,
         timeout_ms: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        deadline_monotonic_ns: Option<u64>,
         session_id: String,
         request: Box<EngineRequest>,
     },
@@ -92,7 +113,7 @@ impl EngineSocketClient {
     pub fn new(path: impl Into<PathBuf>) -> Self {
         Self {
             path: path.into(),
-            timeout: Duration::from_secs(35),
+            timeout: Duration::from_secs(65),
             max_frame_bytes: DEFAULT_ENGINE_FRAME_BYTES,
         }
     }
@@ -117,11 +138,16 @@ impl EngineSocketClient {
         control: RequestControl,
     ) -> Result<EngineResponse, EngineError> {
         control.check_before_dispatch()?;
+        let admitted = monotonic_nanos().ok_or_else(|| {
+            EngineError::Transport("monotonic engine deadline unavailable".to_string())
+        })?;
         let request_timeout = control
             .remaining()
             .unwrap_or(self.timeout)
-            .min(self.timeout)
-            .max(Duration::from_millis(1));
+            .min(self.timeout);
+        if request_timeout.is_zero() {
+            return Err(EngineError::TimeoutBeforeDispatch);
+        }
         let io_timeout = request_timeout.saturating_add(Duration::from_secs(2));
         let mut stream = UnixStream::connect(&self.path)
             .map_err(|error| EngineError::Transport(error.to_string()))?;
@@ -135,6 +161,12 @@ impl EngineSocketClient {
                 id,
                 trace: Box::new(trace),
                 timeout_ms: request_timeout.as_millis().min(u128::from(u64::MAX)) as u64,
+                deadline_monotonic_ns:
+                    Some(
+                        admitted.saturating_add(
+                            request_timeout.as_nanos().min(u128::from(u64::MAX)) as u64,
+                        ),
+                    ),
                 session_id: control.session_id().to_string(),
                 request: Box::new(request),
             },

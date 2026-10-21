@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { eventually, resultText } from "./rust-action-settle-helpers.js";
 import { harness, type Report } from "./rust-workflows-harness.js";
+import { remoteScenarios } from "./rust-workflows-remote.js";
+import { selectorScenarios } from "./rust-workflows-selectors.js";
 
 const h = await harness();
 const press = (identifier = "batch.increment") => ({
@@ -23,6 +25,8 @@ try {
       catalog.tools.some((tool) => tool.name === name),
       name,
     );
+
+  await selectorScenarios(h, a);
 
   await h.reset();
   const starting = await h.observe(a);
@@ -300,6 +304,7 @@ try {
     "completed",
     "unsupported schema rejected before consuming authority",
   );
+  await remoteScenarios(h);
 } catch (error) {
   failure = error;
 } finally {

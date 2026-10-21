@@ -83,7 +83,7 @@ export async function harness() {
   const tracePaths: string[] = [];
   const scenarios: Record<string, unknown>[] = [];
   let stderr = "";
-  async function connect(label: string) {
+  async function connect(label: string, extraEnv: Record<string, string> = {}) {
     const trace = resolve(privateDir, `${label}.jsonl`);
     tracePaths.push(trace);
     const tmp = resolve(privateDir, `${label}-tmp`);
@@ -103,6 +103,7 @@ export async function harness() {
         MACOS_COMPUTER_USE_LOG_STDERR: "0",
         MACOS_COMPUTER_USE_RUN_ID: "rust-workflows-e2e",
         MACOS_COMPUTER_USE_SUITE: "rust-workflows",
+        ...extraEnv,
       },
       stderr: "pipe",
     });
@@ -123,12 +124,13 @@ export async function harness() {
       { timeout: 70_000, signal },
     )) as ToolResponse & { structuredContent?: unknown };
   }
-  async function observe(client: Client): Promise<Observation> {
-    return rustObservation<Observation>(
+  async function observe(client: Client, options: { limit?: number } = {}) {
+    return rustObservation<Observation & { truncated: boolean }>(
       await call(client, "mcu_rust_observe", {
         app: String(fixture.pid),
         limit: 300,
         max_depth: 24,
+        ...options,
       }),
     );
   }
@@ -154,18 +156,21 @@ export async function harness() {
     scenarios.push({ scenario: name, ...result });
     return result;
   }
-  async function reset() {
+  let commandSequence = 0;
+  async function command(text: string, event: string) {
     const previous = (await readState()).events.length;
-    await writeFile(`${statePath}.cmd.${Date.now()}`, "reset\n");
+    await writeFile(`${statePath}.cmd.${++commandSequence}`, `${text}\n`);
     await eventually(
       readState,
-      (state) =>
-        state.events.length > previous && state.events.at(-1)?.name === "reset",
-      "fixture reset",
+      (state) => state.events.slice(previous).some((row) => row.name === event),
+      `fixture ${event}`,
     );
   }
-  async function traceEnds() {
-    const path = tracePaths[0];
+  async function reset() {
+    await command("workflow_reset", "reset");
+    assert.equal((await readState()).count, 0);
+  }
+  async function traceEnds(path = tracePaths[0]) {
     assert.ok(path);
     return (await readFile(path, "utf8").catch(() => ""))
       .split("\n")
@@ -200,6 +205,8 @@ export async function harness() {
   }
   return {
     artifact,
+    root,
+    privateDir,
     connect,
     call,
     observe,
@@ -207,6 +214,7 @@ export async function harness() {
     json,
     readState,
     reset,
+    command,
     traceEnds,
     scenarios,
     close,

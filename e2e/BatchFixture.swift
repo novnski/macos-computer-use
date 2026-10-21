@@ -102,6 +102,7 @@ final class BatchFixture: NSObject, NSApplicationDelegate {
     var dialog: NSWindow?
     var qtStandIn: UnsafeMutableRawPointer?
     var clicks = 0
+    var workflowDuplicate: NSButton?
     var events: [[String: Any]] = []
     var processed = Set<String>()
     /// Windows open on a display without the pointer, away from where the user is working.
@@ -290,7 +291,27 @@ final class BatchFixture: NSObject, NSApplicationDelegate {
     /// Resets between cases so each starts from the same layout.
     func perform(_ parts: [String]) {
         switch parts.first ?? "" {
+        case "workflow_duplicate":
+            if workflowDuplicate == nil {
+                let duplicate = button("Duplicate increment", "batch.increment", #selector(increment))
+                stack.addArrangedSubview(duplicate)
+                workflowDuplicate = duplicate
+                window.layoutIfNeeded()
+            }
+            record("workflow_duplicate")
+        case "workflow_timeline":
+            // A real native state transition beyond the former 35 s remote cap, with no input
+            // sent by the wait. Both waits stay within their individual 30 s bounds.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 18) { self.openNow() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 36) { self.closePanel() }
+            record("workflow_timeline")
+        case "workflow_reset":
+            // The original batch suite intentionally keeps cumulative counts across reset.
+            clicks = 0
+            count.stringValue = "Count: 0"
+            fallthrough
         case "reset":
+            workflowDuplicate?.removeFromSuperview(); workflowDuplicate = nil
             panel?.close(); panel = nil
             dialog?.close(); dialog = nil
             stepSlider.level = 0.75

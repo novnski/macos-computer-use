@@ -39,14 +39,14 @@ fn handle_connection(
             return;
         }
     };
-    let (id, trace, timeout_ms, session_id, request) = match message {
+    let (id, trace, timeout_ms, deadline_monotonic_ns, session_id, request) = match message {
         EngineMessage::Cancel { id } => {
-            if let Some(control) = controls
+            // Hold the registration guard until the pending cancel is recorded. Otherwise a
+            // call can register and check pending between these two operations, losing Stop.
+            let registered = controls
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .get(&id)
-                .cloned()
-            {
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(control) = registered.get(&id) {
                 control.cancel();
             } else {
                 let mut pending = pending_cancels
@@ -63,18 +63,27 @@ fn handle_connection(
             id,
             trace,
             timeout_ms,
+            deadline_monotonic_ns,
             session_id,
             request,
-        } => (id, *trace, timeout_ms, session_id, *request),
+        } => (id, *trace, timeout_ms, deadline_monotonic_ns, session_id, *request),
     };
+    let mut timeout = Duration::from_millis(timeout_ms.clamp(1, 120_000));
+    if let Some(deadline) = deadline_monotonic_ns {
+        // An unavailable clock fails closed. Old clients without the optional field retain
+        // their bounded relative timeout; new clients never gain budget while in transit.
+        timeout = timeout.min(Duration::from_nanos(
+            deadline.saturating_sub(monotonic_nanos().unwrap_or(u64::MAX)),
+        ));
+    }
     let control = RequestControl::with_timeout_for_session(
-        Duration::from_millis(timeout_ms.clamp(1, 120_000)),
+        timeout,
         session_id,
     );
-    controls
+    let mut registered = controls
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(id, control.clone());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    registered.insert(id, control.clone());
     if pending_cancels
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -82,6 +91,7 @@ fn handle_connection(
     {
         control.cancel();
     }
+    drop(registered);
     let monitor_done = Arc::new(AtomicBool::new(false));
     let monitor = stream.try_clone().ok().and_then(|monitor_stream| {
         let monitor_control = control.clone();

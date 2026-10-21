@@ -58,7 +58,7 @@ async fn main() -> ExitCode {
                 .ok()
                 .and_then(|value| value.parse::<u64>().ok())
                 .map(|value| Duration::from_millis(value.clamp(50, 120_000)))
-                .unwrap_or_else(|| Duration::from_secs(35));
+                .unwrap_or_else(|| Duration::from_secs(65));
             let remote = EngineSocketClient::with_limits(
                 PathBuf::from(path),
                 request_timeout,

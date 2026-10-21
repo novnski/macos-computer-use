@@ -36,6 +36,11 @@ fn validate_sequence(options: &SequenceOptions) -> Result<(), EngineError> {
 }
 
 fn sequence_element(stored: &StoredObservation, identifier: &str) -> Result<String, EngineError> {
+    if !stored.selector_tree_complete {
+        return Err(EngineError::InvalidStep(
+            "action identifier requires a complete observation".to_string(),
+        ));
+    }
     let mut rows = stored
         .elements
         .iter()
@@ -217,6 +222,17 @@ impl LocalEngine {
                     control,
                 )
                 .map_err(|error| control.check_before_dispatch().err().unwrap_or(error))
+                .and_then(|wait| {
+                    // A standalone wait reports an unmet deadline. In a sequence the enclosing
+                    // run budget instead stops the report as timed_out, before any later step.
+                    if let Err(error) = control.check_before_dispatch() {
+                        if let Some(id) = &wait.observation_id {
+                            self.observation_store().retire(id);
+                        }
+                        return Err(error);
+                    }
+                    Ok(wait)
+                })
                 .map(SequenceStepOutcome::Wait)
             }
         }

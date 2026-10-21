@@ -447,7 +447,7 @@
             blocker_scan,
             distractions: Vec::new(),
             elements,
-            truncated,
+            truncated: truncated || !structurally_complete,
             elapsed_ms: started.elapsed().as_secs_f64() * 1_000.0,
             content_policy: "scalar_values_secure_redacted".to_string(),
             app_unresponsive: (timed_out_reads > 0).then_some(AppUnresponsiveStatus {

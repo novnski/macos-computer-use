@@ -48,6 +48,7 @@ try {
     [
       "mcu_migration_status",
       "mcu_rust_ax_action",
+      "mcu_rust_batch",
       "mcu_rust_blockers",
       "mcu_rust_click",
       "mcu_rust_drag",
@@ -63,6 +64,8 @@ try {
       "mcu_rust_set_value",
       "mcu_rust_turn_ended",
       "mcu_rust_type_text",
+      "mcu_rust_wait",
+      "mcu_rust_workflow",
     ],
     "the migration probe publishes only its explicit migration tools",
   );

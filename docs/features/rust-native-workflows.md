@@ -26,8 +26,15 @@ The optional name is a report label (at most 80 UTF-8 bytes), not a path. There
 must be 1–32 steps; the whole run has a 1–60000 ms budget (default 30000),
 including native validation, paired observations, waits and cleanup. Each action
 uses an exact AX identifier (1–256 bytes) that must match one current element.
+An action refuses an incomplete initial tree, whose omitted rows could contain
+another match. A leading wait can replace it with a complete matching read.
 Deadlines are cooperative for synchronous native dispatch: if a call outlives
 its budget, delivery is uncertain and the run never retries that call.
+The MCP deadline starts before queueing the blocking engine task; the default
+remote transport cap is 65 seconds so it can carry the full run budget. An
+explicitly configured shorter transport cap still takes precedence.
+The local engine socket carries a same-boot monotonic deadline so frame queueing
+cannot restart that budget. An expired frame is refused without consuming authority.
 `ax_action` additionally accepts `action: "press" | "increment" | "decrement"`.
 `set_value` is limited to 16384 UTF-8 bytes and retains the single-action secure
 field, settable text and target-revalidation checks.
@@ -98,6 +105,20 @@ are unsupported. Unknown step kinds or fields are rejected before dispatch.
 
 ## Repeatable verification
 
+Review regression cases, recorded before the follow-up implementation:
+
+- An initial limit/depth/structural truncation can hide a second identifier match.
+  An action must refuse that incomplete selector tree before dispatch; a complete
+  tree containing duplicate identifiers must also refuse without choosing a row.
+- Request admission must start the sequence/wait deadline before blocking-pool
+  queueing. Cancelling a queued remote call must invalidate its local control too.
+  The default remote transport budget must accommodate the full 60000 ms sequence.
+- BatchFixture's ordinary reset preserves its cumulative input counter. Workflow
+  scenarios need a separate explicit counter reset so zero-delivery assertions
+  remain independent evidence, rather than passing a translated count.
+- The foundation catalog assertion must include the three newly published tools;
+  checking their presence only in the workflow suite cannot keep that gate green.
+
 Run only in the test VM through the shared lock:
 
 ```sh
@@ -111,5 +132,9 @@ panel workflow, consumed starting authority, first divergence, wait and run
 deadlines, process-shared exclusion, cancellation and delayed unknown delivery.
 It writes `artifacts/rust-workflows-<stamp>/report.json`, the fixture's independent
 delivery state, per-server traces and stderr. A pass line names that artifact.
+Selector regressions prove that a limit-hidden duplicate and two fully observed
+matches send no input. An app-owned-engine case waits for native panel transitions
+at 18 and 36 seconds, then presses once, exercising a run beyond the old remote cap.
+That lane also checks expired queued frames and cancellation before a later step.
 Static checks do not certify these runtime cases; the central VM lane supplies
 the runtime verdict.

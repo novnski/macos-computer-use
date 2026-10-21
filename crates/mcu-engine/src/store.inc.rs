@@ -5,6 +5,7 @@ struct StoredObservation {
     options: ObserveOptions,
     intervention: InterventionStatus,
     elements: Vec<ObservedElement>,
+    selector_tree_complete: bool,
 }
 struct ObservationStore {
     ttl: Duration,
@@ -51,6 +52,9 @@ impl ObservationStore {
                 options,
                 intervention: observation.intervention.clone(),
                 elements: observation.elements.clone(),
+                selector_tree_complete: !observation.truncated
+                    && !observation.truncated_by_time
+                    && observation.app_unresponsive.is_none(),
             },
         );
     }

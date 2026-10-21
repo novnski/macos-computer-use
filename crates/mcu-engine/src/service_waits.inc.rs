@@ -55,16 +55,33 @@ fn wait_matches(condition: &WaitCondition, elements: &[ObservedElement]) -> bool
 }
 
 impl LocalEngine {
+    fn wait_checkpoint(
+        &self,
+        control: &RequestControl,
+        app: &RunningApplication,
+        intervention: &InterventionStatus,
+    ) -> Result<(), EngineError> {
+        control.check_before_dispatch()?;
+        self.require_operator(control, app)?;
+        self.interventions.validate(intervention)
+    }
+
     fn wait_for_condition(
         &self,
         options: WaitOptions,
         control: &RequestControl,
     ) -> Result<WaitResult, EngineError> {
         validate_wait(&options.condition, options.timeout_ms)?;
-        control.check_before_dispatch()?;
-        self.operator.require_allowed(control.session_id(), None)?;
+        let started = Instant::now();
+        let mut bounded = control.clone();
+        let own_deadline = started + Duration::from_millis(options.timeout_ms);
+        bounded.deadline = Some(
+            control.deadline.map_or(own_deadline, |value| value.min(own_deadline)),
+        );
+        bounded.check_before_dispatch()?;
+        self.operator.require_allowed(bounded.session_id(), None)?;
         let app = native::resolve_target(&options.target)?;
-        self.require_operator(control, &app)?;
+        self.require_operator(&bounded, &app)?;
         let intervention = self
             .interventions
             .finish(self.interventions.begin(app.pid), true);
@@ -73,9 +90,13 @@ impl LocalEngine {
             options.timeout_ms,
             &app,
             &intervention,
-            control,
+            &bounded,
         )
-        .map_err(|error| control.check_before_dispatch().err().unwrap_or(error))
+        .map(|mut result| {
+            result.elapsed_ms = started.elapsed().as_millis() as u64;
+            result
+        })
+        .map_err(|error| bounded.check_before_dispatch().err().unwrap_or(error))
     }
 
     fn wait_with_app(
@@ -104,14 +125,25 @@ impl LocalEngine {
         let mut checks = 0;
         let mut reason = "timeout";
         loop {
-            self.successor_checkpoint(control, app, intervention, None)?;
+            match self.wait_checkpoint(control, app, intervention) {
+                Ok(()) => {}
+                Err(EngineError::TimeoutBeforeDispatch) => break,
+                Err(error) => return Err(error),
+            }
             if Instant::now() >= deadline {
                 break;
             }
             // Reuse the capped passive AX worker. A late reply cannot insert authority or input.
             let read_deadline = deadline.min(Instant::now() + Duration::from_millis(1_300));
-            match self.bounded_successor_read(&options, ttl, read_deadline, &prior, &wait)? {
-                PassiveSuccessorRead::Completed(result) => {
+            let read = self
+                .bounded_successor_read(&options, ttl, read_deadline, &prior, &wait)
+                .map_err(|error| {
+                    self.wait_checkpoint(control, app, intervention).err().unwrap_or(error)
+                });
+            match read {
+                Err(EngineError::TimeoutBeforeDispatch) => break,
+                Err(error) => return Err(error),
+                Ok(PassiveSuccessorRead::Completed(result)) => {
                     let (mut observation, complete) = (*result)?;
                     checks += 1;
                     if complete
@@ -120,7 +152,11 @@ impl LocalEngine {
                         && observation.app_unresponsive.is_none()
                         && wait_matches(condition, &observation.elements)
                     {
-                        self.successor_checkpoint(control, app, intervention, None)?;
+                        match self.wait_checkpoint(control, app, intervention) {
+                            Ok(()) => {}
+                            Err(EngineError::TimeoutBeforeDispatch) => break,
+                            Err(error) => return Err(error),
+                        }
                         observation.intervention = intervention.clone();
                         self.observation_store().insert(
                             observation.observation_id.clone(),
@@ -128,9 +164,12 @@ impl LocalEngine {
                             options,
                         );
                         if let Err(error) =
-                            self.successor_checkpoint(control, app, intervention, None)
+                            self.wait_checkpoint(control, app, intervention)
                         {
                             self.observation_store().retire(&observation.observation_id);
+                            if matches!(error, EngineError::TimeoutBeforeDispatch) {
+                                break;
+                            }
                             return Err(error);
                         }
                         return Ok(WaitResult {
@@ -143,16 +182,22 @@ impl LocalEngine {
                         });
                     }
                 }
-                PassiveSuccessorRead::Unavailable => {
+                Ok(PassiveSuccessorRead::Unavailable) => {
                     reason = "read_unavailable";
                     break;
                 }
-                PassiveSuccessorRead::Deadline => {}
+                Ok(PassiveSuccessorRead::Deadline) => {}
             }
             let quiet = deadline
                 .saturating_duration_since(Instant::now())
                 .min(Duration::from_millis(50));
-            self.successor_quiet_wait(quiet, control, app, intervention, None)?;
+            if let Err(error) = self.successor_quiet_wait(quiet, control, app, intervention, None) {
+                let error = self.wait_checkpoint(control, app, intervention).err().unwrap_or(error);
+                if matches!(error, EngineError::TimeoutBeforeDispatch) {
+                    break;
+                }
+                return Err(error);
+            }
         }
         Ok(WaitResult {
             met: false,
