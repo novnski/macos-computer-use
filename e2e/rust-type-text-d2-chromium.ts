@@ -1,4 +1,4 @@
-// Chromium D2 text E2E: only MCP writes; CDP reads trusted renderer events and exact values.
+// CDP sets up/reads the fixture; MCP performs the measured typing.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -19,6 +19,7 @@ import {
   launchInBackground,
 } from "./focus-guard.js";
 import { RustCdp } from "./rust-cdp.js";
+import { stopBackgroundApp } from "./rust-type-text-d2-cleanup.js";
 import {
   callText,
   type D2Context,
@@ -73,6 +74,7 @@ function assertTrustedInput(
   id: string,
   text: string,
   label: string,
+  requireKeys = true,
 ) {
   const before = state.events.filter(
     (event) => event.type === "beforeinput" && event.id === id,
@@ -87,11 +89,12 @@ function assertTrustedInput(
     before.length > 0 && input.length === before.length,
     `${label}: missing paired DOM input events`,
   );
-  requireTrue(
-    keys.some((event) => event.type === "keydown") &&
-      keys.some((event) => event.type === "keyup"),
-    `${label}: missing DOM key events`,
-  );
+  if (requireKeys)
+    requireTrue(
+      keys.some((event) => event.type === "keydown") &&
+        keys.some((event) => event.type === "keyup"),
+      `${label}: missing DOM key events`,
+    );
   requireTrue(
     before.concat(input, keys).every((event) => event.trusted),
     `${label}: untrusted renderer event`,
@@ -109,6 +112,7 @@ export async function runChromiumTypeTextD2(h: D2Context) {
   const pagePath = resolve(h.artifact, "rust-type-text-d2.html");
   const pageUrl = pathToFileURL(pagePath).href;
   const backgroundText = `D2-CHROME-${Date.now()}-Ω🙂`;
+  const autoText = `D2-AUTO-${Date.now()}-Ω🙂`;
   const leasedText = `D2-LEASE-${Date.now()}-e\u0301🙂`;
   let chrome: BackgroundApp | undefined;
   let browserCdp: RustCdp | undefined;
@@ -217,10 +221,16 @@ export async function runChromiumTypeTextD2(h: D2Context) {
     );
     const reset = async (id: "one" | "multi" | "edit") => {
       await evaluate(`window.__reset(${JSON.stringify(id)})`);
-      await eventually(
+      const state = await eventually(
         () => evaluate<PageState>("window.__state()"),
         (state) => state.active === id,
         `Chromium ${id} not focused`,
+      );
+      requireTrue(
+        !state.events.some((event) =>
+          ["beforeinput", "input", "keydown", "keyup"].includes(event.type),
+        ),
+        `Chromium ${id} setup generated typing events`,
       );
     };
     const observed = async (name: string): Promise<Observation> => {
@@ -268,6 +278,33 @@ export async function runChromiumTypeTextD2(h: D2Context) {
       );
       assertTrustedInput(state, "one", backgroundText, "Chrome background");
       assertUserFocusKept(h.userFront, "Chrome background keys");
+    });
+
+    await check("chromium_default_auto_background_trusted_value", async () => {
+      await reset("one");
+      const o = await observed("Chromium one-line input");
+      requireTrue(
+        o.app.active === false,
+        "Chrome auto target was not background",
+      );
+      const result = requireSuccess(
+        await callText(h.client, o.observationId, autoText),
+        "Chrome auto value route",
+      );
+      full(result, "value", autoText);
+      const state = await eventually(
+        () => evaluate<PageState>("window.__state()"),
+        (value) => value.one === autoText,
+        "Chrome auto value not read back",
+      );
+      requireTrue(
+        state.oneSelection.start === autoText.length &&
+          state.oneSelection.end === autoText.length,
+        "Chrome auto caret mismatch",
+      );
+      assertTrustedInput(state, "one", autoText, "Chrome auto", false);
+      requireTrue(!state.hasFocus, "Chrome auto value route took page focus");
+      assertUserFocusKept(h.userFront, "Chrome background auto value");
     });
 
     await check("chromium_foreground_auto_lease_trusted_input", async () => {
@@ -367,26 +404,25 @@ export async function runChromiumTypeTextD2(h: D2Context) {
       privateSha256: sha256(evidenceText),
       privateText: [
         backgroundText,
+        autoText,
         leasedText,
         "ChromeLine1",
         "EditableD2-Ω🙂",
       ],
       public: {
-        cases: 4,
+        cases: 5,
         evidenceRows: evidenceText.trim().split("\n").length,
-        chromePid,
       },
     };
   } finally {
     pageCdp?.close();
     browserCdp?.close();
-    chrome?.kill();
-    await Promise.race([
-      chrome?.exited ?? Promise.resolve(),
-      new Promise((resolveWait) => setTimeout(resolveWait, 5_000)),
-    ]);
-    await rm(profile, { recursive: true, force: true });
-    if (h.userFront.bundleId)
-      execFileSync("open", ["-b", h.userFront.bundleId]);
+    try {
+      await stopBackgroundApp(chrome, "Chromium D2 fixture");
+      await rm(profile, { recursive: true, force: true });
+    } finally {
+      if (h.userFront.bundleId)
+        execFileSync("open", ["-b", h.userFront.bundleId]);
+    }
   }
 }

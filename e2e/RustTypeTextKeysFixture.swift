@@ -16,7 +16,8 @@ final class RecordingWindow: NSWindow {
         if event.type == .keyDown || event.type == .keyUp {
             keyEvents.append(["kind": event.type == .keyDown ? "down" : "up",
                               "keyCode": Int(event.keyCode), "active": NSApp.isActive,
-                              "flags": event.modifierFlags.rawValue])
+                              "flags": event.modifierFlags.rawValue,
+                              "units": event.characters?.utf16.count ?? 0])
             keyEvents = Array(keyEvents.suffix(300))
             if event.type == .keyDown {
                 if exitNextKey {

@@ -9,10 +9,10 @@ import {
   type BackgroundApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { stopBackgroundApp } from "./rust-type-text-d2-cleanup.js";
 import {
   callText,
   type D2Context,
-  element,
   eventually,
   type Observation,
   observe,
@@ -23,6 +23,10 @@ import {
   type TypeResult,
 } from "./rust-type-text-d2-core.js";
 import { privateCheck } from "./rust-type-text-d2-evidence.js";
+import {
+  runNativeCancelledKeys,
+  runNativeUnicodeEvents,
+} from "./rust-type-text-d2-native-events.js";
 import { runNativeExtra } from "./rust-type-text-d2-native-extra.js";
 import { signForTests } from "./sign.js";
 
@@ -31,6 +35,7 @@ type KeyEvent = {
   keyCode: number;
   active: boolean;
   flags: number;
+  units: number;
 };
 type State = {
   pid: number;
@@ -143,47 +148,24 @@ export async function runNativeTypeTextD2(h: D2Context) {
     options: Record<string, unknown> = {},
     signal?: AbortSignal,
   ) => callText(h.client, o.observationId, text, options, signal);
+  const eventsContext = {
+    check,
+    reset,
+    command,
+    observed,
+    type,
+    readState,
+    statePath,
+    unicode,
+    userFront: h.userFront,
+  };
   try {
     fixture = await launchInBackground(appDir, [statePath], async () =>
       existsSync(statePath) ? (await readState()).pid : undefined,
     );
     assertUserFocusKept(h.userFront, "native D2 fixture launch");
 
-    await check("native_keys_unicode_chunks_background", async () => {
-      await reset("field");
-      const o = await observed("Primary one-line field");
-      const result = requireSuccess(
-        await type(o, unicode, {
-          text_route: "keys",
-          expected_element_id: element(o, "Primary one-line field").id,
-        }),
-        "Unicode key chunks",
-      );
-      full(result, "keys", unicode);
-      requireTrue(
-        result.keyRoute?.route === "background_event",
-        "Unicode did not use background keys",
-      );
-      requireTrue(
-        result.typing?.segmentsPosted === 1,
-        "Unicode run was unexpectedly split",
-      );
-      const state = await eventually(
-        readState,
-        (value) => value.field === unicode,
-        "Unicode did not land once",
-      );
-      requireTrue(
-        count(state, "down") >= 2 &&
-          count(state, "down") === count(state, "up"),
-        "Unicode chunks were missing or unbalanced",
-      );
-      requireTrue(
-        state.keyEvents.every((event) => !event.active),
-        "background typing activated fixture",
-      );
-      assertUserFocusKept(h.userFront, "background Unicode typing");
-    });
+    await runNativeUnicodeEvents(eventsContext);
 
     await check("native_explicit_ax_value_literal_controls", async () => {
       for (const [route, text] of [
@@ -431,6 +413,7 @@ export async function runNativeTypeTextD2(h: D2Context) {
         "foreground_blocked_by_policy",
         "refused",
       );
+      assertUserFocusKept(h.userFront, "denied native text lease");
       requireTrue((await readState()).field === "", "denied lease wrote text");
       await h.operatorCommand({
         action: "set_foreground_policy",
@@ -508,44 +491,7 @@ export async function runNativeTypeTextD2(h: D2Context) {
       );
     });
 
-    await check("native_key_cancellation_has_no_replay", async () => {
-      await reset("field");
-      await command("stall-key 7000");
-      const o = await observed("Primary one-line field");
-      const controller = new AbortController();
-      const pending = type(
-        o,
-        "CancelD2",
-        { text_route: "keys" },
-        controller.signal,
-      ).then(
-        () => "unexpected_success",
-        (error: unknown) => String(error),
-      );
-      await eventually(
-        async () => existsSync(`${statePath}.key-stall-started`),
-        Boolean,
-        "key stall did not begin",
-      );
-      controller.abort();
-      const cancellation = await pending;
-      requireTrue(
-        /abort|cancel/i.test(cancellation),
-        "cancellation was not reported",
-      );
-      const state = await eventually(
-        readState,
-        (value) =>
-          count(value, "down") >= 1 &&
-          count(value, "down") === count(value, "up"),
-        "cancelled key was not released",
-        12_000,
-      );
-      requireTrue(
-        count(state, "down") <= 1 && count(state, "up") <= 1,
-        "cancelled text replayed after stall",
-      );
-    });
+    await runNativeCancelledKeys(eventsContext);
 
     await check("native_target_exit_during_keys", async () => {
       await reset("field");
@@ -585,6 +531,7 @@ export async function runNativeTypeTextD2(h: D2Context) {
         "LeaseD2",
         "CanvasD2",
         "Value-CR",
+        "ReplayCancelD2",
       ],
       public: {
         cases: 18,
@@ -593,12 +540,11 @@ export async function runNativeTypeTextD2(h: D2Context) {
       },
     };
   } finally {
-    fixture?.kill();
-    await Promise.race([
-      fixture?.exited ?? Promise.resolve(),
-      new Promise((resolveWait) => setTimeout(resolveWait, 5_000)),
-    ]);
-    if (h.userFront.bundleId)
-      execFileSync("open", ["-b", h.userFront.bundleId]);
+    try {
+      await stopBackgroundApp(fixture, "native D2 fixture");
+    } finally {
+      if (h.userFront.bundleId)
+        execFileSync("open", ["-b", h.userFront.bundleId]);
+    }
   }
 }

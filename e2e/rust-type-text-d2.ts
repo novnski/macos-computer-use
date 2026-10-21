@@ -12,12 +12,15 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { assertUserFocusKept, frontmostApp } from "./focus-guard.js";
 import { runChromiumTypeTextD2 } from "./rust-type-text-d2-chromium.js";
+import { stopChild } from "./rust-type-text-d2-cleanup.js";
 import {
   eventually,
   requireTrue,
   resultText,
+  submittedTextForPrivacy,
 } from "./rust-type-text-d2-core.js";
 import { runNativeTypeTextD2 } from "./rust-type-text-d2-native.js";
+import { assertNoTextLeaks } from "./rust-type-text-d2-privacy.js";
 import { assertTypeTextTrace } from "./rust-type-text-trace.js";
 
 if (
@@ -174,13 +177,12 @@ try {
   );
   const trace = await readFile(traceFile, "utf8");
   const traceEvents = assertTypeTextTrace(trace);
-  for (const value of [...native.privateText, ...chromium.privateText])
-    requireTrue(
-      !trace.includes(value) &&
-        !serverStderr.includes(value) &&
-        !hostStderr.includes(value),
-      "submitted text leaked to Rust diagnostics",
-    );
+  const submitted = submittedTextForPrivacy();
+  requireTrue(
+    native.public.evidenceRows === native.public.cases &&
+      chromium.public.evidenceRows === chromium.public.cases,
+    "private per-case evidence count mismatch",
+  );
   requireTrue(
     serverStderr.length === 0 && hostStderr.length === 0,
     "Rust D2 stderr was not quiet",
@@ -188,7 +190,8 @@ try {
   const verdict = {
     suite: "rust-type-text-d2",
     outcome: "passed",
-    scenarios: completed,
+    scenarioCount: completed.length,
+    submittedCount: submitted.length,
     native: native.public,
     chromium: chromium.public,
     digests: {
@@ -199,28 +202,30 @@ try {
     traceEvents,
   };
   const publicText = `${JSON.stringify(verdict, null, 2)}\n`;
-  for (const value of [...native.privateText, ...chromium.privateText])
-    requireTrue(
-      !publicText.includes(value),
-      "submitted text leaked to public verdict",
-    );
+  assertNoTextLeaks(trace, serverStderr, hostStderr, publicText, submitted, [
+    ...native.privateText,
+    ...chromium.privateText,
+  ]);
   await writeFile(verdictPath, publicText);
   console.log(`rust type text D2 passed: ${artifact}`);
 } catch (error) {
   await writeFile(
     resolve(privateDirectory, "failure.txt"),
-    `${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`,
+    `${currentScenario}\n${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`,
     { mode: 0o600 },
   );
   await writeFile(
     verdictPath,
-    `${JSON.stringify({ suite: "rust-type-text-d2", outcome: "failed", failedScenario: currentScenario, completed }, null, 2)}\n`,
+    `${JSON.stringify({ suite: "rust-type-text-d2", outcome: "failed", completedCount: completed.length }, null, 2)}\n`,
   );
   throw new Error(
     `rust type text D2 failed: ${currentScenario}; private evidence: ${artifact}`,
   );
 } finally {
   await client.close().catch(() => {});
-  if (host && host.exitCode === null) host.kill("SIGTERM");
-  if (userFront.bundleId) execFileSync("open", ["-b", userFront.bundleId]);
+  try {
+    await stopChild(host, "Rust D2 engine host");
+  } finally {
+    if (userFront.bundleId) execFileSync("open", ["-b", userFront.bundleId]);
+  }
 }

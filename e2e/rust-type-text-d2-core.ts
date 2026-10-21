@@ -111,20 +111,39 @@ export async function observe(
   requireTrue(reply.isError !== true, "Rust D2 observation failed");
   return rustObservation<Observation>(reply);
 }
-export const callText = (
+const submittedTexts = new Set<string>();
+export const submittedTextForPrivacy = () => [...submittedTexts];
+export const callText = async (
   client: Client,
   observationId: string,
   text: string,
   options: Record<string, unknown> = {},
   signal?: AbortSignal,
-): Promise<ToolReply> =>
-  client.callTool(
-    {
-      name: "mcu_rust_type_text",
-      arguments: { observation_id: observationId, text, ...options },
-    },
-    { timeout: 30_000, signal },
-  );
+): Promise<ToolReply> => {
+  submittedTexts.add(text);
+  try {
+    const reply = await client.callTool(
+      {
+        name: "mcu_rust_type_text",
+        arguments: { observation_id: observationId, text, ...options },
+      },
+      { timeout: 30_000, signal },
+    );
+    requireTrue(
+      reply.isError !== true ||
+        text.length < 5 ||
+        !resultText(reply).includes(text),
+      "submitted text leaked to tool refusal",
+    );
+    return reply;
+  } catch (error) {
+    requireTrue(
+      text.length < 5 || !String(error).includes(text),
+      "submitted text leaked to MCP rejection",
+    );
+    throw error;
+  }
+};
 
 export function requireSuccess(reply: ToolReply, label: string): TypeResult {
   requireTrue(reply.isError !== true, `${label}: type-text refused`);
