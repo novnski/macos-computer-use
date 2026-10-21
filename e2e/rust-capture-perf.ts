@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { createWriteStream, existsSync } from "node:fs";
 import { mkdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
 import { arch, homedir, hostname, loadavg } from "node:os";
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import { finished } from "node:stream/promises";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -127,14 +127,18 @@ async function compile(
       maxBuffer: 2 * 1024 * 1024,
     },
   );
+  const compileLog = resolve(
+    privateDirectory,
+    `${basename(output)}.compile.log`,
+  );
   await writeFile(
-    `${output}.compile.log`,
+    compileLog,
     `${built.stdout ?? ""}${built.stderr ?? ""}${built.error ?? ""}`,
   );
   assert.equal(
     built.status,
     0,
-    `${source} compilation failed; see private compile log`,
+    `${source} compilation failed; see ${compileLog}`,
   );
   signForTests(output);
 }
