@@ -73,6 +73,7 @@ type Config = {
   stopPath: string;
   policyPath: string;
   traceFile: string;
+  ownerProtocolFixture?: string;
 };
 const processEnv = () =>
   Object.fromEntries(
@@ -100,6 +101,7 @@ export async function startD3Runtime(
       MACOS_COMPUTER_USE_STOP_FILE: currentStop,
       MACOS_COMPUTER_USE_FOREGROUND_POLICY_FILE: config.policyPath,
       MACOS_COMPUTER_USE_LOG_STDERR: "0",
+      MCU_OWNER_PROTOCOL_FIXTURE: config.ownerProtocolFixture ?? "",
     },
     stdio: ["pipe", "pipe", "pipe"],
   });

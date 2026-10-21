@@ -170,6 +170,13 @@ stopped after the final gate.
 
 ## Next checkpoint
 
+The fail-first D3 VM suite is specified in [the substitution recovery contract](../../e2e/rust-type-text-d3.md).
+It observes the real CoreFoundation global domain during suspension and restoration, and
+covers reserved-domain, oversized-prior and hard-linked-lock refusals plus an unshipped
+adversarial owner peer for final stdout, malformed setup and rollback uncertainty. This
+suite definition does not certify the integrated D3 runtime; the central VM gate supplies
+that verdict and its repeatable private/public artifacts.
+
 `RM-040D2` owns key/foreground delivery, one-line Return/Tab behavior, multiline semantics,
 per-control focus settlement and Chromium trusted text. `RM-040D3` then owns crash-safe app-domain
 substitution suspension, independent restoration, journal recovery and the full substitution

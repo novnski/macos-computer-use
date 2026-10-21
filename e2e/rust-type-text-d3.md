@@ -3,6 +3,8 @@
 Run only with the shared lock:
 
 ```sh
+cargo build -p mcu-substitution-guard --release --example owner_protocol_fixture
+install -m 755 target/release/examples/owner_protocol_fixture dist/mcu-owner-protocol-fixture
 "$HOME/Library/Application Support/macos-computer-use/e2e-lock.sh" bun scripts/vm-e2e.ts run mcu-macos-27 rust-type-text-d3
 ```
 
@@ -22,13 +24,23 @@ Failure cases written before finishing the suite:
 12. Cancellation, failure, observation, or restart causes a second text dispatch.
 13. Diagnostics, owner output, journals, or the public verdict contain submitted text.
 14. A fixture gate is never reached/released; bounded waits must fail rather than hang.
+15. Reserved CoreFoundation application IDs reach recovery, a lock or a preference write.
+16. An individual prior over 1,000,000 hex bytes, or an aggregate journal over 2,000,000 bytes,
+    causes even one preference write before refusal.
+17. A helper exits with its final restoration event buffered and the engine misses that event.
+18. Malformed readiness or timed-out setup with failed rollback claims a safe refusal, permits
+    dispatch, or returns successor/replay authority instead of restoration-unknown.
+19. A hard-linked existing lock is chmodded, rewritten or accepted.
 
 The native fixture blocks at an explicit file gate after one setter entry. Tests await
 that marker and release the gate; they do not infer dispatch from a timed sleep.
 Preference evidence is read by an independent Swift/CoreFoundation CLI in the VM.
 Every value is compared as its exact binary-plist hex or JSON null for absence.
-The fourteen scenarios include independent sibling-owner EOF, SIGTERM and deadline
+The scenarios include independent sibling-owner EOF, SIGTERM and deadline
 round trips, a killed owner with a live unrelated reused PID, and engine startup recovery.
+The observer maps its global selector to `kCFPreferencesAnyApplication`; a literal
+`NSGlobalDomain` application ID is not a global-domain observation. The real global snapshot
+is compared while the insertion gate holds a live suspension and after restoration.
 The global-domain comparison covers the ten substitution keys; unrelated app keys and
 the sandbox container preference file must also remain unchanged during dispatch.
 
@@ -42,3 +54,11 @@ lane owns execution of the command above after combining the product and suite b
 timings and SHA-256 digests only. Raw snapshots, journal copies, fixture state and
 failure stacks stay under `private/` (0700; evidence files 0600). A failed case
 produces a failed verdict and never counts as runtime certification.
+
+The non-shipped `owner_protocol_fixture` is staged in `dist/` before VM sync because Cargo's
+`target/` is deliberately excluded from the guest. Protocol cases stop the guest engine,
+back up its real sibling guard, temporarily install the example at that same guest path,
+and restore the real binary in `finally`. The example never writes preferences or journals.
+The setup cases verify exact public refusal/unknown codes, zero setter entries, no authority,
+and no replay after both observation and engine restart. The final-output case also holds a
+native setter gate until the adversarial owner has exited before permitting engine finish.

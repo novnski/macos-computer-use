@@ -5,7 +5,7 @@ import CoreFoundation
 let args = Array(CommandLine.arguments.dropFirst())
 guard args.count >= 2 else { fatalError("preference observer arguments") }
 let mode = args[0]
-let domain = args[1] as CFString
+let domain: CFString = args[1] == "NSGlobalDomain" ? kCFPreferencesAnyApplication : args[1] as CFString
 let user = kCFPreferencesCurrentUser
 let host = kCFPreferencesAnyHost
 let keys = [
@@ -38,7 +38,15 @@ func decode(_ value: String) throws -> Any? {
     }
     return try PropertyListSerialization.propertyList(from: data, options: [], format: nil)
 }
+if ["seed", "write", "user-change", "oversized-individual", "oversized-aggregate"].contains(mode),
+   !args[1].hasPrefix("dev.novnski.macos-computer-use.fixture.") {
+    fatalError("preference setup requires a fixture-only domain")
+}
 switch mode {
+case "reserved-domains":
+    let domains = [kCFPreferencesAnyApplication as String, kCFPreferencesCurrentApplication as String,
+                   "NSGlobalDomain", ".GlobalPreferences"]
+    print(String(decoding: try JSONSerialization.data(withJSONObject: domains), as: UTF8.self))
 case "read", "read-keys":
     synchronize()
     let otherKeys = mode == "read" ? ((CFPreferencesCopyKeyList(domain, user, host) as? [String]) ?? []) : []
@@ -61,6 +69,12 @@ case "seed":
     set("WebAutomaticSpellingCorrectionEnabled", "1")
     set("WebAutomaticTextReplacementEnabled", ["original", 1, true])
     set("D3UnrelatedSentinel", ["untouched": "fixture-only"])
+    synchronize()
+case "oversized-individual", "oversized-aggregate":
+    let count = mode == "oversized-individual" ? 500_001 : 400_000
+    for key in keys.prefix(mode == "oversized-individual" ? 1 : 3) {
+        set(key, Data(repeating: 0x41, count: count))
+    }
     synchronize()
 case "write":
     guard args.count == 4 else { fatalError("preference write arguments") }

@@ -42,6 +42,13 @@ import {
   sameDomain,
 } from "./rust-type-text-d3-preferences.js";
 import {
+  type Result,
+  repeatCommand,
+  runD3Protocol,
+  type Substitutions,
+} from "./rust-type-text-d3-protocol.js";
+import { runD3Refusals } from "./rust-type-text-d3-refusals.js";
+import {
   prepareD3Fixture,
   type Runtime,
   startD3Runtime,
@@ -76,8 +83,6 @@ const journalDir = resolve(
 );
 const verdictPath = resolve(artifact, "result.json");
 const privateEvidence = resolve(privateDirectory, "evidence.jsonl");
-const repeatCommand =
-  '"$HOME/Library/Application Support/macos-computer-use/e2e-lock.sh" bun scripts/vm-e2e.ts run mcu-macos-27 rust-type-text-d3';
 const preferenceBinary = resolve(privateDirectory, "preferences");
 const prefs = preferences(preferenceBinary);
 const sha256 = (value: string) =>
@@ -93,31 +98,17 @@ type FixtureState = {
   selectedTextSetterCalls: number;
   selectedTextAppliedCalls: number;
 };
-type Substitutions = {
-  suspension: string;
-  domain?: string;
-  suspended?: string[];
-  alreadyOff?: string[];
-  restoration?: string;
-  keys?: Record<string, string>;
-  reason?: string;
-};
-type Result = {
-  substitutions?: Substitutions;
-  typing?: { verified?: boolean; route?: string };
-  dispatched?: boolean;
-  requiresObservation?: boolean;
-  observationId?: string;
-  elements?: unknown[];
-  effect?: unknown;
-  postReadError?: string;
-};
-
 const submitted: string[] = [];
 const completed: string[] = [];
 const timings: Record<string, number> = {};
 const ownerDiagnostics: string[] = [];
 let falseHex: string;
+let globalBefore: DomainState;
+const assertGlobalUnchanged = () => {
+  const current = prefs.readKeys("NSGlobalDomain");
+  requireTrue(same(current, globalBefore), "actual global preferences changed");
+  return current;
+};
 const {
   files: journalFiles,
   one: oneJournal,
@@ -148,6 +139,7 @@ const check = async (
       detail,
       fixture: existsSync(fixtureState) ? await state() : null,
       domain: domainState(),
+      global: { before: globalBefore, after: prefs.readKeys("NSGlobalDomain") },
     }) + "\n",
     { mode: 0o600 },
   );
@@ -220,19 +212,25 @@ const report = (reply: ToolReply): Substitutions => {
   requireTrue(result.substitutions, "D3 missing substitutions report");
   return result.substitutions;
 };
-const requireRestored = (before: DomainState) =>
-  eventually(
+const requireRestored = async (before: DomainState) => {
+  const after = await eventually(
     async () => domainState(),
     (after) => same(after, before),
     "fixture domain not exactly restored",
     10_000,
   );
-const suspended = () =>
-  eventually(
+  assertGlobalUnchanged();
+  return after;
+};
+const suspended = async () => {
+  const current = await eventually(
     async () => domainState(),
     (current) => keys.every((key) => current[key] === falseHex),
     "D3 app-domain suspension was not visible",
   );
+  assertGlobalUnchanged();
+  return current;
+};
 const alive = (pid: number) => {
   try {
     process.kill(pid, 0);
@@ -260,9 +258,20 @@ const stopRuntime = async () => {
   await active.client.close().catch(() => {});
   await stopChild(active.host, "D3 engine host");
 };
-const startRuntime = async (generation: number) => {
+const startRuntime = async (
+  generation: number,
+  ownerProtocolFixture?: string,
+) => {
   runtime = await startD3Runtime(
-    { root, socketPath, readyPath, stopPath, policyPath, traceFile },
+    {
+      root,
+      socketPath,
+      readyPath,
+      stopPath,
+      policyPath,
+      traceFile,
+      ownerProtocolFixture,
+    },
     generation,
   );
   return runtime;
@@ -288,7 +297,7 @@ try {
   seedDomain();
   const baseline = domainState();
   falseHex = baseline.WebAutomaticDashSubstitutionEnabled as string;
-  const globalBefore = prefs.readKeys("NSGlobalDomain");
+  globalBefore = prefs.readKeys("NSGlobalDomain");
   const unrelatedDomain = bundleId + ".unrelated";
   prefs.seed(unrelatedDomain);
   const unrelatedBefore = prefs.read(unrelatedDomain);
@@ -363,6 +372,7 @@ try {
     const pending = call(o.observationId, text).catch(() => undefined);
     await suspended();
     await enteredGate();
+    const globalDuring = assertGlobalUnchanged();
     const journal = await oneJournal(baseline);
     const written = journal.data.written as string[];
     requireTrue(
@@ -424,6 +434,7 @@ try {
       journalSha256: sha256(journal.raw),
       restoration: substitutions?.keys ?? "verified_by_domain_readback",
       userChangePreserved: true,
+      globalDuring,
     };
   });
 
@@ -472,6 +483,16 @@ try {
     alive,
     diagnostics: ownerDiagnostics,
   });
+  await runD3Refusals({
+    root,
+    bundleId,
+    privateDirectory,
+    journalDirectory: journalDir,
+    prefs,
+    check,
+    diagnostics: ownerDiagnostics,
+    assertGlobalUnchanged,
+  });
   await runD3Sandbox({
     root,
     artifact,
@@ -481,6 +502,28 @@ try {
     check,
     client: requireRuntime().client,
     submitted,
+    assertGlobalUnchanged,
+  });
+  await runD3Protocol({
+    root,
+    privateDirectory,
+    check,
+    focusFollow,
+    observed,
+    call,
+    state,
+    armGate,
+    enteredGate,
+    releaseGate,
+    fixtureState,
+    parse,
+    stopRuntime,
+    startRuntime,
+    unchanged: () => requireRestored(baseline),
+    noJournal,
+    collectStderr: () => {
+      allStderr += requireRuntime().stderr.join("");
+    },
   });
 
   requireTrue(fixture, "D3 fixture missing");

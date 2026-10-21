@@ -17,13 +17,20 @@ export const keys = [
 export type DomainState = Record<string, string | null>;
 export function preferences(binary: string) {
   const run = (mode: string, domain: string, ...args: string[]) =>
-    execFileSync(binary, [mode, domain, ...args], { encoding: "utf8" });
+    execFileSync(binary, [mode, domain, ...args], {
+      encoding: "utf8",
+      maxBuffer: 16 * 1024 * 1024,
+    });
   return {
     read: (domain: string): DomainState =>
       JSON.parse(run("read", domain)) as DomainState,
     readKeys: (domain: string): DomainState =>
       JSON.parse(run("read-keys", domain)) as DomainState,
     seed: (domain: string) => run("seed", domain),
+    reservedDomains: (): string[] =>
+      JSON.parse(run("reserved-domains", "unused")) as string[],
+    oversized: (domain: string, kind: "individual" | "aggregate") =>
+      run("oversized-" + kind, domain),
     userChange: (domain: string) => run("user-change", domain),
     write: (domain: string, key: string, prior: string | null) =>
       run("write", domain, key, prior ?? "absent"),

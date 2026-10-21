@@ -34,6 +34,7 @@ type Context = {
   prefs: ReturnType<typeof preferences>;
   client: Client;
   submitted: string[];
+  assertGlobalUnchanged: () => void;
   check: (
     name: string,
     body: () => Promise<Record<string, unknown>>,
@@ -148,6 +149,7 @@ export async function runD3Sandbox(h: Context) {
         Boolean,
         "sandbox insert gate not entered",
       );
+      h.assertGlobalUnchanged();
       await writeFile(
         resolve(h.privateDirectory, "sandbox-preferences-during.json"),
         JSON.stringify({
@@ -175,6 +177,7 @@ export async function runD3Sandbox(h: Context) {
       );
       await writeFile(statePath + ".insert-gate-release", "", { mode: 0o600 });
       const { reply } = await pending;
+      h.assertGlobalUnchanged();
       requireTrue(reply, "sandbox typing returned no result");
       await writeFile(
         resolve(h.privateDirectory, "sandbox-preferences-after.json"),
