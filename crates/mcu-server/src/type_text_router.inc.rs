@@ -3,7 +3,7 @@ impl MigrationServer {
     /// Type into the observed focused editable control with a guarded route and exact readback.
     #[tool(
         name = "mcu_rust_type_text",
-        description = "Type non-empty text into the focused, revalidated observed editable target. Secure fields refuse; replace of non-empty text requires overwrite=true. text_route=auto selects a background route by default or keys with foreground=lease; explicit keys can run in the background. Accessibility and value insert Tab/newline literally and cannot use a foreground lease. Auto/keys use guarded keyboard Tab/Return and field-transition semantics. Only typing.verified=true confirms the exact result. If unverified, progress counts are diagnostic, never replay authority: observe again and do not replay. No clipboard."
+        description = "Type non-empty text into the focused, revalidated observed editable target. Secure fields refuse; replace of non-empty text requires overwrite=true. text_route=auto selects a background route by default; foreground=lease explicitly requests policy-gated activation, keys, and restoration. Explicit keys can run in the background. Accessibility and value insert Tab/newline literally and cannot use a foreground lease. Auto/keys use guarded keyboard Tab/Return and field-transition semantics. Only typing.verified=true confirms the exact result. If unverified, progress counts are diagnostic, never replay authority: observe again and do not replay. No clipboard."
     )]
     async fn rust_type_text(
         &self,
