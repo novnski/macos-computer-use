@@ -92,12 +92,24 @@ impl MigrationServer {
                 response
             }
             Err(error) => {
-                let outcome = error_outcome(&error);
+                // A broken transport or mismatched reply cannot prove whether the
+                // engine dispatched text before the response was lost. This also
+                // covers a failed cancel send after the original request flushed.
+                let transport_uncertain = matches!(&error, EngineError::Transport(_));
+                let outcome = if transport_uncertain {
+                    Outcome::Unknown
+                } else {
+                    error_outcome(&error)
+                };
                 span.finish(
                     outcome,
                     Some(SafeLabel::from_static("rust_type_text_failed")),
                 );
-                let code = type_text_safe_error_code(error.code());
+                let code = if transport_uncertain {
+                    "type_text_outcome_unknown"
+                } else {
+                    type_text_safe_error_code(error.code())
+                };
                 let guidance = if outcome == Outcome::Unknown {
                     "; observe again before deciding what happened; do not replay"
                 } else {
