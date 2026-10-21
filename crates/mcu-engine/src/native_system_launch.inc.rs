@@ -122,7 +122,7 @@ fn system_start(
     control: &RequestControl,
     checkpoint: &impl Fn() -> Result<(), EngineError>,
     launched: &impl Fn(&RunningApplication),
-) -> Result<AppIdentity, EngineError> {
+) -> Result<(AppIdentity, objc2::rc::Retained<NSRunningApplication>), EngineError> {
     use std::process::{Command, Stdio};
     let dispatched_at = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -165,20 +165,20 @@ fn system_start(
             &NSString::from_str(&launch.bundle_id),
         )
         .iter()
-        .filter_map(|app| application(&app))
+        .filter_map(|native| application(&native).map(|app| (app, native)))
         .collect::<Vec<_>>();
         if candidates.len() > 1 {
             return Err(EngineError::SystemOutcomeUnknown(
                 "launched_identity_ambiguous".to_string(),
             ));
         }
-        if let Some(app) = candidates.into_iter().next() {
+        if let Some((app, native)) = candidates.into_iter().next() {
             if executable_path(app.pid).as_deref() != Some(launch.executable.as_str()) {
                 return Err(EngineError::SystemOutcomeUnknown(
                     "launched_identity_mismatch".to_string(),
                 ));
             }
-            let identity = system_identity(&app)
+            let identity = system_identity_from_handle(&native)
                 .map_err(|error| EngineError::SystemOutcomeUnknown(error.code().to_string()))?;
             if identity.launched_at < dispatched_at
                 || enrolled.as_ref().is_some_and(|expected| {
@@ -195,14 +195,13 @@ fn system_start(
                 launched(&app);
                 enrolled = Some(identity.clone());
             }
-            let finished = system_native_application(app.pid)
-                .is_some_and(|native| native.isFinishedLaunching());
+            let finished = native.isFinishedLaunching();
             if finished {
                 checkpoint()
                     .map_err(|error| EngineError::SystemOutcomeUnknown(error.code().to_string()))?;
-                system_same_process(&identity)
+                system_revalidate_handle(&identity, &native)
                     .map_err(|error| EngineError::SystemOutcomeUnknown(error.code().to_string()))?;
-                return Ok(identity);
+                return Ok((identity, native));
             }
         } else if enrolled.is_some() {
             return Err(EngineError::SystemOutcomeUnknown(

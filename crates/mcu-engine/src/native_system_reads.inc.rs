@@ -50,10 +50,23 @@ fn system_native_application(pid: i32) -> Option<objc2::rc::Retained<NSRunningAp
 fn system_identity(app: &RunningApplication) -> Result<AppIdentity, EngineError> {
     system_allowed(app)?;
     let native = system_native_application(app.pid).ok_or(EngineError::ApplicationNotFound)?;
+    let identity = system_identity_from_handle(&native)?;
+    if identity.app.pid != app.pid
+        || identity.app.bundle_id != app.bundle_id
+        || identity.app.name != app.name
+    {
+        return Err(EngineError::ElementChanged);
+    }
+    Ok(identity)
+}
+
+fn system_identity_from_handle(native: &NSRunningApplication) -> Result<AppIdentity, EngineError> {
+    let app = application(native).ok_or(EngineError::ApplicationNotFound)?;
+    system_allowed(&app)?;
     // Public NSRunningApplication.launchDate, sent dynamically to avoid broadening AppKit
     // feature flags. Retention keeps the NSDate alive through the timestamp read.
     let date: Option<objc2::rc::Retained<objc2::runtime::AnyObject>> =
-        unsafe { objc2::msg_send![&*native, launchDate] };
+        unsafe { objc2::msg_send![native, launchDate] };
     let date = date.ok_or(EngineError::ElementIdentityUnavailable)?;
     let launched_at: f64 = unsafe { objc2::msg_send![&*date, timeIntervalSince1970] };
     if !launched_at.is_finite() || launched_at <= 0.0 {
@@ -66,19 +79,44 @@ fn system_identity(app: &RunningApplication) -> Result<AppIdentity, EngineError>
     })
 }
 
-fn system_same_process(expected: &AppIdentity) -> Result<RunningApplication, EngineError> {
-    let app = resolve_target(&AppTarget::Pid {
-        pid: expected.app.pid,
-    })?;
-    let current = system_identity(&app)?;
-    if current.launched_at != expected.launched_at
+fn system_revalidate_handle(
+    expected: &AppIdentity,
+    native: &NSRunningApplication,
+) -> Result<RunningApplication, EngineError> {
+    // A retained process object is the authority; a transient inventory omission is not death.
+    // These reads never discover another app or dispatch a mutation.
+    if native.processIdentifier() != expected.app.pid || native.isTerminated() {
+        return Err(EngineError::ApplicationNotFound);
+    }
+    let current = system_identity_from_handle(native)?;
+    if current.app.pid != expected.app.pid
+        || current.launched_at != expected.launched_at
         || current.executable != expected.executable
         || current.app.bundle_id != expected.app.bundle_id
         || current.app.name != expected.app.name
     {
         return Err(EngineError::ElementChanged);
     }
-    Ok(app)
+    Ok(current.app)
+}
+
+fn system_validated_handle(
+    expected: &AppIdentity,
+) -> Result<
+    (
+        RunningApplication,
+        objc2::rc::Retained<NSRunningApplication>,
+    ),
+    EngineError,
+> {
+    let native =
+        system_native_application(expected.app.pid).ok_or(EngineError::ApplicationNotFound)?;
+    let app = system_revalidate_handle(expected, &native)?;
+    Ok((app, native))
+}
+
+fn system_same_process(expected: &AppIdentity) -> Result<RunningApplication, EngineError> {
+    system_validated_handle(expected).map(|(app, _)| app)
 }
 
 fn system_displays() -> Result<Vec<SystemDisplay>, EngineError> {
