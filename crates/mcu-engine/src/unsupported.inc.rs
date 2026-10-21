@@ -58,7 +58,12 @@ mod native {
             accessibility: false,
             screen_recording: false,
             passive: true,
+            screen_capture: super::CaptureConsentStatus::default(),
         }
+    }
+
+    pub fn permissions_with_confirmation() -> Permissions {
+        permissions()
     }
 
     pub fn applications() -> Result<ApplicationSnapshot, EngineError> {

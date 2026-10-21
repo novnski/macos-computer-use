@@ -1,58 +1,131 @@
     static CAPTURE_FIRST_CONFIRMATION_WATCH: OnceLock<()> = OnceLock::new();
-    static CAPTURE_CONFIRMATION_SHOWING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static CAPTURE_CONSENT: OnceLock<Mutex<CaptureConsentStatus>> = OnceLock::new();
     static CAPTURE_CONFIRMATION_READ: Mutex<()> = Mutex::new(());
+    const CAPTURE_PENDING_KEY: &str = "RustCaptureConfirmationPending";
 
-    // macOS 15 may return a valid image while its delayed first-capture confirmation remains
-    // visible. SCK success therefore never means "user accepted". Read only protected static
-    // text naming this process; no button is read as authority and no action is performed.
-    fn capture_confirmation_on_screen() -> bool {
-        let Ok(_guard) = CAPTURE_CONFIRMATION_READ.try_lock() else {
-            return CAPTURE_CONFIRMATION_SHOWING.load(std::sync::atomic::Ordering::Acquire);
+    fn capture_consent() -> &'static Mutex<CaptureConsentStatus> {
+        CAPTURE_CONSENT.get_or_init(|| {
+            let (pending, available) = capture_pending_read();
+            Mutex::new(CaptureConsentStatus {
+                unresolved: pending,
+                recovered_pending: pending,
+                persistence_available: available,
+                ..CaptureConsentStatus::default()
+            })
+        })
+    }
+
+    // Persist only an unresolved marker in the engine's existing settings domain. Restarting
+    // cannot turn a previously observed prompt into a grant. No prompt text or pixels are saved.
+    fn capture_pending_read() -> (bool, bool) {
+        let domain = CFString::new(&settings_domain());
+        let key = CFString::new(CAPTURE_PENDING_KEY);
+        let available = unsafe {
+            core_foundation_sys::preferences::CFPreferencesAppSynchronize(domain.as_concrete_TypeRef()) != 0
         };
-        let deadline = Instant::now() + Duration::from_millis(500);
-        let mut budget = NativeAxReadBudget::successor(deadline);
-        budget.per_read = Duration::from_millis(100);
-        let process_name = NSProcessInfo::processInfo().processName().to_string().to_lowercase();
-        for candidate in NSWorkspace::sharedWorkspace().runningApplications().iter() {
-            if budget.exhausted() { return false; }
-            let Some(app) = application(&candidate) else { continue; };
-            let Some(bundle) = app.bundle_id.as_deref() else { continue; };
-            if !PROTECTED_BUNDLES.iter().any(|(id, _)| *id == bundle) { continue; }
-            let root = AXUIElement::application(app.pid);
-            let Some(windows) = budget.read(&root, || root.windows()) else { continue; };
-            for window in windows.iter() {
-                let summary = foreign_summary(&window, &mut budget);
-                if summary.texts.iter().any(|text| {
-                    let text = text.to_lowercase();
-                    text.contains("macos computer use") || (!process_name.is_empty() && text.contains(&process_name))
-                }) { return true; }
-            }
+        let raw = unsafe { CFPreferencesCopyAppValue(key.as_concrete_TypeRef(), domain.as_concrete_TypeRef()) };
+        if raw.is_null() { return (false, available); }
+        let value = unsafe { CFType::wrap_under_create_rule(raw) };
+        // An invalid marker cannot silently discard unresolved history.
+        (value.downcast::<CFBoolean>().map(bool::from).unwrap_or(true), available)
+    }
+
+    fn capture_pending_write(pending: bool) -> bool {
+        let domain = CFString::new(&settings_domain());
+        let key = CFString::new(CAPTURE_PENDING_KEY);
+        let value = CFBoolean::from(pending);
+        unsafe {
+            core_foundation_sys::preferences::CFPreferencesSetAppValue(
+                key.as_concrete_TypeRef(), value.as_CFTypeRef(), domain.as_concrete_TypeRef(),
+            );
+            core_foundation_sys::preferences::CFPreferencesAppSynchronize(domain.as_concrete_TypeRef()) != 0
         }
-        false
+    }
+
+    fn capture_consent_snapshot() -> CaptureConsentStatus {
+        *capture_consent().lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn capture_consent_status(accessibility: bool) -> CaptureConsentStatus {
+        // A competing bounded probe is not negative evidence. Do not wait on its AX IPC or
+        // replace a prior visible/unresolved observation with a guessed absence.
+        let Ok(_read) = CAPTURE_CONFIRMATION_READ.try_lock() else {
+            let mut snapshot = capture_consent_snapshot();
+            snapshot.prompt = CapturePromptState::Indeterminate;
+            return snapshot;
+        };
+        let prompt = if accessibility {
+            capture_confirmation_probe()
+        } else {
+            CapturePromptState::Indeterminate
+        };
+        let mut state = capture_consent().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.prompt = prompt;
+        let pending = match prompt {
+            CapturePromptState::Visible => true,
+            CapturePromptState::Absent => false,
+            CapturePromptState::Indeterminate => state.unresolved,
+        };
+        if pending != state.unresolved {
+            state.unresolved = pending;
+            state.persistence_available = capture_pending_write(pending);
+        }
+        *state
+    }
+
+    fn capture_require_confirmation_status(status: CaptureConsentStatus) -> Result<(), EngineError> {
+        if status.unresolved || status.prompt == CapturePromptState::Visible {
+            Err(EngineError::ScreenRecordingConsentRequired)
+        } else {
+            Ok(())
+        }
     }
 
     fn capture_require_confirmation_answer() -> Result<(), EngineError> {
-        // A fresh read lets an answered dialog clear the prior observation. An unreadable UI
-        // never establishes consent; the subsequent SCK call still decides its own result.
-        let showing = capture_confirmation_on_screen();
-        CAPTURE_CONFIRMATION_SHOWING.store(showing, std::sync::atomic::Ordering::Release);
-        if showing { Err(EngineError::ScreenRecordingConsentRequired) } else { Ok(()) }
+        capture_require_confirmation_status(capture_consent_status(unsafe { AXIsProcessTrusted() }))
+    }
+
+    // Call for the native SCK outcome, even if a later privacy/encoding check discards the image.
+    // Neither success nor an absent prompt proves that the user selected Allow.
+    fn capture_record_consent_outcome<T>(result: &Result<T, EngineError>) {
+        {
+            let mut state = capture_consent().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            state.last_capture = match result {
+                Ok(_) => CaptureConsentOutcome::Succeeded,
+                Err(EngineError::ScreenRecordingConsentRequired) => {
+                    state.unresolved = true;
+                    state.persistence_available = capture_pending_write(true);
+                    CaptureConsentOutcome::Declined
+                },
+                Err(_) => CaptureConsentOutcome::Error,
+            };
+        }
+        // A timeout/cancellation can follow native dispatch too: the system may still raise
+        // its prompt. Watch passively after every attempted SCK call, never retry its capture.
+        capture_watch_first_confirmation();
     }
 
     fn capture_watch_first_confirmation() {
         CAPTURE_FIRST_CONFIRMATION_WATCH.get_or_init(|| {
-            let _ = std::thread::Builder::new().name("mcu-capture-confirmation".into()).spawn(|| {
+            capture_consent().lock().unwrap_or_else(|poisoned| poisoned.into_inner()).observer_active = true;
+            let spawn = std::thread::Builder::new().name("mcu-capture-confirmation".into()).spawn(|| {
                 let started = Instant::now();
+                let until = started + Duration::from_secs(300);
                 for delay in [1, 3, 6] {
                     std::thread::sleep((started + Duration::from_secs(delay)).saturating_duration_since(Instant::now()));
-                    CAPTURE_CONFIRMATION_SHOWING.store(capture_confirmation_on_screen(), std::sync::atomic::Ordering::Release);
+                    let _ = capture_consent_status(unsafe { AXIsProcessTrusted() });
                 }
-                // Match the existing bounded first checks; continue only while the prompt was
-                // actually seen. No image or protected text is retained by the observer.
-                while CAPTURE_CONFIRMATION_SHOWING.load(std::sync::atomic::Ordering::Acquire) {
-                    std::thread::sleep(Duration::from_secs(2));
-                    CAPTURE_CONFIRMATION_SHOWING.store(capture_confirmation_on_screen(), std::sync::atomic::Ordering::Release);
+                // An absolute five-minute cap prevents an unreadable or permanent prompt from
+                // creating an unbounded background observer. Explicit passive reads still work.
+                while Instant::now() < until && capture_consent_snapshot().unresolved {
+                    std::thread::sleep((Instant::now() + Duration::from_secs(2)).min(until).saturating_duration_since(Instant::now()));
+                    if Instant::now() >= until { break; }
+                    let _ = capture_consent_status(unsafe { AXIsProcessTrusted() });
                 }
+                capture_consent().lock().unwrap_or_else(|poisoned| poisoned.into_inner()).observer_active = false;
             });
+            if spawn.is_err() {
+                capture_consent().lock().unwrap_or_else(|poisoned| poisoned.into_inner()).observer_active = false;
+            }
         });
     }

@@ -491,6 +491,7 @@ struct MigrationStatus {
 include!("observe_presentation.inc.rs");
 include!("observe_blockers.inc.rs");
 include!("blocker_router.inc.rs");
+include!("permissions_router.inc.rs");
 include!("tools.inc.rs");
 include!("scroll_router.inc.rs");
 include!("drag_router.inc.rs");
@@ -514,6 +515,7 @@ impl MigrationServer {
             + Self::workflow_tool_router()
             + Self::display_capture_tool_router()
             + Self::recording_tool_router()
+            + Self::permissions_tool_router()
     }
 }
 

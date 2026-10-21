@@ -60,6 +60,7 @@
     use super::{
         AX_READ_TIMEOUT, ActionResult, ActivationPolicy, AppTarget, AppUnresponsiveStatus,
         ApplicationSnapshot, Blocker, BlockerScanStatus, BlockerSnapshot,
+        CaptureConsentOutcome, CaptureConsentStatus, CapturePromptState,
         CaptureOptions, ClickOptions, Distraction, DragDeliveryRoute, DragOptions, DragResult,
         ElementFrame, EngineError, EngineSnapshot, InsertTextOptions,
         InterventionStatus, KeyDelivery, KeyRoute, KeyRouteResult, MovePointerOptions,
@@ -308,7 +309,14 @@
             accessibility,
             screen_recording: ScreenCaptureAccess.preflight(),
             passive: true,
+            screen_capture: capture_consent_snapshot(),
         }
+    }
+
+    pub fn permissions_with_confirmation() -> Permissions {
+        let mut current = permissions();
+        current.screen_capture = capture_consent_status(current.accessibility);
+        current
     }
 
     pub fn applications() -> Result<ApplicationSnapshot, EngineError> {

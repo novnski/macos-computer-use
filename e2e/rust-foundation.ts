@@ -58,6 +58,7 @@ try {
       "mcu_rust_move",
       "mcu_rust_observe",
       "mcu_rust_operator_status",
+      "mcu_rust_permissions",
       "mcu_rust_press",
       "mcu_rust_press_key",
       "mcu_rust_screenshot",
@@ -74,6 +75,12 @@ try {
   const typedText = catalog.tools.find(
     (tool) => tool.name === "mcu_rust_type_text",
   );
+  const permissions = catalog.tools.find(
+    (tool) => tool.name === "mcu_rust_permissions",
+  );
+  assert.ok(permissions);
+  assert.equal(permissions.annotations?.readOnlyHint, true);
+  assert.equal(permissions.inputSchema.additionalProperties, false);
   assert.ok(typedText, "the Rust typed-text tool is published");
   const typedTextSchema = typedText.inputSchema as {
     properties?: Record<string, unknown>;

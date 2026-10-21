@@ -38,7 +38,7 @@ pub enum EngineError {
     Capture(String),
     #[error("capture_excluded: this app is on the never-capture list ({0}); no image was returned")]
     CaptureExcluded(String),
-    #[error("screen_recording_consent_required: macOS declined ScreenCaptureKit capture; answer the macOS confirmation before capturing again")]
+    #[error("screen_recording_consent_required: macOS Screen Recording confirmation is visible or unresolved, or ScreenCaptureKit declined capture; the user must answer/check the system prompt before a fresh capture; no image was returned")]
     ScreenRecordingConsentRequired,
     #[error("capture_privacy_incomplete: secure-field scan could not complete ({0}); no image was returned")]
     CapturePrivacyIncomplete(String),

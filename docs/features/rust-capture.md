@@ -17,7 +17,8 @@ sibling with the same geometry cannot borrow another AX window's privacy scan.
   A `ConsentApps.<app key>.neverCapture` preference independently rejects capture. The existing
   password-manager bundle list and Keychain Access default to never-capture; an explicit false
   preference removes that capture-only default. Settings use the migration settings domain when
-  configured and otherwise the existing worker preferences domain. No new preferences are written.
+  configured and otherwise the existing worker preferences domain. Capture policy is read-only;
+  confirmation handling stores a separate internal unresolved marker as described below.
   A fresh synchronized check immediately before returning pixels also refuses a preference
   changed while the native capture or privacy scans were pending.
 - Accessibility and Screen Recording grants are required. This path never requests a grant or
@@ -28,10 +29,12 @@ sibling with the same geometry cannot borrow another AX window's privacy scan.
 - A successful screenshot does not establish that the user has accepted macOS's delayed
   confirmation. Result `confirmation=capture_succeeded_system_confirmation_unverified` makes
   that distinction explicit. A passive observer checks at one, three, and six seconds after the
-  first success and every two seconds while a protected prompt naming this process is present.
+  first attempt and every two seconds while a protected prompt naming this process is present.
   A fresh check before each screenshot refuses while it is visible. Each check is bounded to
   500 ms and reads protected static text only; it never dismisses or answers system UI. An
-  unreadable prompt does not prove consent and SCK continues to decide its own outcome.
+  unreadable prompt is indeterminate and preserves unresolved history across restart.
+  The passive status, final pixel-release gate and bounded observer contract are documented in
+  [Rust capture confirmation](rust-capture-confirmation.md).
 - Before and after capture, a fresh bounded AX traversal finds secure fields. It never reads their
   values or children. A role/subrole/child read error, missing secure geometry, time/depth/node
   bound, window move/resize, or changed secure regions returns `capture_privacy_incomplete` and

@@ -130,6 +130,11 @@ capability registry so an agent knows what this Mac supports before it starts a 
 
 ### Screen Recording confirmation keep-alive
 
+The Rust migration has a separate [passive confirmation evidence contract](rust-capture-confirmation.md)
+through `mcu_rust_permissions`: raw grants, visible/absent/indeterminate prompt evidence, a
+restart marker, and always-unverified user choice. The keep-alive behavior below belongs to the
+existing Swift worker; a Rust process restart does not claim that macOS preserved the user's answer.
+
 `native/ConsentKeepAlive.swift` treats a confirmation as pending while the last
 ScreenCaptureKit outcome was a refusal and it happened less than 5 minutes ago, or while the
 confirmation is on screen (`screenCapture.confirmationShowing`).

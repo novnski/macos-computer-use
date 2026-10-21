@@ -20,7 +20,9 @@ impl EngineService for LocalEngine {
             match request {
                 EngineRequest::Snapshot => native::snapshot().map(EngineResponse::Snapshot),
                 EngineRequest::Permissions => {
-                    Ok(EngineResponse::Permissions(native::permissions()))
+                    Ok(EngineResponse::Permissions(
+                        native::permissions_with_confirmation(),
+                    ))
                 }
                 EngineRequest::Applications => {
                     native::applications().map(EngineResponse::Applications)

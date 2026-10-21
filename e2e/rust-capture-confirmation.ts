@@ -1,0 +1,270 @@
+// VM-only real-process coverage of passive confirmation evidence. A native stand-in presents
+// static text; no test answers or dismisses a real macOS dialog or changes privacy grants.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import type { Client } from "@modelcontextprotocol/client";
+import {
+  assertUserFocusKept,
+  type BackgroundApp,
+  frontmostApp,
+} from "./focus-guard.js";
+import {
+  nativeFixture,
+  type PromptReceipt,
+  permissions,
+  server,
+  until,
+} from "./rust-capture-confirmation-helpers.js";
+
+assert.equal(process.env.MACOS_COMPUTER_USE_E2E_VM, "1", "run through vm-e2e");
+assert.equal(
+  execFileSync("/usr/sbin/sysctl", ["-n", "kern.hv_vmm_present"], {
+    encoding: "utf8",
+  }).trim(),
+  "1",
+);
+const root = resolve(import.meta.dir, "..");
+const artifact = resolve(
+  root,
+  `artifacts/rust-capture-confirmation-${Date.now()}`,
+);
+const privateDirectory = resolve(artifact, "private");
+const traceFile = resolve(privateDirectory, "trace.jsonl");
+const domain = `dev.novnski.macos-computer-use.confirmation.e2e.${process.pid}`;
+const bundleId = "dev.novnski.macos-computer-use.fixture.confirmation-capture";
+await mkdir(privateDirectory, { recursive: true, mode: 0o700 });
+await chmod(privateDirectory, 0o700);
+const fixtures: BackgroundApp[] = [];
+const clients: Client[] = [];
+const evidence: Record<string, unknown> = {};
+let outcome = "failed";
+let failure: string | undefined;
+const userFront = frontmostApp();
+const capture = (client: Client) =>
+  client.callTool(
+    { name: "mcu_rust_screenshot", arguments: { app: bundleId } },
+    { timeout: 15_000 },
+  );
+async function client() {
+  const connection = await server(root, domain, traceFile);
+  clients.push(connection);
+  return connection;
+}
+async function refused(connection: Client) {
+  const result = await capture(connection);
+  const text = result.content.find((item) => item.type === "text")?.text ?? "";
+  assert.equal(result.isError, true, text);
+  assert.match(text, /screen_recording_consent_required/);
+  assert.doesNotMatch(text, /PRIVATE_.*_CANARY/);
+  assert.equal(
+    result.content.some((item) => item.type === "image"),
+    false,
+  );
+  return text;
+}
+function pendingMarker() {
+  try {
+    return (
+      execFileSync(
+        "defaults",
+        ["read", domain, "RustCaptureConfirmationPending"],
+        { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+      ).trim() === "1"
+    );
+  } catch {
+    return false;
+  }
+}
+
+try {
+  const target = await nativeFixture(
+    root,
+    privateDirectory,
+    "Confirmation Capture",
+    bundleId,
+    "e2e/CapturePrivacyFixture.swift",
+  );
+  fixtures.push(target.process);
+  await until(async () => {
+    const state = JSON.parse(await readFile(target.statePath, "utf8")) as {
+      compositorReady?: boolean;
+    };
+    return state.compositorReady === true;
+  }, "capture fixture did not reach the compositor");
+  const prompt = await nativeFixture(
+    root,
+    privateDirectory,
+    "Confirmation Stand-in",
+    "dev.novnski.macos-computer-use.fixture.capture-confirmation",
+    "e2e/RustCaptureConfirmationFixture.swift",
+    "screencaptureui",
+  );
+  fixtures.push(prompt.process);
+  const receipt = async (): Promise<PromptReceipt> =>
+    JSON.parse(await readFile(prompt.statePath, "utf8"));
+  async function mode(value: string) {
+    await writeFile(`${prompt.statePath}.cmd`, value);
+    await until(async () => {
+      const current = await receipt();
+      return current.mode === value && current.visible === (value !== "hidden");
+    }, `native prompt mode ${value} was not acknowledged on screen`);
+  }
+  const first = await client();
+  const initial = await permissions(first);
+  assert.equal(
+    initial.accessibility,
+    true,
+    "central VM must have its offline AX grant",
+  );
+  assert.equal(
+    initial.screenRecording,
+    true,
+    "central VM must have its offline capture grant",
+  );
+  assert.equal(initial.screenCapture.lastCapture, "not_attempted");
+  assert.equal(initial.screenCapture.observerActive, false);
+  evidence.beforeCapture = initial;
+  const captured = await capture(first);
+  const diagnostic =
+    captured.content.find((item) => item.type === "text")?.text ?? "";
+  assert.equal(captured.isError, false, diagnostic);
+  const metadata = JSON.parse(diagnostic) as {
+    confirmation: string;
+    app: { pid: number };
+  };
+  assert.equal(metadata.app.pid, target.process.pid);
+  assert.equal(
+    metadata.confirmation,
+    "capture_succeeded_system_confirmation_unverified",
+  );
+  const png = captured.content.find((item) => item.type === "image");
+  assert.ok(png && png.type === "image");
+  await writeFile(
+    resolve(artifact, "first-capture.png"),
+    Buffer.from(png.data, "base64"),
+  );
+  const afterCapture = await permissions(first);
+  assert.equal(afterCapture.screenCapture.lastCapture, "succeeded");
+  assert.equal(afterCapture.screenCapture.observerActive, true);
+  evidence.successIsUnverified = afterCapture;
+
+  // The window title, button title and secure value name this process. Only the unrelated
+  // static text is eligible evidence, so none of those other fields may produce a match.
+  await mode("unrelated");
+  const unrelated = await permissions(first);
+  assert.equal(unrelated.screenCapture.prompt, "absent");
+  assert.equal(unrelated.screenCapture.unresolved, false);
+  evidence.unrelatedStaticText = unrelated;
+  await mode("matching");
+  // Do not call the status tool here. Only the background first-capture watcher can save
+  // this marker, proving it detects the delayed native window off the screenshot path.
+  await until(
+    async () => pendingMarker(),
+    "first-capture watcher did not persist the delayed prompt",
+  );
+  const visible = await permissions(first);
+  assert.equal(visible.screenCapture.prompt, "visible");
+  assert.equal(visible.screenCapture.unresolved, true);
+  assert.equal(visible.screenCapture.persistenceAvailable, true);
+  evidence.delayedPrompt = { status: visible, refusal: await refused(first) };
+
+  await mode("unreadable");
+  const readsBefore = (await receipt()).reads;
+  const readStarted = performance.now();
+  const unreadable = await permissions(first);
+  const elapsedMs = performance.now() - readStarted;
+  assert.equal(unreadable.screenCapture.prompt, "indeterminate");
+  assert.equal(unreadable.screenCapture.unresolved, true);
+  assert.ok(
+    elapsedMs < 1_500,
+    `passive native fault exceeded its bounded read: ${elapsedMs} ms`,
+  );
+  await until(
+    async () => (await receipt()).reads > readsBefore,
+    "native unreadable getter was not reached",
+  );
+  evidence.unreadablePrompt = {
+    status: unreadable,
+    elapsedMs,
+    refusal: await refused(first),
+  };
+  await first.close();
+  const restarted = await client();
+  const recovered = await permissions(restarted);
+  assert.equal(recovered.screenCapture.recoveredPending, true);
+  assert.equal(recovered.screenCapture.unresolved, true);
+  assert.equal(recovered.screenCapture.prompt, "indeterminate");
+  assert.equal(recovered.screenCapture.lastCapture, "not_attempted");
+  evidence.restartWhileUnresolved = {
+    status: recovered,
+    refusal: await refused(restarted),
+  };
+
+  await mode("unrelated");
+  let absent = await permissions(restarted);
+  await until(async () => {
+    absent = await permissions(restarted);
+    return absent.screenCapture.prompt === "absent";
+  }, "a complete native read did not establish prompt absence");
+  assert.equal(absent.screenCapture.unresolved, false);
+  assert.equal(absent.screenCapture.userChoice, "unverified");
+  assert.equal(pendingMarker(), false);
+  const fresh = await capture(restarted);
+  assert.equal(fresh.isError, false);
+  evidence.absenceIsUnverified = absent;
+  evidence.freshExplicitCapture = await permissions(restarted);
+  await mode("hidden");
+  await permissions(restarted);
+  await restarted.close();
+  const third = await client();
+  const settled = await permissions(third);
+  assert.equal(settled.screenCapture.recoveredPending, false);
+  assert.equal(settled.screenCapture.lastCapture, "not_attempted");
+  assert.equal(settled.screenCapture.observerActive, false);
+  evidence.restartAfterAbsence = settled;
+  const finalReceipt = await receipt();
+  assert.equal(finalReceipt.actions, 0);
+  assert.equal(finalReceipt.inputEvents, 0);
+  assert.equal(finalReceipt.buttonTitleReads, 0);
+  assert.equal(finalReceipt.secureValueReads, 0);
+  assert.equal(finalReceipt.active, false);
+  evidence.nativeReceipt = finalReceipt;
+  assertUserFocusKept(userFront, "Rust passive capture confirmation");
+  outcome = "passed";
+} catch (error) {
+  failure = String(error);
+} finally {
+  for (const connection of clients) await connection.close().catch(() => {});
+  for (const fixture of fixtures) fixture.kill();
+  await Promise.all(fixtures.map((fixture) => fixture.exited));
+  const trace = await readFile(traceFile, "utf8").catch(() => "");
+  try {
+    assert.doesNotMatch(
+      trace,
+      /PRIVATE_.*_CANARY/,
+      "protected prompt text must never reach telemetry",
+    );
+    const marker = execFileSync("defaults", ["export", domain, "-"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    assert.doesNotMatch(marker, /PRIVATE_.*_CANARY/);
+  } catch (error) {
+    outcome = "failed";
+    failure ??= String(error);
+  } finally {
+    try {
+      execFileSync("defaults", ["delete", domain], { stdio: "ignore" });
+    } catch {
+      /* isolated domain may not have been created */
+    }
+    await writeFile(
+      resolve(artifact, "result.json"),
+      `${JSON.stringify({ outcome, failure, evidence, traceFile, scope: "native stand-in; real macOS Allow/Deny not exercised" }, null, 2)}\n`,
+    );
+  }
+}
+assert.equal(outcome, "passed", failure ?? "confirmation suite failed");
+console.log(`rust capture confirmation passed: ${artifact}`);

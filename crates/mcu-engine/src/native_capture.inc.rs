@@ -43,7 +43,13 @@
         if let Some(reason) = capture_exclusion_reason(&app) {
             return Err(EngineError::CaptureExcluded(reason));
         }
-        let mut raw = sck_window_rgba(app.pid, window_id, bounds, control)?;
+        // Target selection/privacy IPC can outlive the first passive check. Observe again
+        // before native capture rather than dispatching while a prompt is known unresolved.
+        capture_require_confirmation_answer()?;
+        capture_checkpoint(control)?;
+        let captured = sck_window_rgba(app.pid, window_id, bounds, control);
+        capture_record_consent_outcome(&captured);
+        let mut raw = captured?;
         capture_checkpoint(control)?;
         let redacted_regions = capture_secure_regions(&window, control)?;
         if before != redacted_regions || capture_window_frame(&window, control)? != frame {
@@ -58,7 +64,8 @@
             return Err(EngineError::CaptureExcluded(reason));
         }
         capture_checkpoint(control)?;
-        capture_watch_first_confirmation();
+        capture_require_confirmation_answer()?;
+        capture_checkpoint(control)?;
         Ok(ScreenCapture {
             app,
             window_id,

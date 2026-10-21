@@ -39,10 +39,14 @@ pub use distractions::Distraction;
 mod capture;
 mod recording;
 pub use recording::{RecordingOptions, RecordingStatus};
+mod capture_consent;
 pub mod substitutions;
 pub use capture::{CaptureDisplay, CaptureOptions, ScreenCapture};
 mod display_capture;
 pub use display_capture::{DisplayCapture, DisplayCaptureOptions, DisplayCaptureWindow};
+pub use capture_consent::{
+    CaptureConsentOutcome, CaptureConsentStatus, CapturePromptState, CaptureUserChoice, Permissions,
+};
 
 const DEFAULT_OBSERVATION_TTL: Duration = Duration::from_secs(60);
 const MAX_ACTIVE_OBSERVATIONS: usize = 64;
@@ -152,15 +156,6 @@ pub struct PlatformCapabilities {
     pub accessibility_api: bool,
     pub screen_capture_api: bool,
     pub gpui_shell: bool,
-}
-
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Permissions {
-    pub accessibility: bool,
-    pub screen_recording: bool,
-    /// Permission reads in this phase are passive and never raise a system prompt.
-    pub passive: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -592,6 +587,7 @@ mod native {
     include!("native_capture_privacy.inc.rs");
     include!("native_capture_consent.inc.rs");
     include!("native_recording_policy.inc.rs");
+    include!("native_capture_confirmation_probe.inc.rs");
     include!("native_policy.inc.rs");
     include!("native_blockers.inc.rs");
     include!("native_distractions.inc.rs");
