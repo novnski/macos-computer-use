@@ -25,6 +25,7 @@ import {
 } from "./focus-guard.js";
 import { rustObservation } from "./rust-observation-result.js";
 import { runCoreScenarios } from "./rust-type-text-core.js";
+import { assertStructuredError } from "./rust-type-text-envelope.js";
 import { runPostconsumeScenarios } from "./rust-type-text-postconsume.js";
 import { assertTypeTextTrace } from "./rust-type-text-trace.js";
 import { signForTests } from "./sign.js";
@@ -289,14 +290,11 @@ try {
         : code === "application_not_found"
           ? "error"
           : "refused";
-    requireTrue(
-      isDeepStrictEqual(reply.structuredContent, {
-        ok: false,
-        code,
-        outcome,
-      }),
-      `wrong structured ${code} refusal`,
-    );
+    assertStructuredError(reply.structuredContent, {
+      ok: false,
+      code,
+      outcome,
+    });
     const message = resultText(reply);
     requireTrue(message.includes(code), `wrong refusal code, expected ${code}`);
     if (outcome === "unknown")
