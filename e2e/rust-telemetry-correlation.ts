@@ -133,6 +133,10 @@ export async function telemetryCorrelation(
     traceId: randomUUID(),
     spanId: randomUUID(),
   };
+  const sequenceTraces = ["wait", "batch", "workflow"].map((operation) => ({
+    operation,
+    trace: { ...gatewayIncoming, traceId: randomUUID(), spanId: randomUUID() },
+  }));
   try {
     await eventually(
       async () => Boolean(await stat(ready).catch(() => undefined)),
@@ -225,6 +229,39 @@ export async function telemetryCorrelation(
       { timeout: 30_000 },
     );
     assert.equal(observed.isError, false, JSON.stringify(observed));
+    for (const { operation, trace: sequenceTrace } of sequenceTraces) {
+      const refusedSequence = await client.callTool({
+        name: `mcu_rust_${operation}`,
+        arguments:
+          operation === "wait"
+            ? {
+                session_id: opened,
+                app: `${bundleId}.missing`,
+                condition: {
+                  kind: "element_exists",
+                  identifier: "batch.increment",
+                },
+                timeout_ms: 1000,
+              }
+            : {
+                session_id: opened,
+                observation_id: "00000000-0000-4000-8000-000000000000",
+                steps: [{ kind: "press", identifier: "batch.increment" }],
+                timeout_ms: 1000,
+              },
+        _meta: {
+          "dev.novnski.macos-computer-use/trace": {
+            version: 1,
+            trace: sequenceTrace,
+          },
+        },
+      });
+      assert.equal(
+        refusedSequence.isError,
+        true,
+        `${operation} refuses missing authority/app`,
+      );
+    }
     const failed = await client.callTool({
       name: "mcu_rust_observe",
       arguments: { session_id: opened, app: `${bundleId}.missing`, limit: 10 },
@@ -333,6 +370,40 @@ export async function telemetryCorrelation(
         `missing failed tool span from ${component}`,
       );
     assert.ok(failedSpans.length >= 4);
+    const sequenceSpanCounts: Record<string, number> = {};
+    for (const { operation, trace: sequenceTrace } of sequenceTraces) {
+      const spans = events.filter(
+        (event) =>
+          event.traceId === sequenceTrace.traceId && event.event === "span_end",
+      );
+      const proxySpan = spans.find(
+        (event) => event.component === "mcu-gateway-proxy",
+      );
+      assert.equal(proxySpan?.parentSpanId, sequenceTrace.spanId);
+      const spanIds = new Set(spans.map((event) => event.spanId));
+      for (const component of [
+        "mcu-gateway-proxy",
+        "mcu-gateway-daemon",
+        "mcu-server",
+        "mcu-app",
+      ]) {
+        const span = spans.find((event) => event.component === component);
+        assert.ok(span, `${operation} missing correlated ${component}`);
+        if (component !== "mcu-gateway-proxy")
+          assert.ok(
+            spanIds.has(span.parentSpanId),
+            `${operation} missing parent of ${component}`,
+          );
+        for (const field of ["runId", "suite", "taskId", "episodeId"] as const)
+          assert.equal(span[field], sequenceTrace[field]);
+      }
+      assert.equal(
+        spans.find((event) => event.component === "mcu-server")?.fields
+          ?.operation,
+        `mcp.rust_${operation}`,
+      );
+      sequenceSpanCounts[operation] = spans.length;
+    }
     return {
       traceId: proxy.traceId,
       components: correlated.map((event) => event.component),
@@ -340,6 +411,7 @@ export async function telemetryCorrelation(
       traceFiles: files,
       failedTraceId: failedIncoming.traceId,
       failedSpanCount: failedSpans.length,
+      sequenceSpanCounts,
     };
   } finally {
     if (opened)

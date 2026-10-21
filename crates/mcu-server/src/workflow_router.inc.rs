@@ -124,6 +124,7 @@ impl MigrationServer {
                 condition: params.condition.into(),
                 timeout_ms: params.timeout_ms.unwrap_or(5_000),
             }),
+            "mcp.rust_wait",
             cancellation,
         )
         .await
@@ -138,8 +139,12 @@ impl MigrationServer {
         Parameters(params): Parameters<RustSequenceParams>,
         cancellation: CancellationToken,
     ) -> CallToolResult {
-        self.sequence_request(EngineRequest::Batch(params.into()), cancellation)
-            .await
+        self.sequence_request(
+            EngineRequest::Batch(params.into()),
+            "mcp.rust_batch",
+            cancellation,
+        )
+        .await
     }
 
     #[tool(
@@ -151,8 +156,12 @@ impl MigrationServer {
         Parameters(params): Parameters<RustSequenceParams>,
         cancellation: CancellationToken,
     ) -> CallToolResult {
-        self.sequence_request(EngineRequest::Workflow(params.into()), cancellation)
-            .await
+        self.sequence_request(
+            EngineRequest::Workflow(params.into()),
+            "mcp.rust_workflow",
+            cancellation,
+        )
+        .await
     }
 }
 
@@ -160,15 +169,30 @@ impl MigrationServer {
     async fn sequence_request(
         &self,
         request: EngineRequest,
+        operation: &'static str,
         cancellation: CancellationToken,
     ) -> CallToolResult {
+        let trace = request_trace();
+        let span = self
+            .telemetry
+            .span(SafeLabel::from_static(operation), trace.clone());
         let result = self
-            .cancellable_engine_call(
-                request,
-                TraceContext::root().with_benchmark_env(),
-                cancellation,
-            )
+            .cancellable_engine_call(request, trace.child(), cancellation)
             .await;
+        let (outcome, code) = match &result {
+            Ok(
+                EngineResponse::Wait(_) | EngineResponse::Batch(_) | EngineResponse::Workflow(_),
+            ) => (Outcome::Success, None),
+            Ok(_) => (
+                Outcome::Error,
+                Some(SafeLabel::from_static("workflow_response_mismatch")),
+            ),
+            Err(error) => (
+                error_outcome(error),
+                Some(SafeLabel::from_static("workflow_failed")),
+            ),
+        };
+        span.finish(outcome, code);
         match result {
             Ok(EngineResponse::Wait(result)) => CallToolResult::success(vec![ContentBlock::text(
                 serde_json::to_string(&result).expect("wait result serializes"),

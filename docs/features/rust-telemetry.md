@@ -38,6 +38,10 @@ The `rust-telemetry` VM E2E must cover these failures before this lane is promot
 10. A diagnostic input ends without a newline, including a valid JSON object or a scan-limit
     cutoff: only newline-terminated records contribute counters, and `truncated` is true. A
     trailing partial record must not manufacture clean-exit evidence or malformed-record counts.
+11. RM-043 wait, batch and workflow calls preserve incoming trace metadata across gateway,
+    server and engine, including refusals for a missing app or stale observation authority.
+    Their server spans use fixed operation labels; telemetry does not change the request,
+    authority consumption, deadline, cancellation or action result.
 
 Only the orchestrator runs the suite in a lab VM. The receipt records the exact binary hashes,
 trace filenames, outcome counts, correlation checks and terminal records. Raw logs stay in the
