@@ -635,6 +635,12 @@ mod native {
     include!("native_drag_effect.inc.rs");
     include!("native_actions.inc.rs");
     include!("native_type_text.inc.rs");
+    include!("native_type_text_routes.inc.rs");
+    include!("native_type_text_key_plan.inc.rs");
+    include!("native_type_text_key_focus.inc.rs");
+    include!("native_type_text_key_dispatch.inc.rs");
+    include!("native_type_text_keys.inc.rs");
+    include!("native_type_text_key_flow.inc.rs");
     include!("native_type_text_reads.inc.rs");
     include!("native_capture.inc.rs");
     include!("native_policy.inc.rs");

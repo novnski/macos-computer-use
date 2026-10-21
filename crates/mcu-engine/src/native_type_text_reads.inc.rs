@@ -1,3 +1,9 @@
+    #[derive(Clone, Copy)]
+    enum TypeFocusPolicy {
+        AppFocusedElement,
+        ObservedDescendant,
+    }
+
     struct PassiveValidatedTypeTarget(ValidatedTarget);
 
     // SAFETY: the retained AXUIElementRef in ValidatedTarget can cross threads. The worker
@@ -5,11 +11,160 @@
     // observation-store or lease write authority. A late send is discarded with the receiver.
     unsafe impl Send for PassiveValidatedTypeTarget {}
 
+    struct TypePreconsumeKeyInput {
+        state: StoredObservation,
+        focused_id: String,
+        prior: PassiveTypeElement,
+        window: PassiveTypeElement,
+        before: Option<String>,
+        range: Option<TextRange>,
+        focus_policy: TypeFocusPolicy,
+        foreground: bool,
+        deadline: Instant,
+    }
+
+    impl TypePreconsumeKeyInput {
+        fn read(self) -> Result<PassiveValidatedTypeTarget, EngineError> {
+            let pid = self.state.app.pid;
+            let refreshed = validated_target(&self.state, &self.focused_id)
+                .map_err(|_| EngineError::ElementChanged)?;
+            if Instant::now() >= self.deadline {
+                return Err(type_key_preflight_unavailable());
+            }
+            if refreshed.observed.secure {
+                return Err(EngineError::SecureField);
+            }
+            let same_target = (unsafe {
+                CFEqual(refreshed.element.as_CFTypeRef(), self.prior.0.as_CFTypeRef())
+            }) != 0;
+            let same_window = type_window_of(&refreshed.element).is_some_and(|current| {
+                (unsafe { CFEqual(current.as_CFTypeRef(), self.window.0.as_CFTypeRef()) }) != 0
+            });
+            if !same_target || !same_window
+                || type_focus_for_policy(&refreshed.element, pid, self.focus_policy).is_err()
+                || (self.foreground && !type_foreground_window_matches(pid, &self.window.0))
+                || self.before.as_deref().is_some_and(|value| {
+                    type_read_value(&refreshed.element).as_deref() != Some(value)
+                })
+                || self.range.is_some_and(|range| type_read_range(&refreshed.element) != Some(range))
+            {
+                return Err(EngineError::ElementChanged);
+            }
+            if Instant::now() >= self.deadline {
+                return Err(type_key_preflight_unavailable());
+            }
+            Ok(PassiveValidatedTypeTarget(refreshed))
+        }
+    }
+
+    fn type_key_preflight_unavailable() -> EngineError {
+        EngineError::ActionPreparation("focused text preflight did not finish before its deadline".to_string())
+    }
+
+    struct TypePreconsumeKeyExpectation<'a> {
+        focused_id: &'a str,
+        prior: &'a AXUIElement,
+        window: &'a AXUIElement,
+        before: Option<&'a str>,
+        range: Option<TextRange>,
+        focus_policy: TypeFocusPolicy,
+        foreground: bool,
+    }
+
+    fn type_preconsume_key_target(
+        state: &StoredObservation,
+        expectation: TypePreconsumeKeyExpectation<'_>,
+        before_dispatch: &mut impl FnMut() -> Result<(), EngineError>,
+    ) -> Result<ValidatedTarget, EngineError> {
+        before_dispatch()?;
+        let pid = state.app.pid;
+        if process_terminated(pid) {
+            return Err(EngineError::ApplicationNotFound);
+        }
+        let deadline = Instant::now() + Duration::from_millis(1_300);
+        let Some(permit) = super::SuccessorReadPermit::acquire() else {
+            return Err(type_key_preflight_unavailable());
+        };
+        let input = TypePreconsumeKeyInput {
+            state: state.clone(),
+            focused_id: expectation.focused_id.to_string(),
+            prior: PassiveTypeElement(expectation.prior.clone()),
+            window: PassiveTypeElement(expectation.window.clone()),
+            before: expectation.before.map(str::to_string),
+            range: expectation.range,
+            focus_policy: expectation.focus_policy,
+            foreground: expectation.foreground,
+            deadline,
+        };
+        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+        let spawned = std::thread::Builder::new()
+            .name("mcu-type-lease-preflight-ax".to_string())
+            .spawn(move || {
+                let _permit = permit;
+                let _ = sender.send(input.read());
+            });
+        if spawned.is_err() {
+            before_dispatch()?;
+            return Err(type_key_preflight_unavailable());
+        }
+        loop {
+            before_dispatch()?;
+            if process_terminated(pid) {
+                return Err(EngineError::ApplicationNotFound);
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(type_key_preflight_unavailable());
+            }
+            match receiver.recv_timeout(remaining.min(Duration::from_millis(25))) {
+                Ok(result) => {
+                    before_dispatch()?;
+                    if process_terminated(pid) {
+                        return Err(EngineError::ApplicationNotFound);
+                    }
+                    if Instant::now() >= deadline {
+                        return Err(type_key_preflight_unavailable());
+                    }
+                    return result.map(|target| target.0);
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    before_dispatch()?;
+                    return Err(type_key_preflight_unavailable());
+                }
+            }
+        }
+    }
+
+    struct TypePostconsumeExpectation<'a> {
+        element_id: &'a str,
+        before: Option<&'a str>,
+        range: Option<TextRange>,
+        focus_policy: TypeFocusPolicy,
+        window: Option<&'a AXUIElement>,
+        foreground: bool,
+    }
+
+    struct TypePostconsumeInput {
+        state: StoredObservation,
+        element_id: String,
+        before: Option<String>,
+        range: Option<TextRange>,
+        focus_policy: TypeFocusPolicy,
+        window: Option<PassiveTypeElement>,
+        foreground: bool,
+        deadline: Instant,
+    }
+
+    impl TypePostconsumeInput {
+        fn read(self) -> Result<PassiveValidatedTypeTarget, EngineError> {
+            type_post_consume_target_passive(&self).map(PassiveValidatedTypeTarget)
+        }
+    }
+
     fn type_post_consume_target(
         state: &StoredObservation,
-        element_id: &str,
-        before: &str,
-        old_range: TextRange,
+        expectation: TypePostconsumeExpectation<'_>,
         checkpoint: &mut impl FnMut() -> Result<(), EngineError>,
     ) -> Result<ValidatedTarget, EngineError> {
         let pid = state.app.pid;
@@ -19,9 +174,16 @@
             type_dispatched_checkpoint(pid, checkpoint)?;
             return Err(EngineError::TypeTextOutcomeUnknown);
         };
-        let state = state.clone();
-        let element_id = element_id.to_string();
-        let before = before.to_string();
+        let input = TypePostconsumeInput {
+            state: state.clone(),
+            element_id: expectation.element_id.to_string(),
+            before: expectation.before.map(str::to_string),
+            range: expectation.range,
+            focus_policy: expectation.focus_policy,
+            window: expectation.window.map(|window| PassiveTypeElement(window.clone())),
+            foreground: expectation.foreground,
+            deadline,
+        };
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
         let spawned = std::thread::Builder::new()
             .name("mcu-type-prewrite-ax".to_string())
@@ -29,15 +191,7 @@
                 let _permit = permit;
                 // All work here is passive. In particular, the worker never consumes or
                 // publishes an observation and cannot dispatch the eventual AX write.
-                let result = type_post_consume_target_passive(
-                    &state,
-                    &element_id,
-                    &before,
-                    old_range,
-                    deadline,
-                )
-                .map(PassiveValidatedTypeTarget);
-                let _ = sender.send(result);
+                let _ = sender.send(input.read());
             });
         if spawned.is_err() {
             type_dispatched_checkpoint(pid, checkpoint)?;
@@ -66,33 +220,42 @@
         }
     }
 
-    fn type_post_consume_target_passive(
-        state: &StoredObservation,
-        element_id: &str,
-        before: &str,
-        old_range: TextRange,
-        deadline: Instant,
-    ) -> Result<ValidatedTarget, EngineError> {
-        let target = validated_target(state, element_id)
+    fn type_post_consume_target_passive(input: &TypePostconsumeInput) -> Result<ValidatedTarget, EngineError> {
+        let target = validated_target(&input.state, &input.element_id)
             .map_err(|_| EngineError::TypeTextOutcomeUnknown)?;
-        if Instant::now() >= deadline {
+        if Instant::now() >= input.deadline {
             return Err(EngineError::TypeTextOutcomeUnknown);
         }
-        let pid = state.app.pid;
+        let pid = input.state.app.pid;
         let identity_matches = target.observed.focused == Some(true)
-            && type_focus_matches(&target.element, pid).is_ok();
-        if !identity_matches || Instant::now() >= deadline {
+            && match input.focus_policy {
+                TypeFocusPolicy::AppFocusedElement => type_focus_matches(&target.element, pid).is_ok(),
+                TypeFocusPolicy::ObservedDescendant => type_key_focus_matches(&target.element, pid).is_ok(),
+            };
+        if !identity_matches || Instant::now() >= input.deadline {
             return Err(EngineError::TypeTextOutcomeUnknown);
         }
-        let current_value = type_read_value(&target.element);
-        if Instant::now() >= deadline {
+        let value_matches = input.before.as_deref().is_none_or(|before| {
+            let current_value = type_read_value(&target.element);
+            current_value.as_deref() == Some(before)
+                && current_value.as_deref().map(type_value_fingerprint)
+                    == target.observed.value_fingerprint
+        });
+        if Instant::now() >= input.deadline {
             return Err(EngineError::TypeTextOutcomeUnknown);
         }
-        let unchanged = current_value.as_deref() == Some(before)
-            && current_value.as_deref().map(type_value_fingerprint)
-                == target.observed.value_fingerprint
-            && type_read_range(&target.element) == Some(old_range);
-        if !unchanged || Instant::now() >= deadline {
+        let range_matches = input.range.is_none_or(|range| type_read_range(&target.element) == Some(range));
+        let window_matches = input.window.as_ref().is_none_or(|expected| {
+            type_window_of(&target.element).is_some_and(|current| {
+                (unsafe { CFEqual(current.as_CFTypeRef(), expected.0.as_CFTypeRef()) }) != 0
+            })
+        });
+        let foreground_matches = !input.foreground || input.window.as_ref().is_some_and(|window| {
+            type_foreground_window_matches(pid, &window.0)
+                && type_focus_matches(&target.element, pid).is_ok()
+        });
+        let unchanged = value_matches && range_matches && window_matches && foreground_matches;
+        if !unchanged || Instant::now() >= input.deadline {
             return Err(EngineError::TypeTextOutcomeUnknown);
         }
         Ok(target)
@@ -106,12 +269,23 @@
     unsafe impl Send for PassiveTypeElement {}
 
     impl PassiveTypeElement {
-        fn verify(self, pid: i32, expected: &str, selection: TextRange, deadline: Instant) -> bool {
+        fn verify(
+            self,
+            pid: i32,
+            expected: &str,
+            selection: TextRange,
+            focus_policy: TypeFocusPolicy,
+            deadline: Instant,
+        ) -> bool {
             loop {
                 if Instant::now() >= deadline {
                     return false;
                 }
-                if type_focus_matches(&self.0, pid).is_ok() {
+                let focus_matches = match focus_policy {
+                    TypeFocusPolicy::AppFocusedElement => type_focus_matches(&self.0, pid).is_ok(),
+                    TypeFocusPolicy::ObservedDescendant => type_key_focus_matches(&self.0, pid).is_ok(),
+                };
+                if focus_matches {
                     if Instant::now() >= deadline {
                         return false;
                     }
@@ -138,6 +312,7 @@
         pid: i32,
         expected: &str,
         selection: TextRange,
+        focus_policy: TypeFocusPolicy,
     ) -> Result<bool, EngineError> {
         if process_terminated(pid) {
             return Err(EngineError::AppTerminatedDuringInput);
@@ -159,7 +334,7 @@
             .name("mcu-type-readback-ax".to_string())
             .spawn(move || {
                 let _permit = permit;
-                let verified = target.verify(pid, &expected, selection, deadline);
+                let verified = target.verify(pid, &expected, selection, focus_policy, deadline);
                 let _ = sender.send(verified);
             });
         if spawned.is_err() {

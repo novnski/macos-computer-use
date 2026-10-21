@@ -200,9 +200,20 @@ mod native {
         Err(EngineError::UnsupportedPlatform)
     }
 
-    pub fn type_text(
+    pub(super) struct PreparedTypeText;
+
+    pub(super) fn prepare_type_text(
         _state: &StoredObservation,
         _options: &TypeTextOptions,
+    ) -> Result<PreparedTypeText, EngineError> {
+        Err(EngineError::UnsupportedPlatform)
+    }
+
+    pub(super) fn execute_type_text(
+        _state: &StoredObservation,
+        _options: &TypeTextOptions,
+        _prepared: PreparedTypeText,
+        _before_dispatch: impl FnMut() -> Result<(), EngineError>,
         _consume: impl FnOnce() -> Result<(), EngineError>,
         _checkpoint: impl FnMut() -> Result<(), EngineError>,
     ) -> Result<ActionResult, EngineError> {

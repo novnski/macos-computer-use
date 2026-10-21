@@ -1,43 +1,43 @@
-    /// A focused text edit has one selected route and one consumed observation. A write that
-    /// might have reached the app never causes a second write through another route.
-    pub fn type_text(
+    pub(super) struct PreparedAxTypeText {
+        started: Instant,
+        focused_id: String,
+        target: ValidatedTarget,
+        before: String,
+        old_range: TextRange,
+        selection: TextRange,
+        expected: String,
+        expected_range: TextRange,
+        text_units: usize,
+        previous_units: usize,
+        route: TextDeliveryRoute,
+    }
+
+    /// D1 AX/value preflight remains a distinct route; it sends no input and can run before
+    /// any optional foreground activation. Execution consumes authority exactly once.
+    fn prepare_type_text_ax(
         state: &StoredObservation,
         options: &TypeTextOptions,
-        consume: impl FnOnce() -> Result<(), EngineError>,
-        mut checkpoint: impl FnMut() -> Result<(), EngineError>,
-    ) -> Result<ActionResult, EngineError> {
+    ) -> Result<PreparedAxTypeText, EngineError> {
         let text_units = options.text.encode_utf16().count();
         if !(1..=100_000).contains(&text_units) {
             return Err(EngineError::InvalidInput(
                 "text must contain 1 to 100000 UTF-16 units".to_string(),
             ));
         }
-        // Line and tab semantics require the dedicated typed-key stage. AX can interpret these
-        // as editing commands, so this stage accepts literal printable text only.
-        if options.text.chars().any(char::is_control) {
+        // Explicit AX/value delivery treats only Tab/Return as literal control text. All
+        // other controls are rejected before the observation can be consumed.
+        if options
+            .text
+            .chars()
+            .any(|scalar| scalar.is_control() && !matches!(scalar, '\t' | '\n' | '\r'))
+        {
             return Err(EngineError::UnsupportedTextCharacter);
         }
         if process_terminated(state.app.pid) {
             return Err(EngineError::ApplicationNotFound);
         }
         let started = Instant::now();
-        let focused = state
-            .elements
-            .iter()
-            // A window/app can report focus alongside a descendant. Keep preorder
-            // among content rows, but do not let a container mask its focused child.
-            .find(|element| {
-                element.focused == Some(true)
-                    && !matches!(element.role.as_deref(), Some("AXApplication" | "AXWindow"))
-            })
-            .ok_or(EngineError::NoFocusedElement)?;
-        if options
-            .expected_element_id
-            .as_deref()
-            .is_some_and(|id| id != focused.id)
-        {
-            return Err(EngineError::ElementChanged);
-        }
+        let focused = type_observed_focus(state, options)?;
         let target = validated_target(state, &focused.id)?;
         if target.observed.focused != Some(true) {
             return Err(EngineError::ElementChanged);
@@ -103,10 +103,42 @@
             TextRoute::Auto if matches!(pointer_app_kind(&target.app), PointerAppKind::Chromium)
                 && value_settable => TextDeliveryRoute::Value,
             TextRoute::Auto if ax_settable => TextDeliveryRoute::Accessibility,
+            TextRoute::Keys => return Err(EngineError::TextRouteUnavailable),
             _ => return Err(EngineError::TextRouteUnavailable),
         };
         target.element.set_messaging_timeout(3.0)
             .map_err(|_| EngineError::ActionPreparation("typing timeout setup failed".to_string()))?;
+        Ok(PreparedAxTypeText {
+            started,
+            focused_id: focused.id.clone(),
+            target,
+            before,
+            old_range,
+            selection,
+            expected,
+            expected_range,
+            text_units,
+            previous_units: total_units,
+            route,
+        })
+    }
+
+    fn execute_type_text_ax(
+        state: &StoredObservation,
+        options: &TypeTextOptions,
+        prepared: PreparedAxTypeText,
+        mut before_dispatch: impl FnMut() -> Result<(), EngineError>,
+        consume: impl FnOnce() -> Result<(), EngineError>,
+        mut checkpoint: impl FnMut() -> Result<(), EngineError>,
+    ) -> Result<ActionResult, EngineError> {
+        let PreparedAxTypeText {
+            started, focused_id, target, before, old_range, selection, expected,
+            expected_range, text_units, previous_units, route,
+        } = prepared;
+        let selected_attribute: AXAttribute<CFType> =
+            AXAttribute::new(&CFString::from_static_string(kAXSelectedTextAttribute));
+        let range_attribute: AXAttribute<CFType> =
+            AXAttribute::new(&CFString::from_static_string(kAXSelectedTextRangeAttribute));
         // The last pre-write check compares the whole readable value, selection and actual
         // AXFocusedUIElement. It cannot make concurrent edits atomic; any resulting mismatch
         // after dispatch remains an uncertain result and must be observed afresh.
@@ -115,15 +147,21 @@
             || type_read_range(&target.element) != Some(old_range) {
             return Err(EngineError::ElementChanged);
         }
+        before_dispatch()?;
         consume()?;
         // Authority is spent. Re-resolve identity and read the live focused value/UTF-16
         // selection immediately before the first write. A failed read here cannot
         // establish that no write happened elsewhere, so never report a replayable refusal.
         let target = type_post_consume_target(
             state,
-            &focused.id,
-            &before,
-            old_range,
+            TypePostconsumeExpectation {
+                element_id: &focused_id,
+                before: Some(&before),
+                range: Some(old_range),
+                focus_policy: TypeFocusPolicy::AppFocusedElement,
+                window: None,
+                foreground: false,
+            },
             &mut checkpoint,
         )?;
         // NativeAxReadBudget resets the returned element's messaging timeout on Drop.
@@ -132,6 +170,7 @@
             .map_err(|_| EngineError::TypeTextOutcomeUnknown)?;
         type_dispatched_checkpoint(target.app.pid, &mut checkpoint)?;
         let mut write_ok = true;
+        let mut text_write_attempted = false;
         match route {
             TextDeliveryRoute::Accessibility => {
                 if options.mode == TypeTextMode::Replace {
@@ -145,6 +184,7 @@
                             target.app.pid,
                             &before,
                             selection,
+                            TypeFocusPolicy::AppFocusedElement,
                         )?;
                     }
                 }
@@ -152,29 +192,44 @@
                     target.element.set_messaging_timeout(3.0)
                         .map_err(|_| EngineError::TypeTextOutcomeUnknown)?;
                     type_dispatched_checkpoint(target.app.pid, &mut checkpoint)?;
+                    text_write_attempted = true;
                     write_ok = target.element
                         .set_attribute(&selected_attribute, CFString::new(&options.text).into_CFType())
                         .is_ok();
                 }
             }
             TextDeliveryRoute::Value => {
+                text_write_attempted = true;
                 write_ok = target.element.set_value(CFString::new(&expected).into_CFType()).is_ok();
                 if write_ok {
                     type_dispatched_checkpoint(target.app.pid, &mut checkpoint)?;
                     write_ok = type_set_range(&target.element, &range_attribute, expected_range).is_ok();
                 }
             }
+            _ => return Err(EngineError::TypeTextOutcomeUnknown),
         }
         // A timed-out AX set may arrive later. Poll only; never replay or switch route.
-        let verified = type_verify_edit(&target.element, target.app.pid, &expected, expected_range)?;
-        let mut result = action_result(target.app, &focused.id, "TypeText", started);
+        let verified = type_verify_edit(
+            &target.element,
+            target.app.pid,
+            &expected,
+            expected_range,
+            TypeFocusPolicy::AppFocusedElement,
+        )?;
+        let mut result = action_result(target.app, &focused_id, "TypeText", started);
         result.typing = Some(TypingResult {
             mode: options.mode,
             route,
             verified,
             verification: if verified { TypingVerification::Exact } else { TypingVerification::Unconfirmed },
+            total_utf16_units: text_units,
+            posted_utf16_units: if text_write_attempted { text_units } else { 0 },
+            confirmed_utf16_units: if verified { text_units } else { 0 },
+            segments_posted: usize::from(text_write_attempted),
+            control_keys_posted: 0,
+            focus_transitions: 0,
             replaced: (options.mode == TypeTextMode::Replace).then_some(ReplacedTextResult {
-                previous_length: total_units,
+                previous_length: previous_units,
             }),
         });
         if !verified {

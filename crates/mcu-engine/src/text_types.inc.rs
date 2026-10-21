@@ -11,6 +11,8 @@ pub struct TypeTextOptions {
     #[serde(default)]
     pub text_route: TextRoute,
     #[serde(default)]
+    pub delivery: KeyDelivery,
+    #[serde(default)]
     pub expected_element_id: Option<String>,
 }
 
@@ -22,6 +24,7 @@ impl std::fmt::Debug for TypeTextOptions {
             .field("mode", &self.mode)
             .field("overwrite", &self.overwrite)
             .field("text_route", &self.text_route)
+            .field("delivery", &self.delivery)
             .field("expected_element_id", &self.expected_element_id)
             .finish()
     }
@@ -41,6 +44,7 @@ pub enum TextRoute {
     #[default]
     Auto,
     Accessibility,
+    Keys,
     Value,
 }
 
@@ -48,6 +52,9 @@ pub enum TextRoute {
 #[serde(rename_all = "snake_case")]
 pub enum TextDeliveryRoute {
     Accessibility,
+    Keys,
+    KeysLines,
+    KeysFields,
     Value,
 }
 
@@ -72,6 +79,13 @@ pub struct TypingResult {
     pub route: TextDeliveryRoute,
     pub verified: bool,
     pub verification: TypingVerification,
+    /// Source UTF-16 units, so a normalized CRLF still counts as two requested units.
+    pub total_utf16_units: usize,
+    pub posted_utf16_units: usize,
+    pub confirmed_utf16_units: usize,
+    pub segments_posted: usize,
+    pub control_keys_posted: usize,
+    pub focus_transitions: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub replaced: Option<ReplacedTextResult>,
 }

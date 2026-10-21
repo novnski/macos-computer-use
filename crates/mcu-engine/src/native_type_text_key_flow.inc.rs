@@ -1,0 +1,161 @@
+    fn execute_type_text_keys(
+        state: &StoredObservation,
+        options: &TypeTextOptions,
+        prepared: PreparedKeyTypeText,
+        mut before_dispatch: impl FnMut() -> Result<(), EngineError>,
+        consume: impl FnOnce() -> Result<(), EngineError>,
+        mut checkpoint: impl FnMut() -> Result<(), EngineError>,
+    ) -> Result<ActionResult, EngineError> {
+        let PreparedKeyTypeText {
+            started, focused_id, target, window, plan, before, old_range, selection,
+            previous_units, focus_policy, grid_cell, route,
+        } = prepared;
+        let pid = state.app.pid;
+        // The optional lease is active. Only an in-deadline passive revalidation of the
+        // original observed control and window may authorize consumption.
+        let _refreshed = type_preconsume_key_target(
+            state,
+            TypePreconsumeKeyExpectation {
+                focused_id: &focused_id,
+                prior: &target.element,
+                window: &window,
+                before: before.as_deref(),
+                range: old_range,
+                focus_policy,
+                foreground: matches!(options.delivery, KeyDelivery::ForegroundLease),
+            },
+            &mut before_dispatch,
+        )?;
+        consume()?;
+        let target = type_post_consume_target(
+            state,
+            TypePostconsumeExpectation {
+                element_id: &focused_id,
+                before: before.as_deref(),
+                range: old_range,
+                focus_policy,
+                window: Some(&window),
+                foreground: matches!(options.delivery, KeyDelivery::ForegroundLease),
+            },
+            &mut checkpoint,
+        )?;
+        type_dispatched_checkpoint(pid, &mut checkpoint)?;
+        let mut progress = TypeKeyProgress::new(plan.total_source_units);
+        let front_before = super::focus::frontmost_pid();
+        let result_context = TypeKeyResultContext {
+            state, options, focused_id: &focused_id, route, previous_units, started, front_before,
+        };
+        let finish = |progress: &TypeKeyProgress, verified: bool, error: Option<&'static str>| {
+            result_context.finish(progress, verified, error)
+        };
+
+        if options.mode == TypeTextMode::Replace {
+            let Some(all) = selection else {
+                return Ok(finish(&progress, false, Some("replace_selection_unconfirmed")));
+            };
+            target.element.set_messaging_timeout(3.0)
+                .map_err(|_| EngineError::TypeTextOutcomeUnknown)?;
+            type_dispatched_checkpoint(pid, &mut checkpoint)?;
+            let attribute: AXAttribute<CFType> =
+                AXAttribute::new(&CFString::from_static_string(kAXSelectedTextRangeAttribute));
+            if type_set_range(&target.element, &attribute, all).is_err() {
+                return Ok(finish(&progress, false, Some("replace_selection_unconfirmed")));
+            }
+            type_dispatched_checkpoint(pid, &mut checkpoint)?;
+            let Some(prior) = before.as_deref() else {
+                return Ok(finish(&progress, false, Some("replace_selection_unconfirmed")));
+            };
+            if !type_verify_edit(&target.element, pid, prior, all, focus_policy)? {
+                return Ok(finish(&progress, false, Some("replace_selection_unconfirmed")));
+            }
+        }
+        let mut current = TypeFocusSnapshot {
+            element: target.element.clone(),
+            value: before,
+            range: selection,
+            grid_cell,
+        };
+        let step_count = plan.steps.len();
+        for (index, step) in plan.steps.into_iter().enumerate() {
+            let last = index + 1 == step_count;
+            match step {
+                PreparedTypeKeyStep::Run(run) => {
+                    let expected = type_key_expected(current.value.as_deref(), current.range, &run.text);
+                    for event in run.events {
+                        let units = event.source_units;
+                        type_key_post_event(event, pid, options.delivery, &mut checkpoint)?;
+                        progress.posted_utf16_units += units;
+                    }
+                    progress.segments_posted += 1;
+                    if matches!(route, TextDeliveryRoute::KeysFields) && !last {
+                        let proof = TypeRunProof {
+                            same_value: expected.as_ref().map(|value| value.0.clone()),
+                            same_range: expected.as_ref().map(|value| value.1),
+                            new_editor_text: run.text,
+                            new_editor_allowed: current.grid_cell,
+                        };
+                        match type_focus_settle(pid, &window, Some(&current.element), Some(proof),
+                            focus_policy, Duration::from_millis(500), &mut checkpoint)? {
+                            TypeFocusRead::Settled(next) => {
+                                progress.confirmed_utf16_units += run.source_units;
+                                current = next;
+                            }
+                            TypeFocusRead::Secure => return Ok(finish(&progress, false, Some("secure_field"))),
+                            _ => return Ok(finish(&progress, false, Some("focus_unconfirmed"))),
+                        }
+                    } else if let Some((value, range)) = expected {
+                        if type_verify_edit(&current.element, pid, &value, range, focus_policy)? {
+                            progress.confirmed_utf16_units += run.source_units;
+                            current.value = Some(value);
+                            current.range = Some(range);
+                        } else {
+                            return Ok(finish(&progress, false, Some("text_readback_unconfirmed")));
+                        }
+                    } else {
+                        return Ok(finish(&progress, false, Some("text_readback_unconfirmed")));
+                    }
+                }
+                PreparedTypeKeyStep::Control { key, event } => {
+                    let source_units = event.source_units;
+                    type_key_post_event(event, pid, options.delivery, &mut checkpoint)?;
+                    progress.posted_utf16_units += source_units;
+                    progress.control_keys_posted += 1;
+                    match route {
+                        TextDeliveryRoute::KeysLines => {
+                            let Some((value, range)) = type_key_expected(current.value.as_deref(), current.range, "\n") else {
+                                return Ok(finish(&progress, false, Some("control_effect_unconfirmed")));
+                            };
+                            if !type_verify_edit(&current.element, pid, &value, range, focus_policy)? {
+                                return Ok(finish(&progress, false, Some("control_effect_unconfirmed")));
+                            }
+                            progress.confirmed_utf16_units += source_units;
+                            current.value = Some(value);
+                            current.range = Some(range);
+                        }
+                        TextDeliveryRoute::KeysFields => {
+                            if last && matches!(key, TypeControlKey::Return) && !current.grid_cell {
+                                return Ok(finish(&progress, false, Some("control_effect_unconfirmed")));
+                            }
+                            match type_focus_settle(pid, &window, Some(&current.element), None,
+                                focus_policy, Duration::from_secs(1), &mut checkpoint)? {
+                                TypeFocusRead::Settled(next) => {
+                                    progress.focus_transitions += 1;
+                                    if current.value.is_some() && current.range.is_some()
+                                        && next.value.is_some() && next.range.is_some() {
+                                        progress.confirmed_utf16_units += source_units;
+                                    }
+                                    current = next;
+                                }
+                                TypeFocusRead::NotMoved => return Ok(finish(&progress, false, Some("focus_not_moved"))),
+                                TypeFocusRead::Secure => return Ok(finish(&progress, false, Some("secure_field"))),
+                                TypeFocusRead::Unconfirmed => return Ok(finish(&progress, false, Some("focus_unconfirmed"))),
+                            }
+                        }
+                        _ => return Ok(finish(&progress, false, Some("control_effect_unconfirmed"))),
+                    }
+                }
+            }
+        }
+        let verified = progress.confirmed_utf16_units == progress.total_utf16_units;
+        Ok(finish(&progress, verified, (!verified).then_some("text_readback_unconfirmed")))
+    }
