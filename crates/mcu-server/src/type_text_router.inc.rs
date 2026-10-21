@@ -35,16 +35,19 @@ impl MigrationServer {
             );
             return type_text_input_error("observation_id must be a canonical UUID");
         }
+        // Empty, oversized and NUL-bearing payloads are malformed at the MCP boundary. Other
+        // control characters reach the engine's static unsupported_text_character refusal so
+        // the established D1 error taxonomy remains stable while D2 permits Tab/CR/LF.
         if text.is_empty()
             || text.encode_utf16().take(100_001).count() > 100_000
-            || text.chars().any(|character| character.is_control() && !matches!(character, '\t' | '\r' | '\n'))
+            || text.contains('\0')
         {
             span.finish(
                 Outcome::Refused,
                 Some(SafeLabel::from_static("rust_type_text_invalid_input")),
             );
             return type_text_input_error(
-                "text must be non-empty, contain only permitted Tab, CR or LF controls, and be at most 100000 UTF-16 units",
+                "text must be non-empty, NUL-free, and at most 100000 UTF-16 units",
             );
         }
         if expected_element_id.as_ref().is_some_and(|id| {
