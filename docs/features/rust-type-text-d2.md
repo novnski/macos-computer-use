@@ -7,8 +7,8 @@ status remains in the [migration tracker](../RUST-MIGRATION-TASKS.md).
 
 > Gate status: **complete** at integrated product/E2E HEAD `5ea830e`. The focused suite passes
 > 23/23 scenarios. The exact cold Rust matrix is 38/39, with the sole pre-action ambiguous-target
-> fixture failure and its passing isolated rerun documented below. `RM-040D` remains in progress;
-> `RM-040D3` is next.
+> fixture failure and its passing isolated rerun documented below. `RM-040D3` later completed at
+> `4b0d424`; the final integrated D1-D3 parent gate is `2026-10-21T07-31-27-744Z`.
 
 ## Routes and authority
 
@@ -103,7 +103,7 @@ All timestamp-only artifacts below are under
 | Focused VM | D2 native/Chrome readback, focus, exact progress, privacy scan and no replay. | `2026-10-21T06-03-40-291Z/summary.json`: pass, 23/23 scenarios (18 native, 5 Chromium), 56s; public `artifacts/rust-type-text-d2-1792562630812/result.json`. Final HEAD matrix repeats D2: pass, 23/23, 42s; `artifacts/rust-type-text-d2-1792565010184/result.json`. |
 | Regression VM | Touched Rust text, key, foreground, intervention, deadline/read cancellation, protected-target and Chromium suites. | `2026-10-21T06-07-47-445Z/summary.json`: 15/16 suites pass: 13/14 Rust plus `native-actions` (178s) and `chromium-input` (136s). Only pre-fix D1 fails; final isolated D1 `2026-10-21T06-25-45-031Z/summary.json` passes (36s), as does final matrix D1 (28s). |
 | Full Rust matrix | Canonical all-Rust suite set on `5ea830e`, including D1 and D2, with setup failures distinguished from product results. | Exact cold `2026-10-21T06-40-53-296Z/summary.json`: 38/39 pass. Only `rust-read-budget` fails before action with `target application is ambiguous (2 matches)`. Its exact isolated rerun `2026-10-21T06-53-18-339Z/summary.json` passes (21s). Earlier isolated `rust-foundation` + `rust-read-budget` also pass in `2026-10-21T06-38-47-241Z/summary.json` (0s/22s). These are separate runs, not a clean 39/39 matrix. |
-| Final handoff | Integrated commit, artifact hashes and explicit remaining scope. | Product/E2E `5ea830e`; hashes below, tracker updated and real completion-ledger row appended. D3 substitution ownership/recovery/restoration remains pending. |
+| Final handoff | Integrated commit, artifact hashes and explicit remaining scope. | Product/E2E `5ea830e`; hashes below, tracker updated and real completion-ledger row appended. D3 subsequently completed at `4b0d424`. |
 
 The touched Rust set was `rust-type-text`, `rust-insert-text`, `rust-select-text`, `rust-key`,
 `rust-intervention`, `rust-focus-guard`, `rust-foreground-policy`, `rust-foreground-lease`,
@@ -123,4 +123,4 @@ Its private evidence hashes match the public verdict:
 | Chromium readback | `fde942ccda52cc5c3102624a5a71d32220cd3ccc2d5244d73b7dcc8203919bfd` |
 
 `RM-040D3` independently owns crash-safe app-domain substitution suspension, recovery and exact
-restoration; passing D2 does not complete the parent `RM-040D` task.
+restoration. Its final gate now passes, so D1, D2 and D3 together complete `RM-040D`.

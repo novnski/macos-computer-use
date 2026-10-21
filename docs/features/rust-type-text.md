@@ -89,7 +89,7 @@ The E2E keeps exact text, fixture state and trace under a mode-0700 private dire
 result contains scenario names, refusal counts and SHA-256 digests. It scans trace, stderr,
 substitution journals and the public artifact for submitted and rejected sentinel text.
 
-## RM-040D3 server contract (pending integrated VM gate)
+## RM-040D3 server contract (complete)
 
 `mcu_rust_type_text` adds optional `disable_substitutions: boolean` (default `false`). The MCP
 server forwards it as the engine's `disableSubstitutions` IPC field. When true, the engine's
@@ -168,18 +168,24 @@ and the Tart guest agent stopped answering. Nine RM040D run summaries/logs and t
 RM040D artifacts were preserved while redundant copied histories were pruned; both test VMs were
 stopped after the final gate.
 
-## Next checkpoint
+## RM-040D3 VM evidence
 
-The fail-first D3 VM suite is specified in [the substitution recovery contract](../../e2e/rust-type-text-d3.md).
-It observes the real CoreFoundation global domain during suspension and restoration, and
-covers reserved-domain, oversized-prior and hard-linked-lock refusals plus an unshipped
-adversarial owner peer for buffered final output after exit, malformed setup and rollback
-uncertainty. This suite definition does not certify the integrated D3 runtime; the central VM gate supplies
-that verdict and its repeatable private/public artifacts. The exact empty-read/`try_wait`
-drain race is statically fixed and reviewed, but its VM reproduction remains outstanding;
-the buffered-output case does not force that interleaving.
+The D3 VM suite is specified in [the substitution recovery contract](../../e2e/rust-type-text-d3.md).
+It observes the real CoreFoundation global domain during suspension and restoration, and covers
+reserved-domain, oversized-prior and hard-linked-lock refusals plus an unshipped adversarial owner
+peer for buffered final output after exit, malformed setup and rollback uncertainty. The focused
+26-scenario suite passed on `mcu-macos-27b` in 29 seconds:
+
+`~/Library/Caches/mcu-vm/mcu-macos-27b/out/2026-10-21T07-22-56-912Z/summary.json`
+
+The final integrated parent gate passed D1 in 29 seconds, D2 in 43 seconds and D3 in 27 seconds:
+
+`~/Library/Caches/mcu-vm/mcu-macos-27b/out/2026-10-21T07-31-27-744Z/summary.json`
+
+The exact empty-read/`try_wait` drain race is statically fixed and reviewed, but its deterministic
+VM reproduction remains outstanding; the buffered-output case does not force that interleaving.
 
 `RM-040D2` owns key/foreground delivery, one-line Return/Tab behavior, multiline semantics,
-per-control focus settlement and Chromium trusted text. `RM-040D3` then owns crash-safe app-domain
+per-control focus settlement and Chromium trusted text. `RM-040D3` owns crash-safe app-domain
 substitution suspension, independent restoration, journal recovery and the full substitution
-privacy matrix. `RM-040D` remains `in_progress` until both checkpoints pass.
+privacy matrix. All three checkpoints pass; `RM-040D` is complete at final D3 HEAD `4b0d424`.

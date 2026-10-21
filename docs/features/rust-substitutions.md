@@ -74,10 +74,13 @@ drains final stdout events after process exit before deciding restoration is unc
 
 ## Verification boundary
 
-The engine/helper are checked statically in their owning branch. The native fixture matrix,
-owner EOF/signal/deadline checks, stale/PID-reused journal recovery, exact preference
-restoration and privacy scans run only in the lab VM through the separate D3 E2E suite.
-This document describes the implementation contract; it is not a VM pass claim.
+The engine/helper pass the repository build, project checks and strict Rust fmt/Clippy. The native
+fixture matrix, owner EOF/signal/deadline checks, stale/PID-reused journal recovery, exact
+preference restoration and privacy scans run only in the test VM through the separate D3 E2E
+suite. The focused 26-scenario suite passed on `mcu-macos-27b` at
+`2026-10-21T07-22-56-912Z`; the final integrated D1-D3 gate passed at
+`2026-10-21T07-31-27-744Z`. This evidence certifies the documented D3 contract, except for the
+explicit empty-read/`try_wait` interleaving limitation below.
 
 The unshipped `mcu-substitution-guard` example `owner_protocol_fixture` supports adversarial
 client E2E without production fault hooks. Build it with

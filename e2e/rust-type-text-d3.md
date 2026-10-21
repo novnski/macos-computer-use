@@ -46,9 +46,10 @@ the sandbox container preference file must also remain unchanged during dispatch
 
 Expected public contract: `disable_substitutions: true` on `mcu_rust_type_text`,
 `ActionResult.substitutions`, and the packaged `dist/mcu-substitution-guard` sibling.
-The current pre-D3 product should fail `public_schema_accepts_disable_substitutions`.
-That is an expected fail-first assertion, not a recorded VM result. The integration
-lane owns execution of the command above after combining the product and suite branches.
+The pre-D3 product failed `public_schema_accepts_disable_substitutions`; the integrated product
+passes it. The final focused 26-scenario artifact is
+`~/Library/Caches/mcu-vm/mcu-macos-27b/out/2026-10-21T07-22-56-912Z/summary.json`, and the final
+D1-D3 parent artifact is `2026-10-21T07-31-27-744Z/summary.json` under the same root.
 
 `artifacts/rust-type-text-d3-*/result.json` is the shareable verdict: names, counts,
 timings and SHA-256 digests only. Raw snapshots, journal copies, fixture state and

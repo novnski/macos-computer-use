@@ -22,13 +22,12 @@ SSD-backed Tart test VMs.
 
 ## Current resume point
 
-`RM-040D` is `in_progress`. `RM-040D1` completed observed background AppKit insertion/replacement,
-post-consumption revalidation, hard-bounded privacy-safe readback and exactly-once failure
-contracts. `RM-040D2` is complete at integrated product/E2E HEAD `5ea830e`: AppKit key/control/focus
-delivery, foreground leases and Chromium's safe background-key refusal with same-observation
-value reuse. Its [D2 contract and gate manifest](features/rust-type-text-d2.md) record the verified
-artifacts and the explicit matrix setup exception. Next is `RM-040D3`: substitution suspension,
-independent crash ownership, journal recovery and exact restoration.
+`RM-025` is `in_progress`; it is the next integration checkpoint. `RM-040D` is complete through
+`RM-040D3`. D1 owns observed AppKit insertion/replacement and bounded exact readback. D2 owns
+AppKit key/control/focus delivery, foreground leases and Chromium's safe background-key refusal
+with same-observation value reuse. D3 adds app-domain substitution suspension, an independent
+crash owner, durable journal recovery, exact conditional restoration and privacy-safe reporting.
+Its final integrated product/E2E HEAD is `4b0d424`.
 
 Latest completed parent prerequisite: `RM-039` via `RM-039C`, focused failure-contract gate
 `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T20-51-14-719Z/summary.json`, final focused
@@ -52,17 +51,26 @@ Its exact isolated rerun passes in 21s in `2026-10-21T06-53-18-339Z/summary.json
 These are separate artifacts, not a clean 39/39 run. Paths share the root
 `~/Library/Caches/mcu-vm/mcu-macos-27b/out/`; final product/E2E commit is `5ea830e`.
 
+Latest `RM-040D3` evidence on `mcu-macos-27b`: focused
+`2026-10-21T07-22-56-912Z/summary.json` passes the 26-scenario substitution, recovery,
+restoration and privacy matrix in 29s. The final integrated parent gate
+`2026-10-21T07-31-27-744Z/summary.json` passes `rust-type-text` in 29s,
+`rust-type-text-d2` in 43s and `rust-type-text-d3` in 27s. Two attempts on
+`mcu-macos-27` were discarded before test execution because its Tart Guest Agent did not answer.
+The final D3 implementation/E2E range is `0ac5ca7` through `4b0d424`; both test VMs were stopped
+after the gate.
+
 ## Tasks
 
 | ID | Status | Depends on | Work and completion gate | Evidence / commit |
 |---|---|---|---|---|
 | RM-012 | pending | RM-080, RM-063 | Make the Rust gateway the production installer/CLI default, prove direct-client compatibility, then delete the TypeScript gateway. | Gate: production gateway/distribution E2E with no `gateway.js` child. |
 | RM-014 | pending | RM-060, RM-061, RM-063 | Replace the production Swift menu-bar/settings/setup shell with GPUI and the embedded Rust engine. | Gate: signed production identity launches and all interface/setup E2Es pass. |
-| RM-025 | pending | RM-023, RM-035 | Replace proof capture with production capture parity: ScreenCaptureKit, first-capture confirmation, protected/privacy exclusions, multi-display scale/rotation and video/session paths. | Gate: capture/privacy, OCR, display and recording E2Es pass on Rust. |
+| RM-025 | in_progress | RM-023, RM-035 | Replace proof capture with production capture parity: ScreenCaptureKit, first-capture confirmation, protected/privacy exclusions, multi-display scale/rotation and video/session paths. | Next: integrate the reviewed capture candidate, then run its build and native-fixture VM gate. |
 | RM-040 | pending | RM-040A, RM-040B, RM-040C, RM-040D | Complete background/foreground keyboard, chords, holds and typed-text routes. | Gate: all native-actions and Chromium keyboard cases pass. |
-| RM-040D | in_progress | RM-040D1, RM-040D2, RM-040D3 | Add typed-text routing, substitutions policy, line semantics and readback without logging text. | D1/D2 complete; D3 substitution/restoration/privacy matrix is next. |
+| RM-040D | complete | RM-040D1, RM-040D2, RM-040D3 | Add typed-text routing, substitutions policy, line semantics and readback without logging text. | D1-D3 integrated gate `2026-10-21T07-31-27-744Z`; final D3 HEAD `4b0d424`. |
 | RM-040D2 | complete | RM-040D1, RM-040C | Observed foreground/key delivery, one-line Return/Tab and multiline semantics, focus settlement and Chromium safe background value/foreground trusted-key routes. | [D2 contract/evidence](features/rust-type-text-d2.md); `5ea830e`; focused 23/23; touched regression plus final D1 pass; exact matrix 38/39 with pre-action fixture exception and isolated read-budget pass. |
-| RM-040D3 | pending | RM-040D2 | Next: app-domain substitution suspension with independent crash owner, journal recovery, exact conditional restoration and substitution readback. | Gate: full substitution/restoration/privacy matrix passes in the VM. |
+| RM-040D3 | complete | RM-040D2 | App-domain substitution suspension with independent crash owner, journal recovery, exact conditional restoration and substitution readback. | Focused 26/26 `2026-10-21T07-22-56-912Z`; integrated parent gate `07-31-27-744Z`; `0ac5ca7`–`4b0d424`. |
 | RM-043 | pending | RM-039, RM-040, RM-042 | Port batch, waits and workflows with per-step authority, cancellation, deadlines and repeatable artifacts. | Gate: batch, waits and workflows suites pass on Rust. |
 | RM-044 | pending | RM-024, RM-037 | Port broader AX/system operations: menus, structured actions, system UI, app lifecycle, topology and blocker reads. | Gate: matching native fixture suites pass with production schemas. |
 | RM-045 | pending | RM-025, RM-044 | Port OCR, marks, visual targeting and perception-budget behavior. | Gate: OCR/marks suites pass without focus or privacy regressions. |
@@ -85,7 +93,7 @@ These are separate artifacts, not a clean 39/39 run. Paths share the root
 
 ## Next task order
 
-With `RM-024`, `RM-039` and `RM-040D2` complete, advance through `RM-040D3` and `RM-025`, then
+With `RM-024`, `RM-039` and `RM-040D` complete, advance through `RM-025`, then
 native workflows (`RM-043`–`RM-045`), JavaScript/browser
 (`RM-050`–`RM-053`), production app/CLI
 (`RM-060`–`RM-063`), cutover/retirement (`RM-080`–`RM-083`), and benchmark cleanup
