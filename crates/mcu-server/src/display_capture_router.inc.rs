@@ -21,7 +21,7 @@ impl MigrationServer {
         Parameters(params): Parameters<RustDisplayScreenshotParams>,
         cancellation: CancellationToken,
     ) -> CallToolResult {
-        let trace = TraceContext::root().with_benchmark_env();
+        let trace = request_trace();
         let span = self.telemetry.span(SafeLabel::from_static("mcp.rust_display_screenshot"), trace.clone());
         let result = self.cancellable_engine_typed(
             EngineRequest::CaptureDisplay(mcu_engine::DisplayCaptureOptions {

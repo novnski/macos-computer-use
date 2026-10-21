@@ -54,6 +54,18 @@ export async function telemetryCorrelation(
   artifact: string,
   baseEnv: Record<string, string>,
 ) {
+  assert.equal(
+    process.env.MACOS_COMPUTER_USE_E2E_VM,
+    "1",
+    "run through vm-e2e",
+  );
+  assert.equal(
+    execFileSync("/usr/sbin/sysctl", ["-n", "kern.hv_vmm_present"], {
+      encoding: "utf8",
+    }).trim(),
+    "1",
+    "telemetry correlation requires an actual E2E VM",
+  );
   const run = promisify(execFile);
   const directory = resolve(artifact, "private");
   const bundle = resolve(artifact, "Batch Fixture.app");
@@ -135,6 +147,31 @@ export async function telemetryCorrelation(
   };
   const sequenceTraces = ["wait", "batch", "workflow"].map((operation) => ({
     operation,
+    trace: { ...gatewayIncoming, traceId: randomUUID(), spanId: randomUUID() },
+  }));
+  const postRm044Routes = [
+    {
+      operation: "menu",
+      tool: "mcu_rust_menu",
+      arguments: { action: "list", app: `${bundleId}.missing` },
+    },
+    {
+      operation: "display_screenshot",
+      tool: "mcu_rust_display_screenshot",
+      arguments: { display_id: 4_294_967_295 },
+    },
+    {
+      operation: "recording_status",
+      tool: "mcu_rust_recording_status",
+      arguments: {},
+    },
+    {
+      operation: "permissions",
+      tool: "mcu_rust_permissions",
+      arguments: {},
+    },
+  ].map((route) => ({
+    ...route,
     trace: { ...gatewayIncoming, traceId: randomUUID(), spanId: randomUUID() },
   }));
   try {
@@ -260,6 +297,21 @@ export async function telemetryCorrelation(
         refusedSequence.isError,
         true,
         `${operation} refuses missing authority/app`,
+      );
+    }
+    for (const route of postRm044Routes) {
+      await client.callTool(
+        {
+          name: route.tool,
+          arguments: { session_id: opened, ...route.arguments },
+          _meta: {
+            "dev.novnski.macos-computer-use/trace": {
+              version: 1,
+              trace: route.trace,
+            },
+          },
+        },
+        { timeout: 30_000 },
       );
     }
     const failed = await client.callTool({
@@ -404,6 +456,40 @@ export async function telemetryCorrelation(
       );
       sequenceSpanCounts[operation] = spans.length;
     }
+    const postRm044SpanCounts: Record<string, number> = {};
+    for (const route of postRm044Routes) {
+      const spans = events.filter(
+        (event) =>
+          event.traceId === route.trace.traceId && event.event === "span_end",
+      );
+      const proxySpan = spans.find(
+        (event) => event.component === "mcu-gateway-proxy",
+      );
+      assert.equal(proxySpan?.parentSpanId, route.trace.spanId);
+      const spanIds = new Set(spans.map((event) => event.spanId));
+      for (const component of [
+        "mcu-gateway-proxy",
+        "mcu-gateway-daemon",
+        "mcu-server",
+        "mcu-app",
+      ]) {
+        const span = spans.find((event) => event.component === component);
+        assert.ok(span, `${route.operation} missing correlated ${component}`);
+        if (component !== "mcu-gateway-proxy")
+          assert.ok(
+            spanIds.has(span.parentSpanId),
+            `${route.operation} missing parent of ${component}`,
+          );
+        for (const field of ["runId", "suite", "taskId", "episodeId"] as const)
+          assert.equal(span[field], route.trace[field]);
+      }
+      assert.equal(
+        spans.find((event) => event.component === "mcu-server")?.fields
+          ?.operation,
+        `mcp.rust_${route.operation}`,
+      );
+      postRm044SpanCounts[route.operation] = spans.length;
+    }
     return {
       traceId: proxy.traceId,
       components: correlated.map((event) => event.component),
@@ -412,6 +498,7 @@ export async function telemetryCorrelation(
       failedTraceId: failedIncoming.traceId,
       failedSpanCount: failedSpans.length,
       sequenceSpanCounts,
+      postRm044SpanCounts,
     };
   } finally {
     if (opened)

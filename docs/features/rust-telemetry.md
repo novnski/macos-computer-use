@@ -31,8 +31,10 @@ The `rust-telemetry` VM E2E must cover these failures before this lane is promot
    suffix, preserving earlier complete records in both the event and terminal logs. Recovery
    scans at most 16 KiB and refuses a larger unterminated suffix rather than scanning the file.
 8. Stderr is an unread pipe: returning or panicking must still leave a terminal file and exit
-   within the shutdown budget. Terminal stderr output is best effort and must never wait for
-   the asynchronous writer's stderr lock or for space in its pipe.
+   within the shutdown budget. The E2E uses an owner-only FIFO that the parent holds open without
+   reading; a child-process pipe may be drained internally by the JavaScript runtime and is not
+   valid backpressure evidence. Terminal stderr output is best effort and must never wait for the
+   asynchronous writer's stderr lock or for space in its pipe.
 9. A known MCP tool returns `isError: true`: gateway proxy and daemon spans report `error`,
    preserving the response and the trace chain through the server and engine.
 10. A diagnostic input ends without a newline, including a valid JSON object or a scan-limit
@@ -42,6 +44,9 @@ The `rust-telemetry` VM E2E must cover these failures before this lane is promot
     server and engine, including refusals for a missing app or stale observation authority.
     Their server spans use fixed operation labels; telemetry does not change the request,
     authority consumption, deadline, cancellation or action result.
+12. RM-044 menu, display-capture, recording-status and passive-permissions routes preserve the
+    same incoming metadata and complete parent chain. Their server spans use fixed operation
+    labels even when the engine refuses the requested resource; no route creates a fresh root.
 
 Only the orchestrator runs the suite in a lab VM. The receipt records the exact binary hashes,
 trace filenames, outcome counts, correlation checks and terminal records. Raw logs stay in the

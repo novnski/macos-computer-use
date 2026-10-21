@@ -49,6 +49,7 @@ impl MigrationServer {
                 engine: params.engine.unwrap_or_else(|| "asset_writer".into()),
                 owner_pid: std::process::id(),
             }),
+            "mcp.rust_recording_start",
             cancellation,
         )
         .await
@@ -66,6 +67,7 @@ impl MigrationServer {
             EngineRequest::RecordingStatus {
                 recording_id: params.recording_id,
             },
+            "mcp.rust_recording_status",
             cancellation,
         )
         .await
@@ -83,6 +85,7 @@ impl MigrationServer {
             EngineRequest::RecordingStop {
                 recording_id: params.recording_id,
             },
+            "mcp.rust_recording_stop",
             cancellation,
         )
         .await
@@ -92,14 +95,13 @@ impl MigrationServer {
     async fn recording_tool(
         &self,
         request: EngineRequest,
+        operation: &'static str,
         cancellation: CancellationToken,
     ) -> CallToolResult {
+        let trace = request_trace();
+        let span = self.telemetry.span(SafeLabel::from_static(operation), trace.clone());
         match self
-            .cancellable_engine_call(
-                request,
-                TraceContext::root().with_benchmark_env(),
-                cancellation,
-            )
+            .cancellable_engine_call(request, trace.child(), cancellation)
             .await
         {
             Ok(EngineResponse::Recording(status)) => {
@@ -116,14 +118,21 @@ impl MigrationServer {
                 }
                 let mut result = CallToolResult::success(content);
                 result.structured_content = Some(serde_json::json!({"ok": true, "data": status}));
+                span.finish(Outcome::Success, None);
                 result
             }
-            Ok(_) => CallToolResult::error(vec![ContentBlock::text("recording_response_mismatch")]),
-            Err(error) => CallToolResult::error(vec![ContentBlock::text(format!(
-                "{}: {}",
-                error.code(),
-                error
-            ))]),
+            Ok(_) => {
+                span.finish(Outcome::Error, Some(SafeLabel::from_static("recording_response_mismatch")));
+                CallToolResult::error(vec![ContentBlock::text("recording_response_mismatch")])
+            }
+            Err(error) => {
+                span.finish(error_outcome(&error), Some(SafeLabel::from_static("recording_failed")));
+                CallToolResult::error(vec![ContentBlock::text(format!(
+                    "{}: {}",
+                    error.code(),
+                    error
+                ))])
+            }
         }
     }
 }

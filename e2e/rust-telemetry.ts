@@ -1,6 +1,6 @@
 // VM-only subprocess E2E. Failure contract: docs/features/rust-telemetry.md.
 import assert from "node:assert/strict";
-import { execFile, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmod,
@@ -15,7 +15,20 @@ import {
 } from "node:fs/promises";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
+import {
+  telemetryTerminalBackpressure,
+  unreadStderr,
+} from "./rust-telemetry-backpressure.js";
 import { telemetryCorrelation } from "./rust-telemetry-correlation.js";
+
+assert.equal(process.env.MACOS_COMPUTER_USE_E2E_VM, "1", "run through vm-e2e");
+assert.equal(
+  execFileSync("/usr/sbin/sysctl", ["-n", "kern.hv_vmm_present"], {
+    encoding: "utf8",
+  }).trim(),
+  "1",
+  "rust telemetry requires an actual E2E VM",
+);
 
 const run = promisify(execFile);
 const root = resolve(import.meta.dir, "..");
@@ -119,56 +132,16 @@ await assert.rejects(
 assert.deepEqual(await readFile(longSuffixFile), longSuffix);
 
 // Leave stderr unread for the entire lifetime. Even after shutdown times out, terminal output
-// must not wait on the writer's stderr lock. A pre-fix process needs SIGKILL at the deadline.
-const terminalBackpressure = [];
-for (const mode of ["terminal-backpressure", "panic-backpressure"]) {
-  const file = resolve(directory, `${mode}.jsonl`);
-  const started = Date.now();
-  const child = spawn(binary, [mode], {
-    env: env(file),
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  let output = "";
-  const outputEnded = new Promise<void>((done) =>
-    child.stdout.once("end", done),
-  );
-  child.stdout.on("data", (chunk) => {
-    output += String(chunk);
-  });
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let exit: { code: number | null; signal: string | null };
-  try {
-    exit = await new Promise((done, reject) => {
-      child.once("error", reject);
-      child.once("exit", (code, signal) => done({ code, signal }));
-      timer = setTimeout(() => {
-        child.kill("SIGKILL");
-        reject(new Error(`${mode} blocked on unread stderr`));
-      }, 5_000);
-    });
-    await outputEnded;
-  } finally {
-    clearTimeout(timer);
-    child.stdout.destroy();
-    child.stderr.destroy();
-    if (child.exitCode === null && child.signalCode === null)
-      child.kill("SIGKILL");
-  }
-  assert.equal(JSON.parse(output).ready, true);
-  if (mode === "terminal-backpressure") assert.equal(exit.code, 0);
-  else assert.notEqual(exit.code, 0);
-  const records = await terminal(file);
-  assert.equal(records.length, 1);
-  assert.equal(
-    records[0]?.reason,
-    mode === "terminal-backpressure" ? "clean" : "panic",
-  );
-  assert.equal(
-    (await readFile(`${file}.terminal.jsonl`, "utf8")).includes(sentinel),
-    false,
-  );
-  terminalBackpressure.push({ mode, ...exit, elapsedMs: Date.now() - started });
-}
+// must not wait on the writer's stderr lock. A child-process "pipe" is insufficient because the
+// JS runtime may drain it internally without a listener. An owner-only FIFO opened read/write by
+// this parent has a reader, never gets consumed, and deterministically fills. A pre-fix process
+// needs SIGKILL at the deadline; open/inheritance/cleanup failures also fail this VM E2E.
+const terminalBackpressure = await telemetryTerminalBackpressure({
+  binary,
+  directory,
+  env,
+  sentinel,
+});
 
 const rotatedFile = resolve(directory, "rotate.jsonl");
 const rotation = await probe("rotate", rotatedFile);
@@ -252,59 +225,83 @@ assert.ok(
 );
 
 const hold = async (file: string, mode = "hold") => {
+  const blockedStderr = ["shutdown-pending", "owner-lifetime"].includes(mode)
+    ? unreadStderr(`${file}.stderr.pipe`)
+    : undefined;
   const child = spawn(binary, [mode], {
     env: env(file),
-    stdio: ["pipe", "pipe", "pipe"],
+    stdio: ["pipe", "pipe", blockedStderr?.fd ?? "pipe"],
   });
+  blockedStderr?.inherited();
+  const childStdin = child.stdin;
+  const childStdout = child.stdout;
+  assert.ok(childStdin, `${mode} stdin pipe was not created`);
+  assert.ok(childStdout, `${mode} stdout pipe was not created`);
   const outputEnded = new Promise<void>((done) =>
-    child.stdout.once("end", done),
+    childStdout.once("end", done),
   );
   let source = "";
-  await new Promise<void>((resolveReady, rejectReady) => {
-    const timeout = setTimeout(() => {
-      child.kill();
-      rejectReady(new Error("holder did not become ready"));
-    }, 5_000);
-    child.once("exit", (code) => {
-      clearTimeout(timeout);
-      rejectReady(new Error(`holder exited ${code}`));
-    });
-    child.once("error", rejectReady);
-    child.stdout.on("data", (chunk) => {
-      source += String(chunk);
-      if (source.includes("\n")) {
+  try {
+    await new Promise<void>((resolveReady, rejectReady) => {
+      const timeout = setTimeout(() => {
+        child.kill();
+        rejectReady(new Error("holder did not become ready"));
+      }, 5_000);
+      child.once("exit", (code) => {
         clearTimeout(timeout);
-        resolveReady();
-      }
+        rejectReady(new Error(`holder exited ${code}`));
+      });
+      child.once("error", rejectReady);
+      childStdout.on("data", (chunk) => {
+        source += String(chunk);
+        if (source.includes("\n")) {
+          clearTimeout(timeout);
+          resolveReady();
+        }
+      });
     });
-  });
+  } catch (error) {
+    if (child.exitCode === null && child.signalCode === null)
+      child.kill("SIGKILL");
+    await blockedStderr?.close();
+    throw error;
+  }
   const ready = JSON.parse(source.trim()) as { file: string };
   return {
     child,
     file: ready.file,
+    releaseStderr() {
+      if (blockedStderr) blockedStderr.drain();
+      else child.stderr?.resume();
+    },
     output: async () => {
       await outputEnded;
       return source;
     },
     stop: async () => {
-      if (child.exitCode !== null || child.signalCode !== null) return;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const ended = new Promise<void>((done) =>
-        child.once("exit", () => done()),
-      );
-      child.stdin.end("stop\n");
       try {
-        await Promise.race([
-          ended,
-          new Promise<never>((_, reject) => {
-            timer = setTimeout(() => {
-              child.kill("SIGKILL");
-              reject(new Error("holder did not stop"));
-            }, 5_000);
-          }),
-        ]);
+        if (child.exitCode === null && child.signalCode === null) {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const ended = new Promise<void>((done) =>
+            child.once("exit", () => done()),
+          );
+          childStdin.end("stop\n");
+          try {
+            await Promise.race([
+              ended,
+              new Promise<never>((_, reject) => {
+                timer = setTimeout(() => {
+                  child.kill("SIGKILL");
+                  reject(new Error("holder did not stop"));
+                }, 5_000);
+              }),
+            ]);
+          } finally {
+            clearTimeout(timer);
+          }
+        }
       } finally {
-        clearTimeout(timer);
+        await blockedStderr?.close();
       }
     },
   };
@@ -320,7 +317,7 @@ let pendingShutdownResult: {
   stats: Record<string, number>;
 };
 try {
-  pendingShutdown.child.stderr.resume();
+  pendingShutdown.releaseStderr();
   await pendingShutdown.stop();
   pendingShutdownResult = JSON.parse(
     (await pendingShutdown.output()).trim().split("\n").at(-1) ?? "{}",
@@ -331,7 +328,7 @@ try {
     pendingShutdownResult.emittedEvents,
   );
 } finally {
-  pendingShutdown.child.stderr.resume();
+  pendingShutdown.releaseStderr();
   await pendingShutdown.stop();
 }
 const drainingFile = resolve(directory, "draining-owner.jsonl");

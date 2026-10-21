@@ -54,10 +54,17 @@ impl ServerHandler for GatewayProxy {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, rmcp::ErrorData> {
         let name = request.name.to_string();
-        let trace = request
+        // rmcp stores wire-level params._meta on RequestContext. The params fallback preserves
+        // direct handler construction, but live MCP calls must read the deserialized context.
+        let trace = context
             .meta
-            .as_ref()
-            .and_then(|meta| meta.get(mcu_telemetry::TRACE_META_KEY))
+            .get(mcu_telemetry::TRACE_META_KEY)
+            .or_else(|| {
+                request
+                    .meta
+                    .as_ref()
+                    .and_then(|meta| meta.get(mcu_telemetry::TRACE_META_KEY))
+            })
             .and_then(mcu_telemetry::trace_from_metadata)
             .map(|trace| trace.child())
             .unwrap_or_else(|| TraceContext::root().with_benchmark_env());

@@ -524,13 +524,7 @@ impl ServerHandler for MigrationServer {
         request: rmcp::model::CallToolRequestParams,
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<rmcp::model::CallToolResponse, rmcp::ErrorData> {
-        let trace = request
-            .meta
-            .as_ref()
-            .and_then(|meta| meta.get(mcu_telemetry::TRACE_META_KEY))
-            .and_then(mcu_telemetry::trace_from_metadata)
-            .map(|trace| trace.child())
-            .unwrap_or_else(|| TraceContext::root().with_benchmark_env());
+        let trace = incoming_request_trace(&request, &context);
         let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
         REQUEST_TRACE
             .scope(trace, Self::tool_router().call(call))

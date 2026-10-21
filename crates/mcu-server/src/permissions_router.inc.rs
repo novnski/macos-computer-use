@@ -14,9 +14,13 @@ impl MigrationServer {
         Parameters(RustPermissionsParams {}): Parameters<RustPermissionsParams>,
         cancellation: CancellationToken,
     ) -> CallToolResult {
+        let trace = request_trace();
+        let span = self
+            .telemetry
+            .span(SafeLabel::from_static("mcp.rust_permissions"), trace.clone());
         let result = self.cancellable_engine_typed(
             EngineRequest::Permissions,
-            TraceContext::root().with_benchmark_env(),
+            trace.child(),
             cancellation,
             |response| match response {
                 EngineResponse::Permissions(value) => Some(value),
@@ -29,9 +33,13 @@ impl MigrationServer {
                 let structured = serde_json::to_value(status).expect("permissions are serializable");
                 let mut result = CallToolResult::success(vec![ContentBlock::text(structured.to_string())]);
                 result.structured_content = Some(structured);
+                span.finish(Outcome::Success, None);
                 result
             },
-            Err(error) => CallToolResult::error(vec![ContentBlock::text(format!("rust_permissions_failed: {error}"))]),
+            Err(error) => {
+                span.finish(error_outcome(&error), Some(SafeLabel::from_static("rust_permissions_failed")));
+                CallToolResult::error(vec![ContentBlock::text(format!("rust_permissions_failed: {error}"))])
+            },
         }
     }
 }
