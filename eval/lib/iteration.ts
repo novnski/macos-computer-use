@@ -161,10 +161,10 @@ export function analyze(
         (row) => isPassed(row) && !invalid.has(taskKey(row)),
       ).length;
       const unreachable = rows.filter(isUnreachable).length;
-      const bad = rows.filter(
-        (row) => invalid.has(taskKey(row)) && !isUnreachable(row),
+      const bad = rows.filter((row) => invalid.has(taskKey(row))).length;
+      const valid = rows.filter(
+        (row) => !isUnreachable(row) && !invalid.has(taskKey(row)),
       ).length;
-      const valid = rows.length - unreachable - bad;
       return {
         family,
         planned,

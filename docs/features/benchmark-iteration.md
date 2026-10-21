@@ -28,7 +28,10 @@ comparison, clean lab shutdown and key deletion/revocation still require the orc
    controller does not infer that a refusal is a product defect.
 4. Runner/infrastructure rows remain in raw scores and spend. They are excluded from
    valid scores and paired comparisons, with a recommendation to stop and inspect.
-   Unreachable tasks are reported separately. Partial grader credit is not a pass.
+   Unreachable tasks are reported separately. Invalid and unreachable counts may overlap:
+   an unreachable row with runner/infrastructure evidence still requests inspection and
+   prevents plateau. The valid denominator excludes their union, counting each row once.
+   Partial grader credit is not a pass.
 5. A partial run cannot establish plateau. Comparable full rounds need matching protocol,
    catalog, selected tasks, valid denominators and explicit plan provenance, plus measured
    iteration latency. A plateau is an operator-review candidate, not statistical proof.

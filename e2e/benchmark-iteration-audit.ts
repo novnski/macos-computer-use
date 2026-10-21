@@ -9,6 +9,8 @@
 // - Checkpoints cannot replace bundle artifacts or publish into the temporary lock.
 // - Baseline pairing excludes trace-invalid rows; latency recovery is not plateau.
 // - Imported plans must obey canary caps and target/canary separation even with a valid digest.
+// - An unreachable runner/infrastructure row still requires inspection and prevents plateau.
+// - Overlapping invalid/unreachable categories cannot subtract a row twice from valid scores.
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
@@ -374,5 +376,50 @@ export async function verifyAudit({
   assert.equal(recovered.result.stop.recommendation, "continue");
   checks.push(
     "baseline pairs exclude trace-invalid rows and meaningful latency recovery prevents plateau",
+  );
+
+  const unreachableRows = rows.map((row, index) =>
+    index < 3 ? { ...row, outcome: "unreachable", score: 0 } : row,
+  );
+  const invalidUnreachable = await round(
+    "audit-unreachable-invalid",
+    1000,
+    [],
+    unreachableRows.map((row, index) =>
+      index < 2
+        ? {
+            ...row,
+            classification:
+              index === 0 ? ("runner" as const) : ("infrastructure" as const),
+          }
+        : row,
+    ),
+  );
+  assert.equal(invalidUnreachable.result.scores[0].invalid, 2);
+  assert.equal(invalidUnreachable.result.scores[0].unreachable, 3);
+  assert.equal(invalidUnreachable.result.scores[0].valid, rows.length - 3);
+  assert.equal(invalidUnreachable.result.scores[0].validRate, 1);
+  assert.equal(
+    invalidUnreachable.result.stop.recommendation,
+    "stop_for_infrastructure",
+  );
+  assert.equal((await read<State>(invalidUnreachable.state)).attention, true);
+  const cleanSecond = await round(
+    "audit-unreachable-second",
+    1000,
+    [],
+    unreachableRows,
+    [invalidUnreachable.analysis],
+  );
+  const cleanThird = await round(
+    "audit-unreachable-third",
+    1000,
+    [],
+    unreachableRows,
+    [invalidUnreachable.analysis, cleanSecond.analysis],
+  );
+  assert.equal(cleanThird.result.stop.recommendation, "continue");
+  checks.push(
+    "unreachable invalid rows request attention, prevent historical plateau and leave valid denominators unduplicated",
   );
 }
