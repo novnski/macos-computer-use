@@ -211,6 +211,11 @@ try {
     ["--translucent-window"],
   );
   await waitForNativeTarget(connection, translucent.process.pid);
+  await waitForNativeCaptureTree(
+    connection,
+    translucent.process.pid,
+    "privacy-secret",
+  );
   const translucentResult = await capture(
     connection,
     String(translucent.process.pid),
@@ -261,12 +266,17 @@ try {
     ["--offscreen-window"],
   );
   await waitForNativeTarget(connection, offscreen.process.pid);
+  await waitForNativeCaptureTree(
+    connection,
+    offscreen.process.pid,
+    "privacy-secret",
+  );
   const offscreenResult = await capture(
     connection,
     String(offscreen.process.pid),
     offscreen.windowId,
   );
-  assert.equal(offscreenResult.isError, false);
+  assert.equal(offscreenResult.isError, false, JSON.stringify(offscreenResult));
   const offscreenMetadata = JSON.parse(
     offscreenResult.content.find((item) => item.type === "text")?.text ?? "",
   ) as Metadata;
