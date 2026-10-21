@@ -19,7 +19,11 @@ import {
   nativePrivacyReceipt,
 } from "./rust-capture-mask-oracle.js";
 import type { CaptureMetadata } from "./rust-capture-pixels.js";
-import { eventually, waitForNativeTarget } from "./rust-capture-readiness.js";
+import {
+  eventually,
+  waitForNativeCaptureTree,
+  waitForNativeTarget,
+} from "./rust-capture-readiness.js";
 import { recordingCancellationEvidence } from "./rust-recording-cancellation.js";
 import { recordingOwnerEvidence } from "./rust-recording-owner.js";
 import { recordingRaceEvidence } from "./rust-recording-races.js";
@@ -184,6 +188,11 @@ try {
     async () =>
       JSON.parse(await readFile(statePath, "utf8")).compositorReady === true,
     "independent recording fixture geometry did not reach Quartz",
+  );
+  await waitForNativeCaptureTree(
+    connection.client,
+    fixture.pid,
+    "privacy-secret",
   );
   const fixtureState = await nativePrivacyReceipt(statePath, fixture.pid);
   await writeFile(

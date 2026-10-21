@@ -6,7 +6,11 @@ import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { assertUserFocusKept, frontmostApp } from "./focus-guard.js";
 import { nativePrivacyReceipt } from "./rust-capture-mask-oracle.js";
-import { eventually, waitForNativeTarget } from "./rust-capture-readiness.js";
+import {
+  eventually,
+  waitForNativeCaptureTree,
+  waitForNativeTarget,
+} from "./rust-capture-readiness.js";
 import { captureRefusal } from "./rust-capture-refusals.js";
 import {
   DisplayCaptureHarness,
@@ -64,6 +68,11 @@ try {
   assert.equal(tool.inputSchema.additionalProperties, false);
   scenarios.schema = tool.inputSchema;
   await waitForNativeTarget(connection, granted.process.pid);
+  await waitForNativeCaptureTree(
+    connection,
+    granted.process.pid,
+    "privacy-secret",
+  );
   const window = await connection.callTool({
     name: "mcu_rust_screenshot",
     arguments: {
@@ -146,6 +155,7 @@ try {
     [granted.state],
   );
   await waitForNativeTarget(connection, frontOverlay.process.pid);
+  await waitForNativeCaptureTree(connection, frontOverlay.process.pid);
   const stacked = displayImage(
     await capture([granted.bundle, frontOverlay.bundle]),
     [granted, frontOverlay],
