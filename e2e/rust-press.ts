@@ -295,7 +295,8 @@ try {
   assert.match(expiredText, /stale_observation/);
   assert.equal((await readState()).count, 2, "expired authority sent no press");
 
-  // Two requests racing on one observation still authorize exactly one native dispatch.
+  // A racing loser is busy while the winner holds the action lock, or stale after consumption.
+  // Either scheduling result must authorize exactly one native dispatch.
   await mark("observing_for_concurrent_press");
   const concurrent = await observe();
   const concurrentIncrement = concurrent.elements.find(
@@ -319,7 +320,8 @@ try {
   assert.equal(
     concurrentOutcomes.filter(
       (outcome) =>
-        outcome.isError === true && /stale_observation/.test(outcome.text),
+        outcome.isError === true &&
+        /stale_observation|action_busy/.test(outcome.text),
     ).length,
     1,
     JSON.stringify(concurrentOutcomes),
@@ -329,7 +331,15 @@ try {
     (state) => state.count === 3,
     "concurrent requests dispatched exactly one press",
   );
-  await Bun.sleep(200);
+  const concurrentReplay = await press(
+    concurrent.observationId,
+    concurrentIncrement.id,
+  );
+  assert.equal(concurrentReplay.isError, true);
+  assert.match(
+    concurrentReplay.content.find((item) => item.type === "text")?.text ?? "",
+    /stale_observation/,
+  );
   assert.equal((await readState()).count, 3, "concurrent race sent no replay");
   assert.equal(
     afterConcurrent.events.filter((event) => event.name === "increment").length,

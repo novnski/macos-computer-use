@@ -85,6 +85,56 @@ try {
   assert.equal((await h.readState()).count, 1);
 
   await h.reset();
+  const prefix = "x".repeat(4000);
+  const fullValue = `${prefix}tail`;
+  const prefixRefused = await h.report(
+    a,
+    "mcu_rust_batch",
+    await h.observe(a),
+    [
+      { kind: "set_value", identifier: "batch.name", text: fullValue },
+      {
+        kind: "wait",
+        condition: {
+          kind: "element_value",
+          identifier: "batch.name",
+          equals: prefix,
+        },
+        timeout_ms: 200,
+      },
+      press(),
+    ],
+  );
+  assert.equal(
+    prefixRefused.status,
+    "diverged",
+    "a capped AX value prefix is not equality",
+  );
+  assert.equal(prefixRefused.stoppedAt, 1);
+  assert.equal((await h.readState()).count, 0);
+  const exactValue = h.json<{ met: boolean }>(
+    await h.call(a, "mcu_rust_wait", {
+      app: String(h.fixture.pid),
+      condition: {
+        kind: "element_value",
+        identifier: "batch.name",
+        equals: fullValue,
+      },
+      timeout_ms: 1500,
+    }),
+  );
+  assert.equal(
+    exactValue.met,
+    true,
+    "full AX value matches beyond the public cap",
+  );
+  h.scenarios.push({
+    scenario: "full-value fingerprint equality",
+    ...exactValue,
+    elements: undefined,
+  });
+
+  await h.reset();
   const noSuccessor = await h.report(a, "mcu_rust_batch", await h.observe(a), [
     press("batch.noop"),
     press(),

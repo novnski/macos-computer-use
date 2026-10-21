@@ -34,7 +34,22 @@ fn wait_matches(condition: &WaitCondition, elements: &[ObservedElement]) -> bool
         WaitCondition::ElementExists { .. } => unique && first.is_some(),
         WaitCondition::ElementAbsent { .. } => first.is_none(),
         WaitCondition::ElementValue { equals, .. } => {
-            unique && first.is_some_and(|row| !row.secure && row.value.as_ref() == Some(equals))
+            unique
+                && first.is_some_and(|row| {
+                    if row.secure {
+                        return false;
+                    }
+                    if let Some(fingerprint) = row.value_fingerprint {
+                        // Public AX string values are capped. Match the existing private full-value
+                        // fingerprint so a visible prefix cannot satisfy an exact-value condition.
+                        use std::hash::{Hash, Hasher};
+                        let mut hash = std::collections::hash_map::DefaultHasher::new();
+                        equals.hash(&mut hash);
+                        fingerprint == hash.finish()
+                    } else {
+                        row.value.as_ref() == Some(equals)
+                    }
+                })
         }
     }
 }

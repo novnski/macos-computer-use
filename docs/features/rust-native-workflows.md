@@ -57,6 +57,8 @@ claim to coordinate the separate Swift worker or external automation.
 `equals` (at most 4096 UTF-8 bytes). Existence and value equality require a
 unique match. Secure values never satisfy equality. Absence requires a complete
 tree read; a truncated or unresponsive read cannot prove a condition.
+String equality checks the existing private full-value fingerprint, so a capped
+public AX value cannot turn a longer string into a false exact prefix match.
 
 The target is resolved once to a PID. Reads are passive and capped at 1300 ms
 each, sharing the bounded AX worker pool with paired action reads. Polling waits
