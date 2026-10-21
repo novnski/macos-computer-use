@@ -24,8 +24,12 @@ SSD-backed Tart test VMs.
 
 `RM-040D` is `in_progress`. `RM-040D1` completed observed background AppKit insertion/replacement,
 post-consumption revalidation, hard-bounded privacy-safe readback and exactly-once failure
-contracts. Next is `RM-040D2`: foreground/key delivery, line/Tab semantics and Chromium trusted
-text. `RM-040D3` then adds the independent substitutions owner, journal and exact restoration.
+contracts. `RM-040D2` is the active validation checkpoint: AppKit key/control/focus delivery,
+foreground leases and Chromium's safe background-key refusal with same-observation value reuse.
+Its [D2 contract and gate manifest](features/rust-type-text-d2.md) are drafted; **focused,
+regression and full-matrix VM verdicts are PENDING** on the exact integrated commit. Do not mark
+D2 complete or append its ledger row until the parent verifies all three. `RM-040D3` separately
+owns substitution suspension, journal recovery and exact restoration.
 
 Latest completed parent prerequisite: `RM-039` via `RM-039C`, focused failure-contract gate
 `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T20-51-14-719Z/summary.json`, final focused
@@ -38,6 +42,12 @@ Latest `RM-040D1` evidence: focused `rust-type-text` 15/15 scenarios
 38/38 Rust matrix
 `~/Library/Caches/mcu-vm/mcu-macos-27b/out/2026-10-21T02-28-24-864Z/summary.json`.
 
+`RM-040D2` gate handoff (not a completion claim): integrated SHA **PENDING**; focused
+`rust-type-text-d2` summary/result/count **PENDING**; touched-regression suite list and
+summary/counts **PENDING**; full Rust matrix summary/counts **PENDING**. Preserve failed episodes
+as diagnosis, not as pass evidence. The next action is to read the parent-run VM artifacts, confirm
+the static/privacy/focus/no-replay gates and only then update the row and completion ledger.
+
 ## Tasks
 
 | ID | Status | Depends on | Work and completion gate | Evidence / commit |
@@ -47,7 +57,7 @@ Latest `RM-040D1` evidence: focused `rust-type-text` 15/15 scenarios
 | RM-025 | pending | RM-023, RM-035 | Replace proof capture with production capture parity: ScreenCaptureKit, first-capture confirmation, protected/privacy exclusions, multi-display scale/rotation and video/session paths. | Gate: capture/privacy, OCR, display and recording E2Es pass on Rust. |
 | RM-040 | pending | RM-040A, RM-040B, RM-040C, RM-040D | Complete background/foreground keyboard, chords, holds and typed-text routes. | Gate: all native-actions and Chromium keyboard cases pass. |
 | RM-040D | in_progress | RM-040D1, RM-040D2, RM-040D3 | Add typed-text routing, substitutions policy, line semantics and readback without logging text. | Gate: native-actions and Chromium text cases pass with privacy scans. |
-| RM-040D2 | pending | RM-040D1, RM-040C | Add observed foreground/key delivery, one-line Return/Tab and multiline semantics, focus settlement and Chromium trusted text. | Gate: native and Chromium text/keyboard cases pass without replay or focus loss. |
+| RM-040D2 | in_progress | RM-040D1, RM-040C | Add observed foreground/key delivery, one-line Return/Tab and multiline semantics, focus settlement and Chromium safe background value/foreground trusted-key routes. | [D2 contract](features/rust-type-text-d2.md); integrated SHA and focused/regression/full-matrix VM evidence **PENDING**. |
 | RM-040D3 | pending | RM-040D2 | Add app-domain substitution suspension with independent crash owner, journal recovery, exact conditional restoration and substitution readback. | Gate: full substitution/restoration/privacy matrix passes in the VM. |
 | RM-043 | pending | RM-039, RM-040, RM-042 | Port batch, waits and workflows with per-step authority, cancellation, deadlines and repeatable artifacts. | Gate: batch, waits and workflows suites pass on Rust. |
 | RM-044 | pending | RM-024, RM-037 | Port broader AX/system operations: menus, structured actions, system UI, app lifecycle, topology and blocker reads. | Gate: matching native fixture suites pass with production schemas. |
