@@ -50,7 +50,10 @@ export type TypeResult = {
     focusTransitions?: number;
     replaced?: { previousLength: number };
   };
-  keyRoute?: { route: "background_event" | "foreground_session" };
+  keyRoute?: {
+    route: "background_event" | "foreground_session";
+    syntheticFocus?: boolean;
+  };
   foregroundLease?: {
     targetPid?: number;
     previousPid?: number;

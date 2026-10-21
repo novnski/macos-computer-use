@@ -412,8 +412,9 @@ export async function runNativeTypeTextD2(h: D2Context) {
         "auto canvas did not choose keys",
       );
       requireTrue(
-        result.keyRoute?.route === "background_event",
-        "auto canvas did not stay background",
+        result.keyRoute?.route === "background_event" &&
+          result.keyRoute.syntheticFocus === false,
+        "auto canvas did not stay native background without synthetic focus",
       );
       const state = await eventually(
         readState,
@@ -464,8 +465,9 @@ export async function runNativeTypeTextD2(h: D2Context) {
       );
       full(result, "keys", "LeaseD2");
       requireTrue(
-        result.keyRoute?.route === "foreground_session",
-        "auto lease did not choose keys",
+        result.keyRoute?.route === "foreground_session" &&
+          result.keyRoute.syntheticFocus === false,
+        "auto lease did not choose non-synthetic keys",
       );
       requireTrue(
         result.foregroundLease?.restored === true &&
