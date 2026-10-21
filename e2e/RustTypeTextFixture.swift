@@ -42,7 +42,7 @@ final class TextView: NSTextView {
         if readbackStallMs > 0 { readbackPending = true }
     }
 
-    @objc(accessibilityValue) func fixtureAccessibilityValue() -> String? {
+    override func accessibilityValue() -> String? {
         if valueRaceAtGetter > 0 || valueStallAtGetter > 0 {
             valueGetterCallsSinceArm += 1
             if valueGetterCallsSinceArm == valueRaceAtGetter {

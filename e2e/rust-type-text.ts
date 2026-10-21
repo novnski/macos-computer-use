@@ -324,6 +324,31 @@ try {
     rejectedSecret,
   });
 
+  await check("textview_accessibility_route_baseline", async () => {
+    await command("clear");
+    await command("focus follow");
+    const observation = await observe();
+    const result = await success(
+      await type(observation.observationId, "TextViewBaseline", {
+        text_route: "accessibility",
+        expected_element_id: findElement(observation, "AppKit text view").id,
+      }),
+      "TextView baseline insertion",
+    );
+    requireTrue(
+      result.typing?.route === "accessibility" &&
+        result.typing.verified === true &&
+        result.typing.verification === "exact",
+      "TextView baseline insertion was not verified",
+    );
+    await eventually(
+      readState,
+      (state) => state.follow === "TextViewBaseline",
+      "TextView baseline insertion did not land",
+    );
+    await command("clear");
+  });
+
   await runPostconsumeScenarios({
     check,
     command,
@@ -526,6 +551,7 @@ try {
     "ReadbackOnce",
     "NoStaleWrite",
     "NoWriteOnSlowRead",
+    "TextViewBaseline",
     "ExitDuringDispatch",
   ]) {
     requireTrue(
