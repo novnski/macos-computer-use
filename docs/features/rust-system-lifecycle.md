@@ -1,5 +1,8 @@
 # Rust system and lifecycle subset (RM-044B)
 
+Status: integrated and VM-gated as a typed engine-socket subset. It does not claim full RM-044 or
+production MCP-schema completion.
+
 This slice adds typed `system_read` and `system_action` requests to the app-owned Rust engine
 socket. It does not claim RM-044 completion or replace the existing Swift MCP tool routing.
 The menu slice has separate ownership. System UI, menu extras, notifications, Dock, Spaces,
@@ -222,7 +225,7 @@ that belong to a different or unsupported action. Native instance, window and qu
 must remain unchanged across rejected frames; the same authority must still raise the window.
 `private/action-wire.json` preserves successful variant names and all rejected wire replies, even
 on failure; the existing private receipts and native geometry evidence bind the successful calls
-to the fixture. These additions remain pending central VM execution and add no scenario count.
+to the fixture. These additions pass in the canonical VM gate and add no scenario count.
 
 Final-dispatch static handoff uses focused engine Clippy, Rust formatting, repository static
 checks, changed-file Biome and staged-size/diff checks. Logs:
@@ -242,8 +245,9 @@ Run only through the shared VM lock after the orchestrator builds the candidate:
 "$HOME/Library/Application Support/macos-computer-use/e2e-lock.sh" bun scripts/vm-e2e.ts run mcu-macos-27 rust-system-lifecycle
 ```
 
-This branch was checked statically; the suite has not been executed here. The central run must
-produce the 24-scenario VM summary, then run the applicable regression/performance gates.
+The canonical central run produces the required 24-scenario summary at
+`mcu-macos-27b/out/2026-10-21T16-38-38-485Z`; repeat passes are retained at `16-15-47-895Z` and
+`16-18-20-669Z`. Reproduce it with the command above, then run applicable regression/performance gates.
 Native runtime proof,
 MCP tool/schema integration, the broader Swift topology features, multi-display arrangements,
 Spaces, app-name launch discovery and production cutover remain open. Exact PID-reuse and
@@ -254,5 +258,5 @@ observed PID, so an app appearing only after a cancelled launch has returned is 
 that request's focus guard. No host UI was run.
 
 The combined integration candidate and central gate prerequisites are recorded in
-[RM-044 integration preparation](rust-rm044-integration.md). The separate
+[RM-044 integrated subset](rust-rm044-integration.md). The separate
 [menu slice](rust-app-menus.md) retains its own migration MCP surface and native fault suite.

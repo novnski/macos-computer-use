@@ -1,6 +1,6 @@
 # Rust app menus
 
-Status: RM-044 menu slice implemented; VM E2E verdict is pending the integration gate.
+Status: RM-044 menu slice implemented and VM-gated; broader RM-044 completion remains open.
 This is a migration tool, not the production-schema or full RM-044 completion gate.
 
 `mcu_rust_menu` lists an app's native AX menu tree or invokes one enabled leaf by its literal
@@ -135,7 +135,8 @@ prove activation; E2E requires a fresh native notification from the same fixture
 product's `target_self_activated` restoration event and the original foreground PID. Notification
 evidence survives a quick focus restoration even when the next timer snapshot is inactive.
 `result.json` retains before/after native state and focus-guard evidence, including partial
-receipts if activation fails. The corrected activation path still requires a central VM rerun.
+receipts if activation fails. The canonical VM gate observes the request, native activation and
+focus restoration on the same fixture PID.
 
 The replacement probe retains the retired tree until the mode resets so preparation can finish
 reading it; revalidation must distinguish the newly allocated command tree. Later disable/normal
@@ -151,9 +152,9 @@ These callbacks and their state exist only in the opt-in menu fixture.
 Artifacts are `artifacts/rust-menus-<stamp>/menu-list.json`, `result.json`, and `private/fixture.json`.
 The result records arguments, menu/action responses, refusal strings, elapsed times, fixture AX fault
 and invocation state, a cancellation terminal trace, host exit, socket cleanup and the original VM
-foreground app. VM exchange `summary.json` and the
-suite log remain the run verdict. This branch has not run that VM gate; no host UI or E2E runs
-are part of the static verification.
+foreground app. VM exchange `summary.json` and the suite log remain the run verdict. The canonical
+pass is `mcu-macos-27b/out/2026-10-21T16-38-38-485Z` (`rust-menus`, 33 seconds); the focused
+evidence run is `15-19-54-919Z`. No host UI was used.
 Cancellation timing is established by the real per-UID action lock becoming free before the native
 callback completes, with seven admission slots still occupied. The buffered trace is verified only
 after graceful host shutdown, including the exact request's cancelled terminal span and privacy
@@ -179,7 +180,7 @@ repeatability gate are in [fixture repeatability](rust-system-repeatability.md).
   control selection, scroll-to-visible and any legacy structured-action result contracts.
 - System UI routing and its distinct menu-bar/Control Center/notification ownership contracts.
 - Full app launch/quit/focus lifecycle parity; the combined candidate includes the separate,
-  engine-socket-only [RM-044B subset](rust-system-lifecycle.md), pending its native VM gate.
+  engine-socket-only, native-gated [RM-044B subset](rust-system-lifecycle.md).
 - Full display/Space/window topology parity beyond that subset's active-display reads and exact
   standard-window raise/move/resize operations.
 - Remaining blocker parity beyond the separately ported passive blocker reads.
@@ -187,4 +188,4 @@ repeatability gate are in [fixture repeatability](rust-system-repeatability.md).
 Each remaining surface needs its matching native fixture VM suite and explicit authority,
 privacy, cancellation and uncertain-outcome behavior. The menu slice does not mark those complete.
 The combined candidate's ownership and central gate prerequisites are recorded in
-[RM-044 integration preparation](rust-rm044-integration.md).
+[RM-044 integrated subset](rust-rm044-integration.md).

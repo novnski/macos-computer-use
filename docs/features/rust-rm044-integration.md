@@ -1,6 +1,14 @@
-# RM-044 integration preparation
+# RM-044 integrated menu/lifecycle subset
 
-Status: integration candidate only. RM-044 remains open; no build or VM verdict is claimed here.
+Status: integrated and native-VM gated. RM-044 remains open for the production-schema and broader
+system-operation scope listed below.
+
+Final implementation and E2E commits run from `61f0215` through `313e87d`. The exact built code/test
+tree passes the combined domain gate on `mcu-macos-27b` at
+`2026-10-21T16-38-38-485Z`: `rust-menus` in 33 seconds and `rust-system-lifecycle` 24/24 in
+34 seconds. Two lifecycle passes at `16-15-47-895Z` and `16-18-20-669Z` establish exact-process
+cleanup and repeatability; the latter has an empty pre-fresh candidate set. The focused menu run
+`15-19-54-919Z` retains lock, cancellation, flushed-trace and embedded-Unknown evidence.
 
 The current prep branch starts at pushed main `232a91e` and replays the earlier preparation,
 which combined these reviewed chains on `e3de385`:
@@ -48,11 +56,10 @@ menu counter and production-socket receipts are saved in the existing private ev
 RM-025A capture implementation and RM-043 workflow/transport implementation files remain unchanged
 from the new base. Static integration checks do not establish their runtime regression verdict.
 
-## Central VM gate
+## Central VM gate and verdict
 
-The prep session runs static checks only. The orchestrator must build and gate this candidate in
-the test VM, with current candidate binaries and the VM's existing grants, through the shared lock.
-Run the domain suites first:
+The orchestrator built and gated this candidate in the test VM with the VM's existing grants,
+through the shared lock. Reproduce the domain gate with:
 
 ```sh
 "$HOME/Library/Application Support/macos-computer-use/e2e-lock.sh" \
@@ -67,8 +74,8 @@ transport cancellation evidence against the retained RM-043 action-lock boundary
 regressions, then run the remaining applicable central gate and performance matrix.
 
 Required artifacts are the VM exchange `summary.json` and suite logs, menu `result.json`, and a
-lifecycle `summary.json` with `expected:24`, `count:24`, `ok:true`. Neither source branch supplied a
-VM verdict for these slices. A static pass is not a native runtime result.
+lifecycle `summary.json` with `expected:24`, `count:24`, `ok:true`. The canonical exchange above
+contains both passing suite rows.
 The lock-contention check additionally saves the before/after native fixture state under the
 lifecycle artifact's `private/lock-contention.json`; both `action_busy` replies are preserved in
 `private/receipts.json`.
@@ -76,9 +83,12 @@ The [transport follow-up](rust-rm044-transport.md) requires staging its test-sid
 before VM sync and adds `private/rm044-transport.json`. Saturated menu/system cancellation and
 lost/oversized native replies must pass with the same unmodified product binaries.
 
-The replay session passed workspace rustfmt, TypeScript `tsc --noEmit`, Biome for the seven
-relevant TypeScript files, static fixture-safety checks, and `swiftc -typecheck` on the lifecycle
-fixture. Full Rust compilation and all native behavior still require the central gate above.
+The final stable tree passes `bun run build`, `bun run check`, `bun run check:rust`, eval TypeScript,
+workspace Rust formatting, fixture-safety and staged-size checks. Its staged public-client helper is
+an arm64 Mach-O. Regression evidence passes blocklist, workflows, foundation, IPC, deadline,
+read-cancellation, key routing, foreground policy/lease, action settle, capture, typed-text D3,
+protected-target and intervention. Focus guard failed once in a grouped foreground run and passed
+its isolated cold rerun at `16-33-09-623Z`; no RM-044 focus regression is claimed.
 
 ## Prerequisites and remaining limitations
 
@@ -100,7 +110,7 @@ after a cancelled launch returns is outside that request's focus guard. These ga
 visible through central review and cannot be treated as completed by this integration.
 
 The lifecycle review fix starts exactly at integrated `11120d6`, keeps menu/transport code intact,
-and adds a final launch checkpoint plus independently bounded passive AX workers. The 23rd
+and adds a final launch checkpoint plus independently bounded passive AX workers. One integrated
 scenario uses the native fixture to hold real AX replies and checks cancellation/deadline return,
 mutation-lock release and absence of late actions. Retain `private/passive-ax.json` and
 `private/geometry.json` alongside the summary and RPC receipts. Failure summaries now include
