@@ -85,7 +85,7 @@
         for (index, step) in plan.steps.into_iter().enumerate() {
             let last = index + 1 == step_count;
             if needs_focus_recheck {
-                match type_focus_settle(pid, &window, None, None, focus_policy,
+                match type_focus_read(pid, &window, TypeFocusReadRequest::Recheck(&current.element), focus_policy,
                     Duration::from_millis(300), &mut checkpoint)? {
                     TypeFocusRead::Settled(next) if (unsafe {
                         CFEqual(next.element.as_CFTypeRef(), current.element.as_CFTypeRef())
@@ -106,14 +106,16 @@
                         progress.posted_utf16_units += units;
                     }
                     progress.segments_posted += 1;
-                    if matches!(route, TextDeliveryRoute::KeysFields) && !last {
+                    if matches!(route, TextDeliveryRoute::KeysFields) && !last && current.grid_cell {
                         let proof = TypeRunProof {
                             same_value: expected.as_ref().map(|value| value.0.clone()),
                             same_range: expected.as_ref().map(|value| value.1),
                             new_editor_text: run.text,
                             new_editor_allowed: current.grid_cell,
                         };
-                        match type_focus_settle(pid, &window, Some(&current.element), Some(proof),
+                        match type_focus_read(pid, &window, TypeFocusReadRequest::Settle {
+                            baseline: Some(&current.element), run_proof: Some(proof),
+                        },
                             focus_policy, Duration::from_millis(500), &mut checkpoint)? {
                             TypeFocusRead::Settled(next) => {
                                 if (unsafe {
@@ -134,6 +136,9 @@
                             progress.confirmed_utf16_units += run.source_units;
                             current.value = Some(value);
                             current.range = Some(range);
+                            // Non-grid text has exact value/range proof on the same focused
+                            // element; only its immediate identity/safety recheck remains.
+                            needs_focus_recheck = matches!(route, TextDeliveryRoute::KeysFields) && !last;
                         } else {
                             return Ok(finish(&progress, false, Some("text_readback_unconfirmed")));
                         }
@@ -181,7 +186,9 @@
                             if last && matches!(key, TypeControlKey::Return) && !current.grid_cell {
                                 return Ok(finish(&progress, false, Some("control_effect_unconfirmed")));
                             }
-                            match type_focus_settle(pid, &window, Some(&current.element), None,
+                            match type_focus_read(pid, &window, TypeFocusReadRequest::Settle {
+                                baseline: Some(&current.element), run_proof: None,
+                            },
                                 focus_policy, Duration::from_secs(1), &mut checkpoint)? {
                                 TypeFocusRead::Settled(next) => {
                                     progress.focus_transitions += 1;
