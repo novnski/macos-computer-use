@@ -33,6 +33,7 @@ import {
 } from "./rust-type-text-d2-core.js";
 import { privateCheck } from "./rust-type-text-d2-evidence.js";
 import { rustTypeTextD2Page } from "./rust-type-text-d2-page.js";
+import { safeTypeMetadata } from "./rust-type-text-d2-progress.js";
 
 type DomEvent = {
   type: string;
@@ -58,15 +59,16 @@ const sha256 = (value: string) =>
   createHash("sha256").update(value).digest("hex");
 const full = (result: TypeResult, route: string, text: string) => {
   const typing = result.typing;
+  const safe = JSON.stringify(safeTypeMetadata(result));
   requireTrue(
     typing?.route === route && typing.verified === true,
-    `${route}: Chromium text unverified`,
+    `${route}: Chromium text unverified: ${safe}`,
   );
   requireTrue(
     typing.totalUtf16Units === text.length &&
       typing.postedUtf16Units === text.length &&
       typing.confirmedUtf16Units === text.length,
-    `${route}: Chromium progress did not cover exact text`,
+    `${route}: Chromium progress did not cover exact text: ${safe}`,
   );
 };
 function assertTrustedInput(

@@ -28,6 +28,7 @@ import {
   runNativeUnicodeEvents,
 } from "./rust-type-text-d2-native-events.js";
 import { runNativeExtra } from "./rust-type-text-d2-native-extra.js";
+import { safeTypeMetadata } from "./rust-type-text-d2-progress.js";
 import { signForTests } from "./sign.js";
 
 type KeyEvent = {
@@ -65,15 +66,16 @@ const count = (state: State, kind: KeyEvent["kind"], keyCode?: number) =>
   ).length;
 const full = (result: TypeResult, route: string, text: string) => {
   const typing = result.typing;
+  const safe = JSON.stringify(safeTypeMetadata(result));
   requireTrue(
     typing?.route === route && typing.verified === true,
-    `unverified ${route} delivery`,
+    `unverified ${route} delivery: ${safe}`,
   );
   requireTrue(
     typing.totalUtf16Units === text.length &&
       typing.postedUtf16Units === text.length &&
       typing.confirmedUtf16Units === text.length,
-    `wrong ${route} UTF-16 progress`,
+    `wrong ${route} UTF-16 progress: ${safe}`,
   );
 };
 
@@ -288,12 +290,20 @@ export async function runNativeTypeTextD2(h: D2Context) {
         await type(o, text, { text_route: "keys" }),
         "multiline controls",
       );
-      full(result, "keys_lines", text);
-      const state = await eventually(
-        readState,
-        (value) => value.multi === text,
-        "multiline Return/Tab did not land",
-      );
+      let state = await readState();
+      try {
+        state = await eventually(
+          async () => (state = await readState()),
+          (value) => value.multi === text && count(value, "down", 36) >= 1,
+          "multiline Return/Tab did not land",
+        );
+      } finally {
+        await writeFile(
+          resolve(h.privateDirectory, "native-multiline-delivery.json"),
+          `${JSON.stringify({ fixture: state, result: safeTypeMetadata(result) })}\n`,
+          { mode: 0o600 },
+        );
+      }
       requireTrue(
         count(state, "down", 36) === 1,
         "multiline Return was not a key",
@@ -302,6 +312,7 @@ export async function runNativeTypeTextD2(h: D2Context) {
         count(state, "down", 48) === 0,
         "multiline Tab moved focus instead of inserting text",
       );
+      full(result, "keys_lines", text);
     });
 
     await check("native_keys_normalize_crlf_and_cr", async () => {
