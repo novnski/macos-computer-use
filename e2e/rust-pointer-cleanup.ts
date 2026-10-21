@@ -11,6 +11,7 @@ import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { actionLockAvailable } from "./action-lock.js";
 import {
   assertUserFocusKept,
   type BackgroundApp,
@@ -271,6 +272,11 @@ try {
   assert.deepEqual(
     ownEvents(cancelledState).map((event) => event.type),
     ["left_down", "left_up"],
+  );
+  await eventually(
+    actionLockAvailable,
+    Boolean,
+    "cancelled pointer hold released action lock",
   );
   const cancelledReplay = await replay(
     cancelledObservation,
