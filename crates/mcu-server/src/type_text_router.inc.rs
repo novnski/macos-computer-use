@@ -172,6 +172,8 @@ fn type_text_safe_error_code(code: &str) -> &'static str {
         "accessibility_not_allowed" => "accessibility_not_allowed",
         "accessibility_read_failed" => "accessibility_read_failed",
         "accessibility_action_outcome_unknown" => "accessibility_action_outcome_unknown",
+        "type_text_outcome_unknown" => "type_text_outcome_unknown",
+        "app_terminated" => "app_terminated",
         "app_unresponsive" => "app_unresponsive",
         "user_interaction_active" => "user_interaction_active",
         "user_intervention_requires_observation" => "user_intervention_requires_observation",
