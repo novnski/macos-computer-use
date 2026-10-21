@@ -4,6 +4,7 @@
         state: &StoredObservation,
         options: &TypeTextOptions,
         consume: impl FnOnce() -> Result<(), EngineError>,
+        mut checkpoint: impl FnMut() -> Result<(), EngineError>,
     ) -> Result<ActionResult, EngineError> {
         let text_units = options.text.encode_utf16().count();
         if !(1..=100_000).contains(&text_units) {
@@ -107,12 +108,18 @@
             return Err(EngineError::ElementChanged);
         }
         consume()?;
+        // Authority is spent. Re-resolve identity and read the live focused value/UTF-16
+        // selection immediately before the first write. A failed read here cannot
+        // establish that no write happened elsewhere, so never report a replayable refusal.
+        let target = type_post_consume_target(state, &focused.id, &before, old_range)?;
+        type_dispatched_checkpoint(target.app.pid, &mut checkpoint)?;
         let mut write_ok = true;
         match route {
             TextDeliveryRoute::Accessibility => {
                 if options.mode == TypeTextMode::Replace {
                     write_ok = type_set_range(&target.element, &range_attribute, selection).is_ok();
                     if write_ok {
+                        type_dispatched_checkpoint(target.app.pid, &mut checkpoint)?;
                         write_ok = type_focus_matches(&target.element, target.app.pid).is_ok()
                             && type_read_value(&target.element).as_deref() == Some(before.as_str())
                             && type_read_range(&target.element) == Some(selection);
@@ -127,12 +134,13 @@
             TextDeliveryRoute::Value => {
                 write_ok = target.element.set_value(CFString::new(&expected).into_CFType()).is_ok();
                 if write_ok {
+                    type_dispatched_checkpoint(target.app.pid, &mut checkpoint)?;
                     write_ok = type_set_range(&target.element, &range_attribute, expected_range).is_ok();
                 }
             }
         }
         // A timed-out AX set may arrive later. Poll only; never replay or switch route.
-        let verified = type_verify_edit(&target.element, target.app.pid, &expected, expected_range);
+        let verified = type_verify_edit(&target.element, target.app.pid, &expected, expected_range)?;
         let mut result = action_result(target.app, &focused.id, "TypeText", started);
         result.typing = Some(TypingResult {
             mode: options.mode,
@@ -151,7 +159,60 @@
                 "text_write_outcome_unknown"
             }.to_string());
         }
+        if process_terminated(result.app.pid) {
+            return Err(EngineError::AppTerminatedDuringInput);
+        }
         Ok(result)
+    }
+
+    fn type_dispatched_checkpoint(
+        pid: i32,
+        checkpoint: &mut impl FnMut() -> Result<(), EngineError>,
+    ) -> Result<(), EngineError> {
+        if process_terminated(pid) {
+            return Err(EngineError::AppTerminatedDuringInput);
+        }
+        let result = checkpoint();
+        if process_terminated(pid) {
+            return Err(EngineError::AppTerminatedDuringInput);
+        }
+        result
+    }
+
+    fn type_post_consume_target(
+        state: &StoredObservation,
+        element_id: &str,
+        before: &str,
+        old_range: TextRange,
+    ) -> Result<ValidatedTarget, EngineError> {
+        let pid = state.app.pid;
+        if process_terminated(pid) {
+            return Err(EngineError::AppTerminatedDuringInput);
+        }
+        let target = validated_target(state, element_id).map_err(|_| {
+            if process_terminated(pid) {
+                EngineError::AppTerminatedDuringInput
+            } else {
+                EngineError::TypeTextOutcomeUnknown
+            }
+        })?;
+        let identity_matches = target.observed.focused == Some(true)
+            && type_focus_matches(&target.element, pid).is_ok();
+        let current_value = identity_matches.then(|| type_read_value(&target.element)).flatten();
+        let unchanged = identity_matches
+            && current_value.as_deref() == Some(before)
+            && current_value
+                .as_deref()
+                .map(type_value_fingerprint)
+                == target.observed.value_fingerprint
+            && type_read_range(&target.element) == Some(old_range);
+        if process_terminated(pid) {
+            return Err(EngineError::AppTerminatedDuringInput);
+        }
+        if !unchanged {
+            return Err(EngineError::TypeTextOutcomeUnknown);
+        }
+        Ok(target)
     }
 
     fn type_focus_matches(element: &AXUIElement, pid: i32) -> Result<(), EngineError> {
@@ -221,16 +282,100 @@
         element.set_attribute(attribute, value).map_err(|_| ())
     }
 
-    fn type_verify_edit(element: &AXUIElement, pid: i32, expected: &str, selection: TextRange) -> bool {
-        let _ = element.set_messaging_timeout(0.25);
-        let deadline = Instant::now() + Duration::from_millis(900);
-        loop {
-            if type_focus_matches(element, pid).is_ok()
-                && type_read_value(element).as_deref() == Some(expected)
-                && type_read_range(element) == Some(selection) {
-                return true;
+    struct PassiveTypeElement(AXUIElement);
+
+    // SAFETY: AXUIElementRef is an immutable retained Core Foundation reference, and macOS AX
+    // reads are thread-safe. This wrapper is moved to a worker that performs only reads; it has
+    // no reference to the observation store, lease, or any AX write path.
+    unsafe impl Send for PassiveTypeElement {}
+
+    impl PassiveTypeElement {
+        fn verify(self, pid: i32, expected: &str, selection: TextRange, deadline: Instant) -> bool {
+            loop {
+                if Instant::now() >= deadline {
+                    return false;
+                }
+                if type_focus_matches(&self.0, pid).is_ok() {
+                    if Instant::now() >= deadline {
+                        return false;
+                    }
+                    if type_read_value(&self.0).as_deref() == Some(expected) {
+                        if Instant::now() >= deadline {
+                            return false;
+                        }
+                        if type_read_range(&self.0) == Some(selection) {
+                            return Instant::now() < deadline;
+                        }
+                    }
+                }
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(25).min(remaining));
             }
-            if Instant::now() >= deadline { return false; }
-            std::thread::sleep(Duration::from_millis(25).min(deadline.saturating_duration_since(Instant::now())));
+        }
+    }
+
+    fn type_verify_edit(
+        element: &AXUIElement,
+        pid: i32,
+        expected: &str,
+        selection: TextRange,
+    ) -> Result<bool, EngineError> {
+        if process_terminated(pid) {
+            return Err(EngineError::AppTerminatedDuringInput);
+        }
+        let deadline = Instant::now() + Duration::from_millis(900);
+        let Some(permit) = super::SuccessorReadPermit::acquire() else {
+            return if process_terminated(pid) {
+                Err(EngineError::AppTerminatedDuringInput)
+            } else {
+                Ok(false)
+            };
+        };
+        // This changes only the caller's AX messaging timeout, not the target app's text.
+        let _ = element.set_messaging_timeout(0.25);
+        let target = PassiveTypeElement(element.clone());
+        let expected = expected.to_string();
+        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+        let spawned = std::thread::Builder::new()
+            .name("mcu-type-readback-ax".to_string())
+            .spawn(move || {
+                let _permit = permit;
+                let verified = target.verify(pid, &expected, selection, deadline);
+                let _ = sender.send(verified);
+            });
+        if spawned.is_err() {
+            return if process_terminated(pid) {
+                Err(EngineError::AppTerminatedDuringInput)
+            } else {
+                Ok(false)
+            };
+        }
+        loop {
+            if process_terminated(pid) {
+                return Err(EngineError::AppTerminatedDuringInput);
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Ok(false);
+            }
+            match receiver.recv_timeout(remaining.min(Duration::from_millis(25))) {
+                Ok(verified) => {
+                    if process_terminated(pid) {
+                        return Err(EngineError::AppTerminatedDuringInput);
+                    }
+                    return Ok(verified && Instant::now() < deadline);
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    return if process_terminated(pid) {
+                        Err(EngineError::AppTerminatedDuringInput)
+                    } else {
+                        Ok(false)
+                    };
+                }
+            }
         }
     }

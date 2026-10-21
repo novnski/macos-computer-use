@@ -424,7 +424,7 @@ impl EngineService for LocalEngine {
                 Outcome::Refused,
                 Some(SafeLabel::from_static("native_action_refused")),
             ),
-            Err(EngineError::AccessibilityActionOutcomeUnknown(_)) => span.finish(
+            Err(EngineError::AccessibilityActionOutcomeUnknown(_) | EngineError::TypeTextOutcomeUnknown) => span.finish(
                 Outcome::Unknown,
                 Some(SafeLabel::from_static("native_action_outcome_unknown")),
             ),

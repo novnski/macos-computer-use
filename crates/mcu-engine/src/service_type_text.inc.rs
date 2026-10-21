@@ -21,9 +21,12 @@ impl LocalEngine {
         }?;
         self.require_operator(control, &stored.app)?;
         let _focus = self.focus_guard.begin(control.session_id(), &stored.app);
-        let result = native::type_text(&stored, options, || {
-            self.consume_observation(&stored, &options.observation_id, control)
-        })?;
+        let result = native::type_text(
+            &stored,
+            options,
+            || self.consume_observation(&stored, &options.observation_id, control),
+            || self.successor_checkpoint(control, &stored.app, &stored.intervention, None),
+        )?;
         if result.typing.as_ref().is_some_and(|typing| typing.verified) {
             self.settled_action_successor(&stored, result, control, None)
         } else {

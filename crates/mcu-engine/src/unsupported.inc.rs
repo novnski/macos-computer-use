@@ -204,6 +204,7 @@ mod native {
         _state: &StoredObservation,
         _options: &TypeTextOptions,
         _consume: impl FnOnce() -> Result<(), EngineError>,
+        _checkpoint: impl FnMut() -> Result<(), EngineError>,
     ) -> Result<ActionResult, EngineError> {
         Err(EngineError::UnsupportedPlatform)
     }

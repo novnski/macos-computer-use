@@ -133,7 +133,7 @@ pub enum EngineError {
     )]
     InputInterrupted,
     #[error(
-        "app_terminated: the target app quit during dispatched physical input; held input was released where possible; observe a restarted app before deciding what to do and do not replay"
+        "app_terminated: the target app quit during dispatched input; any held input was released where possible; observe a restarted app before deciding what to do and do not replay"
     )]
     AppTerminatedDuringInput,
     #[error(
@@ -144,6 +144,10 @@ pub enum EngineError {
         "accessibility_action_outcome_unknown: the observed action was dispatched but macOS returned {0}; do not replay it, observe again"
     )]
     AccessibilityActionOutcomeUnknown(String),
+    #[error(
+        "type_text_outcome_unknown: the focused text target changed or became unreadable after observation consumption; observe again before deciding what happened and do not replay"
+    )]
+    TypeTextOutcomeUnknown,
     #[error(
         "successor_interrupted: follow-up observation after dispatch was interrupted ({0}); observe again before deciding what to do and do not replay"
     )]
@@ -255,6 +259,7 @@ impl EngineError {
             Self::AppTerminatedDuringInput => "app_terminated",
             Self::PhysicalInputInterrupted(_) => "physical_input_interrupted",
             Self::AccessibilityActionOutcomeUnknown(_) => "accessibility_action_outcome_unknown",
+            Self::TypeTextOutcomeUnknown => "type_text_outcome_unknown",
             Self::SuccessorInterrupted(_) => "successor_interrupted",
             Self::InterventionMonitorUnavailable => "intervention_monitor_unavailable",
             Self::UserInteractionActive(_) => "user_interaction_active",
@@ -323,6 +328,7 @@ impl EngineError {
             Self::ForegroundChanged => Outcome::Unknown,
             Self::ForegroundLeaseInterrupted(_) => Outcome::Unknown,
             Self::AccessibilityActionOutcomeUnknown(_)
+            | Self::TypeTextOutcomeUnknown
             | Self::SuccessorInterrupted(_)
             | Self::InputInterrupted
             | Self::AppTerminatedDuringInput
