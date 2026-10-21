@@ -273,6 +273,8 @@ async function exerciseMenus() {
     return item;
   };
   assert.equal(row("Actions", "Delegate Command").shortcut, "cmd+j");
+  assert.equal(row("Actions", "Context Command").shortcut, "shift+cmd+y");
+  assert.equal(row("Actions", "Upper Key Command").shortcut, "shift+cmd+k");
   assert.equal(row("Actions", "Disabled Command").enabled, false);
   assert.equal(row("Actions", "Arrow Command").shortcut, "ctrl+cmd+right");
   assert.equal(row("Actions", "Checked Command").checked, true);
