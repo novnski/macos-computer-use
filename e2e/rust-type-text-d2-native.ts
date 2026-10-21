@@ -392,17 +392,36 @@ export async function runNativeTypeTextD2(h: D2Context) {
       await reset("canvas");
       const o = await observed("Typing canvas");
       const result = requireSuccess(
-        await type(o, "CanvasD2", { text_route: "keys" }),
-        "canvas key fallback",
+        await type(o, "CanvasD2"),
+        "auto canvas key fallback",
       );
-      requireUnverified(result, "canvas key fallback");
-      requireTrue(result.typing?.route === "keys", "canvas did not use keys");
+      requireUnverified(result, "auto canvas key fallback");
+      requireTrue(
+        result.typing?.route === "keys",
+        "auto canvas did not choose keys",
+      );
+      requireTrue(
+        result.keyRoute?.route === "background_event",
+        "auto canvas did not stay background",
+      );
       const state = await eventually(
         readState,
-        (value) => value.canvasKeys === "CanvasD2",
+        (value) =>
+          value.canvasKeys === "CanvasD2" && value.keyEvents.length >= 2,
         "canvas key fallback not delivered",
       );
-      requireTrue(count(state, "down") > 0, "canvas got no key events");
+      requireTrue(
+        count(state, "down", 0) === 1 && count(state, "up", 0) === 1,
+        "canvas key was not paired once",
+      );
+      await observed("Typing canvas");
+      const after = await readState();
+      requireTrue(
+        after.canvasKeys === "CanvasD2" &&
+          after.keyEvents.length === state.keyEvents.length,
+        "auto canvas replayed text",
+      );
+      assertUserFocusKept(h.userFront, "auto canvas background keys");
     });
 
     await check("native_foreground_lease_and_restore", async () => {
