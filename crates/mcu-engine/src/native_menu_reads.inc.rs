@@ -256,7 +256,9 @@ fn command_menu_shortcut(
     if mask & 2 != 0 {
         modifiers |= MENU_OPTION;
     }
-    if mask & 1 != 0 || character.chars().next().is_some_and(char::is_uppercase) {
+    // AXMenuItemCmdModifiers is authoritative. AppKit may expose an uppercase command character
+    // even when the item's key equivalent has no Shift modifier.
+    if mask & 1 != 0 {
         modifiers |= MENU_SHIFT;
     }
     if mask & 8 == 0 {
