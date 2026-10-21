@@ -52,6 +52,12 @@ export async function harness() {
   const binary = resolve(fixtureDir, "Contents/MacOS/workflows-fixture");
   const statePath = resolve(privateDir, "fixture.json");
   const bundleId = "dev.novnski.macos-computer-use.fixture.rust-workflows";
+  const buildManifest = JSON.parse(
+    await readFile(resolve(root, "dist/rust-build-manifest.json"), "utf8"),
+  ) as { sourceCommit?: unknown };
+  assert.equal(typeof buildManifest.sourceCommit, "string");
+  assert.match(buildManifest.sourceCommit as string, /^[0-9a-f]{40,64}$/);
+  const revision = buildManifest.sourceCommit as string;
   await mkdir(resolve(fixtureDir, "Contents/MacOS"), { recursive: true });
   await mkdir(privateDir, { recursive: true, mode: 0o700 });
   await chmod(privateDir, 0o700);
@@ -226,7 +232,7 @@ export async function harness() {
     fixture.kill();
     await writeFile(
       resolve(artifact, "report.json"),
-      `${JSON.stringify({ version: 1, suite: "rust-workflows", passed: outcome === undefined, error: outcome ? String(outcome) : undefined, revision: execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim(), scenarios, fixture: state, traces: tracePaths }, null, 2)}\n`,
+      `${JSON.stringify({ version: 1, suite: "rust-workflows", passed: outcome === undefined, error: outcome ? String(outcome) : undefined, revision, scenarios, fixture: state, traces: tracePaths }, null, 2)}\n`,
     );
     await writeFile(resolve(privateDir, "stderr.log"), stderr);
     if (outcome !== error) throw outcome;

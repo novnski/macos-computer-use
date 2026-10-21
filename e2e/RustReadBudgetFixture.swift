@@ -63,7 +63,8 @@ final class Fixture: NSObject, NSApplicationDelegate {
         stack.orientation = .vertical
         stack.frame = NSRect(x: 20, y: 20, width: 300, height: 140)
         window.contentView = stack
-        window.makeKeyAndOrderFront(nil)
+        // This read-only fixture must expose its AX tree without becoming the user's active app.
+        window.orderFrontRegardless()
         writeState()
         let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in self?.writeState() }
         RunLoop.main.add(timer, forMode: .common)

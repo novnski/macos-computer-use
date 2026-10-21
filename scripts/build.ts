@@ -456,6 +456,11 @@ await copyFile(
   resolve(root, "dist/rm044-transport-fixture"),
 );
 await chmod(resolve(root, "dist/rm044-transport-fixture"), 0o755);
+await copyFile(
+  resolve(root, "target/release/examples/owner_protocol_fixture"),
+  resolve(root, "dist/mcu-owner-protocol-fixture"),
+);
+await chmod(resolve(root, "dist/mcu-owner-protocol-fixture"), 0o755);
 for (const binary of [
   "mcu-server",
   "mcu-gateway",
