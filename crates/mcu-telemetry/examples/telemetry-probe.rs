@@ -28,12 +28,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     config.retained_files = 2;
     if matches!(
         mode.as_str(),
-        "shutdown-race" | "shutdown-pending" | "owner-lifetime"
+        "shutdown-race"
+            | "shutdown-pending"
+            | "owner-lifetime"
+            | "terminal-backpressure"
+            | "panic-backpressure"
     ) {
         config.queue_capacity = 1024;
         config.max_file_bytes = 1024 * 1024;
     }
-    if mode == "shutdown-pending" {
+    if matches!(
+        mode.as_str(),
+        "shutdown-pending" | "terminal-backpressure" | "panic-backpressure"
+    ) {
         config.stderr = true;
     }
     if mode == "owner-lifetime" {
@@ -63,6 +70,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let telemetry = Telemetry::start(config)?;
     let mut process = telemetry.process_guard();
     let trace = TraceContext::root().with_benchmark_env();
+    if matches!(
+        mode.as_str(),
+        "terminal-backpressure" | "panic-backpressure"
+    ) {
+        for _ in 0..100_000 {
+            telemetry
+                .event(Level::Info, "terminal_backpressure", None)
+                .emit();
+        }
+        assert!(!telemetry.flush(Duration::from_millis(250)));
+        println!("{}", json!({"file": telemetry.file_path(), "ready": true}));
+        io::stdout().flush()?;
+        if mode == "panic-backpressure" {
+            panic!(
+                "{}",
+                std::env::var("MCU_E2E_PRIVATE_PANIC").unwrap_or_default()
+            );
+        }
+        process.mark_clean();
+        return Ok(());
+    }
     if mode == "exit" {
         std::process::exit(23);
     }

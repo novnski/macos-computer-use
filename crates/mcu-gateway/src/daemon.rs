@@ -203,6 +203,9 @@ impl DaemonState {
         let span = self.telemetry.span(span_label, trace.clone());
         let result = self.dispatch_inner(packet, channel, trace).await;
         match &result {
+            Ok(value) if value.get("isError").and_then(Value::as_bool) == Some(true) => {
+                span.finish(Outcome::Error, Some(SafeLabel::from_static("tool_error")));
+            }
             Ok(_) => span.finish(Outcome::Success, None),
             Err(error) => span.finish(Outcome::Error, SafeLabel::new(classify_error(error))),
         }

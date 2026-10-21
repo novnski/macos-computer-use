@@ -2,12 +2,56 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{BufWriter, Write},
     os::unix::{
+        fs::FileExt,
         fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
         io::AsRawFd,
     },
+    sync::Mutex,
 };
 
 use super::*;
+
+static STDERR_GATE: Mutex<()> = Mutex::new(());
+const MAX_RECOVERY_BYTES: usize = 16 * 1024;
+
+fn write_stderr(encoded: &[u8]) -> std::io::Result<()> {
+    let _guard = STDERR_GATE
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    std::io::stderr().lock().write_all(encoded)
+}
+
+pub(super) fn try_write_terminal_stderr(encoded: &[u8]) {
+    let Ok(_guard) = STDERR_GATE.try_lock() else {
+        return;
+    };
+    let mut metadata = std::mem::MaybeUninit::<libc::stat>::uninit();
+    // SAFETY: metadata points to writable storage and stderr is never closed or reconfigured.
+    if unsafe { libc::fstat(libc::STDERR_FILENO, metadata.as_mut_ptr()) } != 0 {
+        return;
+    }
+    // SAFETY: successful fstat initialized metadata.
+    let kind = unsafe { metadata.assume_init() }.st_mode & libc::S_IFMT;
+    // Pipes and sockets can fill between poll and write, including from a child process sharing
+    // stderr. Never change their descriptor flags or risk a partial terminal JSON record.
+    if !matches!(kind, libc::S_IFREG | libc::S_IFCHR) {
+        return;
+    }
+    let mut ready = libc::pollfd {
+        fd: libc::STDERR_FILENO,
+        events: libc::POLLOUT,
+        revents: 0,
+    };
+    // SAFETY: ready points to one valid pollfd; a zero timeout never waits for readiness.
+    if unsafe { libc::poll(&raw mut ready, 1, 0) } <= 0 || ready.revents & libc::POLLOUT == 0 {
+        return;
+    }
+    // SAFETY: encoded is readable for its length. One best-effort write bypasses the global
+    // Rust stderr lock, which unrelated logging could hold. No retry on an uncertain write.
+    unsafe {
+        libc::write(libc::STDERR_FILENO, encoded.as_ptr().cast(), encoded.len());
+    }
+}
 
 pub(super) fn prepare_parent(path: &Path) -> Result<(), TelemetryError> {
     let parent = path.parent().ok_or(TelemetryError::MissingParent)?;
@@ -61,7 +105,7 @@ pub(super) fn writer_loop(
                 encoded.push(b'\n');
                 let mut delivered = false;
                 if config.stderr {
-                    if let Err(error) = std::io::stderr().lock().write_all(&encoded) {
+                    if let Err(error) = write_stderr(&encoded) {
                         counters.writer_errors.fetch_add(1, Ordering::Relaxed);
                         reporter.report(error);
                     } else {
@@ -133,6 +177,7 @@ pub(super) fn writer_loop(
 pub(super) fn open_log(path: &Path) -> Result<BufWriter<File>, std::io::Error> {
     let file = OpenOptions::new()
         .create(true)
+        .read(true)
         .append(true)
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -149,6 +194,24 @@ pub(super) fn open_log(path: &Path) -> Result<BufWriter<File>, std::io::Error> {
             std::io::ErrorKind::PermissionDenied,
             "telemetry file must be owner-only",
         ));
+    }
+    // A crash can leave an uncommitted suffix. Recover only that suffix while the caller owns
+    // the path; appending blindly would merge it with the first event of the next process.
+    let length = metadata.len();
+    let scan = length.min(MAX_RECOVERY_BYTES as u64) as usize;
+    if scan != 0 {
+        let mut tail = vec![0; scan];
+        if file.read_at(&mut tail, length - scan as u64)? != scan {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
+        if tail.last() != Some(&b'\n') {
+            let committed = match tail.iter().rposition(|byte| *byte == b'\n') {
+                Some(index) => length - scan as u64 + index as u64 + 1,
+                None if length <= MAX_RECOVERY_BYTES as u64 => 0,
+                None => return Err(std::io::ErrorKind::InvalidData.into()),
+            };
+            file.set_len(committed)?;
+        }
     }
     Ok(BufWriter::new(file))
 }
@@ -273,7 +336,7 @@ impl FaultReporter {
         );
         if let Ok(mut encoded) = serde_json::to_vec(&event) {
             encoded.push(b'\n');
-            let _ = std::io::stderr().lock().write_all(&encoded);
+            let _ = write_stderr(&encoded);
         }
     }
 }

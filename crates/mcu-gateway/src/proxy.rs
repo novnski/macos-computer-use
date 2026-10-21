@@ -78,7 +78,11 @@ impl ServerHandler for GatewayProxy {
             .await;
         match result {
             Ok(result) => {
-                span.finish(Outcome::Success, None);
+                if result.is_error == Some(true) {
+                    span.finish(Outcome::Error, Some(SafeLabel::from_static("tool_error")));
+                } else {
+                    span.finish(Outcome::Success, None);
+                }
                 Ok(result.into())
             }
             Err(error) => {

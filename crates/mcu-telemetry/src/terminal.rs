@@ -134,7 +134,7 @@ impl TerminalWriter {
             let _ = file.sync_data();
         }
         if self.0.stderr {
-            let _ = std::io::stderr().lock().write_all(&encoded);
+            crate::storage::try_write_terminal_stderr(&encoded);
         }
     }
 }

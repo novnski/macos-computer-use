@@ -89,6 +89,87 @@ const normalTerminal = await terminal(normalFile);
 assert.equal(normalTerminal.length, 1);
 assert.equal(normalTerminal[0]?.reason, "clean");
 
+// Restart must preserve complete records and discard a crash's unterminated suffix, including
+// in the separately preopened terminal log. A large suffix must fail without an unbounded read.
+const recoveryFile = resolve(directory, "recovery.jsonl");
+const completed = `${JSON.stringify({ schemaVersion: 2, event: "before_crash" })}\n`;
+const fragment = `{"schemaVersion":2,"event":"${sentinel}`;
+for (const file of [recoveryFile, `${recoveryFile}.terminal.jsonl`])
+  await writeFile(file, completed + fragment, { mode: 0o600 });
+assert.equal((await probe("normal", recoveryFile)).flushed, true);
+const recoveredEvents = await events(recoveryFile);
+const recoveredTerminal = await terminal(recoveryFile);
+assert.equal(recoveredEvents[0]?.event, "before_crash");
+assert.ok(recoveredEvents.some((event) => event.event === "process_start"));
+assert.equal(recoveredTerminal.length, 2);
+assert.equal(recoveredTerminal[0]?.event, "before_crash");
+assert.equal(recoveredTerminal[1]?.reason, "clean");
+for (const file of [recoveryFile, `${recoveryFile}.terminal.jsonl`])
+  assert.equal((await readFile(file, "utf8")).includes(sentinel), false);
+const uncommittedFile = resolve(directory, "uncommitted.jsonl");
+await writeFile(uncommittedFile, fragment, { mode: 0o600 });
+await probe("normal", uncommittedFile);
+assert.equal((await events(uncommittedFile))[0]?.event, "process_start");
+const longSuffixFile = resolve(directory, "long-suffix.jsonl");
+const longSuffix = Buffer.alloc(16 * 1024 + 1, "x");
+await writeFile(longSuffixFile, longSuffix, { mode: 0o600 });
+await assert.rejects(
+  run(binary, ["normal"], { env: env(longSuffixFile), timeout: 5_000 }),
+);
+assert.deepEqual(await readFile(longSuffixFile), longSuffix);
+
+// Leave stderr unread for the entire lifetime. Even after shutdown times out, terminal output
+// must not wait on the writer's stderr lock. A pre-fix process needs SIGKILL at the deadline.
+const terminalBackpressure = [];
+for (const mode of ["terminal-backpressure", "panic-backpressure"]) {
+  const file = resolve(directory, `${mode}.jsonl`);
+  const started = Date.now();
+  const child = spawn(binary, [mode], {
+    env: env(file),
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let output = "";
+  const outputEnded = new Promise<void>((done) =>
+    child.stdout.once("end", done),
+  );
+  child.stdout.on("data", (chunk) => {
+    output += String(chunk);
+  });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let exit: { code: number | null; signal: string | null };
+  try {
+    exit = await new Promise((done, reject) => {
+      child.once("error", reject);
+      child.once("exit", (code, signal) => done({ code, signal }));
+      timer = setTimeout(() => {
+        child.kill("SIGKILL");
+        reject(new Error(`${mode} blocked on unread stderr`));
+      }, 5_000);
+    });
+    await outputEnded;
+  } finally {
+    clearTimeout(timer);
+    child.stdout.destroy();
+    child.stderr.destroy();
+    if (child.exitCode === null && child.signalCode === null)
+      child.kill("SIGKILL");
+  }
+  assert.equal(JSON.parse(output).ready, true);
+  if (mode === "terminal-backpressure") assert.equal(exit.code, 0);
+  else assert.notEqual(exit.code, 0);
+  const records = await terminal(file);
+  assert.equal(records.length, 1);
+  assert.equal(
+    records[0]?.reason,
+    mode === "terminal-backpressure" ? "clean" : "panic",
+  );
+  assert.equal(
+    (await readFile(`${file}.terminal.jsonl`, "utf8")).includes(sentinel),
+    false,
+  );
+  terminalBackpressure.push({ mode, ...exit, elapsedMs: Date.now() - started });
+}
+
 const rotatedFile = resolve(directory, "rotate.jsonl");
 const rotation = await probe("rotate", rotatedFile);
 assert.equal(rotation.flushed, true);
@@ -402,6 +483,12 @@ await writeFile(
       hashes,
       burst: burst.stats,
       shutdownRaces,
+      crashRecovery: {
+        completeEvents: recoveredEvents.length,
+        terminalRecords: recoveredTerminal.length,
+        refusedSuffixBytes: longSuffix.length,
+      },
+      terminalBackpressure,
       pendingShutdown: pendingShutdownResult,
       drainingOwnerFile: drainingOwner.file.slice(directory.length + 1),
       emitP95Micros: burst.emitP95Micros,

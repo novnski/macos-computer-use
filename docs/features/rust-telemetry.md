@@ -27,6 +27,14 @@ The `rust-telemetry` VM E2E must cover these failures before this lane is promot
    discarded; it cannot change action arguments, authorization or results.
 6. Diagnostics read malformed, oversized, symlinked or content-bearing files: work remains
    bounded, failures are counted, and the exported summary copies only fixed numeric counters.
+7. A prior process leaves an unfinished final record: restart removes only that uncommitted
+   suffix, preserving earlier complete records in both the event and terminal logs. Recovery
+   scans at most 16 KiB and refuses a larger unterminated suffix rather than scanning the file.
+8. Stderr is an unread pipe: returning or panicking must still leave a terminal file and exit
+   within the shutdown budget. Terminal stderr output is best effort and must never wait for
+   the asynchronous writer's stderr lock or for space in its pipe.
+9. A known MCP tool returns `isError: true`: gateway proxy and daemon spans report `error`,
+   preserving the response and the trace chain through the server and engine.
 
 Only the orchestrator runs the suite in a lab VM. The receipt records the exact binary hashes,
 trace filenames, outcome counts, correlation checks and terminal records. Raw logs stay in the
@@ -59,6 +67,12 @@ covers `std::process::exit` with reason `unknown`; exit status cannot be recover
 SIGKILL, direct abort, default fatal signals, power loss and terminal-file write failures can leave
 no terminal record. A missing terminal record is not proof of a clean exit.
 
+On restart, event and terminal logs discard an unterminated suffix before accepting new records.
+Only the final 16 KiB are read; a larger suffix without a newline fails startup unchanged. Earlier
+complete records survive. A synchronous terminal record is guaranteed only as far as the private
+file sink permits. Its stderr copy is best effort: busy telemetry writers, pipes, sockets and
+endpoints not immediately writable are skipped so stderr backpressure cannot prevent exit.
+
 Ownership coordinates cooperating writers in the private directory. Advisory locks are not a
 security boundary against another process running as the same user that replaces directories,
 log paths or lock files while a writer is active. Owned paths must remain in place. Inherited
@@ -72,6 +86,8 @@ the incoming trace to one asynchronous request; concurrent clients cannot overwr
 context. The existing engine socket already transports the typed trace. Unsupported metadata or
 invalid labels fall back to a fresh request trace. Labels are not authorization, action IDs or
 deduplication keys, and never cause action replay.
+Gateway proxy and daemon spans classify an upstream `isError: true` response as `error` with the
+fixed code `tool_error`; they preserve that response rather than turning it into a transport fault.
 
 `diagnostic_manifest(&[PathBuf])` is the public Rust API for the future RM-062 diagnostics command;
 this lane does not claim that command is delivered. It scans only caller-selected paths: at most

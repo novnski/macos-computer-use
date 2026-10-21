@@ -128,6 +128,11 @@ export async function telemetryCorrelation(
     episodeId: "gateway-metadata-episode",
   };
   const unknownTool = "private_key_canary_6A7B";
+  const failedIncoming = {
+    ...gatewayIncoming,
+    traceId: randomUUID(),
+    spanId: randomUUID(),
+  };
   try {
     await eventually(
       async () => Boolean(await stat(ready).catch(() => undefined)),
@@ -220,6 +225,21 @@ export async function telemetryCorrelation(
       { timeout: 30_000 },
     );
     assert.equal(observed.isError, false, JSON.stringify(observed));
+    const failed = await client.callTool({
+      name: "mcu_rust_observe",
+      arguments: { session_id: opened, app: `${bundleId}.missing`, limit: 10 },
+      _meta: {
+        "dev.novnski.macos-computer-use/trace": {
+          version: 1,
+          trace: failedIncoming,
+        },
+      },
+    });
+    assert.equal(
+      failed.isError,
+      true,
+      "missing app returns an upstream MCP tool error",
+    );
     const closed = await client.callTool({
       name: "session_close",
       arguments: { session_id: opened },
@@ -295,11 +315,31 @@ export async function telemetryCorrelation(
       assert.equal(event.taskId, gatewayIncoming.taskId);
       assert.equal(event.episodeId, gatewayIncoming.episodeId);
     }
+    const failedSpans = events.filter(
+      (event) =>
+        event.traceId === failedIncoming.traceId && event.event === "span_end",
+    );
+    for (const component of [
+      "mcu-gateway-proxy",
+      "mcu-gateway-daemon",
+      "mcu-server",
+      "mcu-app",
+    ])
+      assert.ok(
+        failedSpans.some(
+          (event) =>
+            event.component === component && event.fields?.outcome === "error",
+        ),
+        `missing failed tool span from ${component}`,
+      );
+    assert.ok(failedSpans.length >= 4);
     return {
       traceId: proxy.traceId,
       components: correlated.map((event) => event.component),
       spanCount: correlated.length,
       traceFiles: files,
+      failedTraceId: failedIncoming.traceId,
+      failedSpanCount: failedSpans.length,
     };
   } finally {
     if (opened)
