@@ -1,0 +1,110 @@
+# Rust typed text
+
+`RM-040D1` adds a separate observed typed-text route to the Rust engine and MCP server. It does not
+change the existing `mcu_rust_insert_text` contract. The canonical task state and remaining work
+are in the [Rust migration tracker](../RUST-MIGRATION-TASKS.md).
+
+## D1 scope
+
+`mcu_rust_type_text` requires one fresh Rust observation of the target app and acts on the focused
+content element from that observation. Its input is:
+
+- `observation_id`: canonical one-use UUID;
+- `text`: non-empty, NUL-free and at most 100,000 UTF-16 units;
+- `mode`: `insert` (default) or `replace`;
+- `overwrite`: required to replace non-empty content;
+- `text_route`: `auto` (default), `accessibility` or `value`;
+- `expected_element_id`: optional pin that must still be the focused observed element.
+
+D1 accepts printable background text in AppKit `AXTextField` and `AXTextArea` controls. Secure
+fields, app/window-only focus, non-text controls, invalid UTF-16 ranges and unavailable explicit
+routes refuse before input. Control characters are deliberately refused: Return/Tab, multiline
+key semantics, foreground delivery and Chromium trusted text belong to `RM-040D2`. Substitution
+suspension/recovery belongs to `RM-040D3`.
+
+`auto` uses whole-value delivery for detected Chromium-family apps and Accessibility selected-text
+insertion for AppKit. D1's VM gate covers AppKit only; the Chromium route is not considered complete
+until D2 proves the trusted DOM and focus-settlement contract.
+
+## One-use and failure contract
+
+The engine reads and validates the focused element's identity, exact whole-value fingerprint and
+UTF-16 selection before consuming the observation. After atomic consumption it validates all of
+them again in a passive worker before any write. The caller enforces a 1.3-second deadline and the
+shared four-worker late-read cap. A late worker owns no observation store, lease or write path; its
+reply is discarded.
+
+Only the caller can write. It reapplies a 3-second AX messaging timeout to the exact post-consume
+element and checks cancellation, operator state and intervention immediately before and between
+multi-step writes. Accessibility replacement first selects the whole value, verifies that
+selection with a bounded passive read, then inserts once. The value route writes the computed whole
+value once and then places the caret. There is no route fallback after consumption.
+
+Exact value and caret readback runs in a passive worker with a 900 ms caller deadline. An AX call
+that ignores its messaging timeout may outlive the response, but the worker cannot write or publish
+successor authority and shares the same four-worker cap. Unconfirmed/no-op/late writes return
+`typing.verified=false`, no effect, no successor observation, and require a fresh observation.
+Transport loss and cancellation after flush are also outcome unknown. Nothing replays.
+
+A target gone before dispatch is `application_not_found`. A target exiting after consumption or
+inside the AX setter is `app_terminated` with outcome unknown. Post-consumption identity/value/range
+drift is the static `type_text_outcome_unknown` code. The server preserves these safe codes and
+adds observe/do-not-replay guidance without echoing engine messages.
+
+## Result and privacy
+
+The `typing` metadata carries only mode, selected route, `verified`, verification kind and, for
+replacement, the previous UTF-16 length. It never contains submitted or previous text. Only an
+exact verified edit may receive a settled successor observation; that ordinary observation can
+include readable field values, including the newly typed text, under the existing observation
+contract. Unverified MCP spans use telemetry outcome `unknown` and static label
+`rust_type_text_unverified`.
+
+The E2E keeps exact text, fixture state and trace under a mode-0700 private directory. Its public
+result contains scenario names, refusal counts and SHA-256 digests. It scans trace, stderr,
+substitution journals and the public artifact for submitted and rejected sentinel text.
+
+## Relaunch-safe target discovery
+
+The dispatch-exit case exposed stale AppKit discovery in a long-lived headless server. Rust now
+filters `NSRunningApplication` entries whose supplied object is terminated or whose PID is
+confirmed missing with `kill(pid, 0)`/`ESRCH`; `EPERM` is not treated as dead. PID resolution
+prefers the public direct lookup with a live workspace fallback. Query resolution unions exact
+bundle lookup with workspace name/bundle candidates, filters and deduplicates by live PID, and
+preserves ambiguity for multiple live matches. Action-time liveness checks remain authoritative
+because a process can still exit after discovery.
+
+Case-variant bundle lookup while a workspace snapshot is stale is not yet certified; the exact
+bundle path used by production observations and this gate is certified.
+
+## VM evidence (2026-10-21)
+
+Focused `rust-type-text` passed 15/15 scenarios in 32 seconds:
+
+`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-21T01-58-43-879Z/summary.json`
+
+The public artifact proves input bounds, UTF-16 caret insertion, stale replay refusal, guarded and
+empty replacement, explicit value delivery, element pinning, focus/secure/control refusals,
+pre-dispatch value/selection drift, post-consumption mutation, a seven-second AX getter behind the
+1.3-second response bound, no-op recovery, bounded stalled readback, a seven-second late setter
+applied exactly once, exit before request and exit inside dispatch. Privacy scans are clear.
+
+The exact clean-boot Rust matrix then passed 38/38 suites on `mcu-macos-27b`, including all prior
+insert/select/value routes, read budgets, intervention, successor faults, IPC/deadlines,
+foreground restoration, pointer/drag/scroll and Chromium pointer routes:
+
+`~/Library/Caches/mcu-vm/mcu-macos-27b/out/2026-10-21T02-28-24-864Z/summary.json`
+
+The earlier touched matrix had one cumulative foreground-focus miss in `rust-protected-target`;
+its isolated clean retry passed, and it passed again in canonical matrix order. An infrastructure
+retry on `mcu-macos-27` was discarded after the SSD filled with redundant copied artifact history
+and the Tart guest agent stopped answering. Nine RM040D run summaries/logs and their exact
+RM040D artifacts were preserved while redundant copied histories were pruned; both test VMs were
+stopped after the final gate.
+
+## Next checkpoint
+
+`RM-040D2` owns key/foreground delivery, one-line Return/Tab behavior, multiline semantics,
+per-control focus settlement and Chromium trusted text. `RM-040D3` then owns crash-safe app-domain
+substitution suspension, independent restoration, journal recovery and the full substitution
+privacy matrix. `RM-040D` remains `in_progress` until both checkpoints pass.

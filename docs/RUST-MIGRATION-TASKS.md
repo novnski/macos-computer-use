@@ -22,15 +22,21 @@ SSD-backed Tart test VMs.
 
 ## Current resume point
 
-`RM-040D` is `in_progress`: add typed-text routing, substitutions policy, line semantics and
-privacy-safe readback on top of the completed observed-key and settled-successor contracts. Every
-route remains observation-authorized and cancellation/intervention safe.
+`RM-040D` is `in_progress`. `RM-040D1` completed observed background AppKit insertion/replacement,
+post-consumption revalidation, hard-bounded privacy-safe readback and exactly-once failure
+contracts. Next is `RM-040D2`: foreground/key delivery, line/Tab semantics and Chromium trusted
+text. `RM-040D3` then adds the independent substitutions owner, journal and exact restoration.
 
-Latest completed checkpoint: `RM-039` via `RM-039C`, focused failure-contract gate
+Latest completed parent prerequisite: `RM-039` via `RM-039C`, focused failure-contract gate
 `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T20-51-14-719Z/summary.json`, final focused
 split `2026-10-21T00-06-54-546Z` (8/11 pass) plus clean-boot exact retry
 `2026-10-21T00-16-59-248Z` (3/3 pass), and same-boot 105-sample performance baseline/candidate
 `2026-10-20T23-56-04-358Z`, `2026-10-21T00-01-00-702Z` with a passing transition gate.
+
+Latest `RM-040D1` evidence: focused `rust-type-text` 15/15 scenarios
+`~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-21T01-58-43-879Z/summary.json`; exact clean-boot
+38/38 Rust matrix
+`~/Library/Caches/mcu-vm/mcu-macos-27b/out/2026-10-21T02-28-24-864Z/summary.json`.
 
 ## Tasks
 
@@ -40,7 +46,9 @@ split `2026-10-21T00-06-54-546Z` (8/11 pass) plus clean-boot exact retry
 | RM-014 | pending | RM-060, RM-061, RM-063 | Replace the production Swift menu-bar/settings/setup shell with GPUI and the embedded Rust engine. | Gate: signed production identity launches and all interface/setup E2Es pass. |
 | RM-025 | pending | RM-023, RM-035 | Replace proof capture with production capture parity: ScreenCaptureKit, first-capture confirmation, protected/privacy exclusions, multi-display scale/rotation and video/session paths. | Gate: capture/privacy, OCR, display and recording E2Es pass on Rust. |
 | RM-040 | pending | RM-040A, RM-040B, RM-040C, RM-040D | Complete background/foreground keyboard, chords, holds and typed-text routes. | Gate: all native-actions and Chromium keyboard cases pass. |
-| RM-040D | in_progress | RM-039, RM-040B | Add typed-text routing, substitutions policy, line semantics and readback without logging text. | Gate: native-actions and Chromium text cases pass with privacy scans. |
+| RM-040D | in_progress | RM-040D1, RM-040D2, RM-040D3 | Add typed-text routing, substitutions policy, line semantics and readback without logging text. | Gate: native-actions and Chromium text cases pass with privacy scans. |
+| RM-040D2 | pending | RM-040D1, RM-040C | Add observed foreground/key delivery, one-line Return/Tab and multiline semantics, focus settlement and Chromium trusted text. | Gate: native and Chromium text/keyboard cases pass without replay or focus loss. |
+| RM-040D3 | pending | RM-040D2 | Add app-domain substitution suspension with independent crash owner, journal recovery, exact conditional restoration and substitution readback. | Gate: full substitution/restoration/privacy matrix passes in the VM. |
 | RM-043 | pending | RM-039, RM-040, RM-042 | Port batch, waits and workflows with per-step authority, cancellation, deadlines and repeatable artifacts. | Gate: batch, waits and workflows suites pass on Rust. |
 | RM-044 | pending | RM-024, RM-037 | Port broader AX/system operations: menus, structured actions, system UI, app lifecycle, topology and blocker reads. | Gate: matching native fixture suites pass with production schemas. |
 | RM-045 | pending | RM-025, RM-044 | Port OCR, marks, visual targeting and perception-budget behavior. | Gate: OCR/marks suites pass without focus or privacy regressions. |
