@@ -9,6 +9,7 @@ use mcu_engine::{
     PressKeyOptions, PressOptions, RequestControl, ScrollDirection, ScrollOptions,
     SelectTextOptions, SetValueOptions, TextRoute, TextSelection, TypeTextMode, TypeTextOptions,
 };
+use mcu_js::JsSession;
 use mcu_protocol::{Outcome, TraceContext};
 use mcu_telemetry::{Level, SafeLabel, Telemetry, TelemetryConfig};
 use rmcp::{
@@ -29,6 +30,7 @@ struct MigrationServer {
     remote_engine: Option<EngineSocketClient>,
     lifetime: CancellationToken,
     session_id: String,
+    javascript: JsSession,
 }
 
 impl MigrationServer {
@@ -488,6 +490,7 @@ include!("blocker_router.inc.rs");
 include!("permissions_router.inc.rs");
 include!("menu_router.inc.rs");
 include!("tools.inc.rs");
+include!("js_tools.inc.rs");
 include!("scroll_router.inc.rs");
 include!("drag_router.inc.rs");
 include!("read_tools.inc.rs");
@@ -514,6 +517,7 @@ impl MigrationServer {
             + Self::recording_tool_router()
             + Self::permissions_tool_router()
             + Self::menu_tool_router()
+            + Self::js_tool_router()
     }
 }
 

@@ -109,6 +109,7 @@ async fn main() -> ExitCode {
         telemetry: telemetry.clone(),
         engine,
         remote_engine,
+        javascript: JsSession::new(Arc::new(mcu_js::UnsupportedBridge), lifetime.clone()),
         lifetime,
         session_id,
     })

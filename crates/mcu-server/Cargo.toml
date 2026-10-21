@@ -9,6 +9,7 @@ repository.workspace = true
 base64.workspace = true
 libc.workspace = true
 mcu-engine = { path = "../mcu-engine" }
+mcu-js = { path = "../mcu-js" }
 mcu-protocol = { path = "../mcu-protocol" }
 mcu-telemetry = { path = "../mcu-telemetry" }
 rmcp.workspace = true
