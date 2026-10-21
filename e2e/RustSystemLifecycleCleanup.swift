@@ -1,4 +1,4 @@
-// VM-only process cleanup for this native suite. No UI, product hook or name-based signal.
+// VM-only exact lifecycle/menu fixture cleanup. No UI, product hook or name-based signal.
 import Foundation
 import Darwin
 
@@ -12,8 +12,17 @@ struct Identity: Codable, Equatable {
     let inode: String
 }
 struct Action: Codable { let pid: Int32; let action: String }
+struct FixtureShape: Codable {
+    let runPrefix: String
+    let binarySuffix: String
+}
+let fixtureShapes = [
+    FixtureShape(runPrefix: "rust-system-lifecycle-", binarySuffix: "/Rust System Lifecycle Fixture.app/Contents/MacOS/rust-system-lifecycle-fixture"),
+    FixtureShape(runPrefix: "rust-menus-", binarySuffix: "/AX Actions Fixture.app/Contents/MacOS/ax-actions-fixture"),
+]
 struct Report: Codable {
     var ok = false
+    var recognizedShapes = fixtureShapes
     var candidates: [Identity] = []
     var actions: [Action] = []
     var errors: [String] = []
@@ -76,7 +85,6 @@ do {
     let root = URL(fileURLWithPath: CommandLine.arguments[1]).resolvingSymlinksInPath().path
     let scope = CommandLine.arguments[2]
     let prefix = root + "/artifacts/"
-    let suffix = "/Rust System Lifecycle Fixture.app/Contents/MacOS/rust-system-lifecycle-fixture"
     guard scope == "all" || (scope.hasPrefix(prefix) && scope == URL(fileURLWithPath: scope).resolvingSymlinksInPath().path) else {
         throw Failure.refused("unsafe cleanup scope")
     }
@@ -87,11 +95,12 @@ do {
     guard found >= 0 && found < pids.count else { throw Failure.refused("process list changed beyond bound") }
     for pid in pids.prefix(Int(found)) where pid > 0 && pid != getpid() {
         guard let (observedPath, info) = process(pid), let path = observedPath,
-              path.hasPrefix(prefix), path.hasSuffix(suffix) else { continue }
+              path.hasPrefix(prefix),
+              let shape = fixtureShapes.first(where: { path.hasSuffix($0.binarySuffix) }) else { continue }
         do {
-            let run = String(path.dropFirst(prefix.count).dropLast(suffix.count))
-            guard run.hasPrefix("rust-system-lifecycle-"), !run.contains("/"),
-                  run.count > "rust-system-lifecycle-".count else { throw Failure.refused("unexpected fixture artifact location: \(path)") }
+            let run = String(path.dropFirst(prefix.count).dropLast(shape.binarySuffix.count))
+            guard run.hasPrefix(shape.runPrefix), !run.contains("/"),
+                  run.count > shape.runPrefix.count else { throw Failure.refused("unexpected fixture artifact location: \(path)") }
             if scope != "all" && prefix + run != scope { continue }
             let owned = try identity(pid, path: path, info: info)
             report.candidates.append(owned)

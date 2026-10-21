@@ -156,6 +156,10 @@ must never be treated as a pass.
 
 ## RM-044 work still open
 
+Official pre-fresh recovery now includes the exact menu fixture artifact/binary shape alongside
+lifecycle fixtures. Guard details, retained identity evidence and the required seeded menu-only
+repeatability gate are in [fixture repeatability](rust-system-repeatability.md).
+
 - Publish the production menu schema and compatibility surface through RM-080.
 - Structured actions beyond the existing Rust allowlisted actions and these menus: richer
   control selection, scroll-to-visible and any legacy structured-action result contracts.

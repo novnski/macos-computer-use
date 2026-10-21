@@ -8,6 +8,7 @@ import { signForTests } from "./sign.js";
 
 type Report = {
   ok: boolean;
+  recognizedShapes: { runPrefix: string; binarySuffix: string }[];
   candidates: {
     pid: number;
     path: string;
@@ -153,6 +154,18 @@ export async function fixtureCleanup(root: string, artifact: string) {
       "native fixture published the orphan-style probe receipt",
     );
     const first = await run("orphan-probe-reap");
+    assert.deepEqual(first.recognizedShapes, [
+      {
+        runPrefix: "rust-system-lifecycle-",
+        binarySuffix:
+          "/Rust System Lifecycle Fixture.app/Contents/MacOS/rust-system-lifecycle-fixture",
+      },
+      {
+        runPrefix: "rust-menus-",
+        binarySuffix:
+          "/AX Actions Fixture.app/Contents/MacOS/ax-actions-fixture",
+      },
+    ]);
     assert(
       first.candidates.some((candidate) => candidate.pid === state.pid),
       "exact kernel path discovers the unassigned fixture",
