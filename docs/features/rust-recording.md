@@ -50,9 +50,15 @@ Review regression inventory (written before the fix):
   are being flushed. Flush must precede the final authority checks. A session cancellation
   accepted before the publication commit must prevent the final link; a committed artifact
   remains completed and is never reclassified as an unstarted/cancelled operation.
-- VM E2E must hold named lifecycle boundaries around the real native fixture/writer, observe
-  each boundary before triggering cancellation/privacy changes, and retain both the protocol
-  replies and final filesystem/status evidence. No isolated unit tests establish these claims.
+- Pause/Stop All/Target can arrive while native publication validation is reading authority.
+  Operator authority must be checked again after native validation immediately before commit.
+- VM E2E may synchronize only through shipped status, filesystem results, native-fixture receipts
+  and process lifetime. No recording product checkpoints, frame mutation or alternate test build
+  may manufacture an internal race. If those observations cannot identify the phase reliably,
+  record the race as unproven. Retain independent final-file stat/decode/partial-absence evidence
+  for every successful stop attempt, including a cancellation/deadline attempt.
+- In particular, admitted-stop cancellation/deadline after publication has committed must preserve
+  the known terminal result. A normal repeated stop after completion does not prove that race.
 
 1. The common target/operator, permission, protected-app, never-capture and first-confirmation
    gates run at start and on every sampled frame. Each frame gets the still path's exact
@@ -142,25 +148,38 @@ observes `NOTE_EXIT`, and reads its cancelled status through the same logical se
 publishing a video. It separately verifies foreign-session refusal in that shared engine and
 clean connected-session disconnect. `private/owner-evidence.json` and its traces retain proof.
 
-`e2e/rust-recording-races.ts` also runs the shipped app-owned engine through its local wire
-protocol and the real native fixture/writer. Fourteen cases cover admitted and already-published
-start cancellation/deadline, admitted stop cancellation/deadline, privacy and frame-decoder errors
-racing stop/deadline, a real AX/Quartz geometry failure racing stop, and disconnect/privacy changes
-after flushing, including a real connected MCP owner's abrupt death. Each held boundary is
-observed before the interrupt is triggered. Replies,
-checkpoint receipts, terminal states and filesystem verdicts are retained in
-`private/recording-races/result.json`; published MP4s stay under its private recordings root.
+`e2e/rust-recording-races.ts` runs the shipped app-owned engine through its local wire protocol
+and the real native fixture/writer. It uses only public recording/operator status, process
+lifetime, native-fixture compositor receipts and filesystem output. The recording implementation
+has no synchronization hooks, frame corruption controls or alternate test build.
 
-Deterministic checkpoints require both `MACOS_COMPUTER_USE_E2E_VM=1`, an actual hypervisor
-(`kern.hv_vmm_present=1`), and an explicit owner-private absolute
-`MACOS_COMPUTER_USE_RECORDING_E2E_BARRIERS` directory. They are inactive on the host and have a
-ten-second release bound. The encoder-error cases deliberately corrupt a masked PNG only after
-a real capture and first encoded frame, exercising the real frame decoder's failure without a
-replacement encoder. Normal capture/privacy/encoding paths remain unchanged when unarmed.
+The externally driven cases verify ordinary native window-binding failure, an acknowledged
+operator pause during active recording, and two explicit stop attempts with caller cancellation
+or a deadline. Stop admission is observed through `stopReason: "requested"`; a pending reply
+must carry unknown/pending/no-replay semantics. If completion wins, the known terminal status
+must be returned. The artifact records whether a pending interruption was actually observed;
+the test does not require or claim that timing can be forced. Every successful stop attempt
+independently stats its MP4 and private directory, verifies partial absence, and decodes every
+frame using the Swift AVFoundation probe, retaining pixel/privacy checks and first/last PNGs.
+Replies, terminal states, resize receipts, complete file/decode evidence and explicit unproven
+cases are retained in `private/recording-races/result.json`.
+
+Exact admitted-start cancellation/deadline before its reply, start or admitted-stop cancellation
+after publication but before its reply, independent privacy/window/encoder failure racing a stop
+or deadline, owner/disconnect/privacy changes during the blocking flush, and an operator change
+during native publication validation remain unproven by deterministic E2E. A repeated stop on an
+already completed recording establishes idempotency only, not the post-publication cancellation
+race. Ordinary owner-loss, disconnect and privacy-change coverage remains in the original suite.
+The earlier fourteen-case claim depended on removed product hooks and is withdrawn.
+
+Publication rechecks operator authority after native validation and immediately before the
+no-replace commit, under the cancellation fence. Pause/Stop All/Target changes observed there
+prevent publication; no earlier pre-validation operator check substitutes for this final read.
 
 Review-fix static handover: focused `mcu-engine` Clippy with warnings denied, Rust formatting,
 the recording E2E's TypeScript/import checks and changed-file Biome are the side-session checks.
-Logs: `/tmp/rm025b-recording-fixes61-{clippy,fmt,tsc,biome}.log`. The central owner must rebuild
+Hook-removal follow-up logs: `/tmp/rm025b-recording-nohooks61-{clippy,fmt,tsc,biome}.log`.
+The central owner must rebuild
 the integrated candidate and run `rust-recording` in the test VM. No native writer, fixture,
 VM or full build was run in this implementation lane; no runtime pass is claimed here.
 

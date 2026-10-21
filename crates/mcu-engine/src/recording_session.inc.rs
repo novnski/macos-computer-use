@@ -137,7 +137,6 @@ pub(crate) fn start(
             "Recording thread could not start",
         ));
     }
-    let checkpoint_failed = evidence::checkpoint("start-admitted", &entry, control, None).is_err();
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         // The entry/thread already exist. Cancellation cannot now establish a no-op start.
@@ -151,7 +150,7 @@ pub(crate) fn start(
             return Ok(status);
         }
         let interrupted = control.check_before_dispatch();
-        if checkpoint_failed || interrupted.is_err() || Instant::now() >= deadline {
+        if interrupted.is_err() || Instant::now() >= deadline {
             let reason = if matches!(interrupted, Err(EngineError::TimeoutBeforeDispatch))
                 || Instant::now() >= deadline
             {
@@ -213,10 +212,9 @@ fn run(
                 engine.guarded_capture(target.clone(), &entry.control)
             }),
         };
-        let mut capture = match captured {
+        let capture = match captured {
             Ok(value) => value,
             Err(error) => {
-                evidence::checkpoint("capture-error", entry, &entry.control, Some(error.code()))?;
                 if !control_interruption(&error) {
                     return Err(error);
                 }
@@ -247,11 +245,9 @@ fn run(
         if entry.stop.lock().unwrap().is_some() || owner.exited() {
             continue;
         }
-        evidence::frame(entry, &mut capture.png)?;
         if let Err(error) =
             objc2::rc::autoreleasepool(|_| writer.append(&capture.png, slots, &entry.control))
         {
-            evidence::checkpoint("encoder-error", entry, &entry.control, Some(error.code()))?;
             if control_interruption(&error) {
                 if entry.stop.lock().unwrap().is_some() {
                     continue;
@@ -313,7 +309,6 @@ fn run(
     }
     writer.finish(slots)?;
     let bytes = output.flush(options.max_bytes)?;
-    evidence::checkpoint("flushed", entry, &entry.control, None)?;
     // Disconnect/start cancellation is admitted under the same mutex as publication. Flush and
     // other slow preparation happen first; once this fence is acquired the final check and link
     // form one commit relative to those session cancellation requests.
@@ -347,6 +342,10 @@ fn run(
         status.stop_reason = Some("owner_exited".into());
         return Ok(());
     }
+    // Native validation can block while an operator changes Pause/Stop All/Target authority.
+    // Observe that authority again at the final publication boundary under the stop fence.
+    engine.require_operator(&publish_control, &app)?;
+    publish_control.check_after_dispatch()?;
     output.commit()?;
     let mut status = entry.status.lock().unwrap();
     status.bytes = bytes;

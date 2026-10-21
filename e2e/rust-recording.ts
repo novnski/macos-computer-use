@@ -445,8 +445,9 @@ try {
       root,
       directory: privateDirectory,
       domain,
-      bundle,
       fixtureApp: app,
+      videoProbe: probe,
+      maskQuery: query,
       args,
     }),
   });

@@ -185,9 +185,6 @@ pub(crate) fn start(
 }
 
 #[cfg(target_os = "macos")]
-#[path = "recording_evidence.rs"]
-mod evidence;
-#[cfg(target_os = "macos")]
 #[path = "recording_files.rs"]
 mod files;
 #[cfg(target_os = "macos")]

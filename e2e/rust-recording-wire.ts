@@ -9,6 +9,9 @@ export type RecordingState = {
   path: string | null;
   errorCode: string | null;
   stopReason: string | null;
+  bytes: number;
+  frames: number;
+  durationSeconds: number;
 };
 export type Reply = {
   id: string;
@@ -75,8 +78,8 @@ export function engineWire(socketPath: string) {
         assert.equal(value.id, id);
         return value;
       });
-      // Register a rejection handler immediately: deliberately held calls can finish before the
-      // scenario reaches its await, and the original promise still preserves that failure.
+      // Register a rejection handler immediately: concurrent calls can finish before the scenario
+      // reaches its await, and the original promise still preserves that failure.
       void reply.catch(() => {});
       return { id, reply };
     },
