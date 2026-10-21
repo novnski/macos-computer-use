@@ -43,9 +43,10 @@ Chromium classification checks the live PID through AppKit, then the PID-matched
 when that direct lookup transiently misses. If neither lookup is available, background key text
 refuses with `text_route_unavailable` instead of assuming an AppKit route. A negative framework
 scan must finish within its entry caps (512 Frameworks, 64 Versions, 512 Helpers); unreadable
-entries, non-NotFound read errors or truncated scans are unknown and refuse the same way. A
-missing Frameworks directory, or absent Versions/Helpers under an otherwise readable bundle,
-still proves no renderer marker at that location.
+entries, non-NotFound read errors or truncated scans make a marker-free result unknown and refuse
+the same way. Scanning continues after a bad entry so a later renderer marker still proves
+Chromium. A missing Frameworks directory, or absent Versions/Helpers under an otherwise readable
+bundle, still proves no renderer marker at that location.
 
 ## One-use and failure contract
 

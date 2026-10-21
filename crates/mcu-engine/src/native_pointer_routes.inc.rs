@@ -53,15 +53,20 @@
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(false),
             Err(_) => return None,
         };
+        let mut incomplete = false;
         for (index, entry) in entries.enumerate() {
             if index >= 512 { return None; }
-            let name = entry.ok()?.file_name();
-            let name = name.to_str()?;
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(_) => { incomplete = true; continue; }
+            };
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { incomplete = true; continue; };
             if name.ends_with(".app") && name.contains("Helper (Renderer)") {
                 return Some(true);
             }
         }
-        Some(false)
+        (!incomplete).then_some(false)
     }
 
     fn chromium_versions_marker(path: &Path) -> Option<bool> {
@@ -70,14 +75,20 @@
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(false),
             Err(_) => return None,
         };
+        let mut incomplete = false;
         for (index, entry) in entries.enumerate() {
             if index >= 64 { return None; }
-            let version = entry.ok()?;
-            if chromium_helper_marker(&version.path().join("Helpers"))? {
-                return Some(true);
+            let version = match entry {
+                Ok(entry) => entry,
+                Err(_) => { incomplete = true; continue; }
+            };
+            match chromium_helper_marker(&version.path().join("Helpers")) {
+                Some(true) => return Some(true),
+                Some(false) => {}
+                None => incomplete = true,
             }
         }
-        Some(false)
+        (!incomplete).then_some(false)
     }
 
     fn pointer_app_kind_checked(app: &RunningApplication) -> Option<PointerAppKind> {
@@ -101,13 +112,17 @@
             Err(_) => return None,
         };
         // A negative classification is trustworthy only after exhausting every bounded read.
-        // Positive renderer evidence can return immediately; unreadable/truncated scans are
-        // unknown, which keeps typed background keys fail-closed.
+        // Keep scanning past unreadable entries: a later positive marker is still proof of
+        // Chromium. An incomplete/truncated negative stays unknown and fails typed keys closed.
+        let mut incomplete = false;
         for (index, entry) in entries.enumerate() {
             if index >= 512 { return None; }
-            let entry = entry.ok()?;
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(_) => { incomplete = true; continue; }
+            };
             let name = entry.file_name();
-            let name = name.to_str()?;
+            let Some(name) = name.to_str() else { incomplete = true; continue; };
             if matches!(
                 name,
                 "Electron Framework.framework" | "Chromium Embedded Framework.framework"
@@ -118,11 +133,13 @@
             if !name.ends_with(".framework") {
                 continue;
             }
-            if chromium_versions_marker(&entry.path().join("Versions"))? {
-                return Some(PointerAppKind::Chromium);
+            match chromium_versions_marker(&entry.path().join("Versions")) {
+                Some(true) => return Some(PointerAppKind::Chromium),
+                Some(false) => {}
+                None => incomplete = true,
             }
         }
-        Some(PointerAppKind::Appkit)
+        (!incomplete).then_some(PointerAppKind::Appkit)
     }
 
     fn routed_mouse_event(
