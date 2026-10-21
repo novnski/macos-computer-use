@@ -18,11 +18,33 @@ let captureRaceDomain = CommandLine.arguments.first { $0.hasPrefix("--never-capt
     .map { String($0.dropFirst("--never-capture-domain=".count)) }
 let captureRaceArm = CommandLine.arguments.first { $0.hasPrefix("--never-capture-arm=") }
     .map { String($0.dropFirst("--never-capture-arm=".count)) }
+let captureGeometryArm = CommandLine.arguments.first { $0.hasPrefix("--capture-geometry-arm=") }
+    .map { String($0.dropFirst("--capture-geometry-arm=".count)) }
 
 final class ColorView: NSView {
     var color = NSColor.white
     var didChangeCapturePreference = false
+    var captureGeometryReads = 0
+    var originalCaptureFrame: NSRect?
     override func accessibilityChildren() -> [Any]? {
+        // Resize only between the two privacy scans, restoring before the final AX frame read.
+        // The secure field stays at the same screen coordinates. A capture that blindly scales
+        // its mask using the original window width therefore redacts the wrong pixels.
+        if let arm = captureGeometryArm, FileManager.default.fileExists(atPath: arm), let window = window {
+            captureGeometryReads += 1
+            if captureGeometryReads == 1 {
+                originalCaptureFrame = window.frame
+                var wider = window.frame
+                wider.size.width += 120
+                window.setFrame(wider, display: true)
+                window.displayIfNeeded()
+                try? Data("resized".utf8).write(to: URL(fileURLWithPath: arm + ".changed"), options: .atomic)
+            } else if captureGeometryReads == 2, let original = originalCaptureFrame {
+                window.setFrame(original, display: true)
+                window.displayIfNeeded()
+                try? Data("restored".utf8).write(to: URL(fileURLWithPath: arm + ".changed"), options: .atomic)
+            }
+        }
         // A real preference change after the engine's initial exclusion check, during its
         // first native privacy scan. No timer or artificial AX delay controls this race.
         if !didChangeCapturePreference, let domain = captureRaceDomain, let arm = captureRaceArm,
@@ -37,10 +59,24 @@ final class ColorView: NSView {
         }
         return super.accessibilityChildren()
     }
-    override func draw(_ dirtyRect: NSRect) { color.setFill(); bounds.fill() }
+    override func draw(_ dirtyRect: NSRect) {
+        color.setFill(); bounds.fill(using: .copy)
+        if role == "capture-granted" {
+            // Asymmetric native pixels establish upright top-left image geometry independently
+            // of the redaction fill itself. View coordinates here have a bottom-left origin.
+            NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 1).setFill()
+            NSRect(x: 430, y: 320, width: 60, height: 40).fill()
+            NSColor(srgbRed: 0, green: 0, blue: 1, alpha: 1).setFill()
+            NSRect(x: 430, y: 20, width: 60, height: 40).fill()
+        }
+    }
 }
 
 final class CaptureWindow: NSWindow {
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        if CommandLine.arguments.contains("--offscreen-window") { return frameRect }
+        return super.constrainFrameRect(frameRect, to: screen)
+    }
     override func accessibilityFrame() -> NSRect {
         // Deliberately block this native attribute, like RustSlowReadFixture's child read.
         // A timeout set on the app AX object does not bound this separate window object.
@@ -70,14 +106,26 @@ final class Delegate: NSObject, NSApplicationDelegate {
             let area = screen.visibleFrame
             frame = NSRect(x: area.minX + 220, y: area.minY + 180, width: 560, height: 380)
         }
+        if CommandLine.arguments.contains("--offscreen-window") {
+            let leftmost = NSScreen.screens.min { $0.frame.minX < $1.frame.minX }!
+            frame.origin.x = leftmost.frame.minX - frame.width / 2
+            frame.origin.y = leftmost.visibleFrame.minY + 180
+        }
         window = CaptureWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.title = "Capture \(role)"
         window.isReleasedWhenClosed = false
+        if CommandLine.arguments.contains("--translucent-window") {
+            window.isOpaque = false
+            window.backgroundColor = .clear
+        }
         let content = ColorView(frame: NSRect(origin: .zero, size: frame.size))
         switch role {
         case "capture-denied": content.color = NSColor(srgbRed: 1, green: 0, blue: 1, alpha: 1)
         case "capture-sensitive": content.color = NSColor(srgbRed: 0.1, green: 0.2, blue: 0.95, alpha: 1)
         default: content.color = NSColor(srgbRed: 0, green: 0.69, blue: 0.31, alpha: 1)
+        }
+        if CommandLine.arguments.contains("--translucent-window") {
+            content.color = content.color.withAlphaComponent(0.5)
         }
         window.contentView = content
         if role == "capture-granted" {

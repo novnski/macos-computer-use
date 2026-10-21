@@ -43,7 +43,7 @@
         if let Some(reason) = capture_exclusion_reason(&app) {
             return Err(EngineError::CaptureExcluded(reason));
         }
-        let mut raw = sck_window_rgba(app.pid, window_id, control)?;
+        let mut raw = sck_window_rgba(app.pid, window_id, bounds, control)?;
         capture_checkpoint(control)?;
         let redacted_regions = capture_secure_regions(&window, control)?;
         if before != redacted_regions || capture_window_frame(&window, control)? != frame {

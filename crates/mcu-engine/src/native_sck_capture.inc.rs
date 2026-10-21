@@ -8,6 +8,7 @@
     fn sck_window_rgba(
         pid: i32,
         window_id: CGWindowID,
+        expected_bounds: CGRect,
         control: &RequestControl,
     ) -> Result<RawCapture, EngineError> {
         capture_checkpoint(control)?;
@@ -58,6 +59,14 @@
             };
             let scale = unsafe { filter.pointPixelScale() } as f64;
             let frame = unsafe { window.frame() };
+            // Bind SCK's intervening snapshot to the Quartz window paired with the AX scan.
+            // Comparing only the AX frames before/after is insufficient: a temporary resize
+            // can be restored by the second scan while the image still has different geometry.
+            if frame.origin.x != expected_bounds.origin.x || frame.origin.y != expected_bounds.origin.y
+                || frame.size.width != expected_bounds.size.width || frame.size.height != expected_bounds.size.height {
+                let _ = sender.send(Err(EngineError::CapturePrivacyIncomplete("ScreenCaptureKit window geometry changed".into())));
+                return;
+            }
             if !scale.is_finite() || scale <= 0.0 || !frame.size.width.is_finite()
                 || !frame.size.height.is_finite() || frame.size.width <= 0.0 || frame.size.height <= 0.0 {
                 let _ = sender.send(Err(EngineError::Capture("invalid ScreenCaptureKit geometry".into())));
@@ -76,6 +85,9 @@
                 configuration.setShowsCursor(false);
                 configuration.setCapturesAudio(false);
                 configuration.setIgnoreShadowsSingleWindow(true);
+                configuration.setShouldBeOpaque(false);
+                // AX regions describe the entire window, including any part off display.
+                configuration.setIgnoreGlobalClipSingleWindow(true);
             }
             let retained_filter = filter.clone();
             let retained_configuration = configuration.clone();
@@ -96,7 +108,11 @@
                 } else {
                     // SAFETY: the image is borrowed for this callback. CGImageRef does not release it.
                     let image = unsafe { <core_graphics::image::CGImageRef as foreign_types::ForeignTypeRef>::from_ptr(image_ptr.cast()) };
-                    cg_image_rgba(&image.to_owned(), scale)
+                    cg_image_rgba(&image.to_owned(), scale, width, height).and_then(|raw| {
+                        capture_checkpoint(&image_control)?;
+                        if Instant::now() >= deadline { return Err(EngineError::CaptureTimeout); }
+                        Ok(raw)
+                    })
                 };
                 let _ = image_sender.send(result);
             });
@@ -128,7 +144,11 @@
                 return Err(EngineError::CaptureTimeout);
             }
             match receiver.recv_timeout(Duration::from_millis(25)) {
-                Ok(result) => return result,
+                Ok(result) => {
+                    capture_checkpoint(control)?;
+                    if Instant::now() >= deadline { return Err(EngineError::CaptureTimeout); }
+                    return result;
+                },
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                     return Err(EngineError::Capture("ScreenCaptureKit callback ended without a result".into()));
                 }
@@ -152,10 +172,14 @@
     fn cg_image_rgba(
         image: &core_graphics::image::CGImage,
         scale: f64,
+        expected_width: usize,
+        expected_height: usize,
     ) -> Result<RawCapture, EngineError> {
         let width = image.width();
         let height = image.height();
-        if width == 0 || height == 0 || width.saturating_mul(height) > 32_000_000
+        if width == 0 || height == 0 || width > 16_384 || height > 16_384
+            || width != expected_width || height != expected_height
+            || width.saturating_mul(height) > 32_000_000
             || image.bits_per_component() != 8 || image.bits_per_pixel() != 32
         {
             return Err(EngineError::Capture("unsupported ScreenCaptureKit image geometry".into()));
@@ -167,7 +191,20 @@
             core_graphics::base::kCGImageAlphaPremultipliedLast | core_graphics::base::kCGBitmapByteOrder32Big,
         );
         context.draw_image(CGRect::new(&CGPoint::new(0.0, 0.0), &CGSize::new(width as f64, height as f64)), image);
-        let rgba = context.data().to_vec();
+        let mut rgba = context.data().to_vec();
+        // CoreGraphics bitmap contexts require premultiplied alpha, while PNG stores straight
+        // colour channels. Without this conversion translucent native content darkens twice
+        // when a client decodes/composites it. Erase hidden RGB for fully transparent pixels.
+        for pixel in rgba.chunks_exact_mut(4) {
+            let alpha = u16::from(pixel[3]);
+            if alpha == 0 {
+                pixel[..3].fill(0);
+            } else if alpha < 255 {
+                for channel in &mut pixel[..3] {
+                    *channel = ((u16::from(*channel) * 255 + alpha / 2) / alpha).min(255) as u8;
+                }
+            }
+        }
         Ok(RawCapture {
             width: width as u32,
             height: height as u32,

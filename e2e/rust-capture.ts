@@ -13,6 +13,10 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import {
+  assertPrivateCapturePixels,
+  type CaptureMetadata as Metadata,
+} from "./rust-capture-pixels.js";
 import { signForTests } from "./sign.js";
 
 assert.equal(process.env.MACOS_COMPUTER_USE_E2E_VM, "1", "run through vm-e2e");
@@ -36,27 +40,6 @@ execFileSync(
   { cwd: root, stdio: "inherit" },
 );
 signForTests(probe);
-type Box = { x: number; y: number; width: number; height: number };
-type Metadata = {
-  app: { pid: number };
-  windowId: number;
-  frame: Box;
-  pixelWidth: number;
-  pixelHeight: number;
-  pixelsPerPoint: number;
-  redactions: number;
-  redactedRegions: Box[];
-  captureEngine: string;
-  confirmation: string;
-  elapsedMs: number;
-  displays: {
-    displayId: number;
-    frame: Box;
-    scaleX: number;
-    scaleY: number;
-    rotationDegrees: number;
-  }[];
-};
 type Fixture = {
   process: BackgroundApp;
   bundle: string;
@@ -245,49 +228,122 @@ try {
       firstMetadata = metadata;
       const image = result.content.find((item) => item.type === "image");
       assert.ok(image && image.type === "image");
-      const png = Buffer.from(image.data, "base64");
-      assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
-      const imagePath = resolve(artifact, "redacted.png");
-      await writeFile(imagePath, png);
-      const region = metadata.redactedRegions[0];
-      const sx = metadata.pixelWidth / metadata.frame.width;
-      const sy = metadata.pixelHeight / metadata.frame.height;
-      const queries = resolve(privateDirectory, "queries.json");
-      await writeFile(
-        queries,
-        JSON.stringify({
-          classes: { green: [0, 176, 79, 24] },
-          regions: [
-            {
-              name: "secure",
-              x: Math.ceil((region.x - metadata.frame.x + 3) * sx),
-              y: Math.ceil((region.y - metadata.frame.y + 3) * sy),
-              width: Math.floor((region.width - 6) * sx),
-              height: Math.floor((region.height - 6) * sy),
-            },
-          ],
-        }),
-      );
-      const pixels = JSON.parse(
-        execFileSync(probe, [imagePath, queries], { encoding: "utf8" }),
-      ) as {
-        whole: { counts: { green: number } };
-        regions: { min: number[]; max: number[] }[];
-      };
-      assert.ok(
-        pixels.whole.counts.green > 20_000,
-        "real fixture pixels retain their colour",
-      );
-      assert.deepEqual(pixels.regions[0].min, [120, 120, 120]);
-      assert.deepEqual(pixels.regions[0].max, [120, 120, 120]);
-      await writeFile(
-        resolve(artifact, "pixels.json"),
-        `${JSON.stringify(pixels, null, 2)}\n`,
+      await assertPrivateCapturePixels(
+        probe,
+        privateDirectory,
+        artifact,
+        metadata,
+        Buffer.from(image.data, "base64"),
       );
     }
   }
   const focused = await capture(connection, bundleId);
   assert.equal(focused.isError, false, JSON.stringify(focused));
+  const translucent = await fixture(
+    "Rust Capture Translucent",
+    "dev.novnski.macos-computer-use.translucent.capture-granted",
+    "e2e/CapturePrivacyFixture.swift",
+    ["--translucent-window"],
+  );
+  const translucentResult = await capture(
+    connection,
+    translucent.bundle,
+    translucent.windowId,
+  );
+  assert.equal(translucentResult.isError, false);
+  const translucentImage = translucentResult.content.find(
+    (item) => item.type === "image",
+  );
+  assert.ok(translucentImage && translucentImage.type === "image");
+  const translucentPath = resolve(artifact, "translucent.png");
+  const translucentQueries = resolve(
+    privateDirectory,
+    "translucent-queries.json",
+  );
+  await writeFile(
+    translucentPath,
+    Buffer.from(translucentImage.data, "base64"),
+  );
+  // PixelProbe draws the PNG back into a premultiplied bitmap. Correct straight-alpha PNG
+  // channels therefore yield the original half-density green; a doubly premultiplied PNG
+  // instead yields quarter-density channels near [0,44,20].
+  await writeFile(
+    translucentQueries,
+    JSON.stringify({ classes: { halfGreen: [0, 88, 40, 5] } }),
+  );
+  const translucentPixels = JSON.parse(
+    execFileSync(probe, [translucentPath, translucentQueries], {
+      encoding: "utf8",
+    }),
+  ) as { whole: { counts: { halfGreen?: number } } };
+  assert.ok(
+    (translucentPixels.whole.counts.halfGreen ?? 0) > 20_000,
+    "translucent native pixels must retain straight-alpha PNG colours",
+  );
+  privacyRegressions.translucentPixels = translucentPixels;
+  const offscreen = await fixture(
+    "Rust Capture Offscreen",
+    "dev.novnski.macos-computer-use.offscreen.capture-granted",
+    "e2e/CapturePrivacyFixture.swift",
+    ["--offscreen-window"],
+  );
+  const offscreenResult = await capture(
+    connection,
+    offscreen.bundle,
+    offscreen.windowId,
+  );
+  assert.equal(offscreenResult.isError, false);
+  const offscreenMetadata = JSON.parse(
+    offscreenResult.content.find((item) => item.type === "text")?.text ?? "",
+  ) as Metadata;
+  assert.ok(offscreenMetadata.displays.length > 0);
+  assert.ok(
+    offscreenMetadata.displays.every(
+      (display) => offscreenMetadata.frame.x + 20 < display.frame.x,
+    ),
+    "the pixel probe must be outside every intersecting physical display",
+  );
+  const offscreenImage = offscreenResult.content.find(
+    (item) => item.type === "image",
+  );
+  assert.ok(offscreenImage && offscreenImage.type === "image");
+  const offscreenPath = resolve(artifact, "offscreen.png");
+  const offscreenQueries = resolve(privateDirectory, "offscreen-queries.json");
+  await writeFile(offscreenPath, Buffer.from(offscreenImage.data, "base64"));
+  const offscreenScaleX =
+    offscreenMetadata.pixelWidth / offscreenMetadata.frame.width;
+  const offscreenScaleY =
+    offscreenMetadata.pixelHeight / offscreenMetadata.frame.height;
+  await writeFile(
+    offscreenQueries,
+    JSON.stringify({
+      classes: { green: [0, 176, 79, 24] },
+      regions: [
+        {
+          name: "offscreen-left",
+          x: Math.round(10 * offscreenScaleX),
+          y: Math.round(250 * offscreenScaleY),
+          width: Math.max(1, Math.floor(10 * offscreenScaleX)),
+          height: Math.max(1, Math.floor(10 * offscreenScaleY)),
+        },
+      ],
+    }),
+  );
+  const offscreenPixels = JSON.parse(
+    execFileSync(probe, [offscreenPath, offscreenQueries], {
+      encoding: "utf8",
+    }),
+  ) as { regions: { pixels: number; counts: { green?: number } }[] };
+  assert.ok(offscreenPixels.regions[0].pixels > 0);
+  assert.equal(
+    offscreenPixels.regions[0].counts.green,
+    offscreenPixels.regions[0].pixels,
+    "the full-window image must preserve off-display pixels in their original coordinates",
+  );
+  privacyRegressions.offscreenPixels = {
+    metadata: offscreenMetadata,
+    pixels: offscreenPixels,
+  };
   refusal(
     await capture(connection, bundleId, 4_294_967_295),
     /window.*not.*found|window_not_found/i,
@@ -322,6 +378,23 @@ try {
     /capture_privacy_incomplete/,
   );
   privacyRegressions.slowWindowGeometry = { outcome: "refused_without_pixels" };
+  const geometryArm = resolve(privateDirectory, "capture-geometry-arm");
+  const geometryRace = await fixture(
+    "Rust Capture Geometry Race",
+    "dev.novnski.macos-computer-use.geometry-race.capture-granted",
+    "e2e/CapturePrivacyFixture.swift",
+    [`--capture-geometry-arm=${geometryArm}`],
+  );
+  await writeFile(geometryArm, "armed");
+  refusal(
+    await capture(connection, geometryRace.bundle, geometryRace.windowId),
+    /capture_privacy_incomplete.*geometry/,
+  );
+  assert.equal(await readFile(`${geometryArm}.changed`, "utf8"), "resized");
+  privacyRegressions.transientWindowGeometry = {
+    receipt: `${geometryArm}.changed`,
+    outcome: "refused_before_image_dispatch",
+  };
   const slow = await fixture(
     "Rust Capture Unreadable",
     "dev.novnski.macos-computer-use.fixture.capture-slow",

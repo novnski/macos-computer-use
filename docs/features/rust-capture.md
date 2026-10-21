@@ -48,9 +48,14 @@ sibling with the same geometry cannot borrow another AX window's privacy scan.
   shareable-content callback checks again after ownership/filter setup at image dispatch, so
   cancellation during setup cannot launch a screenshot. An already-dispatched
   SCK call has no cancellation API: its late result is discarded and never returns an image.
+  The eight-second deadline is checked again after native pixel normalization and after the
+  waiting thread receives the result, so conversion or channel delivery cannot admit a late image.
   Errors are never automatically retried.
-- Window dimensions are bounded to 16,384 per axis and 32 million pixels. Source byte order is
-  normalized through a public CoreGraphics bitmap context before privacy fill.
+- Requested and returned image dimensions are bounded to 16,384 per axis and 32 million pixels.
+  A returned image must match the requested dimensions before allocating a normalization bitmap.
+  Source byte order is normalized through a public CoreGraphics bitmap context, then converted
+  from premultiplied to straight alpha for PNG before privacy fill. Fully transparent pixels have
+  their hidden RGB channels erased; partially transparent native content retains its colours.
 
 ## Geometry and scope
 
@@ -60,6 +65,13 @@ display intersecting the capture has its own `displayId`, global frame, pixel di
 independent `scaleX`/`scaleY`, and `rotationDegrees`. Rotation describes the display; callers must
 not rotate the PNG again. This supports windows crossing displays with different scales without
 pretending there is one desktop-wide density.
+ScreenCaptureKit's window frame must exactly match the validated Quartz snapshot before image
+dispatch. This closes the transient resize/move case where the AX frame and secure rectangles
+return to their initial values before the final scan but pixels were acquired at another size.
+Single-window global clipping is disabled explicitly so off-display content uses the same complete
+window coordinate system. The public `frame` remains the matched AX frame used for redaction;
+its window-local transform is also the boundary for later OCR/marks integration, which must not
+reuse another observation's tree or apply physical-display rotation to the upright PNG.
 
 This stage is still images only. Video, session recording, whole-display capture, OCR, zoom and
 paired observation screenshots are not implemented by this Rust tool. Unknown screenshot fields
@@ -84,6 +96,15 @@ An overlapping-window fixture exposes only one of two identical owned windows th
 AXWindows; both explicit IDs must refuse instead of using the same privacy scan for either.
 A window whose native geometry getter stalls for 750 ms must refuse within the per-read
 privacy budget, even though its app root responds normally.
+The transient-geometry fixture resizes in the first AX privacy traversal and restores its frame
+in the second; this must refuse at the SCK geometry check before image dispatch. Two asymmetric
+native red/blue patches independently establish upright image orientation, and pixel probes verify
+the entire padded privacy rectangle rather than only its interior.
+A separate translucent native window checks that decoding its PNG yields the original
+premultiplied half-opacity green, rather than the quarter-density green from double premultiplication.
+Its PNG is saved as `translucent.png` alongside the opaque privacy artifact.
+A partially off-display native window also probes the original left-side green pixels and saves
+`offscreen.png`, verifying that global clipping does not shift or omit that part of the image.
 Existing protected-target and blocklist suites cover the shared guards.
 The artifact is `artifacts/rust-capture-<stamp>/result.json`, `redacted.png`, `pixels.json`, and a
 private trace. Twenty captures produce p50/p95 samples and maximum metadata bytes. Supplying
