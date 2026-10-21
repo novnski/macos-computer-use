@@ -13,11 +13,16 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { captureWindow as capture } from "./rust-capture-client.js";
 import {
   assertPrivateCapturePixels,
   type CaptureMetadata as Metadata,
 } from "./rust-capture-pixels.js";
-import { eventually, waitForNativeTarget } from "./rust-capture-readiness.js";
+import {
+  eventually,
+  waitForNativeCaptureTree,
+  waitForNativeTarget,
+} from "./rust-capture-readiness.js";
 import { captureRefusal, windowNotFound } from "./rust-capture-refusals.js";
 import { signForTests } from "./sign.js";
 
@@ -150,24 +155,6 @@ async function client(): Promise<Client> {
   );
   return result;
 }
-async function capture(
-  connection: Client,
-  app: string,
-  windowId?: number,
-  signal?: AbortSignal,
-) {
-  return connection.callTool(
-    {
-      name: "mcu_rust_screenshot",
-      arguments: {
-        app,
-        ...(windowId === undefined ? {} : { window_id: windowId }),
-      },
-    },
-    { timeout: 15_000, signal },
-  );
-}
-
 try {
   const granted = await fixture(
     "Rust Capture Granted",
@@ -370,6 +357,11 @@ try {
     [`--capture-geometry-arm=${geometryArm}`],
   );
   await waitForNativeTarget(connection, geometryRace.process.pid);
+  await waitForNativeCaptureTree(
+    connection,
+    geometryRace.process.pid,
+    "privacy-secret",
+  );
   await writeFile(geometryArm, "armed");
   refusal(
     await capture(
