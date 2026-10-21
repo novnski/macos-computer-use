@@ -22,6 +22,15 @@ final class MenuProbeItem: NSMenuItem {
     }
 }
 
+// AppKit normally projects a disabled ancestor onto every child's AXEnabled value. This probe
+// deliberately exposes an enabled leaf so the product must inspect and refuse the ancestor too.
+final class EnabledChildMenuProbeItem: NSMenuItem {
+    override func accessibilityAttributeValue(_ attribute: NSAccessibility.Attribute) -> Any? {
+        if attribute.rawValue == "AXEnabled" { return true }
+        return super.accessibilityAttributeValue(attribute)
+    }
+}
+
 final class RustMenuProbes {
     static let shared = RustMenuProbes()
     var mode = "normal"
@@ -55,7 +64,10 @@ final class RustMenuProbes {
         let disabled = NSMenuItem(title: "Disabled Submenu", action: nil, keyEquivalent: "")
         let disabledMenu = NSMenu(title: "Disabled Submenu")
         disabledMenu.autoenablesItems = false
-        disabledMenu.addItem(Fixture.shared.item("Enabled Child", #selector(Fixture.delegateCommand(_:)), "", [], target: Fixture.shared))
+        let enabledChild = EnabledChildMenuProbeItem(title: "Enabled Child", action: #selector(Fixture.delegateCommand(_:)), keyEquivalent: "")
+        enabledChild.keyEquivalentModifierMask = []
+        enabledChild.target = Fixture.shared
+        disabledMenu.addItem(enabledChild)
         disabled.submenu = disabledMenu
         disabled.isEnabled = false
         guards.addItem(disabled)
