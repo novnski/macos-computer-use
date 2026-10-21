@@ -459,7 +459,7 @@ async function exerciseMenus() {
         { timeout: 30_000 },
       );
       assert.equal(result.isError, true, resultText(result));
-      assert.match(resultText(result), /protected_target/);
+      assert.match(resultText(result), /security_dialog_protected/);
       assert.equal((await readState()).invocations.length, before);
       records.push({ protected: args, error: resultText(result) });
     }
