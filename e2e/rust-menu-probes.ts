@@ -21,7 +21,76 @@ export type MenuProbeState = {
   menuShortcutReads: number;
   menuDispatchStarted: boolean;
   menuDispatchCompleted: boolean;
+  menuActivationRequests: number;
+  menuActivationObservations: number;
+  menuActivationRequestedAt: number;
+  menuActivationObservedAt: number;
+  menuActivationExitStatus: number;
+  menuActivationError: string;
 };
+
+export async function verifyMenuActivation(context: {
+  client: Client;
+  fixturePid: number;
+  readState: () => Promise<MenuProbeState & { pid: number }>;
+  invoke: (path: string[], invocation: string) => Promise<unknown>;
+  records: Record<string, unknown>[];
+}) {
+  const before = await context.readState();
+  const evidence: Record<string, unknown> = {
+    scenario: "menu command requests LaunchServices activation",
+    before,
+  };
+  context.records.push(evidence);
+  await context.invoke(["Actions", "Activating Command"], "activating");
+  const activated = await eventually(
+    async () => {
+      const state = await context.readState();
+      evidence.native = state;
+      assert.equal(state.menuActivationError, "");
+      assert.ok([-1, 0].includes(state.menuActivationExitStatus));
+      return state;
+    },
+    (state) =>
+      state.menuActivationRequests === before.menuActivationRequests + 1 &&
+      state.menuActivationObservations > before.menuActivationObservations &&
+      state.menuActivationExitStatus === 0,
+    "native fixture observed the command's activation, beyond its open request",
+  );
+  assert.equal(
+    activated.pid,
+    context.fixturePid,
+    "the existing fixture activated",
+  );
+  assert.ok(
+    activated.menuActivationObservedAt >= activated.menuActivationRequestedAt,
+  );
+  const restored = await eventually(
+    async () => {
+      const status = await context.client.callTool(
+        { name: "mcu_rust_operator_status", arguments: {} },
+        { timeout: 30_000 },
+      );
+      const text =
+        status.content.find((item) => item.type === "text")?.text ?? "";
+      assert.equal(status.isError, false, text);
+      return JSON.parse(text) as {
+        focusGuard?: {
+          events?: { kind: string; targetPid: number; restored?: boolean }[];
+        };
+      };
+    },
+    (status) =>
+      status.focusGuard?.events?.some(
+        (event) =>
+          event.kind === "target_self_activated" &&
+          event.targetPid === context.fixturePid &&
+          event.restored,
+      ) === true,
+    "focus guard restored activating command",
+  );
+  evidence.focusGuard = restored.focusGuard;
+}
 
 export async function stageMenuFixture(root: string, directory: string) {
   const source = resolve(directory, "AXActionsMenuFixture.swift");

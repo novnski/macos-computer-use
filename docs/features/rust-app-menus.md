@@ -123,6 +123,20 @@ periods, telemetry content exclusion, and restoration after a command activates 
 real MCP process proves protected-process refusal for both operations. The existing fixture retains
 its default menu.
 
+The opt-in activating command starts `/usr/bin/open -b <fixture bundle ID>` from its native
+handler. It omits `-n`, requesting LaunchServices activation of the already-running fixture.
+This avoids relying on `activate(ignoringOtherApps:)`: the ignore flag has no effect on macOS 14
+and later. The default/legacy fixture keeps its existing behavior. No product activation hook
+or permission request is involved.
+
+Native state separately records request count/time, the `open` exit status/error, and the
+fixture's `NSApplication.didBecomeActiveNotification` count/time. A successful request does not
+prove activation; E2E requires a fresh native notification from the same fixture PID, then the
+product's `target_self_activated` restoration event and the original foreground PID. Notification
+evidence survives a quick focus restoration even when the next timer snapshot is inactive.
+`result.json` retains before/after native state and focus-guard evidence, including partial
+receipts if activation fails. The corrected activation path still requires a central VM rerun.
+
 The replacement probe retains the retired tree until the mode resets so preparation can finish
 reading it; revalidation must distinguish the newly allocated command tree. Later disable/normal
 probes target the replacement's new `MenuProbeItem`. Replacing only an equivalent ancestor wrapper

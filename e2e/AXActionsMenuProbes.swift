@@ -53,11 +53,22 @@ final class RustMenuProbes {
     var replacedAncestor = false
     var dispatchStarted = false
     var dispatchCompleted = false
+    var activationRequests = 0
+    var activationObservations = 0
+    var activationRequestedAt = -1.0
+    var activationObservedAt = -1.0
+    var activationExitStatus = -1
+    var activationError = ""
+    var activationProcess: Process?
+    var activationObserver: NSObjectProtocol?
 
     var state: [String: Any] {
         ["menuProbeMode": mode, "menuProbeReads": reads, "menuProbeStarted": started,
          "menuProbeCompleted": completed, "menuProbeReplacedAncestor": replacedAncestor,
-         "menuDispatchStarted": dispatchStarted, "menuDispatchCompleted": dispatchCompleted]
+         "menuDispatchStarted": dispatchStarted, "menuDispatchCompleted": dispatchCompleted,
+         "menuActivationRequests": activationRequests, "menuActivationObservations": activationObservations,
+         "menuActivationRequestedAt": activationRequestedAt, "menuActivationObservedAt": activationObservedAt,
+         "menuActivationExitStatus": activationExitStatus, "menuActivationError": activationError]
             .merging(RustMenuResources.shared.state) { _, resource in resource }
     }
 
@@ -91,11 +102,57 @@ final class RustMenuProbes {
     }
 
     func install(_ bar: NSMenu) {
+        activationObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: NSApp, queue: .main
+        ) { [weak self] _ in
+            guard let self, self.activationRequests > 0 else { return }
+            // Record the native transition even if the product restores focus before the next
+            // timer snapshot. A successful open request alone does not prove activation.
+            self.activationObservations += 1
+            self.activationObservedAt = now()
+            Fixture.shared.record()
+        }
         let parent = NSMenuItem(title: "Guard Probes", action: nil, keyEquivalent: "")
         parent.submenu = makeGuardMenu()
         bar.addItem(parent)
         ancestor = parent
         RustMenuResources.shared.install(bar)
+    }
+
+    func requestActivation() {
+        activationRequests += 1
+        activationRequestedAt = now()
+        activationExitStatus = -1
+        activationError = ""
+        Fixture.shared.record()
+        guard let bundleId = Bundle.main.bundleIdentifier else {
+            activationError = "fixture_bundle_id_missing"
+            Fixture.shared.record()
+            return
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        // No -n: activate this already-running exact fixture bundle through LaunchServices.
+        process.arguments = ["-b", bundleId]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        process.terminationHandler = { [weak self] child in
+            let status = Int(child.terminationStatus)
+            DispatchQueue.main.async {
+                self?.activationExitStatus = status
+                self?.activationProcess = nil
+                Fixture.shared.record()
+            }
+        }
+        activationProcess = process
+        do {
+            // Never wait on the main thread: LaunchServices may need this app's run loop.
+            try process.run()
+        } catch {
+            activationError = String(describing: error)
+            activationProcess = nil
+            Fixture.shared.record()
+        }
     }
 
     func titleRead() {
