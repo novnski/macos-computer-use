@@ -26,6 +26,8 @@ SSD-backed Tart test VMs.
 ScreenCaptureKit still-window capture, secure-field redaction, app/privacy refusal and real-pixel
 evidence. The parent remains open for whole-display and video/session capture, first-confirmation
 handling, physical multi-display/rotation and a provenance-bound performance comparison.
+The five sibling source slices are combined in an isolated [integration preparation](features/rust-capture-integration.md)
+from `e3de385`; this is authored source with focused static checks, not central native evidence.
 `RM-040D` is complete through `RM-040D3`. D1 owns observed AppKit insertion/replacement and bounded exact readback. D2 owns
 AppKit key/control/focus delivery, foreground leases and Chromium's safe background-key refusal
 with same-observation value reuse. D3 adds app-domain substitution suspension, an independent
@@ -93,7 +95,7 @@ clean 36/36 artifact is claimed. Final implementation/E2E range is `662af61` thr
 | RM-014 | pending | RM-060, RM-061, RM-063 | Replace the production Swift menu-bar/settings/setup shell with GPUI and the embedded Rust engine. | Gate: signed production identity launches and all interface/setup E2Es pass. |
 | RM-025 | in_progress | RM-025A, RM-025B | Replace proof capture with production capture parity: ScreenCaptureKit, first-capture confirmation, protected/privacy exclusions, multi-display scale/rotation and video/session paths. | `RM-025A` complete; `RM-025B` owns remaining display/video/session and performance gates. |
 | RM-025A | complete | RM-023, RM-035 | Exact still-window ScreenCaptureKit pixels with privacy exclusions, secure-region masking, geometry/alpha/off-display validation, cancellation caller recovery and no replay. | `f21a897`–`fa67c46`; five-suite VM pass `2026-10-21T09-01-11-923Z`; exact-source focused pass `09-06-06-109Z`. |
-| RM-025B | in_progress | RM-025A | Port whole-display and video/session capture, first-confirmation handling, physical multi-display scale/rotation and alternating performance evidence. | Whole-display [implementation and VM suite](features/rust-display-capture.md) authored; central VM evidence still required. Video/session, confirmation, physical display and performance remain separate gates. |
+| RM-025B | in_progress | RM-025A | Port whole-display and video/session capture, first-confirmation handling, physical multi-display scale/rotation and alternating performance evidence. | Five sibling slices [combined for central validation](features/rust-capture-integration.md); functional VM evidence, physical display topology and staged alternating performance remain open. Sampled 1–5 fps window recording does not establish continuous-stream or session activity parity. |
 | RM-040 | pending | RM-040A, RM-040B, RM-040C, RM-040D | Complete background/foreground keyboard, chords, holds and typed-text routes. | Gate: all native-actions and Chromium keyboard cases pass. |
 | RM-040D | complete | RM-040D1, RM-040D2, RM-040D3 | Add typed-text routing, substitutions policy, line semantics and readback without logging text. | D1-D3 integrated gate `2026-10-21T07-31-27-744Z`; final D3 HEAD `4b0d424`. |
 | RM-040D2 | complete | RM-040D1, RM-040C | Observed foreground/key delivery, one-line Return/Tab and multiline semantics, focus settlement and Chromium safe background value/foreground trusted-key routes. | [D2 contract/evidence](features/rust-type-text-d2.md); `5ea830e`; focused 23/23; touched regression plus final D1 pass; exact matrix 38/39 with pre-action fixture exception and isolated read-budget pass. |

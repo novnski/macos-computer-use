@@ -46,8 +46,8 @@ configuration, not a claim that Tart can provision it. No tested backend/configu
 for that physical matrix is currently established by this change. The saved inventory is
 the reproducible acceptance check; absent a capable backend the gate remains blocked.
 
-Central integration should register `rust-capture-displays` as an **opt-in** VM suite with
-command `bun e2e/rust-capture-displays.ts`, outside the default single-display matrix. Then run
+`rust-capture-displays` is registered as an **opt-in** VM suite with command
+`bun e2e/rust-capture-displays.ts`, outside the default single-display matrix. Run
 from the integrated candidate checkout, using the usual shared lock and a dedicated configured
 test VM:
 

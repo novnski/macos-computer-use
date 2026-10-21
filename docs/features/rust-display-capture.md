@@ -36,6 +36,9 @@ Before implementation, the privacy failure cases are:
   composition row and before returning, discard late results, and never retry capture.
 - Grants or macOS confirmation are missing. Use the existing passive permission and shared
   confirmation gate; never request a grant or interact with system UI.
+  Every attempted window SCK call updates the shared passive outcome and starts the bounded
+  first-attempt observer, even if the composite later fails. Empty composition records no
+  native capture outcome. The combined confirmation suite covers this boundary.
 
 Unknown input fields are rejected. An inactive display, invalid filter or bounds violation
 returns no image. A valid display with no eligible windows returns only the neutral fill.

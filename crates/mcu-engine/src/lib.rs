@@ -43,10 +43,10 @@ mod capture_consent;
 pub mod substitutions;
 pub use capture::{CaptureDisplay, CaptureOptions, ScreenCapture};
 mod display_capture;
-pub use display_capture::{DisplayCapture, DisplayCaptureOptions, DisplayCaptureWindow};
 pub use capture_consent::{
     CaptureConsentOutcome, CaptureConsentStatus, CapturePromptState, CaptureUserChoice, Permissions,
 };
+pub use display_capture::{DisplayCapture, DisplayCaptureOptions, DisplayCaptureWindow};
 
 const DEFAULT_OBSERVATION_TTL: Duration = Duration::from_secs(60);
 const MAX_ACTIVE_OBSERVATIONS: usize = 64;

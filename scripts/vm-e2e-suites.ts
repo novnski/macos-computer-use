@@ -1,5 +1,8 @@
-// Fresh paired inputs are required; see docs/features/rust-capture-performance.md.
-export const explicitSuites = new Set(["rust-capture-perf"]);
+// These lanes require staged paired builds or a capable native display topology.
+export const explicitSuites = new Set([
+  "rust-capture-perf",
+  "rust-capture-displays",
+]);
 
 export const allSuites: Record<string, string> = {
   // The call benchmark for the speed gate (ops/gate.sh runs it for main and the candidate in turn;
@@ -38,6 +41,7 @@ export const allSuites: Record<string, string> = {
   "rust-display-capture": "bun e2e/rust-display-capture.ts",
   "rust-recording": "bun e2e/rust-recording.ts",
   "rust-capture-confirmation": "bun e2e/rust-capture-confirmation.ts",
+  "rust-capture-displays": "bun e2e/rust-capture-displays.ts",
   "rust-capture-perf": "bun e2e/rust-capture-perf.ts",
   "rust-blockers": "bun e2e/rust-blockers.ts",
   "rust-distractions": "bun e2e/rust-distractions.ts",

@@ -42,6 +42,7 @@ const evidence: Record<string, unknown> = {};
 let outcome = "failed";
 let failure: string | undefined;
 const userFront = frontmostApp();
+let displayId: number;
 const capture = (client: Client) =>
   client.callTool(
     { name: "mcu_rust_screenshot", arguments: { app: bundleId } },
@@ -53,16 +54,31 @@ async function client() {
   return connection;
 }
 async function refused(connection: Client) {
-  const result = await capture(connection);
-  const text = result.content.find((item) => item.type === "text")?.text ?? "";
-  assert.equal(result.isError, true, text);
-  assert.match(text, /screen_recording_consent_required/);
-  assert.doesNotMatch(text, /PRIVATE_.*_CANARY/);
-  assert.equal(
-    result.content.some((item) => item.type === "image"),
-    false,
-  );
-  return text;
+  const results: Record<string, string> = {};
+  for (const [name, arguments_] of [
+    ["mcu_rust_screenshot", { app: bundleId }],
+    [
+      "mcu_rust_display_screenshot",
+      { display_id: displayId, apps: [bundleId] },
+    ],
+    [
+      "mcu_rust_recording_start",
+      { app: bundleId, fps: 1, max_duration_seconds: 1 },
+    ],
+  ] as const) {
+    const result = await connection.callTool({ name, arguments: arguments_ });
+    const text =
+      result.content.find((item) => item.type === "text")?.text ?? "";
+    assert.equal(result.isError, true, text);
+    assert.match(text, /screen_recording_consent_required/);
+    assert.doesNotMatch(text, /PRIVATE_.*_CANARY/);
+    assert.equal(
+      result.content.some((item) => item.type === "image"),
+      false,
+    );
+    results[name] = text;
+  }
+  return results;
 }
 function pendingMarker() {
   try {
@@ -133,7 +149,10 @@ try {
   const metadata = JSON.parse(diagnostic) as {
     confirmation: string;
     app: { pid: number };
+    displays: { displayId: number }[];
   };
+  assert.ok(metadata.displays.length > 0);
+  displayId = metadata.displays[0].displayId;
   assert.equal(metadata.app.pid, target.process.pid);
   assert.equal(
     metadata.confirmation,
@@ -224,6 +243,37 @@ try {
   assert.equal(settled.screenCapture.lastCapture, "not_attempted");
   assert.equal(settled.screenCapture.observerActive, false);
   evidence.restartAfterAbsence = settled;
+  // Keep this independent display check after delayed-prompt coverage, so its work cannot
+  // consume the first process's finite observer window before the prompt is shown.
+  // Empty composition must not invent a native capture outcome.
+  const emptyDisplay = await third.callTool({
+    name: "mcu_rust_display_screenshot",
+    arguments: { display_id: displayId, apps: ["dev.novnski.mcu.nonexistent"] },
+  });
+  assert.equal(
+    emptyDisplay.isError,
+    false,
+    JSON.stringify(emptyDisplay.content),
+  );
+  assert.equal(
+    (await permissions(third)).screenCapture.lastCapture,
+    "not_attempted",
+  );
+  const display = await third.callTool({
+    name: "mcu_rust_display_screenshot",
+    arguments: { display_id: displayId, apps: [bundleId] },
+  });
+  assert.equal(display.isError, false, JSON.stringify(display.content));
+  const displayPng = display.content.find((item) => item.type === "image");
+  assert.ok(displayPng && displayPng.type === "image");
+  await writeFile(
+    resolve(artifact, "display-first-capture.png"),
+    Buffer.from(displayPng.data, "base64"),
+  );
+  const displayStatus = await permissions(third);
+  assert.equal(displayStatus.screenCapture.lastCapture, "succeeded");
+  assert.equal(displayStatus.screenCapture.observerActive, true);
+  evidence.displayCaptureIsUnverified = displayStatus;
   const finalReceipt = await receipt();
   assert.equal(finalReceipt.actions, 0);
   assert.equal(finalReceipt.inputEvents, 0);

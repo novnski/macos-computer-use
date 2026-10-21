@@ -44,8 +44,9 @@ starts a VM, touches permissions, modifies ops, or runs capture. `vm-e2e` sync i
 inputs. Every attempt needs a newly staged plan, including retries after a failed attempt.
 
 `bun scripts/vm-e2e-suite-map.ts` lists ordinary suites as `name|command` for operator scripts.
-`--all` also lists `rust-capture-perf`, which needs explicit staging and is excluded from the
-default suite matrix. Operator scripts should consume this command instead of parsing a
+`--all` also lists `rust-capture-perf` and `rust-capture-displays`, which require explicit staging
+or a capable display topology and are excluded from the default suite matrix.
+Operator scripts should consume this command instead of parsing a
 TypeScript object from `vm-e2e.ts`. No installed ops script is changed by this feature.
 
 ## Evidence and limits

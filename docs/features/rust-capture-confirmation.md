@@ -69,13 +69,16 @@ It never raises or answers a real permission prompt or changes a privacy grant.
 The suite requires a real native window capture, verifies that status still says unverified,
 then shows a delayed prompt and waits for the background observer's persisted marker without
 calling the status tool. It checks visible refusal, incomplete-read refusal and latency, closes
-and restarts the MCP process while unresolved, checks recovered refusal, establishes definite
-absence, and requests a new capture. A further restart verifies the cleared marker. A native
+and restarts the MCP process while unresolved, checks recovered refusal for still, display and
+recording start, establishes definite
+absence, and requests a new capture. A further restart verifies the cleared marker, then
+independently captures a display and checks that its SCK attempt updates the same evidence.
+Empty display composition must leave `lastCapture: not_attempted`. A native
 receipt requires zero presses/input events, zero button-title and secure-value reads, and no
 activation. Canary text may not appear in status, errors, preferences or telemetry.
 
 Artifacts: `artifacts/rust-capture-confirmation-<stamp>/result.json`, the redacted native
-`first-capture.png`, and a private structured trace and process receipts. The result distinguishes
+`first-capture.png`, `display-first-capture.png`, and a private structured trace and process receipts. The result distinguishes
 stand-in coverage from real OS consent evidence and is written on failure too.
 
 ## OS limits and verification state

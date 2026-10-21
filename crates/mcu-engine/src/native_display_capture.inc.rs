@@ -60,7 +60,9 @@
             let bounds = CGRect::new(&CGPoint::new(row.frame.x, row.frame.y), &CGSize::new(row.frame.width, row.frame.height));
             capture_require_confirmation_answer()?;
             capture_checkpoint(control)?;
-            let mut raw = sck_window_rgba(row.pid, row.id, bounds, control)?;
+            let captured = sck_window_rgba(row.pid, row.id, bounds, control);
+            capture_record_consent_outcome(&captured);
+            let mut raw = captured?;
             if capture_window_frame(&window, control)? != ax_frame
                 || capture_secure_regions(&window, control)? != regions {
                 return Err(display_capture_error("selected window privacy changed"));
