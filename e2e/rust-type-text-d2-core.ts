@@ -7,6 +7,7 @@ import { rustObservation } from "./rust-observation-result.js";
 export type ToolReply = Awaited<ReturnType<Client["callTool"]>>;
 export type Element = {
   id: string;
+  parentId?: string;
   role?: string;
   title?: string;
   description?: string;
@@ -149,6 +150,67 @@ export const callText = async (
 
 type RefusalContext = { observation: Observation; target: Element };
 
+function safeObservationStructure({ observation, target }: RefusalContext) {
+  const elements = observation.elements;
+  const byId = new Map(elements.map((element) => [element.id, element]));
+  const windows = elements.filter((element) => element.role === "AXWindow");
+  const ancestors = (element: Element) => {
+    const chain: Element[] = [];
+    const seen = new Set<string>([element.id]);
+    let parentId = element.parentId;
+    while (parentId && chain.length < 6 && !seen.has(parentId)) {
+      const parent = byId.get(parentId);
+      if (!parent) break;
+      chain.push(parent);
+      seen.add(parentId);
+      parentId = parent.parentId;
+    }
+    return chain;
+  };
+  const windowOrdinal = (element?: Element) => {
+    const window =
+      element &&
+      [element, ...ancestors(element)].find((row) => row.role === "AXWindow");
+    return window
+      ? safeIndex(windows.findIndex((row) => row.id === window.id))
+      : null;
+  };
+  const focused = elements
+    .map((element, position) => ({ element, position }))
+    .filter(
+      ({ element }) =>
+        element.focused === true &&
+        element.role !== "AXApplication" &&
+        element.role !== "AXWindow",
+    );
+  const selected = focused[0]?.element;
+  const targetWindow = windowOrdinal(target);
+  const selectedWindow = windowOrdinal(selected);
+  return {
+    elementCount: Math.min(elements.length, 2_000),
+    targetPosition: safeIndex(
+      elements.findIndex((row) => row.id === target.id),
+    ),
+    focusedContentCount: Math.min(focused.length, 2_000),
+    selectedSameAsTarget: selected ? selected.id === target.id : null,
+    focusedContentRows: focused.slice(0, 5).map(({ element, position }) => ({
+      position: safeIndex(position),
+      role: safeLabel(element.role, safeRoles),
+      sameAsTarget: element.id === target.id,
+      windowOrdinal: windowOrdinal(element),
+    })),
+    targetAncestorRoles: ancestors(target).map((row) =>
+      safeLabel(row.role, safeRoles),
+    ),
+    targetWindowOrdinal: targetWindow,
+    selectedWindowOrdinal: selectedWindow,
+    selectedSameWindowAsTarget:
+      selectedWindow !== null && targetWindow !== null
+        ? selectedWindow === targetWindow
+        : null,
+  };
+}
+
 function safeRefusalDiagnostic(reply: ToolReply, context?: RefusalContext) {
   const raw = reply.structuredContent as Record<string, unknown> | undefined;
   const intervention = context?.observation.intervention;
@@ -174,6 +236,7 @@ function safeRefusalDiagnostic(reply: ToolReply, context?: RefusalContext) {
             quiet <= 10_000
               ? quiet
               : null,
+          structure: safeObservationStructure(context),
         }
       : {}),
   };
@@ -240,6 +303,16 @@ const safeOutcomes = new Set([
   "timeout",
 ]);
 const safeRoles = new Set([
+  "AXApplication",
+  "AXWindow",
+  "AXGroup",
+  "AXScrollArea",
+  "AXLayoutArea",
+  "AXHTMLContent",
+  "AXTabGroup",
+  "AXToolbar",
+  "AXButton",
+  "AXStaticText",
   "AXTextField",
   "AXTextArea",
   "AXTextEntryArea",
@@ -256,6 +329,8 @@ const safeLabel = (value: unknown, allowed: Set<string>) =>
   typeof value === "string" && allowed.has(value) ? value : "[other]";
 const safeBoolean = (value: unknown) =>
   typeof value === "boolean" ? value : null;
+const safeIndex = (value: number) =>
+  Number.isSafeInteger(value) && value >= 0 && value < 2_000 ? value : null;
 export function requireRefusal(
   reply: ToolReply,
   code: string,
