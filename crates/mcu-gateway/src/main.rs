@@ -56,7 +56,7 @@ async fn main() -> ExitCode {
             return ExitCode::from(70);
         }
     };
-    telemetry.event(Level::Info, "process_start", None).emit();
+    let mut process = telemetry.process_guard();
 
     let result = match mode {
         "daemon" => daemon::run(config.clone(), telemetry.clone())
@@ -108,5 +108,8 @@ async fn main() -> ExitCode {
         }
     };
     let _ = telemetry.shutdown(Duration::from_secs(1));
+    if exit == ExitCode::SUCCESS {
+        process.mark_clean();
+    }
     exit
 }

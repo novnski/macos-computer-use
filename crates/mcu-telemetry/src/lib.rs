@@ -7,13 +7,10 @@
 
 use std::{
     collections::BTreeMap,
-    fs::{self, File, OpenOptions},
-    io::{BufWriter, Write},
-    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
         mpsc::{self, Receiver, SyncSender, TrySendError},
     },
     thread,
@@ -24,9 +21,21 @@ use mcu_protocol::{Outcome, TraceContext, is_safe_label_byte};
 use serde::Serialize;
 use thiserror::Error;
 
+mod correlation;
+mod diagnostics;
+mod storage;
+mod terminal;
+use storage::{acquire_owner, open_log, prepare_parent, writer_loop};
+
+pub use correlation::{TRACE_META_KEY, trace_from_metadata, trace_metadata};
+pub use diagnostics::{DiagnosticFile, DiagnosticManifest, diagnostic_manifest};
+
 const DEFAULT_QUEUE_CAPACITY: usize = 4096;
 const DEFAULT_MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 const DEFAULT_RETAINED_FILES: usize = 8;
+pub const SCHEMA_VERSION: u8 = 2;
+const MAX_QUEUE_CAPACITY: usize = 65_536;
+const MAX_FIELDS: usize = 32;
 
 #[derive(Debug, Error)]
 pub enum TelemetryError {
@@ -34,6 +43,8 @@ pub enum TelemetryError {
     InvalidComponent,
     #[error("telemetry path has no parent directory")]
     MissingParent,
+    #[error("telemetry file is already owned by a live writer")]
+    AlreadyOwned,
     #[error("telemetry setup failed: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -107,6 +118,8 @@ struct Event {
     component: SafeLabel,
     event: &'static str,
     pid: u32,
+    process_instance_id: String,
+    build_version: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     trace_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -125,6 +138,7 @@ struct Event {
     fields: BTreeMap<&'static str, FieldValue>,
     #[serde(skip_serializing_if = "is_zero")]
     dropped_before: u64,
+    dropped_total: u64,
 }
 
 fn is_zero(value: &u64) -> bool {
@@ -133,15 +147,41 @@ fn is_zero(value: &u64) -> bool {
 
 enum WriterMessage {
     Event(Box<Event>),
-    Flush(mpsc::Sender<()>),
-    Shutdown(mpsc::Sender<()>),
+    Flush(mpsc::Sender<bool>),
+    Shutdown(mpsc::Sender<bool>),
+}
+
+#[derive(Default)]
+struct Counters {
+    dropped_pending: AtomicU64,
+    dropped_total: AtomicU64,
+    written: AtomicU64,
+    writer_errors: AtomicU64,
+    queued: AtomicUsize,
+    queue_high_water: AtomicUsize,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TelemetryStats {
+    pub dropped_events: u64,
+    pub pending_drops: u64,
+    pub written_events: u64,
+    pub writer_errors: u64,
+    pub queue_capacity: usize,
+    pub queue_high_water: usize,
 }
 
 struct Inner {
     sender: SyncSender<WriterMessage>,
-    dropped: AtomicU64,
+    counters: Arc<Counters>,
+    queue_capacity: usize,
     component: SafeLabel,
     started: Instant,
+    process_instance_id: String,
+    terminal: terminal::TerminalWriter,
+    file: Option<PathBuf>,
+    process_trace: TraceContext,
 }
 
 #[derive(Clone)]
@@ -151,20 +191,87 @@ pub struct Telemetry {
 
 impl Telemetry {
     pub fn start(config: TelemetryConfig) -> Result<Self, TelemetryError> {
+        let mut config = config;
+        config.queue_capacity = config.queue_capacity.clamp(1, MAX_QUEUE_CAPACITY);
+        config.retained_files = config.retained_files.min(32);
+        config.max_file_bytes = config.max_file_bytes.clamp(4096, 128 * 1024 * 1024);
         if let Some(path) = &config.file {
             prepare_parent(path)?;
         }
-        let (sender, receiver) = mpsc::sync_channel(config.queue_capacity.max(1));
+        let owner = if let Some(path) = config.file.as_ref() {
+            match acquire_owner(path) {
+                Ok(owner) => Some(owner),
+                Err(TelemetryError::AlreadyOwned) => {
+                    let mut alternate = path.as_os_str().to_owned();
+                    alternate.push(format!(
+                        ".{}.{}.jsonl",
+                        config.component.0,
+                        std::process::id()
+                    ));
+                    let alternate = PathBuf::from(alternate);
+                    let owner = acquire_owner(&alternate)?;
+                    config.file = Some(alternate);
+                    Some(owner)
+                }
+                Err(error) => return Err(error),
+            }
+        } else {
+            None
+        };
+        // Open and validate before reporting startup success, including FIFO/symlink refusal.
+        let file = config.file.as_deref().map(open_log).transpose()?;
+        let process_trace = TraceContext::root().with_benchmark_env();
+        let process_instance_id = process_trace.trace_id.0.to_string();
+        let counters = Arc::new(Counters::default());
+        let terminal = terminal::TerminalWriter::new(
+            &config,
+            process_instance_id.clone(),
+            process_trace.clone(),
+            counters.clone(),
+            owner,
+        )?;
+        let (sender, receiver) = mpsc::sync_channel(config.queue_capacity);
         let inner = Arc::new(Inner {
             sender,
-            dropped: AtomicU64::new(0),
+            counters: counters.clone(),
+            queue_capacity: config.queue_capacity,
             component: config.component.clone(),
             started: Instant::now(),
+            process_instance_id,
+            terminal,
+            file: config.file.clone(),
+            process_trace,
         });
         thread::Builder::new()
             .name(format!("mcu-telemetry-{}", std::process::id()))
-            .spawn(move || writer_loop(receiver, config))?;
+            .spawn(move || writer_loop(receiver, config, file, counters))?;
         Ok(Self { inner })
+    }
+
+    pub fn install_panic_hook(&self) {
+        self.inner.terminal.install_panic_hook();
+    }
+
+    pub fn record_terminal(&self, reason: &'static str, trace: Option<&TraceContext>) {
+        self.inner.terminal.record(reason, trace);
+    }
+
+    /// Keep this guard in main: every Rust return path is recorded, including early errors.
+    pub fn process_guard(&self) -> ProcessGuard {
+        self.install_panic_hook();
+        self.event(Level::Info, "process_start", None).emit();
+        ProcessGuard {
+            telemetry: self.clone(),
+            clean: false,
+        }
+    }
+
+    pub fn stats(&self) -> TelemetryStats {
+        stats(&self.inner.counters, self.inner.queue_capacity)
+    }
+
+    pub fn file_path(&self) -> Option<&Path> {
+        self.inner.file.as_deref()
     }
 
     pub fn event(
@@ -194,33 +301,44 @@ impl Telemetry {
     }
 
     pub fn dropped_events(&self) -> u64 {
-        self.inner.dropped.load(Ordering::Relaxed)
+        self.inner.counters.dropped_total.load(Ordering::Relaxed)
     }
 
     pub fn flush(&self, timeout: Duration) -> bool {
         let (sender, receiver) = mpsc::channel();
-        if self
-            .inner
-            .sender
-            .send(WriterMessage::Flush(sender))
-            .is_err()
-        {
+        let started = Instant::now();
+        if !self.send_control(WriterMessage::Flush(sender), timeout) {
             return false;
         }
-        receiver.recv_timeout(timeout).is_ok()
+        receiver
+            .recv_timeout(timeout.saturating_sub(started.elapsed()))
+            .unwrap_or(false)
     }
 
     pub fn shutdown(&self, timeout: Duration) -> bool {
         let (sender, receiver) = mpsc::channel();
-        if self
-            .inner
-            .sender
-            .send(WriterMessage::Shutdown(sender))
-            .is_err()
-        {
+        let started = Instant::now();
+        if !self.send_control(WriterMessage::Shutdown(sender), timeout) {
             return false;
         }
-        receiver.recv_timeout(timeout).is_ok()
+        receiver
+            .recv_timeout(timeout.saturating_sub(started.elapsed()))
+            .unwrap_or(false)
+    }
+
+    fn send_control(&self, mut message: WriterMessage, timeout: Duration) -> bool {
+        let started = Instant::now();
+        loop {
+            match self.inner.sender.try_send(message) {
+                Ok(()) => return true,
+                Err(TrySendError::Disconnected(_)) => return false,
+                Err(TrySendError::Full(pending)) => message = pending,
+            }
+            if started.elapsed() >= timeout {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(1).min(timeout.saturating_sub(started.elapsed())));
+        }
     }
 
     fn base_event(&self, level: Level, event: &'static str, trace: Option<&TraceContext>) -> Event {
@@ -228,48 +346,63 @@ impl Telemetry {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default();
         Event {
-            schema_version: 1,
+            schema_version: SCHEMA_VERSION,
             unix_micros: now.as_micros(),
             monotonic_micros: self.inner.started.elapsed().as_micros(),
             level,
             component: self.inner.component.clone(),
             event,
             pid: std::process::id(),
+            process_instance_id: self.inner.process_instance_id.clone(),
+            build_version: env!("CARGO_PKG_VERSION"),
             trace_id: trace.map(|value| value.trace_id.0.to_string()),
             span_id: trace.map(|value| value.span_id.0.to_string()),
             parent_span_id: trace
                 .and_then(|value| value.parent_span_id)
                 .map(|value| value.0.to_string()),
             run_id: trace
+                .or(Some(&self.inner.process_trace))
                 .and_then(|value| value.run_id.clone())
                 .and_then(SafeLabel::new),
             suite: trace
+                .or(Some(&self.inner.process_trace))
                 .and_then(|value| value.suite.clone())
                 .and_then(SafeLabel::new),
             task_id: trace
+                .or(Some(&self.inner.process_trace))
                 .and_then(|value| value.task_id.clone())
                 .and_then(SafeLabel::new),
             episode_id: trace
+                .or(Some(&self.inner.process_trace))
                 .and_then(|value| value.episode_id.clone())
                 .and_then(SafeLabel::new),
             fields: BTreeMap::new(),
             dropped_before: 0,
+            dropped_total: self.dropped_events(),
         }
     }
 
     fn enqueue(&self, mut event: Event) {
-        event.dropped_before = self.inner.dropped.swap(0, Ordering::Relaxed);
+        let counters = &self.inner.counters;
+        event.dropped_before = counters.dropped_pending.swap(0, Ordering::Relaxed);
+        let queued = counters.queued.fetch_add(1, Ordering::Relaxed) + 1;
         match self
             .inner
             .sender
             .try_send(WriterMessage::Event(Box::new(event)))
         {
-            Ok(()) => {}
+            Ok(()) => {
+                counters
+                    .queue_high_water
+                    .fetch_max(queued.min(self.inner.queue_capacity), Ordering::Relaxed);
+            }
             Err(TrySendError::Full(WriterMessage::Event(event)))
             | Err(TrySendError::Disconnected(WriterMessage::Event(event))) => {
-                self.inner
-                    .dropped
+                counters.queued.fetch_sub(1, Ordering::Relaxed);
+                counters
+                    .dropped_pending
                     .fetch_add(1 + event.dropped_before, Ordering::Relaxed);
+                counters.dropped_total.fetch_add(1, Ordering::Relaxed);
             }
             Err(TrySendError::Full(_)) | Err(TrySendError::Disconnected(_)) => unreachable!(),
         }
@@ -282,32 +415,36 @@ pub struct EventBuilder<'a> {
 }
 
 impl EventBuilder<'_> {
+    fn insert(&mut self, name: &'static str, value: FieldValue) {
+        if self.event.fields.len() < MAX_FIELDS || self.event.fields.contains_key(name) {
+            self.event.fields.insert(name, value);
+        }
+    }
+
     pub fn flag(mut self, name: &'static str, value: bool) -> Self {
-        self.event.fields.insert(name, FieldValue::Bool(value));
+        self.insert(name, FieldValue::Bool(value));
         self
     }
 
     pub fn count(mut self, name: &'static str, value: u64) -> Self {
-        self.event.fields.insert(name, FieldValue::Count(value));
+        self.insert(name, FieldValue::Count(value));
         self
     }
 
     pub fn signed(mut self, name: &'static str, value: i64) -> Self {
-        self.event.fields.insert(name, FieldValue::Signed(value));
+        self.insert(name, FieldValue::Signed(value));
         self
     }
 
     pub fn measurement(mut self, name: &'static str, value: f64) -> Self {
         if value.is_finite() {
-            self.event
-                .fields
-                .insert(name, FieldValue::Measurement(value));
+            self.insert(name, FieldValue::Measurement(value));
         }
         self
     }
 
     pub fn label(mut self, name: &'static str, value: SafeLabel) -> Self {
-        self.event.fields.insert(name, FieldValue::Label(value));
+        self.insert(name, FieldValue::Label(value));
         self
     }
 
@@ -327,11 +464,13 @@ pub struct Span {
 
 impl Span {
     pub fn count(&mut self, name: &'static str, value: u64) {
-        self.fields.insert(name, FieldValue::Count(value));
+        if self.fields.len() < MAX_FIELDS {
+            self.fields.insert(name, FieldValue::Count(value));
+        }
     }
 
     pub fn measurement(&mut self, name: &'static str, value: f64) {
-        if value.is_finite() {
+        if value.is_finite() && self.fields.len() < MAX_FIELDS {
             self.fields.insert(name, FieldValue::Measurement(value));
         }
     }
@@ -372,139 +511,32 @@ impl Drop for Span {
     }
 }
 
-fn prepare_parent(path: &Path) -> Result<(), TelemetryError> {
-    let parent = path.parent().ok_or(TelemetryError::MissingParent)?;
-    let existed = parent.exists();
-    fs::create_dir_all(parent)?;
-    if !existed {
-        fs::set_permissions(parent, fs::Permissions::from_mode(0o700))?;
-    }
-    let metadata = parent.metadata()?;
-    // SAFETY: `geteuid` has no parameters, returns process metadata and cannot invalidate memory.
-    let effective_user = unsafe { libc::geteuid() };
-    if !metadata.is_dir() || metadata.uid() != effective_user || metadata.mode() & 0o077 != 0 {
-        return Err(TelemetryError::Io(std::io::Error::new(
-            std::io::ErrorKind::PermissionDenied,
-            "telemetry directory must be owned by the current user and mode 0700",
-        )));
-    }
-    Ok(())
+pub struct ProcessGuard {
+    telemetry: Telemetry,
+    clean: bool,
 }
 
-fn writer_loop(receiver: Receiver<WriterMessage>, config: TelemetryConfig) {
-    let mut file = config
-        .file
-        .as_deref()
-        .and_then(|path| open_log(path).map_err(report_writer_error).ok());
-    let mut bytes = file
-        .as_ref()
-        .and_then(|writer| writer.get_ref().metadata().ok())
-        .map_or(0, |metadata| metadata.len());
-
-    while let Ok(message) = receiver.recv() {
-        match message {
-            WriterMessage::Event(event) => {
-                let mut encoded = match serde_json::to_vec(&event) {
-                    Ok(value) => value,
-                    Err(error) => {
-                        report_writer_error(error);
-                        continue;
-                    }
-                };
-                encoded.push(b'\n');
-                if config.stderr {
-                    let _ = std::io::stderr().lock().write_all(&encoded);
-                }
-                if let (Some(path), Some(writer)) = (config.file.as_deref(), file.as_mut()) {
-                    if bytes.saturating_add(encoded.len() as u64) > config.max_file_bytes {
-                        if let Err(error) = writer.flush() {
-                            report_writer_error(error);
-                        }
-                        drop(file.take());
-                        if let Err(error) = rotate(path, config.retained_files) {
-                            report_writer_error(error);
-                        }
-                        file = open_log(path).map_err(report_writer_error).ok();
-                        bytes = 0;
-                    }
-                    if let Some(writer) = file.as_mut() {
-                        match writer.write_all(&encoded) {
-                            Ok(()) => bytes = bytes.saturating_add(encoded.len() as u64),
-                            Err(error) => report_writer_error(error),
-                        }
-                    }
-                }
-            }
-            WriterMessage::Flush(done) => {
-                if let Some(writer) = file.as_mut() {
-                    let _ = writer.flush();
-                }
-                let _ = std::io::stderr().lock().flush();
-                let _ = done.send(());
-            }
-            WriterMessage::Shutdown(done) => {
-                if let Some(writer) = file.as_mut() {
-                    let _ = writer.flush();
-                }
-                let _ = done.send(());
-                break;
-            }
-        }
+impl ProcessGuard {
+    pub fn mark_clean(&mut self) {
+        self.clean = true;
     }
 }
 
-fn open_log(path: &Path) -> Result<BufWriter<File>, std::io::Error> {
-    let file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
-        .open(path)?;
-    file.set_permissions(fs::Permissions::from_mode(0o600))?;
-    Ok(BufWriter::new(file))
-}
-
-fn rotate(path: &Path, retained: usize) -> Result<(), std::io::Error> {
-    if retained == 0 {
-        match fs::remove_file(path) {
-            Ok(()) => return Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(error),
-        }
-    }
-    let oldest = rotated_path(path, retained);
-    let _ = fs::remove_file(oldest);
-    for index in (1..retained).rev() {
-        let from = rotated_path(path, index);
-        let to = rotated_path(path, index + 1);
-        match fs::rename(from, to) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
-        }
-    }
-    match fs::rename(path, rotated_path(path, 1)) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error),
+impl Drop for ProcessGuard {
+    fn drop(&mut self) {
+        let _ = self.telemetry.shutdown(Duration::from_secs(1));
+        self.telemetry
+            .record_terminal(if self.clean { "clean" } else { "error" }, None);
     }
 }
 
-fn rotated_path(path: &Path, index: usize) -> PathBuf {
-    let mut value = path.as_os_str().to_owned();
-    value.push(format!(".{index}"));
-    PathBuf::from(value)
-}
-
-fn report_writer_error(error: impl std::fmt::Display) {
-    let sanitized = error
-        .to_string()
-        .chars()
-        .filter(|character| character.is_ascii_alphanumeric() || "._:- ".contains(*character))
-        .take(240)
-        .collect::<String>();
-    let _ = writeln!(
-        std::io::stderr(),
-        "{{\"schemaVersion\":1,\"level\":\"error\",\"component\":\"telemetry\",\"event\":\"writer_error\",\"error\":{}}}",
-        serde_json::to_string(&sanitized).unwrap_or_else(|_| "\"serialization_error\"".into())
-    );
+fn stats(counters: &Counters, queue_capacity: usize) -> TelemetryStats {
+    TelemetryStats {
+        dropped_events: counters.dropped_total.load(Ordering::Relaxed),
+        pending_drops: counters.dropped_pending.load(Ordering::Relaxed),
+        written_events: counters.written.load(Ordering::Relaxed),
+        writer_errors: counters.writer_errors.load(Ordering::Relaxed),
+        queue_capacity,
+        queue_high_water: counters.queue_high_water.load(Ordering::Relaxed),
+    }
 }

@@ -103,7 +103,7 @@ impl GatewayProxy {
                 let value = rpc(
                     &self.config,
                     &Packet::Open {
-                        trace: trace.child(),
+                        trace: trace.clone(),
                         client,
                     },
                     Duration::from_secs(40),
@@ -117,7 +117,7 @@ impl GatewayProxy {
                 let value = rpc(
                     &self.config,
                     &Packet::Close {
-                        trace: trace.child(),
+                        trace: trace.clone(),
                         session_id,
                     },
                     Duration::from_secs(40),
@@ -132,7 +132,7 @@ impl GatewayProxy {
                 let value = rpc(
                     &self.config,
                     &Packet::Call {
-                        trace: trace.child(),
+                        trace: trace.clone(),
                         session_id,
                         name: tool.to_string(),
                         args: arguments,

@@ -5,7 +5,7 @@ impl MigrationServer {
         window_id: Option<u32>,
         cancellation: CancellationToken,
     ) -> CallToolResult {
-        let trace = TraceContext::root().with_benchmark_env();
+        let trace = request_trace();
         let span = self
             .telemetry
             .span(SafeLabel::from_static("mcp.rust_screenshot"), trace.clone());

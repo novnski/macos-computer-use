@@ -4,7 +4,7 @@ impl MigrationServer {
         options: ClickOptions,
         cancellation: CancellationToken,
     ) -> CallToolResult {
-        let trace = TraceContext::root().with_benchmark_env();
+        let trace = request_trace();
         let span = self
             .telemetry
             .span(SafeLabel::from_static("mcp.rust_click"), trace.clone());
@@ -41,7 +41,7 @@ impl MigrationServer {
         options: MovePointerOptions,
         cancellation: CancellationToken,
     ) -> CallToolResult {
-        let trace = TraceContext::root().with_benchmark_env();
+        let trace = request_trace();
         let span = self.telemetry.span(
             SafeLabel::from_static("mcp.rust_move_pointer"),
             trace.clone(),
@@ -84,7 +84,7 @@ impl MigrationServer {
         options: ScrollOptions,
         cancellation: CancellationToken,
     ) -> CallToolResult {
-        let trace = TraceContext::root().with_benchmark_env();
+        let trace = request_trace();
         let span = self
             .telemetry
             .span(SafeLabel::from_static("mcp.rust_scroll"), trace.clone());
@@ -121,7 +121,7 @@ impl MigrationServer {
         options: DragOptions,
         cancellation: CancellationToken,
     ) -> CallToolResult {
-        let trace = TraceContext::root().with_benchmark_env();
+        let trace = request_trace();
         let span = self
             .telemetry
             .span(SafeLabel::from_static("mcp.rust_drag"), trace.clone());

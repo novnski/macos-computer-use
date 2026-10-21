@@ -118,6 +118,7 @@ fn main() -> ExitCode {
             return ExitCode::from(70);
         }
     };
+    let mut process = telemetry.process_guard();
     let engine = LocalEngine::new(telemetry.clone());
     if std::env::args().any(|argument| argument == "--engine-host") {
         if std::env::var("MACOS_COMPUTER_USE_RUST_APP_PREVIEW").as_deref() != Ok("1") {
@@ -177,6 +178,7 @@ fn main() -> ExitCode {
             .event(Level::Info, "engine_host_stop", None)
             .emit();
         let _ = telemetry.shutdown(Duration::from_secs(1));
+        process.mark_clean();
         return ExitCode::SUCCESS;
     }
     let snapshot = match engine.snapshot(TraceContext::root().with_benchmark_env()) {
@@ -195,6 +197,7 @@ fn main() -> ExitCode {
             }
         }
         let _ = telemetry.shutdown(Duration::from_secs(1));
+        process.mark_clean();
         return ExitCode::SUCCESS;
     }
     if std::env::var("MACOS_COMPUTER_USE_RUST_APP_PREVIEW").as_deref() != Ok("1") {
@@ -300,6 +303,7 @@ fn main() -> ExitCode {
             .emit();
     }
     let _ = telemetry.shutdown(Duration::from_secs(1));
+    process.mark_clean();
     ExitCode::SUCCESS
 }
 

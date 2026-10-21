@@ -19,7 +19,7 @@ impl MigrationServer {
         }): Parameters<RustTypeTextParams>,
         cancellation: CancellationToken,
     ) -> CallToolResult {
-        let trace = TraceContext::root().with_benchmark_env();
+        let trace = request_trace();
         let span = self
             .telemetry
             .span(SafeLabel::from_static("mcp.rust_type_text"), trace.clone());

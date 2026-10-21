@@ -4,8 +4,12 @@ async fn call_inner(
     args: serde_json::Map<String, Value>,
     timeout_ms: u64,
     channel: &CallChannel,
+    trace: TraceContext,
 ) -> Result<rmcp::model::CallToolResult, String> {
-    let params = CallToolRequestParams::new(name).with_arguments(args);
+    let mut params = CallToolRequestParams::new(name).with_arguments(args);
+    let mut meta = rmcp::model::RequestMetaObject::new();
+    meta.insert(mcu_telemetry::TRACE_META_KEY.to_string(), mcu_telemetry::trace_metadata(&trace));
+    params.meta = Some(meta);
     let request = ClientRequest::CallToolRequest(CallToolRequest::new(params));
     let options = PeerRequestOptions::with_timeout(Duration::from_millis(timeout_ms.max(1)))
         .reset_timeout_on_progress();
@@ -53,7 +57,6 @@ async fn create_inner_client(
     let mut command = tokio::process::Command::new(&config.node);
     command
         .arg(&config.legacy_server)
-        .env("MACOS_COMPUTER_USE_TASK_ID", Uuid::new_v4().to_string())
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::inherit())

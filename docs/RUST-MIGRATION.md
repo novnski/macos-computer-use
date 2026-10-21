@@ -127,8 +127,9 @@ rotate at a fixed size and retain a fixed number of files.
 
 One long-lived process owns each canonical log. A second writer never rotates or truncates a live
 writer's file; short-lived gateway proxies report through stderr and the persistent gateway daemon's
-correlated span instead of racing to append to one path. Panic location and backtrace are mirrored
-to the process log because Finder-launched UI processes have no useful terminal.
+correlated span instead of racing to append to one path. Explicit file tracing gives a competing
+writer a separate process file. Panic records contain a fixed reason and numeric counters; panic
+payloads, source paths and backtraces are excluded. See [Rust telemetry](features/rust-telemetry.md).
 
 The default field policy is metadata-only. Arguments, results, user text, clipboard contents,
 accessibility values, screenshots, file contents, URLs and credentials are forbidden. New fields

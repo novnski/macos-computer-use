@@ -149,9 +149,6 @@ fn join_engine(
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
-struct MigrationStatusParams {}
-
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
 struct RustObserveParams {
     /// Exact app name, bundle identifier, decimal pid, or "frontmost".
     app: String,
@@ -483,17 +480,8 @@ struct RustOperatorStatusParams {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 struct RustTurnEndedParams {}
 
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct MigrationStatus {
-    runtime: &'static str,
-    phase: &'static str,
-    production_ready: bool,
-    legacy_fallbacks: u8,
-    telemetry_schema: u8,
-}
-
 // The migration catalog and runtime are split into cohesive fragments to stay reviewable.
+include!("migration_status.inc.rs");
 include!("observe_presentation.inc.rs");
 include!("observe_blockers.inc.rs");
 include!("blocker_router.inc.rs");
@@ -512,6 +500,7 @@ include!("workflow_router.inc.rs");
 include!("runtime.inc.rs");
 include!("cancellation.inc.rs");
 include!("recording_tools.inc.rs");
+include!("correlation.inc.rs");
 
 impl MigrationServer {
     fn tool_router() -> rmcp::handler::server::router::tool::ToolRouter<Self> {
@@ -529,4 +518,22 @@ impl MigrationServer {
 }
 
 #[tool_handler]
-impl ServerHandler for MigrationServer {}
+impl ServerHandler for MigrationServer {
+    async fn call_tool(
+        &self,
+        request: rmcp::model::CallToolRequestParams,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::CallToolResponse, rmcp::ErrorData> {
+        let trace = request
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.get(mcu_telemetry::TRACE_META_KEY))
+            .and_then(mcu_telemetry::trace_from_metadata)
+            .map(|trace| trace.child())
+            .unwrap_or_else(|| TraceContext::root().with_benchmark_env());
+        let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
+        REQUEST_TRACE
+            .scope(trace, Self::tool_router().call(call))
+            .await
+    }
+}

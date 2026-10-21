@@ -42,6 +42,7 @@ async fn main() -> ExitCode {
             return ExitCode::from(70);
         }
     };
+    let mut process = telemetry.process_guard();
     telemetry
         .event(Level::Info, "server_start", None)
         .label("mode", SafeLabel::from_static(mode))
@@ -143,6 +144,9 @@ async fn main() -> ExitCode {
         .flag("clean", outcome.is_ok())
         .emit();
     let _ = telemetry.shutdown(Duration::from_secs(1));
+    if outcome.is_ok() {
+        process.mark_clean();
+    }
     match outcome {
         Ok(_) => ExitCode::SUCCESS,
         Err(error) => {

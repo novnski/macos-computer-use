@@ -1,0 +1,246 @@
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{BufWriter, Write},
+    os::unix::{
+        fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+        io::AsRawFd,
+    },
+};
+
+use super::*;
+
+pub(super) fn prepare_parent(path: &Path) -> Result<(), TelemetryError> {
+    let parent = path.parent().ok_or(TelemetryError::MissingParent)?;
+    let existed = parent.exists();
+    fs::create_dir_all(parent)?;
+    if !existed {
+        fs::set_permissions(parent, fs::Permissions::from_mode(0o700))?;
+    }
+    let metadata = parent.symlink_metadata()?;
+    // SAFETY: `geteuid` has no parameters, returns process metadata and cannot invalidate memory.
+    let effective_user = unsafe { libc::geteuid() };
+    if !metadata.is_dir() || metadata.uid() != effective_user || metadata.mode() & 0o077 != 0 {
+        return Err(TelemetryError::Io(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "telemetry directory must be owned by the current user and mode 0700",
+        )));
+    }
+    Ok(())
+}
+
+pub(super) fn writer_loop(
+    receiver: Receiver<WriterMessage>,
+    config: TelemetryConfig,
+    mut file: Option<BufWriter<File>>,
+    counters: Arc<Counters>,
+) {
+    let mut bytes = file
+        .as_ref()
+        .and_then(|writer| writer.get_ref().metadata().ok())
+        .map_or(0, |metadata| metadata.len());
+
+    while let Ok(message) = receiver.recv() {
+        match message {
+            WriterMessage::Event(mut event) => {
+                counters.queued.fetch_sub(1, Ordering::Relaxed);
+                event.dropped_total = counters.dropped_total.load(Ordering::Relaxed);
+                let mut encoded = match serde_json::to_vec(&event) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        counters.writer_errors.fetch_add(1, Ordering::Relaxed);
+                        report_writer_error(error);
+                        continue;
+                    }
+                };
+                encoded.push(b'\n');
+                let mut delivered = false;
+                if config.stderr {
+                    if let Err(error) = std::io::stderr().lock().write_all(&encoded) {
+                        counters.writer_errors.fetch_add(1, Ordering::Relaxed);
+                        report_writer_error(error);
+                    } else {
+                        delivered = true;
+                    }
+                }
+                if let (Some(path), Some(writer)) = (config.file.as_deref(), file.as_mut()) {
+                    if bytes.saturating_add(encoded.len() as u64) > config.max_file_bytes {
+                        if let Err(error) = writer.flush() {
+                            counters.writer_errors.fetch_add(1, Ordering::Relaxed);
+                            report_writer_error(error);
+                        }
+                        drop(file.take());
+                        file = rotate(path, config.retained_files)
+                            .and_then(|()| open_log(path))
+                            .map_err(|error| {
+                                counters.writer_errors.fetch_add(1, Ordering::Relaxed);
+                                report_writer_error(error);
+                            })
+                            .ok();
+                        bytes = file
+                            .as_ref()
+                            .and_then(|writer| writer.get_ref().metadata().ok())
+                            .map_or(0, |metadata| metadata.len());
+                    }
+                    if let Some(writer) = file.as_mut() {
+                        match writer.write_all(&encoded) {
+                            Ok(()) => {
+                                bytes = bytes.saturating_add(encoded.len() as u64);
+                                delivered = true;
+                            }
+                            Err(error) => {
+                                counters.writer_errors.fetch_add(1, Ordering::Relaxed);
+                                report_writer_error(error);
+                            }
+                        }
+                    }
+                }
+                if delivered {
+                    counters.written.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+            WriterMessage::Flush(done) => {
+                if let Some(writer) = file.as_mut()
+                    && let Err(error) = writer.flush()
+                {
+                    counters.writer_errors.fetch_add(1, Ordering::Relaxed);
+                    report_writer_error(error);
+                }
+                let _ = done.send(counters.writer_errors.load(Ordering::Relaxed) == 0);
+            }
+            WriterMessage::Shutdown(done) => {
+                if let Some(writer) = file.as_mut()
+                    && let Err(error) = writer.flush()
+                {
+                    counters.writer_errors.fetch_add(1, Ordering::Relaxed);
+                    report_writer_error(error);
+                }
+                let _ = done.send(counters.writer_errors.load(Ordering::Relaxed) == 0);
+                break;
+            }
+        }
+    }
+}
+
+pub(super) fn open_log(path: &Path) -> Result<BufWriter<File>, std::io::Error> {
+    let file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    let metadata = file.metadata()?;
+    // SAFETY: `geteuid` reads process metadata and takes no pointers.
+    let effective_user = unsafe { libc::geteuid() };
+    if !metadata.is_file()
+        || metadata.uid() != effective_user
+        || metadata.mode() & 0o077 != 0
+        || metadata.nlink() != 1
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "telemetry file must be owner-only",
+        ));
+    }
+    Ok(BufWriter::new(file))
+}
+
+pub(super) fn acquire_owner(path: &Path) -> Result<File, TelemetryError> {
+    let mut lock_name = path.as_os_str().to_owned();
+    lock_name.push(".owner");
+    let lock = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(PathBuf::from(lock_name))?;
+    let metadata = lock.metadata()?;
+    // SAFETY: `geteuid` reads process metadata and takes no pointers.
+    let effective_user = unsafe { libc::geteuid() };
+    if !metadata.is_file()
+        || metadata.uid() != effective_user
+        || metadata.mode() & 0o077 != 0
+        || metadata.nlink() != 1
+    {
+        return Err(TelemetryError::Io(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "telemetry owner file must be owner-only",
+        )));
+    }
+    // SAFETY: the descriptor is valid until `lock` is dropped; flock has no borrowed pointers.
+    let result = unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    if result != 0 {
+        let error = std::io::Error::last_os_error();
+        return if error.kind() == std::io::ErrorKind::WouldBlock {
+            Err(TelemetryError::AlreadyOwned)
+        } else {
+            Err(TelemetryError::Io(error))
+        };
+    }
+    Ok(lock)
+}
+
+fn rotate(path: &Path, retained: usize) -> Result<(), std::io::Error> {
+    // A caller can explicitly select any rotated name as its active trace. Hold every victim's
+    // own writer lock before renaming/deleting it; the base-path lock alone cannot protect it.
+    let mut owners = Vec::with_capacity(retained);
+    for index in 1..=retained {
+        let rotated = rotated_path(path, index);
+        owners.push(acquire_owner(&rotated).map_err(|_| {
+            std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "rotation target is not exclusively owned",
+            )
+        })?);
+        if let Ok(metadata) = rotated.symlink_metadata() {
+            // SAFETY: geteuid has no arguments and reads process metadata only.
+            let uid = unsafe { libc::geteuid() };
+            if !metadata.is_file()
+                || metadata.uid() != uid
+                || metadata.mode() & 0o077 != 0
+                || metadata.nlink() != 1
+            {
+                return Err(std::io::ErrorKind::PermissionDenied.into());
+            }
+        }
+    }
+    if retained == 0 {
+        match fs::remove_file(path) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        }
+    }
+    let oldest = rotated_path(path, retained);
+    match fs::remove_file(oldest) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    for index in (1..retained).rev() {
+        let from = rotated_path(path, index);
+        let to = rotated_path(path, index + 1);
+        match fs::rename(from, to) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    match fs::rename(path, rotated_path(path, 1)) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+fn rotated_path(path: &Path, index: usize) -> PathBuf {
+    let mut value = path.as_os_str().to_owned();
+    value.push(format!(".{index}"));
+    PathBuf::from(value)
+}
+
+fn report_writer_error(_error: impl std::fmt::Display) {
+    let _ = writeln!(
+        std::io::stderr(),
+        "{{\"schemaVersion\":2,\"level\":\"error\",\"component\":\"telemetry\",\"event\":\"writer_error\",\"errorCode\":\"writer_io\"}}"
+    );
+}

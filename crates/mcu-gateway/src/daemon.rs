@@ -195,8 +195,8 @@ impl DaemonState {
         let operation = packet_operation(&packet);
         let span_label =
             SafeLabel::new(operation).unwrap_or_else(|| SafeLabel::from_static("unknown"));
-        let span = self.telemetry.span(span_label, trace);
-        let result = self.dispatch_inner(packet, channel).await;
+        let span = self.telemetry.span(span_label, trace.clone());
+        let result = self.dispatch_inner(packet, channel, trace).await;
         match &result {
             Ok(_) => span.finish(Outcome::Success, None),
             Err(error) => span.finish(Outcome::Error, SafeLabel::new(classify_error(error))),
@@ -208,6 +208,7 @@ impl DaemonState {
         self: &Arc<Self>,
         packet: Packet,
         channel: CallChannel,
+        trace: TraceContext,
     ) -> Result<Value, String> {
         match packet {
             Packet::Status { .. } => serde_json::to_value(GatewayStatus {
@@ -238,7 +239,7 @@ impl DaemonState {
                 timeout_ms,
                 ..
             } => {
-                self.call(&session_id, name, args, timeout_ms, channel)
+                self.call(&session_id, name, args, timeout_ms, channel, trace)
                     .await
             }
         }
@@ -308,6 +309,7 @@ impl DaemonState {
         args: serde_json::Map<String, Value>,
         timeout_ms: u64,
         channel: CallChannel,
+        trace: TraceContext,
     ) -> Result<Value, String> {
         if !self.catalog.iter().any(|tool| tool.name == name) {
             return Err("Unknown gateway operation/tool".to_string());
@@ -337,7 +339,7 @@ impl DaemonState {
         }
 
         *session.current.write().await = Some(channel.clone());
-        let result = call_inner(&session.peer, name, args, timeout_ms, &channel).await;
+        let result = call_inner(&session.peer, name, args, timeout_ms, &channel, trace).await;
         *session.current.write().await = None;
         session.last_used.store(self.tick(), Ordering::Relaxed);
         drop(queue);

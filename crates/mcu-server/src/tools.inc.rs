@@ -9,7 +9,7 @@ impl MigrationServer {
         &self,
         Parameters(MigrationStatusParams {}): Parameters<MigrationStatusParams>,
     ) -> String {
-        let trace = TraceContext::root().with_benchmark_env();
+        let trace = request_trace();
         let span = self
             .telemetry
             .span(SafeLabel::from_static("mcp.migration_status"), trace);
@@ -18,7 +18,7 @@ impl MigrationServer {
             phase: "native_read_path",
             production_ready: false,
             legacy_fallbacks: 0,
-            telemetry_schema: 1,
+            telemetry_schema: mcu_telemetry::SCHEMA_VERSION,
         };
         span.finish(Outcome::Success, None);
         serde_json::to_string(&result).expect("migration status is serializable")
@@ -41,7 +41,7 @@ impl MigrationServer {
         }): Parameters<RustObserveParams>,
         cancellation: CancellationToken,
     ) -> CallToolResult {
-        let trace = TraceContext::root().with_benchmark_env();
+        let trace = request_trace();
         let span = self
             .telemetry
             .span(SafeLabel::from_static("mcp.rust_observe"), trace.clone());
@@ -95,7 +95,7 @@ impl MigrationServer {
         }): Parameters<RustPressParams>,
         cancellation: CancellationToken,
     ) -> CallToolResult {
-        let trace = TraceContext::root().with_benchmark_env();
+        let trace = request_trace();
         let span = self
             .telemetry
             .span(SafeLabel::from_static("mcp.rust_press"), trace.clone());
@@ -226,7 +226,7 @@ impl MigrationServer {
         }): Parameters<RustAxActionParams>,
         cancellation: CancellationToken,
     ) -> CallToolResult {
-        let trace = TraceContext::root().with_benchmark_env();
+        let trace = request_trace();
         let span = self
             .telemetry
             .span(SafeLabel::from_static("mcp.rust_ax_action"), trace.clone());
@@ -280,7 +280,7 @@ impl MigrationServer {
         }): Parameters<RustSetValueParams>,
         cancellation: CancellationToken,
     ) -> CallToolResult {
-        let trace = TraceContext::root().with_benchmark_env();
+        let trace = request_trace();
         let span = self
             .telemetry
             .span(SafeLabel::from_static("mcp.rust_set_value"), trace.clone());
@@ -337,7 +337,7 @@ impl MigrationServer {
         }): Parameters<RustSelectTextParams>,
         cancellation: CancellationToken,
     ) -> CallToolResult {
-        let trace = TraceContext::root().with_benchmark_env();
+        let trace = request_trace();
         let span = self.telemetry.span(
             SafeLabel::from_static("mcp.rust_select_text"),
             trace.clone(),
@@ -396,7 +396,7 @@ impl MigrationServer {
         }): Parameters<RustInsertTextParams>,
         cancellation: CancellationToken,
     ) -> CallToolResult {
-        let trace = TraceContext::root().with_benchmark_env();
+        let trace = request_trace();
         let span = self.telemetry.span(
             SafeLabel::from_static("mcp.rust_insert_text"),
             trace.clone(),

@@ -145,7 +145,7 @@ try {
     phase: "native_read_path",
     productionReady: false,
     legacyFallbacks: 0,
-    telemetrySchema: 1,
+    telemetrySchema: 2,
   });
 } finally {
   await client.close().catch(() => {});

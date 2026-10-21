@@ -1,0 +1,90 @@
+# Rust telemetry and diagnostics (RM-071)
+
+Local telemetry is metadata only. No arguments, results, text, paths from user operations,
+clipboard values, accessibility values, screenshots, URLs, credentials or panic payloads are
+accepted by the event API. Correlation labels are supplied explicitly by the benchmark operator;
+they must not contain user content, even when they satisfy the label character filter.
+
+## Failure contract and VM evidence
+
+The `rust-telemetry` VM E2E must cover these failures before this lane is promoted:
+
+1. Two writers select the same trace path: they receive exclusive, separate files and neither
+   rotates the other's active file. Symlinks, nonregular files and broad file permissions fail
+   closed, including the owner and terminal files.
+2. A bounded queue fills: producers return without disk I/O, cumulative drops never reset, and
+   pending drops remain observable even when there is no subsequent event.
+3. A writer cannot write or flush: flush/shutdown reports failure and counters record the fault.
+   Rotation never removes a file owned by another running writer.
+4. A panic aborts the process before its async queue drains: a synchronous, bounded terminal
+   record survives without its payload, source path or backtrace. Clean and error returns leave
+   one terminal record too. SIGKILL, power loss and an unwritable filesystem cannot guarantee one.
+5. A gateway call crosses daemon, MCP server and engine socket: one trace ID and its parent span
+   chain survive every boundary, including run/suite/task/episode labels. Invalid metadata is
+   discarded; it cannot change action arguments, authorization or results.
+6. Diagnostics read malformed, oversized, symlinked or content-bearing files: work remains
+   bounded, failures are counted, and the exported summary copies only fixed numeric counters.
+
+Only the orchestrator runs the suite in a lab VM. The receipt records the exact binary hashes,
+trace filenames, outcome counts, correlation checks and terminal records. Raw logs stay in the
+artifact's owner-only `private/` folder; the diagnostics summary contains no raw events.
+
+## Versioned contracts
+
+Telemetry records are explicitly **schemaVersion 2**. Existing event names, timestamps, trace and
+span UUIDs, parent IDs, run/suite/task/episode labels, fields and `droppedBefore` keep their meaning.
+`processInstanceId` is a fresh UUID for each writer, `buildVersion` is the package version, and
+`droppedTotal` is cumulative for that writer. The migration-status tool reports telemetry schema 2.
+Diagnostic manifest schema 1 accepts telemetry schemas 1 and 2 and counts unknown versions.
+
+`Telemetry::stats()` returns cumulative queue drops, pending drop markers, records handed to a
+configured sink, writer errors, queue capacity and a bounded queue high-water estimate. A record
+handed to a buffered file is not yet durable; `flush` and `shutdown` acknowledge only after the
+buffer flush, and return false after an I/O error or timeout. Producers never perform disk I/O.
+Queue capacity is clamped to 1..65,536, each event accepts at most 32 caller fields, log size is
+4 KiB..128 MiB, and retention is at most 32 rotated files. Defaults remain 4,096 events, 8 MiB
+and eight rotated files. Rotation failure disables that file sink and is visible in counters.
+
+Each canonical file and its terminal companion have owner-only lock files held for the process
+lifetime. A competing process selects `<path>.<component>.<pid>.jsonl`; an additional collision
+fails explicitly. Logs, locks and terminal files refuse symlinks, hard links, nonregular files and
+group/world permissions. Rotation locks every destination before touching it. A terminal log is
+reset at startup once it reaches 64 KiB; one bounded terminal record per process can extend that
+limit slightly. Normal and early error returns use a process guard. A panic hook writes only a
+fixed reason and counters through the preopened terminal descriptor, then syncs it. A C exit hook
+covers `std::process::exit` with reason `unknown`; exit status cannot be recovered in that callback.
+SIGKILL, direct abort, default fatal signals, power loss and terminal-file write failures can leave
+no terminal record. A missing terminal record is not proof of a clean exit.
+
+The gateway passes version 1 of `dev.novnski.macos-computer-use/trace` in MCP `_meta`, outside tool
+arguments. The daemon and server create child spans with the same trace UUID. The server scopes
+the incoming trace to one asynchronous request; concurrent clients cannot overwrite each other's
+context. The existing engine socket already transports the typed trace. Unsupported metadata or
+invalid labels fall back to a fresh request trace. Labels are not authorization, action IDs or
+deduplication keys, and never cause action replay.
+
+`diagnostic_manifest(&[PathBuf])` is the public Rust API for the future RM-062 diagnostics command;
+this lane does not claim that command is delivered. It scans only caller-selected paths: at most
+64 files, 4 MiB per file, 64 MiB total and 16 KiB per record. It returns per-file numeric counts,
+readability/truncation flags and input-list indexes. The caller keeps the index-to-file mapping in
+its private manifest; exported summaries contain no paths, labels, arbitrary keys or raw events.
+Rotation can truncate an episode's history, and numeric maxima are per scanned file, not a sum
+across repeated terminal snapshots.
+
+## Verification
+
+Build and static checks can run on the host. Runtime evidence is VM only:
+
+```sh
+bun run build
+bun run check
+bun run check:rust
+bunx tsc -p eval --noEmit
+"$HOME/Library/Application Support/macos-computer-use/e2e-lock.sh" \
+  bun scripts/vm-e2e.ts run mcu-macos-27 rust-telemetry rust-foundation gateway-rust rust-engine-ipc
+```
+
+The subprocess fixture is compiled to `build/rust-telemetry-probe` and is not a distributable
+product. The suite checks the 250 microsecond producer p95 gate under an overflowing queue and
+leaves `result.json`, `diagnostics.json`, binary hashes and private traces. Authored coverage is not
+a passing runtime verdict; the orchestrator must run this suite before promotion.
